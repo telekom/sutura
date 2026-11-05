@@ -12,7 +12,8 @@ use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
     CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EnvironmentToken, FacetPolicy,
-    InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances, PlatformScope, RdbmsSettings, TagUrn,
+    FoundrySettings, InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances, PlatformScope,
+    RdbmsSettings, TagUrn,
 };
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
@@ -59,6 +60,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         if kind != CatalogKind::Rdbms && kind != CatalogKind::Datahub && raw_catalog.audience.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::AudienceOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
+        if kind != CatalogKind::Foundry && raw_catalog.foundry.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::FoundryOnOtherKind {
                     name: settings.name().clone(),
                 },
             });
@@ -127,6 +135,19 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 settings
                     .with_http_reader(endpoint, PathBuf::from(token_file))
+                    .map_err(|cause| SettingsError::Catalog { cause })?
+                    .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+            }
+            CatalogKind::Foundry => {
+                let foundry = FoundrySettings::parse(raw_catalog.foundry.as_ref(), raw_catalog.token_file.as_deref())
+                    .map_err(|cause| SettingsError::Catalog {
+                        cause: InvalidCatalogSettings::Foundry {
+                            name: settings.name().clone(),
+                            cause,
+                        },
+                    })?;
+                settings
+                    .with_foundry(raw_catalog.endpoint.clone().unwrap_or_default(), foundry)
                     .map_err(|cause| SettingsError::Catalog { cause })?
                     .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
             }

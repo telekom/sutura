@@ -232,6 +232,8 @@ fn poll_erased(
         OpenedCatalogs::Cube(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
         #[cfg(feature = "openapi")]
         OpenedCatalogs::OpenApi(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "foundry")]
+        OpenedCatalogs::Foundry(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
         #[cfg(feature = "openmetadata")]
         OpenedCatalogs::Openmetadata(entries) => {
             crate::catalog::mixed::load_openmetadata_with_ownership(entries).map(without_status)
