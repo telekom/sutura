@@ -4512,6 +4512,7 @@ dependencies = [
  "sutura-catalog-cube",
  "sutura-catalog-datacontract",
  "sutura-catalog-datahub",
+ "sutura-catalog-foundry",
  "sutura-catalog-local",
  "sutura-catalog-okf",
  "sutura-catalog-openapi",
@@ -4587,6 +4588,19 @@ dependencies = [
  "sutura-tls",
  "thiserror 2.0.21",
  "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "sutura-catalog-foundry"
+version = "0.11.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sutura-domain",
+ "sutura-http-client",
+ "sutura-tls",
+ "thiserror 2.0.21",
  "ureq",
 ]
 
