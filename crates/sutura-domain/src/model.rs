@@ -17,7 +17,7 @@ mod qualified;
 mod table_location;
 
 pub use object_key::{InvalidObjectKey, ObjectKey};
-pub use qualified::{DatasetName, InvalidQualifiedTable, ProjectName, Qualification, QualifiedTable, TableQualifier};
+pub use qualified::{DatasetName, InvalidQualifiedTable, ObjectPath, ProjectName, Qualification, QualifiedTable, TableQualifier};
 pub use table_location::{
     ExecutableModelTable, MAX_METADATA_COLUMN_LEN, MAX_METADATA_NAME_LEN, MetadataColumn, MetadataColumnName, MetadataName,
     MetadataNameError, ModelTable, NonExecutableModelTable,
