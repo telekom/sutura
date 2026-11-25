@@ -10,6 +10,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode
 
 use sutura_app::surface::Surface;
 
+use super::catalog::hidden_for;
 use super::{MalformedQuestion, RenderedCause, invalid};
 use crate::wire::{CatalogContent, CatalogStatusContent, DescribeCatalogArgs, NamesIndexContent};
 
@@ -26,10 +27,10 @@ pub(super) fn catalog(request: CallToolRequestParams) -> Result<DescribeCatalogA
 
 /// The served bundle, as THIS caller's view, rendered as a tool result.
 ///
-/// **No blocking pool and no data system**, which is why this is not `async` and takes no slot: it
-/// reads the validated bundle being served, taken once for this call, so a refresh that lands while
-/// it renders does not change what it renders. The same judgement
-/// `sutura_http::routes::v1::catalog` makes, for the same reason.
+/// **No data system and no slot**: it reads the validated bundle being served, taken once for this
+/// call, so a refresh that lands while it renders does not change what it renders. The same judgement
+/// `sutura_http::routes::v1::catalog` makes, for the same reason. It is `async` only for
+/// [`hidden_for`], which dials a source that narrows the catalog per caller and nothing else.
 ///
 /// **The view is the caller's at this door - `docs/adr/0028`.** A caller sees only the metrics its
 /// mapped audiences name, mirrored from `sutura_http::routes::v1::catalog`'s `CatalogBody::of(&view, …)`.
@@ -64,9 +65,10 @@ pub(super) struct NamesQuery<'a> {
     pub(super) after: Option<&'a str>,
 }
 
-pub(super) fn describe<S>(
+pub(super) async fn describe<S>(
     service: &Arc<S>,
     context: &sutura_domain::identity::RequestContext,
+    reply: sutura_config::RequestTimeout,
     prose: sutura_app::prompt::CatalogProse,
     operator_instructions: Option<&str>,
     list_physical_schema: bool,
@@ -112,7 +114,11 @@ where
     // And the view is built here, from the caller this request's own verification resolved - see the
     // doc above for why `scoped_for` maps an absent or process-owner caller to the whole bundle.
     let definitions = service.definitions();
-    let view = sutura_app::scoped_for(&definitions, context);
+    let hidden = match hidden_for(service, context, &definitions, reply).await {
+        Ok(hidden) => hidden,
+        Err(ref failure) => return Err(super::outcome::could_not_answer(failure)),
+    };
+    let view = sutura_app::scoped_for(&definitions, context).hiding(hidden);
 
     // `names: true` is a separate mode entirely - a names-only, paged index rather than the full
     // listing - so it is answered and returned here, before `model`/`metric` are even parsed (the

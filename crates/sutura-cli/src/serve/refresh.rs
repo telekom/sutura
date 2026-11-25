@@ -616,7 +616,6 @@ pub(crate) mod tests {
             None
         }
 
-<<<<<<< HEAD
         fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
             self.catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
         }

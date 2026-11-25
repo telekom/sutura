@@ -202,10 +202,13 @@ use crate::wire::{AskArgs, MalformedQuestion, MalformedStatement, RunSqlArgs};
 use metered::Turn;
 
 mod bounds;
+/// The catalog door, `describe_catalog`, and the per-caller narrowing it and `initialize` share.
+mod catalog;
 mod describe;
 mod metered;
 mod outcome;
 mod search;
+use catalog::hidden_for;
 
 /// The agent-facing surface over one [`Surface`].
 ///
@@ -431,19 +434,23 @@ where
         context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<InitializeResult, ErrorData>> + Send + '_ {
         context.peer.set_peer_info(request.clone());
-        std::future::ready(self.asked(&context).and_then(|asked| {
-            let mut tools = self.tools.to_vec();
-            if asked.permitted().includes(Capability::SearchCatalog) {
-                tools.push(Tool::SearchCatalog);
-            }
-            let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
-                .listing_physical_schema(self.list_physical_schema)
-                .ceilings(self.ceilings);
+        let asked = self.asked(&context)?;
+        let mut tools = self.tools.to_vec();
+        if asked.permitted().includes(Capability::SearchCatalog) {
+            tools.push(Tool::SearchCatalog);
+        }
+        let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
+            .listing_physical_schema(self.list_physical_schema)
+            .ceilings(self.ceilings);
+        async move {
             let definitions = self.service.definitions();
-            let view = sutura_app::scoped_for(&definitions, asked.context());
+            let hidden = hidden_for(&self.service, asked.context(), &definitions, self.reply)
+                .await
+                .map_err(|failure| ErrorData::internal_error(outcome::sentence(&failure), None))?;
+            let view = sutura_app::scoped_for(&definitions, asked.context()).hiding(hidden);
             self.negotiate_initialize(&request)
                 .map(|negotiated| negotiated.with_instructions(sutura_app::prompt::render(&view, &inputs)))
-        }))
+        }
     }
 
     /// The tools this peer may invoke, and no cursor: the set is bounded by
@@ -511,6 +518,7 @@ where
                 describe::describe(
                     &self.service,
                     asked.context(),
+                    self.reply,
                     self.prose,
                     self.operator_instructions.as_deref(),
                     self.list_physical_schema,
@@ -521,7 +529,8 @@ where
                         names: args.names,
                         after: args.after.as_deref(),
                     },
-                )?
+                )
+                .await
             }
             Capability::SearchCatalog => {
                 let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
