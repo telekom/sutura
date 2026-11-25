@@ -507,6 +507,11 @@ impl CatalogSettings {
         self.foundry.as_ref()
     }
 
+    /// The foundry-only settings, to adopt the same-alias source's exclusions at load.
+    pub(crate) const fn foundry_mut(&mut self) -> Option<&mut FoundrySettings> {
+        self.foundry.as_mut()
+    }
+
     /// Adds the three `catalog.kind: datahub`-only fields to an already-parsed entry.
     ///
     /// A separate step rather than three more parameters on [`Self::parse`], so every existing
@@ -896,6 +901,7 @@ impl CatalogSettings {
         self.max_response_bytes
     }
 }
+
 
 #[cfg(test)]
 mod tests;

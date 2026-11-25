@@ -78,6 +78,10 @@ impl Catalogs {
         self.entries.iter()
     }
 
+    pub(crate) fn each_mut(&mut self) -> impl Iterator<Item = &mut CatalogSettings> {
+        self.entries.iter_mut()
+    }
+
     /// How many catalogs are declared.
     #[must_use]
     pub const fn count(&self) -> usize {
