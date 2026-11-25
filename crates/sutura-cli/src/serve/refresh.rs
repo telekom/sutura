@@ -616,6 +616,7 @@ pub(crate) mod tests {
             None
         }
 
+<<<<<<< HEAD
         fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
             self.catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
         }
@@ -630,6 +631,15 @@ pub(crate) mod tests {
 
         fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
             *self.per_catalog.write().unwrap_or_else(PoisonError::into_inner) = status;
+        }
+
+        fn hidden_models(
+            &self,
+            _context: &sutura_domain::identity::RequestContext,
+            _pinned: &sutura_domain::pinned::PinnedDefinitions,
+            _deadline: sutura_domain::warehouse::deadline::Deadline,
+        ) -> Result<sutura_domain::visibility::HiddenModels, sutura_app::surface::SurfaceFailure> {
+            Ok(sutura_domain::visibility::HiddenModels::none())
         }
     }
 
