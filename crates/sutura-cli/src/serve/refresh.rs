@@ -632,6 +632,10 @@ pub(crate) mod tests {
             *self.per_catalog.write().unwrap_or_else(PoisonError::into_inner) = status;
         }
 
+        fn catalog_dials(&self, _context: &sutura_domain::identity::RequestContext) -> bool {
+            false
+        }
+
         fn hidden_models(
             &self,
             _context: &sutura_domain::identity::RequestContext,

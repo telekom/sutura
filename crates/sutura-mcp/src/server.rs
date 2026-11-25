@@ -208,7 +208,7 @@ mod describe;
 mod metered;
 mod outcome;
 mod search;
-use catalog::hidden_for;
+use catalog::{describe, hidden_for};
 
 /// The agent-facing surface over one [`Surface`].
 ///
@@ -444,9 +444,10 @@ where
             .ceilings(self.ceilings);
         async move {
             let definitions = self.service.definitions();
-            let hidden = hidden_for(&self.service, asked.context(), &definitions, self.reply)
+            let turn = Turn::of(&self.admission, &context);
+            let hidden = hidden_for(&self.service, turn, asked.context(), &definitions, self.reply)
                 .await
-                .map_err(|failure| ErrorData::internal_error(outcome::sentence(&failure), None))?;
+                .map_err(|narrowing| catalog::initialize_error(&narrowing))?;
             let view = sutura_app::scoped_for(&definitions, asked.context()).hiding(hidden);
             self.negotiate_initialize(&request)
                 .map(|negotiated| negotiated.with_instructions(sutura_app::prompt::render(&view, &inputs)))
@@ -515,8 +516,9 @@ where
                 // audience-scoped through this caller's own view, while the operator's instructions
                 // are deployment-wide and the same for every caller - in both places - and an
                 // operator who names a restricted metric in them discloses it to every caller.
-                describe::describe(
+                describe(
                     &self.service,
+                    Turn::of(&self.admission, &context),
                     asked.context(),
                     self.reply,
                     self.prose,
