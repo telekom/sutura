@@ -33,6 +33,7 @@ pub mod environment;
 pub mod rdbms;
 pub use crate::catalog::domain_tag::{DomainUrn, InvalidDomainUrn, InvalidTagUrn, TagUrn};
 pub use crate::catalog::environment::{EnvironmentToken, InvalidEnvironmentToken};
+pub use crate::catalog::foundry::{FoundryAuth, FoundrySettings, InvalidFoundryCatalog};
 // `DataHubPlatform` and `PlatformInstanceKey` live in `sutura-domain`, not here - this crate and
 // the `sutura-catalog-datahub` adapter both read and write the same `platforms:`/
 // `platform_instances:` maps, and the type must be the SAME one on both sides of that boundary
@@ -43,6 +44,7 @@ pub use crate::catalog::rdbms::{
     InvalidDocumentationSchema, InvalidRdbmsCatalog, LiveRowPredicate, MissingEndpointPolicy, OracleCatalogConnection,
     PostgresCatalogConnection, PredicateOperator, RdbmsSettings,
 };
+pub use crate::client_credentials::ClientCredentialsSettings;
 pub(crate) use rdbms::RawColumnRule;
 pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
 
