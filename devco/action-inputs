@@ -208,10 +208,11 @@ cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
   cachixBin
   installCommand
 
-cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9
+cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
   extra_nix_config
   github_access_token
   install_url
+  install_sha256
   install_options
   nix_path
   enable_kvm
