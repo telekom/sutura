@@ -1,6 +1,6 @@
 //! Explicitly referenced catalogs contribute prose only. Unrelated entries retain their role.
 
-use super::{OpenedCatalogs, native};
+use super::{MixedCatalog, OpenedCatalogs, native};
 use sutura_catalog_rdbms::descriptions::{DescriptionOverlay, MappedDescriptions};
 use sutura_catalog_rdbms::{AnyDictionaryReader, Dictionary, DictionaryReader, RdbmsError};
 use sutura_config::catalog::rdbms::{DescriptionMapping, DescriptionSource};
@@ -73,7 +73,7 @@ pub(super) fn open(
     // treating its reference declarations as another structural set.
     let mut opened = super::open_catalog_without_descriptions(&structural, outbound)?;
     match &mut opened {
-        OpenedCatalogs::Rdbms(entries) | OpenedCatalogs::RdbmsWithMarkdown { rdbms: entries, .. } => {
+        OpenedCatalogs::Rdbms(entries) => {
             let mut replacement = Vec::with_capacity(entries.len());
             for catalog in std::mem::take(entries) {
                 let settings = structural
@@ -82,6 +82,27 @@ pub(super) fn open(
                     .nth(replacement.len())
                     .ok_or_else(|| String::from("description catalog structural order is inconsistent"))?;
                 replacement.push(attach(catalog, settings, catalogs, outbound)?);
+            }
+            *entries = replacement;
+        }
+        OpenedCatalogs::Mixed(entries) => {
+            let mut attached = 0usize;
+            let mut replacement = Vec::with_capacity(entries.len());
+            for entry in std::mem::take(entries) {
+                let super::MixedEntry { precedence, catalog } = entry;
+                let catalog = match catalog {
+                    MixedCatalog::Rdbms(catalog) => {
+                        let settings = structural
+                            .each()
+                            .filter(|entry| entry.kind() == sutura_config::CatalogKind::Rdbms)
+                            .nth(attached)
+                            .ok_or_else(|| String::from("description catalog structural order is inconsistent"))?;
+                        attached += 1;
+                        MixedCatalog::Rdbms(attach(catalog, settings, catalogs, outbound)?)
+                    }
+                    other => other,
+                };
+                replacement.push(super::MixedEntry { precedence, catalog });
             }
             *entries = replacement;
         }

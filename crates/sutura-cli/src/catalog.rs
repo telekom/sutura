@@ -10,20 +10,31 @@
 //! can drift from what the other serves. `sutura mcp` used to open only a directory argument and
 //! ignore `catalogs:`.
 //!
-//! Native RDBMS dictionaries may compose beside Markdown declarations. Other mixed kinds are
-//! refused. Each adapter retains its own type-level KIND and capability declaration; the explicit
-//! mixed path links declarations in the application before warehouse validation and publication.
+//! A deployment may declare catalogs of more than one kind. Each entry's `precedence` (defaulting
+//! per `CatalogKind::default_precedence`) resolves a collision between two contributors defining
+//! the same metric or element: the higher weight's definition is kept, silently - equal weight on
+//! an actual collision is a typed startup refusal naming both sources and the entity
+//! (`sutura_app::assemble::CompositionError::MetricCollision`/`ElementCollision`). Each adapter
+//! retains its own type-level KIND and capability declaration; the mixed path opens every entry
+//! through its single-kind opener and composes the loaded bundles with
+//! [`sutura_app::assemble::assemble_weighted_bounded`] - see
+//! `docs/adr/20261201063930-mixed-catalog-precedence.md`.
 
 use std::path::PathBuf;
 
 #[cfg(feature = "rdbms")]
 mod descriptions;
+mod mixed;
 #[cfg(feature = "rdbms")]
 mod native;
 #[cfg(feature = "rdbms")]
 mod rdbms;
 #[cfg(feature = "rdbms")]
 use rdbms::open_one_rdbms_catalog;
+
+#[cfg(feature = "rdbms")]
+pub(crate) use mixed::MixedCatalog;
+pub(crate) use mixed::MixedEntry;
 
 use sutura_app::assemble;
 use sutura_catalog_local::LocalCatalog;
@@ -73,11 +84,9 @@ pub(crate) enum OpenedCatalogs {
     /// [`sutura_catalog_rdbms::AnyDictionaryReader`].
     #[cfg(feature = "rdbms")]
     Rdbms(Vec<native::Rdbms>),
-    #[cfg(feature = "rdbms")]
-    RdbmsWithMarkdown {
-        rdbms: Vec<native::Rdbms>,
-        markdown: Vec<LocalCatalog>,
-    },
+    /// More than one declared `catalog.kind` - see the module header for how precedence resolves a
+    /// collision between contributors.
+    Mixed(Vec<MixedEntry>),
 }
 
 /// Opens every catalog the settings declare.
@@ -115,22 +124,8 @@ fn open_catalog_without_descriptions(
     let first = kinds
         .next()
         .ok_or_else(|| String::from("this catalog declares no entries, which Catalogs::parse should already have refused"))?;
-    if let Some(mixed) = kinds.find(|kind| *kind != first) {
-        #[cfg(feature = "rdbms")]
-        if catalogs.each().all(|settings| {
-            matches!(
-                settings.kind(),
-                sutura_config::CatalogKind::Rdbms | sutura_config::CatalogKind::Markdown
-            )
-        }) {
-            return native::open(catalogs);
-        }
-        return Err(format!(
-            "this deployment declares catalogs of more than one kind ({} and {}) - one build serves \
-             catalogs of one kind today",
-            first.as_str(),
-            mixed.as_str()
-        ));
+    if kinds.any(|kind| kind != first) {
+        return mixed::open_mixed_catalogs(catalogs, outbound);
     }
     match first {
         sutura_config::CatalogKind::Markdown => Ok(OpenedCatalogs::Markdown(
@@ -198,10 +193,40 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
         OpenedCatalogs::OpenApi(catalogs) => load_each(catalogs),
         OpenedCatalogs::DataContract(catalogs) => load_each(catalogs),
         #[cfg(feature = "rdbms")]
-        OpenedCatalogs::Rdbms(catalogs) => native::load(catalogs, &[]),
-        #[cfg(feature = "rdbms")]
-        OpenedCatalogs::RdbmsWithMarkdown { rdbms, markdown } => native::load(rdbms, markdown),
+        OpenedCatalogs::Rdbms(catalogs) => load_rdbms_only(catalogs),
+        OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries),
     }
+}
+
+/// Loads a single-kind RDBMS deployment, still checking every declared native dictionary
+/// authority against every model in the bundle (same check `load_mixed` applies across kinds).
+#[cfg(feature = "rdbms")]
+fn load_rdbms_only(catalogs: &[native::Rdbms]) -> Result<PinnedDefinitions, String> {
+    let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
+    let mut bundles = Vec::with_capacity(catalogs.len());
+    let mut allowlists = Vec::new();
+    for catalog in catalogs {
+        let (bundle, allowlist) = catalog.load_with_allowlist().map_err(|cause| flatten(&cause))?;
+        if let Some(allowlist) = allowlist {
+            if allowlists
+                .iter()
+                .any(|known: &sutura_catalog_rdbms::NativeAllowlist| known.source() == allowlist.source())
+            {
+                return Err(format!(
+                    "source {} has more than one native dictionary authority",
+                    allowlist.source()
+                ));
+            }
+            allowlists.push(allowlist);
+        }
+        bundles.push(bundle);
+    }
+    for allowlist in &allowlists {
+        for model in bundles.iter().flat_map(|bundle| bundle.definitions().models().values()) {
+            allowlist.check_model(model).map_err(|cause| flatten(&cause))?;
+        }
+    }
+    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
 }
 
 /// The combiner that runs every stage of a combine on this node.
@@ -290,7 +315,15 @@ where
         OpenedCatalogs::OpenApi(catalogs) => start!(catalogs),
         OpenedCatalogs::DataContract(catalogs) => start!(catalogs),
         #[cfg(feature = "rdbms")]
-        OpenedCatalogs::Rdbms(_) | OpenedCatalogs::RdbmsWithMarkdown { .. } => LocalService::start_pinned(
+        OpenedCatalogs::Rdbms(_) => LocalService::start_pinned(
+            load(catalogs)?,
+            engines,
+            sutura_runtime::TracingAuditSink::new(),
+            broker,
+            combiner,
+            working_set_bytes,
+        ),
+        OpenedCatalogs::Mixed(_) => LocalService::start_pinned(
             load(catalogs)?,
             engines,
             sutura_runtime::TracingAuditSink::new(),

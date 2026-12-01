@@ -519,7 +519,8 @@ mod tests {
     use crate::tests_support::{FixedBroker, FixedWarehouse, shared_posture};
     use crate::{Warehouses, answer, verify_and_validate};
 
-    use super::{CompositionError, ElementKind, assemble};
+    use super::{CompositionError, ElementKind, assemble, assemble_weighted_bounded};
+    use sutura_domain::catalog::DefinitionsByteBound;
 
     fn version() -> DefinitionVersion {
         DefinitionVersion::parse("test-1").expect("a test version is a version")
@@ -879,5 +880,112 @@ mod tests {
             }
             other => panic!("expected an element collision, got {other:?}"),
         }
+    }
+
+    /// One model-only bundle under its own contributor name - factored out of the model/relationship
+    /// collision tests above so the weighted tests below reuse it rather than redeclaring it a third
+    /// time. `github.com/telekom/sutura#2127`.
+    fn model_only(model_name: &str, contributor: &str) -> PinnedDefinitions {
+        let model = Model::new(
+            ModelName::parse(model_name).expect("a test model is a model"),
+            source("local"),
+            TableName::parse(model_name).expect("a test table is a table"),
+            BTreeSet::from([column("id")]),
+            Description::default(),
+        );
+        let definitions = Definitions::assemble(vec![model], vec![], vec![]).expect("one model holds together");
+        let declared = MetadataCapabilities::of(
+            DefinitionCapabilities::of([DefinitionKind::Structure]),
+            KnowledgeCapabilities::none(),
+        );
+        PinnedDefinitions::pin(
+            version(),
+            definitions,
+            Knowledge::none(),
+            ContributionManifest::single(source(contributor), Contribution::of(declared)),
+        )
+        .expect("a single model pins")
+    }
+
+    #[test]
+    fn a_higher_precedence_contributor_silently_wins_a_model_collision_first_ranked_higher() {
+        // `github.com/telekom/sutura#2127`: unlike `assemble` (every weight 0, always a tie),
+        // `assemble_weighted_bounded` lets an unequal weight win a collision silently - no error,
+        // and the composed definition is the higher-weight contributor's, not the other one's.
+        let alpha = model_only("geo", "alpha");
+        let beta = model_only("geo", "beta");
+        let composed = assemble_weighted_bounded(&[alpha, beta], &[10, 1], &[], &[], DefinitionsByteBound::default())
+            .expect("unequal precedence resolves the collision silently");
+        assert_eq!(composed.manifest().count(), 1);
+        assert_eq!(
+            composed.manifest().entries().keys().next().map(SourceName::as_str),
+            Some("alpha")
+        );
+    }
+
+    #[test]
+    fn a_higher_precedence_contributor_silently_wins_a_model_collision_second_ranked_higher() {
+        // The same collision, weights swapped - precedence order decides the winner, not
+        // contributor order in the slice. Proves the rule is "higher weight wins", not
+        // "first argument wins" wearing a precedence costume.
+        let alpha = model_only("geo", "alpha");
+        let beta = model_only("geo", "beta");
+        let composed = assemble_weighted_bounded(&[alpha, beta], &[1, 10], &[], &[], DefinitionsByteBound::default())
+            .expect("unequal precedence resolves the collision silently");
+        assert_eq!(composed.manifest().count(), 1);
+        assert_eq!(
+            composed.manifest().entries().keys().next().map(SourceName::as_str),
+            Some("beta")
+        );
+    }
+
+    #[test]
+    fn equal_precedence_still_refuses_a_collision_by_name_under_the_weighted_entry_point() {
+        // Equal weight is a tie, not a resolution - `assemble_weighted_bounded` refuses it exactly
+        // as `assemble` (all-zero weight) always has, naming both sources.
+        let alpha = model_only("geo", "alpha");
+        let beta = model_only("geo", "beta");
+        let err = assemble_weighted_bounded(&[alpha, beta], &[5, 5], &[], &[], DefinitionsByteBound::default())
+            .expect_err("equal precedence on an actual collision must still refuse");
+        match err {
+            CompositionError::ElementCollision {
+                kind,
+                element,
+                first,
+                second,
+            } => {
+                assert_eq!(kind, ElementKind::Model);
+                assert_eq!(element, "geo");
+                assert_eq!(first.as_str(), "alpha");
+                assert_eq!(second.as_str(), "beta");
+            }
+            other => panic!("expected an element collision, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn three_kinds_compose_with_non_colliding_entities_from_every_one_present() {
+        // A three-contributor mix (the mixed-catalog-kinds shape `#2127` exists for) where every
+        // entity is disjoint: nothing collides, so weight never has to break a tie, but every
+        // contributor's own content must still survive into the composed bundle.
+        let geo = model_only("geo", "datahub");
+        let orders = model_only("orders", "rdbms");
+        let composed = assemble_weighted_bounded(
+            &[certified(), geo, orders],
+            &[20, 10, 5],
+            &[],
+            &[],
+            DefinitionsByteBound::default(),
+        )
+        .expect("three non-colliding contributors compose");
+        assert_eq!(composed.manifest().count(), 3);
+        assert!(
+            composed
+                .definitions()
+                .metric(&MetricName::parse("recurring_revenue").unwrap())
+                .is_some()
+        );
+        assert!(composed.definitions().model(&ModelName::parse("geo").unwrap()).is_some());
+        assert!(composed.definitions().model(&ModelName::parse("orders").unwrap()).is_some());
     }
 }

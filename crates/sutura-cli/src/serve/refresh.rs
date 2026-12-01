@@ -164,7 +164,13 @@ pub(crate) fn drive(catalogs: OpenedCatalogs, surface: Arc<dyn Surface>, coverag
         OpenedCatalogs::OpenApi(catalogs) => spawn(catalogs, surface, coverage, interval),
         OpenedCatalogs::DataContract(catalogs) => spawn(catalogs, surface, coverage, interval),
         #[cfg(feature = "rdbms")]
-        catalogs @ (OpenedCatalogs::Rdbms(_) | OpenedCatalogs::RdbmsWithMarkdown { .. }) => {
+        catalogs @ OpenedCatalogs::Rdbms(_) => {
+            spawn_poll(
+                move || adopt(crate::catalog::load(&catalogs), surface.as_ref(), &coverage),
+                interval,
+            );
+        }
+        catalogs @ OpenedCatalogs::Mixed(_) => {
             spawn_poll(
                 move || adopt(crate::catalog::load(&catalogs), surface.as_ref(), &coverage),
                 interval,

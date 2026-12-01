@@ -189,7 +189,9 @@ ownership and declaration fidelity are checked separately before cross-catalog r
 For each configured physical source alias, its native table/column allowlist also checks every
 Markdown model, including a differently named model of the same physical table. An excluded or
 unselected table or column cannot be reintroduced that way; two native authorities for one source
-alias refuse. Other mixed catalog kinds remain unsupported.
+alias refuse. A deployment may also declare catalogs of other kinds alongside this one; see
+[Mixed catalog kinds and precedence](#mixed-catalog-kinds-and-precedence) below for how a
+collision between two different kinds (rather than two RDBMS sources) is resolved.
 
 With planned `run_sql` in a build with `sql`, only visible declared model columns are registered.
 Models on one source sharing a physical table contribute the union of their visible columns to one
@@ -205,6 +207,42 @@ memory cap nor a hard elapsed-time deadline. A successful refresh publishes newl
 a failed read, selection, composition or warehouse validation retains the whole previous bundle.
 The live proof uses disposable PostgreSQL and Oracle fixtures in CI, not a version-universal
 claim about database installations.
+
+## Mixed catalog kinds and precedence
+
+A deployment may declare catalogs of more than one kind at once (for example `rdbms` alongside
+`datahub` or `markdown`). Each declared catalog is loaded on its own and the results are composed;
+when two catalogs define the same entity (a model, metric, relationship or other element), the
+catalog with the higher `catalogs[].precedence` weight wins silently - the lower-weight definition
+is dropped, with no error. Two catalogs tied on weight that actually collide on the same entity
+are refused at startup, naming both catalogs and the colliding entity, rather than resolved by
+declaration order.
+
+`precedence` is an optional integer on each catalog entry. Left unset, it defaults by kind:
+
+| Kind                              | Default weight |
+| --------------------------------- | -------------- |
+| `markdown`                        | 0 (lowest)     |
+| `okf`, `datacontract`             | 10             |
+| `rdbms`                           | 20             |
+| `openapi`                         | 30             |
+| `datahub`, `openmetadata`, `cube` | 40 (highest)   |
+
+A live service-backed catalog outranks a document catalog by default, which in turn outranks the
+`markdown` fallback. This means an existing single-kind deployment is unaffected: today's
+behaviour only changes once two declared catalogs collide on the same entity. Override a kind's
+default by writing `precedence` explicitly:
+
+```yaml
+catalogs:
+  - name: "dictionary"
+    kind: "rdbms"
+    precedence: 25
+    # ...
+  - name: "docs"
+    kind: "markdown"
+    # keeps the default weight 0
+```
 
 ## Identity
 
