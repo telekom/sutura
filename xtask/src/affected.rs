@@ -583,6 +583,16 @@ mod tests {
     }
 
     #[test]
+    fn a_slides_npm_bump_selects_no_category() {
+        let cats = selected(&[
+            "nix/slides.nix",
+            "slides/2026-introducing-sutura/package.json",
+            "slides/2026-introducing-sutura/package-lock.json",
+        ]);
+        assert!(!cats.core && cats.selected.is_empty());
+    }
+
+    #[test]
     fn the_registry_join_keys_on_the_crate_not_the_name() {
         let registry = "
 macro_rules! registered {
