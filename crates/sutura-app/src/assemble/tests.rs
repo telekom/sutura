@@ -267,13 +267,9 @@ fn a_duplicated_source_is_refused_at_assembly() {
 
 #[test]
 fn two_sources_providing_the_same_model_are_refused_with_a_typed_element_kind() {
-    // `ElementCollision::kind` used to be a `&'static str` - this crate had no test on the
-    // variant at all, so this is new coverage as well as a test of the typed replacement.
-    // Compile-time RED against a `main` with the old field: `ElementKind` does not exist there,
-    // so `assert_eq!(kind, ElementKind::Model)` cannot compile. The mutation substitute is
-    // reverting `kind` to `&'static str` and this assertion to `assert_eq!(kind, "model")` -
-    // that version compiles and passes on both sides of the refactor, which is exactly why the
-    // typed version is the one worth keeping.
+    // Pins that a model collision is reported as `ElementKind::Model`, not merely as some
+    // collision. Moved here from the inline module with the precedence work (#2127); its killing
+    // mutation reports models under another kind.
     fn model_only(model_name: &str, contributor: &str) -> PinnedDefinitions {
         let model = Model::new(
             ModelName::parse(model_name).expect("a test model is a model"),

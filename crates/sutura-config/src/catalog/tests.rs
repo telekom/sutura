@@ -28,7 +28,7 @@ pub(super) fn assert_description_error(
     assert_eq!(cause, expected, "{error:?}");
 }
 
-pub(super) fn version() -> DefinitionVersion {
+fn version() -> DefinitionVersion {
     DefinitionVersion::parse("test-1").expect("a test version is a version")
 }
 
@@ -36,11 +36,11 @@ fn kind() -> CatalogKind {
     CatalogKind::Markdown
 }
 
-pub(super) fn name(raw: &str) -> SourceName {
+fn name(raw: &str) -> SourceName {
     SourceName::parse(raw).expect("a test catalog name is a name")
 }
 
-pub(super) fn settings(name_raw: &str) -> CatalogSettings {
+fn settings(name_raw: &str) -> CatalogSettings {
     CatalogSettings::parse(
         name(name_raw),
         kind(),

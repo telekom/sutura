@@ -156,7 +156,7 @@ fn definitions_message(contributors: usize, bound: DefinitionsByteBound, cause: 
 /// [`CompositionError::ElementCollision`]'s `kind` field used to be a `&'static str`: a free-text
 /// field on a variant a caller matches by name is a contradiction, because nothing stopped a sixth
 /// call site from spelling one of the five existing kinds differently, or a seventh call site from
-/// naming a kind [`check_no_element_collisions`] does not actually check. Neither `DefinitionKind`
+/// naming a kind [`resolve_elements`] does not actually check. Neither `DefinitionKind`
 /// nor `Capability` in `sutura_domain` fits: the first does not distinguish a model from a
 /// relationship (both are `Structure`), and the second has no variant for either. A small closed
 /// enum local to this composition step is what the issue's "existing typed vocabulary or a small
@@ -164,7 +164,7 @@ fn definitions_message(contributors: usize, bound: DefinitionsByteBound, cause: 
 ///
 /// **The limit, next to the claim.** Closure - a seventh call site naming a kind this type has no
 /// variant for is a compile error - is held by the compiler, for all six variants. WHICH kind a
-/// given call site in [`check_no_element_collisions`] names is pinned by a test for two of them,
+/// given call site in [`resolve_elements`] names is pinned by a test for two of them,
 /// `Model` and `Relationship`; the other four (`GlossaryTerm`, `Caveat`, `Absence`, `WorkedExample`)
 /// have no cell of their own, so a call site there naming the wrong (but still valid) variant is
 /// caught by nothing but review.

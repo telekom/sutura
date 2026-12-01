@@ -5,8 +5,33 @@
 //! `devco/causality-no-base-exemptions` carries the "not run at base" exemption each test name
 //! needs.
 
-use super::tests::{name, settings, version};
+use std::path::PathBuf;
+
+use sutura_domain::model::SourceName;
+use sutura_domain::pinned::DefinitionVersion;
+
 use super::{CatalogKind, CatalogSettings, Catalogs, InvalidCatalogSettings};
+
+// Own copies rather than `super::tests`'s: widening those to `pub(super)` edits every base test
+// that calls them, which the causality gate then reads as modified.
+fn version() -> DefinitionVersion {
+    DefinitionVersion::parse("test-1").expect("a test version is a version")
+}
+
+fn name(raw: &str) -> SourceName {
+    SourceName::parse(raw).expect("a test catalog name is a name")
+}
+
+fn settings(name_raw: &str) -> CatalogSettings {
+    CatalogSettings::parse(
+        name(name_raw),
+        CatalogKind::Markdown,
+        PathBuf::from("/nowhere/catalog"),
+        PathBuf::from("/nowhere/data"),
+        version(),
+    )
+    .expect("a directory and a version are a settings")
+}
 
 #[test]
 fn default_precedence_orders_service_kinds_above_documents_above_markdown() {

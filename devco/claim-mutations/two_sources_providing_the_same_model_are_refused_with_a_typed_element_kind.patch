@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-app/src/assemble.rs b/crates/sutura-app/src/assemble.rs
+index 0b8d5a786..6eea4c9be 100644
+--- a/crates/sutura-app/src/assemble.rs
++++ b/crates/sutura-app/src/assemble.rs
+@@ -362,7 +362,7 @@ fn assemble_weighted<'a>(
+     let mut losers: BTreeSet<SourceName> = BTreeSet::new();
+ 
+     let metrics = resolve_metrics(&contributions, &mut winners, &mut losers)?;
+-    let models = resolve_elements(&contributions, ElementKind::Model, &mut winners, &mut losers, |c| {
++    let models = resolve_elements(&contributions, ElementKind::Relationship, &mut winners, &mut losers, |c| {
+         Box::new(c.content.models().map(|m| (m.name().clone(), m.clone())))
+     })?;
+     let relationships = resolve_elements(&contributions, ElementKind::Relationship, &mut winners, &mut losers, |c| {
