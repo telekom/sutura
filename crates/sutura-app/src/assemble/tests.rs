@@ -712,3 +712,59 @@ fn three_kinds_compose_with_non_colliding_entities_from_every_one_present() {
     assert!(composed.definitions().model(&ModelName::parse("geo").unwrap()).is_some());
     assert!(composed.definitions().model(&ModelName::parse("orders").unwrap()).is_some());
 }
+
+/// A contributor that declares nothing and supplies nothing - the "declared-empty catalog" case
+/// `assemble_weighted`'s `losers`/`winners` bookkeeping comment calls out by name.
+/// `github.com/telekom/sutura#2127` review: the manifest filter used to keep only `winners`,
+/// which silently dropped a contributor like this one - it never wins anything, having nothing
+/// to contribute - even though it never lost a collision either. Fixed to drop only a
+/// contributor that actually lost one.
+fn declared_empty(contributor: &str) -> PinnedDefinitions {
+    let definitions = Definitions::assemble(vec![], vec![], vec![]).expect("an empty bundle holds together");
+    let declared = MetadataCapabilities::of(DefinitionCapabilities::none(), KnowledgeCapabilities::none());
+    PinnedDefinitions::pin(
+        version(),
+        definitions,
+        Knowledge::none(),
+        ContributionManifest::single(source(contributor), Contribution::of(declared)),
+    )
+    .expect("a declared-empty contributor pins")
+}
+
+#[test]
+fn a_declared_empty_contributor_stays_in_the_manifest_without_colliding() {
+    // `github.com/telekom/sutura#2127` review: a contributor that never enters a collision -
+    // nothing to win, nothing to lose - must stay in the composed manifest. Before the fix, the
+    // winners-only filter dropped it anyway, because it never won anything either.
+    let alpha = model_only("geo", "alpha");
+    let empty = declared_empty("quiet");
+    let composed = assemble_weighted_bounded(
+        &[(alpha, CatalogPrecedence::new(10)), (empty, CatalogPrecedence::new(0))],
+        &[],
+        DefinitionsByteBound::default(),
+    )
+    .expect("a non-colliding declared-empty contributor composes");
+    assert_eq!(
+        composed.manifest().count(),
+        2,
+        "a declared-empty contributor that never collided stays in the manifest"
+    );
+    assert!(
+        composed.manifest().entries().keys().any(|name| name.as_str() == "quiet"),
+        "expected the declared-empty contributor's own name still in the manifest"
+    );
+}
+
+#[test]
+fn a_single_declared_empty_contributor_does_not_become_no_contributors() {
+    // The pre-existing single-kind/zero-precedence path through `assemble`
+    // (`assemble_linked_bounded` under the hood, every weight 0): one declared-empty contributor
+    // is not a collision, so it must not be read as "zero contributors" either.
+    // `CompositionError::Manifest(InvalidManifest::NoContributors)` here would mean the
+    // winners-only filter regression reduced a one-contributor input to an empty manifest, which
+    // `CompositionError::Empty`'s own doc comment says is supposed to be unreachable from this
+    // function.
+    let empty = declared_empty("quiet");
+    let composed = assemble(&[empty]).expect("a single declared-empty contributor composes, not NoContributors");
+    assert_eq!(composed.manifest().count(), 1);
+}

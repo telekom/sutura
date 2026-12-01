@@ -350,29 +350,34 @@ fn assemble_weighted<'a>(
     // higher-precedence contributor silently wins a collision; equal precedence on an actual
     // collision is refused, naming both sources - a silent winner between two EQUALLY weighted
     // sources is the failure ADR 0011 exists to refuse.
-    // Every source that actually won at least one metric or element - the composed manifest
-    // reports only these, not every contributor that was merely considered. A contributor who
-    // lost every collision contributed nothing to the result, so recording it as a source would
-    // claim provenance it does not hold - `github.com/telekom/sutura#2127` review.
+    // A contributor that lost at least one actual collision, and never won one anywhere else, is
+    // excluded from the composed manifest - `github.com/telekom/sutura#2127` review: it
+    // contributed nothing to the result, so recording it as a source would claim provenance it
+    // does not hold. `losers` names only sources an explicit collision dropped; it is NOT the
+    // complement of "won something" - a contributor that simply has no items of a given kind, or
+    // none at all (a declared-empty catalog, or the pre-existing single-kind/zero-precedence
+    // path, where nothing ever collides), never enters `losers` and stays in the manifest exactly
+    // as it always has.
     let mut winners: BTreeSet<SourceName> = BTreeSet::new();
+    let mut losers: BTreeSet<SourceName> = BTreeSet::new();
 
-    let metrics = resolve_metrics(&contributions, &mut winners)?;
-    let models = resolve_elements(&contributions, ElementKind::Model, &mut winners, |c| {
+    let metrics = resolve_metrics(&contributions, &mut winners, &mut losers)?;
+    let models = resolve_elements(&contributions, ElementKind::Model, &mut winners, &mut losers, |c| {
         Box::new(c.content.models().map(|m| (m.name().clone(), m.clone())))
     })?;
-    let relationships = resolve_elements(&contributions, ElementKind::Relationship, &mut winners, |c| {
+    let relationships = resolve_elements(&contributions, ElementKind::Relationship, &mut winners, &mut losers, |c| {
         Box::new(c.content.relationships().map(|r| (r.name().clone(), r.clone())))
     })?;
-    let glossary = resolve_elements(&contributions, ElementKind::GlossaryTerm, &mut winners, |c| {
+    let glossary = resolve_elements(&contributions, ElementKind::GlossaryTerm, &mut winners, &mut losers, |c| {
         Box::new(c.content.glossary().map(|e| (e.term().clone(), e.clone())))
     })?;
-    let caveats = resolve_elements(&contributions, ElementKind::Caveat, &mut winners, |c| {
+    let caveats = resolve_elements(&contributions, ElementKind::Caveat, &mut winners, &mut losers, |c| {
         Box::new(c.content.caveats().map(|n| (n.name().clone(), n.clone())))
     })?;
-    let absences = resolve_elements(&contributions, ElementKind::Absence, &mut winners, |c| {
+    let absences = resolve_elements(&contributions, ElementKind::Absence, &mut winners, &mut losers, |c| {
         Box::new(c.content.absences().map(|a| (a.phrase().clone(), a.clone())))
     })?;
-    let examples = resolve_elements(&contributions, ElementKind::WorkedExample, &mut winners, |c| {
+    let examples = resolve_elements(&contributions, ElementKind::WorkedExample, &mut winners, &mut losers, |c| {
         Box::new(c.content.examples().map(|e| (e.name().clone(), e.clone())))
     })?;
 
@@ -411,14 +416,15 @@ fn assemble_weighted<'a>(
     )
     .map_err(|cause| CompositionError::Knowledge { cause })?;
 
-    // The composed manifest is the WINNING contributors' own records, keyed by name - a
-    // contributor who lost every collision it entered contributed nothing to `definitions`/
-    // `knowledge` and is not a source of the result. Collection order is content order, which the
-    // digest relies on.
+    // The composed manifest is every contributor's own record, keyed by name, EXCEPT a pure
+    // loser - one that lost an actual collision and won nothing elsewhere, so it contributed
+    // nothing to `definitions`/`knowledge` and is not a source of the result. A contributor that
+    // never entered a collision (nothing to lose) stays in, declared-empty or not. Collection
+    // order is content order, which the digest relies on.
     let manifest = ContributionManifest::parse(
         contributions
             .iter()
-            .filter(|c| winners.contains(&c.name))
+            .filter(|c| !losers.contains(&c.name) || winners.contains(&c.name))
             .map(|c| (c.name.clone(), Contribution::of(c.capabilities.clone()))),
     )
     .map_err(|cause| CompositionError::Manifest { cause })?;
@@ -448,6 +454,7 @@ type Precedented<T> = (CatalogPrecedence, SourceName, T);
 fn resolve_metrics(
     contributions: &[Contributor<'_>],
     winners: &mut BTreeSet<SourceName>,
+    losers: &mut BTreeSet<SourceName>,
 ) -> Result<Vec<sutura_domain::catalog::Metric>, CompositionError> {
     let mut by_name: BTreeMap<MetricName, Precedented<sutura_domain::catalog::Metric>> = BTreeMap::new();
     for contribution in contributions {
@@ -464,9 +471,18 @@ fn resolve_metrics(
                         dropped = %dropped,
                         "mixed-catalog precedence override"
                     );
+                    losers.insert(dropped.clone());
                     by_name.insert(name, (contribution.precedence, contribution.name.clone(), metric.clone()));
                 }
-                Some((weight, ..)) if contribution.precedence < *weight => {}
+                Some((weight, existing, _)) if contribution.precedence < *weight => {
+                    tracing::info!(
+                        metric = %name,
+                        winner = %existing,
+                        dropped = %contribution.name,
+                        "mixed-catalog precedence override"
+                    );
+                    losers.insert(contribution.name.clone());
+                }
                 Some((_, source, _)) => {
                     return Err(CompositionError::MetricCollision {
                         metric: name,
@@ -496,6 +512,7 @@ fn resolve_elements<K, T>(
     contributions: &[Contributor<'_>],
     kind: ElementKind,
     winners: &mut BTreeSet<SourceName>,
+    losers: &mut BTreeSet<SourceName>,
     items: impl for<'c> Fn(&'c Contributor<'_>) -> Box<dyn Iterator<Item = (K, T)> + 'c>,
 ) -> Result<Vec<T>, CompositionError>
 where
@@ -516,9 +533,19 @@ where
                         dropped = %dropped,
                         "mixed-catalog precedence override"
                     );
+                    losers.insert(dropped.clone());
                     by_key.insert(key, (contribution.precedence, contribution.name.clone(), value));
                 }
-                Some((weight, ..)) if contribution.precedence < *weight => {}
+                Some((weight, existing, _)) if contribution.precedence < *weight => {
+                    tracing::info!(
+                        element = %key,
+                        ?kind,
+                        winner = %existing,
+                        dropped = %contribution.name,
+                        "mixed-catalog precedence override"
+                    );
+                    losers.insert(contribution.name.clone());
+                }
                 Some((_, source, _)) => {
                     return Err(CompositionError::ElementCollision {
                         kind,

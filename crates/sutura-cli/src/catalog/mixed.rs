@@ -139,7 +139,7 @@ pub(crate) fn open_mixed_catalogs(
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<OpenedCatalogs, String> {
     #[cfg(not(any(feature = "datahub", feature = "openmetadata", feature = "cube", feature = "openapi")))]
-    let _ = outbound;
+    let _: Option<&sutura_tls::Declared> = outbound;
     #[cfg(feature = "rdbms")]
     refuse_oracle_dictionaries(catalogs, cfg!(feature = "oracle"))?;
     let entries = catalogs
@@ -281,6 +281,14 @@ fn record_allowlist(allowlists: &mut Vec<NativeAllowlist>, allowlist: Option<Nat
 }
 
 #[cfg(not(feature = "rdbms"))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "mirrors the rdbms-enabled signature above, the shared call site's single `?`"
+)]
+#[expect(
+    clippy::missing_const_for_fn,
+    reason = "mirrors the rdbms-enabled signature above, which cannot be const"
+)]
 fn record_allowlist(_allowlists: &mut Vec<NativeAllowlist>, _allowlist: Option<NativeAllowlist>) -> Result<(), String> {
     Ok(())
 }
