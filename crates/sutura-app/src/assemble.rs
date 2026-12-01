@@ -29,7 +29,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sutura_domain::capabilities::{MetadataCapabilities, UnfaithfulDeclaration};
-use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, UnlinkedContribution};
+use sutura_domain::catalog::{
+    CatalogPrecedence, Definitions, DefinitionsByteBound, InconsistentDefinitions, UnlinkedContribution,
+};
 
 mod content;
 use content::Content;
@@ -204,7 +206,7 @@ struct Contributor<'a> {
     /// in this module but [`assemble_weighted_bounded`] gives every contributor the same weight
     /// (`0`), which reproduces the original all-ties-refuse behaviour exactly: with nothing to
     /// outrank, every genuine collision is still a tie.
-    precedence: u32,
+    precedence: CatalogPrecedence,
 }
 
 /// Composes N contributions into one bundle, refusing a composition ADR 0011 says cannot exist.
@@ -241,9 +243,11 @@ pub fn assemble_bounded(
 
 /// [`assemble_linked_bounded`], but every contributor carries its own precedence weight.
 ///
-/// `github.com/telekom/sutura#2127`. `bundle_precedence[i]` is `bundles[i]`'s weight and
-/// `unlinked_precedence[i]` is `unlinked[i]`'s; a shorter weight slice silently stops pairing (the
-/// composition root is the only caller and always supplies one weight per entry).
+/// `github.com/telekom/sutura#2127`. Each bundle/contribution is paired with its own weight, rather
+/// than taking a parallel `&[CatalogPrecedence]` slice - a caller cannot drop one entry from either
+/// side without the pairing itself shrinking too, which a zipped-but-separate pair of slices does
+/// not prevent (a shorter weight slice used to silently stop pairing; a mismatched length is no
+/// longer representable).
 ///
 /// On a collision between two contributors providing the same metric or element: the
 /// higher-precedence contributor's value is kept and the lower one's is dropped, silently - this is
@@ -252,13 +256,13 @@ pub fn assemble_bounded(
 /// [`CompositionError::MetricCollision`]/[`CompositionError::ElementCollision`] refusal, naming both
 /// sources, exactly as [`assemble_linked_bounded`] (every weight `0`) always has.
 pub fn assemble_weighted_bounded(
-    bundles: &[PinnedDefinitions],
-    bundle_precedence: &[u32],
-    unlinked: &[UnlinkedContribution],
-    unlinked_precedence: &[u32],
+    bundles: &[(PinnedDefinitions, CatalogPrecedence)],
+    unlinked: &[(UnlinkedContribution, CatalogPrecedence)],
     bound: DefinitionsByteBound,
 ) -> Result<PinnedDefinitions, CompositionError> {
-    assemble_weighted(bundles, bundle_precedence, unlinked, unlinked_precedence, bound)
+    let bundles: Vec<_> = bundles.iter().map(|(bundle, precedence)| (bundle, *precedence)).collect();
+    let unlinked: Vec<_> = unlinked.iter().map(|(input, precedence)| (input, *precedence)).collect();
+    assemble_weighted(&bundles, &unlinked, bound)
 }
 
 /// [`assemble_bounded`] against [`DefinitionsByteBound::default`](sutura_domain::catalog::DefinitionsByteBound::default).
@@ -280,29 +284,28 @@ pub fn assemble_linked_bounded(
     unlinked: &[UnlinkedContribution],
     bound: DefinitionsByteBound,
 ) -> Result<PinnedDefinitions, CompositionError> {
-    let bundle_precedence = vec![0u32; bundles.len()];
-    let unlinked_precedence = vec![0u32; unlinked.len()];
-    assemble_weighted(bundles, &bundle_precedence, unlinked, &unlinked_precedence, bound)
+    let zero = CatalogPrecedence::new(0);
+    let bundles: Vec<_> = bundles.iter().map(|bundle| (bundle, zero)).collect();
+    let unlinked: Vec<_> = unlinked.iter().map(|input| (input, zero)).collect();
+    assemble_weighted(&bundles, &unlinked, bound)
 }
 
 /// Shared implementation behind [`assemble_linked_bounded`] (every weight `0`) and
 /// [`assemble_weighted_bounded`] (an operator-declared weight per contributor).
-fn assemble_weighted(
-    bundles: &[PinnedDefinitions],
-    bundle_precedence: &[u32],
-    unlinked: &[UnlinkedContribution],
-    unlinked_precedence: &[u32],
+fn assemble_weighted<'a>(
+    bundles: &[(&'a PinnedDefinitions, CatalogPrecedence)],
+    unlinked: &[(&'a UnlinkedContribution, CatalogPrecedence)],
     bound: DefinitionsByteBound,
 ) -> Result<PinnedDefinitions, CompositionError> {
     let version = bundles
         .first()
-        .map(PinnedDefinitions::version)
-        .or_else(|| unlinked.first().map(UnlinkedContribution::version))
+        .map(|(bundle, _)| bundle.version())
+        .or_else(|| unlinked.first().map(|(input, _)| input.version()))
         .ok_or(CompositionError::Empty)?
         .clone();
     let mut contributions = Vec::with_capacity(bundles.len());
 
-    for (bundle, &precedence) in bundles.iter().zip(bundle_precedence) {
+    for (bundle, precedence) in bundles {
         if bundle.version() != &version {
             return Err(CompositionError::VersionMismatch {
                 first: version,
@@ -324,11 +327,11 @@ fn assemble_weighted(
             name,
             capabilities: record.capabilities().clone(),
             content: Content::Pinned(bundle),
-            precedence,
+            precedence: *precedence,
         });
     }
 
-    for (input, &precedence) in unlinked.iter().zip(unlinked_precedence) {
+    for (input, precedence) in unlinked {
         if input.version() != &version {
             return Err(CompositionError::VersionMismatch {
                 first: version,
@@ -339,7 +342,7 @@ fn assemble_weighted(
             name: input.name().clone(),
             capabilities: input.declared().clone(),
             content: Content::Unlinked(input),
-            precedence,
+            precedence: *precedence,
         });
     }
 
@@ -438,7 +441,7 @@ pub fn assemble_linked(
 
 /// One contributor's precedence weight, name and value for a given key - factored out so neither
 /// `BTreeMap` below names the tuple inline.
-type Precedented<T> = (u32, SourceName, T);
+type Precedented<T> = (CatalogPrecedence, SourceName, T);
 
 /// Resolves every contributor's metrics by precedence: a higher weight silently wins a collision;
 /// equal weight on an actual collision refuses, naming both sources.

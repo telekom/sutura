@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use sutura_domain::catalog::CatalogPrecedence;
 use sutura_domain::catalog::{DefinitionsByteBound, InvalidDefinitionsByteBound};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
@@ -165,41 +166,12 @@ impl CatalogKind {
     #[must_use]
     pub const fn default_precedence(self) -> CatalogPrecedence {
         match self {
-            Self::Markdown => CatalogPrecedence(0),
-            Self::Okf | Self::DataContract => CatalogPrecedence(10),
-            Self::Rdbms => CatalogPrecedence(20),
-            Self::OpenApi => CatalogPrecedence(30),
-            Self::Datahub | Self::Openmetadata | Self::Cube => CatalogPrecedence(40),
+            Self::Markdown => CatalogPrecedence::new(0),
+            Self::Okf | Self::DataContract => CatalogPrecedence::new(10),
+            Self::Rdbms => CatalogPrecedence::new(20),
+            Self::OpenApi => CatalogPrecedence::new(30),
+            Self::Datahub | Self::Openmetadata | Self::Cube => CatalogPrecedence::new(40),
         }
-    }
-}
-
-/// How strongly a catalog's definition of an entity is preferred over another catalog's, when two
-/// catalogs of different kinds define the same entity - `github.com/telekom/sutura#2127`.
-///
-/// **A newtype over a bare `u32` rather than the integer itself**, so `assemble_weighted_bounded`
-/// cannot confuse a precedence weight with, say, a byte bound at the call site - both are
-/// unsigned integers and the compiler would not otherwise catch the swap. Larger wins; two
-/// contributions tied on this value that actually collide on one entity are refused rather than
-/// resolved by declaration order, which is `sutura-app`'s job, not this type's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CatalogPrecedence(u32);
-
-impl CatalogPrecedence {
-    /// Builds a precedence weight from an operator-declared integer. Every `u32` is usable - there
-    /// is no invalid weight, only a tie, and a tie is refused where it is discovered (at
-    /// composition, against the entities that actually collide), not here.
-    #[inline]
-    #[must_use]
-    pub const fn new(weight: u32) -> Self {
-        Self(weight)
-    }
-
-    /// The declared (or defaulted) weight, for the startup log.
-    #[inline]
-    #[must_use]
-    pub const fn get(self) -> u32 {
-        self.0
     }
 }
 
@@ -336,6 +308,16 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `platforms`, a key nothing would read.
     #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformsOnOtherKind { name: SourceName },
+    /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
+    /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
+    /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
+    /// written weight would silently do nothing, which is the one thing a configuration key must
+    /// never do.
+    #[error(
+        "`catalogs.{name}.precedence` is set, but every declared catalog is `kind: {kind}` - precedence only resolves a \
+         collision between catalogs of different kinds, remove the key or declare a second kind"
+    )]
+    PrecedenceOnSingleKind { name: SourceName, kind: &'static str },
 }
 
 impl CatalogSettings {
@@ -671,6 +653,17 @@ impl Catalogs {
                 name: first.name().clone(),
                 cause,
             })?;
+            let first_kind = first.kind();
+            if entries.iter().all(|entry| entry.kind() == first_kind)
+                && let Some(overridden) = entries
+                    .iter()
+                    .find(|entry| entry.precedence() != first_kind.default_precedence())
+            {
+                return Err(InvalidCatalogSettings::PrecedenceOnSingleKind {
+                    name: overridden.name().clone(),
+                    kind: first_kind.as_str(),
+                });
+            }
         }
         Ok(Self { entries })
     }

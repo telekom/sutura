@@ -14,14 +14,14 @@ use super::{
 #[cfg(feature = "rdbms")]
 use super::{native, rdbms::open_one_rdbms_catalog, refuse_oracle_dictionaries};
 use sutura_app::assemble;
-use sutura_domain::catalog::{DefinitionsByteBound, UnlinkedContribution};
+use sutura_domain::catalog::{CatalogPrecedence, DefinitionsByteBound, UnlinkedContribution};
 use sutura_domain::pinned::PinnedDefinitions;
 
 /// One opened catalog inside a [`super::OpenedCatalogs::Mixed`] deployment, paired with its
 /// configured `catalogs.<name>.precedence` weight.
 #[derive(Debug)]
 pub(crate) struct MixedEntry {
-    pub(crate) precedence: u32,
+    pub(crate) precedence: CatalogPrecedence,
     pub(crate) catalog: MixedCatalog,
 }
 
@@ -188,7 +188,24 @@ pub(crate) fn open_mixed_catalogs(
                     ));
                 }
                 #[cfg(feature = "rdbms")]
-                sutura_config::CatalogKind::Rdbms => MixedCatalog::Rdbms(open_one_rdbms_catalog(settings)?),
+                sutura_config::CatalogKind::Rdbms => {
+                    // A mixed deployment keeps the restriction the single-kind `native::open` path
+                    // (replaced by this general one) held: RDBMS only joins a mix as a declared
+                    // native dictionary selection, never the live documentation-schema reader, so a
+                    // mix's RDBMS contribution is always the physical dictionary a native allowlist
+                    // can check every other contributor's models against (`load_mixed` below) -
+                    // `github.com/telekom/sutura#2127`.
+                    if settings.rdbms().is_none_or(|rdbms| rdbms.native_selection().is_none()) {
+                        return Err(format!(
+                            "`catalogs.{}` is `kind: rdbms` in a mixed-kind deployment without a native dictionary \
+                             selection - a mixed deployment only accepts RDBMS as a declared native selection; \
+                             declare `catalogs.{}.rdbms.native_selection` or keep this catalog's kind alone",
+                            settings.name(),
+                            settings.name()
+                        ));
+                    }
+                    MixedCatalog::Rdbms(open_one_rdbms_catalog(settings)?)
+                }
                 #[cfg(not(feature = "rdbms"))]
                 sutura_config::CatalogKind::Rdbms => {
                     return Err(String::from(
@@ -198,7 +215,7 @@ pub(crate) fn open_mixed_catalogs(
                 }
             };
             Ok(MixedEntry {
-                precedence: settings.precedence().get(),
+                precedence: settings.precedence(),
                 catalog,
             })
         })
@@ -218,36 +235,27 @@ pub(crate) fn open_mixed_catalogs(
 pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, String> {
     let bound = DefinitionsByteBound::composed(entries.iter().map(|entry| entry.catalog.definitions_bound()));
     let mut bundles = Vec::with_capacity(entries.len());
-    let mut bundle_precedence = Vec::with_capacity(entries.len());
     let mut unlinked = Vec::new();
-    let mut unlinked_precedence = Vec::new();
     let mut allowlists: Vec<NativeAllowlist> = Vec::new();
     for entry in entries {
         let (loaded, allowlist) = entry.catalog.load()?;
         record_allowlist(&mut allowlists, allowlist)?;
         match loaded {
-            Loaded::Linked(bundle) => {
-                bundles.push(bundle);
-                bundle_precedence.push(entry.precedence);
-            }
-            Loaded::Unlinked(contribution) => {
-                unlinked.push(contribution);
-                unlinked_precedence.push(entry.precedence);
-            }
+            Loaded::Linked(bundle) => bundles.push((bundle, entry.precedence)),
+            Loaded::Unlinked(contribution) => unlinked.push((contribution, entry.precedence)),
         }
     }
     #[cfg(feature = "rdbms")]
     for allowlist in &allowlists {
         for model in bundles
             .iter()
-            .flat_map(|bundle| bundle.definitions().models().values())
-            .chain(unlinked.iter().flat_map(UnlinkedContribution::models))
+            .flat_map(|(bundle, _)| bundle.definitions().models().values())
+            .chain(unlinked.iter().flat_map(|(contribution, _)| contribution.models()))
         {
             allowlist.check_model(model).map_err(|cause| flatten(&cause))?;
         }
     }
-    assemble::assemble_weighted_bounded(&bundles, &bundle_precedence, &unlinked, &unlinked_precedence, bound)
-        .map_err(|cause| flatten(&cause))
+    assemble::assemble_weighted_bounded(&bundles, &unlinked, bound).map_err(|cause| flatten(&cause))
 }
 
 /// Folds one entry's loaded native dictionary authority (if it declared one) into the running set,

@@ -1,11 +1,11 @@
 diff --git a/crates/sutura-app/src/assemble.rs b/crates/sutura-app/src/assemble.rs
-index 04e004c7e..fc654f736 100644
+index 8e68a40..258e6c2 100644
 --- a/crates/sutura-app/src/assemble.rs
 +++ b/crates/sutura-app/src/assemble.rs
-@@ -304,12 +304,6 @@ fn assemble_weighted(
+@@ -306,12 +306,6 @@ fn assemble_weighted<'a>(
      let mut contributions = Vec::with_capacity(bundles.len());
-
-     for (bundle, &precedence) in bundles.iter().zip(bundle_precedence) {
+ 
+     for (bundle, precedence) in bundles {
 -        if bundle.version() != &version {
 -            return Err(CompositionError::VersionMismatch {
 -                first: version,

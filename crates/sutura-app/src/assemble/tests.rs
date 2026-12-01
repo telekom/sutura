@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use sutura_domain::calendar::{Date, TimeRange};
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use sutura_domain::catalog::{Audience, Definitions, Description, JoinKey, JoinKeys, Metric, Model, Relationship};
+use sutura_domain::catalog::{
+    Audience, CatalogPrecedence, Definitions, Description, JoinKey, JoinKeys, Metric, Model, Relationship,
+};
 use sutura_domain::identity::{PrincipalChain, RequestContext, Subject};
 use sutura_domain::knowledge::{
     Capability, Caveat, Knowledge, KnowledgeCapabilities, KnowledgeInput, NoteBody, NoteName, Referent,
@@ -420,8 +422,12 @@ fn a_higher_precedence_contributor_silently_wins_a_model_collision_first_ranked_
     // and the composed definition is the higher-weight contributor's, not the other one's.
     let alpha = model_only("geo", "alpha");
     let beta = model_only("geo", "beta");
-    let composed = assemble_weighted_bounded(&[alpha, beta], &[10, 1], &[], &[], DefinitionsByteBound::default())
-        .expect("unequal precedence resolves the collision silently");
+    let composed = assemble_weighted_bounded(
+        &[(alpha, CatalogPrecedence::new(10)), (beta, CatalogPrecedence::new(1))],
+        &[],
+        DefinitionsByteBound::default(),
+    )
+    .expect("unequal precedence resolves the collision silently");
     assert_eq!(composed.manifest().count(), 1);
     assert_eq!(
         composed.manifest().entries().keys().next().map(SourceName::as_str),
@@ -443,8 +449,12 @@ fn a_higher_precedence_contributor_silently_wins_a_model_collision_second_ranked
     // "first argument wins" wearing a precedence costume.
     let alpha = model_only("geo", "alpha");
     let beta = model_only("geo", "beta");
-    let composed = assemble_weighted_bounded(&[alpha, beta], &[1, 10], &[], &[], DefinitionsByteBound::default())
-        .expect("unequal precedence resolves the collision silently");
+    let composed = assemble_weighted_bounded(
+        &[(alpha, CatalogPrecedence::new(1)), (beta, CatalogPrecedence::new(10))],
+        &[],
+        DefinitionsByteBound::default(),
+    )
+    .expect("unequal precedence resolves the collision silently");
     assert_eq!(composed.manifest().count(), 1);
     assert_eq!(
         composed.manifest().entries().keys().next().map(SourceName::as_str),
@@ -463,8 +473,12 @@ fn equal_precedence_still_refuses_a_collision_by_name_under_the_weighted_entry_p
     // as `assemble` (all-zero weight) always has, naming both sources.
     let alpha = model_only("geo", "alpha");
     let beta = model_only("geo", "beta");
-    let err = assemble_weighted_bounded(&[alpha, beta], &[5, 5], &[], &[], DefinitionsByteBound::default())
-        .expect_err("equal precedence on an actual collision must still refuse");
+    let err = assemble_weighted_bounded(
+        &[(alpha, CatalogPrecedence::new(5)), (beta, CatalogPrecedence::new(5))],
+        &[],
+        DefinitionsByteBound::default(),
+    )
+    .expect_err("equal precedence on an actual collision must still refuse");
     match err {
         CompositionError::ElementCollision {
             kind,
@@ -532,8 +546,12 @@ fn a_higher_precedence_contributor_silently_wins_a_metric_collision() {
     // regression here would not be caught by the model tests.
     let alpha = metric_only("alpha");
     let beta = metric_only("beta");
-    let composed = assemble_weighted_bounded(&[alpha, beta], &[10, 1], &[], &[], DefinitionsByteBound::default())
-        .expect("unequal precedence resolves the metric collision silently");
+    let composed = assemble_weighted_bounded(
+        &[(alpha, CatalogPrecedence::new(10)), (beta, CatalogPrecedence::new(1))],
+        &[],
+        DefinitionsByteBound::default(),
+    )
+    .expect("unequal precedence resolves the metric collision silently");
     assert_eq!(composed.manifest().count(), 1);
     assert_eq!(
         composed.manifest().entries().keys().next().map(SourceName::as_str),
@@ -553,8 +571,12 @@ fn equal_precedence_still_refuses_a_metric_collision_under_the_weighted_entry_po
     // path itself, not merely inherited from `assemble_linked_bounded` defaulting every weight.
     let alpha = metric_only("alpha");
     let beta = metric_only("beta");
-    let err = assemble_weighted_bounded(&[alpha, beta], &[7, 7], &[], &[], DefinitionsByteBound::default())
-        .expect_err("equal precedence on an actual metric collision must still refuse");
+    let err = assemble_weighted_bounded(
+        &[(alpha, CatalogPrecedence::new(7)), (beta, CatalogPrecedence::new(7))],
+        &[],
+        DefinitionsByteBound::default(),
+    )
+    .expect_err("equal precedence on an actual metric collision must still refuse");
     match err {
         CompositionError::MetricCollision { metric, first, second } => {
             assert_eq!(metric.as_str(), "recurring_revenue");
@@ -639,8 +661,16 @@ fn a_higher_precedence_contributor_silently_wins_a_knowledge_element_collision()
     let base = metric_only("certified");
     let alpha = caveat_only("alpha");
     let beta = caveat_only("beta");
-    let composed = assemble_weighted_bounded(&[base, alpha, beta], &[20, 10, 1], &[], &[], DefinitionsByteBound::default())
-        .expect("unequal precedence resolves the caveat collision silently");
+    let composed = assemble_weighted_bounded(
+        &[
+            (base, CatalogPrecedence::new(20)),
+            (alpha, CatalogPrecedence::new(10)),
+            (beta, CatalogPrecedence::new(1)),
+        ],
+        &[],
+        DefinitionsByteBound::default(),
+    )
+    .expect("unequal precedence resolves the caveat collision silently");
     assert_eq!(
         composed.manifest().count(),
         2,
@@ -663,9 +693,11 @@ fn three_kinds_compose_with_non_colliding_entities_from_every_one_present() {
     let geo = model_only("geo", "datahub");
     let orders = model_only("orders", "rdbms");
     let composed = assemble_weighted_bounded(
-        &[certified(), geo, orders],
-        &[20, 10, 5],
-        &[],
+        &[
+            (certified(), CatalogPrecedence::new(20)),
+            (geo, CatalogPrecedence::new(10)),
+            (orders, CatalogPrecedence::new(5)),
+        ],
         &[],
         DefinitionsByteBound::default(),
     )
