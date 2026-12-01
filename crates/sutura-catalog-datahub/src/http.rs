@@ -59,18 +59,22 @@
 //!
 //! Each entity type is read page by page at [`PageLimits`]' page size (`count`, 1000 by default),
 //! following `scrollId` until a page carries none. The list is whole or the read is refused
-//! ([`HttpReaderError::Paging`]): a scroll id the service repeats, more than [`MAX_CONSECUTIVE_EMPTY`]
-//! consecutive pages with no entity that still report more, more than the entity bound
-//! (`PageLimits::DEFAULT`'s 100,000) for one entity type, and a last page that leaves the list short
-//! of a reported `total` are each refused, never read as complete. Empty intermediate pages are
-//! allowed up to [`MAX_CONSECUTIVE_EMPTY`] in a row: `DataHub`'s aspect-filtered scroll
-//! (`aspects=schemaMetadata`) scans all entities alphabetically and returns empty pages for entities
-//! that lack the requested aspect, so the first pages of a dataset scroll often carry no entities
-//! even when the catalog holds thousands. The scroll id is the service's own text, so it is
+//! ([`HttpReaderError::Paging`]): a scroll id the service repeats, more than
+//! [`PageLimits::max_consecutive_empty`] consecutive pages with no entity that still report more,
+//! more than the entity bound (`PageLimits::DEFAULT`'s 100,000) for one entity type, and a last page
+//! that leaves the list short of a reported `total` are each refused, never read as complete. Empty
+//! intermediate pages are allowed up to [`MAX_CONSECUTIVE_EMPTY`] in a row - the allowance this
+//! reader's own [`PageLimits`] raises to, unlike `sutura-catalog-openmetadata`'s reader which keeps
+//! the zero default: `DataHub`'s aspect-filtered scroll (`aspects=schemaMetadata`) returns empty
+//! pages for entities that lack the requested aspect and still advances the cursor over them
+//! (unmeasured: the scan order), so the first pages of a dataset scroll often carry no entities even
+//! when the catalog holds thousands. The scroll id is the service's own text, so it is
 //! percent-encoded into the query.
-//! **Stated limits: the bound is a constant that [`HttpAspectReader::with_page_limits`] changes in
-//! code and no settings key does, and a list that ends early on a service that reports no `total`
-//! is not caught. Unmeasured: whether a real v3 last page carries a `scrollId` of its own** - the
+//! **Stated limits: the allowance is a constant that [`HttpAspectReader::with_page_limits`] changes
+//! in code and no settings key does, and a list that ends early on a service that reports no
+//! `total` is not caught. Because the allowance counts only a *consecutive* run of empty pages, it
+//! does not bound how many pages a read may take in total - that is bounded only by the shared
+//! read deadline. Unmeasured: whether a real v3 last page carries a `scrollId` of its own** - the
 //! provisioned tier measured a corpus below `count` and found none. A last page that does is followed
 //! by one more request, and the read completes only if that answers an empty page with none.
 //!
@@ -124,8 +128,8 @@ use serde_json::Value;
 use sutura_domain::identity::Secret;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
-    EndpointMessage, InvalidEndpoint, InvalidPageLimits, InvalidReadBounds, OutboundAgent, PageLimits, PageReport, Pager,
-    PagingRefusal, ReadBounds,
+    EndpointMessage, InvalidEndpoint, InvalidPageLimits, InvalidReadBounds, MAX_CONSECUTIVE_EMPTY, OutboundAgent, PageLimits,
+    PageReport, Pager, PagingRefusal, ReadBounds,
 };
 
 use crate::document::{DatasetAspect, MetricAspect, RelationshipAspect, Snapshot};
@@ -262,12 +266,13 @@ impl HttpAspectReader {
             property,
             token,
             bounds,
-            limits: PageLimits::DEFAULT,
+            limits: PageLimits::DEFAULT.with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY),
             agent,
         }
     }
 
-    /// Replaces the page size and the entity bound, which default to [`PageLimits::DEFAULT`].
+    /// Replaces the page size, the entity bound and the consecutive-empty-page allowance, which
+    /// default to [`PageLimits::DEFAULT`] raised to [`MAX_CONSECUTIVE_EMPTY`].
     #[must_use]
     pub const fn with_page_limits(mut self, limits: PageLimits) -> Self {
         self.limits = limits;
