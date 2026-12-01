@@ -40,7 +40,7 @@ pub(super) const fn map_on_invalid_comment(
     }
 }
 
-pub(super) fn open_one_rdbms_catalog(settings: &sutura_config::CatalogSettings) -> Result<super::native::Rdbms, String> {
+pub(crate) fn open_one_rdbms_catalog(settings: &sutura_config::CatalogSettings) -> Result<super::native::Rdbms, String> {
     use sutura_catalog_rdbms::AnyDictionaryReader;
 
     let rdbms = settings.rdbms().ok_or_else(|| {

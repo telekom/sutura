@@ -28,6 +28,7 @@ mod collation;
 mod consistency;
 mod metric;
 mod pattern;
+mod precedence;
 mod prefilter_eligibility;
 mod raw_prefilter;
 mod text;
@@ -49,6 +50,7 @@ pub use pattern::{
     DictionaryInclude, DictionaryPattern, DictionarySelection, EmptyTablePolicy, InvalidDictionaryPattern,
     InvalidDictionarySelection, UnsupportedColumnPolicy,
 };
+pub use precedence::CatalogPrecedence;
 pub use unlinked::UnlinkedContribution;
 
 use crate::calendar::TimeRange;

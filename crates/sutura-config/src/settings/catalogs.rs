@@ -105,6 +105,9 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         let settings = settings
             .with_max_definitions_bytes(raw_catalog.max_definitions_bytes)
             .map_err(|cause| SettingsError::Catalog { cause })?;
+        // Every kind, not one mixed pair alone - `#2127`. Infallible: every `u32` is a usable
+        // weight, so there is nothing here for `SettingsError` to refuse.
+        let settings = settings.with_precedence(raw_catalog.precedence);
         entries.push(settings);
     }
     Catalogs::parse(entries).map_err(|cause| SettingsError::Catalog { cause })
