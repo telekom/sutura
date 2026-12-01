@@ -70,14 +70,21 @@ impl Default for PageLimits {
     }
 }
 
+/// How many consecutive pages with zero entities and a live cursor a [`Pager`] allows before
+/// treating the service as stalled. Some platforms (DataHub's aspect-filtered OpenAPI scroll)
+/// return empty pages for entities that lack the requested aspect and advance the cursor over
+/// them; this bound lets the scan proceed while still refusing a truly broken service.
+pub const MAX_CONSECUTIVE_EMPTY: usize = 1_000;
+
 /// Why a paged read was refused. Never carries a cursor: it is endpoint-owned text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PagingRefusal {
     /// The service handed back a cursor it had already handed back, so following it never ends.
     #[error("the service repeated a cursor it had already given")]
     RepeatedCursor,
-    /// A page held no entity and still reported more, so following it never ends.
-    #[error("a page held no entity while it reported more")]
+    /// More than [`MAX_CONSECUTIVE_EMPTY`] pages in a row held no entity while still reporting
+    /// more, so the service appears stalled.
+    #[error("more than {MAX_CONSECUTIVE_EMPTY} consecutive pages held no entity while they reported more")]
     NoProgress,
     /// The entities read passed the bound on one entity kind.
     #[error("more than the {max}-entity bound on one entity kind was read")]
@@ -112,6 +119,7 @@ pub struct Pager {
     cursor: Option<String>,
     followed: HashSet<String>,
     read: usize,
+    consecutive_empty: usize,
 }
 
 impl Pager {
@@ -122,6 +130,7 @@ impl Pager {
             cursor: None,
             followed: HashSet::new(),
             read: 0,
+            consecutive_empty: 0,
         }
     }
 
@@ -137,6 +146,10 @@ impl Pager {
     }
 
     /// Accounts for one page. `Ok(true)` asks for [`Self::cursor`] next, `Ok(false)` ends the list.
+    ///
+    /// Empty pages with a live cursor are allowed up to [`MAX_CONSECUTIVE_EMPTY`] in a row: some
+    /// platforms (DataHub's aspect-filtered scroll) scan through non-matching entities and produce
+    /// empty pages whose cursor still advances. The count resets on any page that carries entities.
     ///
     /// # Errors
     ///
@@ -155,7 +168,12 @@ impl Pager {
             };
         };
         if page.returned == 0 {
-            return Err(PagingRefusal::NoProgress);
+            self.consecutive_empty = self.consecutive_empty.saturating_add(1);
+            if self.consecutive_empty > MAX_CONSECUTIVE_EMPTY {
+                return Err(PagingRefusal::NoProgress);
+            }
+        } else {
+            self.consecutive_empty = 0;
         }
         if self.cursor.as_deref() == Some(next) || self.followed.contains(next) {
             return Err(PagingRefusal::RepeatedCursor);
@@ -217,10 +235,45 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_page_that_reports_more_is_refused_and_an_empty_last_page_is_not() {
-        let mut more = Pager::new(limits(2, 10));
-        assert_eq!(more.advance(page(0, Some("a"), None)), Err(PagingRefusal::NoProgress));
+    fn empty_pages_that_report_more_are_allowed_up_to_the_limit_and_an_empty_last_page_is_not_refused() {
+        // DataHub's aspect-filtered scroll can return many consecutive empty pages (entities that
+        // lack the requested aspect are skipped but still consume a cursor position). The pager
+        // allows up to MAX_CONSECUTIVE_EMPTY of these before refusing.
+        use super::MAX_CONSECUTIVE_EMPTY;
 
+        // Fewer than the limit: each advances the cursor and continues.
+        let mut sliding = Pager::new(limits(2, 10));
+        for i in 0..MAX_CONSECUTIVE_EMPTY {
+            assert_eq!(
+                sliding.advance(page(0, Some(Box::leak(format!("skip-{i}").into_boxed_str())), None)),
+                Ok(true),
+                "empty page {i} should be allowed"
+            );
+        }
+        // One past the limit: refused.
+        assert_eq!(
+            sliding.advance(page(0, Some("overflow"), None)),
+            Err(PagingRefusal::NoProgress)
+        );
+
+        // A non-empty page resets the counter so a new run of empties is allowed.
+        let mut resetting = Pager::new(limits(2, 100));
+        for i in 0..MAX_CONSECUTIVE_EMPTY {
+            assert_eq!(
+                resetting.advance(page(0, Some(Box::leak(format!("pre-{i}").into_boxed_str())), None)),
+                Ok(true)
+            );
+        }
+        assert_eq!(resetting.advance(page(1, Some("real"), None)), Ok(true)); // resets counter
+        for i in 0..MAX_CONSECUTIVE_EMPTY {
+            assert_eq!(
+                resetting.advance(page(0, Some(Box::leak(format!("post-{i}").into_boxed_str())), None)),
+                Ok(true),
+                "post-reset empty page {i} should be allowed"
+            );
+        }
+
+        // An empty LAST page (no cursor) is still not refused.
         let mut last = Pager::new(limits(2, 10));
         assert_eq!(last.advance(page(2, Some("a"), None)), Ok(true));
         assert_eq!(last.advance(page(0, None, None)), Ok(false));

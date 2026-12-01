@@ -59,16 +59,20 @@
 //!
 //! Each entity type is read page by page at [`PageLimits`]' page size (`count`, 1000 by default),
 //! following `scrollId` until a page carries none. The list is whole or the read is refused
-//! ([`HttpReaderError::Paging`]): a scroll id the service repeats, a page with no entity that still
-//! reports more, more than the entity bound (`PageLimits::DEFAULT`'s 100,000) for one entity type,
-//! and a last page that leaves the list short of a reported `total` are each refused, never read as
-//! complete. The scroll id is the service's own text, so it is percent-encoded into the query.
+//! ([`HttpReaderError::Paging`]): a scroll id the service repeats, more than [`MAX_CONSECUTIVE_EMPTY`]
+//! consecutive pages with no entity that still report more, more than the entity bound
+//! (`PageLimits::DEFAULT`'s 100,000) for one entity type, and a last page that leaves the list short
+//! of a reported `total` are each refused, never read as complete. Empty intermediate pages are
+//! allowed up to [`MAX_CONSECUTIVE_EMPTY`] in a row: `DataHub`'s aspect-filtered scroll
+//! (`aspects=schemaMetadata`) scans all entities alphabetically and returns empty pages for entities
+//! that lack the requested aspect, so the first pages of a dataset scroll often carry no entities
+//! even when the catalog holds thousands. The scroll id is the service's own text, so it is
+//! percent-encoded into the query.
 //! **Stated limits: the bound is a constant that [`HttpAspectReader::with_page_limits`] changes in
 //! code and no settings key does, and a list that ends early on a service that reports no `total`
 //! is not caught. Unmeasured: whether a real v3 last page carries a `scrollId` of its own** - the
 //! provisioned tier measured a corpus below `count` and found none. A last page that does is followed
-//! by one more request, and the read completes only if that answers an empty page with none; a
-//! service that keeps handing back a `scrollId` on an empty page is refused as no progress.
+//! by one more request, and the read completes only if that answers an empty page with none.
 //!
 //! # TLS and the endpoint
 //!
