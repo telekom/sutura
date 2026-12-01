@@ -221,25 +221,10 @@ pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, St
     let mut bundle_precedence = Vec::with_capacity(entries.len());
     let mut unlinked = Vec::new();
     let mut unlinked_precedence = Vec::new();
-    #[cfg(feature = "rdbms")]
     let mut allowlists: Vec<NativeAllowlist> = Vec::new();
     for entry in entries {
         let (loaded, allowlist) = entry.catalog.load()?;
-        #[cfg(feature = "rdbms")]
-        if let Some(allowlist) = allowlist {
-            if allowlists
-                .iter()
-                .any(|known: &NativeAllowlist| known.source() == allowlist.source())
-            {
-                return Err(format!(
-                    "source {} has more than one native dictionary authority",
-                    allowlist.source()
-                ));
-            }
-            allowlists.push(allowlist);
-        }
-        #[cfg(not(feature = "rdbms"))]
-        let _ = allowlist;
+        record_allowlist(&mut allowlists, allowlist)?;
         match loaded {
             Loaded::Linked(bundle) => {
                 bundles.push(bundle);
@@ -263,4 +248,31 @@ pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, St
     }
     assemble::assemble_weighted_bounded(&bundles, &bundle_precedence, &unlinked, &unlinked_precedence, bound)
         .map_err(|cause| flatten(&cause))
+}
+
+/// Folds one entry's loaded native dictionary authority (if it declared one) into the running set,
+/// refusing a second authority declared for the same source. A no-op without `rdbms` - `allowlist`
+/// is always `None` there (`NativeAllowlist` is `Infallible`), so this keeps that case from needing
+/// a discard at every call site.
+#[cfg(feature = "rdbms")]
+fn record_allowlist(allowlists: &mut Vec<NativeAllowlist>, allowlist: Option<NativeAllowlist>) -> Result<(), String> {
+    let Some(allowlist) = allowlist else {
+        return Ok(());
+    };
+    if allowlists
+        .iter()
+        .any(|known: &NativeAllowlist| known.source() == allowlist.source())
+    {
+        return Err(format!(
+            "source {} has more than one native dictionary authority",
+            allowlist.source()
+        ));
+    }
+    allowlists.push(allowlist);
+    Ok(())
+}
+
+#[cfg(not(feature = "rdbms"))]
+fn record_allowlist(_allowlists: &mut Vec<NativeAllowlist>, _allowlist: Option<NativeAllowlist>) -> Result<(), String> {
+    Ok(())
 }
