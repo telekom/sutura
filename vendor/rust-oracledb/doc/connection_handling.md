@@ -445,56 +445,93 @@ println!("SESSION_USER: {}", session_user); // SESSION_USER: MYSESSIONUSER
 
 ### <a name="tokenauth"></a> 2.4.3 Token-Based Authentication
 
-Token-Based Authentication allows users to connect to Oracle Database with an
-access token instead of a user name and a password. Rust-oracledb supports
-Open Authorization (OAuth 2.0) tokens and Oracle Cloud Infrastructure (OCI)
-Identity and Access Management (IAM) tokens.
+Token Authentication allows users to connect to a database by using an
+authentication token without having to enter a database username and password.
+The authentication token must be valid for the connection to be successful.
 
-A token is one form of external authentication, which is selected by passing
-an [ExternalAuth](crate::ExternalAuth) to
-[Config::set_external_auth()](crate::Config::set_external_auth) for
-[standalone connections](#standaloneconnection) or to
-[PoolConfig::set_external_auth()](crate::PoolConfig::set_external_auth) for
-[pooled connections](#connpooling). A user name and a password must not be
-supplied. External authentication requires the use of the tcps protocol, so
-an error is raised if the connect string uses any other protocol.
+The two token authentication methods supported by rust-oracledb are
+[Oracle Cloud Infrastructure (OCI) Identity and Access Management (IAM)](#ociiamtokenauth)
+and [Open Authorization (OAuth) 2.0](#oauthtokenauth).
 
-Note that rust-oracledb does not acquire or refresh tokens itself. The token
-supplied in the configuration must be valid at the time the connection is
-established.
+#### <a name="ociiamtokenauth"></a> 2.4.3.1 OCI IAM Token-Based Authentication
 
-**OAuth 2.0 Token-Based Authentication**
+Token-based authentication allows Oracle Cloud Infrastructure (OCI) users to
+authenticate to Oracle Database with Oracle Identity Access Management (IAM)
+tokens.
 
-Supply the access token obtained from the identity provider:
+Your application must obtain a valid security token and its associated
+PEM-encoded private key through your OCI IAM authentication setup whenever it
+needs to create a connection.
+
+Rust-oracledb can use OCI IAM tokens to create standalone connections and
+connection pools.
+
+To create a standalone connection, set the OCI IAM token and the PEM-encoded
+private key in
+[Config::set_token_and_private_key()](crate::Config::set_token_and_private_key).
+For example:
 
 ```rust
-let config = oracledb::Config::default()
-    .set_external_auth(oracledb::ExternalAuth::AccessToken(
-        String::from("eyJhbGciOi..."),
-    ))
-    .set_connect_string("tcps://mydb.example.com:1522/myservice")?;
+let config = Config::default()
+    .set_token_and_private_key(iam_token, private_key_pem)
+    .set_connect_string("localhost:1521/orclpdb")?;
 
 let connection = oracledb::connect(config)?;
 ```
 
-**OCI IAM Token-Based Authentication**
+The token and private key must be non-empty. Rust-oracledb uses the private key
+to sign the authentication request.
 
-Supply the database token along with the private key that corresponds to the
-public key registered with OCI IAM. The private key must be a PEM encoded RSA
-private key, such as the `oci_api_key.pem` file created by `oci setup keys`.
-Rust-oracledb uses it to sign the request that is sent to the database:
+To create a connection pool, set the OCI IAM token and the PEM-encoded
+private key in
+[PoolConfig::set_token_and_private_key()](crate::PoolConfig::set_token_and_private_key).
+For example:
 
 ```rust
-let key_file = "/home/myuser/.oci/oci_api_key.pem";
-let private_key = std::fs::read_to_string(key_file)?;
-let config = oracledb::Config::default()
-    .set_external_auth(oracledb::ExternalAuth::IamToken {
-        token: String::from("eyJhbGciOi..."),
-        private_key,
-    })
-    .set_connect_string("tcps://mydb.example.com:1522/myservice")?;
+let pool_config = PoolConfig::default()
+    .set_token_and_private_key(iam_token, private_key_pem)
+    .set_connect_string("localhost:1521/orclpdb")?;
+
+let pool = oracledb::create_pool(pool_config)?;
+```
+
+#### <a name="oauthtokenauth"></a> 2.4.3.2 OAuth 2.0 Token-Based Authentication
+
+Oracle Cloud Infrastructure (OCI) users can be centrally managed in a Microsoft
+Entra ID service. Open Authorization (OAuth 2.0) token authentication allows
+users to authenticate to Oracle Database using Entra ID OAuth2 tokens. Ensure
+that you have a Microsoft Azure account and your Oracle Database is registered
+with Microsoft Entra ID. See
+[Configuring the Oracle Database for Microsoft Entra ID Integration](#entraid)
+for more information.
+
+Your application must obtain a valid OAuth 2.0 access token from your identity
+provider whenever it needs to create a connection.
+
+Rust-oracledb can use OAuth 2.0 tokens to create standalone connections and
+connection pools.
+
+To create a standalone connection, set the OAuth 2.0 token in
+[Config::set_token()](crate::Config::set_token). For example:
+
+```rust
+let config = Config::default()
+    .set_token(&oauth_token)
+    .set_connect_string("localhost:1521/orclpdb")?;
 
 let connection = oracledb::connect(config)?;
+```
+
+To create a connection pool, set the OAuth 2.0 token in
+[PoolConfig::set_token_and_private_key()](crate::PoolConfig::set_token_and_private_key).
+For example:
+
+```rust
+let pool_config = PoolConfig::default()
+    .set_token(&oauth_token)
+    .set_connect_string("localhost:1521/orclpdb")?;
+
+let pool = oracledb::create_pool(pool_config)?;
 ```
 
 ## <a name="connpooling"></a> 2.5 Connection Pooling
