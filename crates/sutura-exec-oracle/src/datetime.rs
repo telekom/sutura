@@ -96,9 +96,9 @@ impl crate::TokenSessions {
             reason = "the asker's token is what this session authenticates with, so it is handed to the \
                       driver once, here; nothing on this path logs or formats it"
         )]
-        let token = String::from(token.expose_secret());
+        let token = token.expose_secret();
         #[expect(clippy::disallowed_methods, reason = "`TokenSessions::new` asked the packet-trace refusal")]
-        let session = oracledb::connect(self.0.clone().set_external_auth(oracledb::ExternalAuth::AccessToken(token)));
+        let session = oracledb::connect(self.0.clone().set_token(token));
         let session = session.map_err(connect_err)?;
         pin_utc(&session, deadline)?;
         Ok(session)

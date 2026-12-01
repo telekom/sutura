@@ -46,7 +46,6 @@ use crate::db_info::DbInfo;
 use crate::dbobject::DbObjectTypeCache;
 use crate::end_user_security_context::EndUserSecurityContext;
 use crate::error::Error;
-use crate::external_auth;
 use crate::messages::AuthMessage;
 use crate::messages::CommitMessage;
 use crate::messages::ConnectMessage;
@@ -81,7 +80,6 @@ const TTC_SECURITY_CONTEXT_ATTACH_FLAG: u32 = 0x01;
 const TTC_END_USER_SECURITY_CONTEXT_KEY: &str = "ORCL_XS_AUTHZ_CONTEXT";
 
 pub struct Client {
-    iam_auth: Option<(String, String)>,
     transport: Transport,
     caps: capabilities::Capabilities,
     config: Config,
@@ -716,11 +714,14 @@ impl Client {
         let Some(combo_key) = self.combo_key else {
             return Err(Error::no_credentials());
         };
-        let mut temp_config = self
-            .config
-            .clone()
-            .set_password(old_password)
-            .set_new_password(new_password);
+        let Some(user) = self.config.user() else {
+            return Err(Error::no_credentials());
+        };
+        let mut temp_config = self.config.clone().set_new_credentials(
+            user,
+            old_password,
+            new_password,
+        );
         mem::swap(&mut temp_config, &mut self.config);
         let mut auth_message = AuthMessage::new();
         auth_message.set_combo_key(&combo_key);
@@ -773,7 +774,7 @@ impl Client {
         for option in options.iter() {
             match option.connect(self) {
                 Ok(_) => {
-                    return self.connect_phase_two();
+                    return self.connect_phase_two(option.description());
                 }
                 Err(err) => {
                     result = Err(err);
@@ -793,7 +794,9 @@ impl Client {
         address: &Address,
         description: &Description,
     ) -> Result<(), Error> {
-        if self.config.uses_external_auth() && address.protocol() != "tcps" {
+        if self.config.get_auth_type().requires_tcps()
+            && address.protocol() != "tcps"
+        {
             return Err(Error::external_auth_requires_tcps());
         }
         if self.config.native_encryption() && address.protocol() != "tcp" {
@@ -825,7 +828,7 @@ impl Client {
                     redirect_data.split_once('\u{0}')
                 {
                     address = parse_redirect_data(before)?;
-                    if self.config.uses_external_auth()
+                    if self.config.get_auth_type().requires_tcps()
                         && address.protocol() != "tcps"
                     {
                         return Err(Error::external_auth_requires_tcps());
@@ -868,28 +871,23 @@ impl Client {
             self.transport
                 .negotiate_native(self.config.transport_connect_timeout())?;
         }
-
-        // OCI IAM token based authentication requires a header identifying
-        // the service and the address of the database, signed with the
-        // private key supplied in the configuration
-        if let Some(private_key) = self.config.get_private_key_bytes() {
-            let peer_addr = self.transport.peer_addr()?;
-            let host_info = format!("{}:{}", peer_addr.ip(), peer_addr.port());
-            self.iam_auth = Some(external_auth::get_iam_auth(
-                &private_key,
-                description.service_name(),
-                &host_info,
-            )?);
-        }
         Ok(())
     }
 
     /// Performs the second phase of connecting to the database. Any errors
     /// that take place during this phase are returned directly to the caller.
-    pub(crate) fn connect_phase_two(&mut self) -> Result<DbInfo, Error> {
+    pub(crate) fn connect_phase_two(
+        &mut self,
+        description: &Description,
+    ) -> Result<DbInfo, Error> {
         // if fast authentication is possible, use it
         if self.caps.supports_fast_auth() {
             let mut fast_auth_message = FastAuthMessage::new();
+            fast_auth_message.auth_message().prepare_for_logon(
+                &self.transport,
+                &self.config,
+                description,
+            )?;
             self.override_ttc_field_version =
                 constants::FAST_AUTH_TTC_FIELD_VERSION;
             self.process_message(&mut fast_auth_message)?;
@@ -910,6 +908,11 @@ impl Client {
             let mut protocol_message = ProtocolMessage::new();
             let mut data_types_message = DataTypesMessage::new();
             let mut auth_message = AuthMessage::new();
+            auth_message.prepare_for_logon(
+                &self.transport,
+                &self.config,
+                description,
+            )?;
             self.process_message(&mut protocol_message)?;
             self.process_message(&mut data_types_message)?;
             self.caps.set_supports_end_of_response(orig_value);
@@ -1094,14 +1097,6 @@ impl Client {
         result
     }
 
-    /// Returns the header and signature required for OCI IAM token based
-    /// authentication, if a private key was supplied in the configuration.
-    pub(crate) fn iam_auth(&self) -> Option<(&str, &str)> {
-        self.iam_auth
-            .as_ref()
-            .map(|(header, signature)| (header.as_str(), signature.as_str()))
-    }
-
     /// Returns the maximum string size for the database.
     pub(crate) fn max_string_size(&self) -> u32 {
         self.caps.max_string_size()
@@ -1124,7 +1119,6 @@ impl Client {
             caps: Capabilities::new(),
             config,
             combo_key: None,
-            iam_auth: None,
             dbobject_type_cache: DbObjectTypeCache::default(),
             charset_id: 0,
             ncharset_id: 0,

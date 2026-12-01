@@ -84,7 +84,7 @@ mod dial {
             .expect("a loopback connect string parses")
             .set_trust_anchors_pem(pem)
             .expect("an issued certificate is an anchor")
-            .set_external_auth(oracledb::ExternalAuth::AccessToken(String::from(CANARY)))
+            .set_token(CANARY)
     }
 
     /// How often `needle` occurs in `haystack`.
