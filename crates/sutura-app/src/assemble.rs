@@ -457,7 +457,13 @@ fn resolve_metrics(
                 None => {
                     by_name.insert(name, (contribution.precedence, contribution.name.clone(), metric.clone()));
                 }
-                Some((weight, ..)) if contribution.precedence > *weight => {
+                Some((weight, dropped, _)) if contribution.precedence > *weight => {
+                    tracing::info!(
+                        metric = %name,
+                        winner = %contribution.name,
+                        dropped = %dropped,
+                        "mixed-catalog precedence override"
+                    );
                     by_name.insert(name, (contribution.precedence, contribution.name.clone(), metric.clone()));
                 }
                 Some((weight, ..)) if contribution.precedence < *weight => {}
@@ -502,7 +508,14 @@ where
                 None => {
                     by_key.insert(key, (contribution.precedence, contribution.name.clone(), value));
                 }
-                Some((weight, ..)) if contribution.precedence > *weight => {
+                Some((weight, dropped, _)) if contribution.precedence > *weight => {
+                    tracing::info!(
+                        element = %key,
+                        ?kind,
+                        winner = %contribution.name,
+                        dropped = %dropped,
+                        "mixed-catalog precedence override"
+                    );
                     by_key.insert(key, (contribution.precedence, contribution.name.clone(), value));
                 }
                 Some((weight, ..)) if contribution.precedence < *weight => {}

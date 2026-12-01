@@ -489,6 +489,13 @@ explicitly, and declaring it shows up in a diff.
 refused, always. Two definitions of one number is the failure this whole system exists to prevent, and
 letting configuration pick a winner would put that choice outside review.
 
+**Amended by [Mixed catalog precedence](20261201063930-mixed-catalog-precedence.md):** that holds
+within one catalog `kind`. A deployment mixing kinds (rdbms/datahub/markdown together) now declares
+a per-kind weight, and a collision between two DIFFERENT kinds' definitions of the same metric or
+element resolves to the higher weight rather than refusing - still refused, unchanged, at equal
+weight. The absolute statement above is this record's for a single kind; the new record states the
+narrower rule for a mix and its own limits.
+
 **Declared-and-empty stays distinct from not-declared**, which the capability model already handles: a
 source that declares descriptions and has none for a particular model is fine and says nothing; a source
 that never declared them cannot contribute one.
