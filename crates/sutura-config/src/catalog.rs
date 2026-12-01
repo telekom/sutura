@@ -712,4 +712,7 @@ mod tests;
 mod description_relations_tests;
 
 #[cfg(test)]
+mod precedence_tests;
+
+#[cfg(test)]
 mod bound_tests;
