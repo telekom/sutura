@@ -98,6 +98,12 @@ const TOOLING_ONLY_PATHS: &[&str] = &[
     "xtask/**",
     "nix/actionlint.nix",
     "nix/patches/actionlint/**",
+    // The slide deck's npm derivation. `areas::DOCS_ONLY`'s comment already covers why this sets
+    // no AREA (it lands in `deps_closure`, which starts the dependency-cache job and nothing
+    // else) - but that reasoning never reached this, the separate CATEGORY classifier, so a
+    // Dependabot npm bump here fell through to "matches no category" and forced `core = true`,
+    // selecting every QA suite including unrelated VM suites (telekom/sutura#2124).
+    "nix/slides.nix",
     "REUSE.toml",
     ".github/actionlint.yaml",
     "clippy.toml",
@@ -574,6 +580,16 @@ mod tests {
         let cats = selected(&["REUSE.toml", "VENDOR.md", "xtask/src/text.rs"]);
         assert!(!cats.core && cats.selected.is_empty());
         assert!(selected(&["nix/postgres-tier.nix"]).core);
+    }
+
+    #[test]
+    fn a_slides_npm_bump_selects_no_category() {
+        let cats = selected(&[
+            "nix/slides.nix",
+            "slides/2026-introducing-sutura/package.json",
+            "slides/2026-introducing-sutura/package-lock.json",
+        ]);
+        assert!(!cats.core && cats.selected.is_empty());
     }
 
     #[test]
