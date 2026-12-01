@@ -615,14 +615,12 @@ pkgs.testers.runNixOSTest {
         finally:
             apply(saved)
         assert get("networkpolicy/" + policy)["spec"] == saved["spec"]
-        eventually(lambda: not tcp(pod, address, port), 30)
+        # Wait for a stable run of denials, not just one: the CNI's netpol controller
+        # converges per node, so a single denied probe does not prove enforcement has
+        # settled on every node a recheck might land on (#2130).
+        eventually(lambda: all(not tcp(pod, address, port) for _ in range(3)), 30)
         for _ in range(3):
-            # A bare assert here raced enforcement propagation across nodes: the single
-            # `eventually` above returns on the FIRST denied probe, but the CNI's netpol
-            # controller converges per node, so a probe and its target scheduled on different
-            # nodes could still see one more transient accept before the recheck below settles
-            # (#2130, observed on #2124 as a stray TCP success, not a stale address).
-            eventually(lambda: not tcp(pod, address, port), 10)
+            assert not tcp(pod, address, port), (identity(pod), address, port, policy)
         denied_observations.append([identity(pod), address, port, policy])
         evidence["denied"] = denied_observations
 
