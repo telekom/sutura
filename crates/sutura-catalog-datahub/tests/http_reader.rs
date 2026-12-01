@@ -600,6 +600,33 @@ mod tests {
         assert_eq!(paging_cause(&error), ("dataset", PagingRefusal::NoProgress));
     }
 
+    /// **The reader as shipped rides out a run of empty pages** (`github.com/telekom/sutura#2135`).
+    ///
+    /// `DataHub`'s aspect-filtered scroll skips entities without the aspect, so it answers runs of
+    /// empty pages whose cursor still advances. Built through the plain constructor, with no
+    /// `with_page_limits`, so this pins the allowance [`HttpAspectReader::new`] actually ships.
+    ///
+    /// RED/GREEN mutation: construct the reader with `PageLimits::DEFAULT` instead of opting into
+    /// `MAX_CONSECUTIVE_EMPTY` - the first empty page is refused as `NoProgress`.
+    #[test]
+    fn the_shipped_reader_follows_a_run_of_empty_pages() {
+        let server = FakeServer::start(vec![
+            Scripted::ok(&datasets_of(&["d1"], Some("s-1"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-2"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-3"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-4"), None)),
+            Scripted::ok(&datasets_of(&["d2"], None, None)),
+            Scripted::ok(&relationship_between("d1", "d2")),
+            Scripted::ok(&metrics_of(&[], None)),
+        ]);
+        let snapshot = reader(&server, 10, GENEROUS_CAP)
+            .read()
+            .expect("empty pages inside the shipped allowance are followed");
+        drop(server.finish());
+        let datasets: Vec<_> = snapshot.datasets().iter().map(|dataset| dataset.table().to_owned()).collect();
+        assert_eq!(datasets, ["d1", "d2"]);
+    }
+
     /// **The shared deadline holds on a page after the first, not only between entity kinds.**
     ///
     /// A one-second budget and a first `dataset` page that carries a scroll id and is delayed past it:
