@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use sutura_domain::catalog::CatalogPrecedence;
 use sutura_domain::catalog::{DefinitionsByteBound, InvalidDefinitionsByteBound};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
@@ -146,6 +147,32 @@ impl CatalogKind {
             Self::OpenApi => "openapi",
         }
     }
+
+    /// The precedence weight a catalog of this kind opens with when `catalogs[].precedence` is
+    /// absent - `github.com/telekom/sutura#2127`.
+    ///
+    /// **A service-backed kind outranks a document kind, which outranks the local/markdown
+    /// fallback**, so a deployment mixing kinds for the first time (nobody wrote `precedence:`
+    /// anywhere) keeps today's single-kind behaviour unless two declared catalogs actually
+    /// collide on the same entity - an existing config with no collision is unaffected either way.
+    /// [`Self::Markdown`] is lowest because it is the one every build can always open, the
+    /// fallback/local-override position; [`Self::Rdbms`] sits above the document kinds because a
+    /// live dictionary read is closer to ground truth than an authored document. Two kinds sharing
+    /// one weight by this default (`Okf`/`DataContract`, and `Datahub`/`Openmetadata`/`Cube`) is
+    /// intentional - those pairs are not expected to collide in one deployment, and if they do, the
+    /// equal-weight refusal in `sutura-app` fires exactly as it would for any genuinely
+    /// undecidable pair.
+    #[inline]
+    #[must_use]
+    pub const fn default_precedence(self) -> CatalogPrecedence {
+        match self {
+            Self::Markdown => CatalogPrecedence::new(0),
+            Self::Okf | Self::DataContract => CatalogPrecedence::new(10),
+            Self::Rdbms => CatalogPrecedence::new(20),
+            Self::OpenApi => CatalogPrecedence::new(30),
+            Self::Datahub | Self::Openmetadata | Self::Cube => CatalogPrecedence::new(40),
+        }
+    }
 }
 
 /// Where the definitions and the data are, and what the resulting bundle is called.
@@ -192,6 +219,11 @@ pub struct CatalogSettings {
     definitions_bound: DefinitionsByteBound,
     /// `catalog.kind: rdbms` only, all or nothing. `None` for every other kind.
     rdbms: Option<RdbmsSettings>,
+    /// `github.com/telekom/sutura#2127` - every kind, not one mixed pair alone: which contributor
+    /// wins a same-entity collision in a mixed-kind deployment. [`Self::parse_optional`] fills
+    /// [`CatalogKind::default_precedence`] for the entry's kind; [`Self::with_precedence`]
+    /// overrides it when `catalogs[].precedence` is written.
+    precedence: CatalogPrecedence,
 }
 
 /// Why a catalog configuration is not usable.
@@ -276,6 +308,16 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `platforms`, a key nothing would read.
     #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformsOnOtherKind { name: SourceName },
+    /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
+    /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
+    /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
+    /// written weight would silently do nothing, which is the one thing a configuration key must
+    /// never do.
+    #[error(
+        "`catalogs.{name}.precedence` is set, but every declared catalog is `kind: {kind}` - precedence only resolves a \
+         collision between catalogs of different kinds, remove the key or declare a second kind"
+    )]
+    PrecedenceOnSingleKind { name: SourceName, kind: &'static str },
 }
 
 impl CatalogSettings {
@@ -334,7 +376,26 @@ impl CatalogSettings {
             refresh_seconds: None,
             definitions_bound: DefinitionsByteBound::default(),
             rdbms: None,
+            precedence: kind.default_precedence(),
         })
+    }
+
+    /// Overrides this entry's precedence weight - `#2127`. `None` (what [`Self::parse_optional`]
+    /// starts at) keeps [`CatalogKind::default_precedence`] for the declared kind; infallible,
+    /// because every `u32` is a usable weight.
+    #[must_use]
+    pub const fn with_precedence(mut self, precedence: Option<u32>) -> Self {
+        if let Some(weight) = precedence {
+            self.precedence = CatalogPrecedence::new(weight);
+        }
+        self
+    }
+
+    /// The resolved precedence weight - always a value, defaulted per [`CatalogKind`] when the
+    /// deployment wrote none.
+    #[inline]
+    pub const fn precedence(&self) -> CatalogPrecedence {
+        self.precedence
     }
 
     /// The interval a catalog declared without `refresh_seconds` is re-read at - fifteen minutes.
@@ -592,6 +653,17 @@ impl Catalogs {
                 name: first.name().clone(),
                 cause,
             })?;
+            let first_kind = first.kind();
+            if entries.iter().all(|entry| entry.kind() == first_kind)
+                && let Some(overridden) = entries
+                    .iter()
+                    .find(|entry| entry.precedence() != first_kind.default_precedence())
+            {
+                return Err(InvalidCatalogSettings::PrecedenceOnSingleKind {
+                    name: overridden.name().clone(),
+                    kind: first_kind.as_str(),
+                });
+            }
         }
         Ok(Self { entries })
     }
@@ -638,6 +710,9 @@ mod tests;
 
 #[cfg(test)]
 mod description_relations_tests;
+
+#[cfg(test)]
+mod precedence_tests;
 
 #[cfg(test)]
 mod bound_tests;

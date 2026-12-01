@@ -24,8 +24,10 @@ a page here. [Inbound identity](integrations/identity.md) describes how sutura v
 | [Wren](integrations/catalogs/wren.md)                  | none: an import command | A markdown catalog to review                  |
 
 A catalog that supplies part of the model declares the rest as absent. A catalog without metrics
-answers no certified question. One deployment uses catalogs of one kind. Several entries of that
-kind make one catalog.
+answers no certified question. A deployment may declare catalogs of more than one `kind` at once;
+a `precedence` weight per kind then resolves a collision between two kinds' definitions of the
+same model or metric, favouring the higher weight, and refuses a collision at equal weight.
+Several entries of one kind make one catalog of that kind.
 
 ### Catalog settings
 

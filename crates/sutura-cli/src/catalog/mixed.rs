@@ -1,0 +1,294 @@
+//! Mixed-kind catalogs: a deployment declaring more than one `catalog.kind`, composed by each
+//! entry's configured `catalogs.<name>.precedence` weight - see `catalog.rs`'s module header for
+//! why a deployment may mix kinds at all and how a collision between two contributors resolves.
+
+#[cfg(feature = "cube")]
+use super::open_one_cube_catalog;
+#[cfg(feature = "datahub")]
+use super::open_one_datahub_catalog;
+#[cfg(feature = "openmetadata")]
+use super::open_one_openmetadata_catalog;
+use super::{
+    LocalCatalog, OpenedCatalogs, flatten, open_one_data_contract_catalog, open_one_markdown_catalog, open_one_okf_catalog,
+};
+#[cfg(feature = "rdbms")]
+use super::{native, rdbms::open_one_rdbms_catalog, refuse_oracle_dictionaries};
+use sutura_app::assemble;
+use sutura_domain::catalog::{CatalogPrecedence, DefinitionsByteBound, UnlinkedContribution};
+use sutura_domain::pinned::PinnedDefinitions;
+
+/// One opened catalog inside a [`super::OpenedCatalogs::Mixed`] deployment, paired with its
+/// configured `catalogs.<name>.precedence` weight.
+#[derive(Debug)]
+pub(crate) struct MixedEntry {
+    pub(crate) precedence: CatalogPrecedence,
+    pub(crate) catalog: MixedCatalog,
+}
+
+/// The single opened catalog types a mixed deployment may combine - one arm per
+/// [`super::OpenedCatalogs`] kind except `Mixed` itself, since nesting is meaningless.
+#[derive(Debug)]
+pub(crate) enum MixedCatalog {
+    Markdown(LocalCatalog),
+    Okf(sutura_catalog_okf::OkfCatalog),
+    DataContract(sutura_catalog_datacontract::DataContractCatalog),
+    #[cfg(feature = "datahub")]
+    Datahub(sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>),
+    #[cfg(feature = "openmetadata")]
+    Openmetadata(sutura_catalog_openmetadata::OpenMetadataCatalog<sutura_catalog_openmetadata::http::HttpSnapshotReader>),
+    #[cfg(feature = "cube")]
+    Cube(sutura_catalog_cube::CubeCatalog<sutura_catalog_cube::http::HttpMetaReader>),
+    #[cfg(feature = "openapi")]
+    OpenApi(Box<crate::openapi::OpenApiSource>),
+    #[cfg(feature = "rdbms")]
+    Rdbms(native::Rdbms),
+}
+
+/// A loaded RDBMS entry's native dictionary authority, when it declares one - `Infallible` so a
+/// build without `rdbms` still compiles `MixedCatalog::load`'s signature, never constructing one.
+#[cfg(feature = "rdbms")]
+type NativeAllowlist = sutura_catalog_rdbms::NativeAllowlist;
+#[cfg(not(feature = "rdbms"))]
+type NativeAllowlist = core::convert::Infallible;
+
+/// A catalog entry's load result before composition - Markdown stays unlinked so its declarations
+/// can still resolve against every other contributor in the mix, exactly as the rdbms+markdown-only
+/// path this generalizes did via `read_unlinked` (ADR `20261111160749`); every other kind self-links.
+#[derive(Debug)]
+enum Loaded {
+    Linked(PinnedDefinitions),
+    Unlinked(UnlinkedContribution),
+}
+
+/// One mixed-kind catalog's load result: its bundle, plus a native dictionary authority when the
+/// entry is an RDBMS catalog that declares one.
+type MixedLoad = Result<(Loaded, Option<NativeAllowlist>), String>;
+
+impl MixedCatalog {
+    fn definitions_bound(&self) -> DefinitionsByteBound {
+        use sutura_domain::pinned::SemanticCatalog as _;
+        match self {
+            Self::Markdown(catalog) => catalog.definitions_bound(),
+            Self::Okf(catalog) => catalog.definitions_bound(),
+            Self::DataContract(catalog) => catalog.definitions_bound(),
+            #[cfg(feature = "datahub")]
+            Self::Datahub(catalog) => catalog.definitions_bound(),
+            #[cfg(feature = "openmetadata")]
+            Self::Openmetadata(catalog) => catalog.definitions_bound(),
+            #[cfg(feature = "cube")]
+            Self::Cube(catalog) => catalog.definitions_bound(),
+            #[cfg(feature = "openapi")]
+            Self::OpenApi(catalog) => catalog.definitions_bound(),
+            #[cfg(feature = "rdbms")]
+            Self::Rdbms(catalog) => catalog.definitions_bound(),
+        }
+    }
+
+    /// Loads this one catalog - Markdown stays unlinked so it keeps composing over every other
+    /// contributor's models, and an RDBMS entry loads through `load_with_allowlist`, so
+    /// `load_mixed` can still check every model in the mix against its native dictionary
+    /// authority, the one check this general path preserves from the path it replaces.
+    fn load(&self) -> MixedLoad {
+        use sutura_domain::pinned::SemanticCatalog as _;
+        match self {
+            Self::Markdown(catalog) => catalog
+                .read_unlinked()
+                .map(|contribution| (Loaded::Unlinked(contribution), None))
+                .map_err(|cause| flatten(&cause)),
+            Self::Okf(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            Self::DataContract(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            #[cfg(feature = "datahub")]
+            Self::Datahub(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            #[cfg(feature = "openmetadata")]
+            Self::Openmetadata(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            #[cfg(feature = "cube")]
+            Self::Cube(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            #[cfg(feature = "openapi")]
+            Self::OpenApi(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            #[cfg(feature = "rdbms")]
+            Self::Rdbms(catalog) => catalog
+                .load_with_allowlist()
+                .map(|(bundle, allowlist)| (Loaded::Linked(bundle), allowlist))
+                .map_err(|cause| flatten(&cause)),
+        }
+    }
+}
+
+/// Opens every declared entry of a multi-kind deployment, each through its own single-kind opener,
+/// paired with its configured `catalogs.<name>.precedence` weight.
+pub(crate) fn open_mixed_catalogs(
+    catalogs: &sutura_config::Catalogs,
+    outbound: Option<&sutura_tls::Declared>,
+) -> Result<OpenedCatalogs, String> {
+    #[cfg(not(any(feature = "datahub", feature = "openmetadata", feature = "cube", feature = "openapi")))]
+    let _: Option<&sutura_tls::Declared> = outbound;
+    #[cfg(feature = "rdbms")]
+    refuse_oracle_dictionaries(catalogs, cfg!(feature = "oracle"))?;
+    let entries = catalogs
+        .each()
+        .map(|settings| {
+            let catalog = match settings.kind() {
+                sutura_config::CatalogKind::Markdown => MixedCatalog::Markdown(open_one_markdown_catalog(settings)?),
+                sutura_config::CatalogKind::Okf => MixedCatalog::Okf(open_one_okf_catalog(settings)?),
+                sutura_config::CatalogKind::DataContract => MixedCatalog::DataContract(open_one_data_contract_catalog(settings)?),
+                #[cfg(feature = "datahub")]
+                sutura_config::CatalogKind::Datahub => MixedCatalog::Datahub(open_one_datahub_catalog(settings, outbound)?),
+                #[cfg(not(feature = "datahub"))]
+                sutura_config::CatalogKind::Datahub => {
+                    return Err(String::from(
+                        "catalog.kind: datahub names a metadata adapter this binary was not built to link - build \
+                         sutura-cli with --features datahub, or declare markdown catalogs",
+                    ));
+                }
+                #[cfg(feature = "openmetadata")]
+                sutura_config::CatalogKind::Openmetadata => {
+                    MixedCatalog::Openmetadata(open_one_openmetadata_catalog(settings, outbound)?)
+                }
+                #[cfg(not(feature = "openmetadata"))]
+                sutura_config::CatalogKind::Openmetadata => {
+                    return Err(String::from(
+                        "catalog.kind: openmetadata names a metadata adapter this binary was not built to link - \
+                         build sutura-cli with --features openmetadata, or declare markdown catalogs",
+                    ));
+                }
+                #[cfg(feature = "cube")]
+                sutura_config::CatalogKind::Cube => MixedCatalog::Cube(open_one_cube_catalog(settings, outbound)?),
+                #[cfg(not(feature = "cube"))]
+                sutura_config::CatalogKind::Cube => {
+                    return Err(String::from(
+                        "catalog.kind: cube names a metadata adapter this binary was not built to link - \
+                         build sutura-cli with --features cube, or declare markdown catalogs",
+                    ));
+                }
+                #[cfg(feature = "openapi")]
+                sutura_config::CatalogKind::OpenApi => MixedCatalog::OpenApi(Box::new(crate::openapi::open(settings, outbound)?)),
+                #[cfg(not(feature = "openapi"))]
+                sutura_config::CatalogKind::OpenApi => {
+                    return Err(String::from(
+                        "catalog.kind: openapi names an EXPERIMENTAL metadata adapter this binary was not built to link - \
+                         build sutura-cli with --features openapi, or declare markdown catalogs",
+                    ));
+                }
+                #[cfg(feature = "rdbms")]
+                sutura_config::CatalogKind::Rdbms => {
+                    // A mixed deployment keeps the restriction the single-kind `native::open` path
+                    // (replaced by this general one) held: RDBMS only joins a mix as a declared
+                    // native dictionary selection, never the live documentation-schema reader, so a
+                    // mix's RDBMS contribution is always the physical dictionary a native allowlist
+                    // can check every other contributor's models against (`load_mixed` below) -
+                    // `github.com/telekom/sutura#2127`.
+                    if settings.rdbms().is_none_or(|rdbms| rdbms.native_selection().is_none()) {
+                        return Err(format!(
+                            "`catalogs.{}` is `kind: rdbms` in a mixed-kind deployment without a native dictionary \
+                             selection - a mixed deployment only accepts RDBMS as a declared native selection; \
+                             declare `catalogs.{}.rdbms.native_selection` or keep this catalog's kind alone",
+                            settings.name(),
+                            settings.name()
+                        ));
+                    }
+                    MixedCatalog::Rdbms(open_one_rdbms_catalog(settings)?)
+                }
+                #[cfg(not(feature = "rdbms"))]
+                sutura_config::CatalogKind::Rdbms => {
+                    return Err(String::from(
+                        "catalog.kind: rdbms names a metadata adapter this binary was not built to link - build \
+                         sutura-cli with --features rdbms, or declare markdown catalogs",
+                    ));
+                }
+            };
+            Ok(MixedEntry {
+                precedence: settings.precedence(),
+                catalog,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(OpenedCatalogs::Mixed(entries))
+}
+
+/// Loads every entry of a mixed deployment and composes them weighted by each entry's configured
+/// precedence - a higher weight's definition silently wins a collision, equal weight on an actual
+/// collision is a typed refusal naming both sources, per `sutura_app::assemble::assemble_weighted_bounded`.
+/// Markdown entries stay unlinked through this load, so they keep composing over models declared
+/// by every other kind in the mix (the #2127 motivating case) rather than needing to stand alone.
+///
+/// Any RDBMS entry's native dictionary authority allowlist (if declared) is still checked against
+/// every model in the composed mix, linked or unlinked - the one check this general path keeps
+/// from the rdbms+markdown-only path it replaces.
+pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, String> {
+    let bound = DefinitionsByteBound::composed(entries.iter().map(|entry| entry.catalog.definitions_bound()));
+    let mut bundles = Vec::with_capacity(entries.len());
+    let mut unlinked = Vec::new();
+    let mut allowlists: Vec<NativeAllowlist> = Vec::new();
+    for entry in entries {
+        let (loaded, allowlist) = entry.catalog.load()?;
+        record_allowlist(&mut allowlists, allowlist)?;
+        match loaded {
+            Loaded::Linked(bundle) => bundles.push((bundle, entry.precedence)),
+            Loaded::Unlinked(contribution) => unlinked.push((contribution, entry.precedence)),
+        }
+    }
+    #[cfg(feature = "rdbms")]
+    for allowlist in &allowlists {
+        for model in bundles
+            .iter()
+            .flat_map(|(bundle, _)| bundle.definitions().models().values())
+            .chain(unlinked.iter().flat_map(|(contribution, _)| contribution.models()))
+        {
+            allowlist.check_model(model).map_err(|cause| flatten(&cause))?;
+        }
+    }
+    assemble::assemble_weighted_bounded(&bundles, &unlinked, bound).map_err(|cause| flatten(&cause))
+}
+
+/// Folds one entry's loaded native dictionary authority (if it declared one) into the running set,
+/// refusing a second authority declared for the same source. A no-op without `rdbms` - `allowlist`
+/// is always `None` there (`NativeAllowlist` is `Infallible`), so this keeps that case from needing
+/// a discard at every call site.
+#[cfg(feature = "rdbms")]
+fn record_allowlist(allowlists: &mut Vec<NativeAllowlist>, allowlist: Option<NativeAllowlist>) -> Result<(), String> {
+    let Some(allowlist) = allowlist else {
+        return Ok(());
+    };
+    if allowlists
+        .iter()
+        .any(|known: &NativeAllowlist| known.source() == allowlist.source())
+    {
+        return Err(format!(
+            "source {} has more than one native dictionary authority",
+            allowlist.source()
+        ));
+    }
+    allowlists.push(allowlist);
+    Ok(())
+}
+
+#[cfg(not(feature = "rdbms"))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "mirrors the rdbms-enabled signature above, the shared call site's single `?`"
+)]
+#[expect(
+    clippy::missing_const_for_fn,
+    reason = "mirrors the rdbms-enabled signature above, which cannot be const"
+)]
+fn record_allowlist(_allowlists: &mut Vec<NativeAllowlist>, _allowlist: Option<NativeAllowlist>) -> Result<(), String> {
+    Ok(())
+}
