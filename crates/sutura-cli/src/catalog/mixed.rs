@@ -14,7 +14,7 @@ use super::{
 #[cfg(feature = "rdbms")]
 use super::{native, rdbms::open_one_rdbms_catalog, refuse_oracle_dictionaries};
 use sutura_app::assemble;
-use sutura_domain::catalog::DefinitionsByteBound;
+use sutura_domain::catalog::{DefinitionsByteBound, UnlinkedContribution};
 use sutura_domain::pinned::PinnedDefinitions;
 
 /// One opened catalog inside a [`super::OpenedCatalogs::Mixed`] deployment, paired with its
@@ -51,9 +51,18 @@ type NativeAllowlist = sutura_catalog_rdbms::NativeAllowlist;
 #[cfg(not(feature = "rdbms"))]
 type NativeAllowlist = core::convert::Infallible;
 
+/// A catalog entry's load result before composition - Markdown stays unlinked so its declarations
+/// can still resolve against every other contributor in the mix, exactly as the rdbms+markdown-only
+/// path this generalizes did via `read_unlinked` (ADR `20261111160749`); every other kind self-links.
+#[derive(Debug)]
+enum Loaded {
+    Linked(PinnedDefinitions),
+    Unlinked(UnlinkedContribution),
+}
+
 /// One mixed-kind catalog's load result: its bundle, plus a native dictionary authority when the
 /// entry is an RDBMS catalog that declares one.
-type MixedLoad = Result<(PinnedDefinitions, Option<NativeAllowlist>), String>;
+type MixedLoad = Result<(Loaded, Option<NativeAllowlist>), String>;
 
 impl MixedCatalog {
     fn definitions_bound(&self) -> DefinitionsByteBound {
@@ -75,25 +84,50 @@ impl MixedCatalog {
         }
     }
 
-    /// Loads this one catalog - an RDBMS entry through `load_with_allowlist`, so `load_mixed` can
-    /// still check every model in the mix against its native dictionary authority, the one check
-    /// this general path preserves from the rdbms+markdown-only path it replaces.
+    /// Loads this one catalog - Markdown stays unlinked so it keeps composing over every other
+    /// contributor's models, and an RDBMS entry loads through `load_with_allowlist`, so
+    /// `load_mixed` can still check every model in the mix against its native dictionary
+    /// authority, the one check this general path preserves from the path it replaces.
     fn load(&self) -> MixedLoad {
         use sutura_domain::pinned::SemanticCatalog as _;
         match self {
-            Self::Markdown(catalog) => catalog.load().map(|bundle| (bundle, None)).map_err(|cause| flatten(&cause)),
-            Self::Okf(catalog) => catalog.load().map(|bundle| (bundle, None)).map_err(|cause| flatten(&cause)),
-            Self::DataContract(catalog) => catalog.load().map(|bundle| (bundle, None)).map_err(|cause| flatten(&cause)),
+            Self::Markdown(catalog) => catalog
+                .read_unlinked()
+                .map(|contribution| (Loaded::Unlinked(contribution), None))
+                .map_err(|cause| flatten(&cause)),
+            Self::Okf(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            Self::DataContract(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
             #[cfg(feature = "datahub")]
-            Self::Datahub(catalog) => catalog.load().map(|bundle| (bundle, None)).map_err(|cause| flatten(&cause)),
+            Self::Datahub(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
             #[cfg(feature = "openmetadata")]
-            Self::Openmetadata(catalog) => catalog.load().map(|bundle| (bundle, None)).map_err(|cause| flatten(&cause)),
+            Self::Openmetadata(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
             #[cfg(feature = "cube")]
-            Self::Cube(catalog) => catalog.load().map(|bundle| (bundle, None)).map_err(|cause| flatten(&cause)),
+            Self::Cube(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
             #[cfg(feature = "openapi")]
-            Self::OpenApi(catalog) => catalog.load().map(|bundle| (bundle, None)).map_err(|cause| flatten(&cause)),
+            Self::OpenApi(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
             #[cfg(feature = "rdbms")]
-            Self::Rdbms(catalog) => catalog.load_with_allowlist().map_err(|cause| flatten(&cause)),
+            Self::Rdbms(catalog) => catalog
+                .load_with_allowlist()
+                .map(|(bundle, allowlist)| (Loaded::Linked(bundle), allowlist))
+                .map_err(|cause| flatten(&cause)),
         }
     }
 }
@@ -175,18 +209,22 @@ pub(crate) fn open_mixed_catalogs(
 /// Loads every entry of a mixed deployment and composes them weighted by each entry's configured
 /// precedence - a higher weight's definition silently wins a collision, equal weight on an actual
 /// collision is a typed refusal naming both sources, per `sutura_app::assemble::assemble_weighted_bounded`.
+/// Markdown entries stay unlinked through this load, so they keep composing over models declared
+/// by every other kind in the mix (the #2127 motivating case) rather than needing to stand alone.
 ///
 /// Any RDBMS entry's native dictionary authority allowlist (if declared) is still checked against
-/// every model in the composed mix, not only against markdown - the one check this general path
-/// keeps from the rdbms+markdown-only path it replaces.
+/// every model in the composed mix, linked or unlinked - the one check this general path keeps
+/// from the rdbms+markdown-only path it replaces.
 pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, String> {
     let bound = DefinitionsByteBound::composed(entries.iter().map(|entry| entry.catalog.definitions_bound()));
     let mut bundles = Vec::with_capacity(entries.len());
-    let mut precedence = Vec::with_capacity(entries.len());
+    let mut bundle_precedence = Vec::with_capacity(entries.len());
+    let mut unlinked = Vec::new();
+    let mut unlinked_precedence = Vec::new();
     #[cfg(feature = "rdbms")]
     let mut allowlists: Vec<NativeAllowlist> = Vec::new();
     for entry in entries {
-        let (bundle, allowlist) = entry.catalog.load()?;
+        let (loaded, allowlist) = entry.catalog.load()?;
         #[cfg(feature = "rdbms")]
         if let Some(allowlist) = allowlist {
             if allowlists
@@ -202,14 +240,27 @@ pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, St
         }
         #[cfg(not(feature = "rdbms"))]
         let _ = allowlist;
-        bundles.push(bundle);
-        precedence.push(entry.precedence);
+        match loaded {
+            Loaded::Linked(bundle) => {
+                bundles.push(bundle);
+                bundle_precedence.push(entry.precedence);
+            }
+            Loaded::Unlinked(contribution) => {
+                unlinked.push(contribution);
+                unlinked_precedence.push(entry.precedence);
+            }
+        }
     }
     #[cfg(feature = "rdbms")]
     for allowlist in &allowlists {
-        for model in bundles.iter().flat_map(|bundle| bundle.definitions().models().values()) {
+        for model in bundles
+            .iter()
+            .flat_map(|bundle| bundle.definitions().models().values())
+            .chain(unlinked.iter().flat_map(UnlinkedContribution::models))
+        {
             allowlist.check_model(model).map_err(|cause| flatten(&cause))?;
         }
     }
-    assemble::assemble_weighted_bounded(&bundles, &precedence, &[], &[], bound).map_err(|cause| flatten(&cause))
+    assemble::assemble_weighted_bounded(&bundles, &bundle_precedence, &unlinked, &unlinked_precedence, bound)
+        .map_err(|cause| flatten(&cause))
 }
