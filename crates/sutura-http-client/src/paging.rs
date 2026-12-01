@@ -70,10 +70,12 @@ impl Default for PageLimits {
     }
 }
 
-/// How many consecutive pages with zero entities and a live cursor a [`Pager`] allows before
-/// treating the service as stalled. Some platforms (DataHub's aspect-filtered OpenAPI scroll)
-/// return empty pages for entities that lack the requested aspect and advance the cursor over
-/// them; this bound lets the scan proceed while still refusing a truly broken service.
+/// How many consecutive empty pages with a live cursor a [`Pager`] allows before treating the
+/// service as stalled.
+///
+/// Some platforms (`DataHub`'s aspect-filtered `OpenAPI` scroll) return empty pages for entities
+/// that lack the requested aspect and advance the cursor over them; this bound lets the scan
+/// proceed while still refusing a truly broken service.
 pub const MAX_CONSECUTIVE_EMPTY: usize = 1_000;
 
 /// Why a paged read was refused. Never carries a cursor: it is endpoint-owned text.
@@ -148,7 +150,7 @@ impl Pager {
     /// Accounts for one page. `Ok(true)` asks for [`Self::cursor`] next, `Ok(false)` ends the list.
     ///
     /// Empty pages with a live cursor are allowed up to [`MAX_CONSECUTIVE_EMPTY`] in a row: some
-    /// platforms (DataHub's aspect-filtered scroll) scan through non-matching entities and produce
+    /// platforms (`DataHub`'s aspect-filtered scroll) scan through non-matching entities and produce
     /// empty pages whose cursor still advances. The count resets on any page that carries entities.
     ///
     /// # Errors
@@ -236,9 +238,12 @@ mod tests {
 
     #[test]
     fn empty_pages_that_report_more_are_allowed_up_to_the_limit_and_an_empty_last_page_is_not_refused() {
-        // DataHub's aspect-filtered scroll can return many consecutive empty pages (entities that
-        // lack the requested aspect are skipped but still consume a cursor position). The pager
-        // allows up to MAX_CONSECUTIVE_EMPTY of these before refusing.
+        // Supersedes `an_empty_page_that_reports_more_is_refused_and_an_empty_last_page_is_not`:
+        // that test pinned the OLD behaviour (refuse on the first empty page with a live cursor),
+        // which this change intentionally replaces - see `Weakens-Test:` on the commit that renamed
+        // it. DataHub's aspect-filtered scroll can return many consecutive empty pages (entities
+        // that lack the requested aspect are skipped but still consume a cursor position). The
+        // pager allows up to MAX_CONSECUTIVE_EMPTY of these before refusing.
         use super::MAX_CONSECUTIVE_EMPTY;
 
         // Fewer than the limit: each advances the cursor and continues.

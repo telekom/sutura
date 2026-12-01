@@ -62,4 +62,7 @@ pub use bounds::{DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, InvalidRea
 pub use budget::Budget;
 pub use endpoint::{Endpoint, InvalidEndpoint, ShownEndpoint};
 pub use message::EndpointMessage;
-pub use paging::{DEFAULT_MAX_ENTITIES, DEFAULT_PAGE_SIZE, InvalidPageLimits, MAX_CONSECUTIVE_EMPTY, PageLimits, PageReport, Pager, PagingRefusal};
+pub use paging::{
+    DEFAULT_MAX_ENTITIES, DEFAULT_PAGE_SIZE, InvalidPageLimits, MAX_CONSECUTIVE_EMPTY, PageLimits, PageReport, Pager,
+    PagingRefusal,
+};
