@@ -4200,6 +4200,18 @@ invalid view whose every column reads an unsupported native type. <code>Refuse</
 <p><code>Refuse</code> is the default: a catalog with no <code>on_unsupported_column</code> key refuses the load over
 such a column. <code>Omit</code> drops the column instead - not served, not listed by <code>describe_catalog</code>,
 exactly like a column an exclusion pattern already removes - and logs the drop.</p>
+<h3 id="use-catalogprecedence"><code>use CatalogPrecedence</code><a class="headerlink" href="#use-catalogprecedence" title="Permanent link">&para;</a></h3>
+<p>A declared or defaulted precedence weight.</p>
+<p><strong>A newtype over a bare <code>u32</code> rather than the integer itself, so a call site cannot pass a
+<code>DefinitionsByteBound</code> or any other <code>u32</code>-shaped value where a weight belongs.</strong> The compiler
+catches the swap because <code>sutura-app</code>'s <code>assemble::assemble_weighted_bounded</code> takes this type
+paired with the contribution it weights, in its own parameter position - not a bare <code>u32</code> a
+caller already extracted. That distinction is the fix for a prior version of this claim: the
+function used to take <code>&amp;[u32]</code> directly, so a caller had already unwrapped the weight to a bare
+integer one call site before the one this type claimed to guard, and the newtype was recreated
+and discarded in between, proving nothing. Larger wins; two contributions tied on this value
+that actually collide on one entity are refused rather than resolved by declaration order,
+which is <code>sutura-app</code>'s job, not this type's.</p>
 <h3 id="use-unlinkedcontribution"><code>use UnlinkedContribution</code><a class="headerlink" href="#use-unlinkedcontribution" title="Permanent link">&para;</a></h3>
 <p>A contributor's own declarations. Only assembly may turn these into a pinned bundle.</p>
 <h3 id="constant-time_bucket_label"><code>constant TIME_BUCKET_LABEL</code><a class="headerlink" href="#constant-time_bucket_label" title="Permanent link">&para;</a></h3>
