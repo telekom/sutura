@@ -7,10 +7,12 @@
 //! - **Application code in this crate, not an adapter over adapters** - ADR 0011's three reasons
 //!   are recorded on the [`assemble_bounded`] function, and this crate is the one that owns the two
 //!   driving ports.
-//! - **One source may provide a given kind for a given entity.** Two sources defining one metric is
-//!   refused, always, and refused naming both sources - "guessing which wins is how a metric
-//!   silently means something different after a configuration change", which is the exact sentence
-//!   ADR 0011 refuses.
+//! - **One source may provide a given kind for a given entity, at a given precedence.** Two
+//!   sources defining one metric or element at *equal* precedence is refused, always, and refused
+//!   naming both sources - "guessing which wins is how a metric silently means something different
+//!   after a configuration change", which is the exact sentence ADR 0011 refuses. Unequal
+//!   precedence - operator config, `github.com/telekom/sutura#2127` - resolves the collision
+//!   silently instead; see [`assemble_weighted_bounded`].
 //! - **The declaration-fidelity check runs per contributor, not per bundle.** `checked_against`
 //!   on the merged result would say nothing once two sources are merged - a narrow source's
 //!   undeclared kind could be hidden by what another source produced. Each contributor is held to
@@ -32,8 +34,8 @@ use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefi
 mod content;
 use content::Content;
 use sutura_domain::definitions::NotDigestible;
-use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeCapabilities, KnowledgeInput, NoteName, Phrase};
-use sutura_domain::model::{MetricName, ModelName, RelationshipName, SourceName};
+use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeCapabilities, KnowledgeInput};
+use sutura_domain::model::{MetricName, SourceName};
 use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, InvalidManifest, PinnedDefinitions};
 
 /// Why N contributions will not compose.
@@ -73,19 +75,22 @@ pub enum CompositionError {
         first: DefinitionVersion,
         second: DefinitionVersion,
     },
-    /// The one interpretation has no precedence, declared or otherwise: two definitions of one
-    /// number is the failure this system exists to prevent.
+    /// Two sources define one metric at *equal* precedence - `github.com/telekom/sutura#2127`.
+    /// Unequal precedence silently resolves (see [`assemble_weighted_bounded`]); this is only the
+    /// tie, because guessing which wins on a tie is the exact "a precedence rule nobody stated"
+    /// shape ADR 0011 refuses.
     #[error("a metric can be defined by one source: {metric} is defined by both {first} and {second}")]
     MetricCollision {
         metric: MetricName,
         first: SourceName,
         second: SourceName,
     },
-    /// Any other element two sources supply: a model, a relationship, a glossary term, a caveat,
-    /// an absence or a worked example. `kind` is the closed vocabulary the message renders and the
-    /// other fields are typed. It is not a [`CompositionError::MetricCollision`] because the rule
-    /// for metrics is the stronger one - no precedence at all - while other elements could in
-    /// principle be titled, and neither is today.
+    /// Any other element two sources supply at *equal* precedence: a model, a relationship, a
+    /// glossary term, a caveat, an absence or a worked example. `kind` is the closed vocabulary the
+    /// message renders and the other fields are typed. Distinct from
+    /// [`CompositionError::MetricCollision`] only by `kind` being open to the six element kinds
+    /// rather than fixed to metrics - the precedence rule itself is the same one, shared by
+    /// [`resolve_elements`] and [`resolve_metrics`].
     #[error("{first} and {second} both provide {kind} {element}, and exactly one source may provide it")]
     ElementCollision {
         kind: ElementKind,
@@ -195,6 +200,11 @@ struct Contributor<'a> {
     name: SourceName,
     capabilities: MetadataCapabilities,
     content: Content<'a>,
+    /// This contributor's precedence weight - `github.com/telekom/sutura#2127`. Every entry point
+    /// in this module but [`assemble_weighted_bounded`] gives every contributor the same weight
+    /// (`0`), which reproduces the original all-ties-refuse behaviour exactly: with nothing to
+    /// outrank, every genuine collision is still a tie.
+    precedence: u32,
 }
 
 /// Composes N contributions into one bundle, refusing a composition ADR 0011 says cannot exist.
@@ -229,6 +239,28 @@ pub fn assemble_bounded(
     assemble_linked_bounded(bundles, &[], bound)
 }
 
+/// [`assemble_linked_bounded`], but every contributor carries its own precedence weight.
+///
+/// `github.com/telekom/sutura#2127`. `bundle_precedence[i]` is `bundles[i]`'s weight and
+/// `unlinked_precedence[i]` is `unlinked[i]`'s; a shorter weight slice silently stops pairing (the
+/// composition root is the only caller and always supplies one weight per entry).
+///
+/// On a collision between two contributors providing the same metric or element: the
+/// higher-precedence contributor's value is kept and the lower one's is dropped, silently - this is
+/// precedence doing exactly what it is configured to do, not a thing to report. Equal precedence on
+/// an actual collision is unresolved by definition and stays the typed
+/// [`CompositionError::MetricCollision`]/[`CompositionError::ElementCollision`] refusal, naming both
+/// sources, exactly as [`assemble_linked_bounded`] (every weight `0`) always has.
+pub fn assemble_weighted_bounded(
+    bundles: &[PinnedDefinitions],
+    bundle_precedence: &[u32],
+    unlinked: &[UnlinkedContribution],
+    unlinked_precedence: &[u32],
+    bound: DefinitionsByteBound,
+) -> Result<PinnedDefinitions, CompositionError> {
+    assemble_weighted(bundles, bundle_precedence, unlinked, unlinked_precedence, bound)
+}
+
 /// [`assemble_bounded`] against [`DefinitionsByteBound::default`](sutura_domain::catalog::DefinitionsByteBound::default).
 ///
 /// Every shipped composer names its own composed bound instead, so this convenience never reaches
@@ -248,6 +280,20 @@ pub fn assemble_linked_bounded(
     unlinked: &[UnlinkedContribution],
     bound: DefinitionsByteBound,
 ) -> Result<PinnedDefinitions, CompositionError> {
+    let bundle_precedence = vec![0u32; bundles.len()];
+    let unlinked_precedence = vec![0u32; unlinked.len()];
+    assemble_weighted(bundles, &bundle_precedence, unlinked, &unlinked_precedence, bound)
+}
+
+/// Shared implementation behind [`assemble_linked_bounded`] (every weight `0`) and
+/// [`assemble_weighted_bounded`] (an operator-declared weight per contributor).
+fn assemble_weighted(
+    bundles: &[PinnedDefinitions],
+    bundle_precedence: &[u32],
+    unlinked: &[UnlinkedContribution],
+    unlinked_precedence: &[u32],
+    bound: DefinitionsByteBound,
+) -> Result<PinnedDefinitions, CompositionError> {
     let version = bundles
         .first()
         .map(PinnedDefinitions::version)
@@ -256,7 +302,7 @@ pub fn assemble_linked_bounded(
         .clone();
     let mut contributions = Vec::with_capacity(bundles.len());
 
-    for bundle in bundles {
+    for (bundle, &precedence) in bundles.iter().zip(bundle_precedence) {
         if bundle.version() != &version {
             return Err(CompositionError::VersionMismatch {
                 first: version,
@@ -278,10 +324,11 @@ pub fn assemble_linked_bounded(
             name,
             capabilities: record.capabilities().clone(),
             content: Content::Pinned(bundle),
+            precedence,
         });
     }
 
-    for input in unlinked {
+    for (input, &precedence) in unlinked.iter().zip(unlinked_precedence) {
         if input.version() != &version {
             return Err(CompositionError::VersionMismatch {
                 first: version,
@@ -292,14 +339,33 @@ pub fn assemble_linked_bounded(
             name: input.name().clone(),
             capabilities: input.declared().clone(),
             content: Content::Unlinked(input),
+            precedence,
         });
     }
 
-    // Exactly one source may provide a given kind for a given entity. Checked here, with both
-    // sources named, because `Definitions::assemble` and `Knowledge::assemble` can only refuse the
-    // element - a silent winner across sources is the failure ADR 0011 exists to refuse.
-    check_no_metric_collisions(&contributions)?;
-    check_no_element_collisions(&contributions)?;
+    // Exactly one source may provide a given kind for a given entity, at a given precedence. A
+    // higher-precedence contributor silently wins a collision; equal precedence on an actual
+    // collision is refused, naming both sources - a silent winner between two EQUALLY weighted
+    // sources is the failure ADR 0011 exists to refuse.
+    let metrics = resolve_metrics(&contributions)?;
+    let models = resolve_elements(&contributions, ElementKind::Model, |c| {
+        Box::new(c.content.models().map(|m| (m.name().clone(), m.clone())))
+    })?;
+    let relationships = resolve_elements(&contributions, ElementKind::Relationship, |c| {
+        Box::new(c.content.relationships().map(|r| (r.name().clone(), r.clone())))
+    })?;
+    let glossary = resolve_elements(&contributions, ElementKind::GlossaryTerm, |c| {
+        Box::new(c.content.glossary().map(|e| (e.term().clone(), e.clone())))
+    })?;
+    let caveats = resolve_elements(&contributions, ElementKind::Caveat, |c| {
+        Box::new(c.content.caveats().map(|n| (n.name().clone(), n.clone())))
+    })?;
+    let absences = resolve_elements(&contributions, ElementKind::Absence, |c| {
+        Box::new(c.content.absences().map(|a| (a.phrase().clone(), a.clone())))
+    })?;
+    let examples = resolve_elements(&contributions, ElementKind::WorkedExample, |c| {
+        Box::new(c.content.examples().map(|e| (e.name().clone(), e.clone())))
+    })?;
 
     // The declaration-fidelity check, per contributor and against its OWN content: once two
     // sources are merged, a check over the whole bundle could not see that one of them supplied a
@@ -322,16 +388,6 @@ pub fn assemble_linked_bounded(
     let knowledge_declares =
         KnowledgeCapabilities::of(contributions.iter().flat_map(|c| c.content.declares().declared()).copied());
 
-    // One clone per element here, and it is the one that has to happen: this is building the NEW
-    // merged `Vec` a composed bundle owns, not re-reading a `Vec` that already existed. Each source
-    // map is borrowed straight off `contribution.definitions`/`.knowledge` - no intermediate `Vec`
-    // holds a second copy of it first.
-    let models = contributions.iter().flat_map(|c| c.content.models().cloned()).collect();
-    let relationships = contributions
-        .iter()
-        .flat_map(|c| c.content.relationships().cloned())
-        .collect();
-    let metrics = contributions.iter().flat_map(|c| c.content.metrics().cloned()).collect();
     let contributors = contributions.len();
     let definitions =
         Definitions::assemble_bounded(models, relationships, metrics, bound).map_err(|cause| CompositionError::Definitions {
@@ -342,13 +398,7 @@ pub fn assemble_linked_bounded(
 
     let knowledge = Knowledge::assemble(
         &definitions,
-        KnowledgeInput::new(
-            knowledge_declares,
-            contributions.iter().flat_map(|c| c.content.glossary().cloned()).collect(),
-            contributions.iter().flat_map(|c| c.content.caveats().cloned()).collect(),
-            contributions.iter().flat_map(|c| c.content.absences().cloned()).collect(),
-            contributions.iter().flat_map(|c| c.content.examples().cloned()).collect(),
-        ),
+        KnowledgeInput::new(knowledge_declares, glossary, caveats, absences, examples),
     )
     .map_err(|cause| CompositionError::Knowledge { cause })?;
 
@@ -377,112 +427,75 @@ pub fn assemble_linked(
     assemble_linked_bounded(bundles, unlinked, DefinitionsByteBound::default())
 }
 
-/// No two sources may define one metric; the one element with no precedence at all.
-fn check_no_metric_collisions(contributions: &[Contributor<'_>]) -> Result<(), CompositionError> {
-    let mut by_name: BTreeMap<&MetricName, &SourceName> = BTreeMap::new();
+/// One contributor's precedence weight, name and value for a given key - factored out so neither
+/// `BTreeMap` below names the tuple inline.
+type Precedented<T> = (u32, SourceName, T);
+
+/// Resolves every contributor's metrics by precedence: a higher weight silently wins a collision;
+/// equal weight on an actual collision refuses, naming both sources.
+fn resolve_metrics(contributions: &[Contributor<'_>]) -> Result<Vec<sutura_domain::catalog::Metric>, CompositionError> {
+    let mut by_name: BTreeMap<MetricName, Precedented<sutura_domain::catalog::Metric>> = BTreeMap::new();
     for contribution in contributions {
-        for metric in contribution.content.metrics().map(sutura_domain::catalog::Metric::name) {
-            if let Some(first) = by_name.insert(metric, &contribution.name) {
-                return Err(CompositionError::MetricCollision {
-                    metric: metric.clone(),
-                    first: first.clone(),
-                    second: contribution.name.clone(),
-                });
+        for metric in contribution.content.metrics() {
+            let name = metric.name().clone();
+            match by_name.get(&name) {
+                None => {
+                    by_name.insert(name, (contribution.precedence, contribution.name.clone(), metric.clone()));
+                }
+                Some((weight, ..)) if contribution.precedence > *weight => {
+                    by_name.insert(name, (contribution.precedence, contribution.name.clone(), metric.clone()));
+                }
+                Some((weight, ..)) if contribution.precedence < *weight => {}
+                Some((_, source, _)) => {
+                    return Err(CompositionError::MetricCollision {
+                        metric: name,
+                        first: source.clone(),
+                        second: contribution.name.clone(),
+                    });
+                }
             }
         }
     }
-    Ok(())
+    Ok(by_name.into_values().map(|(_, _, metric)| metric).collect())
 }
 
-/// No two sources may provide the same non-metric element: a model, a relationship, a glossary
-/// term, a caveat, an absence or a worked example, each under its own identifier.
+/// Resolves one element kind (a model, a relationship, a glossary term, a caveat, an absence or a
+/// worked example) across every contributor by precedence, the same rule as [`resolve_metrics`]:
+/// higher weight silently wins, equal weight on an actual collision refuses naming both sources.
 ///
-fn check_no_element_collisions(contributions: &[Contributor<'_>]) -> Result<(), CompositionError> {
-    let mut models: BTreeMap<&ModelName, &SourceName> = BTreeMap::new();
+/// `items` projects one contributor's content to `(identifier, owned element)` pairs; boxed because
+/// each of the six call sites in [`assemble_weighted`] names a different element and key type.
+fn resolve_elements<K, T>(
+    contributions: &[Contributor<'_>],
+    kind: ElementKind,
+    items: impl for<'c> Fn(&'c Contributor<'_>) -> Box<dyn Iterator<Item = (K, T)> + 'c>,
+) -> Result<Vec<T>, CompositionError>
+where
+    K: Ord + core::fmt::Display,
+{
+    let mut by_key: BTreeMap<K, Precedented<T>> = BTreeMap::new();
     for contribution in contributions {
-        for model in contribution.content.models() {
-            if let Some(first) = models.insert(model.name(), &contribution.name) {
-                return Err(CompositionError::ElementCollision {
-                    kind: ElementKind::Model,
-                    element: model.name().as_str().to_owned(),
-                    first: first.clone(),
-                    second: contribution.name.clone(),
-                });
+        for (key, value) in items(contribution) {
+            match by_key.get(&key) {
+                None => {
+                    by_key.insert(key, (contribution.precedence, contribution.name.clone(), value));
+                }
+                Some((weight, ..)) if contribution.precedence > *weight => {
+                    by_key.insert(key, (contribution.precedence, contribution.name.clone(), value));
+                }
+                Some((weight, ..)) if contribution.precedence < *weight => {}
+                Some((_, source, _)) => {
+                    return Err(CompositionError::ElementCollision {
+                        kind,
+                        element: key.to_string(),
+                        first: source.clone(),
+                        second: contribution.name.clone(),
+                    });
+                }
             }
         }
     }
-
-    let mut relationships: BTreeMap<&RelationshipName, &SourceName> = BTreeMap::new();
-    for contribution in contributions {
-        for relationship in contribution.content.relationships() {
-            if let Some(first) = relationships.insert(relationship.name(), &contribution.name) {
-                return Err(CompositionError::ElementCollision {
-                    kind: ElementKind::Relationship,
-                    element: relationship.name().as_str().to_owned(),
-                    first: first.clone(),
-                    second: contribution.name.clone(),
-                });
-            }
-        }
-    }
-
-    let mut glossary: BTreeMap<&Phrase, &SourceName> = BTreeMap::new();
-    for contribution in contributions {
-        for entry in contribution.content.glossary() {
-            if let Some(first) = glossary.insert(entry.term(), &contribution.name) {
-                return Err(CompositionError::ElementCollision {
-                    kind: ElementKind::GlossaryTerm,
-                    element: entry.term().as_str().to_owned(),
-                    first: first.clone(),
-                    second: contribution.name.clone(),
-                });
-            }
-        }
-    }
-
-    let mut caveats: BTreeMap<&NoteName, &SourceName> = BTreeMap::new();
-    for contribution in contributions {
-        for caveat in contribution.content.caveats() {
-            if let Some(first) = caveats.insert(caveat.name(), &contribution.name) {
-                return Err(CompositionError::ElementCollision {
-                    kind: ElementKind::Caveat,
-                    element: caveat.name().as_str().to_owned(),
-                    first: first.clone(),
-                    second: contribution.name.clone(),
-                });
-            }
-        }
-    }
-
-    let mut absences: BTreeMap<&Phrase, &SourceName> = BTreeMap::new();
-    for contribution in contributions {
-        for absence in contribution.content.absences() {
-            if let Some(first) = absences.insert(absence.phrase(), &contribution.name) {
-                return Err(CompositionError::ElementCollision {
-                    kind: ElementKind::Absence,
-                    element: absence.phrase().as_str().to_owned(),
-                    first: first.clone(),
-                    second: contribution.name.clone(),
-                });
-            }
-        }
-    }
-
-    let mut examples: BTreeMap<&NoteName, &SourceName> = BTreeMap::new();
-    for contribution in contributions {
-        for example in contribution.content.examples() {
-            if let Some(first) = examples.insert(example.name(), &contribution.name) {
-                return Err(CompositionError::ElementCollision {
-                    kind: ElementKind::WorkedExample,
-                    element: example.name().as_str().to_owned(),
-                    first: first.clone(),
-                    second: contribution.name.clone(),
-                });
-            }
-        }
-    }
-
-    Ok(())
+    Ok(by_key.into_values().map(|(_, _, value)| value).collect())
 }
 
 #[cfg(test)]
@@ -681,9 +694,9 @@ mod tests {
 
     #[test]
     fn two_sources_defining_one_metric_are_refused_naming_both() {
-        // ADR 0011: for metrics there is no precedence at all, declared or otherwise. Two
-        // definitions of one number is the failure this system exists to prevent - and the refusal
-        // names both sources so nobody has to guess which won.
+        // `assemble` pairs every contributor with precedence 0 (`#2127`), so two contributors
+        // always tie. Two definitions of one number is the failure this system exists to prevent -
+        // and the refusal names both sources so nobody has to guess which won.
         let err = assemble(&[certified(), certified()]).expect_err("two definitions of revenue must not compose");
         match err {
             CompositionError::MetricCollision { metric, first, second } => {

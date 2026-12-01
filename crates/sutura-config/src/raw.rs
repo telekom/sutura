@@ -734,6 +734,13 @@ pub(crate) struct RawCatalog {
     /// `CatalogSettings::with_max_definitions_bytes`.
     #[serde(default)]
     pub(crate) max_definitions_bytes: Option<u64>,
+    /// Every kind, not one mixed pair alone - `github.com/telekom/sutura#2127`. Absent means
+    /// `CatalogKind::default_precedence` for the declared `kind`. Which contributor wins a
+    /// same-entity collision when this deployment's `catalogs:` mix more than one kind; two
+    /// colliding contributors resolving to one weight (declared or defaulted) is refused at
+    /// composition, never silently broken by declaration order.
+    #[serde(default)]
+    pub(crate) precedence: Option<u32>,
     /// `catalog.kind: rdbms` only, and every rdbms key below it: `parse_catalogs` refuses each on
     /// any other kind. The environment key that selects this deployment's rows in the dictionary.
     #[serde(default)]
