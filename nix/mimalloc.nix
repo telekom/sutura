@@ -66,7 +66,7 @@ let
       # would make the output differ between builds.
       env.ZERO_AR_DATE = "1";
       # GUARD-PAGE SAMPLING (MI_GUARDED) IS COMPILED IN, DORMANT BY DEFAULT. Its own gate in
-      # `include/mimalloc/types.h` needs `MI_DEBUG && !defined(NDEBUG)`, which this release
+      # `include/mimalloc/config.h:91-92` needs `MI_DEBUG && !defined(NDEBUG)`, which this release
       # build never has, so `-DMI_GUARDED=1` below OVERRIDES that gate rather than satisfying
       # it - the same override `build.rs` makes. Upstream's own design is that guarded mode
       # with no ACTIVE guard page costs close to nothing next to plain release mode, which is
