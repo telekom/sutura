@@ -62,16 +62,23 @@
 
 use aes::cipher::block_padding::NoPadding;
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
+use base64ct::Encoding;
 use rand::RngExt;
+use rustls::pki_types::PrivateKeyDer;
+use rustls::pki_types::pem::PemObject;
 use sha2::Digest;
 use std::collections::HashMap;
 
 use crate::client::Client;
+use crate::config::AuthType;
+use crate::config::Config;
+use crate::config::Description;
 use crate::constants;
 use crate::error::Error;
 use crate::messages::Message;
 use crate::ora_version::OracleVersion;
 use crate::response::Response;
+use crate::transport::Transport;
 use crate::write_buffer::WriteBuffer;
 
 // The most PBKDF2 iterations the driver runs for a count the database sends
@@ -444,8 +451,7 @@ pub struct AuthMessage {
     pub session_data: HashMap<String, String>,
     pairs: Vec<Pair>,
     combo_key: Option<LoginKey>,
-    external_auth: bool,
-    resend_needed: bool,
+    phase_one: bool,
     verifier_type: Option<u32>,
 }
 
@@ -746,20 +752,10 @@ impl AuthMessage {
     /// Returns the authorization mode to use when performing authentication.
     fn get_auth_mode(&self, client: &Client) -> u32 {
         let mut auth_mode: u32 = 0;
-        if self.get_is_phase_one() {
+        if self.phase_one {
             auth_mode |= constants::TTC_AUTH_MODE_LOGON;
-        } else if self.external_auth {
-            auth_mode |= constants::TTC_AUTH_MODE_LOGON;
-            if client.iam_auth().is_some() {
-                auth_mode |= constants::TTC_AUTH_MODE_IAM_TOKEN;
-            }
         } else {
-            auth_mode |= constants::TTC_AUTH_MODE_WITH_PASSWORD;
-            if client.config().get_new_password_bytes().is_some() {
-                auth_mode |= constants::TTC_AUTH_MODE_CHANGE_PASSWORD;
-            } else {
-                auth_mode |= constants::TTC_AUTH_MODE_LOGON;
-            }
+            auth_mode |= client.config().get_auth_type().auth_mode();
         }
         let user_auth_mode = client.config().auth_mode();
         if user_auth_mode & constants::AUTH_MODE_SYSASM != 0 {
@@ -786,23 +782,84 @@ impl AuthMessage {
         auth_mode
     }
 
-    /// Returns whether phase one authorization is taking place or phase two
-    /// authorization. Phase one is only used on logon and is skipped entirely
-    /// when external authentication is in use, since the database has no
-    /// password verifier to return.
-    fn get_is_phase_one(&self) -> bool {
-        self.combo_key.is_none()
-            && self.session_data.is_empty()
-            && !self.external_auth
-    }
-
     /// Returns the TTC meessage type to use when sending the request to the
     /// database.
     fn get_ttc_message_type(&self) -> u8 {
-        if self.get_is_phase_one() {
+        if self.phase_one {
             constants::TTC_RPC_AUTH_PHASE_ONE
         } else {
             constants::TTC_RPC_AUTH_PHASE_TWO
+        }
+    }
+
+    /// Adds the pairs required for IAM (token + private key) authentication:
+    /// a signed header identifying the service and the address of the
+    /// database the client connected to.
+    fn add_pairs_for_iam_auth(
+        &mut self,
+        transport: &Transport,
+        description: &Description,
+        private_key: Vec<u8>,
+    ) -> Result<(), Error> {
+        let peer_addr = transport.peer_addr()?;
+        let auth_header = format!(
+            "date: {}\n(request-target): {}\nhost: {}:{}",
+            chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT"),
+            description.service_name(),
+            peer_addr.ip(),
+            peer_addr.port()
+        );
+        self.add_pair("AUTH_HEADER", &auth_header, 0);
+        let key = PrivateKeyDer::from_pem_slice(&private_key)
+            .map_err(|e| Error::iam_private_key_invalid(e.to_string()))?;
+        let builder = rustls::ClientConfig::builder();
+        let signing_key = builder
+            .crypto_provider()
+            .key_provider
+            .load_private_key(key)
+            .map_err(|e| Error::iam_private_key_invalid(e.to_string()))?;
+        let signer = signing_key
+            .choose_scheme(&[rustls::SignatureScheme::RSA_PKCS1_SHA256])
+            .ok_or_else(|| {
+                Error::iam_private_key_invalid(String::from(
+                    "an RSA private key is required",
+                ))
+            })?;
+        let signature = signer
+            .sign(auth_header.as_bytes())
+            .map_err(|e| Error::iam_private_key_invalid(e.to_string()))?;
+        self.add_pair(
+            "AUTH_SIGNATURE",
+            &base64ct::Base64::encode_string(&signature),
+            0,
+        );
+        Ok(())
+    }
+
+    /// Adds the pairs required to authenticate using a token, or a token and
+    /// private key (IAM), ahead of `pre_process` running. Password
+    /// authentication adds nothing here.
+    pub(crate) fn prepare_for_logon(
+        &mut self,
+        transport: &Transport,
+        config: &Config,
+        description: &Description,
+    ) -> Result<(), Error> {
+        match config.get_auth_type() {
+            AuthType::Token(token) => {
+                self.add_pair("AUTH_TOKEN", &token.get_value_as_string(), 0);
+                Ok(())
+            }
+            AuthType::TokenAndPrivateKey { token, private_key } => {
+                self.add_pair("AUTH_TOKEN", &token.get_value_as_string(), 0);
+                self.add_pairs_for_iam_auth(
+                    transport,
+                    description,
+                    private_key.get_value(),
+                )?;
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -920,8 +977,7 @@ impl AuthMessage {
             session_data: HashMap::new(),
             pairs: Vec::<Pair>::new(),
             combo_key: None,
-            external_auth: false,
-            resend_needed: false,
+            phase_one: true,
             verifier_type: None,
         }
     }
@@ -929,6 +985,7 @@ impl AuthMessage {
     /// Sets the combo key to use for performing authentication.
     pub(crate) fn set_combo_key(&mut self, combo_key: &LoginKey) {
         self.combo_key = Some(*combo_key);
+        self.phase_one = false;
     }
 
     /// Takes the combo key from the auth message so it can be stored
@@ -959,21 +1016,26 @@ impl Message for AuthMessage {
     }
 
     fn pre_process(&mut self, client: &mut Client) -> Result<(), Error> {
-        self.pairs.clear();
-        self.external_auth = client.config().uses_external_auth();
-        if self.get_is_phase_one() {
+        let is_password = client.config().get_auth_type().is_password();
+        if !is_password
+            || self.combo_key.is_some()
+            || !self.session_data.is_empty()
+        {
+            self.phase_one = false;
+        }
+        if self.phase_one || !is_password {
             self.add_pair("AUTH_TERMINAL", client.config().terminal(), 0);
             self.add_pair("AUTH_PROGRAM_NM", client.config().program(), 0);
             self.add_pair("AUTH_MACHINE", client.config().machine(), 0);
             self.add_pair("AUTH_PID", &std::process::id().to_string(), 0);
             self.add_pair("AUTH_SID", client.config().osuser(), 0);
-            self.resend_needed = true;
-        } else if let Some(combo_key) = self.combo_key {
-            self.encrypt_passwords(client, &combo_key);
         } else {
-            if let Some(token) = client.config().get_token() {
-                self.add_pair("AUTH_TOKEN", &token, 0);
-            } else {
+            self.pairs.clear();
+        }
+        if let Some(combo_key) = self.combo_key {
+            self.encrypt_passwords(client, &combo_key);
+        } else if !self.phase_one {
+            if is_password {
                 self.generate_verifier(client)?;
             }
             self.add_pair(
@@ -1006,20 +1068,15 @@ impl Message for AuthMessage {
             if let Some(cclass) = client.config().cclass() {
                 self.add_pair("AUTH_KPPL_CONN_CLASS", cclass, 0);
             }
-            if let Some((header, signature)) = client.iam_auth() {
-                self.add_pair("AUTH_HEADER", header, 0);
-                self.add_pair("AUTH_SIGNATURE", signature, 0);
-            }
             if let Some(proxy_user) = client.config().proxy_user() {
                 self.add_pair("PROXY_CLIENT_NAME", proxy_user, 0);
             }
-            self.resend_needed = false;
         }
         Ok(())
     }
 
     fn resend_needed(&self) -> bool {
-        self.resend_needed
+        self.phase_one
     }
 
     fn serialize(&self, client: &Client, buf: &mut WriteBuffer) {
