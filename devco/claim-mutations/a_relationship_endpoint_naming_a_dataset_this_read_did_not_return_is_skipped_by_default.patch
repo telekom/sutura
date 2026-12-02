@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-datahub/src/http/harvest.rs b/crates/sutura-catalog-datahub/src/http/harvest.rs
+index 739531986..2055df90a 100644
+--- a/crates/sutura-catalog-datahub/src/http/harvest.rs
++++ b/crates/sutura-catalog-datahub/src/http/harvest.rs
+@@ -212,7 +212,7 @@ pub(super) fn one_endpoint(
+     if !read.contains(urn) {
+         return Err(HttpReaderError::EndpointNotADatasetRead {
+             field,
+-            urn: urn.to_owned(),
++            urn: String::new(),
+         });
+     }
+     let model = crate::model_name(&platform, &name);

@@ -18,6 +18,16 @@
 //! `tests/provisioned.rs`'s own header explains.
 #![cfg(all(test, feature = "http", feature = "fake"))]
 
+/// `github.com/telekom/sutura#2138` part a - the HTTP reader's own non-strict (`strict: false`)
+/// path. Each cell mutates one happy-path page from `src/test_support.rs` into exactly one of
+/// the six malformed shapes `src/http/harvest.rs` names, serves it over a REAL loopback fake,
+/// and asserts both the resulting [`Skip`]'s reason AND that the rest of the bundle survived -
+/// a `strict: true` read over the same page is refused with the matching `HttpReaderError`
+/// today, so this is the non-strict mirror rather than a new behaviour.
+#[cfg(test)]
+#[path = "http_reader/graceful_skips.rs"]
+mod graceful_skips;
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
