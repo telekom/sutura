@@ -211,6 +211,214 @@ fn offenders_is_bounded_by_the_default_limit() {
     );
 }
 
+/// Two datasets collide on one model name in non-strict mode: BOTH are skipped, not "first wins",
+/// per `github.com/telekom/sutura#2138` part a's cascade requirement. A naive single-pass
+/// `insert`-and-check can only catch the second; this asserts zero models of that name survive
+/// and both colliding datasets, including the one that would have been first, are reported.
+#[test]
+fn a_model_name_collision_skips_every_dataset_none_survives() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("orders-db.public.customers", &["customer_id"], "first"),
+            dataset("orders_db.public.customers", &["customer_id"], "second"),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let catalog = over(snapshot);
+    let pinned = catalog
+        .load()
+        .expect("the load still succeeds, just with nothing under that name");
+    assert!(
+        !pinned
+            .definitions()
+            .models()
+            .contains_key(&ModelName::parse("bigquery__orders_db__public__customers").expect("a test name parses")),
+        "no dataset wins the collision"
+    );
+    assert_eq!(pinned.definitions().models().len(), 0, "both colliding datasets are dropped");
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        report.len(),
+        2,
+        "every colliding dataset is its own skip, including the first"
+    );
+    assert_eq!(report.counts(), std::collections::BTreeMap::from([("duplicate_model", 2)]));
+}
+
+/// A relationship naming a model that collided (so was dropped) is itself skipped rather than
+/// failing the whole load - the cascade half of `github.com/telekom/sutura#2138` part a. The
+/// relationship's own fields are otherwise fine; only the model behind them is gone.
+#[test]
+fn a_relationship_naming_a_collision_dropped_model_is_skipped_the_rest_loads() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("fct_order", &["order_id", "customer_id"], "Net revenue orders."),
+            dataset("orders-db.public.customers", &["customer_id"], ""),
+            dataset("orders_db.public.customers", &["customer_id"], ""),
+        ],
+        vec![RelationshipAspect::new(
+            String::from("orders_to_customer"),
+            String::from(ORDERS),
+            String::from("customer_id"),
+            String::from("bigquery__orders_db__public__customers"),
+            String::from("customer_id"),
+            Some(Cardinality::NOne),
+        )],
+        Vec::new(),
+    );
+    let catalog = over(snapshot);
+    let pinned = catalog.load().expect("the order model still loads without its relationship");
+    assert_eq!(pinned.definitions().models().len(), 1, "only the un-collided model survives");
+    assert_eq!(
+        pinned.definitions().relationships().len(),
+        0,
+        "the dangling relationship is dropped"
+    );
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("duplicate_model", 2), ("relationship_dropped_model", 1)])
+    );
+    let cascade = report
+        .skips()
+        .iter()
+        .find(|skip| skip.reason().code() == "relationship_dropped_model")
+        .expect("the cascade skip is in the report");
+    assert!(
+        matches!(
+            cascade.reason(),
+            SkipReason::RelationshipDroppedModel { field, model }
+                if *field == "target" && model.as_str() == "bigquery__orders_db__public__customers"
+        ),
+        "{:?}",
+        cascade.reason()
+    );
+}
+
+/// A metric naming a model that collided (so was dropped) is itself skipped rather than failing
+/// the whole load - the metric-side cascade of `github.com/telekom/sutura#2138` part a.
+#[test]
+fn a_metric_naming_a_collision_dropped_model_is_skipped_the_rest_loads() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("orders-db.public.customers", &["customer_id"], ""),
+            dataset("orders_db.public.customers", &["customer_id"], ""),
+        ],
+        Vec::new(),
+        vec![MetricAspect::with_sutura(
+            String::from("customer_count"),
+            String::from("ANSI_SQL"),
+            String::from("COUNT(*)"),
+            SuturaContent::new(
+                String::from("bigquery__orders_db__public__customers"),
+                Measure::Simple(Term::Aggregate(AggregatedColumn::new(
+                    Aggregate::Count,
+                    ColumnName::parse("customer_id").expect("a test column is a column"),
+                ))),
+                String::from("customer_id"),
+                vec![Grain::Month],
+            ),
+        )],
+    );
+    let catalog = over(snapshot);
+    let pinned = catalog.load().expect("the load still succeeds with the metric dropped");
+    assert_eq!(pinned.definitions().metrics().len(), 0, "the dangling metric is dropped");
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("duplicate_model", 2), ("metric_dropped_model", 1)])
+    );
+    let cascade = report
+        .skips()
+        .iter()
+        .find(|skip| skip.reason().code() == "metric_dropped_model")
+        .expect("the cascade skip is in the report");
+    assert!(
+        matches!(
+            cascade.reason(),
+            SkipReason::MetricDroppedModel { model } if model.as_str() == "bigquery__orders_db__public__customers"
+        ),
+        "{:?}",
+        cascade.reason()
+    );
+}
+
+/// A metric naming a model NO dataset ever offered - not one that was dropped - still hard-fails
+/// through the domain exactly as before item 3's cascade change: a typo or a genuinely unknown
+/// model is a content defect, not a graceful-degradation case, so it must not be silently
+/// swallowed by the new cascade-skip path. Pins the split `dropped_models` draws against
+/// `tests::a_metric_that_does_not_hold_together_is_refused_by_its_own_defect`'s own
+/// `does_not_exist` case, from the other direction - a model collision is present here at all,
+/// to prove the cascade check does not accidentally widen to catch this too.
+#[test]
+fn a_metric_naming_a_model_no_dataset_ever_offered_still_refuses_the_load() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("orders-db.public.customers", &["customer_id"], ""),
+            dataset("orders_db.public.customers", &["customer_id"], ""),
+        ],
+        Vec::new(),
+        vec![MetricAspect::with_sutura(
+            String::from("customer_count"),
+            String::from("ANSI_SQL"),
+            String::from("COUNT(*)"),
+            SuturaContent::new(
+                String::from("does_not_exist"),
+                Measure::Simple(Term::Aggregate(AggregatedColumn::new(
+                    Aggregate::Count,
+                    ColumnName::parse("customer_id").expect("a test column is a column"),
+                ))),
+                String::from("customer_id"),
+                vec![Grain::Month],
+            ),
+        )],
+    );
+    let refused = over(snapshot)
+        .load()
+        .expect_err("a metric naming a never-real model does not load");
+    assert!(
+        matches!(
+            refused,
+            DataHubError::Inconsistent {
+                cause: InconsistentDefinitions::UnknownModel { .. }
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// `strict: true` is unaffected by item 3: the two pre-existing collision tests
+/// (`tests::two_paths_that_read_as_one_model_name_are_refused_as_a_duplicate_model` and
+/// `tests::two_long_paths_that_differ_only_where_a_character_became_an_underscore_are_refused_as_a_duplicate_model`)
+/// already pin that a collision is refused by `Definitions::assemble_bounded`'s own
+/// `DuplicateModel`, not skipped - this just names the invariant here too, next to its non-strict
+/// counterpart, so the split between the two modes is visible in one file.
+#[test]
+fn strict_mode_still_refuses_a_collision_rather_than_skip_it() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("orders-db.public.customers", &["customer_id"], "first"),
+            dataset("orders_db.public.customers", &["customer_id"], "second"),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let refused = over(snapshot)
+        .with_strict(true)
+        .load()
+        .expect_err("strict mode refuses the collision rather than skip every dataset");
+    assert!(
+        matches!(
+            refused,
+            DataHubError::Inconsistent {
+                cause: InconsistentDefinitions::DuplicateModel { ref model }
+            } if model.as_str() == "bigquery__orders_db__public__customers"
+        ),
+        "{refused:?}"
+    );
+}
+
 /// A refresh that newly skips something beyond the first load's report logs only the new skip.
 #[test]
 fn a_refresh_that_newly_skips_something_is_logged_as_new() {

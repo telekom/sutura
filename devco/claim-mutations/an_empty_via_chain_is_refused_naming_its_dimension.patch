@@ -1,7 +1,7 @@
-diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
---- a/crates/sutura-catalog-datahub/src/lib.rs
-+++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -723,7 +723,7 @@
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -446,7 +446,7 @@
                      if strict {
                          return Err(DataHubError::EmptyViaChain {
                              metric: subject,

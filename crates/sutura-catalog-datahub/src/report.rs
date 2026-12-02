@@ -55,6 +55,17 @@ pub enum SkipReason {
     /// of [`crate::http::HttpReaderError::EndpointNotADatasetRead`].
     #[error("the relationship's {field} names dataset {urn}, which this read did not return")]
     DanglingRelationshipEndpoint { field: &'static str, urn: String },
+    /// A relationship endpoint parsed and named a real dataset's model - but that model was itself
+    /// dropped, by [`DuplicateModel`](Self::DuplicateModel) or any other dataset-level skip.
+    /// `field` is `"origin"` or `"target"`. The cascade half of
+    /// `github.com/telekom/sutura#2138` part a: a relationship referencing an already-skipped
+    /// model is itself skipped rather than failing the whole load.
+    #[error("the relationship's {field} names model {model}, which was skipped and so is not declared")]
+    RelationshipDroppedModel { field: &'static str, model: ModelName },
+    /// A metric named a model that was itself dropped, same cascade as
+    /// [`Self::RelationshipDroppedModel`].
+    #[error("the metric names model {model}, which was skipped and so is not declared")]
+    MetricDroppedModel { model: ModelName },
 }
 
 impl SkipReason {
@@ -78,6 +89,8 @@ impl SkipReason {
             Self::InvalidMetricDescription => "invalid_metric_description",
             Self::MalformedEntity { .. } => "malformed_entity",
             Self::DanglingRelationshipEndpoint { .. } => "dangling_relationship_endpoint",
+            Self::RelationshipDroppedModel { .. } => "relationship_dropped_model",
+            Self::MetricDroppedModel { .. } => "metric_dropped_model",
         }
     }
 }

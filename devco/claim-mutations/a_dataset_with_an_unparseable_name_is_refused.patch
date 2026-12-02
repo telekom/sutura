@@ -1,7 +1,7 @@
-diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
---- a/crates/sutura-catalog-datahub/src/lib.rs
-+++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -446,7 +446,7 @@
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -106,7 +106,7 @@
              return Ok(None);
          };
 

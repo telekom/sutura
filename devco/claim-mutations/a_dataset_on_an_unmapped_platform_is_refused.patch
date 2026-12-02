@@ -1,7 +1,7 @@
-diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
---- a/crates/sutura-catalog-datahub/src/lib.rs
-+++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -430,7 +430,7 @@
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -88,7 +88,7 @@
      ) -> Result<Option<Model>, DataHubError> {
          let subject = model_name(dataset.platform(), dataset.table());
 

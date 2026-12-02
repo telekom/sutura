@@ -1,0 +1,558 @@
+//! The conversion half of [`crate::DataHubCatalog`]: one dataset/relationship/metric aspect into a
+//! domain [`Model`]/[`Relationship`]/[`Metric`], degrading at the finest grain in non-strict mode.
+//! Split out of `lib.rs` to keep it under the workspace's line cap; [`crate::DataHubCatalog::assemble`]
+//! is the only caller, reached through `pub(crate)` rather than a public conversion API.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use sutura_domain::catalog::{Audience, Column, ColumnType, Description, JoinKey, JoinKeys, Metric, Model, Relationship};
+use sutura_domain::model::{ColumnName, JoinType, MetricName, ModelName, QualifiedTable, RelationshipName};
+
+use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
+use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason};
+
+impl<R: AspectReader> DataHubCatalog<R> {
+    /// The model name a dataset WOULD convert to, without building anything or recording a skip -
+    /// read-only, so [`Self::duplicate_model_names`] can look at every dataset before
+    /// [`Self::convert_model`] skips any of them.
+    ///
+    /// Mirrors exactly the two checks [`Self::convert_model`] itself performs before it would reach
+    /// the duplicate check: a platform this catalog has no declared source for, and a name that
+    /// does not parse as [`ModelName`], are both `None` here precisely because `convert_model`
+    /// skips (or refuses) the dataset for that reason anyway - a dataset that never becomes a
+    /// candidate model cannot collide with one that does.
+    pub(crate) fn candidate_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
+        if !self.sources.contains_key(dataset.platform()) {
+            return None;
+        }
+        let subject = model_name(dataset.platform(), dataset.table());
+        ModelName::parse(&subject).ok()
+    }
+
+    /// Every model name two or more of `snapshot`'s datasets would map to - empty in strict mode,
+    /// where a collision is refused by [`Definitions::assemble_bounded`] rather than skipped (see
+    /// [`Self::convert_model`]'s own note on that split).
+    pub(crate) fn duplicate_model_names(&self, snapshot: &Snapshot) -> BTreeSet<ModelName> {
+        if self.strict {
+            return BTreeSet::new();
+        }
+        let mut counts: BTreeMap<ModelName, usize> = BTreeMap::new();
+        for dataset in snapshot.datasets() {
+            if let Some(name) = self.candidate_model_name(dataset) {
+                *counts.entry(name).or_insert(0) += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Non-strict only: whether `relationship` names a model in `dropped_models`, i.e. one that
+    /// WAS a real dataset candidate but [`Self::convert_model`] skipped it (a collision, an
+    /// unmapped platform, an unusable name or table, or no readable field). A model never offered
+    /// by any dataset at all is not in `dropped_models` and is deliberately not caught here - see
+    /// the caller's note on that split. Returns the side (`"origin"` or `"target"`) and the
+    /// dangling name, origin checked first so a relationship dangling on both sides is reported by
+    /// its origin.
+    pub(crate) fn dangling_model_reference(
+        relationship: &Relationship,
+        dropped_models: &BTreeSet<ModelName>,
+    ) -> Option<(&'static str, ModelName)> {
+        if dropped_models.contains(relationship.origin_model()) {
+            return Some(("origin", relationship.origin_model().clone()));
+        }
+        if dropped_models.contains(relationship.target_model()) {
+            return Some(("target", relationship.target_model().clone()));
+        }
+        None
+    }
+
+    /// One `dataset` aspect into a [`Model`], degrading at the finest grain in non-strict mode
+    /// (`github.com/telekom/sutura#2138` part a): an unusable field is dropped and the rest kept,
+    /// a broken description or primary key is dropped and the model kept, and the whole dataset is
+    /// skipped only when nothing usable remains (no readable field, an unmapped platform, or an
+    /// unusable table/model name).
+    ///
+    /// **No field read here is security-relevant today** (see the crate header on audience): a
+    /// partial keep can only narrow what a caller sees, never widen it. The day a column-level
+    /// restriction or an allowlist-relevant property is read from `DataHub`, its own refusal must
+    /// drop the whole dataset rather than degrade, and this comment is where that carve-out
+    /// belongs.
+    pub(crate) fn convert_model(
+        &self,
+        dataset: &document::DatasetAspect,
+        duplicate_models: &BTreeSet<ModelName>,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Option<Model>, DataHubError> {
+        let subject = model_name(dataset.platform(), dataset.table());
+
+        let Some(source) = self.sources.get(dataset.platform()).cloned() else {
+            if self.strict {
+                return Err(DataHubError::UnknownPlatform {
+                    model: subject,
+                    platform: dataset.platform().to_owned(),
+                });
+            }
+            skips.push(Skip::dataset(
+                subject,
+                dataset,
+                None,
+                SkipReason::UnmappedPlatform {
+                    platform: dataset.platform().to_owned(),
+                },
+            ));
+            return Ok(None);
+        };
+
+        let name = match ModelName::parse(&subject) {
+            Ok(name) => name,
+            Err(cause) => {
+                if self.strict {
+                    return Err(DataHubError::Identifier {
+                        kind: "model",
+                        value: subject,
+                        on: "a dataset".to_owned(),
+                        cause,
+                    });
+                }
+                skips.push(Skip::dataset(subject, dataset, None, SkipReason::InvalidModelName));
+                return Ok(None);
+            }
+        };
+
+        // Non-strict only: in strict mode a duplicate model name is not checked at all, matching
+        // this method's pre-existing contract. Checked here, right after the name parses and while
+        // `dataset` is still in scope, so the skip can name the dataset's own urn and platform -
+        // `assemble`'s loop no longer has either once a `Model` is all it is handed back.
+        //
+        // `duplicate_models` was computed over every dataset before this loop started, so EVERY
+        // dataset sharing a colliding name is skipped here, including the one that would have been
+        // first in iteration order - there is no "first" that wins.
+        if !self.strict && duplicate_models.contains(&name) {
+            skips.push(Skip::dataset(
+                subject,
+                dataset,
+                None,
+                SkipReason::DuplicateModel { model: name },
+            ));
+            return Ok(None);
+        }
+
+        let table = match QualifiedTable::parse(dataset.table()) {
+            Ok(table) => table,
+            Err(cause) => {
+                if self.strict {
+                    return Err(DataHubError::Table {
+                        value: dataset.table().to_owned(),
+                        on: subject,
+                        cause,
+                    });
+                }
+                skips.push(Skip::dataset(subject, dataset, None, SkipReason::InvalidTablePath));
+                return Ok(None);
+            }
+        };
+
+        let columns = self.convert_columns(dataset, subject.as_str(), skips)?;
+
+        if columns.is_empty() {
+            if self.strict {
+                return Err(DataHubError::NoFields { model: subject });
+            }
+            skips.push(Skip::dataset(subject, dataset, None, SkipReason::NoFields));
+            return Ok(None);
+        }
+
+        let description = match Description::parse(dataset.description()) {
+            Ok(description) => description,
+            Err(cause) => {
+                if self.strict {
+                    return Err(DataHubError::Description { on: subject, cause });
+                }
+                skips.push(Skip::dataset(
+                    subject.clone(),
+                    dataset,
+                    Some(ElementPath::new("description")),
+                    SkipReason::InvalidDescription,
+                ));
+                Description::default()
+            }
+        };
+
+        let primary_key: Vec<ColumnName> = if self.strict {
+            dataset
+                .primary_key()
+                .iter()
+                .map(|column| {
+                    ColumnName::parse(column).map_err(|cause| DataHubError::Identifier {
+                        kind: "column",
+                        value: column.clone(),
+                        on: subject.clone(),
+                        cause,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let parsed: Result<Vec<_>, _> = dataset.primary_key().iter().map(ColumnName::parse).collect();
+            parsed.unwrap_or_else(|_| {
+                skips.push(Skip::dataset(
+                    subject.clone(),
+                    dataset,
+                    Some(ElementPath::new("primary_key")),
+                    SkipReason::InvalidPrimaryKey,
+                ));
+                Vec::new()
+            })
+        };
+
+        let built = Model::new(name, source, table, columns, description);
+        if primary_key.is_empty() {
+            return Ok(Some(built));
+        }
+        match built.clone().with_primary_key(primary_key) {
+            Ok(with_key) => Ok(Some(with_key)),
+            Err(cause) => {
+                if self.strict {
+                    return Err(DataHubError::Inconsistent { cause });
+                }
+                skips.push(Skip::dataset(
+                    subject,
+                    dataset,
+                    Some(ElementPath::new("primary_key")),
+                    SkipReason::InvalidPrimaryKey,
+                ));
+                Ok(Some(built))
+            }
+        }
+    }
+
+    /// `dataset`'s columns into [`Column`]s, split out of [`Self::convert_model`] to keep that
+    /// method under the workspace's line cap. Strict mode refuses on the first unusable column;
+    /// non-strict drops it and keeps going, the same per-column choice `convert_model` made inline
+    /// before this split.
+    fn convert_columns(
+        &self,
+        dataset: &document::DatasetAspect,
+        subject: &str,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Vec<Column>, DataHubError> {
+        let mut columns = Vec::with_capacity(dataset.columns().len());
+        for column in dataset.columns() {
+            let column_name = match ColumnName::parse(column) {
+                Ok(name) => name,
+                Err(cause) => {
+                    if self.strict {
+                        return Err(DataHubError::Identifier {
+                            kind: "column",
+                            value: column.clone(),
+                            on: subject.to_owned(),
+                            cause,
+                        });
+                    }
+                    skips.push(Skip::dataset(
+                        format!("{subject}.{column}"),
+                        dataset,
+                        Some(ElementPath::new(column.clone())),
+                        SkipReason::InvalidColumn { column: column.clone() },
+                    ));
+                    continue;
+                }
+            };
+            let metadata = dataset.column_metadata(column);
+            let data_type = metadata.and_then(document::ColumnMetadata::data_type);
+            let description = metadata.and_then(document::ColumnMetadata::description);
+            let built = match Column::from_metadata(column_name, data_type, description, None) {
+                Ok(built) => built,
+                Err(refusal) => {
+                    let (column_name, cause) = refusal.into_parts();
+                    if self.strict {
+                        return Err(DataHubError::ColumnDescription {
+                            on: subject.to_owned(),
+                            column: column_name,
+                            cause,
+                        });
+                    }
+                    skips.push(Skip::dataset(
+                        format!("{subject}.{column}"),
+                        dataset,
+                        Some(ElementPath::new(column_name.as_str())),
+                        SkipReason::InvalidColumnDescription {
+                            column: column_name.clone(),
+                        },
+                    ));
+                    // A column's description is the only thing `from_metadata` can refuse (see
+                    // the crate header on identifiers being checked earlier), and dropping it here
+                    // can never fail: build it directly with no description rather than carry a
+                    // panic path for an unreachable case.
+                    Column::new(
+                        column_name,
+                        data_type.and_then(|raw| ColumnType::parse(raw).ok()),
+                        Description::default(),
+                        None,
+                    )
+                }
+            };
+            columns.push(built);
+        }
+        Ok(columns)
+    }
+
+    /// One `SemanticModelRelationship` into a [`Relationship`].
+    pub(crate) fn convert_relationship(relationship: &RelationshipAspect) -> Result<Relationship, DataHubError> {
+        let name = Self::identifier(
+            relationship.name(),
+            |raw| RelationshipName::parse(raw),
+            "relationship",
+            "a relationship",
+        )?;
+        let origin_model = Self::identifier(
+            relationship.origin_model(),
+            |raw| ModelName::parse(raw),
+            "model",
+            relationship.name(),
+        )?;
+        let origin_column = Self::identifier(
+            relationship.origin_column(),
+            |raw| ColumnName::parse(raw),
+            "column",
+            relationship.name(),
+        )?;
+        let target_model = Self::identifier(
+            relationship.to_model(),
+            |raw| ModelName::parse(raw),
+            "model",
+            relationship.name(),
+        )?;
+        let target_column = Self::identifier(
+            relationship.to_column(),
+            |raw| ColumnName::parse(raw),
+            "column",
+            relationship.name(),
+        )?;
+        let join_type = match relationship.cardinality() {
+            Some(Cardinality::OneOne) => JoinType::OneToOne,
+            Some(Cardinality::OneN) => JoinType::OneToMany,
+            Some(Cardinality::NOne) => JoinType::ManyToOne,
+            Some(Cardinality::NN) => {
+                return Err(DataHubError::CardinalityUnrepresentable {
+                    name: relationship.name().to_owned(),
+                    cardinality: "many-to-many",
+                });
+            }
+            None => {
+                return Err(DataHubError::CardinalityUnrepresentable {
+                    name: relationship.name().to_owned(),
+                    cardinality: "undeclared",
+                });
+            }
+        };
+        Ok(Relationship::new(
+            name,
+            origin_model,
+            target_model,
+            join_type,
+            JoinKeys::single(JoinKey::Equal {
+                origin: origin_column,
+                target: target_column,
+            }),
+        ))
+    }
+
+    /// One metric aspect carrying the deployment-defined
+    /// [`SuturaContent`](crate::document::SuturaContent) into a certified domain [`Metric`].
+    ///
+    /// The measure ALREADY is the domain's own [`Measure`](sutura_domain::measure::Measure), and
+    /// the filters, grains, dimensions and anchor are the domain's own closed vocabularies spelled
+    /// as in a markdown metric - which is what makes the document closed: an unknown aggregate, an
+    /// unknown operator, an unparseable value, a dimension unreachable through any relationship, a
+    /// grainless metric or an unknown property all fail before or at `Definitions::assemble`, never
+    /// guessed at. The three free strings (`model`, `time_column`, each nested `column`) are parsed
+    /// here as the identifier type each claims to be, which is what turns an unparseable name into
+    /// a typed [`DataHubError::Identifier`] naming the metric. `Definitions::assemble` is what
+    /// finally decides the metric holds together: an unknown model, a measure or time column the
+    /// model does not have, a filter whose column the model lacks, a dimension reachable only
+    /// through a relationship whose cardinality is not vouched for, or no grains are all its
+    /// refusals, mapped through [`DataHubError::Inconsistent`].
+    /// One `metric` aspect into a [`Metric`], degrading at the dimension grain in non-strict mode:
+    /// one bad dimension is dropped and the rest kept (`github.com/telekom/sutura#2138` part a). A
+    /// broken `sutura` property body, identifier or metric-level structural failure still skips
+    /// the whole metric (there is no partial metric), and is reported rather than refused.
+    pub(crate) fn convert_metric(
+        metric: &document::MetricAspect,
+        property: &document::SuturaProperty,
+        strict: bool,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Option<Metric>, DataHubError> {
+        let subject = metric.name().to_owned();
+
+        let content = match property.assemble() {
+            Ok(content) => content,
+            Err(cause) => {
+                if strict {
+                    return Err(DataHubError::Sutura { metric: subject, cause });
+                }
+                skips.push(Skip::metric(
+                    subject,
+                    metric,
+                    Some(ElementPath::new("sutura")),
+                    SkipReason::InvalidMetric,
+                ));
+                return Ok(None);
+            }
+        };
+
+        macro_rules! identifier_or_skip {
+            ($raw:expr, $parse:expr, $kind:literal, $on:expr) => {
+                match $parse($raw) {
+                    Ok(value) => value,
+                    Err(cause) => {
+                        if strict {
+                            return Err(DataHubError::Identifier {
+                                kind: $kind,
+                                value: $raw.to_owned(),
+                                on: $on.to_owned(),
+                                cause,
+                            });
+                        }
+                        skips.push(Skip::metric(
+                            subject,
+                            metric,
+                            Some(ElementPath::new($kind)),
+                            SkipReason::InvalidMetric,
+                        ));
+                        return Ok(None);
+                    }
+                }
+            };
+        }
+
+        let name = identifier_or_skip!(metric.name(), MetricName::parse, "metric", "a metric");
+        let model = identifier_or_skip!(content.model(), ModelName::parse, "model", metric.name());
+        let time_column = identifier_or_skip!(content.time_column(), ColumnName::parse, "column", metric.name());
+
+        let grains = content.grains().iter().copied().collect();
+        let required_filters = content.required_filters().to_vec();
+        // A vector, handed on as a vector. This used to key the sequence by name and `collect`,
+        // which kept the LAST of a duplicated pair in silence - the thing `SuturaContent`'s
+        // `dimensions` field says a sequence exists to prevent, and the thing the markdown adapter
+        // refused. `Metric::new` takes the vector now, so neither adapter can collapse the pair.
+        let mut dimensions = Vec::with_capacity(content.dimensions().len());
+        for dimension in content.dimensions() {
+            match dimension.clone().into_domain() {
+                Ok(converted) => dimensions.push(converted),
+                Err(cause) => {
+                    if strict {
+                        return Err(DataHubError::EmptyViaChain {
+                            metric: subject,
+                            dimension: dimension.name().clone(),
+                            cause,
+                        });
+                    }
+                    skips.push(Skip::metric(
+                        format!("{subject}.{}", dimension.name()),
+                        metric,
+                        Some(ElementPath::new(dimension.name().as_str())),
+                        SkipReason::InvalidDimension {
+                            dimension: dimension.name().clone(),
+                        },
+                    ));
+                }
+            }
+        }
+
+        let anchor = content.anchor().cloned().map(SuturaAnchor::into_domain);
+        let description = match Description::parse(content.description()) {
+            Ok(description) => description,
+            Err(cause) => {
+                if strict {
+                    return Err(DataHubError::Description { on: subject, cause });
+                }
+                skips.push(Skip::metric(
+                    subject,
+                    metric,
+                    Some(ElementPath::new("description")),
+                    SkipReason::InvalidMetricDescription,
+                ));
+                Description::default()
+            }
+        };
+
+        Metric::new(
+            name,
+            model,
+            content.measure().clone(),
+            required_filters,
+            time_column,
+            grains,
+            dimensions,
+            anchor,
+            description,
+            // This adapter reads a DataHub property that carries no audience metadata yet, so
+            // every metric it produces is open - the pre-`docs/adr/0028` behaviour, preserved
+            // rather than invented. A restricted DataHub-sourced metric needs a property this
+            // adapter does not read today.
+            Audience::Open,
+        )
+        .map(Some)
+        .map_err(|cause| DataHubError::Inconsistent { cause })
+    }
+
+    /// Parses one identifier, mapping the domain refusal into this adapter's typed error.
+    fn identifier<T>(
+        raw: &str,
+        parse: impl Fn(&str) -> Result<T, sutura_domain::model::InvalidIdentifier>,
+        kind: &'static str,
+        on: &str,
+    ) -> Result<T, DataHubError> {
+        parse(raw).map_err(|cause| DataHubError::Identifier {
+            kind,
+            value: raw.to_owned(),
+            on: on.to_owned(),
+            cause,
+        })
+    }
+}
+
+/// The model a dataset on `platform` over `table` is read as.
+///
+/// Its platform, then each part of its table path, `__` between them and `_` for every character a
+/// model name refuses - `bigquery` and `acme-prod.sales.orders` read as
+/// `bigquery__acme_prod__sales__orders`.
+///
+/// A name past [`MODEL_NAME_LIMIT`] keeps its first 54 characters, then `_` and eight hex digits
+/// of the FNV-1a hash of the whole mapped name, so a long path still names a model a data system
+/// keeps whole. A metric document names its model by this function's answer.
+///
+/// A function of the dataset alone, so reading another dataset never renames one. Two datasets it
+/// maps to one name - two urns that differ only in their environment, only where a character
+/// became `_`, or in a long tail whose hashes collide - are refused as one model declared twice by
+/// `Definitions::assemble`.
+#[must_use]
+pub fn model_name(platform: &str, table: &str) -> String {
+    let safe = |part: &str| -> String {
+        part.chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+            .collect()
+    };
+    let whole = core::iter::once(platform)
+        .chain(table.split('.'))
+        .map(safe)
+        .collect::<Vec<_>>()
+        .join("__");
+    if whole.len() <= MODEL_NAME_LIMIT {
+        return whole;
+    }
+    // ponytail: a 32-bit hash, so two long paths sharing a prefix collide about once in 2^32; a
+    // collision is refused as a duplicate model rather than merged.
+    let hash = whole.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    let kept: String = whole.chars().take(MODEL_NAME_LIMIT - 9).collect();
+    format!("{kept}_{hash:08x}")
+}
+
+/// The longest name [`model_name`] gives: the domain's identifier limit, which a data system
+/// truncates past rather than refuses.
+pub const MODEL_NAME_LIMIT: usize = 63;

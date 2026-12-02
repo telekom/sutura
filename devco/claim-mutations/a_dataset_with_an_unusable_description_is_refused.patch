@@ -1,11 +1,11 @@
-diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
 index c60b5b0dc..3f2389694 100644
---- a/crates/sutura-catalog-datahub/src/lib.rs
-+++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -503,21 +503,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -165,21 +165,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
              return Ok(None);
          }
- 
+
 -        let description = match Description::parse(dataset.description()) {
 -            Ok(description) => description,
 -            Err(cause) => {
@@ -22,6 +22,6 @@ index c60b5b0dc..3f2389694 100644
 -            }
 -        };
 +        let description = Description::parse(dataset.description()).unwrap_or_default();
- 
+
          let primary_key: Vec<ColumnName> = if self.strict {
              dataset

@@ -1,8 +1,8 @@
-diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
 index c60b5b0dc..761862555 100644
---- a/crates/sutura-catalog-datahub/src/lib.rs
-+++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -606,11 +606,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -268,11 +268,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                  Err(refusal) => {
                      let (column_name, cause) = refusal.into_parts();
                      if self.strict {
