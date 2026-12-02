@@ -425,30 +425,66 @@ impl LoadReport {
         );
     }
 
-    /// Logs a refresh, naming only what is NEW relative to `previous`'s retained examples - a
-    /// refresh that skips nothing beyond what the last load already reported stays quiet.
+    /// Logs a refresh: whether anything changed is decided from `counts` - exact per-reason
+    /// tallies, never bounded by retained storage - not from the retained examples. A skip whose
+    /// reason changed shows up here too: it decrements its old code's count and increments its
+    /// new one, same as a plain clear-and-break would, so "changed-reason" needs no separate
+    /// detection at the count level. Quiet when every count matches `previous`.
     ///
-    /// Limit: this compares retained examples, not full skip history, because storage keeps only
-    /// [`DEFAULT_OFFENDER_LIMIT`] of either. A skip that existed before but fell outside the
-    /// previous load's retained examples is reported as new again here if it persists - a direct
-    /// consequence of bounding storage, not a bug in the diff.
+    /// The per-reason deltas are always exact. The `new`/`changed`/`cleared` example lines are
+    /// best-effort, drawn only from each report's retained [`DEFAULT_OFFENDER_LIMIT`] examples: a
+    /// skip that persists outside both reports' retained examples contributes to the counts above
+    /// but is named in none of the three lists.
     pub(crate) fn log_refresh(&self, catalog: &SourceName, previous: &Self) {
-        let previous_labels: BTreeSet<&str> = previous.examples.iter().map(|skip| skip.label.as_str()).collect();
-        let new: Vec<&Skip> = self
-            .examples
-            .iter()
-            .filter(|skip| !previous_labels.contains(skip.label.as_str()))
-            .collect();
-        if new.is_empty() {
+        let mut newly_broken: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for (code, count) in &self.counts {
+            let before = previous.counts.get(code).copied().unwrap_or(0);
+            if *count > before {
+                newly_broken.insert(code, count - before);
+            }
+        }
+        let mut cleared_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for (code, before) in &previous.counts {
+            let now = self.counts.get(code).copied().unwrap_or(0);
+            if *before > now {
+                cleared_counts.insert(code, before - now);
+            }
+        }
+        if newly_broken.is_empty() && cleared_counts.is_empty() {
             return;
         }
-        let offenders: Vec<String> = new.iter().take(DEFAULT_OFFENDER_LIMIT).map(ToString::to_string).collect();
+
+        let previous_by_label: BTreeMap<&str, &SkipReason> = previous
+            .examples
+            .iter()
+            .map(|skip| (skip.label.as_str(), &skip.reason))
+            .collect();
+        let mut new_examples = Vec::new();
+        let mut changed_examples = Vec::new();
+        for skip in &self.examples {
+            match previous_by_label.get(skip.label.as_str()) {
+                None => new_examples.push(skip.to_string()),
+                Some(before) if before.code() != skip.reason.code() => changed_examples.push(skip.to_string()),
+                Some(_) => {}
+            }
+        }
+        let current_labels: BTreeSet<&str> = self.examples.iter().map(|skip| skip.label.as_str()).collect();
+        let cleared_examples: Vec<&str> = previous
+            .examples
+            .iter()
+            .filter(|skip| !current_labels.contains(skip.label.as_str()))
+            .map(Skip::label)
+            .collect();
+
         tracing::warn!(
             catalog = %catalog,
-            newly_skipped = new.len(),
+            newly_broken = ?newly_broken,
+            cleared = ?cleared_counts,
             total_skipped = self.len(),
-            offenders = ?offenders,
-            "DataHub catalog refresh skipped new elements"
+            new_examples = ?new_examples,
+            changed_examples = ?changed_examples,
+            cleared_examples = ?cleared_examples,
+            "DataHub catalog refresh skip counts changed"
         );
     }
 }

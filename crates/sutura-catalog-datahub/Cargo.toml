@@ -78,6 +78,12 @@ sutura-catalog-local = { workspace = true }
 # and a developer running `just test` without `--features http` should still get the first.
 sutura-dev = { workspace = true }
 ureq = { workspace = true }
+# The log-capture writer for `src/report.rs`'s refresh-diff tests (`github.com/telekom/sutura#2138`
+# part b): what a refresh logs is observable only as a log line, so the same
+# `sutura_runtime::testing::Capture` + `sutura_runtime::telemetry::subscriber` pairing
+# `sutura-http`'s own `inbound::tests::router::captured` uses is the precedent, not a second writer.
+sutura-runtime = { workspace = true, features = ["test-capture"] }
+sutura-config = { workspace = true }
 # The TLS handshake cells (`tests/http_reader.rs::tls_anchors`): the loopback `rustls`/`rcgen`
 # harness itself now lives in `sutura-http-client`'s `tls-test` feature (issue #970's review;
 # shared with `sutura-catalog-openmetadata`), pulled in as a dev-dependency only - nothing outside

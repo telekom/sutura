@@ -479,3 +479,86 @@ fn a_refresh_that_newly_skips_something_is_logged_as_new() {
     assert_eq!(report.len(), 1, "the refresh's new skip is recorded");
     assert!(matches!(report.skips()[0].reason(), SkipReason::NoFields));
 }
+
+/// A subscriber that writes `info` and above into a buffer, and the buffer - same pairing
+/// `sutura-http`'s `inbound::tests::router::captured` uses, not a second writer.
+fn captured() -> (
+    sutura_runtime::testing::Capture,
+    impl tracing::Subscriber + Send + Sync + 'static,
+) {
+    let sink = sutura_runtime::testing::Capture::new();
+    let telemetry = sutura_config::TelemetrySettings::new(
+        sutura_config::ServiceName::parse("sutura-test").expect("a test service name is a name"),
+        sutura_config::LogFilter::parse("info").expect("a test directive is a directive"),
+        sutura_config::LogFormat::Bunyan,
+        true,
+    );
+    let subscriber =
+        sutura_runtime::telemetry::subscriber(&telemetry, sink.clone()).expect("a valid directive builds a subscriber");
+    (sink, subscriber)
+}
+
+/// A refresh whose skip changed reason entirely (one column's reason swaps from `InvalidColumn`
+/// to the dataset's own `InvalidDescription`) is logged with exact per-reason count deltas: the
+/// old code's count clears by one, the new code's count newly breaks by one - not merely a
+/// bounded example list (`github.com/telekom/sutura#2138` part b correction).
+#[test]
+fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
+    let mut catalog = over(Snapshot::new(
+        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    ));
+    catalog.load().expect("the first load skips the one bad column");
+
+    let broken = format!("Net revenue{}orders.", '\u{200F}');
+    catalog.reader.0 = Snapshot::new(vec![dataset("fct_order", &["amount_cents"], &broken)], Vec::new(), Vec::new());
+
+    let (sink, subscriber) = captured();
+    tracing::subscriber::with_default(subscriber, || {
+        catalog.load().expect("the refresh still loads the model");
+    });
+    let rendered = sink.contents();
+    let line = rendered
+        .lines()
+        .find(|line| line.contains("DataHub catalog refresh skip counts changed"))
+        .expect("the refresh logs a skip-counts-changed line");
+    let parsed: serde_json::Value = serde_json::from_str(line).expect("the captured line is one JSON object");
+    // Bunyan renders each `?`-formatted field as a string holding `Debug`'s own `{"k": v}`
+    // syntax, which happens to be valid JSON - parsed again rather than matched as a substring.
+    let newly_broken: serde_json::Value =
+        serde_json::from_str(parsed["newly_broken"].as_str().expect("a string field")).expect("valid JSON");
+    let cleared: serde_json::Value =
+        serde_json::from_str(parsed["cleared"].as_str().expect("a string field")).expect("valid JSON");
+    assert_eq!(newly_broken["invalid_description"], 1, "{parsed}");
+    assert_eq!(cleared["invalid_column"], 1, "{parsed}");
+}
+
+/// A refresh whose per-reason counts are unchanged - even though the specific skipped column
+/// differs from the first load - stays quiet: the diff is over counts, not identities
+/// (`github.com/telekom/sutura#2138` part b correction).
+#[test]
+fn a_refresh_with_no_count_change_stays_quiet() {
+    let mut catalog = over(Snapshot::new(
+        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    ));
+    catalog.load().expect("the first load skips the one bad column");
+
+    catalog.reader.0 = Snapshot::new(
+        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    );
+
+    let (sink, subscriber) = captured();
+    tracing::subscriber::with_default(subscriber, || {
+        catalog.load().expect("the refresh still loads the model");
+    });
+    let rendered = sink.contents();
+    assert!(
+        !rendered.contains("DataHub catalog refresh skip counts changed"),
+        "an identical count should not be logged as a change: {rendered}"
+    );
+}
