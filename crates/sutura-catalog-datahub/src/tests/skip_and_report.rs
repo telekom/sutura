@@ -159,6 +159,58 @@ fn strict_mode_reproduces_the_hard_refusal_on_a_fields_empty_dataset() {
     );
 }
 
+/// `counts()` tallies each distinct [`SkipReason::code`] separately, not just a total.
+#[test]
+fn counts_tally_each_distinct_skip_reason() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders."),
+            DatasetAspect::new(
+                String::from("odd_table"),
+                String::from("snowflake"),
+                vec![String::from("id")],
+                String::new(),
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let catalog = over(snapshot);
+    catalog.load().expect("the mapped dataset's good column still loads");
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(report.len(), 2, "one skip per distinct cause");
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("invalid_column", 1), ("unmapped_platform", 1)]),
+        "each reason is its own tally, not folded into one count"
+    );
+}
+
+/// `offenders(DEFAULT_OFFENDER_LIMIT)` truncates rather than naming every skip - the "bounded
+/// offender list" `github.com/telekom/sutura#2138` part b asks for.
+#[test]
+fn offenders_is_bounded_by_the_default_limit() {
+    let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
+        .map(|i| format!("bad col {i}"))
+        .collect();
+    let mut columns: Vec<&str> = vec!["amount_cents"];
+    columns.extend(bad_columns.iter().map(String::as_str));
+    let snapshot = Snapshot::new(
+        vec![dataset("fct_order", &columns, "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    );
+    let catalog = over(snapshot);
+    catalog.load().expect("the one good column still loads");
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(report.len(), crate::DEFAULT_OFFENDER_LIMIT + 5, "every bad column is counted");
+    assert_eq!(
+        report.offenders(crate::DEFAULT_OFFENDER_LIMIT).len(),
+        crate::DEFAULT_OFFENDER_LIMIT,
+        "the offender list itself is bounded, unlike the count"
+    );
+}
+
 /// A refresh that newly skips something beyond the first load's report logs only the new skip.
 #[test]
 fn a_refresh_that_newly_skips_something_is_logged_as_new() {
