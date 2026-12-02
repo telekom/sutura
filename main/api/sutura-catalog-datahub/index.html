@@ -3203,16 +3203,24 @@ never inline in a settings document.</p>
 <h1 id="paging">Paging<a class="headerlink" href="#paging" title="Permanent link">&para;</a></h1>
 <p>Each entity type is read page by page at <code>PageLimits</code>' page size (<code>count</code>, 1000 by default),
 following <code>scrollId</code> until a page carries none. The list is whole or the read is refused
-(<code>HttpReaderError::Paging</code>): a scroll id the service repeats, a page with no entity that still
-reports more, more than the entity bound (<code>PageLimits::DEFAULT</code>'s 100,000) for one entity type,
-and a last page that leaves the list short of a reported <code>total</code> are each refused, never read as
-complete. The scroll id is the service's own text, so it is percent-encoded into the query.
-<strong>Stated limits: the bound is a constant that <code>HttpAspectReader::with_page_limits</code> changes in
-code and no settings key does, and a list that ends early on a service that reports no <code>total</code>
-is not caught. Unmeasured: whether a real v3 last page carries a <code>scrollId</code> of its own</strong> - the
+(<code>HttpReaderError::Paging</code>): a scroll id the service repeats, more than
+<code>PageLimits::max_consecutive_empty</code> consecutive pages with no entity that still report more,
+more than the entity bound (<code>PageLimits::DEFAULT</code>'s 100,000) for one entity type, and a last page
+that leaves the list short of a reported <code>total</code> are each refused, never read as complete. Empty
+intermediate pages are allowed up to <code>MAX_CONSECUTIVE_EMPTY</code> in a row - the allowance this
+reader's own <code>PageLimits</code> raises to, unlike <code>sutura-catalog-openmetadata</code>'s reader which keeps
+the zero default: <code>DataHub</code>'s aspect-filtered scroll (<code>aspects=schemaMetadata</code>) returns empty
+pages for entities that lack the requested aspect and still advances the cursor over them
+(unmeasured: the scan order), so the first pages of a dataset scroll often carry no entities even
+when the catalog holds thousands. The scroll id is the service's own text, so it is
+percent-encoded into the query.
+<strong>Stated limits: the allowance is a constant that <code>HttpAspectReader::with_page_limits</code> changes
+in code and no settings key does, and a list that ends early on a service that reports no
+<code>total</code> is not caught. Because the allowance counts only a <em>consecutive</em> run of empty pages, it
+does not bound how many pages a read may take in total - that is bounded only by the shared
+read deadline. Unmeasured: whether a real v3 last page carries a <code>scrollId</code> of its own</strong> - the
 provisioned tier measured a corpus below <code>count</code> and found none. A last page that does is followed
-by one more request, and the read completes only if that answers an empty page with none; a
-service that keeps handing back a <code>scrollId</code> on an empty page is refused as no progress.</p>
+by one more request, and the read completes only if that answers an empty page with none.</p>
 <h1 id="tls-and-the-endpoint">TLS and the endpoint<a class="headerlink" href="#tls-and-the-endpoint" title="Permanent link">&para;</a></h1>
 <p><code>Endpoint</code> and its <code>Endpoint::parse</code> now live in <code>sutura-http-client</code>, shared with
 <code>sutura-catalog-openmetadata</code>'s identical reader since issue #970's review found the two
@@ -3314,7 +3322,8 @@ union, never a second external read.</p>
 <p>The declared bundle or client identity cannot be loaded at boot.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_page_limits</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">limits</span><span class="p">:</span><span class="w"> </span><span class="nc">PageLimits</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
-<p>Replaces the page size and the entity bound, which default to <code>PageLimits::DEFAULT</code>.</p>
+<p>Replaces the page size, the entity bound and the consecutive-empty-page allowance, which
+default to <code>PageLimits::DEFAULT</code> raised to <code>MAX_CONSECUTIVE_EMPTY</code>.</p>
 <h4 id="implements_15">Implements<a class="headerlink" href="#implements_15" title="Permanent link">&para;</a></h4>
 <p><code>AspectReader</code>, <code>Clone</code>, <code>Debug</code></p>
 <h3 id="use-budget"><code>use Budget</code><a class="headerlink" href="#use-budget" title="Permanent link">&para;</a></h3>
@@ -3327,6 +3336,7 @@ union, never a second external read.</p>
 <h3 id="use-invalidendpoint"><code>use InvalidEndpoint</code><a class="headerlink" href="#use-invalidendpoint" title="Permanent link">&para;</a></h3>
 <h3 id="use-invalidpagelimits"><code>use InvalidPageLimits</code><a class="headerlink" href="#use-invalidpagelimits" title="Permanent link">&para;</a></h3>
 <h3 id="use-invalidreadbounds"><code>use InvalidReadBounds</code><a class="headerlink" href="#use-invalidreadbounds" title="Permanent link">&para;</a></h3>
+<h3 id="use-max_consecutive_empty"><code>use MAX_CONSECUTIVE_EMPTY</code><a class="headerlink" href="#use-max_consecutive_empty" title="Permanent link">&para;</a></h3>
 <h3 id="use-outboundagent"><code>use OutboundAgent</code><a class="headerlink" href="#use-outboundagent" title="Permanent link">&para;</a></h3>
 <h3 id="use-pagelimits"><code>use PageLimits</code><a class="headerlink" href="#use-pagelimits" title="Permanent link">&para;</a></h3>
 <h3 id="use-pagereport"><code>use PageReport</code><a class="headerlink" href="#use-pagereport" title="Permanent link">&para;</a></h3>

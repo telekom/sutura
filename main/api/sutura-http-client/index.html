@@ -2740,6 +2740,13 @@ it is refused (<code>PagingRefusal::TooManyEntities</code>) rather than held in 
 <p>The recommended page size: how many entities one request asks for.</p>
 <h2 id="use-invalidpagelimits"><code>use InvalidPageLimits</code><a class="headerlink" href="#use-invalidpagelimits" title="Permanent link">&para;</a></h2>
 <p>Why a declared limit is not usable.</p>
+<h2 id="use-max_consecutive_empty"><code>use MAX_CONSECUTIVE_EMPTY</code><a class="headerlink" href="#use-max_consecutive_empty" title="Permanent link">&para;</a></h2>
+<p>A reader's suggested <code>PageLimits::with_max_consecutive_empty</code> for a scroll that returns
+empty pages for entities that lack a requested aspect, rather than skipping them server-side.</p>
+<p><code>DataHub</code>'s aspect-filtered <code>OpenAPI</code> scroll is the one reader in this workspace that opts
+into this: its own pages advance the cursor past non-matching entities, so a run of empty
+pages there is routine rather than a sign the service is stalled. A reader that does not share
+that shape keeps <code>PageLimits::DEFAULT</code>'s zero allowance, refusing the first such page.</p>
 <h2 id="use-pagelimits"><code>use PageLimits</code><a class="headerlink" href="#use-pagelimits" title="Permanent link">&para;</a></h2>
 <p>What one entity kind's paged read may ask for and may collect.</p>
 <p>Constants by default, a code-level parameter and never a settings key: a deployment's request
