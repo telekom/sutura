@@ -785,7 +785,8 @@ fn open_one_datahub_catalog(
     log_definitions_bound(settings);
     Ok(
         sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
-            .with_definitions_bound(settings.max_definitions_bytes()),
+            .with_definitions_bound(settings.max_definitions_bytes())
+            .with_strict(settings.strict()),
     )
 }
 

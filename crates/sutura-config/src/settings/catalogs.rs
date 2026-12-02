@@ -60,6 +60,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Datahub && raw_catalog.strict.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::StrictOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
         let settings = match kind {
             CatalogKind::Markdown | CatalogKind::Okf | CatalogKind::DataContract => settings,
             CatalogKind::Rdbms => {
@@ -85,6 +92,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     // for being an unusable bound if the deployment WROTE a zero.
                     .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                     .with_datahub_platforms(platforms)
+                    .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
             }
             CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();

@@ -708,6 +708,11 @@ pub(crate) struct RawCatalog {
     /// `parse_catalogs` refuses the key on any other kind.
     #[serde(default, deserialize_with = "null_platforms_as_empty")]
     pub(crate) platforms: RawPlatforms,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. Absent means `false`: skip
+    /// and record a malformed aspect, an unresolvable relationship or a collision rather than
+    /// refusing the whole load. `parse_catalogs` refuses the key on any other kind.
+    #[serde(default)]
+    pub(crate) strict: Option<bool>,
     /// `catalog.kind: datahub`/`openmetadata`'s read deadline, in seconds, shared across the
     /// requests one `read()` makes. Absent means the reader's own recommended default - the
     /// matching adapter crate's `DEFAULT_TIMEOUT_SECONDS` - which `sutura-config` cannot name (it

@@ -199,6 +199,12 @@ pub struct CatalogSettings {
     /// serving its datasets. Empty means the single `bigquery` platform, served by this catalog's
     /// own name.
     platforms: BTreeMap<DataHubPlatform, SourceName>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
+    /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
+    /// relationship endpoint or a same-entity collision is skipped and recorded rather than
+    /// refusing the whole load. `true` restores the pre-#2138 refuse-not-guess behaviour, so a
+    /// deployment that wants a bad catalog to fail loudly still can.
+    strict: bool,
     /// `catalog.kind: datahub` only - the read deadline in seconds, shared across every
     /// request one `read()` makes, pages included. `None` means the reader's own recommended
     /// default.
@@ -308,6 +314,9 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `platforms`, a key nothing would read.
     #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformsOnOtherKind { name: SourceName },
+    /// A catalog of another kind wrote `strict`, a key nothing would read.
+    #[error("`catalogs.{name}.strict` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
+    StrictOnOtherKind { name: SourceName },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
@@ -371,6 +380,7 @@ impl CatalogSettings {
             token_file: None,
             metric_property: None,
             platforms: BTreeMap::new(),
+            strict: false,
             deadline_seconds: None,
             max_response_bytes: None,
             refresh_seconds: None,
@@ -503,6 +513,21 @@ impl CatalogSettings {
     #[inline]
     pub const fn platforms(&self) -> &BTreeMap<DataHubPlatform, SourceName> {
         &self.platforms
+    }
+
+    /// Adds the `catalog.kind: datahub`-only `strict` flag - `#2138`. Infallible: every `bool` is
+    /// usable.
+    #[must_use]
+    pub const fn with_datahub_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+
+    /// Whether this catalog refuses a malformed aspect, an unresolvable relationship or a
+    /// collision instead of skipping and recording it. `false` for every kind but `datahub`.
+    #[inline]
+    pub const fn strict(&self) -> bool {
+        self.strict
     }
 
     /// Adds the two `catalog.kind: datahub`-only bounds, when the deployment declared either.

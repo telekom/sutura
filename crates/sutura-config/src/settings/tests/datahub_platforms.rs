@@ -3,8 +3,13 @@
 //! any other catalog kind, which would never read it, and written empty, null, with a null source or
 //! under a name that is no platform it is refused rather than read as the default.
 //!
+//! `catalogs[].strict` (`github.com/telekom/sutura#2138`) lives in this file too, not its own
+//! module, to stay under `xtask max-lines`' cap on `settings/tests.rs` - both keys are
+//! `datahub`-only and share the same refusal shape (`*OnOtherKind`).
+//!
 //! The cells read the settings only through what the base tree already exports - the refusal's
-//! `Debug` and `Display`, the catalog's `Debug` - so they build there and fail on its behaviour.
+//! `Debug` and `Display`, the catalog's `Debug`, `CatalogSettings::strict` - so they build there
+//! and fail on its behaviour.
 
 use crate::catalog::InvalidCatalogSettings;
 use crate::settings::{Environment, Settings, SettingsError, SettingsLoadError, Sources};
@@ -113,4 +118,52 @@ fn platforms_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
     assert!(format!("{cause:?}").starts_with("PlatformsOnOtherKind"), "{cause:?}");
     let shown = cause.to_string();
     assert!(shown.contains("docs") && shown.contains("platforms"), "{shown}");
+}
+
+/// A `datahub` catalog, with `strict` written as `strict_yaml` (or omitted when empty).
+fn strict_overlay(strict_yaml: &str) -> String {
+    format!(
+        "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n    {strict_yaml}\n"
+    )
+}
+
+#[test]
+fn strict_absent_defaults_to_false() {
+    let sources = Sources::defaults(Environment::Development).with_overlay(strict_overlay(""));
+    let settings = Settings::load(&sources).expect("a datahub catalog with no strict key loads");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|c| c.name().as_str() == "catalog")
+        .expect("the declared catalog is present");
+    assert!(!catalog.strict());
+}
+
+#[test]
+fn strict_true_round_trips() {
+    let sources = Sources::defaults(Environment::Development).with_overlay(strict_overlay("strict: true"));
+    let settings = Settings::load(&sources).expect("strict: true loads");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|c| c.name().as_str() == "catalog")
+        .expect("the declared catalog is present");
+    assert!(catalog.strict());
+}
+
+#[test]
+fn strict_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    let overlay = "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         strict: true\n";
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("strict on a markdown catalog is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("StrictOnOtherKind"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("docs") && shown.contains("strict"), "{shown}");
 }
