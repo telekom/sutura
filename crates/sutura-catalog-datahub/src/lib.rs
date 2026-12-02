@@ -110,7 +110,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use parking_lot::Mutex;
 
-pub use report::{DEFAULT_OFFENDER_LIMIT, LoadReport, Skip, SkipReason};
+pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 use sutura_domain::catalog::{
@@ -358,19 +358,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let mut models = Vec::with_capacity(snapshot.datasets().len());
         let mut seen_models: BTreeSet<ModelName> = BTreeSet::new();
         for dataset in snapshot.datasets() {
-            let Some(model) = self.convert_model(dataset, &mut skips)? else {
+            let Some(model) = self.convert_model(dataset, &mut seen_models, &mut skips)? else {
                 continue;
             };
-            if self.strict || seen_models.insert(model.name().clone()) {
-                models.push(model);
-            } else {
-                skips.push(Skip::new(
-                    model.name().to_string(),
-                    SkipReason::DuplicateModel {
-                        model: model.name().clone(),
-                    },
-                ));
-            }
+            models.push(model);
         }
 
         let mut relationships = Vec::with_capacity(snapshot.relationships().len());
@@ -378,7 +369,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
             match Self::convert_relationship(relationship) {
                 Ok(converted) => relationships.push(converted),
                 Err(_) if !self.strict => {
-                    skips.push(Skip::new(relationship.name().to_owned(), SkipReason::InvalidRelationship));
+                    skips.push(Skip::relationship(
+                        relationship.name().to_owned(),
+                        relationship,
+                        SkipReason::InvalidRelationship,
+                    ));
                 }
                 Err(error) => return Err(error),
             }
@@ -427,7 +422,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// restriction or an allowlist-relevant property is read from `DataHub`, its own refusal must
     /// drop the whole dataset rather than degrade, and this comment is where that carve-out
     /// belongs.
-    fn convert_model(&self, dataset: &document::DatasetAspect, skips: &mut Vec<Skip>) -> Result<Option<Model>, DataHubError> {
+    fn convert_model(
+        &self,
+        dataset: &document::DatasetAspect,
+        seen_models: &mut BTreeSet<ModelName>,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Option<Model>, DataHubError> {
         let subject = model_name(dataset.platform(), dataset.table());
 
         let Some(source) = self.sources.get(dataset.platform()).cloned() else {
@@ -437,8 +437,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     platform: dataset.platform().to_owned(),
                 });
             }
-            skips.push(Skip::new(
+            skips.push(Skip::dataset(
                 subject,
+                dataset,
+                None,
                 SkipReason::UnmappedPlatform {
                     platform: dataset.platform().to_owned(),
                 },
@@ -457,10 +459,24 @@ impl<R: AspectReader> DataHubCatalog<R> {
                         cause,
                     });
                 }
-                skips.push(Skip::new(subject, SkipReason::InvalidModelName));
+                skips.push(Skip::dataset(subject, dataset, None, SkipReason::InvalidModelName));
                 return Ok(None);
             }
         };
+
+        // Non-strict only: in strict mode a duplicate model name is not checked at all, matching
+        // this method's pre-existing contract. Checked here, right after the name parses and while
+        // `dataset` is still in scope, so the skip can name the dataset's own urn and platform -
+        // `assemble`'s loop no longer has either once a `Model` is all it is handed back.
+        if !self.strict && !seen_models.insert(name.clone()) {
+            skips.push(Skip::dataset(
+                subject,
+                dataset,
+                None,
+                SkipReason::DuplicateModel { model: name },
+            ));
+            return Ok(None);
+        }
 
         let table = match QualifiedTable::parse(dataset.table()) {
             Ok(table) => table,
@@ -472,71 +488,18 @@ impl<R: AspectReader> DataHubCatalog<R> {
                         cause,
                     });
                 }
-                skips.push(Skip::new(subject, SkipReason::InvalidTablePath));
+                skips.push(Skip::dataset(subject, dataset, None, SkipReason::InvalidTablePath));
                 return Ok(None);
             }
         };
 
-        let mut columns = Vec::with_capacity(dataset.columns().len());
-        for column in dataset.columns() {
-            let column_name = match ColumnName::parse(column) {
-                Ok(name) => name,
-                Err(cause) => {
-                    if self.strict {
-                        return Err(DataHubError::Identifier {
-                            kind: "column",
-                            value: column.clone(),
-                            on: subject,
-                            cause,
-                        });
-                    }
-                    skips.push(Skip::new(
-                        format!("{subject}.{column}"),
-                        SkipReason::InvalidColumn { column: column.clone() },
-                    ));
-                    continue;
-                }
-            };
-            let metadata = dataset.column_metadata(column);
-            let data_type = metadata.and_then(document::ColumnMetadata::data_type);
-            let description = metadata.and_then(document::ColumnMetadata::description);
-            let built = match Column::from_metadata(column_name, data_type, description, None) {
-                Ok(built) => built,
-                Err(refusal) => {
-                    let (column_name, cause) = refusal.into_parts();
-                    if self.strict {
-                        return Err(DataHubError::ColumnDescription {
-                            on: subject,
-                            column: column_name,
-                            cause,
-                        });
-                    }
-                    skips.push(Skip::new(
-                        format!("{subject}.{column}"),
-                        SkipReason::InvalidColumnDescription {
-                            column: column_name.clone(),
-                        },
-                    ));
-                    // A column's description is the only thing `from_metadata` can refuse (see
-                    // the crate header on identifiers being checked earlier), and dropping it here
-                    // can never fail: build it directly with no description rather than carry a
-                    // panic path for an unreachable case.
-                    Column::new(
-                        column_name,
-                        data_type.and_then(|raw| ColumnType::parse(raw).ok()),
-                        Description::default(),
-                        None,
-                    )
-                }
-            };
-            columns.push(built);
-        }
+        let columns = self.convert_columns(dataset, subject.as_str(), skips)?;
 
         if columns.is_empty() {
             if self.strict {
                 return Err(DataHubError::NoFields { model: subject });
             }
-            skips.push(Skip::new(subject, SkipReason::NoFields));
+            skips.push(Skip::dataset(subject, dataset, None, SkipReason::NoFields));
             return Ok(None);
         }
 
@@ -546,7 +509,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 if self.strict {
                     return Err(DataHubError::Description { on: subject, cause });
                 }
-                skips.push(Skip::new(subject.clone(), SkipReason::InvalidDescription));
+                skips.push(Skip::dataset(
+                    subject.clone(),
+                    dataset,
+                    Some(ElementPath::new("description")),
+                    SkipReason::InvalidDescription,
+                ));
                 Description::default()
             }
         };
@@ -567,7 +535,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
         } else {
             let parsed: Result<Vec<_>, _> = dataset.primary_key().iter().map(ColumnName::parse).collect();
             parsed.unwrap_or_else(|_| {
-                skips.push(Skip::new(subject.clone(), SkipReason::InvalidPrimaryKey));
+                skips.push(Skip::dataset(
+                    subject.clone(),
+                    dataset,
+                    Some(ElementPath::new("primary_key")),
+                    SkipReason::InvalidPrimaryKey,
+                ));
                 Vec::new()
             })
         };
@@ -582,10 +555,86 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 if self.strict {
                     return Err(DataHubError::Inconsistent { cause });
                 }
-                skips.push(Skip::new(subject, SkipReason::InvalidPrimaryKey));
+                skips.push(Skip::dataset(
+                    subject,
+                    dataset,
+                    Some(ElementPath::new("primary_key")),
+                    SkipReason::InvalidPrimaryKey,
+                ));
                 Ok(Some(built))
             }
         }
+    }
+
+    /// `dataset`'s columns into [`Column`]s, split out of [`Self::convert_model`] to keep that
+    /// method under the workspace's line cap. Strict mode refuses on the first unusable column;
+    /// non-strict drops it and keeps going, the same per-column choice `convert_model` made inline
+    /// before this split.
+    fn convert_columns(
+        &self,
+        dataset: &document::DatasetAspect,
+        subject: &str,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Vec<Column>, DataHubError> {
+        let mut columns = Vec::with_capacity(dataset.columns().len());
+        for column in dataset.columns() {
+            let column_name = match ColumnName::parse(column) {
+                Ok(name) => name,
+                Err(cause) => {
+                    if self.strict {
+                        return Err(DataHubError::Identifier {
+                            kind: "column",
+                            value: column.clone(),
+                            on: subject.to_owned(),
+                            cause,
+                        });
+                    }
+                    skips.push(Skip::dataset(
+                        format!("{subject}.{column}"),
+                        dataset,
+                        Some(ElementPath::new(column.clone())),
+                        SkipReason::InvalidColumn { column: column.clone() },
+                    ));
+                    continue;
+                }
+            };
+            let metadata = dataset.column_metadata(column);
+            let data_type = metadata.and_then(document::ColumnMetadata::data_type);
+            let description = metadata.and_then(document::ColumnMetadata::description);
+            let built = match Column::from_metadata(column_name, data_type, description, None) {
+                Ok(built) => built,
+                Err(refusal) => {
+                    let (column_name, cause) = refusal.into_parts();
+                    if self.strict {
+                        return Err(DataHubError::ColumnDescription {
+                            on: subject.to_owned(),
+                            column: column_name,
+                            cause,
+                        });
+                    }
+                    skips.push(Skip::dataset(
+                        format!("{subject}.{column}"),
+                        dataset,
+                        Some(ElementPath::new(column_name.as_str())),
+                        SkipReason::InvalidColumnDescription {
+                            column: column_name.clone(),
+                        },
+                    ));
+                    // A column's description is the only thing `from_metadata` can refuse (see
+                    // the crate header on identifiers being checked earlier), and dropping it here
+                    // can never fail: build it directly with no description rather than carry a
+                    // panic path for an unreachable case.
+                    Column::new(
+                        column_name,
+                        data_type.and_then(|raw| ColumnType::parse(raw).ok()),
+                        Description::default(),
+                        None,
+                    )
+                }
+            };
+            columns.push(built);
+        }
+        Ok(columns)
     }
 
     /// One `SemanticModelRelationship` into a [`Relationship`].
@@ -682,7 +731,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 if strict {
                     return Err(DataHubError::Sutura { metric: subject, cause });
                 }
-                skips.push(Skip::new(subject, SkipReason::InvalidMetric));
+                skips.push(Skip::metric(
+                    subject,
+                    metric,
+                    Some(ElementPath::new("sutura")),
+                    SkipReason::InvalidMetric,
+                ));
                 return Ok(None);
             }
         };
@@ -700,7 +754,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
                                 cause,
                             });
                         }
-                        skips.push(Skip::new(subject, SkipReason::InvalidMetric));
+                        skips.push(Skip::metric(
+                            subject,
+                            metric,
+                            Some(ElementPath::new($kind)),
+                            SkipReason::InvalidMetric,
+                        ));
                         return Ok(None);
                     }
                 }
@@ -729,8 +788,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
                             cause,
                         });
                     }
-                    skips.push(Skip::new(
+                    skips.push(Skip::metric(
                         format!("{subject}.{}", dimension.name()),
+                        metric,
+                        Some(ElementPath::new(dimension.name().as_str())),
                         SkipReason::InvalidDimension {
                             dimension: dimension.name().clone(),
                         },
@@ -746,7 +807,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 if strict {
                     return Err(DataHubError::Description { on: subject, cause });
                 }
-                skips.push(Skip::new(subject, SkipReason::InvalidMetricDescription));
+                skips.push(Skip::metric(
+                    subject,
+                    metric,
+                    Some(ElementPath::new("description")),
+                    SkipReason::InvalidMetricDescription,
+                ));
                 Description::default()
             }
         };

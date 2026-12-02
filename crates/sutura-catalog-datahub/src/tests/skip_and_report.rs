@@ -29,7 +29,7 @@ fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
         "{:?}",
         skip.reason()
     );
-    assert_eq!(skip.subject(), "bigquery__fct_order.bad col");
+    assert_eq!(skip.label(), "bigquery__fct_order.bad col");
 }
 
 /// A dataset's own description is unreadable; the model loads with the good fields kept and the
@@ -90,7 +90,7 @@ fn one_bad_relationship_among_good_ones_is_dropped_the_rest_loads() {
         "{:?}",
         report.skips()[0].reason()
     );
-    assert_eq!(report.skips()[0].subject(), "customer_to_orders_undeclared");
+    assert_eq!(report.skips()[0].label(), "customer_to_orders_undeclared");
 }
 
 /// An unmapped platform skips that one dataset and is reported; the rest of the bundle loads.

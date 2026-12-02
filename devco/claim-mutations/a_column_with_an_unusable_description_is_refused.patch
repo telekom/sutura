@@ -1,16 +1,17 @@
 diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
+index c60b5b0dc..761862555 100644
 --- a/crates/sutura-catalog-datahub/src/lib.rs
 +++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -505,11 +505,7 @@
+@@ -606,11 +606,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                  Err(refusal) => {
                      let (column_name, cause) = refusal.into_parts();
                      if self.strict {
 -                        return Err(DataHubError::ColumnDescription {
--                            on: subject,
+-                            on: subject.to_owned(),
 -                            column: column_name,
 -                            cause,
 -                        });
-+                        return Err(DataHubError::Description { on: subject, cause });
++                        return Err(DataHubError::Description { on: subject.to_owned(), cause });
                      }
-                     skips.push(Skip::new(
+                     skips.push(Skip::dataset(
                          format!("{subject}.{column}"),

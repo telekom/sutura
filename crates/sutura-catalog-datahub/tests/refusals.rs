@@ -146,7 +146,7 @@ mod tests {
         let (models, skip) = graceful(dataset("orders", "bigquery", "Bad\rdescription"));
         assert_eq!(models, 1, "the model survives, only its description is dropped");
         assert!(matches!(skip.reason(), SkipReason::InvalidDescription), "{:?}", skip.reason());
-        assert_eq!(skip.subject(), "bigquery__orders");
+        assert_eq!(skip.label(), "bigquery__orders");
     }
 
     #[test]

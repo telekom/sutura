@@ -122,8 +122,8 @@ impl ColumnMetadata {
 ///
 /// Parsed, not carried as `String` - this is the identifier a status or `describe_catalog` surface
 /// would show back to a caller as `DataHub`'s own urn, as opposed to [`crate::model_name`]'s derived
-/// identifier ([`crate::report::Skip`]'s own doc names the gap this closes, and still names what it
-/// does not: [`crate::report::Skip::subject`] itself is not yet this type).
+/// identifier. [`crate::report::Skip::entity`] carries this type directly via
+/// [`crate::report::SkippedEntity::Dataset`].
 /// [`Self::parse`] refuses anything that is not this shape; [`Self::derive`] recomputes the same
 /// shape from a platform and a name for a fixture or test call site that never had a wire urn to
 /// parse, so [`DatasetAspect::new`] and every existing call site keep compiling with no urn to

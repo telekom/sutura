@@ -2,7 +2,7 @@ diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-da
 --- a/crates/sutura-catalog-datahub/src/lib.rs
 +++ b/crates/sutura-catalog-datahub/src/lib.rs
 @@ -430,7 +430,7 @@
-     fn convert_model(&self, dataset: &document::DatasetAspect, skips: &mut Vec<Skip>) -> Result<Option<Model>, DataHubError> {
+     ) -> Result<Option<Model>, DataHubError> {
          let subject = model_name(dataset.platform(), dataset.table());
 
 -        let Some(source) = self.sources.get(dataset.platform()).cloned() else {

@@ -1,21 +1,27 @@
 diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
+index c60b5b0dc..3f2389694 100644
 --- a/crates/sutura-catalog-datahub/src/lib.rs
 +++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -538,16 +538,7 @@
+@@ -503,21 +503,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
              return Ok(None);
          }
-
+ 
 -        let description = match Description::parse(dataset.description()) {
 -            Ok(description) => description,
 -            Err(cause) => {
 -                if self.strict {
 -                    return Err(DataHubError::Description { on: subject, cause });
 -                }
--                skips.push(Skip::new(subject.clone(), SkipReason::InvalidDescription));
+-                skips.push(Skip::dataset(
+-                    subject.clone(),
+-                    dataset,
+-                    Some(ElementPath::new("description")),
+-                    SkipReason::InvalidDescription,
+-                ));
 -                Description::default()
 -            }
 -        };
 +        let description = Description::parse(dataset.description()).unwrap_or_default();
-
+ 
          let primary_key: Vec<ColumnName> = if self.strict {
              dataset

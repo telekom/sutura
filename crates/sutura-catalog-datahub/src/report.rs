@@ -1,11 +1,12 @@
 //! What [`DataHubCatalog::assemble`](crate::DataHubCatalog) dropped while keeping the rest of a
 //! bundle, in non-strict mode.
 //!
-//! The typed reason, the one dropped element it names, and the report that counts and logs them
-//! (`github.com/telekom/sutura#2138` part b).
+//! The typed reason, the structured subject that names what it was about, and the report that
+//! counts and logs them (`github.com/telekom/sutura#2138` part b).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, MetricUrn, RelationshipAspect};
 use sutura_domain::model::{ColumnName, DimensionName, ModelName, SourceName};
 
 /// Why one element was dropped while the rest of the bundle was kept, in non-strict mode.
@@ -70,36 +71,220 @@ impl SkipReason {
     }
 }
 
-/// One dropped element, in non-strict mode: a subject plus why it did not load.
+/// The `DataHub` platform a [`Skip`]'s entity declared, e.g. `bigquery`.
 ///
-/// `subject` is [`model_name`](crate::model_name)'s answer for a dataset-level skip, or that name
-/// plus a `.` and the element path for a finer-grained one (e.g. `bigquery__t.column_name`) - **a
-/// derived stable identifier, NOT `DataHub`'s own urn string.**
-/// [`DatasetAspect`](crate::document::DatasetAspect) now carries the literal wire urn (its own
-/// [`DatasetUrn`](crate::document::DatasetUrn), threaded through by `crate::http`'s
-/// `harvest_dataset`, or recomputed by [`DatasetUrn::derive`](crate::document::DatasetUrn::derive)
-/// where no real read supplied one) - but `subject` itself is not yet that type: this field still
-/// carries [`model_name`](crate::model_name)'s derived identifier, because it is pure and always
-/// computable, even over a mangled name
-/// [`ModelName::parse`](sutura_domain::model::ModelName::parse) would itself refuse, so it names
-/// the same dataset a caller would ask sutura about rather than the string `DataHub` serves - and
-/// because a dataset skipped early enough (an unmapped platform, an unreadable table path) may
-/// never have reached a point where a urn was available to carry. Stated here as the limitation
-/// this choice still carries, per `AGENTS.md`'s "state the limit next to the claim".
+/// [`DatasetAspect::platform`] read back unvalidated, the same raw wire string a lookup against
+/// the deployment's declared sources already keys by. Not an identifier this crate parses: a
+/// wrapper so a [`Skip`] can name one without every caller re-inventing what field to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Platform(String);
+
+impl Platform {
+    #[must_use]
+    pub fn new(platform: impl Into<String>) -> Self {
+        Self(platform.into())
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Display for Platform {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Which field or aspect inside a [`Skip`]'s entity broke.
+///
+/// A column's name (`order_id`) or a fixed aspect label (`description`, `primary_key`, `sutura`)
+/// for a whole-aspect drop. Not an identifier: carries whatever text names the spot, unvalidated,
+/// the same as [`Platform`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElementPath(String);
+
+impl ElementPath {
+    #[must_use]
+    pub fn new(path: impl Into<String>) -> Self {
+        Self(path.into())
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Display for ElementPath {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The longest [`RawUrn`] keeps before truncating, in `char`s.
+const MAX_RAW_URN_CHARS: usize = 256;
+
+/// The literal text of an entity's urn that did NOT parse as [`DatasetUrn`] or [`MetricUrn`].
+///
+/// Kept so a [`Skip`] can still point at what broke, bounded and with control characters replaced
+/// so it is always safe to put straight into a log line or a CLI table.
+///
+/// **No call site in this crate constructs [`SkippedEntity::Unparsed`] today** - every
+/// [`DatasetAspect`] and [`MetricAspect`] this adapter can build already carries a parsed urn, real
+/// or a [`DatasetUrn::derive`](crate::document::DatasetUrn::derive)/
+/// [`MetricUrn::derive`](crate::document::MetricUrn::derive) placeholder. The variant exists for a
+/// reader that encounters an entity before its urn is known to parse, which this crate's
+/// [`crate::http`] reader does not do - the urn is read and parsed before an aspect is even built.
+/// Stated here per `AGENTS.md`'s "state the limit next to the claim".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawUrn(String);
+
+impl RawUrn {
+    /// Bounds `raw` to [`MAX_RAW_URN_CHARS`] and replaces any control character with `U+FFFD`, so
+    /// the result is always one safe line of text.
+    #[must_use]
+    pub fn new(raw: &str) -> Self {
+        let escaped: String = raw.chars().map(|ch| if ch.is_control() { '\u{FFFD}' } else { ch }).collect();
+        if escaped.chars().count() <= MAX_RAW_URN_CHARS {
+            return Self(escaped);
+        }
+        let truncated: String = escaped.chars().take(MAX_RAW_URN_CHARS).collect();
+        Self(format!("{truncated}…"))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Display for RawUrn {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Which entity a [`Skip`] is about, named by `DataHub`'s own urn where the read reached one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkippedEntity {
+    Dataset(DatasetUrn),
+    Metric(MetricUrn),
+    /// A relationship's endpoint is `None` when nothing attached its urn - `crate::http`'s
+    /// `harvest_relationship` is the only writer of either side, and only on a real wire read (see
+    /// [`RelationshipAspect::origin_urn`]/[`RelationshipAspect::target_urn`]).
+    Relationship {
+        from: Option<DatasetUrn>,
+        to: Option<DatasetUrn>,
+    },
+    /// An entity whose own urn text did not parse - see [`RawUrn`]'s own limitation note.
+    Unparsed(RawUrn),
+}
+
+impl core::fmt::Display for SkippedEntity {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Dataset(urn) => write!(f, "{urn}"),
+            Self::Metric(urn) => write!(f, "{urn}"),
+            Self::Relationship { from, to } => write!(
+                f,
+                "relationship({} -> {})",
+                from.as_ref().map_or("?", DatasetUrn::as_str),
+                to.as_ref().map_or("?", DatasetUrn::as_str)
+            ),
+            Self::Unparsed(raw) => write!(f, "{raw}"),
+        }
+    }
+}
+
+/// One dropped element, in non-strict mode: what it was about, plus why it did not load.
+///
+/// `entity`, `platform` and `element` are what every skip now clearly shows - `DataHub`'s own urn,
+/// the declared platform where the entity has one, and the field path or aspect name a finer-grained
+/// skip names. `label` is [`model_name`](crate::model_name)'s derived identifier (a dataset skip) or
+/// that name plus a `.` and the element path (a finer-grained one, e.g. `bigquery__t.column_name`) -
+/// kept as an additional display field because it is pure and always computable, even over a mangled
+/// name [`ModelName::parse`](sutura_domain::model::ModelName::parse) would itself refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skip {
-    subject: String,
+    label: String,
+    entity: SkippedEntity,
+    platform: Option<Platform>,
+    element: Option<ElementPath>,
     reason: SkipReason,
 }
 
 impl Skip {
-    pub(crate) const fn new(subject: String, reason: SkipReason) -> Self {
-        Self { subject, reason }
+    pub(crate) const fn new(
+        label: String,
+        entity: SkippedEntity,
+        platform: Option<Platform>,
+        element: Option<ElementPath>,
+        reason: SkipReason,
+    ) -> Self {
+        Self {
+            label,
+            entity,
+            platform,
+            element,
+            reason,
+        }
+    }
+
+    /// A dataset-level or field-level skip: `entity` is the dataset's own urn, `platform` its
+    /// declared platform.
+    pub(crate) fn dataset(label: String, dataset: &DatasetAspect, element: Option<ElementPath>, reason: SkipReason) -> Self {
+        Self::new(
+            label,
+            SkippedEntity::Dataset(dataset.urn().clone()),
+            Some(Platform::new(dataset.platform())),
+            element,
+            reason,
+        )
+    }
+
+    /// A metric-level or dimension-level skip. `platform` is always `None` - [`MetricAspect`]
+    /// carries no platform field to name one with, stated at the type itself.
+    pub(crate) fn metric(label: String, metric: &MetricAspect, element: Option<ElementPath>, reason: SkipReason) -> Self {
+        Self::new(label, SkippedEntity::Metric(metric.urn().clone()), None, element, reason)
+    }
+
+    /// A relationship skip: `entity` names both endpoints' own urns, where the read attached one.
+    pub(crate) fn relationship(label: String, relationship: &RelationshipAspect, reason: SkipReason) -> Self {
+        Self::new(
+            label,
+            SkippedEntity::Relationship {
+                from: relationship.origin_urn().cloned(),
+                to: relationship.target_urn().cloned(),
+            },
+            None,
+            None,
+            reason,
+        )
     }
 
     #[must_use]
-    pub fn subject(&self) -> &str {
-        &self.subject
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    #[must_use]
+    pub const fn entity(&self) -> &SkippedEntity {
+        &self.entity
+    }
+
+    #[must_use]
+    pub const fn platform(&self) -> Option<&Platform> {
+        self.platform.as_ref()
+    }
+
+    #[must_use]
+    pub const fn element(&self) -> Option<&ElementPath> {
+        self.element.as_ref()
     }
 
     #[must_use]
@@ -110,7 +295,14 @@ impl Skip {
 
 impl core::fmt::Display for Skip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "{}: {}", self.subject, self.reason)
+        write!(f, "{}", self.label)?;
+        if let Some(platform) = &self.platform {
+            write!(f, " ({platform})")?;
+        }
+        if let Some(element) = &self.element {
+            write!(f, ".{element}")?;
+        }
+        write!(f, " [{}]: {}", self.entity, self.reason)
     }
 }
 
@@ -192,11 +384,11 @@ impl LoadReport {
     /// Logs a refresh, naming only what is NEW relative to `previous` - a refresh that skips
     /// nothing beyond what the last load already reported stays quiet.
     pub(crate) fn log_refresh(&self, catalog: &SourceName, previous: &Self) {
-        let previous_subjects: BTreeSet<&str> = previous.skips.iter().map(|skip| skip.subject.as_str()).collect();
+        let previous_labels: BTreeSet<&str> = previous.skips.iter().map(|skip| skip.label.as_str()).collect();
         let new: Vec<&Skip> = self
             .skips
             .iter()
-            .filter(|skip| !previous_subjects.contains(skip.subject.as_str()))
+            .filter(|skip| !previous_labels.contains(skip.label.as_str()))
             .collect();
         if new.is_empty() {
             return;
