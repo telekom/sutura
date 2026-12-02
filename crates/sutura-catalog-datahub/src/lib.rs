@@ -146,11 +146,26 @@ type Content = (Definitions, Knowledge);
 /// see the crate header, and `http`'s own module header for which of the three entity shapes that
 /// measurement actually covers.
 ///
+/// A [`Snapshot`] alongside the [`Skip`]s a non-strict [`AspectReader::read_with_skips`] localised
+/// a wire-level defect to instead of refusing the whole read.
+pub type SkippedSnapshot = Result<(Snapshot, Vec<Skip>), DataHubError>;
+
 /// A port rather than a method on [`DataHubCatalog`] for the same reason the warehouse port exists:
 /// a catalog that could be swapped for a live source without the conversion changing is the point.
 pub trait AspectReader {
     /// The aspects this deployment's `DataHub` carries, as a snapshot.
     fn read(&self) -> Result<Snapshot, DataHubError>;
+
+    /// Like [`Self::read`], but lets a reader that can localise a wire-level defect below a whole
+    /// entity ([`http::HttpAspectReader`]) skip-and-report it instead of refusing the whole read,
+    /// when `strict` is `false` (`github.com/telekom/sutura#2138` part a). `strict: true` must
+    /// still refuse on the first such defect, exactly as [`Self::read`] does.
+    ///
+    /// Default: delegates to [`Self::read`], which always refuses - a reader with nothing finer
+    /// than a whole snapshot to localise a defect to has no skip to report either way.
+    fn read_with_skips(&self, _strict: bool) -> SkippedSnapshot {
+        self.read().map(|snapshot| (snapshot, Vec::new()))
+    }
 }
 
 /// Why a record could not be read as a catalog.
@@ -351,9 +366,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// The conversion: a snapshot into the two halves of a bundle.
     ///
     /// Kept as a method that takes a [`Snapshot`] so the whole decision half is testable against a
-    /// reader that returns one, and a reader's only job is to produce a snapshot.
-    fn assemble(&self, snapshot: &Snapshot) -> AssembledOutcome {
-        let mut skips = Vec::new();
+    /// reader that returns one, and a reader's only job is to produce a snapshot. `reader_skips`
+    /// seeds the returned [`LoadReport`] with whatever [`AspectReader::read_with_skips`] already
+    /// localised below the snapshot - the domain-level skips this method finds itself are appended
+    /// to the same list, one report either way.
+    fn assemble(&self, snapshot: &Snapshot, reader_skips: Vec<Skip>) -> AssembledOutcome {
+        let mut skips = reader_skips;
 
         let mut models = Vec::with_capacity(snapshot.datasets().len());
         let mut seen_models: BTreeSet<ModelName> = BTreeSet::new();
@@ -952,8 +970,8 @@ where
     }
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
-        let snapshot = self.reader.read()?;
-        let ((definitions, knowledge), report) = self.assemble(&snapshot)?;
+        let (snapshot, reader_skips) = self.reader.read_with_skips(self.strict)?;
+        let ((definitions, knowledge), report) = self.assemble(&snapshot, reader_skips)?;
         self.report_load(report);
         PinnedDefinitions::pin(
             self.version.clone(),

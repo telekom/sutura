@@ -46,6 +46,15 @@ pub enum SkipReason {
     InvalidDimension { dimension: DimensionName },
     #[error("metric description is not usable")]
     InvalidMetricDescription,
+    /// Wire-level, not domain-level: the entity's own JSON did not carry `field` in the shape
+    /// `crate::http`'s `HttpAspectReader` expects - the non-strict mirror of
+    /// [`crate::http::HttpReaderError::UnexpectedShape`].
+    #[error("the {entity} entity's {field} was not present, or not the shape this reader expects")]
+    MalformedEntity { entity: &'static str, field: &'static str },
+    /// A relationship endpoint named a dataset urn the read did not return - the non-strict mirror
+    /// of [`crate::http::HttpReaderError::EndpointNotADatasetRead`].
+    #[error("the relationship's {field} names dataset {urn}, which this read did not return")]
+    DanglingRelationshipEndpoint { field: &'static str, urn: String },
 }
 
 impl SkipReason {
@@ -67,6 +76,8 @@ impl SkipReason {
             Self::InvalidMetric => "invalid_metric",
             Self::InvalidDimension { .. } => "invalid_dimension",
             Self::InvalidMetricDescription => "invalid_metric_description",
+            Self::MalformedEntity { .. } => "malformed_entity",
+            Self::DanglingRelationshipEndpoint { .. } => "dangling_relationship_endpoint",
         }
     }
 }
@@ -133,13 +144,14 @@ const MAX_RAW_URN_CHARS: usize = 256;
 /// Kept so a [`Skip`] can still point at what broke, bounded and with control characters replaced
 /// so it is always safe to put straight into a log line or a CLI table.
 ///
-/// **No call site in this crate constructs [`SkippedEntity::Unparsed`] today** - every
-/// [`DatasetAspect`] and [`MetricAspect`] this adapter can build already carries a parsed urn, real
-/// or a [`DatasetUrn::derive`](crate::document::DatasetUrn::derive)/
-/// [`MetricUrn::derive`](crate::document::MetricUrn::derive) placeholder. The variant exists for a
-/// reader that encounters an entity before its urn is known to parse, which this crate's
-/// [`crate::http`] reader does not do - the urn is read and parsed before an aspect is even built.
-/// Stated here per `AGENTS.md`'s "state the limit next to the claim".
+/// `crate::http`'s non-strict reads construct this for an entity this reader could not read far
+/// enough to name even a derived placeholder - a `dataset`/`semanticModel`/`metric` entity whose
+/// own `urn` field is missing or not a string. Every [`DatasetAspect`] and [`MetricAspect`] this
+/// adapter actually BUILDS still carries a parsed urn, real or a
+/// [`DatasetUrn::derive`](crate::document::DatasetUrn::derive)/
+/// [`MetricUrn::derive`](crate::document::MetricUrn::derive) placeholder - `Unparsed` is only for
+/// the entity that never got that far. Stated here per `AGENTS.md`'s "state the limit next to the
+/// claim".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawUrn(String);
 

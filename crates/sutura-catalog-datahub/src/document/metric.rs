@@ -6,11 +6,11 @@ use serde::Deserialize;
 use super::{SuturaContent, SuturaProperty};
 
 /// A `DataHub` metric urn: `urn:li:metric:(urn:li:dataPlatform:<platform>,<path>,<id>)` - a
-/// different urn kind from [`DatasetUrn`], parsed the same way: refused if it is not this shape.
+/// different urn kind from [`super::DatasetUrn`], parsed the same way: refused if it is not this shape.
 ///
 /// [`Self::parse`] reads a real wire urn (`crate::http`'s `harvest_metric`); [`Self::derive`]
 /// recomputes a placeholder for a Rust-constructed test [`MetricAspect`] that never had one to
-/// parse. Unlike [`DatasetUrn::derive`], this is NOT a reconstruction of the real urn -
+/// parse. Unlike [`super::DatasetUrn::derive`], this is NOT a reconstruction of the real urn -
 /// [`MetricAspect`] carries no platform or model to recompute `path` from, only `name` for `id` -
 /// stated here per `AGENTS.md`'s "state the limit next to the claim": a [`Self::derive`] urn is
 /// parseable and unique per name, nothing more.
@@ -86,7 +86,7 @@ pub struct InvalidMetricUrn {
 /// decides.
 ///
 /// `urn` is deserialized by hand (see the [`Deserialize`] impl below), the same reason
-/// [`DatasetAspect`]'s is: a recorded fixture that predates it has no `"urn"` key, and a derived
+/// [`crate::document::DatasetAspect`]'s is: a recorded fixture that predates it has no `"urn"` key, and a derived
 /// fallback needs the sibling `name` field `#[serde(default)]` alone cannot see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetricAspect {
