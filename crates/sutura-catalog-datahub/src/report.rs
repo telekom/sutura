@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sutura_domain::model::SourceName;
+use sutura_domain::model::{ColumnName, DimensionName, ModelName, SourceName};
 
 /// Why one element was dropped while the rest of the bundle was kept, in non-strict mode.
 ///
@@ -25,11 +25,14 @@ pub enum SkipReason {
     #[error("model name is not a usable identifier")]
     InvalidModelName,
     #[error("duplicate model name {model}")]
-    DuplicateModel { model: String },
+    DuplicateModel { model: ModelName },
+    /// `column` is the RAW offending string, never [`ColumnName`] - the whole point of this variant
+    /// is that it did not parse as one. [`Self::InvalidColumnDescription`] carries the typed name
+    /// precisely because there the column itself parsed fine and only its description did not.
     #[error("column {column} is not a usable identifier")]
     InvalidColumn { column: String },
     #[error("column {column}'s description is not usable")]
-    InvalidColumnDescription { column: String },
+    InvalidColumnDescription { column: ColumnName },
     #[error("description is not usable")]
     InvalidDescription,
     #[error("primary key is not usable")]
@@ -39,7 +42,7 @@ pub enum SkipReason {
     #[error("metric is not usable")]
     InvalidMetric,
     #[error("dimension {dimension} is not usable")]
-    InvalidDimension { dimension: String },
+    InvalidDimension { dimension: DimensionName },
     #[error("metric description is not usable")]
     InvalidMetricDescription,
 }

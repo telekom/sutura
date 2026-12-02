@@ -173,7 +173,7 @@ mod tests {
         let (models, skip) = graceful(orders);
         assert_eq!(models, 1, "the model and its column survive, only the description is dropped");
         assert!(
-            matches!(skip.reason(), SkipReason::InvalidColumnDescription { column } if column == "order_id"),
+            matches!(skip.reason(), SkipReason::InvalidColumnDescription { column } if column.as_str() == "order_id"),
             "{:?}",
             skip.reason()
         );

@@ -367,7 +367,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 skips.push(Skip::new(
                     model.name().to_string(),
                     SkipReason::DuplicateModel {
-                        model: model.name().to_string(),
+                        model: model.name().clone(),
                     },
                 ));
             }
@@ -513,7 +513,9 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     }
                     skips.push(Skip::new(
                         format!("{subject}.{column}"),
-                        SkipReason::InvalidColumnDescription { column: column.clone() },
+                        SkipReason::InvalidColumnDescription {
+                            column: column_name.clone(),
+                        },
                     ));
                     // A column's description is the only thing `from_metadata` can refuse (see
                     // the crate header on identifiers being checked earlier), and dropping it here
@@ -730,7 +732,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     skips.push(Skip::new(
                         format!("{subject}.{}", dimension.name()),
                         SkipReason::InvalidDimension {
-                            dimension: dimension.name().to_string(),
+                            dimension: dimension.name().clone(),
                         },
                     ));
                 }
