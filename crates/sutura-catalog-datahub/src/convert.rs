@@ -30,7 +30,9 @@ impl<R: AspectReader> DataHubCatalog<R> {
     }
 
     /// Every model name two or more of `snapshot`'s datasets would map to - empty in strict mode,
-    /// where a collision is refused by [`Definitions::assemble_bounded`] rather than skipped (see
+    /// where a collision is refused by
+    /// [`Definitions::assemble_bounded`](sutura_domain::catalog::Definitions::assemble_bounded)
+    /// rather than skipped (see
     /// [`Self::convert_model`]'s own note on that split).
     pub(crate) fn duplicate_model_names(&self, snapshot: &Snapshot) -> BTreeSet<ModelName> {
         if self.strict {
