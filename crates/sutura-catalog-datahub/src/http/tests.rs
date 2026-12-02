@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::{HttpReaderError, harvest_dataset, one_endpoint};
+use super::{EndpointModel, HttpReaderError, harvest_dataset, one_endpoint};
 
 fn urn(name: &str) -> String {
     format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,{name},PROD)")
@@ -33,7 +33,7 @@ fn two_datasets_with_one_last_segment_are_both_read() {
 }
 
 /// `one_endpoint` on a relationship whose `to` names `to`, after `acme.sales.orders` is read.
-fn endpoint_after_one_read(to: &str) -> Result<String, HttpReaderError> {
+fn endpoint_after_one_read(to: &str) -> Result<EndpointModel, HttpReaderError> {
     let mut read = BTreeSet::new();
     drop(harvest_dataset(&entity("acme.sales.orders"), &mut read)?);
     one_endpoint(&json!({ "to": to }), "to", &read)
@@ -50,7 +50,7 @@ fn assert_not_read(to: &str) {
 #[test]
 fn an_endpoint_joins_a_model_only_through_the_urn_it_was_read_from() {
     assert_eq!(
-        endpoint_after_one_read(&urn("acme.sales.orders")).expect("the read urn"),
+        endpoint_after_one_read(&urn("acme.sales.orders")).expect("the read urn").0,
         "bigquery__acme__sales__orders"
     );
     assert_not_read(&urn("acme.archive.orders"));
@@ -80,7 +80,11 @@ fn an_endpoint_on_each_platform_joins_the_model_read_from_its_own_urn() {
         )
         .expect("the postgres dataset is read"),
     );
-    let joined = |to: &str| one_endpoint(&json!({ "to": to }), "to", &read).expect("a read urn joins its model");
+    let joined = |to: &str| {
+        one_endpoint(&json!({ "to": to }), "to", &read)
+            .expect("a read urn joins its model")
+            .0
+    };
     assert_eq!(joined(&bigquery), "bigquery__acme__sales__customers");
     assert_eq!(joined(postgres), "postgres__orders_db__public__customers");
 }

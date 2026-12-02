@@ -71,13 +71,18 @@ impl SkipReason {
 ///
 /// `subject` is [`model_name`](crate::model_name)'s answer for a dataset-level skip, or that name
 /// plus a `.` and the element path for a finer-grained one (e.g. `bigquery__t.column_name`) - **a
-/// derived stable identifier, NOT `DataHub`'s own urn string.** The literal urn is never threaded
-/// into [`DatasetAspect`](crate::document::DatasetAspect) today; [`model_name`](crate::model_name)
-/// is pure and always computable, even over a mangled name
+/// derived stable identifier, NOT `DataHub`'s own urn string.**
+/// [`DatasetAspect`](crate::document::DatasetAspect) now carries the literal wire urn (its own
+/// [`DatasetUrn`](crate::document::DatasetUrn), threaded through by `crate::http`'s
+/// `harvest_dataset`, or recomputed by [`DatasetUrn::derive`](crate::document::DatasetUrn::derive)
+/// where no real read supplied one) - but `subject` itself is not yet that type: this field still
+/// carries [`model_name`](crate::model_name)'s derived identifier, because it is pure and always
+/// computable, even over a mangled name
 /// [`ModelName::parse`](sutura_domain::model::ModelName::parse) would itself refuse, so it names
-/// the same dataset a caller would ask sutura about rather than the string `DataHub` serves.
-/// Stated here as the limitation this choice carries, per `AGENTS.md`'s "state the limit next to
-/// the claim".
+/// the same dataset a caller would ask sutura about rather than the string `DataHub` serves - and
+/// because a dataset skipped early enough (an unmapped platform, an unreadable table path) may
+/// never have reached a point where a urn was available to carry. Stated here as the limitation
+/// this choice still carries, per `AGENTS.md`'s "state the limit next to the claim".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skip {
     subject: String,

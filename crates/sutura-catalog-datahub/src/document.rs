@@ -114,33 +114,112 @@ impl ColumnMetadata {
     }
 }
 
-/// What a `dataset` entity supplies a model: a table, its columns, the platform it lives on, and a
-/// description.
+/// A `DataHub` dataset urn: `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)`.
+///
+/// Parsed, not carried as `String` - this is the identifier a status or `describe_catalog` surface
+/// would show back to a caller as `DataHub`'s own urn, as opposed to [`crate::model_name`]'s derived
+/// identifier ([`crate::report::Skip`]'s own doc names the gap this closes, and still names what it
+/// does not: [`crate::report::Skip::subject`] itself is not yet this type).
+/// [`Self::parse`] refuses anything that is not this shape; [`Self::derive`] recomputes the same
+/// shape from a platform and a name for a fixture or test call site that never had a wire urn to
+/// parse, so [`DatasetAspect::new`] and every existing call site keep compiling with no urn to
+/// supply, per the coordinator's "derive, don't touch every call site" direction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetUrn(String);
+
+impl DatasetUrn {
+    /// Parses `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)`, refusing anything
+    /// that is not this shape.
+    pub fn parse(raw: &str) -> Result<Self, InvalidDatasetUrn> {
+        let malformed = || InvalidDatasetUrn { urn: raw.to_owned() };
+        let inner = raw
+            .strip_prefix("urn:li:dataset:(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .ok_or_else(malformed)?;
+        let mut parts = inner.splitn(3, ',');
+        let platform = parts.next().ok_or_else(malformed)?;
+        if !platform.starts_with("urn:li:dataPlatform:") {
+            return Err(malformed());
+        }
+        let name = parts.next().ok_or_else(malformed)?;
+        if name.is_empty() || parts.next().is_none() {
+            return Err(malformed());
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    /// Recomputes `DataHub`'s dataset urn shape from a platform and a name, with the environment
+    /// segment defaulted to `PROD` - for a fixture or test call site with no wire urn to parse. This
+    /// is the same shape a real read of that platform/name pair would carry, not a fabricated one.
+    #[must_use]
+    pub fn derive(platform: &str, name: &str) -> Self {
+        Self(format!("urn:li:dataset:(urn:li:dataPlatform:{platform},{name},PROD)"))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Display for DatasetUrn {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for DatasetUrn {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(serde::de::Error::custom)
+    }
+}
+
+/// [`DatasetUrn::parse`]'s refusal: `urn` is not the
+/// `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)` shape.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{urn} is not a usable dataset urn")]
+pub struct InvalidDatasetUrn {
+    urn: String,
+}
+
+/// What a `dataset` entity supplies a model: its own urn, a table, its columns, the platform it
+/// lives on, and a description.
 ///
 /// It names no model: [`crate::DataHubCatalog`] reads the model name off the platform and the
 /// table, so no reader chooses one.
 ///
-/// `column_metadata` and `primary_key` are both additive - see [`Self::with_column_metadata`] and
-/// [`Self::with_primary_key`] - rather than [`Self::new`] parameters, so every existing fixture and
-/// test in this crate keeps compiling. Both are `#[serde(default)]`, so a recorded document that
-/// predates either still deserializes.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// `urn` is deserialized by hand (see the [`Deserialize`] impl below) rather than as a plain field,
+/// because a recorded fixture that predates it has no `"urn"` key to default from with
+/// `#[serde(default)]` alone - that attribute takes no arguments and cannot see the sibling
+/// `platform`/`table` fields a derived fallback needs. `column_metadata` and `primary_key` are both
+/// additive - see [`Self::with_column_metadata`] and [`Self::with_primary_key`] - rather than
+/// [`Self::new`] parameters, so every existing fixture and test in this crate keeps compiling. Both
+/// are `#[serde(default)]`, so a recorded document that predates either still deserializes.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetAspect {
+    urn: DatasetUrn,
     table: String,
     platform: String,
     columns: Vec<String>,
     description: String,
-    #[serde(default)]
     column_metadata: BTreeMap<String, ColumnMetadata>,
-    #[serde(default)]
     primary_key: Vec<String>,
 }
 
 impl DatasetAspect {
-    /// A dataset aspect.
-    pub const fn new(table: String, platform: String, columns: Vec<String>, description: String) -> Self {
+    /// A dataset aspect. The urn is derived from `platform`/`table` - see [`DatasetUrn::derive`] -
+    /// since no caller of this constructor carries `DataHub`'s own wire urn; a real HTTP read
+    /// supplies the literal urn through the `Deserialize` impl below instead.
+    #[must_use]
+    pub fn new(table: String, platform: String, columns: Vec<String>, description: String) -> Self {
+        let urn = DatasetUrn::derive(&platform, &table);
         Self {
+            urn,
             table,
             platform,
             columns,
@@ -164,6 +243,13 @@ impl DatasetAspect {
     pub fn with_primary_key(mut self, primary_key: Vec<String>) -> Self {
         self.primary_key = primary_key;
         self
+    }
+
+    /// `DataHub`'s own urn for this dataset - the literal wire urn when a real read supplied one,
+    /// else [`DatasetUrn::derive`]'s recomputation of the same shape from `platform`/`table`.
+    #[inline]
+    pub const fn urn(&self) -> &DatasetUrn {
+        &self.urn
     }
 
     #[inline]
@@ -199,15 +285,62 @@ impl DatasetAspect {
     }
 }
 
+impl<'de> Deserialize<'de> for DatasetAspect {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            #[serde(default)]
+            urn: Option<String>,
+            table: String,
+            platform: String,
+            columns: Vec<String>,
+            description: String,
+            #[serde(default)]
+            column_metadata: BTreeMap<String, ColumnMetadata>,
+            #[serde(default)]
+            primary_key: Vec<String>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let urn = match raw.urn {
+            Some(urn) => DatasetUrn::parse(&urn).map_err(serde::de::Error::custom)?,
+            None => DatasetUrn::derive(&raw.platform, &raw.table),
+        };
+        Ok(Self {
+            urn,
+            table: raw.table,
+            platform: raw.platform,
+            columns: raw.columns,
+            description: raw.description,
+            column_metadata: raw.column_metadata,
+            primary_key: raw.primary_key,
+        })
+    }
+}
+
 /// What one `SemanticModelRelationship` supplies: the two endpoints and their columns, plus a
 /// cardinality this adapter may or may not be able to represent.
+///
+/// `from_urn`/`to_urn` are additive, like [`DatasetAspect::with_column_metadata`]: `None` for every
+/// existing [`Self::new`] call site, `Some` only where [`Self::with_urns`] attaches a real wire
+/// read's endpoint urns (`crate::http`'s `harvest_relationship`). `from_model`/`to_model` cannot
+/// supply this themselves even where a real read is behind them - `crate::model_name` is lossy
+/// (hash-truncating past its length limit), so the model name alone cannot be parsed back into the
+/// urn that produced it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelationshipAspect {
     name: String,
     from_model: String,
+    #[serde(default)]
+    from_urn: Option<DatasetUrn>,
     from_column: String,
     to_model: String,
+    #[serde(default)]
+    to_urn: Option<DatasetUrn>,
     to_column: String,
     /// `None` is "not declared", which is not the same as a declared value - see the enum.
     cardinality: Option<Cardinality>,
@@ -226,11 +359,22 @@ impl RelationshipAspect {
         Self {
             name,
             from_model,
+            from_urn: None,
             from_column,
             to_model,
+            to_urn: None,
             to_column,
             cardinality,
         }
+    }
+
+    /// Attaches both endpoints' own urns - evidence a real wire read carries that [`Self::new`]'s
+    /// callers (every fixture and test in this crate) have no urn to supply.
+    #[must_use]
+    pub fn with_urns(mut self, from_urn: Option<DatasetUrn>, to_urn: Option<DatasetUrn>) -> Self {
+        self.from_urn = from_urn;
+        self.to_urn = to_urn;
+        self
     }
 
     #[inline]
@@ -243,6 +387,12 @@ impl RelationshipAspect {
         &self.from_model
     }
 
+    /// The origin endpoint's own `DataHub` urn, when a real wire read attached one.
+    #[inline]
+    pub const fn origin_urn(&self) -> Option<&DatasetUrn> {
+        self.from_urn.as_ref()
+    }
+
     #[inline]
     pub fn origin_column(&self) -> &str {
         &self.from_column
@@ -251,6 +401,12 @@ impl RelationshipAspect {
     #[inline]
     pub fn to_model(&self) -> &str {
         &self.to_model
+    }
+
+    /// The target endpoint's own `DataHub` urn, when a real wire read attached one.
+    #[inline]
+    pub const fn target_urn(&self) -> Option<&DatasetUrn> {
+        self.to_urn.as_ref()
     }
 
     #[inline]
@@ -284,6 +440,13 @@ pub enum Cardinality {
 /// is never converted. The two are the same entity and the distinction is an `Option` because which
 /// one a given metric is depends on what the deployment defined, not on anything this adapter
 /// decides.
+///
+/// Carries no [`DatasetUrn`]: a `metric` entity's own urn is `urn:li:metric:...`, a different urn
+/// kind this type does not model, and this aspect names no dataset for [`DatasetUrn::derive`] to
+/// recompute one from either. Stated here rather than fabricated, per `AGENTS.md`'s "state the
+/// limit next to the claim" - nothing on the read path reads a metric back by urn today (see the
+/// crate header: a metric is read and reported, never converted), so no accessor is missing a
+/// caller.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MetricAspect {

@@ -132,7 +132,7 @@ pub use sutura_http_client::{
     PageReport, Pager, PagingRefusal, ReadBounds,
 };
 
-use crate::document::{DatasetAspect, MetricAspect, RelationshipAspect, Snapshot};
+use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, RelationshipAspect, Snapshot};
 use crate::{AspectReader, DataHubError};
 
 /// Why one of the three entity reads did not produce the aspects it names.
@@ -594,6 +594,7 @@ fn harvest_dataset(entity: &Value, read: &mut BTreeSet<String>) -> Result<Datase
         .unwrap_or_default()
         .to_owned();
     let mut document = serde_json::Map::new();
+    drop(document.insert(String::from("urn"), Value::String(urn.to_owned())));
     drop(document.insert(String::from("table"), Value::String(table)));
     drop(document.insert(String::from("platform"), Value::String(platform)));
     drop(document.insert(String::from("columns"), Value::from(columns)));
@@ -621,9 +622,14 @@ fn one_column(value: &Value, field: &'static str) -> Result<String, HttpReaderEr
 }
 
 /// A dataset URN field (`from`/`to`) reduced to the model name this crate's own [`RelationshipAspect`]
-/// names its endpoints by: the model the catalog reads from exactly this urn. Any urn this read did
-/// not return, on any platform or env, is [`HttpReaderError::EndpointNotADatasetRead`].
-fn one_endpoint(value: &Value, field: &'static str, read: &BTreeSet<String>) -> Result<String, HttpReaderError> {
+/// names its endpoints by - the model the catalog reads from exactly this urn - alongside the parsed
+/// [`DatasetUrn`] itself, since `crate::model_name` is lossy and cannot be parsed back into it. Any
+/// urn this read did not return, on any platform or env, is
+/// [`HttpReaderError::EndpointNotADatasetRead`].
+/// A relationship endpoint's derived model name alongside its parsed [`DatasetUrn`].
+type EndpointModel = (String, DatasetUrn);
+
+fn one_endpoint(value: &Value, field: &'static str, read: &BTreeSet<String>) -> Result<EndpointModel, HttpReaderError> {
     let urn = value
         .get(field)
         .and_then(Value::as_str)
@@ -635,14 +641,18 @@ fn one_endpoint(value: &Value, field: &'static str, read: &BTreeSet<String>) -> 
         entity: "semanticModel",
         field,
     })?;
-    if read.contains(urn) {
-        Ok(crate::model_name(&platform, &name))
-    } else {
-        Err(HttpReaderError::EndpointNotADatasetRead {
+    if !read.contains(urn) {
+        return Err(HttpReaderError::EndpointNotADatasetRead {
             field,
             urn: urn.to_owned(),
-        })
+        });
     }
+    let model = crate::model_name(&platform, &name);
+    let parsed = DatasetUrn::parse(urn).map_err(|_cause| HttpReaderError::UnexpectedShape {
+        entity: "semanticModel",
+        field,
+    })?;
+    Ok((model, parsed))
 }
 
 /// `ERModelRelationshipCardinality`'s screaming-case wire spelling into the lowercase spelling
@@ -670,9 +680,9 @@ fn harvest_relationship(relationship: &Value, read: &BTreeSet<String>) -> Result
             entity: ENTITY,
             field: "semanticModelInfo.value.relationships[].name",
         })?;
-    let from_model = one_endpoint(relationship, "from", read)?;
+    let (from_model, from_urn) = one_endpoint(relationship, "from", read)?;
     let from_column = one_column(relationship, "fromColumns")?;
-    let to_model = one_endpoint(relationship, "to", read)?;
+    let (to_model, to_urn) = one_endpoint(relationship, "to", read)?;
     let to_column = one_column(relationship, "toColumns")?;
     let cardinality = match relationship.get("cardinality").and_then(Value::as_str) {
         None => None,
@@ -690,8 +700,9 @@ fn harvest_relationship(relationship: &Value, read: &BTreeSet<String>) -> Result
     if let Some(cardinality) = cardinality {
         drop(document.insert(String::from("cardinality"), Value::String(String::from(cardinality))));
     }
-    serde_json::from_value(Value::Object(document))
-        .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })
+    let aspect: RelationshipAspect = serde_json::from_value(Value::Object(document))
+        .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })?;
+    Ok(aspect.with_urns(Some(from_urn), Some(to_urn)))
 }
 
 /// One `metric` entity into this crate's own [`MetricAspect`] shape - the mapping
