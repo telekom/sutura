@@ -31,8 +31,25 @@ and these keys. It requires `dir` and `data_dir`, but does not read them.
 | `platforms`          | map     | none      | Each DataHub platform, mapped to the `sources:` alias that serves its datasets. An alias that `sources:` does not declare, an empty map, a platform with no source, and a platform name that is empty or holds whitespace all stop startup. |
 | `deadline_seconds`   | integer | `30`      | One time limit for all requests of one catalog read. `0` is refused.                                                                                                                                                                        |
 | `max_response_bytes` | integer | `8388608` | The size limit for one response page. `0` is refused.                                                                                                                                                                                       |
+| `strict`             | bool    | `false`   | `true` refuses the whole load on the first unusable column, description, relationship, metric or dimension. `false` (the default) drops that one element and keeps the rest, counted and logged.                                            |
 
 `sutura serve` reads all catalog entries again at the shortest `refresh_seconds` among them. The default is 900, and `0` is refused. See [Serving](../../serving.md).
+
+## Unusable elements
+
+By default (`strict: false`) a column, description, relationship, metric or dimension this
+catalog cannot carry is dropped, not a reason to refuse the whole load - a model name collision
+drops every colliding dataset, and a relationship or metric naming a model that was itself
+dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
+the first such element refuses the load, by name.
+
+Every drop is counted by its reason and, for the first 20, kept as a detailed example (urn,
+platform, element path). A fresh load logs one summary line naming the total, the per-reason
+counts and up to 20 offender lines, with a trailing `+N more` marker past that bound; a refresh
+logs only what changed since the previous load. Read the counts and examples back through
+`SemanticCatalog::load`'s `DataHubCatalog::last_report`. The bounded example list means at most 20
+offenders per reason are named exactly; which elements fall outside that bound is not
+reconstructable, only that there were more.
 
 For TLS, the reader uses `security.outbound`: `transport_anchors` (a PEM file, or `system`) and an
 optional `client_certificate` and `client_key`. The BigQuery source does not use them: a PEM file or a

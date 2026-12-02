@@ -562,3 +562,63 @@ fn a_refresh_with_no_count_change_stays_quiet() {
         "an identical count should not be logged as a change: {rendered}"
     );
 }
+
+/// The first load's startup line names the exact skipped total, the per-reason counts, and lines
+/// each retained offender (urn, platform, element path, reason) - and, because this dataset skips
+/// more columns than [`crate::DEFAULT_OFFENDER_LIMIT`], a trailing `"+N more"` marker saying the
+/// list itself was truncated rather than silently stopping short.
+#[test]
+fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() {
+    let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
+        .map(|i| format!("bad col {i}"))
+        .collect();
+    let mut columns: Vec<&str> = vec!["amount_cents"];
+    columns.extend(bad_columns.iter().map(String::as_str));
+    let catalog = over(Snapshot::new(
+        vec![dataset("fct_order", &columns, "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    ));
+
+    let (sink, subscriber) = captured();
+    tracing::subscriber::with_default(subscriber, || {
+        catalog.load().expect("the one good column still loads");
+    });
+    let rendered = sink.contents();
+    let line = rendered
+        .lines()
+        .find(|line| line.contains("DataHub catalog loaded with skipped elements"))
+        .expect("the first load logs a startup line");
+    let parsed: serde_json::Value = serde_json::from_str(line).expect("the captured line is one JSON object");
+
+    assert_eq!(
+        parsed["skipped"],
+        crate::DEFAULT_OFFENDER_LIMIT + 5,
+        "the summary names the exact total, not the bounded retention: {parsed}"
+    );
+
+    // Bunyan renders each `?`-formatted field as a string holding `Debug`'s own `{"k": v}`
+    // syntax, which happens to be valid JSON - parsed again rather than matched as a substring.
+    let counts: serde_json::Value = serde_json::from_str(parsed["counts"].as_str().expect("a string field")).expect("valid JSON");
+    assert_eq!(counts["invalid_column"], crate::DEFAULT_OFFENDER_LIMIT + 5, "{parsed}");
+
+    let offenders: Vec<String> = serde_json::from_str(parsed["offenders"].as_str().expect("a string field")).expect("valid JSON");
+    assert_eq!(
+        offenders.len(),
+        crate::DEFAULT_OFFENDER_LIMIT + 1,
+        "the bounded offender lines, plus the trailing more-marker: {offenders:?}"
+    );
+    assert_eq!(
+        offenders.last().map(String::as_str),
+        Some("+5 more"),
+        "the line says how many offenders it left out: {offenders:?}"
+    );
+    assert!(
+        offenders[0].contains("bigquery__fct_order")
+            && offenders[0].contains("(bigquery)")
+            && offenders[0].contains("bad col 0")
+            && offenders[0].contains("is not a usable identifier"),
+        "each offender line names the urn, platform, element path and reason: {}",
+        offenders[0]
+    );
+}

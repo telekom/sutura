@@ -406,16 +406,19 @@ impl LoadReport {
     }
 
     /// Logs a fresh load: one summary line naming the catalog, the total, the per-reason counts
-    /// and a bounded offender list. Quiet when nothing was skipped.
+    /// and a bounded offender list, with a trailing `"+N more"` marker when `total` exceeds the
+    /// retained examples, so the line itself says it was truncated rather than silently stopping
+    /// at [`DEFAULT_OFFENDER_LIMIT`]. Quiet when nothing was skipped.
     pub(crate) fn log_startup(&self, catalog: &SourceName) {
         if self.is_empty() {
             return;
         }
-        let offenders: Vec<String> = self
-            .offenders(DEFAULT_OFFENDER_LIMIT)
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let shown = self.offenders(DEFAULT_OFFENDER_LIMIT);
+        let mut offenders: Vec<String> = shown.iter().map(ToString::to_string).collect();
+        let hidden = self.total.saturating_sub(shown.len());
+        if hidden > 0 {
+            offenders.push(format!("+{hidden} more"));
+        }
         tracing::warn!(
             catalog = %catalog,
             skipped = self.len(),
