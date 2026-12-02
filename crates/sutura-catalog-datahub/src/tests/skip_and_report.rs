@@ -211,6 +211,42 @@ fn offenders_is_bounded_by_the_default_limit() {
     );
 }
 
+/// `skips()` itself is bounded storage, not a full history `offenders` merely slices a view of -
+/// `len()`/`counts()` stay exact totals while the retained `Skip` detail is capped, so a catalog
+/// with many bad elements costs a bounded amount of memory for the life of the report
+/// (`github.com/telekom/sutura#2138` part b, "bounded storage").
+#[test]
+fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
+    let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
+        .map(|i| format!("bad col {i}"))
+        .collect();
+    let mut columns: Vec<&str> = vec!["amount_cents"];
+    columns.extend(bad_columns.iter().map(String::as_str));
+    let snapshot = Snapshot::new(
+        vec![dataset("fct_order", &columns, "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    );
+    let catalog = over(snapshot);
+    catalog.load().expect("the one good column still loads");
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        report.len(),
+        crate::DEFAULT_OFFENDER_LIMIT + 5,
+        "the exact total is still unbounded"
+    );
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("invalid_column", crate::DEFAULT_OFFENDER_LIMIT + 5)]),
+        "the per-reason tally stays exact too"
+    );
+    assert_eq!(
+        report.skips().len(),
+        crate::DEFAULT_OFFENDER_LIMIT,
+        "skips() exposes only the retained examples - storage is bounded, not just the offenders() view of it"
+    );
+}
+
 /// Two datasets collide on one model name in non-strict mode: BOTH are skipped, not "first wins",
 /// per `github.com/telekom/sutura#2138` part a's cascade requirement. A naive single-pass
 /// `insert`-and-check can only catch the second; this asserts zero models of that name survive

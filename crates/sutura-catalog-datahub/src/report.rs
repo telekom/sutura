@@ -340,56 +340,75 @@ pub const DEFAULT_OFFENDER_LIMIT: usize = 20;
 /// Every element [`DataHubCatalog::assemble`](crate::DataHubCatalog) dropped while keeping the
 /// rest of the bundle, in non-strict mode.
 ///
+/// Storage is bounded, not a mirror of every skip ever seen: `total` and `counts` are exact
+/// tallies kept as plain numbers, so a catalog with a thousand bad columns still reports 1000
+/// against `invalid_column` precisely. The `Skip` detail itself - entity, platform, element, the full
+/// label - is retained for at most [`DEFAULT_OFFENDER_LIMIT`] examples, so holding the report for
+/// the life of the catalog (`last_report`) costs a bounded amount of memory regardless of how
+/// dirty the source catalog is.
+///
 /// Read back after `SemanticCatalog::load` via
 /// [`DataHubCatalog::last_report`](crate::DataHubCatalog::last_report) - a status route or an MCP
 /// `describe_catalog` surface is a reader of this, not a second bookkeeping path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoadReport {
-    skips: Vec<Skip>,
+    total: usize,
+    counts: BTreeMap<&'static str, usize>,
+    examples: Vec<Skip>,
 }
 
 impl LoadReport {
-    /// Wraps the skips an [`crate::DataHubCatalog::assemble`] run collected.
-    pub(crate) const fn new(skips: Vec<Skip>) -> Self {
-        Self { skips }
+    /// Wraps the skips an [`crate::DataHubCatalog::assemble`] run collected. `skips` itself is
+    /// transient - `total` and `counts` are tallied from all of it, but only the first
+    /// [`DEFAULT_OFFENDER_LIMIT`] entries survive as `examples` into the stored report.
+    pub(crate) fn new(skips: Vec<Skip>) -> Self {
+        let mut counts = BTreeMap::new();
+        for skip in &skips {
+            *counts.entry(skip.reason.code()).or_insert(0) += 1;
+        }
+        let total = skips.len();
+        let mut examples = skips;
+        examples.truncate(DEFAULT_OFFENDER_LIMIT);
+        Self { total, counts, examples }
     }
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.skips.is_empty()
+        self.total == 0
     }
 
+    /// The exact total skip count - unlike [`Self::skips`], never bounded by retained storage.
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.skips.len()
+        self.total
     }
 
+    /// The retained example skips: at most [`DEFAULT_OFFENDER_LIMIT`], regardless of [`Self::len`].
     #[must_use]
     pub fn skips(&self) -> &[Skip] {
-        &self.skips
+        &self.examples
     }
 
-    /// How many skips carried each [`SkipReason::code`].
+    /// How many skips carried each [`SkipReason::code`] - an exact tally, not limited to the
+    /// retained examples.
     #[must_use]
     pub fn counts(&self) -> BTreeMap<&'static str, usize> {
-        let mut counts = BTreeMap::new();
-        for skip in &self.skips {
-            *counts.entry(skip.reason.code()).or_insert(0) += 1;
-        }
-        counts
+        self.counts.clone()
     }
 
-    /// The first `limit` skips, for a bounded offender list.
+    /// The first `limit` retained examples, for a bounded offender list. `limit` can narrow the
+    /// retention further for display but never widen it past [`DEFAULT_OFFENDER_LIMIT`] - skips
+    /// beyond that were never kept in the first place.
     #[must_use]
     pub fn offenders(&self, limit: usize) -> &[Skip] {
-        let end = limit.min(self.skips.len());
-        self.skips.get(..end).unwrap_or(&[])
+        let end = limit.min(self.examples.len());
+        self.examples.get(..end).unwrap_or(&[])
     }
 
     /// Logs a fresh load: one summary line naming the catalog, the total, the per-reason counts
     /// and a bounded offender list. Quiet when nothing was skipped.
     pub(crate) fn log_startup(&self, catalog: &SourceName) {
-        if self.skips.is_empty() {
+        if self.is_empty() {
             return;
         }
         let offenders: Vec<String> = self
@@ -406,12 +425,17 @@ impl LoadReport {
         );
     }
 
-    /// Logs a refresh, naming only what is NEW relative to `previous` - a refresh that skips
-    /// nothing beyond what the last load already reported stays quiet.
+    /// Logs a refresh, naming only what is NEW relative to `previous`'s retained examples - a
+    /// refresh that skips nothing beyond what the last load already reported stays quiet.
+    ///
+    /// Limit: this compares retained examples, not full skip history, because storage keeps only
+    /// [`DEFAULT_OFFENDER_LIMIT`] of either. A skip that existed before but fell outside the
+    /// previous load's retained examples is reported as new again here if it persists - a direct
+    /// consequence of bounding storage, not a bug in the diff.
     pub(crate) fn log_refresh(&self, catalog: &SourceName, previous: &Self) {
-        let previous_labels: BTreeSet<&str> = previous.skips.iter().map(|skip| skip.label.as_str()).collect();
+        let previous_labels: BTreeSet<&str> = previous.examples.iter().map(|skip| skip.label.as_str()).collect();
         let new: Vec<&Skip> = self
-            .skips
+            .examples
             .iter()
             .filter(|skip| !previous_labels.contains(skip.label.as_str()))
             .collect();
