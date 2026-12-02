@@ -20,6 +20,7 @@ use crate::document::{
 };
 use crate::{AspectReader, DataHubCatalog, DataHubError, SkipReason};
 
+mod scope_filters;
 mod skip_and_report;
 
 fn name() -> SourceName {

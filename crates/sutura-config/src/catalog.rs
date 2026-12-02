@@ -205,6 +205,16 @@ pub struct CatalogSettings {
     /// refusing the whole load. `true` restores the pre-#2138 refuse-not-guess behaviour, so a
     /// deployment that wants a bad catalog to fail loudly still can.
     strict: bool,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138` part c. Empty (what
+    /// [`Self::parse_optional`] starts at) means every environment loads; non-empty is an
+    /// allow-list of urn `<env>` tokens.
+    environments: Vec<String>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::environments`].
+    exclude_environments: Vec<String>,
+    /// `catalog.kind: datahub` only - an allow-list of urn prefixes; empty means every urn loads.
+    urn_prefixes: Vec<String>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::urn_prefixes`].
+    exclude_urn_prefixes: Vec<String>,
     /// `catalog.kind: datahub` only - the read deadline in seconds, shared across every
     /// request one `read()` makes, pages included. `None` means the reader's own recommended
     /// default.
@@ -317,6 +327,10 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `strict`, a key nothing would read.
     #[error("`catalogs.{name}.strict` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     StrictOnOtherKind { name: SourceName },
+    /// A catalog of another kind wrote a datahub-only scope filter key (`environments`,
+    /// `exclude_environments`, `urn_prefixes` or `exclude_urn_prefixes`) - a key nothing would read.
+    #[error("`catalogs.{name}.{key}` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
+    ScopeFilterOnOtherKind { name: SourceName, key: &'static str },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
@@ -381,6 +395,10 @@ impl CatalogSettings {
             metric_property: None,
             platforms: BTreeMap::new(),
             strict: false,
+            environments: Vec::new(),
+            exclude_environments: Vec::new(),
+            urn_prefixes: Vec::new(),
+            exclude_urn_prefixes: Vec::new(),
             deadline_seconds: None,
             max_response_bytes: None,
             refresh_seconds: None,
@@ -528,6 +546,48 @@ impl CatalogSettings {
     #[inline]
     pub const fn strict(&self) -> bool {
         self.strict
+    }
+
+    /// Adds the four `catalog.kind: datahub`-only scope filters - `#2138` part c. Infallible: an
+    /// empty list is the same as absent (no restriction on that axis), so there is nothing here
+    /// for `InvalidCatalogSettings` to refuse.
+    #[must_use]
+    pub fn with_datahub_scope_filters(
+        mut self,
+        environments: Vec<String>,
+        exclude_environments: Vec<String>,
+        urn_prefixes: Vec<String>,
+        exclude_urn_prefixes: Vec<String>,
+    ) -> Self {
+        self.environments = environments;
+        self.exclude_environments = exclude_environments;
+        self.urn_prefixes = urn_prefixes;
+        self.exclude_urn_prefixes = exclude_urn_prefixes;
+        self
+    }
+
+    /// The urn `<env>` allow-list; empty means every environment loads.
+    #[inline]
+    pub fn environments(&self) -> &[String] {
+        &self.environments
+    }
+
+    /// The urn `<env>` deny-list.
+    #[inline]
+    pub fn exclude_environments(&self) -> &[String] {
+        &self.exclude_environments
+    }
+
+    /// The urn-prefix allow-list; empty means every urn loads.
+    #[inline]
+    pub fn urn_prefixes(&self) -> &[String] {
+        &self.urn_prefixes
+    }
+
+    /// The urn-prefix deny-list.
+    #[inline]
+    pub fn exclude_urn_prefixes(&self) -> &[String] {
+        &self.exclude_urn_prefixes
     }
 
     /// Adds the two `catalog.kind: datahub`-only bounds, when the deployment declared either.

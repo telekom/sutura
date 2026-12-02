@@ -298,6 +298,14 @@ pub struct DataHubCatalog<R> {
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
     /// degrade and report (`github.com/telekom/sutura#2138` part a).
     strict: bool,
+    /// `catalogs[].environments` - `#2138` part c. Empty means every environment loads.
+    environments: Vec<String>,
+    /// `catalogs[].exclude_environments` - the deny-list counterpart.
+    exclude_environments: Vec<String>,
+    /// `catalogs[].urn_prefixes` - empty means every urn loads.
+    urn_prefixes: Vec<String>,
+    /// `catalogs[].exclude_urn_prefixes` - the deny-list counterpart.
+    exclude_urn_prefixes: Vec<String>,
     /// The [`LoadReport`] from the most recent [`SemanticCatalog::load`], read back by
     /// [`Self::last_report`].
     last_report: Mutex<Option<LoadReport>>,
@@ -326,6 +334,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
             reader,
             definitions_bound: DefinitionsByteBound::DEFAULT,
             strict: false,
+            environments: Vec::new(),
+            exclude_environments: Vec::new(),
+            urn_prefixes: Vec::new(),
+            exclude_urn_prefixes: Vec::new(),
             last_report: Mutex::new(None),
         }
     }
@@ -346,6 +358,50 @@ impl<R: AspectReader> DataHubCatalog<R> {
     pub const fn with_strict(mut self, strict: bool) -> Self {
         self.strict = strict;
         self
+    }
+
+    /// Declares the four `catalogs[].*` scope filters (`environments`, `exclude_environments`,
+    /// `urn_prefixes`, `exclude_urn_prefixes`) - `github.com/telekom/sutura#2138` part c. A
+    /// dataset a filter excludes is never offered as a model candidate - scoped out, not a
+    /// dropped or skipped element, so this applies the same way whether `strict` is set or not.
+    /// `domains`/`tags` filters are out of scope here.
+    #[must_use]
+    pub fn with_scope_filters(
+        mut self,
+        environments: Vec<String>,
+        exclude_environments: Vec<String>,
+        urn_prefixes: Vec<String>,
+        exclude_urn_prefixes: Vec<String>,
+    ) -> Self {
+        self.environments = environments;
+        self.exclude_environments = exclude_environments;
+        self.urn_prefixes = urn_prefixes;
+        self.exclude_urn_prefixes = exclude_urn_prefixes;
+        self
+    }
+
+    /// Whether `dataset` passes every declared scope filter - `#2138` part c. `true` when no
+    /// filter was declared on that axis.
+    pub(crate) fn in_scope(&self, dataset: &document::DatasetAspect) -> bool {
+        let urn = dataset.urn().as_str();
+        let env = dataset.urn().environment();
+        if !self.environments.is_empty() && !self.environments.iter().any(|allowed| allowed == env) {
+            return false;
+        }
+        if self.exclude_environments.iter().any(|denied| denied == env) {
+            return false;
+        }
+        if !self.urn_prefixes.is_empty() && !self.urn_prefixes.iter().any(|prefix| urn.starts_with(prefix.as_str())) {
+            return false;
+        }
+        if self
+            .exclude_urn_prefixes
+            .iter()
+            .any(|prefix| urn.starts_with(prefix.as_str()))
+        {
+            return false;
+        }
+        true
     }
 
     /// The [`LoadReport`] from the most recent [`SemanticCatalog::load`], if one has completed.
@@ -384,6 +440,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
 
         let mut models = Vec::with_capacity(snapshot.datasets().len());
         for dataset in snapshot.datasets() {
+            // `#2138` part c: a dataset a declared scope filter excludes is never offered as a
+            // model candidate at all, in either mode - see `Self::in_scope`'s own note.
+            if !self.in_scope(dataset) {
+                continue;
+            }
             let Some(model) = self.convert_model(dataset, &duplicate_models, &mut skips)? else {
                 continue;
             };

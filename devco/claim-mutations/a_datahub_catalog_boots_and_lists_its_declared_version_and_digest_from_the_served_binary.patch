@@ -1,5 +1,5 @@
---- a/crates/sutura-cli/src/catalog.rs	2026-12-02 14:50:03.980372111 +0100
-+++ b/crates/sutura-cli/src/catalog.rs	2026-12-02 14:50:15.254960774 +0100
+--- a/crates/sutura-cli/src/catalog.rs
++++ b/crates/sutura-cli/src/catalog.rs
 @@ -742,6 +742,7 @@
      use sutura_catalog_datahub::http::{
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
@@ -8,22 +8,17 @@
  
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -783,11 +784,14 @@
-             .collect()
+@@ -784,7 +785,12 @@
      };
      log_definitions_bound(settings);
--    Ok(
+     Ok(
 -        sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
--            .with_definitions_bound(settings.max_definitions_bytes())
--            .with_strict(settings.strict()),
-+    Ok(sutura_catalog_datahub::DataHubCatalog::new(
-+        settings.name().clone(),
-+        DefinitionVersion::parse("mutated").expect("a mutated version is a version"),
-+        sources,
-+        reader,
-     )
-+    .with_definitions_bound(settings.max_definitions_bytes())
-+    .with_strict(settings.strict()))
- }
- 
- /// The catalog adapter's own error and every cause beneath it, on one line each.
++        sutura_catalog_datahub::DataHubCatalog::new(
++            settings.name().clone(),
++            DefinitionVersion::parse("mutated").expect("a mutated version is a version"),
++            sources,
++            reader,
++        )
+             .with_definitions_bound(settings.max_definitions_bytes())
+             .with_strict(settings.strict())
+             .with_scope_filters(

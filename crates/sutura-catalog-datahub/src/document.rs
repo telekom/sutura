@@ -165,6 +165,18 @@ impl DatasetUrn {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The `<env>` token (e.g. `PROD`) - `github.com/telekom/sutura#2138` part c's environment
+    /// scope filter reads this. Always present: [`Self::parse`] already refused any urn with no
+    /// third component, and [`Self::derive`] always writes one.
+    #[must_use]
+    pub fn environment(&self) -> &str {
+        self.0
+            .strip_prefix("urn:li:dataset:(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .and_then(|inner| inner.rsplit_once(','))
+            .map_or("", |(_, env)| env)
+    }
 }
 
 impl core::fmt::Display for DatasetUrn {
@@ -246,6 +258,17 @@ impl DatasetAspect {
     #[must_use]
     pub fn with_primary_key(mut self, primary_key: Vec<String>) -> Self {
         self.primary_key = primary_key;
+        self
+    }
+
+    /// Overrides the urn [`Self::new`] derived (always `,PROD)`), additive like
+    /// [`Self::with_column_metadata`] - a test call site exercising a non-default `<env>` token or
+    /// a specific urn prefix (`github.com/telekom/sutura#2138` part c's scope filters) is the only
+    /// caller; a real read never needs it, since its urn already came off the wire.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_urn(mut self, urn: DatasetUrn) -> Self {
+        self.urn = urn;
         self
     }
 

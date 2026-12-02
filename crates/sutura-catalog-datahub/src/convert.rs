@@ -22,6 +22,9 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// skips (or refuses) the dataset for that reason anyway - a dataset that never becomes a
     /// candidate model cannot collide with one that does.
     pub(crate) fn candidate_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
+        if !self.in_scope(dataset) {
+            return None;
+        }
         if !self.sources.contains_key(dataset.platform()) {
             return None;
         }
