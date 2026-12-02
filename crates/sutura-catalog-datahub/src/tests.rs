@@ -18,7 +18,9 @@ use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog};
 use crate::document::{
     Cardinality, DatasetAspect, MetricAspect, RelationshipAspect, Snapshot, SuturaAnchor, SuturaContent, SuturaDimension,
 };
-use crate::{AspectReader, DataHubCatalog, DataHubError};
+use crate::{AspectReader, DataHubCatalog, DataHubError, SkipReason};
+
+mod skip_and_report;
 
 fn name() -> SourceName {
     SourceName::parse("local").expect("a test name is a name")
@@ -412,7 +414,10 @@ fn a_key_inside_an_anchor_range_is_refused_through_the_load_path() {
     let metric: MetricAspect = serde_json::from_str(json).expect("the outer aspect decodes");
     let corpus = corpus();
     let snapshot = Snapshot::new(corpus.datasets().to_vec(), corpus.relationships().to_vec(), vec![metric]);
-    let error = over(snapshot).load().expect_err("a key inside a range must not read");
+    let error = over(snapshot)
+        .with_strict(true)
+        .load()
+        .expect_err("a key inside a range must not read");
     let DataHubError::Sutura { metric, cause } = &error else {
         panic!("the scalar's refusal arrives as the load path's own error, not as {error:?}");
     };
@@ -550,6 +555,7 @@ fn a_relationship_alone_licenses_no_dimension() {
     );
 
     let refused = over(relationship_with(Some(Cardinality::NN)))
+        .with_strict(true)
         .load()
         .expect_err("a many-to-many relationship is content this adapter does not provide");
     assert!(
@@ -561,6 +567,7 @@ fn a_relationship_alone_licenses_no_dimension() {
     );
 
     let refused = over(relationship_with(None))
+        .with_strict(true)
         .load()
         .expect_err("an undeclared cardinality is refused, not defaulted");
     assert!(
@@ -699,6 +706,7 @@ fn an_anchor_value_a_reader_could_not_read_is_refused() {
         '\u{200F}'
     );
     let refused = over(corpus_carrying(&content))
+        .with_strict(true)
         .load()
         .expect_err("a direction-changing character is not an anchor value");
     let DataHubError::Sutura { ref metric, ref cause } = refused else {
@@ -727,6 +735,7 @@ fn an_empty_via_chain_is_refused_naming_its_dimension() {
         r#"{"name":"region","column":"region_code","via":[]}]}"#
     );
     let refused = over(corpus_carrying(content))
+        .with_strict(true)
         .load()
         .expect_err("an empty via chain is not a chain");
     let DataHubError::EmptyViaChain {
@@ -878,6 +887,7 @@ fn two_paths_that_read_as_one_model_name_are_refused_as_a_duplicate_model() {
         Vec::new(),
         Vec::new(),
     ))
+    .with_strict(true)
     .load()
     .expect_err("two datasets read as one model are refused");
     assert!(
@@ -934,6 +944,7 @@ fn two_long_paths_that_differ_only_where_a_character_became_an_underscore_are_re
         Vec::new(),
         Vec::new(),
     ))
+    .with_strict(true)
     .load()
     .expect_err("two long paths read as one model are refused");
     assert!(

@@ -401,6 +401,7 @@ mod tests {
         let mut sources = std::collections::BTreeMap::new();
         drop(sources.insert(String::from("bigquery"), source_name()));
         let outcome = DataHubCatalog::new(source_name(), version(), sources, reader(&server, 10, GENEROUS_CAP))
+            .with_strict(true)
             .load()
             .err();
         drop(server.finish());

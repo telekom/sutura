@@ -1,13 +1,12 @@
 diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
 --- a/crates/sutura-catalog-datahub/src/lib.rs
 +++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -329,7 +329,8 @@
-         let model = model_name(dataset.platform(), dataset.table());
-         let source = self
-             .sources
--            .get(dataset.platform())
-+            .values()
-+            .next()
-             .cloned()
-             .ok_or_else(|| DataHubError::UnknownPlatform {
-                 model: model.clone(),
+@@ -430,7 +430,7 @@
+     fn convert_model(&self, dataset: &document::DatasetAspect, skips: &mut Vec<Skip>) -> Result<Option<Model>, DataHubError> {
+         let subject = model_name(dataset.platform(), dataset.table());
+
+-        let Some(source) = self.sources.get(dataset.platform()).cloned() else {
++        let Some(source) = self.sources.values().next().cloned() else {
+             if self.strict {
+                 return Err(DataHubError::UnknownPlatform {
+                     model: subject,

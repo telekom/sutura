@@ -4568,6 +4568,7 @@ dependencies = [
 name = "sutura-catalog-datahub"
 version = "0.23.1"
 dependencies = [
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sutura-catalog-local",
@@ -4577,6 +4578,7 @@ dependencies = [
  "sutura-semantic",
  "sutura-tls",
  "thiserror 2.0.21",
+ "tracing",
  "ureq",
 ]
 

@@ -113,7 +113,8 @@ fn two_urns_that_differ_only_in_their_environment_are_refused_as_a_duplicate_mod
         sutura_domain::pinned::DefinitionVersion::parse("test").expect("a test version is a version"),
         std::collections::BTreeMap::from([(String::from("bigquery"), source)]),
         Harvested(crate::document::Snapshot::new(datasets, Vec::new(), Vec::new())),
-    );
+    )
+    .with_strict(true);
     let refused = sutura_domain::pinned::SemanticCatalog::load(&catalog).expect_err("one model twice is refused");
     assert!(
         matches!(

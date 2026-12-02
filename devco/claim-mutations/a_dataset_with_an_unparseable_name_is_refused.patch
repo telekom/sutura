@@ -1,12 +1,12 @@
 diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
 --- a/crates/sutura-catalog-datahub/src/lib.rs
 +++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -335,7 +335,7 @@
-                 model: model.clone(),
-                 platform: dataset.platform().to_owned(),
-             })?;
--        let name = Self::identifier(&model, |raw| ModelName::parse(raw), "model", "a dataset")?;
-+        let name = Self::identifier(dataset.table(), |raw| ModelName::parse(raw), "model", "a dataset")?;
-         let table = QualifiedTable::parse(dataset.table()).map_err(|cause| DataHubError::Table {
-             value: dataset.table().to_owned(),
-             on: model.clone(),
+@@ -446,7 +446,7 @@
+             return Ok(None);
+         };
+
+-        let name = match ModelName::parse(&subject) {
++        let name = match ModelName::parse(dataset.table()) {
+             Ok(name) => name,
+             Err(cause) => {
+                 if self.strict {

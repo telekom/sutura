@@ -1,15 +1,21 @@
 diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
 --- a/crates/sutura-catalog-datahub/src/lib.rs
 +++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -361,10 +361,7 @@
-             })?;
-             columns.push(column);
+@@ -538,16 +538,7 @@
+             return Ok(None);
          }
--        let description = Description::parse(dataset.description()).map_err(|cause| DataHubError::Description {
--            on: model.clone(),
--            cause,
--        })?;
+
+-        let description = match Description::parse(dataset.description()) {
+-            Ok(description) => description,
+-            Err(cause) => {
+-                if self.strict {
+-                    return Err(DataHubError::Description { on: subject, cause });
+-                }
+-                skips.push(Skip::new(subject.clone(), SkipReason::InvalidDescription));
+-                Description::default()
+-            }
+-        };
 +        let description = Description::parse(dataset.description()).unwrap_or_default();
-         let primary_key = dataset
-             .primary_key()
-             .iter()
+
+         let primary_key: Vec<ColumnName> = if self.strict {
+             dataset

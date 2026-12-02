@@ -1,16 +1,16 @@
 diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
 --- a/crates/sutura-catalog-datahub/src/lib.rs
 +++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -352,10 +352,9 @@
-                 None,
-             )
-             .map_err(|refusal| {
--                let (column, cause) = refusal.into_parts();
--                DataHubError::ColumnDescription {
-+                let (_column, cause) = refusal.into_parts();
-+                DataHubError::Description {
-                     on: model.clone(),
--                    column,
-                     cause,
-                 }
-             })?;
+@@ -505,11 +505,7 @@
+                 Err(refusal) => {
+                     let (column_name, cause) = refusal.into_parts();
+                     if self.strict {
+-                        return Err(DataHubError::ColumnDescription {
+-                            on: subject,
+-                            column: column_name,
+-                            cause,
+-                        });
++                        return Err(DataHubError::Description { on: subject, cause });
+                     }
+                     skips.push(Skip::new(
+                         format!("{subject}.{column}"),

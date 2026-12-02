@@ -27,6 +27,14 @@ sutura-domain = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+# Guards `DataHubCatalog::last_report` (`github.com/telekom/sutura#2138` part b) - `std::sync::Mutex`
+# is disallowed (`clippy::disallowed_types`), `parking_lot` is the workspace's own precedent
+# (`sutura-exec-oracle`, `sutura-flight`).
+parking_lot = { workspace = true }
+# A dropped element (graceful skip-and-report, `github.com/telekom/sutura#2138`) is warned rather
+# than silent - the same `tracing::warn!` precedent `sutura-catalog-rdbms`'s description-overlay
+# omit policy already uses, not a bespoke logging path.
+tracing = { workspace = true }
 # The real `AspectReader` (`src/http.rs`), behind the `http` feature above. `ureq` rather than a
 # second client: `sutura-http-client` and the adapters that dial out share one version, and
 # `cargo xtask check-shared-client` is what holds it (`docs/adr/0018`).
