@@ -66,6 +66,16 @@ pub enum SkipReason {
     /// [`Self::RelationshipDroppedModel`].
     #[error("the metric names model {model}, which was skipped and so is not declared")]
     MetricDroppedModel { model: ModelName },
+    /// A relationship endpoint named a model whose only dataset(s) a declared scope filter
+    /// excluded - the scope-filter half of the cascade [`Self::RelationshipDroppedModel`]
+    /// performs for an ordinary drop (`github.com/telekom/sutura#2138` part c). `field` is
+    /// `"origin"` or `"target"`.
+    #[error("the relationship's {field} names model {model}, which a scope filter excluded")]
+    RelationshipOutOfScopeModel { field: &'static str, model: ModelName },
+    /// A metric named a model a scope filter excluded, same cascade as
+    /// [`Self::RelationshipOutOfScopeModel`].
+    #[error("the metric names model {model}, which a scope filter excluded")]
+    MetricOutOfScopeModel { model: ModelName },
 }
 
 impl SkipReason {
@@ -91,6 +101,8 @@ impl SkipReason {
             Self::DanglingRelationshipEndpoint { .. } => "dangling_relationship_endpoint",
             Self::RelationshipDroppedModel { .. } => "relationship_dropped_model",
             Self::MetricDroppedModel { .. } => "metric_dropped_model",
+            Self::RelationshipOutOfScopeModel { .. } => "relationship_out_of_scope_model",
+            Self::MetricOutOfScopeModel { .. } => "metric_out_of_scope_model",
         }
     }
 }

@@ -111,6 +111,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use parking_lot::Mutex;
 
+use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
 pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 
@@ -472,18 +473,35 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 .collect()
         };
 
+        // Non-strict only: the scope-filter half of the same cascade - a model name a declared
+        // scope filter excluded. `#2138` part c: a relationship or metric naming this model is
+        // dropped and recorded exactly like `dropped_models` above, told apart in the report by
+        // its own `SkipReason` variant rather than being folded into `RelationshipDroppedModel`/
+        // `MetricDroppedModel`.
+        let out_of_scope_models: BTreeSet<ModelName> = if self.strict {
+            BTreeSet::new()
+        } else {
+            snapshot
+                .datasets()
+                .iter()
+                .filter_map(|dataset| self.out_of_scope_model_name(dataset))
+                .filter(|name| !kept_models.contains(name))
+                .collect()
+        };
+
         let mut relationships = Vec::with_capacity(snapshot.relationships().len());
         for relationship in snapshot.relationships() {
             match Self::convert_relationship(relationship) {
                 Ok(converted) => {
                     if !self.strict
-                        && let Some((field, model)) = Self::dangling_model_reference(&converted, &dropped_models)
+                        && let Some((field, model, kind)) =
+                            Self::dangling_model_reference(&converted, &dropped_models, &out_of_scope_models)
                     {
-                        skips.push(Skip::relationship(
-                            relationship.name().to_owned(),
-                            relationship,
-                            SkipReason::RelationshipDroppedModel { field, model },
-                        ));
+                        let reason = match kind {
+                            DroppedModelKind::Dropped => SkipReason::RelationshipDroppedModel { field, model },
+                            DroppedModelKind::OutOfScope => SkipReason::RelationshipOutOfScopeModel { field, model },
+                        };
+                        skips.push(Skip::relationship(relationship.name().to_owned(), relationship, reason));
                         continue;
                     }
                     relationships.push(converted);
@@ -518,6 +536,17 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     metric,
                     None,
                     SkipReason::MetricDroppedModel {
+                        model: converted.model().clone(),
+                    },
+                ));
+                continue;
+            }
+            if !self.strict && out_of_scope_models.contains(converted.model()) {
+                skips.push(Skip::metric(
+                    metric.name().to_owned(),
+                    metric,
+                    None,
+                    SkipReason::MetricOutOfScopeModel {
                         model: converted.model().clone(),
                     },
                 ));

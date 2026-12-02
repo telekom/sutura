@@ -11,6 +11,23 @@ use sutura_domain::model::{ColumnName, JoinType, MetricName, ModelName, Qualifie
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
 use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason};
 
+/// Which cascade a dangling model reference falls into - told apart so the caller can pick the
+/// matching [`SkipReason`] variant. `github.com/telekom/sutura#2138` parts a (`Dropped`) and c
+/// (`OutOfScope`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DroppedModelKind {
+    /// A real dataset candidate that [`DataHubCatalog::convert_model`] itself skipped (a
+    /// collision, an unmapped platform, an unusable name/table, or no readable field).
+    Dropped,
+    /// A real dataset candidate a declared scope filter excluded.
+    OutOfScope,
+}
+
+/// The field (`"origin"` or `"target"`), the dangling model name, and which cascade it belongs to -
+/// [`DataHubCatalog::dangling_model_reference`]'s return type, factored out so clippy's
+/// `type_complexity` lint does not flag the three-tuple at every call site.
+pub(crate) type DanglingModelReference = (&'static str, ModelName, DroppedModelKind);
+
 impl<R: AspectReader> DataHubCatalog<R> {
     /// The model name a dataset WOULD convert to, without building anything or recording a skip -
     /// read-only, so [`Self::duplicate_model_names`] can look at every dataset before
@@ -20,11 +37,29 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// the duplicate check: a platform this catalog has no declared source for, and a name that
     /// does not parse as [`ModelName`], are both `None` here precisely because `convert_model`
     /// skips (or refuses) the dataset for that reason anyway - a dataset that never becomes a
-    /// candidate model cannot collide with one that does.
+    /// candidate model cannot collide with one that does. Scope-aware: a dataset a declared scope
+    /// filter excludes is `None` here too, so it never collides with - or hides behind - an
+    /// in-scope dataset's name. [`Self::out_of_scope_model_name`] is this method's mirror image.
     pub(crate) fn candidate_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
         if !self.in_scope(dataset) {
             return None;
         }
+        self.mapped_model_name(dataset)
+    }
+
+    /// The model name a scoped-OUT dataset would have converted to, had it been in scope - the
+    /// mirror image of [`Self::candidate_model_name`], used to build the out-of-scope half of the
+    /// dangling-reference cascade. `None` for an in-scope dataset.
+    pub(crate) fn out_of_scope_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
+        if self.in_scope(dataset) {
+            return None;
+        }
+        self.mapped_model_name(dataset)
+    }
+
+    /// Shared by [`Self::candidate_model_name`] and [`Self::out_of_scope_model_name`]: the model
+    /// name a dataset maps to, ignoring scope entirely.
+    fn mapped_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
         if !self.sources.contains_key(dataset.platform()) {
             return None;
         }
@@ -54,22 +89,30 @@ impl<R: AspectReader> DataHubCatalog<R> {
             .collect()
     }
 
-    /// Non-strict only: whether `relationship` names a model in `dropped_models`, i.e. one that
-    /// WAS a real dataset candidate but [`Self::convert_model`] skipped it (a collision, an
-    /// unmapped platform, an unusable name or table, or no readable field). A model never offered
-    /// by any dataset at all is not in `dropped_models` and is deliberately not caught here - see
-    /// the caller's note on that split. Returns the side (`"origin"` or `"target"`) and the
-    /// dangling name, origin checked first so a relationship dangling on both sides is reported by
-    /// its origin.
+    /// Non-strict only: whether `relationship` names a model in `dropped_models` or
+    /// `out_of_scope_models` - one that WAS a real dataset candidate but [`Self::convert_model`]
+    /// skipped it (a collision, an unmapped platform, an unusable name or table, or no readable
+    /// field), or one a declared scope filter excluded. A model never offered by any dataset at all
+    /// is in neither set and is deliberately not caught here - see the caller's note on that split.
+    /// Returns the side (`"origin"` or `"target"`), the dangling name, and which set it was found
+    /// in - origin checked first so a relationship dangling on both sides is reported by its
+    /// origin, `dropped_models` checked before `out_of_scope_models` on each side (the two sets are
+    /// disjoint in practice, since a name in `kept_models` is excluded from both).
     pub(crate) fn dangling_model_reference(
         relationship: &Relationship,
         dropped_models: &BTreeSet<ModelName>,
-    ) -> Option<(&'static str, ModelName)> {
-        if dropped_models.contains(relationship.origin_model()) {
-            return Some(("origin", relationship.origin_model().clone()));
-        }
-        if dropped_models.contains(relationship.target_model()) {
-            return Some(("target", relationship.target_model().clone()));
+        out_of_scope_models: &BTreeSet<ModelName>,
+    ) -> Option<DanglingModelReference> {
+        for (field, model) in [
+            ("origin", relationship.origin_model()),
+            ("target", relationship.target_model()),
+        ] {
+            if dropped_models.contains(model) {
+                return Some((field, model.clone(), DroppedModelKind::Dropped));
+            }
+            if out_of_scope_models.contains(model) {
+                return Some((field, model.clone(), DroppedModelKind::OutOfScope));
+            }
         }
         None
     }

@@ -43,13 +43,12 @@ domain and tag assignments are not read by this catalog at all, scoped or not; f
 would need the aspect itself to be carried first.
 
 A dataset a scope filter excludes is treated exactly as if it never existed in the snapshot - not
-as a skip, so it carries no `LoadReport` entry, the same in strict and non-strict mode. One
-consequence: a relationship or metric that names a model whose only dataset was scoped out is
-**not** covered by the graceful drop-and-cascade in [Unusable elements](#unusable-elements) below -
-that cascade only reaches a model that was a real candidate and got dropped later (a name
-collision, for instance). A scoped-out dataset's model was never a candidate, so the reference
-hard-refuses the load like any other name no dataset ever offered, in both strict and non-strict
-mode.
+as a skip, so it carries no `LoadReport` entry, the same in strict and non-strict mode. But a
+relationship or metric that names a model whose only dataset was scoped out IS covered by the
+graceful drop-and-cascade in [Unusable elements](#unusable-elements) below in non-strict mode: it
+is dropped and recorded, counted separately from an ordinary dropped-model cascade (a name
+collision, for instance) so the two are told apart in the report. `strict: true` keeps refusing
+that reference, the same as any other defect it hard-fails on.
 
 `sutura serve` reads all catalog entries again at the shortest `refresh_seconds` among them. The default is 900, and `0` is refused. See [Serving](../../serving.md).
 

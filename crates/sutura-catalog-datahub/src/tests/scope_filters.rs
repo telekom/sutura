@@ -130,15 +130,17 @@ fn scope_filters_apply_the_same_way_in_strict_mode() {
     );
 }
 
-/// Stated limit: a relationship naming a model whose only dataset was scoped out is NOT caught by
-/// the dropped-model cascade (`Self::dangling_model_reference`'s own `dropped_models` is built
-/// from [`DataHubCatalog::candidate_model_name`], which already excludes anything out of scope) -
-/// it is treated exactly like a reference to a model no dataset ever offered, and hard-refuses the
-/// load even in non-strict mode. Pins the same split
+/// A relationship naming a model whose only dataset was scoped out is dropped and recorded in
+/// non-strict mode, the scope-filter half of the `#2138` part a cascade
+/// (`SkipReason::RelationshipOutOfScopeModel`) - exactly as a relationship naming an ordinarily
+/// dropped model (a collision, say) is cascade-skipped rather than failing the whole load. Strict
+/// mode is unaffected: see
+/// `tests::skip_and_report::a_relationship_naming_a_collision_dropped_model_is_skipped_the_rest_loads`
+/// for the ordinary-drop half of the same cascade, and
 /// `tests::skip_and_report::a_metric_naming_a_model_no_dataset_ever_offered_still_refuses_the_load`
-/// pins from the other direction.
+/// for the still-hard-refuses case of a name NO dataset ever offered at all.
 #[test]
-fn a_relationship_naming_a_scoped_out_models_name_still_refuses_the_load() {
+fn a_relationship_naming_a_scoped_out_models_name_is_skipped_the_rest_loads() {
     let snapshot = Snapshot::new(
         vec![
             dataset("fct_order", &["order_id", "customer_id"], "orders"),
@@ -156,18 +158,86 @@ fn a_relationship_naming_a_scoped_out_models_name_still_refuses_the_load() {
         )],
         Vec::new(),
     );
-    let refused = over(snapshot)
-        .with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new())
-        .load()
-        .expect_err("a relationship naming a scoped-out model's name does not load");
+    let catalog = over(snapshot).with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new());
+    let pinned = catalog.load().expect("the order model still loads without its relationship");
+    assert_eq!(pinned.definitions().models().len(), 1, "only the in-scope model survives");
+    assert_eq!(
+        pinned.definitions().relationships().len(),
+        0,
+        "the relationship naming the scoped-out model is dropped"
+    );
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("relationship_out_of_scope_model", 1)])
+    );
+    let cascade = report
+        .skips()
+        .iter()
+        .find(|skip| skip.reason().code() == "relationship_out_of_scope_model")
+        .expect("the cascade skip is in the report");
     assert!(
         matches!(
-            refused,
-            DataHubError::Inconsistent {
-                cause: InconsistentDefinitions::RelationshipFromUnknownModel { .. }
-                    | InconsistentDefinitions::RelationshipToUnknownModel { .. }
-            }
+            cascade.reason(),
+            SkipReason::RelationshipOutOfScopeModel { field, model }
+                if *field == "target" && model.as_str() == CUSTOMERS
         ),
-        "{refused:?}"
+        "{:?}",
+        cascade.reason()
+    );
+}
+
+/// The metric-side mirror of the relationship cascade above: a metric naming a model whose only
+/// dataset was scoped out is dropped and recorded (`SkipReason::MetricOutOfScopeModel`) rather
+/// than failing the whole load.
+#[test]
+fn a_metric_naming_a_scoped_out_models_name_is_skipped_the_rest_loads() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("fct_order", &["order_id"], "orders"),
+            dataset("dim_customer", &["customer_id"], "customers").with_urn(
+                DatasetUrn::parse("urn:li:dataset:(urn:li:dataPlatform:bigquery,dim_customer,DEV)").expect("a test urn parses"),
+            ),
+        ],
+        Vec::new(),
+        vec![MetricAspect::with_sutura(
+            String::from("customer_count"),
+            String::from("ANSI_SQL"),
+            String::from("COUNT(*)"),
+            SuturaContent::new(
+                String::from(CUSTOMERS),
+                Measure::Simple(Term::Aggregate(AggregatedColumn::new(
+                    Aggregate::Count,
+                    ColumnName::parse("customer_id").expect("a test column is a column"),
+                ))),
+                String::from("customer_id"),
+                vec![Grain::Month],
+            ),
+        )],
+    );
+    let catalog = over(snapshot).with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new());
+    let pinned = catalog.load().expect("the load still succeeds with the metric dropped");
+    assert_eq!(
+        pinned.definitions().metrics().len(),
+        0,
+        "the metric naming the scoped-out model is dropped"
+    );
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("metric_out_of_scope_model", 1)])
+    );
+    let cascade = report
+        .skips()
+        .iter()
+        .find(|skip| skip.reason().code() == "metric_out_of_scope_model")
+        .expect("the cascade skip is in the report");
+    assert!(
+        matches!(
+            cascade.reason(),
+            SkipReason::MetricOutOfScopeModel { model } if model.as_str() == CUSTOMERS
+        ),
+        "{:?}",
+        cascade.reason()
     );
 }
