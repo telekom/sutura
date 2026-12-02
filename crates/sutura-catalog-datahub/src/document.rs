@@ -810,3 +810,59 @@ impl SuturaAnchor {
         Anchor::new(self.range, self.value)
     }
 }
+
+/// The security carve-out `crate::convert`'s `convert_model` and `convert_metric` doc comments
+/// state in prose - "no field read here is security-relevant today" - held here as a mechanism
+/// instead: an exhaustive destructure with no `..` rest pattern, over the two shapes those
+/// conversions read a [`Model`](sutura_domain::catalog::Model) or [`Metric`]'s
+/// [`Audience`](sutura_domain::catalog::Audience) from. A field added to either struct fails to
+/// compile here until this match says it carries no security- or audience-relevant property,
+/// rather than silently reaching the existing degrade-on-defect path that assumes one never will
+/// - `github.com/telekom/sutura#2139` review: the carve-out was held only by a comment.
+#[cfg(test)]
+mod security_carve_out {
+    use sutura_domain::measure::{AggregatedColumn, Term};
+    use sutura_domain::model::Aggregate;
+
+    use super::{BTreeMap, ColumnName, DatasetAspect, Grain, Measure, SuturaContent};
+
+    #[test]
+    fn dataset_aspect_fields_are_accounted_for() {
+        let aspect = DatasetAspect::new(String::new(), String::new(), Vec::new(), String::new())
+            .with_column_metadata(BTreeMap::new())
+            .with_primary_key(Vec::new());
+        let DatasetAspect {
+            urn: _urn,                         // derived from platform/table, not security-relevant
+            table: _table,                     // physical path, not security-relevant
+            platform: _platform,               // physical path, not security-relevant
+            columns: _columns,                 // physical shape, not security-relevant
+            description: _description,         // prose, not security-relevant
+            column_metadata: _column_metadata, // physical shape evidence, not security-relevant
+            primary_key: _primary_key,         // physical shape evidence, not security-relevant
+        } = aspect;
+    }
+
+    #[test]
+    fn sutura_content_fields_are_accounted_for() {
+        let content = SuturaContent::new(
+            String::new(),
+            Measure::Simple(Term::Aggregate(AggregatedColumn::new(
+                Aggregate::Sum,
+                ColumnName::parse("c").expect("a test column is a column"),
+            ))),
+            String::new(),
+            vec![Grain::Day],
+        );
+        let SuturaContent {
+            model: _model,                       // a model name, not security-relevant
+            measure: _measure,                   // the closed measure vocabulary, not security-relevant
+            time_column: _time_column,           // a column name, not security-relevant
+            grains: _grains,                     // the closed grain vocabulary, not security-relevant
+            description: _description,           // prose, not security-relevant
+            required_filters: _required_filters, // definitional filters, not audience -
+            // `Audience` is a separate declaration `Metric::new` takes with no default
+            dimensions: _dimensions, // dimension allowlists, not security-relevant
+            anchor: _anchor,         // an expected value, not security-relevant
+        } = content;
+    }
+}
