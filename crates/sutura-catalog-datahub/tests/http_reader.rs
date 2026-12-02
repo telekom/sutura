@@ -492,6 +492,7 @@ mod tests {
             .iter()
             .map(|name| {
                 serde_json::json!({
+                    "urn": format!("urn:li:metric:(urn:li:dataPlatform:bigquery,orders,{name})"),
                     "metricInfo": { "value": {
                         "name": name,
                         "expression": { "dialects": [{ "dialect": "ANSI_SQL", "expression": "count(*)" }] },

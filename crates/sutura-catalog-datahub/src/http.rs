@@ -712,6 +712,13 @@ fn harvest_relationship(relationship: &Value, read: &BTreeSet<String>) -> Result
 /// document and is left unread, the same way a metric with none stays a promotion candidate.
 fn harvest_metric(entity: &Value, property: &str) -> Result<MetricAspect, HttpReaderError> {
     const ENTITY: &str = "metric";
+    let urn = entity
+        .get("urn")
+        .and_then(Value::as_str)
+        .ok_or(HttpReaderError::UnexpectedShape {
+            entity: ENTITY,
+            field: "urn",
+        })?;
     let info = entity
         .get("metricInfo")
         .and_then(|aspect| aspect.get("value"))
@@ -768,6 +775,7 @@ fn harvest_metric(entity: &Value, property: &str) -> Result<MetricAspect, HttpRe
         .and_then(|first| first.get("string"))
         .and_then(Value::as_str);
     let mut document = serde_json::Map::new();
+    drop(document.insert(String::from("urn"), Value::String(urn.to_owned())));
     drop(document.insert(String::from("name"), Value::String(name.to_owned())));
     drop(document.insert(String::from("dialect"), Value::String(dialect.to_owned())));
     drop(document.insert(String::from("expression"), Value::String(expression.to_owned())));

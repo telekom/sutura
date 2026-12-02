@@ -38,6 +38,10 @@ use sutura_domain::catalog::{Anchor, AnchorValue, Description, Dimension, Dimens
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
+mod metric;
+
+pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
+
 /// Everything a reader fetched, before any of it is converted.
 ///
 /// `deny_unknown_fields` here too - the three aspect groups are the whole of what a reader must
@@ -430,105 +434,6 @@ pub enum Cardinality {
     /// Many-to-many. Refused by the conversion: there is no `JoinType` for `N_1`-to-`N_1`, and a
     /// many-to-many relationship licenses no join.
     NN,
-}
-
-/// What a `metric` entity's `MetricInfo.expression` carries: a raw string in a dialect `DataHub`
-/// names.
-///
-/// A metric that also carries the deployment-defined [`SuturaContent`] becomes a **certified**
-/// metric here; one that does not stays the promotion candidate whose measure is `expression` and
-/// is never converted. The two are the same entity and the distinction is an `Option` because which
-/// one a given metric is depends on what the deployment defined, not on anything this adapter
-/// decides.
-///
-/// Carries no [`DatasetUrn`]: a `metric` entity's own urn is `urn:li:metric:...`, a different urn
-/// kind this type does not model, and this aspect names no dataset for [`DatasetUrn::derive`] to
-/// recompute one from either. Stated here rather than fabricated, per `AGENTS.md`'s "state the
-/// limit next to the claim" - nothing on the read path reads a metric back by urn today (see the
-/// crate header: a metric is read and reported, never converted), so no accessor is missing a
-/// caller.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MetricAspect {
-    name: String,
-    dialect: String,
-    expression: String,
-    /// The deployment-defined certified content, in the shape `DataHub` can actually store: one
-    /// scalar structured property. `None` for a metric that carries no custom shape.
-    sutura: Option<SuturaProperty>,
-}
-
-impl MetricAspect {
-    /// A promotion-candidate metric aspect, whose measure is a raw expression string.
-    pub const fn new(name: String, dialect: String, expression: String) -> Self {
-        Self {
-            name,
-            dialect,
-            expression,
-            sutura: None,
-        }
-    }
-
-    /// A certified metric aspect: the expression string beside a deployment-defined content.
-    ///
-    /// The two are both carried because `docs/adr/0016`'s *reconcile, never assume* rule still
-    /// applies - the raw expression is a promotion candidate's other half and remains readable even
-    /// where the structured property is what this adapter certifies. The content is serialized into
-    /// the scalar form [`SuturaProperty`] stores, which is the shape the wire and the recorded
-    /// fixtures carry.
-    #[expect(
-        clippy::expect_used,
-        reason = "serializing a value of plain serde data cannot fail; keep in hand so a malformed \
-                  serial output would be a visible panic rather than a silently embedded document"
-    )]
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "a constructor takes its content by value; serializing then discarding it is the shape \
-                  that releases the caller's owned content rather than borrowing it"
-    )]
-    pub fn with_sutura(name: String, dialect: String, expression: String, sutura: SuturaContent) -> Self {
-        let json = serde_json::to_string(&sutura).expect("a metric's certified content is plain data and always serializes");
-        Self {
-            name,
-            dialect,
-            expression,
-            sutura: Some(SuturaProperty::new(json)),
-        }
-    }
-
-    #[inline]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The promotion candidate's other half - the raw expression string in a dialect nothing here
-    /// renders.
-    ///
-    /// One consumer today, outside the read path: `crate::test_support`'s `metric_page` builder
-    /// reads it (and [`Self::dialect`]) to make its fake serve the recorded fixture's OWN content,
-    /// so the wire page cannot drift from the corpus it certifies against. `docs/adr/0016` still
-    /// says the read path never converts it: the aspect is decoded and a metric without the
-    /// `sutura` property is set aside. These accessors are the readable shape a future reporter
-    /// would use.
-    #[inline]
-    pub fn expression(&self) -> &str {
-        &self.expression
-    }
-
-    /// The dialect the raw expression string is written in.
-    ///
-    /// Part of the promotion candidate's other half; read by the same `test_support` page builder
-    /// `expression` is, and nowhere on the read path.
-    #[inline]
-    pub fn dialect(&self) -> &str {
-        &self.dialect
-    }
-
-    /// The deployment-defined certified content, when the metric carries it.
-    #[inline]
-    pub const fn sutura(&self) -> Option<&SuturaProperty> {
-        self.sutura.as_ref()
-    }
 }
 
 /// `DataHub`'s view of the deployment-defined metric content: ONE structured property, whose single
