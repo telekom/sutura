@@ -569,21 +569,62 @@ mod tests {
         assert_eq!(paging_cause(&error), ("dataset", PagingRefusal::RepeatedCursor));
     }
 
-    /// **A page with no entity that still reports more is refused, not followed.**
+    /// **More empty pages in a row than the reader's declared allowance is refused, not followed
+    /// forever.** [`HttpAspectReader::new`] raises the allowance above `PageLimits`' zero default to
+    /// `MAX_CONSECUTIVE_EMPTY`, to ride out `DataHub`'s aspect-filtered scroll - but a raised
+    /// allowance is still a bound, not licence to follow an advancing cursor forever. This test
+    /// configures a small allowance via `with_page_limits` so it does not need a thousand fake
+    /// answers; `sutura-http-client`'s own unit test
+    /// `the_named_datahub_allowance_admits_its_full_count_and_refuses_one_more` covers the real
+    /// 1000-page default this reader actually ships.
     ///
-    /// RED/GREEN mutation: delete `Pager::advance`'s no-progress refusal - the empty page's fresh
-    /// scroll id would be followed and this read would not be refused.
+    /// RED/GREEN mutation: delete `Pager::advance`'s no-progress refusal - all three empty pages
+    /// would be followed and this read would not be refused.
     #[test]
     fn a_page_with_no_progress_is_refused() {
+        const ALLOWANCE: usize = 2;
         let server = FakeServer::start(vec![
-            Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)),
+            Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-0"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-1"), None)),
             Scripted::ok(&datasets_of(&[], Some("s-2"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-3"), None)),
         ]);
-        let error = reader_of(&server, two_per_page())
+        let error = reader_of(&server, two_per_page().with_max_consecutive_empty(ALLOWANCE))
             .read()
-            .expect_err("a page with no progress is refused");
-        drop(server.finish());
+            .expect_err("more empty pages than the declared allowance is refused");
+        assert_eq!(
+            server.finish().len(),
+            4,
+            "the allowance's own pages were read, and one more that triggered the refusal"
+        );
         assert_eq!(paging_cause(&error), ("dataset", PagingRefusal::NoProgress));
+    }
+
+    /// **The reader as shipped rides out a run of empty pages** (`github.com/telekom/sutura#2135`).
+    ///
+    /// `DataHub`'s aspect-filtered scroll skips entities without the aspect, so it answers runs of
+    /// empty pages whose cursor still advances. Built through the plain constructor, with no
+    /// `with_page_limits`, so this pins the allowance [`HttpAspectReader::new`] actually ships.
+    ///
+    /// RED/GREEN mutation: construct the reader with `PageLimits::DEFAULT` instead of opting into
+    /// `MAX_CONSECUTIVE_EMPTY` - the first empty page is refused as `NoProgress`.
+    #[test]
+    fn the_shipped_reader_follows_a_run_of_empty_pages() {
+        let server = FakeServer::start(vec![
+            Scripted::ok(&datasets_of(&["d1"], Some("s-1"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-2"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-3"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-4"), None)),
+            Scripted::ok(&datasets_of(&["d2"], None, None)),
+            Scripted::ok(&relationship_between("d1", "d2")),
+            Scripted::ok(&metrics_of(&[], None)),
+        ]);
+        let snapshot = reader(&server, 10, GENEROUS_CAP)
+            .read()
+            .expect("empty pages inside the shipped allowance are followed");
+        drop(server.finish());
+        let datasets: Vec<_> = snapshot.datasets().iter().map(|dataset| dataset.table().to_owned()).collect();
+        assert_eq!(datasets, ["d1", "d2"]);
     }
 
     /// **The shared deadline holds on a page after the first, not only between entity kinds.**
