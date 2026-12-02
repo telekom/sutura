@@ -64,6 +64,15 @@ use std::collections::BTreeSet;
 /// deterministic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Capability {
+    /// How much of the last catalog load or refresh was dropped, by reason - counts only, never a
+    /// name or a value.
+    ///
+    /// [`crate::surface::Surface::catalog_status`]. Declared first: it discloses strictly less than
+    /// [`Capability::DescribeCatalog`] does (a count where that lists a name), so the least-to-most
+    /// reading of declaration order this enum's own documentation states puts it ahead rather than
+    /// behind. A caller holding only this capability cannot recover a single metric or dimension
+    /// name from it - `github.com/telekom/sutura#2138` part d.
+    DescribeCatalogStatus,
     /// Read the pinned bundle: which metrics exist, at which grains, with which dimensions and which
     /// filter values.
     ///
@@ -96,7 +105,7 @@ pub enum Capability {
 ///
 /// A `const` rather than a literal inside [`Capability::every`], so the seed of the walk is one value
 /// a reader can check against the declaration order above.
-const FIRST: Capability = Capability::DescribeCatalog;
+const FIRST: Capability = Capability::DescribeCatalogStatus;
 
 impl Capability {
     /// The next capability in declaration order, or `None` at the end.
@@ -108,6 +117,7 @@ impl Capability {
     /// the same reason.
     const fn next(self) -> Option<Self> {
         match self {
+            Self::DescribeCatalogStatus => Some(Self::DescribeCatalog),
             Self::DescribeCatalog => Some(Self::AskMetric),
             Self::AskMetric => Some(Self::RunRemoteLeg),
             Self::RunRemoteLeg => Some(Self::RunSql),
@@ -132,6 +142,7 @@ impl Capability {
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
+            Self::DescribeCatalogStatus => "describe_catalog_status",
             Self::DescribeCatalog => "describe_catalog",
             Self::AskMetric => "ask_metric",
             Self::RunRemoteLeg => "run_remote_leg",
@@ -152,6 +163,7 @@ impl Capability {
     #[must_use]
     pub const fn scope(self) -> &'static str {
         match self {
+            Self::DescribeCatalogStatus => "sutura:catalog.status",
             Self::DescribeCatalog => "sutura:catalog.read",
             Self::AskMetric => "sutura:metrics.ask",
             Self::RunRemoteLeg => "sutura:legs.run",
@@ -288,14 +300,14 @@ mod tests {
     /// `Capability::next`, so comparing its length to its own length would prove nothing. A variant
     /// added to the enum fails this test, which is the reminder that a new capability is a change to
     /// the deployed contract - a scope an authorization server has to be configured with.
-    const HOW_MANY: usize = 4;
+    const HOW_MANY: usize = 5;
 
     #[test]
     fn the_walk_reaches_every_capability() {
         assert_eq!(Capability::every().count(), HOW_MANY);
         // And the seed is the first declared one, so the order a tool list renders in is the order
         // the enum reads in.
-        assert_eq!(Capability::every().next(), Some(Capability::DescribeCatalog));
+        assert_eq!(Capability::every().next(), Some(Capability::DescribeCatalogStatus));
     }
 
     /// The identifiers and the scopes are part of the deployed contract, so they are pinned by VALUE.
@@ -305,6 +317,8 @@ mod tests {
     /// test is what puts that in front of whoever renames it.
     #[test]
     fn the_identifier_and_the_scope_of_each_capability_are_fixed_strings() {
+        assert_eq!(Capability::DescribeCatalogStatus.id(), "describe_catalog_status");
+        assert_eq!(Capability::DescribeCatalogStatus.scope(), "sutura:catalog.status");
         assert_eq!(Capability::DescribeCatalog.id(), "describe_catalog");
         assert_eq!(Capability::DescribeCatalog.scope(), "sutura:catalog.read");
         assert_eq!(Capability::AskMetric.id(), "ask_metric");

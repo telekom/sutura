@@ -1,7 +1,7 @@
 //! The catalog tool's handler, split off `server.rs` for the 1000-line cap `cargo xtask max-lines`
 //! enforces - the same reason `crate::wire::catalog` is its own file. Everything here is reached
-//! from exactly one match arm, `Capability::DescribeCatalog` in [`super::AgentSurface`]'s
-//! `ServerHandler::call_tool`.
+//! from exactly one match arm each, `Capability::DescribeCatalog` and `Capability::DescribeCatalogStatus`
+//! in [`super::AgentSurface`]'s `ServerHandler::call_tool`.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode
 use sutura_app::surface::Surface;
 
 use super::{MalformedQuestion, RenderedCause, invalid};
-use crate::wire::{CatalogContent, DescribeCatalogArgs, NamesIndexContent};
+use crate::wire::{CatalogContent, CatalogStatusContent, DescribeCatalogArgs, NamesIndexContent};
 
 /// The catalog tool's arguments: at most one of `model` or `metric`, never both.
 ///
@@ -253,4 +253,24 @@ fn malformed_names_cursor(error: &sutura_app::catalog_budget::MalformedNamesCurs
 /// not intend.
 fn empty_model_prefix() -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_PARAMS, "`model_prefix` must not be empty", None)
+}
+
+/// `describe_catalog_status`'s whole handler - `github.com/telekom/sutura#2138` part d.
+///
+/// **No arguments, no `Surface::definitions` call, no caller-scoped view.** The counts this answers
+/// are a fact about the deployment's last load or refresh, not about any one caller's grant, so
+/// unlike [`describe`] this never consults `context` - a count of what was dropped does not vary by
+/// who is asking, and `Capability::DescribeCatalogStatus`'s own scope is what decides whether this
+/// caller may ask for it at all.
+///
+/// Cannot fail: there is no argument to parse and `Surface::catalog_status` has no error case, so
+/// this returns a [`CallToolResult`] directly rather than a `Result` with no arm that is ever `Err`.
+pub(super) fn status<S>(service: &Arc<S>) -> CallToolResult
+where
+    S: Surface,
+{
+    let content = CatalogStatusContent::of(&service.catalog_status());
+    let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
+    result.structured_content = serde_json::to_value(&content).ok();
+    result
 }

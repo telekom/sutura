@@ -455,16 +455,7 @@ pub(crate) fn run() -> Result<(), String> {
     // gap:** the pre-flight reads the bundle loaded FIRST, so a model added to the catalog directory
     // between this root's two loads is caught below on `files` and is not caught at all on
     // `bigquery`.
-    if let Some(attached) = attached {
-        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&service.definitions()), &attached)
-            .map_err(|changed| changed.to_string())?;
-    }
-    tracing::info!(google_endpoints = ?settings.google_endpoints(), "Google API destinations");
-    tracing::info!(
-        definition_version = %pinned.version(),
-        metrics = pinned.definitions().metrics().len(),
-        "catalog loaded and every anchor reproduced its number"
-    );
+    log_catalog_ready(&service, attached, &pinned, &settings)?;
 
     // 7. The router, then the runtime, then serving. In that order: see the note on this function.
     // `socket` was already decided, above - bound early only for an `own: 0` deployment, otherwise
@@ -495,6 +486,7 @@ pub(crate) fn run() -> Result<(), String> {
     let servable = sutura_http::ServableSettings::check(settings).map_err(flatten)?;
     let mut state = ServiceState::new(service, servable, admission);
     let coverage = state.catalog_coverage();
+    let skips = state.catalog_skips();
     #[cfg(feature = "agent")]
     let agent_mounts = agent_mounts(&state)?;
     // Off unless the deployment set `server.flight_surface.enabled`; where the mount may run is
@@ -540,10 +532,37 @@ pub(crate) fn run() -> Result<(), String> {
         catalogs,
         refreshing,
         coverage,
+        skips,
         refresh_every,
     ));
     stop(runtime, &stopping);
     served
+}
+
+/// Closes the gap between the two loads, then logs that the catalog is ready - moved out by the
+/// thousand-line limit. `attached` is what the FIRST bundle's models needed; `service` serves the
+/// SECOND, so a model added to the catalog directory between the two calls is caught here rather
+/// than surfacing as a query-time error later. `None` for a data system this process attached
+/// nothing to (e.g. `BigQuery`, where `boot::refuse_absent_tables` already closed the same gap by
+/// reading the dataset's own metadata) - narrower than the `files` path, which this call still
+/// catches for: a model added between the two loads is caught here only on `files`.
+fn log_catalog_ready(
+    service: &Serving,
+    attached: Option<std::collections::BTreeSet<sutura_domain::model::TableName>>,
+    pinned: &PinnedDefinitions,
+    settings: &Settings,
+) -> Result<(), String> {
+    if let Some(attached) = attached {
+        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&service.definitions()), &attached)
+            .map_err(|changed| changed.to_string())?;
+    }
+    tracing::info!(google_endpoints = ?settings.google_endpoints(), "Google API destinations");
+    tracing::info!(
+        definition_version = %pinned.version(),
+        metrics = pinned.definitions().metrics().len(),
+        "catalog loaded and every anchor reproduced its number"
+    );
+    Ok(())
 }
 
 /// The agent surface's transport, built AFTER the state exists - `github.com/telekom/sutura#892`.
@@ -664,10 +683,10 @@ fn stop(runtime: tokio::runtime::Runtime, stopping: &Shutdown) {
 
 /// Spawns the signal listener and serves until it fires.
 ///
-/// `catalogs`/`refreshing`/`coverage`/`refresh_every` are here rather than read from `serve.rs`'s own boot
-/// section for `#975`'s reason: `refresh::drive` starts a `tokio::spawn` poll, which needs the
-/// runtime `run` has not yet built at that point in the sync boot code - this function is the
-/// first place one is running.
+/// `catalogs`/`refreshing`/`coverage`/`skips`/`refresh_every` are here rather than read from
+/// `serve.rs`'s own boot section for `#975`'s reason: `refresh::drive` starts a `tokio::spawn`
+/// poll, which needs the runtime `run` has not yet built at that point in the sync boot code -
+/// this function is the first place one is running.
 async fn serve_until_stopped(
     router: axum::Router,
     socket: nodes::Socket,
@@ -677,9 +696,10 @@ async fn serve_until_stopped(
     catalogs: crate::catalog::OpenedCatalogs,
     refreshing: Serving,
     coverage: sutura_runtime::Gauge,
+    skips: sutura_runtime::Gauge,
     refresh_every: Option<std::time::Duration>,
 ) -> Result<(), String> {
-    refresh::drive(catalogs, refreshing, coverage, refresh_every);
+    refresh::drive(catalogs, refreshing, coverage, skips, refresh_every);
     // Detached on purpose: the task's only job is to translate the first signal into the shared
     // flag, and `serve` below is what waits on it. Joining it would mean waiting for a signal that
     // may never arrive. `listen` registers the handlers as it is called, so before the listener

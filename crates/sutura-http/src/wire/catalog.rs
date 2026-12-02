@@ -410,6 +410,42 @@ impl IntoResponse for UnknownCatalogNameBody {
     }
 }
 
+/// `GET /catalog/status`'s answer: a catalog-agnostic count of what the last load or refresh
+/// dropped, by reason - `github.com/telekom/sutura#2138` part d.
+///
+/// Its own wire type rather than a `#[derive(utoipa::ToSchema)]` on
+/// [`sutura_domain::pinned::CatalogLoadStatus`] itself: `sutura-domain` may depend on `serde` and
+/// `thiserror` and nothing else, this crate's own module documentation (`crate::wire`) says why,
+/// and a `ToSchema` derive would be a wire-format dependency reaching into the hexagon's interior.
+/// `counts`' key becomes an owned `String` here rather than the domain's `&'static str`, because
+/// `utoipa::ToSchema` has no map-key-is-a-string-literal shape to derive and the wire layer is
+/// already the place a field is allowed to be a plainer type than its domain counterpart.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct CatalogStatusBody {
+    /// How many elements were dropped in total, across every reason, as of the last load or
+    /// refresh. Zero for a catalog that dropped nothing - including one with no concept of a
+    /// drop at all; see [`sutura_domain::pinned::CatalogLoadStatus`]'s own documentation for why
+    /// the two are not told apart here.
+    #[schema(example = 0)]
+    total: usize,
+    /// How many were dropped per reason, keyed by the adapter's own stable reason code (e.g. a
+    /// `DataHub` `SkipReason::code`). Absent reasons are absent keys, not zero-valued ones.
+    counts: std::collections::BTreeMap<String, usize>,
+}
+
+impl CatalogStatusBody {
+    pub(crate) fn of(status: &sutura_domain::pinned::CatalogLoadStatus) -> Self {
+        Self {
+            total: status.total(),
+            counts: status
+                .counts()
+                .iter()
+                .map(|(&reason, &count)| (String::from(reason), count))
+                .collect(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

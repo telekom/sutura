@@ -229,6 +229,46 @@ fn load_rdbms_only(catalogs: &[native::Rdbms]) -> Result<PinnedDefinitions, Stri
     assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
 }
 
+/// What every opened catalog's last load dropped, merged - `github.com/telekom/sutura#2138` part
+/// d. The one place that reads [`SemanticCatalog::load_status`] off every vector [`OpenedCatalogs`]
+/// may hold, `load`'s own per-variant dispatch for the status a load leaves behind rather than the
+/// bundle it produces. Cheap and reload-free: each catalog's `load_status` reads back a value its
+/// own last [`SemanticCatalog::load`] already recorded, never dialling out again.
+pub(crate) fn load_status(catalogs: &OpenedCatalogs) -> sutura_domain::pinned::CatalogLoadStatus {
+    fn merged<C>(catalogs: &[C]) -> sutura_domain::pinned::CatalogLoadStatus
+    where
+        C: SemanticCatalog,
+    {
+        let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
+        for catalog in catalogs {
+            status.merge(&catalog.load_status());
+        }
+        status
+    }
+    match catalogs {
+        OpenedCatalogs::Markdown(catalogs) => merged(catalogs),
+        #[cfg(feature = "datahub")]
+        OpenedCatalogs::Datahub(catalogs) => merged(catalogs),
+        OpenedCatalogs::Okf(catalogs) => merged(catalogs),
+        #[cfg(feature = "openmetadata")]
+        OpenedCatalogs::Openmetadata(catalogs) => merged(catalogs),
+        #[cfg(feature = "cube")]
+        OpenedCatalogs::Cube(catalogs) => merged(catalogs),
+        #[cfg(feature = "openapi")]
+        OpenedCatalogs::OpenApi(catalogs) => merged(catalogs),
+        OpenedCatalogs::DataContract(catalogs) => merged(catalogs),
+        #[cfg(feature = "rdbms")]
+        OpenedCatalogs::Rdbms(catalogs) => merged(catalogs),
+        OpenedCatalogs::Mixed(entries) => {
+            let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
+            for entry in entries {
+                status.merge(&entry.catalog.load_status());
+            }
+            status
+        }
+    }
+}
+
 /// The combiner that runs every stage of a combine on this node.
 pub(crate) fn one_node_combiner() -> Result<sutura_exec_datafusion::DataFusionCombiner, String> {
     sutura_exec_datafusion::DataFusionCombiner::new().map_err(|cause| format!("{cause}\ncould not build the federation combiner"))
@@ -333,6 +373,12 @@ where
         ),
     }
     .map(|service| {
+        // `LocalService::start_composed` already captures status for the single-kind-generic
+        // path, but the `Rdbms`/`Mixed` arms above build through `start_pinned` and capture none -
+        // setting it uniformly here, from each catalog's own cached `load_status`, closes that gap
+        // for those two arms without reloading anything (`load_status`'s own doc comment).
+        use sutura_app::surface::Surface as _;
+        service.set_catalog_status(load_status(catalogs));
         let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
         let tools = settings.tools();
         if let Some(sources) = tools.run_sql_listed() {

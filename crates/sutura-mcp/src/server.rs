@@ -558,6 +558,9 @@ where
                     }
                 }
             }
+            // No argument to parse and no error case - `asked` already proved this caller holds the
+            // scope, and the counts themselves do not vary by who is asking.
+            Capability::DescribeCatalogStatus => describe::status(&self.service),
             // Unreachable: `asked` already strips this; kept only for match exhaustiveness.
             Capability::RunRemoteLeg => return Err(ErrorData::method_not_found::<CallToolRequestMethod>()),
         };

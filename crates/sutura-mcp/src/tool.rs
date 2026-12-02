@@ -65,6 +65,14 @@ use crate::wire::{AskArgs, DescribeCatalogArgs, RunSqlArgs};
 /// surface.
 pub(crate) const fn description(capability: Capability) -> &'static str {
     match capability {
+        Capability::DescribeCatalogStatus => {
+            "Report how much of this deployment's catalog was dropped on its last load or refresh, \
+             and why: a total count and a count per reason, never a name or a value. Use this to \
+             check whether a catalog looks complete before trusting an empty or short answer from \
+             describe_catalog - a nonzero count here means some metric or dimension this deployment's \
+             source declared did not make it into what describe_catalog lists. It returns no metric \
+             name, no dimension name and no data row."
+        }
         Capability::DescribeCatalog => {
             "List what this deployment measures and what it knows about those measures: every \
              certified metric, the time grains it supports, the dimensions it can be grouped by or \
@@ -155,7 +163,11 @@ pub fn input_schema(capability: Capability) -> JsonObject {
         // `RunRemoteLeg` is never advertised: see `description`'s own note. No wire type exists for a
         // tool this surface never serves, so its schema is nominal - the same empty shape
         // `DescribeCatalogArgs` has, reused rather than inventing a type with no caller.
-        Capability::DescribeCatalog | Capability::RunRemoteLeg => schemars::schema_for!(DescribeCatalogArgs),
+        // `DescribeCatalogStatus` IS served and genuinely takes no arguments, so it reuses the same
+        // empty shape for the opposite reason: there is nothing to add a field for.
+        Capability::DescribeCatalog | Capability::RunRemoteLeg | Capability::DescribeCatalogStatus => {
+            schemars::schema_for!(DescribeCatalogArgs)
+        }
         Capability::RunSql => schemars::schema_for!(RunSqlArgs),
     };
     // `schemars::Schema` is a JSON value that is an object by construction for a derived struct

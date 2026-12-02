@@ -29,6 +29,7 @@ use crate::state::ServiceState;
 mod catalog;
 mod query;
 mod run_sql;
+mod status;
 
 /// Every route in this version, with paths relative to the version prefix.
 ///
@@ -42,4 +43,5 @@ pub(crate) fn openapi_router() -> OpenApiRouter<ServiceState> {
         .routes(routes!(catalog::catalog))
         .routes(routes!(query::ask))
         .routes(routes!(run_sql::run_sql))
+        .routes(routes!(status::status))
 }

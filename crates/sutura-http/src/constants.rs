@@ -61,6 +61,9 @@ pub const WORKER_MOUNT_PATH: &str = "/worker.WorkerService";
 pub mod base_paths {
     /// What this catalog defines.
     pub const CATALOG: &str = "/catalog";
+    /// How much of the last catalog load or refresh was dropped, by reason -
+    /// `github.com/telekom/sutura#2138` part d.
+    pub const CATALOG_STATUS: &str = "/catalog/status";
     /// Asking one certified question.
     pub const QUERY: &str = "/query";
     /// Running one raw SQL statement - `docs/adr/0013`'s tool, off by default.
@@ -82,6 +85,7 @@ mod tests {
             OPENAPI_JSON_PATH,
             SWAGGER_UI_PATH,
             base_paths::CATALOG,
+            base_paths::CATALOG_STATUS,
             base_paths::QUERY,
             base_paths::RUN_SQL,
         ] {

@@ -29,10 +29,13 @@
 //! `crate::definitions` says what the twelve allowlisted crates bought, and `crate::pinned::manifest`
 //! is the fourth piece of content that made the digest cover the composition.
 
+mod load_status;
 pub mod manifest;
 mod not_validated;
 mod version;
 pub mod view;
+
+pub use load_status::{CatalogLoadStatus, SkippedElement};
 
 use std::collections::BTreeMap;
 
@@ -921,6 +924,20 @@ pub trait SemanticCatalog {
     /// what was actually declared rather than silently falling back to one contributor's bound.
     fn definitions_bound(&self) -> DefinitionsByteBound {
         DefinitionsByteBound::default()
+    }
+
+    /// How many elements the last [`Self::load`] dropped, by reason - `github.com/telekom/sutura#2138`
+    /// part d. A status route or an MCP `describe_catalog` surface is a reader of this, not a second
+    /// bookkeeping path: it calls this method rather than re-deriving a count from the returned
+    /// [`PinnedDefinitions`], which has already thrown per-contributor identity away.
+    ///
+    /// **Default method, empty.** An adapter that drops nothing - because it has no concept of a
+    /// drop, or because it is `strict` and refuses instead of dropping - reports the same
+    /// [`CatalogLoadStatus::default`] as one that loaded cleanly; the two are not told apart here,
+    /// because neither carries anything a caller could act on differently. An adapter that *can*
+    /// drop overrides this to read back whatever it recorded during [`Self::load`].
+    fn load_status(&self) -> CatalogLoadStatus {
+        CatalogLoadStatus::default()
     }
 }
 

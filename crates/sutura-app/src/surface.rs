@@ -258,6 +258,21 @@ pub trait Surface: Send + Sync + 'static {
     fn worker_slots_wanted(&self) -> Option<&WorkerSlotsWanted> {
         None
     }
+
+    /// What the last catalog load dropped, by reason - `github.com/telekom/sutura#2138` part d.
+    /// **Default: empty.** A `Surface` with nothing to report (no catalog read yet, or an adapter
+    /// that never drops) answers [`sutura_domain::pinned::CatalogLoadStatus::default`]; [`LocalService`] is the one
+    /// implementor that overrides this with a value set at boot and refreshed on every reload.
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        sutura_domain::pinned::CatalogLoadStatus::default()
+    }
+
+    /// Records what a catalog load just dropped, replacing whatever this `Surface` reported before.
+    /// **Default: no-op** - the counterpart of [`Self::catalog_status`]'s empty default, for a
+    /// `Surface` with no backing store for it.
+    fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+        let _: sutura_domain::pinned::CatalogLoadStatus = status;
+    }
 }
 
 /// A typed error, owned, with its type erased and its `#[source]` chain intact.
@@ -503,6 +518,15 @@ pub struct LocalService<W, S, B, C> {
         reason = "the read lock only clones one `Arc` and the write lock only stores one, and neither is held across an await point, so it cannot deadlock an executor - the argument `SpendLedger`'s std Mutex makes"
     )]
     definitions: std::sync::RwLock<Validated<PinnedDefinitions>>,
+    /// What the catalog load that built or last refreshed [`Self::definitions`] dropped -
+    /// `github.com/telekom/sutura#2138` part d. Same lock shape as `definitions` and the same
+    /// argument: a read only clones the small [`sutura_domain::pinned::CatalogLoadStatus`] value, a
+    /// write only replaces it, neither is held across an await point.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the read lock only clones one small value and the write lock only stores one, and neither is held across an await point - `definitions`'s own reason"
+    )]
+    catalog_status: std::sync::RwLock<sutura_domain::pinned::CatalogLoadStatus>,
     warehouses: Warehouses<W>,
     /// Run over a refreshed bundle before its anchors; `None` where boot ran no pre-flight.
     adoption_gate: Option<AdoptionGate<W>>,
@@ -590,15 +614,19 @@ where
     {
         let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
         let mut bundles = Vec::with_capacity(catalogs.len());
+        let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
         for catalog in catalogs {
             let pinned = catalog
                 .load()
                 .map_err(|cause| ServiceNotStarted::Catalog { cause: Box::new(cause) })?;
+            status.merge(&catalog.load_status());
             bundles.push(pinned);
         }
         let pinned =
             crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Composition { cause })?;
-        Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)
+        let service = Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)?;
+        *service.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+        Ok(service)
     }
 
     /// Starts from a composition already linked by the application's catalog assembler.
@@ -618,8 +646,11 @@ where
         let definitions = verify_and_validate(pinned, &warehouses).map_err(|cause| ServiceNotStarted::NotValidated { cause })?;
         #[expect(clippy::disallowed_types, reason = "see the field's own note")]
         let definitions = std::sync::RwLock::new(definitions);
+        #[expect(clippy::disallowed_types, reason = "see the field's own note")]
+        let catalog_status = std::sync::RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default());
         Ok(Self {
             definitions,
+            catalog_status,
             warehouses,
             adoption_gate: None,
             sink,
@@ -920,6 +951,14 @@ where
 
     fn worker_slots_wanted(&self) -> Option<&WorkerSlotsWanted> {
         self.combiner.worker_slots_wanted()
+    }
+
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+        *self.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
     }
 }
 

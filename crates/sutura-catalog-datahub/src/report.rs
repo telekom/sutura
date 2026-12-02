@@ -503,3 +503,13 @@ impl LoadReport {
         );
     }
 }
+
+impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
+    /// Reduces a `LoadReport` to the generic summary [`sutura_domain::pinned::SemanticCatalog::load_status`]
+    /// exposes - `github.com/telekom/sutura#2138` part d. The one place
+    /// `total` and `counts` are read off this report into that shape, so `DataHubCatalog::load_status`
+    /// and any future caller of this conversion cannot disagree about the reduction.
+    fn from(report: &LoadReport) -> Self {
+        Self::new(report.len(), report.counts())
+    }
+}

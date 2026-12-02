@@ -88,6 +88,10 @@ pub use raw::{MalformedStatement, RawContent, RunSqlArgs};
 pub mod clauses;
 pub use clauses::{FilterArgs, LastArgs, RangeArgs, TopArgs};
 
+// The fourth tool's whole wire shape, for the reason `catalog` has its own module.
+pub mod status;
+pub use status::CatalogStatusContent;
+
 /// One governed question, as a tool call carries it.
 ///
 /// The seven fields are the whole input surface of this deployment. There is no field for SQL, a

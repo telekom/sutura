@@ -269,6 +269,14 @@ const COMMANDS: &[Cmd] = &[
         run: |_args| mcp::mcp(),
     },
     Cmd {
+        name: "catalog-status",
+        // Takes no arguments, `mcp`'s reason: `catalogs:` is read from `Settings::load`, the same
+        // declared tree `sutura serve`/`sutura mcp` open - there is no directory for `vet` to check.
+        args: "",
+        description: "what the declared catalog's last load dropped, by reason - github.com/telekom/sutura#2138",
+        run: commands::catalog_status,
+    },
+    Cmd {
         name: "serve",
         args: "",
         description: "serve the semantic surface over HTTP - see docs/serving.md",

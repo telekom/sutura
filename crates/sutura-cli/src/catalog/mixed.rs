@@ -84,6 +84,27 @@ impl MixedCatalog {
         }
     }
 
+    /// What this one entry's last load dropped - `github.com/telekom/sutura#2138` part d, the same
+    /// per-kind dispatch [`Self::definitions_bound`] already holds.
+    pub(crate) fn load_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        use sutura_domain::pinned::SemanticCatalog as _;
+        match self {
+            Self::Markdown(catalog) => catalog.load_status(),
+            Self::Okf(catalog) => catalog.load_status(),
+            Self::DataContract(catalog) => catalog.load_status(),
+            #[cfg(feature = "datahub")]
+            Self::Datahub(catalog) => catalog.load_status(),
+            #[cfg(feature = "openmetadata")]
+            Self::Openmetadata(catalog) => catalog.load_status(),
+            #[cfg(feature = "cube")]
+            Self::Cube(catalog) => catalog.load_status(),
+            #[cfg(feature = "openapi")]
+            Self::OpenApi(catalog) => catalog.load_status(),
+            #[cfg(feature = "rdbms")]
+            Self::Rdbms(catalog) => catalog.load_status(),
+        }
+    }
+
     /// Loads this one catalog - Markdown stays unlinked so it keeps composing over every other
     /// contributor's models, and an RDBMS entry loads through `load_with_allowlist`, so
     /// `load_mixed` can still check every model in the mix against its native dictionary

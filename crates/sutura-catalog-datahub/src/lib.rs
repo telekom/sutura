@@ -645,6 +645,17 @@ where
     fn definitions_bound(&self) -> DefinitionsByteBound {
         self.definitions_bound
     }
+
+    /// Reduces [`Self::last_report`] to the generic summary - `github.com/telekom/sutura#2138`
+    /// part d. **Empty before the first [`Self::load`]**: a catalog asked for its status before it
+    /// has ever loaded answers [`sutura_domain::pinned::CatalogLoadStatus::default`], the same
+    /// answer the trait's own default method gives every other adapter.
+    fn load_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.last_report().as_ref().map_or_else(
+            sutura_domain::pinned::CatalogLoadStatus::default,
+            sutura_domain::pinned::CatalogLoadStatus::from,
+        )
+    }
 }
 
 #[cfg(test)]
