@@ -165,6 +165,14 @@ jobs:
       # third: four cross-built nixpkgs DuckDBs, keyed on the nixpkgs input and `nix/`.
       # `checks.adbc-driver-clickhouse` is the fourth: four cross-built Rust drivers, keyed on
       # `vendor/adbc_clickhouse` and `nix/`.
+      #
+      # `.#oracle-wallet-image` (`telekom/sutura#2136`): the digest-pinned pull of Oracle's OWN
+      # registry image that `nix/oracle-tier-tls.sh` and `multi-node-oracle` both need only for its
+      # `orapki`. Unpublished, a transient `container-registry.oracle.com` outage failed the
+      # `oracle-tier`, `oracle-legacy` and `multi-node-oracle` suites outright, release or not -
+      # publishing it here is the same substitution-over-rebuild story as every name above, with a
+      # registry's own uptime standing in for "rebuilt from source". The limit stays: a cold cache,
+      # on a digest nothing has built yet, still reaches the registry from wherever asks first.
       - name: Realise and publish the dependency and tool closures
         run: |
           set -eu
@@ -172,6 +180,7 @@ jobs:
             .#deps \
             .#xtask \
             .#jscpd \
+            .#oracle-wallet-image \
             .#checks.x86_64-linux.keycloak-tier \
             .#checks.x86_64-linux.postgres-tier \
             .#checks.x86_64-linux.clickhouse-tier \

@@ -588,6 +588,23 @@
         };
 
       in
+      let
+        # Digest-pinned so `nix/oracle-tier-tls.sh`, `nix/multi-node-oracle.nix` and
+        # `cachix-push.yml` share ONE derivation rather than three copies of the same pull - a
+        # registry outage otherwise fails each of them independently (`telekom/sutura#2136`). The
+        # digest is `compose.services.yaml`'s `oracle` service's own pin's sibling: this is
+        # Oracle's OWN registry image, needed only for the `orapki` it ships with Java intact
+        # (`nix/oracle-tier-tls.sh`'s header has the reason), not the Docker Hub image the fixture
+        # containers run. The limit stays a limit: a cold cache, on a digest nothing has built yet,
+        # still reaches `container-registry.oracle.com`.
+        oracleWalletImage = pkgs.dockerTools.pullImage {
+          imageName = "container-registry.oracle.com/database/free";
+          imageDigest = "sha256:f988b0c04c4c386cd306a2a914c0d7a9702d83acc31b064a28ad8eb6278a8fba";
+          hash = "sha256-zcXS3l3YyfVy/f19URPGGbXgzrjG4PI8VuSmt6BD7b8=";
+          finalImageName = "container-registry.oracle.com/database/free";
+          finalImageTag = "23.26.3.0";
+        };
+      in
       rec {
         # WHAT `nix build .#<name>` OFFERS, and every name in it but `xtask` comes from
         # `nix/shipped.nix`'s `binaries` list rather than from a line here:
@@ -633,6 +650,13 @@
           # build from `nix/jscpd.nix`. The devenv module references this attribute so the
           # local shell cannot resolve a different engine than the sandbox attests with.
           jscpd = jscpd;
+
+          # The digest-pinned FOD `nix/oracle-tier-tls.sh` loads instead of a live `docker run`
+          # pull, and `multi-node-oracle` builds as the SAME store path (identical inputs) - so
+          # `cachix-push.yml` publishing this one name warms the cache for both. Not a `checks.`
+          # entry: nothing in ordinary CI names it in a workflow literally, only this shell script,
+          # which the release-output walk does not read (`xtask/src/workflows/reach.rs` says why).
+          oracle-wallet-image = oracleWalletImage;
 
           # `ciArtifacts` on its own, so a job can realise and publish exactly the shared
           # dependency closure without also compiling a first-party binary (#980, #981): every
@@ -1002,13 +1026,7 @@
                   finalImageName = "gvenzl/oracle-free";
                   finalImageTag = "23.26.3-faststart";
                 };
-                walletImage = pkgs.dockerTools.pullImage {
-                  imageName = "container-registry.oracle.com/database/free";
-                  imageDigest = "sha256:f988b0c04c4c386cd306a2a914c0d7a9702d83acc31b064a28ad8eb6278a8fba";
-                  hash = "sha256-zcXS3l3YyfVy/f19URPGGbXgzrjG4PI8VuSmt6BD7b8=";
-                  finalImageName = "container-registry.oracle.com/database/free";
-                  finalImageTag = "23.26.3.0";
-                };
+                walletImage = oracleWalletImage;
                 example = ./examples/single-player;
               }
             else

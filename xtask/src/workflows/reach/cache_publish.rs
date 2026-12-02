@@ -26,10 +26,13 @@ use std::path::Path;
 const CACHE_PUBLISH: &str = ".github/workflows/cachix-push.yml";
 
 /// `(job, output)` pairs `cachix-push.yml` may build literally: dependency and tool closures the
-/// cache publishes and nothing ships. Owner decision on `github.com/telekom/sutura#1037` row m.
+/// cache publishes and nothing ships. Owner decision on `github.com/telekom/sutura#1037` row m,
+/// plus `oracle-wallet-image` for the same reason (`github.com/telekom/sutura#2136`): a fetched
+/// FOD, not a shipped artifact, published so a registry outage stops failing CI on its own.
 const CACHE_ONLY: &[(&str, &str)] = &[
     ("push", "xtask"),
     ("push", "jscpd"),
+    ("push", "oracle-wallet-image"),
     ("downstream-deps", "deps-native-ci"),
     ("downstream-deps", "deps-native-release"),
     ("downstream-deps", "deps-musl-release"),
