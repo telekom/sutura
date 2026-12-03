@@ -4228,8 +4228,23 @@ deployment</strong>: describing what is measured comes before asking for a numbe
 deterministic.</p>
 <h4 id="variants_11">Variants<a class="headerlink" href="#variants_11" title="Permanent link">&para;</a></h4>
 <ul>
-<li><code>DescribeCatalog</code> - Read the pinned bundle: which metrics exist, at which grains, with which dimensions and which filter values.</li>
+<li><code>DescribeCatalogStatus</code> - How much of the last catalog load or refresh was dropped, by reason - counts only, never a name or a value.</li>
 </ul>
+<p><code>crate::surface::Surface::catalog_status</code>. Declared first: it discloses strictly less than
+  <code>Capability::DescribeCatalog</code> does (a count where that lists a name), so the least-to-most
+  reading of declaration order this enum's own documentation states puts it ahead rather than
+  behind. A caller holding only this capability cannot recover a single metric or dimension
+  name from it - <code>github.com/telekom/sutura#2138</code> part d.
+- <code>DescribeCatalogStatusDetail</code> - The same drop as <code>Capability::DescribeCatalogStatus</code>, but per element: URN, platform, element path and the typed reason, bounded and possibly truncated.</p>
+<p><code>crate::surface::Surface::catalog_status</code> again - same value, a wider rendering. A separate
+  scope rather than a field unlocked by the same one: a deployment that wants an operator
+  dashboard to see HOW MUCH is dropping must not thereby grant seeing WHICH elements dropped,
+  so the narrower disclosure keeps its own capability and the detail is a strictly larger one a
+  caller needs an additional grant for - <code>github.com/telekom/sutura#2138</code> part d.</p>
+<p><strong>Never advertised on the agent surface.</strong> <code>sutura-mcp</code> strips this unconditionally, the same
+  way it strips <code>Capability::RunRemoteLeg</code>: an operator detail surface belongs to a transport a
+  person reads, not to a tool a model calls on its own initiative.
+- <code>DescribeCatalog</code> - Read the pinned bundle: which metrics exist, at which grains, with which dimensions and which filter values.</p>
 <p><code>crate::surface::Surface::definitions</code>. Descriptive content only - the catalog port takes no
   request context and cannot be given one - but a listing of what a deployment measures is
   business information even with no row of data in it, which is why it is a capability at all

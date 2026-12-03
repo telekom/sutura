@@ -7169,6 +7169,26 @@ the two is the declaration:</p>
 </span><span id="__span-357-28"><a id="__codelineno-357-28" name="__codelineno-357-28" href="#__codelineno-357-28"></a>    "this adapter declares no metrics, and the declaration is what says so"
 </span><span id="__span-357-29"><a id="__codelineno-357-29" name="__codelineno-357-29" href="#__codelineno-357-29"></a>);
 </span></code></pre></div>
+<h3 id="use-catalogloadstatus"><code>use CatalogLoadStatus</code><a class="headerlink" href="#use-catalogloadstatus" title="Permanent link">&para;</a></h3>
+<p>A catalog-agnostic count of what the last <code>super::SemanticCatalog::load</code> dropped, by reason,
+plus a bounded list of which elements.</p>
+<p><code>github.com/telekom/sutura#2138</code> part d. The counts are the whole of what a counts-only surface
+may show; <code>Self::offenders</code> is the strictly more sensitive list every surface must gate behind
+its own, narrower capability - see the architecture decision.
+<code>SkippedElement</code> is a plain-string type rather than any adapter's own newtype, which is what lets
+a status route or <code>describe_catalog</code> sum across catalog kinds without depending on
+<code>sutura-catalog-datahub</code> from here - the domain depends on nothing outside it.</p>
+<h3 id="use-merged_offender_limit"><code>use MERGED_OFFENDER_LIMIT</code><a class="headerlink" href="#use-merged_offender_limit" title="Permanent link">&para;</a></h3>
+<p>The most offenders a merged <code>CatalogLoadStatus</code> keeps, however many catalogs it folds.</p>
+<h3 id="use-skippedelement"><code>use SkippedElement</code><a class="headerlink" href="#use-skippedelement" title="Permanent link">&para;</a></h3>
+<p>One dropped element, generic across adapters: a plain string urn rather than any adapter's own
+newtype, so this type costs the domain no dependency on an adapter crate.</p>
+<p><code>github.com/telekom/sutura#2138</code> part d. This is strictly more sensitive than
+<code>CatalogLoadStatus</code>'s counts: a urn, and sometimes a platform or an element path, is exactly
+the kind of value the architecture decision argues a counts-only surface
+must never leak. A reader of <code>CatalogLoadStatus::offenders</code> is trusted by its own caller to
+have already checked that grant - this type carries no scope of its own, because a value cannot
+refuse to be read once it exists in memory.</p>
 <h3 id="use-contribution"><code>use Contribution</code><a class="headerlink" href="#use-contribution" title="Permanent link">&para;</a></h3>
 <p>One metadata source's record in the manifest.</p>
 <p><strong>No <code>Deserialize</code>, and that is what closes the last way in.</strong> A derived one admitted every

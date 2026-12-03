@@ -2639,7 +2639,10 @@ it skips on forks and the merge queue, and its seeds carry no per-field <code>de
 this reader in <code>ci-datahub-tier</code> (no secret; minus its named <code>NOT_CARRIED</code> rows; evidence only
 of a run of it). The platform is read from each
 served URN; the composition root maps <code>catalogs[].platforms</code> (the single <code>bigquery</code> platform when
-none is written), so any unmapped platform is refused by name at load (<code>DataHubError::UnknownPlatform</code>). The <em>Built and not wired</em> register in
+none is written). An unmapped platform, and every other dataset/metric/relationship defect this
+reader can localise, is by default skipped and reported rather than refused (<code>github.com/telekom/sutura#2138</code>
+part a) - <code>with_strict(true)</code> restores a hard refusal by name (<code>DataHubError::UnknownPlatform</code>
+and friends) on the first such defect, at any grain. The <em>Built and not wired</em> register in
 <code>.agents/skills/sutura/query-surface/SKILL.md</code> keeps those limits; it no longer records "no
 composition root".</p>
 <p><strong>What that register no longer says is that the cost is unmeasured.</strong> The architecture decision's
@@ -2679,15 +2682,6 @@ because that is the promotion-candidate half; only a metric carrying the deploym
 <h2 id="trait-aspectreader"><code>trait AspectReader</code><a class="headerlink" href="#trait-aspectreader" title="Permanent link">&para;</a></h2>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">trait</span><span class="w"> </span><span class="n">AspectReader</span>
 </span></code></pre></div>
-<p>Where a snapshot's aspects come from.</p>
-<p><strong>The fake seam.</strong> Everything above this trait is decided and tested against recorded documents;
-a real implementor speaks to <code>DataHub</code>'s versioned <code>OpenAPI</code> v3 entity surface, decodes into
-<code>document::Snapshot</code>, and maps its own failures into <code>DataHubError::Read</code>. Since issue #202
-one does: <code>http::HttpAspectReader</code>, behind the <code>http</code> feature. Every other test in this crate
-still reads against the recorded source in <code>fixture</code> - the RESPONSE SHAPE a real implementor has
-to map, and the surface's consistency, were measured rather than guessed before it was written -
-see the crate header, and <code>http</code>'s own module header for which of the three entity shapes that
-measurement actually covers.</p>
 <p>A port rather than a method on <code>DataHubCatalog</code> for the same reason the warehouse port exists:
 a catalog that could be swapped for a live source without the conversion changing is the point.</p>
 <h2 id="enum-datahuberror"><code>enum DataHubError</code><a class="headerlink" href="#enum-datahuberror" title="Permanent link">&para;</a></h2>
@@ -2707,7 +2701,8 @@ reader back to all of them.</p>
 - <code>UnknownPlatform</code> - A model named a platform this deployment declared no <code>sources.&lt;alias&gt;</code> for.</p>
 <p>A <code>sources.&lt;alias&gt;</code> entry per platform is what lets a model's data system be opened at all -
   the architecture decision - and the mapping is the deployment's, not this adapter's. A model
-  on an unmapped platform is refused rather than guessed.
+  on an unmapped platform is refused rather than guessed. <code>urn</code> names the specific entity that
+  carried the unmapped platform, the same reason <code>Self::NoFields</code> carries one.
 - <code>CardinalityUnrepresentable</code> - A relationship carries no cardinality, or one this adapter cannot represent.</p>
 <p>The architecture decision: a relationship reaches a dimension only where cardinality is
   declared and representable, and absent or many-to-many is refused naming the relationship
@@ -2732,7 +2727,8 @@ reader back to all of them.</p>
   this stays the wiring for content that cannot occur in the standalone deployment. Since
   issue #202 the reason is no longer that no metric exists for a <code>Referent</code> to name: a
   standalone bundle carries a certified metric.
-- <code>Digest</code></p>
+- <code>Digest</code>
+- <code>NoFields</code> - A dataset had no readable field left once every unusable one was accounted for - the finest-grain degradation <code>github.com/telekom/sutura#2138</code> asks for bottoms out here: there is nothing left on this dataset to keep, so <code>strict: true</code> refuses it by this name rather than silently modelling a columnless table.</p>
 <h3 id="implements">Implements<a class="headerlink" href="#implements" title="Permanent link">&para;</a></h3>
 <p><code>Debug</code>, <code>Display</code>, <code>Error</code></p>
 <h2 id="struct-datahubcatalog"><code>struct DataHubCatalog</code><a class="headerlink" href="#struct-datahubcatalog" title="Permanent link">&para;</a></h2>
@@ -2744,22 +2740,48 @@ one per composition and a generic keeps the chosen reader visible. It carries th
 source mapping - which <code>dataPlatform</code> answers to which <code>SourceName</code> - and the declared name and
 version it is recorded under, the same way <code>sutura-catalog-local</code> carries its own.</p>
 <h3 id="methods">Methods<a class="headerlink" href="#methods" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">version</span><span class="p">:</span><span class="w"> </span><span class="nc">DefinitionVersion</span><span class="p">,</span><span class="w"> </span><span class="n">sources</span><span class="p">:</span><span class="w"> </span><span class="nc">BTreeMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">SourceName</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">reader</span><span class="p">:</span><span class="w"> </span><span class="nc">R</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">last_report</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">LoadReport</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<p>The <code>LoadReport</code> from the most recent <code>SemanticCatalog::load</code>, if one has completed.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">version</span><span class="p">:</span><span class="w"> </span><span class="nc">DefinitionVersion</span><span class="p">,</span><span class="w"> </span><span class="n">sources</span><span class="p">:</span><span class="w"> </span><span class="nc">BTreeMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">SourceName</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">reader</span><span class="p">:</span><span class="w"> </span><span class="nc">R</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>Opens a catalog over a <code>DataHub</code> reader.</p>
 <p><code>sources</code> is the deployment's mapping from a data platform to the <code>sources.&lt;alias&gt;</code> a model
 on that platform reads from. A model on a platform with no entry is refused at load (see
 <code>DataHubError::UnknownPlatform</code>) rather than guessed, which is what makes opening the model's
 data system the deployment's decision rather than this adapter's.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_definitions_bound</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">definitions_bound</span><span class="p">:</span><span class="w"> </span><span class="nc">DefinitionsByteBound</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_definitions_bound</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">definitions_bound</span><span class="p">:</span><span class="w"> </span><span class="nc">DefinitionsByteBound</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>Declares <code>catalogs[].max_definitions_bytes</code> - <code>github.com/telekom/sutura#2071</code> - rather than
 <code>DefinitionsByteBound::DEFAULT</code>.</p>
-<h3 id="implements_1">Implements<a class="headerlink" href="#implements_1" title="Permanent link">&para;</a></h3>
-<p><code>Clone</code>, <code>Debug</code>, <code>SemanticCatalog</code></p>
-<h2 id="fn-model_name"><code>fn model_name</code><a class="headerlink" href="#fn-model_name" title="Permanent link">&para;</a></h2>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">model_name</span><span class="p">(</span><span class="n">platform</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">table</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">String</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_scope_filters</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">environments</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">exclude_environments</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">urn_prefixes</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">exclude_urn_prefixes</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">ScopeFilterError</span><span class="o">&gt;</span>
 </span></code></pre></div>
+<p>Declares the four <code>catalogs[].*</code> scope filters (<code>environments</code>, <code>exclude_environments</code>,
+<code>urn_prefixes</code>, <code>exclude_urn_prefixes</code>) - <code>github.com/telekom/sutura#2138</code> part c.
+Filtering happens after <code>AspectReader::read</code> (or <code>AspectReader::read_with_skips</code>)
+returns every dataset the source has - these filters are applied client-side to that
+already-fetched snapshot, never pushed down into the read itself. A dataset a filter
+excludes is never offered as a model candidate, the same whether <code>strict</code> is set or not,
+but - unlike a dropped or skipped element - it is counted in the returned
+<code>LoadReport</code> under <code>SkipReason::OutOfScope</code> rather than silently absent.
+<code>domains</code>/<code>tags</code> filters are out of scope here.</p>
+<p>Refuses (<code>ScopeFilterError</code>) an empty prefix or environment, or one that is both
+allowed and excluded (<code>environments</code> matches case-insensitively, so <code>PROD</code> and <code>prod</code>
+count as the same environment for this check) - see <code>scope::ScopeFilters::parse</code>.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_strict</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">strict</span><span class="p">:</span><span class="w"> </span><span class="kt">bool</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+</span></code></pre></div>
+<p>Declares <code>catalogs[].strict</code> - refuse on the first unusable field, aspect, relationship or
+metric of any grain, rather than drop it and keep the rest
+(<code>github.com/telekom/sutura#2138</code> part a). Off by default. <code>strict: true</code> is not a byte for
+byte replay of the pre-#2138 refusals: it also refuses elements that code accepted
+silently, for example <code>fields: []</code>, which is now <code>report::SkipReason::NoFields</code> rather
+than passing through unflagged.</p>
+<h3 id="implements_1">Implements<a class="headerlink" href="#implements_1" title="Permanent link">&para;</a></h3>
+<p><code>Debug</code>, <code>SemanticCatalog</code></p>
+<h2 id="use-model_name_limit"><code>use MODEL_NAME_LIMIT</code><a class="headerlink" href="#use-model_name_limit" title="Permanent link">&para;</a></h2>
+<p>The longest name <code>model_name</code> gives: the domain's identifier limit, which a data system
+truncates past rather than refuses.</p>
+<h2 id="use-model_name"><code>use model_name</code><a class="headerlink" href="#use-model_name" title="Permanent link">&para;</a></h2>
 <p>The model a dataset on <code>platform</code> over <code>table</code> is read as.</p>
 <p>Its platform, then each part of its table path, <code>__</code> between them and <code>_</code> for every character a
 model name refuses - <code>bigquery</code> and <code>acme-prod.sales.orders</code> read as
@@ -2771,9 +2793,74 @@ keeps whole. A metric document names its model by this function's answer.</p>
 maps to one name - two urns that differ only in their environment, only where a character
 became <code>_</code>, or in a long tail whose hashes collide - are refused as one model declared twice by
 <code>Definitions::assemble</code>.</p>
-<h2 id="constant-model_name_limit"><code>constant MODEL_NAME_LIMIT</code><a class="headerlink" href="#constant-model_name_limit" title="Permanent link">&para;</a></h2>
-<p>The longest name <code>model_name</code> gives: the domain's identifier limit, which a data system
-truncates past rather than refuses.</p>
+<h2 id="use-default_offender_limit"><code>use DEFAULT_OFFENDER_LIMIT</code><a class="headerlink" href="#use-default_offender_limit" title="Permanent link">&para;</a></h2>
+<p>How many skips a startup or refresh log line names before it falls back to a count.</p>
+<p>A constant, not a config knob nobody asked for: <code>github.com/telekom/sutura#2138</code> asks for a
+"bounded offender list", not a configurable one.</p>
+<h2 id="use-elementpath"><code>use ElementPath</code><a class="headerlink" href="#use-elementpath" title="Permanent link">&para;</a></h2>
+<p>Which field or aspect inside a <code>Skip</code>'s entity broke.</p>
+<p>A column's name (<code>order_id</code>) or a fixed aspect label (<code>description</code>, <code>primary_key</code>, <code>sutura</code>)
+for a whole-aspect drop. Not an identifier: carries whatever text names the spot, unvalidated,
+the same as <code>Platform</code>.</p>
+<h2 id="use-loadreport"><code>use LoadReport</code><a class="headerlink" href="#use-loadreport" title="Permanent link">&para;</a></h2>
+<p>Every element <code>DataHubCatalog::assemble</code> dropped while keeping the
+rest of the bundle, in non-strict mode.</p>
+<p>Storage is bounded, not a mirror of every skip ever seen: <code>total</code> and <code>counts</code> are exact
+tallies kept as plain numbers, so a catalog with a thousand bad columns still reports 1000
+against <code>invalid_column</code> precisely. The <code>Skip</code> detail itself - entity, platform, element, the full
+label - is retained for at most <code>DEFAULT_OFFENDER_LIMIT</code> examples, so holding the report for
+the life of the catalog (<code>last_report</code>) costs a bounded amount of memory regardless of how
+dirty the source catalog is.</p>
+<p>Read back after <code>SemanticCatalog::load</code> via
+<code>DataHubCatalog::last_report</code> - a status route or an MCP
+<code>describe_catalog</code> surface is a reader of this, not a second bookkeeping path.</p>
+<h2 id="use-platform"><code>use Platform</code><a class="headerlink" href="#use-platform" title="Permanent link">&para;</a></h2>
+<p>The <code>DataHub</code> platform a <code>Skip</code>'s entity declared, e.g. <code>bigquery</code>.</p>
+<p><code>DatasetAspect::platform</code> read back unvalidated, the same raw wire string a lookup against
+the deployment's declared sources already keys by. Not an identifier this crate parses: a
+wrapper so a <code>Skip</code> can name one without every caller re-inventing what field to read.</p>
+<h2 id="use-rawurn"><code>use RawUrn</code><a class="headerlink" href="#use-rawurn" title="Permanent link">&para;</a></h2>
+<p>The literal text of an entity's urn that did NOT parse as <code>DatasetUrn</code> or <code>MetricUrn</code>.</p>
+<p>Kept so a <code>Skip</code> can still point at what broke, bounded and with control characters replaced
+so it is always safe to put straight into a log line or a CLI table.</p>
+<p><code>crate::http</code>'s non-strict reads construct this for an entity this reader could not read far
+enough to name even a derived placeholder - a <code>dataset</code>/<code>semanticModel</code>/<code>metric</code> entity whose
+own <code>urn</code> field is missing or not a string. Every <code>DatasetAspect</code> and <code>MetricAspect</code> this
+adapter actually BUILDS still carries a parsed urn, real or a
+<code>DatasetUrn::derive</code>/
+<code>MetricUrn::derive</code> placeholder - <code>Unparsed</code> is only for
+the entity that never got that far. Stated here per <code>AGENTS.md</code>'s "state the limit next to the
+claim".</p>
+<h2 id="use-skip"><code>use Skip</code><a class="headerlink" href="#use-skip" title="Permanent link">&para;</a></h2>
+<p>One dropped element, in non-strict mode: what it was about, plus why it did not load.</p>
+<p><code>entity</code>, <code>platform</code> and <code>element</code> are what every skip now clearly shows - <code>DataHub</code>'s own urn,
+the declared platform where the entity has one, and the field path or aspect name a finer-grained
+skip names. <code>label</code> is <code>model_name</code>'s derived identifier (a dataset skip) or
+that name plus a <code>.</code> and the element path (a finer-grained one, e.g. <code>bigquery__t.column_name</code>) -
+kept as an additional display field because it is pure and always computable, even over a mangled
+name <code>ModelName::parse</code> would itself refuse.</p>
+<h2 id="use-skipreason"><code>use SkipReason</code><a class="headerlink" href="#use-skipreason" title="Permanent link">&para;</a></h2>
+<p>Why one element was dropped while the rest of the bundle was kept, in non-strict mode.</p>
+<p>Mirrors <code>sutura-catalog-rdbms::descriptions::InvalidDescriptionPolicy</code>'s omit-and-warn idiom
+(<code>src/descriptions.rs</code>) rather than inventing a second logging convention: every reason named
+here is something <code>strict: true</code> refuses as a <code>DataHubError</code> today,
+carried as a report entry instead of a propagated <code>Err</code> when strict mode is off.</p>
+<h2 id="use-skippedentity"><code>use SkippedEntity</code><a class="headerlink" href="#use-skippedentity" title="Permanent link">&para;</a></h2>
+<p>Which entity a <code>Skip</code> is about, named by <code>DataHub</code>'s own urn where the read reached one.</p>
+<h2 id="use-scopefiltererror"><code>use ScopeFilterError</code><a class="headerlink" href="#use-scopefiltererror" title="Permanent link">&para;</a></h2>
+<p>A declared scope filter that cannot be honoured as written.</p>
+<h2 id="type_alias-skippedsnapshot"><code>type_alias SkippedSnapshot</code><a class="headerlink" href="#type_alias-skippedsnapshot" title="Permanent link">&para;</a></h2>
+<p>Where a snapshot's aspects come from.</p>
+<p><strong>The fake seam.</strong> Everything above this trait is decided and tested against recorded documents;
+a real implementor speaks to <code>DataHub</code>'s versioned <code>OpenAPI</code> v3 entity surface, decodes into
+<code>document::Snapshot</code>, and maps its own failures into <code>DataHubError::Read</code>. Since issue #202
+one does: <code>http::HttpAspectReader</code>, behind the <code>http</code> feature. Every other test in this crate
+still reads against the recorded source in <code>fixture</code> - the RESPONSE SHAPE a real implementor has
+to map, and the surface's consistency, were measured rather than guessed before it was written -
+see the crate header, and <code>http</code>'s own module header for which of the three entity shapes that
+measurement actually covers.</p>
+<p>A <code>Snapshot</code> alongside the <code>Skip</code>s a non-strict <code>AspectReader::read_with_skips</code> localised
+a wire-level defect to instead of refusing the whole read.</p>
 <h2 id="module-document">Module <code>document</code><a class="headerlink" href="#module-document" title="Permanent link">&para;</a></h2>
 <p>The ingestion shape a <code>super::AspectReader</code> returns: what this adapter needs from <code>DataHub</code>.</p>
 <p><strong>These are not literally <code>DataHub</code>'s wire documents, and saying which is the point.</strong> <code>DataHub</code>
@@ -2801,26 +2888,26 @@ the two closedness claims (an unknown key is refused by <code>deny_unknown_field
 not a usable identifier is refused by the conversion's parse) that a <code>pub</code> field would let a
 struct literal walk past.</p>
 <h3 id="struct-snapshot"><code>struct Snapshot</code><a class="headerlink" href="#struct-snapshot" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Snapshot</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Snapshot</span>
 </span></code></pre></div>
 <p>Everything a reader fetched, before any of it is converted.</p>
 <p><code>deny_unknown_fields</code> here too - the three aspect groups are the whole of what a reader must
 extract, and a snapshot carrying a fourth is a reader this adapter has not been told to expect,
 which is exactly the silent-acceptance the attribute exists to refuse on the nested shapes.</p>
 <h4 id="methods_1">Methods<a class="headerlink" href="#methods_1" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">datasets</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">DatasetAspect</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">datasets</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">DatasetAspect</span><span class="p">]</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">metrics</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">MetricAspect</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">metrics</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">MetricAspect</span><span class="p">]</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">datasets</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">DatasetAspect</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">relationships</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">RelationshipAspect</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">metrics</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">MetricAspect</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">datasets</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">DatasetAspect</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">relationships</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">RelationshipAspect</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">metrics</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">MetricAspect</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>A snapshot assembled from the three kinds of aspect a reader fetched.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">relationships</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">RelationshipAspect</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">relationships</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">RelationshipAspect</span><span class="p">]</span>
 </span></code></pre></div>
 <h4 id="implements_2">Implements<a class="headerlink" href="#implements_2" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="struct-columnmetadata"><code>struct ColumnMetadata</code><a class="headerlink" href="#struct-columnmetadata" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ColumnMetadata</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ColumnMetadata</span>
 </span></code></pre></div>
 <p>What <code>schemaMetadata.fields[]</code> says about one column beyond its <code>fieldPath</code>: its
 <code>nativeDataType</code> and its own <code>description</code>, both optional per field.</p>
@@ -2832,78 +2919,141 @@ would be (<code>"VARCHAR(255)"</code>, <code>"BIGINT"</code>), so nothing here n
 and kept separate for the reason the latter's own doc gives: each is one adapter's reading of
 a wire shape none of the others should depend on.</p>
 <h4 id="methods_2">Methods<a class="headerlink" href="#methods_2" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">data_type</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">data_type</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">description</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">description</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">data_type</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">data_type</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <h4 id="implements_3">Implements<a class="headerlink" href="#implements_3" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Default</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
-<h3 id="struct-datasetaspect"><code>struct DatasetAspect</code><a class="headerlink" href="#struct-datasetaspect" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DatasetAspect</span>
+<h3 id="struct-dataseturn"><code>struct DatasetUrn</code><a class="headerlink" href="#struct-dataseturn" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DatasetUrn</span>
 </span></code></pre></div>
-<p>What a <code>dataset</code> entity supplies a model: a table, its columns, the platform it lives on, and a
-description.</p>
+<p>A <code>DataHub</code> dataset urn: <code>urn:li:dataset:(urn:li:dataPlatform:&lt;platform&gt;,&lt;name&gt;,&lt;env&gt;)</code>.</p>
+<p>Parsed, not carried as <code>String</code> - this is the identifier a status or <code>describe_catalog</code> surface
+would show back to a caller as <code>DataHub</code>'s own urn, as opposed to <code>crate::model_name</code>'s derived
+identifier. <code>crate::report::Skip::entity</code> carries this type directly via
+<code>crate::report::SkippedEntity::Dataset</code>.
+<code>Self::parse</code> refuses anything that is not this shape; <code>Self::derive</code> recomputes the same
+shape from a platform and a name for a fixture or test call site that never had a wire urn to
+parse, so <code>DatasetAspect::new</code> and every existing call site keep compiling with no urn to
+supply.</p>
+<h4 id="methods_3">Methods<a class="headerlink" href="#methods_3" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">derive</span><span class="p">(</span><span class="n">platform</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+</span></code></pre></div>
+<p>Recomputes <code>DataHub</code>'s dataset urn shape from a platform and a name, with the environment
+segment defaulted to <code>PROD</code> - for a fixture or test call site with no wire urn to parse. This
+is the same shape a real read of that platform/name pair would carry, not a fabricated one.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">environment</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<p>The <code>&lt;env&gt;</code> token (e.g. <code>PROD</code>) - <code>github.com/telekom/sutura#2138</code> part c's environment
+scope filter reads this. Always present: <code>Self::parse</code> already refused any urn with no
+third component, and <code>Self::derive</code> always writes one.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidDatasetUrn</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<p>Parses <code>urn:li:dataset:(urn:li:dataPlatform:&lt;platform&gt;,&lt;name&gt;,&lt;env&gt;)</code>, refusing anything
+that is not this shape.</p>
+<h4 id="implements_4">Implements<a class="headerlink" href="#implements_4" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="struct-invaliddataseturn"><code>struct InvalidDatasetUrn</code><a class="headerlink" href="#struct-invaliddataseturn" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">InvalidDatasetUrn</span>
+</span></code></pre></div>
+<p><code>DatasetUrn::parse</code>'s refusal: <code>urn</code> is not the
+<code>urn:li:dataset:(urn:li:dataPlatform:&lt;platform&gt;,&lt;name&gt;,&lt;env&gt;)</code> shape.</p>
+<h4 id="implements_5">Implements<a class="headerlink" href="#implements_5" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
+<h3 id="struct-datasetaspect"><code>struct DatasetAspect</code><a class="headerlink" href="#struct-datasetaspect" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DatasetAspect</span>
+</span></code></pre></div>
+<p>What a <code>dataset</code> entity supplies a model: its own urn, a table, its columns, the platform it
+lives on, and a description.</p>
 <p>It names no model: <code>crate::DataHubCatalog</code> reads the model name off the platform and the
 table, so no reader chooses one.</p>
-<p><code>column_metadata</code> and <code>primary_key</code> are both additive - see <code>Self::with_column_metadata</code> and
-<code>Self::with_primary_key</code> - rather than <code>Self::new</code> parameters, so every existing fixture and
-test in this crate keeps compiling. Both are <code>#[serde(default)]</code>, so a recorded document that
-predates either still deserializes.</p>
-<h4 id="methods_3">Methods<a class="headerlink" href="#methods_3" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">column_metadata</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">column</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">ColumnMetadata</span><span class="o">&gt;</span>
+<p><code>urn</code> is deserialized by hand (see the <code>Deserialize</code> impl below) rather than as a plain field,
+because a recorded fixture that predates it has no <code>"urn"</code> key to default from with
+<code>#[serde(default)]</code> alone - that attribute takes no arguments and cannot see the sibling
+<code>platform</code>/<code>table</code> fields a derived fallback needs. <code>column_metadata</code> and <code>primary_key</code> are both
+additive - see <code>Self::with_column_metadata</code> and <code>Self::with_primary_key</code> - rather than
+<code>Self::new</code> parameters, so every existing fixture and test in this crate keeps compiling. Both
+are <code>#[serde(default)]</code>, so a recorded document that predates either still deserializes.</p>
+<h4 id="methods_4">Methods<a class="headerlink" href="#methods_4" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">column_metadata</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">column</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">ColumnMetadata</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>One column's type/description evidence, by <code>fieldPath</code>.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">columns</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="nb">String</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">columns</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="nb">String</span><span class="p">]</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">description</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-26-1"><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">description</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">table</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">platform</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">columns</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">table</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">platform</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">columns</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
-<p>A dataset aspect.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">platform</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<p>A dataset aspect. The urn is derived from <code>platform</code>/<code>table</code> - see <code>DatasetUrn::derive</code> -
+since no caller of this constructor carries <code>DataHub</code>'s own wire urn; a real HTTP read
+supplies the literal urn through the <code>Deserialize</code> impl below instead.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">platform</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">primary_key</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="nb">String</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">primary_key</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="nb">String</span><span class="p">]</span>
 </span></code></pre></div>
 <p>Which fields <code>schemaMetadata</code> marks <code>isPartOfKey</code>.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">table</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-30-1"><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">table</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_column_metadata</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">metadata</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">IntoIterator</span><span class="o">&lt;</span><span class="n">Item</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">urn</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">DatasetUrn</span>
+</span></code></pre></div>
+<p><code>DataHub</code>'s own urn for this dataset - the literal wire urn when a real read supplied one,
+else <code>DatasetUrn::derive</code>'s recomputation of the same shape from <code>platform</code>/<code>table</code>.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_column_metadata</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">metadata</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">IntoIterator</span><span class="o">&lt;</span><span class="n">Item</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>Attaches per-column <code>nativeDataType</code>/<code>description</code> evidence, keyed by <code>fieldPath</code>.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_primary_key</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">primary_key</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_primary_key</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">primary_key</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>Declares which fields <code>schemaMetadata</code> marks <code>isPartOfKey</code> - evidence only, the same as
 <code>sutura_domain::catalog::Model::with_primary_key</code>, which is where this arrives once
 converted.</p>
-<h4 id="implements_4">Implements<a class="headerlink" href="#implements_4" title="Permanent link">&para;</a></h4>
+<h4 id="implements_6">Implements<a class="headerlink" href="#implements_6" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="struct-relationshipaspect"><code>struct RelationshipAspect</code><a class="headerlink" href="#struct-relationshipaspect" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RelationshipAspect</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RelationshipAspect</span>
 </span></code></pre></div>
 <p>What one <code>SemanticModelRelationship</code> supplies: the two endpoints and their columns, plus a
 cardinality this adapter may or may not be able to represent.</p>
-<h4 id="methods_4">Methods<a class="headerlink" href="#methods_4" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-26-1"><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">cardinality</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Cardinality</span><span class="o">&gt;</span>
+<p><code>from_urn</code>/<code>to_urn</code> are additive, like <code>DatasetAspect::with_column_metadata</code>: <code>None</code> for every
+existing <code>Self::new</code> call site, <code>Some</code> only where <code>Self::with_urns</code> attaches a real wire
+read's endpoint urns (<code>crate::http</code>'s <code>harvest_relationship</code>). <code>from_model</code>/<code>to_model</code> cannot
+supply this themselves even where a real read is behind them - <code>crate::model_name</code> is lossy
+(hash-truncating past its length limit), so the model name alone cannot be parsed back into the
+urn that produced it.</p>
+<h4 id="methods_5">Methods<a class="headerlink" href="#methods_5" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">cardinality</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Cardinality</span><span class="o">&gt;</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">from_model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">from_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">to_model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">to_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">cardinality</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Cardinality</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">from_model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">from_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">to_model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">to_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">cardinality</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Cardinality</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>A <code>SemanticModelRelationship</code> aspect.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">origin_column</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-38-1"><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">origin_column</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-30-1"><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">origin_model</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-39-1"><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">origin_model</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">to_column</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">origin_urn</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">DatasetUrn</span><span class="o">&gt;</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">to_model</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<p>The origin endpoint's own <code>DataHub</code> urn, when a real wire read attached one.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">target_urn</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">DatasetUrn</span><span class="o">&gt;</span>
 </span></code></pre></div>
-<h4 id="implements_5">Implements<a class="headerlink" href="#implements_5" title="Permanent link">&para;</a></h4>
+<p>The target endpoint's own <code>DataHub</code> urn, when a real wire read attached one.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">to_column</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">to_model</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_urns</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">from_urn</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">DatasetUrn</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">to_urn</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">DatasetUrn</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+</span></code></pre></div>
+<p>Attaches both endpoints' own urns - evidence a real wire read carries that <code>Self::new</code>'s
+callers (every fixture and test in this crate) have no urn to supply.</p>
+<h4 id="implements_7">Implements<a class="headerlink" href="#implements_7" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="enum-cardinality"><code>enum Cardinality</code><a class="headerlink" href="#enum-cardinality" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">Cardinality</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">Cardinality</span>
 </span></code></pre></div>
 <p><code>DataHub</code>'s <code>ERModelRelationshipCardinality</code>, as a closed set.</p>
 <h4 id="variants_1">Variants<a class="headerlink" href="#variants_1" title="Permanent link">&para;</a></h4>
@@ -2913,54 +3063,10 @@ cardinality this adapter may or may not be able to represent.</p>
 <li><code>NOne</code></li>
 <li><code>NN</code> - Many-to-many. Refused by the conversion: there is no <code>JoinType</code> for <code>N_1</code>-to-<code>N_1</code>, and a many-to-many relationship licenses no join.</li>
 </ul>
-<h4 id="implements_6">Implements<a class="headerlink" href="#implements_6" title="Permanent link">&para;</a></h4>
+<h4 id="implements_8">Implements<a class="headerlink" href="#implements_8" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
-<h3 id="struct-metricaspect"><code>struct MetricAspect</code><a class="headerlink" href="#struct-metricaspect" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">MetricAspect</span>
-</span></code></pre></div>
-<p>What a <code>metric</code> entity's <code>MetricInfo.expression</code> carries: a raw string in a dialect <code>DataHub</code>
-names.</p>
-<p>A metric that also carries the deployment-defined <code>SuturaContent</code> becomes a <strong>certified</strong>
-metric here; one that does not stays the promotion candidate whose measure is <code>expression</code> and
-is never converted. The two are the same entity and the distinction is an <code>Option</code> because which
-one a given metric is depends on what the deployment defined, not on anything this adapter
-decides.</p>
-<h4 id="methods_5">Methods<a class="headerlink" href="#methods_5" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">dialect</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
-</span></code></pre></div>
-<p>The dialect the raw expression string is written in.</p>
-<p>Part of the promotion candidate's other half; read by the same <code>test_support</code> page builder
-<code>expression</code> is, and nowhere on the read path.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">expression</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
-</span></code></pre></div>
-<p>The promotion candidate's other half - the raw expression string in a dialect nothing here
-renders.</p>
-<p>One consumer today, outside the read path: <code>crate::test_support</code>'s <code>metric_page</code> builder
-reads it (and <code>Self::dialect</code>) to make its fake serve the recorded fixture's OWN content,
-so the wire page cannot drift from the corpus it certifies against. The architecture decision still
-says the read path never converts it: the aspect is decoded and a metric without the
-<code>sutura</code> property is set aside. These accessors are the readable shape a future reporter
-would use.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
-</span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-38-1"><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">dialect</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">expression</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
-</span></code></pre></div>
-<p>A promotion-candidate metric aspect, whose measure is a raw expression string.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-39-1"><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">sutura</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">SuturaProperty</span><span class="o">&gt;</span>
-</span></code></pre></div>
-<p>The deployment-defined certified content, when the metric carries it.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_sutura</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">dialect</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">expression</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">sutura</span><span class="p">:</span><span class="w"> </span><span class="nc">SuturaContent</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
-</span></code></pre></div>
-<p>A certified metric aspect: the expression string beside a deployment-defined content.</p>
-<p>The two are both carried because the architecture decision's <em>reconcile, never assume</em> rule still
-applies - the raw expression is a promotion candidate's other half and remains readable even
-where the structured property is what this adapter certifies. The content is serialized into
-the scalar form <code>SuturaProperty</code> stores, which is the shape the wire and the recorded
-fixtures carry.</p>
-<h4 id="implements_7">Implements<a class="headerlink" href="#implements_7" title="Permanent link">&para;</a></h4>
-<p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="struct-suturaproperty"><code>struct SuturaProperty</code><a class="headerlink" href="#struct-suturaproperty" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaProperty</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaProperty</span>
 </span></code></pre></div>
 <p><code>DataHub</code>'s view of the deployment-defined metric content: ONE structured property, whose single
 scalar value is the JSON document below.</p>
@@ -2982,22 +3088,22 @@ What is measured is that the refusal NAMES that setting; nothing has raised it a
 so whether a deployment can move it is <code>DataHub</code>'s documentation and not this repository's
 measurement. This crate adds no bound of its own.</p>
 <h4 id="methods_6">Methods<a class="headerlink" href="#methods_6" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">assemble</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">SuturaContent</span><span class="p">,</span><span class="w"> </span><span class="n">serde_json</span><span class="p">::</span><span class="n">Error</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">assemble</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">SuturaContent</span><span class="p">,</span><span class="w"> </span><span class="n">serde_json</span><span class="p">::</span><span class="n">Error</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The deployment-defined metric content, decoded from the scalar.</p>
 <p>The one place <code>DataHub</code>'s scalar store becomes this adapter's nested statement of what the
 deployment meant. A malformed value - which cannot arise from <code>with_sutura</code>, but can from
 any wire - is a refusal naming nothing, which is why the conversion maps it into a typed
 <code>DataHubError</code> rather than letting it fall through as a serde string.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">string_value</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">string_value</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>A structured property whose string value is <code>json</code>.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">string_value</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">string_value</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<h4 id="implements_8">Implements<a class="headerlink" href="#implements_8" title="Permanent link">&para;</a></h4>
+<h4 id="implements_9">Implements<a class="headerlink" href="#implements_9" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="struct-suturacontent"><code>struct SuturaContent</code><a class="headerlink" href="#struct-suturacontent" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaContent</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaContent</span>
 </span></code></pre></div>
 <p>What a metric needs to be certified, in the JSON document a deployment's <code>sutura</code> property
 carries.</p>
@@ -3030,33 +3136,33 @@ them, because the architecture decision closes the route by which any OTHER sour
 metric this adapter defines. The one absence that stays is <code>cardinality</code>, which <code>DataHub</code>
 carries but this adapter refuses to represent (see the crate header).</p>
 <h4 id="methods_7">Methods<a class="headerlink" href="#methods_7" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">anchor</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">SuturaAnchor</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-51-1"><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">anchor</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">SuturaAnchor</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The certified number, when the deployment declared one.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">description</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">description</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">dimensions</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">SuturaDimension</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-53-1"><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">dimensions</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">SuturaDimension</span><span class="p">]</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">full</span><span class="p">(</span><span class="n">model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">measure</span><span class="p">:</span><span class="w"> </span><span class="nc">Measure</span><span class="p">,</span><span class="w"> </span><span class="n">time_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">grains</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Grain</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">required_filters</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">RequiredFilter</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">dimensions</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">SuturaDimension</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">anchor</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">SuturaAnchor</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-54-1"><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">full</span><span class="p">(</span><span class="n">model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">measure</span><span class="p">:</span><span class="w"> </span><span class="nc">Measure</span><span class="p">,</span><span class="w"> </span><span class="n">time_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">grains</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Grain</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">required_filters</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">RequiredFilter</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">dimensions</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">SuturaDimension</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">anchor</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">SuturaAnchor</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>The certified content of a metric in full, optional shapes included.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">grains</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">Grain</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">grains</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">Grain</span><span class="p">]</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-51-1"><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">measure</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Measure</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">measure</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Measure</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">model</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">model</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-53-1"><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">measure</span><span class="p">:</span><span class="w"> </span><span class="nc">Measure</span><span class="p">,</span><span class="w"> </span><span class="n">time_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">grains</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Grain</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">model</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">measure</span><span class="p">:</span><span class="w"> </span><span class="nc">Measure</span><span class="p">,</span><span class="w"> </span><span class="n">time_column</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">grains</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Grain</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>The certified content of a metric, with the optional shapes defaulted to absent.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-54-1"><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">required_filters</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">RequiredFilter</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-59-1"><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">required_filters</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">RequiredFilter</span><span class="p">]</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">time_column</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-60-1"><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">time_column</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<h4 id="implements_9">Implements<a class="headerlink" href="#implements_9" title="Permanent link">&para;</a></h4>
+<h4 id="implements_10">Implements<a class="headerlink" href="#implements_10" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
 <h3 id="struct-suturadimension"><code>struct SuturaDimension</code><a class="headerlink" href="#struct-suturadimension" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaDimension</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-61-1"><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaDimension</span>
 </span></code></pre></div>
 <p>One dimension, spelled exactly as a markdown metric's dimension is.</p>
 <p>A list entry with its own <code>name</code>, so a deployment declaring one name twice survives to
@@ -3071,21 +3177,21 @@ different bytes - because the writer is keyed on the chain's length rather than 
 Round-tripping is therefore idempotent but not byte-preserving, and nothing here records the
 original spelling to make it so.</p>
 <h4 id="methods_8">Methods<a class="headerlink" href="#methods_8" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">into_domain</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">Dimension</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidViaChain</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">into_domain</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">Dimension</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidViaChain</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Into the domain type <code>Definitions::assemble</code> holds.</p>
 <p><code>via</code> is decoded from the string <code>DataHub</code> returns, and an empty <code>ViaDoc::Chain</code> survives
 that decode, so the refusal of <code>ViaChain::try_from</code> is returned rather than panicked on.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">DimensionName</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-63-1"><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">DimensionName</span>
 </span></code></pre></div>
 <p>The dimension's name.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-59-1"><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">DimensionName</span><span class="p">,</span><span class="w"> </span><span class="n">column</span><span class="p">:</span><span class="w"> </span><span class="nc">ColumnName</span><span class="p">,</span><span class="w"> </span><span class="n">via</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">ViaChain</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">allowed_values</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">std</span><span class="p">::</span><span class="n">collections</span><span class="p">::</span><span class="n">BTreeSet</span><span class="o">&lt;</span><span class="n">DimensionValue</span><span class="o">&gt;&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nc">Description</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-64-1"><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">DimensionName</span><span class="p">,</span><span class="w"> </span><span class="n">column</span><span class="p">:</span><span class="w"> </span><span class="nc">ColumnName</span><span class="p">,</span><span class="w"> </span><span class="n">via</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">ViaChain</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">allowed_values</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">std</span><span class="p">::</span><span class="n">collections</span><span class="p">::</span><span class="n">BTreeSet</span><span class="o">&lt;</span><span class="n">DimensionValue</span><span class="o">&gt;&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nc">Description</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>A dimension, in the order <code>Definitions::assemble</code> wants it.</p>
-<h4 id="implements_10">Implements<a class="headerlink" href="#implements_10" title="Permanent link">&para;</a></h4>
+<h4 id="implements_11">Implements<a class="headerlink" href="#implements_11" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
 <h3 id="enum-viadoc"><code>enum ViaDoc</code><a class="headerlink" href="#enum-viadoc" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-60-1"><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ViaDoc</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-65-1"><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ViaDoc</span>
 </span></code></pre></div>
 <p>The hops a dimension is reached through, as the property spells them.</p>
 <p>One name, or a sequence of them. The same untagged shape the markdown adapter's <code>via:</code> takes, so
@@ -3096,25 +3202,48 @@ this field.</p>
 <li><code>One</code></li>
 <li><code>Chain</code></li>
 </ul>
-<h4 id="implements_11">Implements<a class="headerlink" href="#implements_11" title="Permanent link">&para;</a></h4>
+<h4 id="implements_12">Implements<a class="headerlink" href="#implements_12" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
 <h3 id="struct-suturaanchor"><code>struct SuturaAnchor</code><a class="headerlink" href="#struct-suturaanchor" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-61-1"><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaAnchor</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-66-1"><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SuturaAnchor</span>
 </span></code></pre></div>
 <p>The number a metric is expected to produce, spelled exactly as a markdown metric's anchor is.</p>
 <h4 id="methods_9">Methods<a class="headerlink" href="#methods_9" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">into_domain</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Anchor</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">into_domain</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Anchor</span>
 </span></code></pre></div>
 <p>Into the domain type <code>Definitions::assemble</code> holds.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-63-1"><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">range</span><span class="p">:</span><span class="w"> </span><span class="nc">TimeRange</span><span class="p">,</span><span class="w"> </span><span class="n">value</span><span class="p">:</span><span class="w"> </span><span class="nc">AnchorValue</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">range</span><span class="p">:</span><span class="w"> </span><span class="nc">TimeRange</span><span class="p">,</span><span class="w"> </span><span class="n">value</span><span class="p">:</span><span class="w"> </span><span class="nc">AnchorValue</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>An anchor.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-64-1"><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">range</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">TimeRange</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-69-1"><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">range</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">TimeRange</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-65-1"><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">value</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-70-1"><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">value</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<h4 id="implements_12">Implements<a class="headerlink" href="#implements_12" title="Permanent link">&para;</a></h4>
+<h4 id="implements_13">Implements<a class="headerlink" href="#implements_13" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
+<h3 id="use-invalidmetricurn"><code>use InvalidMetricUrn</code><a class="headerlink" href="#use-invalidmetricurn" title="Permanent link">&para;</a></h3>
+<p><code>MetricUrn::parse</code>'s refusal: <code>urn</code> is not the
+<code>urn:li:metric:(urn:li:dataPlatform:&lt;platform&gt;,&lt;path&gt;,&lt;id&gt;)</code> shape.</p>
+<h3 id="use-metricaspect"><code>use MetricAspect</code><a class="headerlink" href="#use-metricaspect" title="Permanent link">&para;</a></h3>
+<p>What a <code>metric</code> entity's <code>MetricInfo.expression</code> carries: a raw string in a dialect <code>DataHub</code>
+names.</p>
+<p>A metric that also carries the deployment-defined <code>SuturaContent</code> becomes a <strong>certified</strong>
+metric here; one that does not stays the promotion candidate whose measure is <code>expression</code> and
+is never converted. The two are the same entity and the distinction is an <code>Option</code> because which
+one a given metric is depends on what the deployment defined, not on anything this adapter
+decides.</p>
+<p><code>urn</code> is deserialized by hand (see the <code>Deserialize</code> impl below), the same reason
+<code>crate::document::DatasetAspect</code>'s is: a recorded fixture that predates it has no <code>"urn"</code> key, and a derived
+fallback needs the sibling <code>name</code> field <code>#[serde(default)]</code> alone cannot see.</p>
+<h3 id="use-metricurn"><code>use MetricUrn</code><a class="headerlink" href="#use-metricurn" title="Permanent link">&para;</a></h3>
+<p>A <code>DataHub</code> metric urn: <code>urn:li:metric:(urn:li:dataPlatform:&lt;platform&gt;,&lt;path&gt;,&lt;id&gt;)</code> - a
+different urn kind from <code>super::DatasetUrn</code>, parsed the same way: refused if it is not this shape.</p>
+<p><code>Self::parse</code> reads a real wire urn (<code>crate::http</code>'s <code>harvest_metric</code>); <code>Self::derive</code>
+recomputes a placeholder for a Rust-constructed test <code>MetricAspect</code> that never had one to
+parse. Unlike <code>super::DatasetUrn::derive</code>, this is NOT a reconstruction of the real urn -
+<code>MetricAspect</code> carries no platform or model to recompute <code>path</code> from, only <code>name</code> for <code>id</code> -
+stated here per <code>AGENTS.md</code>'s "state the limit next to the claim": a <code>Self::derive</code> urn is
+parseable and unique per name, nothing more.</p>
 <h2 id="module-fixture">Module <code>fixture</code><a class="headerlink" href="#module-fixture" title="Permanent link">&para;</a></h2>
 <p>The recorded fixture corpus and the fake reader that serves it.</p>
 <p>This is the only <code>AspectReader</code> implementor today, and it is the <strong>fake</strong> the port is tested
@@ -3138,13 +3267,13 @@ about, on every load. The documents are decoded through <code>serde_json</code> 
 deserialization path a real reader would use is exercised, and <code>deny_unknown_fields</code> on the wire
 shapes holds over these recorded documents.</p>
 <h3 id="struct-fixturereader"><code>struct FixtureReader</code><a class="headerlink" href="#struct-fixturereader" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-66-1"><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">FixtureReader</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">FixtureReader</span>
 </span></code></pre></div>
 <p>The fake <code>AspectReader</code> that serves the recorded corpus.</p>
-<h4 id="implements_13">Implements<a class="headerlink" href="#implements_13" title="Permanent link">&para;</a></h4>
+<h4 id="implements_14">Implements<a class="headerlink" href="#implements_14" title="Permanent link">&para;</a></h4>
 <p><code>AspectReader</code>, <code>Clone</code>, <code>Debug</code></p>
 <h3 id="fn-over_fixture_source"><code>fn over_fixture_source</code><a class="headerlink" href="#fn-over_fixture_source" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">over_fixture_source</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">sutura_domain</span><span class="p">::</span><span class="n">model</span><span class="p">::</span><span class="n">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">version</span><span class="p">:</span><span class="w"> </span><span class="nc">sutura_domain</span><span class="p">::</span><span class="n">pinned</span><span class="p">::</span><span class="n">DefinitionVersion</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">crate</span><span class="p">::</span><span class="n">DataHubCatalog</span><span class="o">&lt;</span><span class="n">FixtureReader</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">over_fixture_source</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">sutura_domain</span><span class="p">::</span><span class="n">model</span><span class="p">::</span><span class="n">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">version</span><span class="p">:</span><span class="w"> </span><span class="nc">sutura_domain</span><span class="p">::</span><span class="n">pinned</span><span class="p">::</span><span class="n">DefinitionVersion</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">crate</span><span class="p">::</span><span class="n">DataHubCatalog</span><span class="o">&lt;</span><span class="n">FixtureReader</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>A <code>crate::DataHubCatalog</code> over the recorded corpus.</p>
 <p>The source mapping answers the one platform the corpus names - <code>bigquery</code> - with the deployment's
@@ -3260,7 +3389,7 @@ other pins; a deployment MAY replace the
 compiled-in roots with its own CA via <code>security.outbound.transport_anchors</code> (<code>#125</code>), folded in
 <code>sutura_http_client::tls</code> - anchors only, no client identity.</p>
 <h3 id="enum-httpreadererror"><code>enum HttpReaderError</code><a class="headerlink" href="#enum-httpreadererror" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">HttpReaderError</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">HttpReaderError</span>
 </span></code></pre></div>
 <p>Why one of the three entity reads did not produce the aspects it names.</p>
 <p>Reaches <code>crate::DataHubCatalog</code> boxed inside <code>DataHubError::Read</code> - the port's own coarse
@@ -3279,20 +3408,27 @@ variant - so this stays inspectable by a caller that knows to downcast, the <cod
 <p><strong>Refused rather than guessed</strong> - see the module header on which of the three entity shapes
   this applies to. <code>field</code> is a dotted path (<code>"schemaMetadata.value.fields[].fieldPath"</code>) so a
   refusal names exactly where the document stopped matching this reader's expectation.
+  <code>urn</code> and <code>platform</code> name the entity that owns the refused field - <code>None</code> when the defect is
+  at the page level (no single record to blame yet) or when the very field that would have
+  carried the entity's own urn is what is missing, never a sentinel string a caller could
+  mistake for a real urn. <code>endpoint</code> is set only for a <code>semanticModel</code> relationship's <code>from</code>/
+  <code>to</code>/column refusal, and names the RELATED dataset urn the broken field was about - distinct
+  from <code>urn</code>, the semanticModel's own, so a message never reads as if a dataset's urn were the
+  semanticModel's.
 - <code>EndpointNotADatasetRead</code> - A relationship endpoint names a dataset urn this read did not return, so it joins no model: an endpoint resolves only through the exact urn its model was read from.
 - <code>NotTheCanonicalShape</code> - The page's own field mapped into this crate's canonical aspect shape and that decode failed - a defect in this reader's mapping rather than in the page, since every field reaching <code>serde_json::from_value</code> here was already read out of the page by name above.
 - <code>Paging</code> - The pages could not be followed to a whole list: a cursor repeated, a page made no progress, the entity bound was passed, or the list ended short of its reported total.</p>
-<h4 id="implements_14">Implements<a class="headerlink" href="#implements_14" title="Permanent link">&para;</a></h4>
+<h4 id="implements_15">Implements<a class="headerlink" href="#implements_15" title="Permanent link">&para;</a></h4>
 <p><code>Debug</code>, <code>Display</code>, <code>Error</code></p>
 <h3 id="struct-httpaspectreader"><code>struct HttpAspectReader</code><a class="headerlink" href="#struct-httpaspectreader" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-69-1"><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">HttpAspectReader</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-74-1"><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">HttpAspectReader</span>
 </span></code></pre></div>
 <p>A <code>DataHub</code> GMS, reached over HTTP.</p>
 <p>Not generic over its credential the way <code>sutura-exec-bigquery</code>'s transport is: there is exactly
 one credential shape here, a personal access token, so a type parameter would buy nothing a
 second constructor would not.</p>
 <h4 id="methods_10">Methods<a class="headerlink" href="#methods_10" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-70-1"><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">endpoint</span><span class="p">:</span><span class="w"> </span><span class="nc">Endpoint</span><span class="p">,</span><span class="w"> </span><span class="n">property</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">token</span><span class="p">:</span><span class="w"> </span><span class="nc">Secret</span><span class="p">,</span><span class="w"> </span><span class="n">bounds</span><span class="p">:</span><span class="w"> </span><span class="nc">ReadBounds</span><span class="p">,</span><span class="w"> </span><span class="n">anchors</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">sutura_tls</span><span class="p">::</span><span class="n">LoadedAnchors</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">endpoint</span><span class="p">:</span><span class="w"> </span><span class="nc">Endpoint</span><span class="p">,</span><span class="w"> </span><span class="n">property</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">token</span><span class="p">:</span><span class="w"> </span><span class="nc">Secret</span><span class="p">,</span><span class="w"> </span><span class="n">bounds</span><span class="p">:</span><span class="w"> </span><span class="nc">ReadBounds</span><span class="p">,</span><span class="w"> </span><span class="n">anchors</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">sutura_tls</span><span class="p">::</span><span class="n">LoadedAnchors</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>Opens a reader. <code>endpoint</code> (only <code>Endpoint::parse</code>), <code>property</code>, <code>token</code> (read from a
 settings-declared file at boot) and <code>bounds</code> (only <code>ReadBounds::parse</code>) are all checked first.</p>
@@ -3302,14 +3438,14 @@ leaves <code>ureq</code>'s compiled-in <code>RootCerts::WebPki</code> (every dep
 union of the two (see <code>sutura_http_client::tls</code>). This constructor never presents a client
 identity - <code>Self::rotating_agent</code> is the one that does, over the same declaration
 (<code>security.outbound.client_certificate</code>/<code>client_key</code>, <code>github.com/telekom/sutura#911</code>).</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">rotating</span><span class="p">(</span><span class="n">endpoint</span><span class="p">:</span><span class="w"> </span><span class="nc">Endpoint</span><span class="p">,</span><span class="w"> </span><span class="n">property</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">token</span><span class="p">:</span><span class="w"> </span><span class="nc">Secret</span><span class="p">,</span><span class="w"> </span><span class="n">bounds</span><span class="p">:</span><span class="w"> </span><span class="nc">ReadBounds</span><span class="p">,</span><span class="w"> </span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">sutura_tls</span><span class="p">::</span><span class="n">Rotating</span><span class="o">&lt;</span><span class="n">ureq</span><span class="p">::</span><span class="n">Agent</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-76-1"><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">rotating</span><span class="p">(</span><span class="n">endpoint</span><span class="p">:</span><span class="w"> </span><span class="nc">Endpoint</span><span class="p">,</span><span class="w"> </span><span class="n">property</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">token</span><span class="p">:</span><span class="w"> </span><span class="nc">Secret</span><span class="p">,</span><span class="w"> </span><span class="n">bounds</span><span class="p">:</span><span class="w"> </span><span class="nc">ReadBounds</span><span class="p">,</span><span class="w"> </span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">sutura_tls</span><span class="p">::</span><span class="n">Rotating</span><span class="o">&lt;</span><span class="n">ureq</span><span class="p">::</span><span class="n">Agent</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>The rotation-lane constructor: holds the rotating agent handle a composition root built (via
 <code>Self::rotating_agent</code>) and drove to re-read on <code>sutura_tls::POLL_INTERVAL</code>. The reader is
 per-request, so the agent <code>current()</code> resolves to on the next <code>read</code> is the latest that loaded -
 a replaced bundle (<code>security.outbound.transport_anchors</code>, <code>github.com/telekom/sutura#125</code>) is
 adopted by the next read, no drain (per the architecture decision).</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">rotating_agent</span><span class="p">(</span><span class="n">bounds</span><span class="p">:</span><span class="w"> </span><span class="nc">ReadBounds</span><span class="p">,</span><span class="w"> </span><span class="n">declared</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">sutura_tls</span><span class="p">::</span><span class="n">Declared</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">OutboundAgent</span><span class="p">,</span><span class="w"> </span><span class="n">sutura_tls</span><span class="p">::</span><span class="n">LoadError</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">rotating_agent</span><span class="p">(</span><span class="n">bounds</span><span class="p">:</span><span class="w"> </span><span class="nc">ReadBounds</span><span class="p">,</span><span class="w"> </span><span class="n">declared</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">sutura_tls</span><span class="p">::</span><span class="n">Declared</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">OutboundAgent</span><span class="p">,</span><span class="w"> </span><span class="n">sutura_tls</span><span class="p">::</span><span class="n">LoadError</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Builds the reader's rotating agent handle for a declared <code>security.outbound</code> set, and (when
 one is declared) the <code>sutura_tls::Rotator</code> the composition root drives on
@@ -3320,11 +3456,11 @@ compiled-in roots, presenting no identity, and no poll handle. Rebuilt over
 union, never a second external read.</p>
 <h1 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h1>
 <p>The declared bundle or client identity cannot be loaded at boot.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_page_limits</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">limits</span><span class="p">:</span><span class="w"> </span><span class="nc">PageLimits</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-78-1"><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_page_limits</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">limits</span><span class="p">:</span><span class="w"> </span><span class="nc">PageLimits</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>Replaces the page size, the entity bound and the consecutive-empty-page allowance, which
 default to <code>PageLimits::DEFAULT</code> raised to <code>MAX_CONSECUTIVE_EMPTY</code>.</p>
-<h4 id="implements_15">Implements<a class="headerlink" href="#implements_15" title="Permanent link">&para;</a></h4>
+<h4 id="implements_16">Implements<a class="headerlink" href="#implements_16" title="Permanent link">&para;</a></h4>
 <p><code>AspectReader</code>, <code>Clone</code>, <code>Debug</code></p>
 <h3 id="use-budget"><code>use Budget</code><a class="headerlink" href="#use-budget" title="Permanent link">&para;</a></h3>
 <h3 id="use-default_max_entities"><code>use DEFAULT_MAX_ENTITIES</code><a class="headerlink" href="#use-default_max_entities" title="Permanent link">&para;</a></h3>
@@ -3343,6 +3479,254 @@ default to <code>PageLimits::DEFAULT</code> raised to <code>MAX_CONSECUTIVE_EMPT
 <h3 id="use-pager"><code>use Pager</code><a class="headerlink" href="#use-pager" title="Permanent link">&para;</a></h3>
 <h3 id="use-pagingrefusal"><code>use PagingRefusal</code><a class="headerlink" href="#use-pagingrefusal" title="Permanent link">&para;</a></h3>
 <h3 id="use-readbounds"><code>use ReadBounds</code><a class="headerlink" href="#use-readbounds" title="Permanent link">&para;</a></h3>
+<h2 id="module-report">Module <code>report</code><a class="headerlink" href="#module-report" title="Permanent link">&para;</a></h2>
+<p>What <code>DataHubCatalog::assemble</code> dropped while keeping the rest of a
+bundle, in non-strict mode.</p>
+<p>The typed reason, the structured subject that names what it was about, and the report that
+counts and logs them (<code>github.com/telekom/sutura#2138</code> part b).</p>
+<h3 id="enum-skipreason"><code>enum SkipReason</code><a class="headerlink" href="#enum-skipreason" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-79-1"><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SkipReason</span>
+</span></code></pre></div>
+<p>Why one element was dropped while the rest of the bundle was kept, in non-strict mode.</p>
+<p>Mirrors <code>sutura-catalog-rdbms::descriptions::InvalidDescriptionPolicy</code>'s omit-and-warn idiom
+(<code>src/descriptions.rs</code>) rather than inventing a second logging convention: every reason named
+here is something <code>strict: true</code> refuses as a <code>DataHubError</code> today,
+carried as a report entry instead of a propagated <code>Err</code> when strict mode is off.</p>
+<h4 id="variants_4">Variants<a class="headerlink" href="#variants_4" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>NoFields</code></li>
+<li><code>UnmappedPlatform</code></li>
+<li><code>InvalidTablePath</code></li>
+<li><code>InvalidModelName</code></li>
+<li><code>DuplicateModel</code></li>
+<li><code>InvalidColumn</code> - <code>column</code> is the RAW offending string, never <code>ColumnName</code> - the whole point of this variant is that it did not parse as one. <code>Self::InvalidColumnDescription</code> carries the typed name precisely because there the column itself parsed fine and only its description did not.</li>
+<li><code>InvalidColumnDescription</code></li>
+<li><code>InvalidDescription</code></li>
+<li><code>InvalidPrimaryKey</code></li>
+<li><code>InvalidRelationship</code></li>
+<li><code>InvalidMetric</code></li>
+<li><code>InvalidDimension</code></li>
+<li><code>InvalidMetricDescription</code></li>
+<li><code>MalformedEntity</code> - Wire-level, not domain-level: the entity's own JSON did not carry <code>field</code> in the shape <code>crate::http</code>'s <code>HttpAspectReader</code> expects - the non-strict mirror of <code>crate::http::HttpReaderError::UnexpectedShape</code>.</li>
+<li><code>DanglingRelationshipEndpoint</code> - A relationship endpoint named a dataset urn the read did not return - the non-strict mirror of <code>crate::http::HttpReaderError::EndpointNotADatasetRead</code>.</li>
+<li><code>RelationshipDroppedModel</code> - A relationship endpoint parsed and named a real dataset's model - but that model was itself dropped, by <code>DuplicateModel</code> or any other dataset-level skip. <code>field</code> is <code>"origin"</code> or <code>"target"</code>. The cascade half of <code>github.com/telekom/sutura#2138</code> part a: a relationship referencing an already-skipped model is itself skipped rather than failing the whole load.</li>
+<li><code>MetricDroppedModel</code> - A metric named a model that was itself dropped, same cascade as <code>Self::RelationshipDroppedModel</code>.</li>
+<li><code>RelationshipOutOfScopeModel</code> - A relationship endpoint named a model whose only dataset(s) a declared scope filter excluded - the scope-filter half of the cascade <code>Self::RelationshipDroppedModel</code> performs for an ordinary drop (<code>github.com/telekom/sutura#2138</code> part c). <code>field</code> is <code>"origin"</code> or <code>"target"</code>.</li>
+<li><code>MetricOutOfScopeModel</code> - A metric named a model a scope filter excluded, same cascade as <code>Self::RelationshipOutOfScopeModel</code>.</li>
+<li><code>OutOfScope</code> - A dataset a declared scope filter excluded (<code>github.com/telekom/sutura#2138</code> part c) - never offered as a model candidate, but counted here rather than left absent with no trace. The same in strict and non-strict mode: scoping out is a deployment choice, not a defect <code>strict: true</code> has reason to refuse on.</li>
+</ul>
+<h4 id="methods_11">Methods<a class="headerlink" href="#methods_11" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-80-1"><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">code</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span>
+</span></code></pre></div>
+<p>A stable short name for counting and filtering, kept apart from the human sentence
+<code>core::fmt::Display</code> renders - the <code>code</code> a status route or a metric label would key by.</p>
+<h4 id="implements_17">Implements<a class="headerlink" href="#implements_17" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
+<h3 id="struct-platform"><code>struct Platform</code><a class="headerlink" href="#struct-platform" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-81-1"><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Platform</span>
+</span></code></pre></div>
+<p>The <code>DataHub</code> platform a <code>Skip</code>'s entity declared, e.g. <code>bigquery</code>.</p>
+<p><code>DatasetAspect::platform</code> read back unvalidated, the same raw wire string a lookup against
+the deployment's declared sources already keys by. Not an identifier this crate parses: a
+wrapper so a <code>Skip</code> can name one without every caller re-inventing what field to read.</p>
+<h4 id="methods_12">Methods<a class="headerlink" href="#methods_12" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">platform</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+</span></code></pre></div>
+<h4 id="implements_18">Implements<a class="headerlink" href="#implements_18" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="struct-elementpath"><code>struct ElementPath</code><a class="headerlink" href="#struct-elementpath" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ElementPath</span>
+</span></code></pre></div>
+<p>Which field or aspect inside a <code>Skip</code>'s entity broke.</p>
+<p>A column's name (<code>order_id</code>) or a fixed aspect label (<code>description</code>, <code>primary_key</code>, <code>sutura</code>)
+for a whole-aspect drop. Not an identifier: carries whatever text names the spot, unvalidated,
+the same as <code>Platform</code>.</p>
+<h4 id="methods_13">Methods<a class="headerlink" href="#methods_13" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-85-1"><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-86-1"><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+</span></code></pre></div>
+<h4 id="implements_19">Implements<a class="headerlink" href="#implements_19" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="struct-rawurn"><code>struct RawUrn</code><a class="headerlink" href="#struct-rawurn" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-87-1"><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RawUrn</span>
+</span></code></pre></div>
+<p>The literal text of an entity's urn that did NOT parse as <code>DatasetUrn</code> or <code>MetricUrn</code>.</p>
+<p>Kept so a <code>Skip</code> can still point at what broke, bounded and with control characters replaced
+so it is always safe to put straight into a log line or a CLI table.</p>
+<p><code>crate::http</code>'s non-strict reads construct this for an entity this reader could not read far
+enough to name even a derived placeholder - a <code>dataset</code>/<code>semanticModel</code>/<code>metric</code> entity whose
+own <code>urn</code> field is missing or not a string. Every <code>DatasetAspect</code> and <code>MetricAspect</code> this
+adapter actually BUILDS still carries a parsed urn, real or a
+<code>DatasetUrn::derive</code>/
+<code>MetricUrn::derive</code> placeholder - <code>Unparsed</code> is only for
+the entity that never got that far. Stated here per <code>AGENTS.md</code>'s "state the limit next to the
+claim".</p>
+<h4 id="methods_14">Methods<a class="headerlink" href="#methods_14" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-88-1"><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-89-1"><a id="__codelineno-89-1" name="__codelineno-89-1" href="#__codelineno-89-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+</span></code></pre></div>
+<p>Bounds <code>raw</code> to <code>MAX_RAW_URN_CHARS</code> and replaces any control character with <code>U+FFFD</code>, so
+the result is always one safe line of text.</p>
+<h4 id="implements_20">Implements<a class="headerlink" href="#implements_20" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="enum-skippedentity"><code>enum SkippedEntity</code><a class="headerlink" href="#enum-skippedentity" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-90-1"><a id="__codelineno-90-1" name="__codelineno-90-1" href="#__codelineno-90-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SkippedEntity</span>
+</span></code></pre></div>
+<p>Which entity a <code>Skip</code> is about, named by <code>DataHub</code>'s own urn where the read reached one.</p>
+<h4 id="variants_5">Variants<a class="headerlink" href="#variants_5" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>Dataset</code></li>
+<li><code>Metric</code></li>
+<li><code>Relationship</code> - A relationship's endpoint is <code>None</code> when nothing attached its urn - <code>crate::http</code>'s <code>harvest_relationship</code> is the only writer of either side, and only on a real wire read (see <code>RelationshipAspect::origin_urn</code>/<code>RelationshipAspect::target_urn</code>).</li>
+<li><code>Unparsed</code> - An entity whose own urn text did not parse - see <code>RawUrn</code>'s own limitation note.</li>
+<li><code>NoUrn</code> - An entity carrying no <code>urn</code> field at all - told apart from <code>Unparsed</code> so a report never shows fabricated placeholder text standing in for an identity nothing was actually read.</li>
+</ul>
+<h4 id="implements_21">Implements<a class="headerlink" href="#implements_21" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="struct-skip"><code>struct Skip</code><a class="headerlink" href="#struct-skip" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-91-1"><a id="__codelineno-91-1" name="__codelineno-91-1" href="#__codelineno-91-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Skip</span>
+</span></code></pre></div>
+<p>One dropped element, in non-strict mode: what it was about, plus why it did not load.</p>
+<p><code>entity</code>, <code>platform</code> and <code>element</code> are what every skip now clearly shows - <code>DataHub</code>'s own urn,
+the declared platform where the entity has one, and the field path or aspect name a finer-grained
+skip names. <code>label</code> is <code>model_name</code>'s derived identifier (a dataset skip) or
+that name plus a <code>.</code> and the element path (a finer-grained one, e.g. <code>bigquery__t.column_name</code>) -
+kept as an additional display field because it is pure and always computable, even over a mangled
+name <code>ModelName::parse</code> would itself refuse.</p>
+<h4 id="methods_15">Methods<a class="headerlink" href="#methods_15" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-92-1"><a id="__codelineno-92-1" name="__codelineno-92-1" href="#__codelineno-92-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">element</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">ElementPath</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-93-1"><a id="__codelineno-93-1" name="__codelineno-93-1" href="#__codelineno-93-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">entity</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SkippedEntity</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-94-1"><a id="__codelineno-94-1" name="__codelineno-94-1" href="#__codelineno-94-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">label</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-95-1"><a id="__codelineno-95-1" name="__codelineno-95-1" href="#__codelineno-95-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">platform</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">Platform</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-96-1"><a id="__codelineno-96-1" name="__codelineno-96-1" href="#__codelineno-96-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">reason</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SkipReason</span>
+</span></code></pre></div>
+<h4 id="implements_22">Implements<a class="headerlink" href="#implements_22" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="struct-loadreport"><code>struct LoadReport</code><a class="headerlink" href="#struct-loadreport" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-97-1"><a id="__codelineno-97-1" name="__codelineno-97-1" href="#__codelineno-97-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">LoadReport</span>
+</span></code></pre></div>
+<p>Every element <code>DataHubCatalog::assemble</code> dropped while keeping the
+rest of the bundle, in non-strict mode.</p>
+<p>Storage is bounded, not a mirror of every skip ever seen: <code>total</code> and <code>counts</code> are exact
+tallies kept as plain numbers, so a catalog with a thousand bad columns still reports 1000
+against <code>invalid_column</code> precisely. The <code>Skip</code> detail itself - entity, platform, element, the full
+label - is retained for at most <code>DEFAULT_OFFENDER_LIMIT</code> examples, so holding the report for
+the life of the catalog (<code>last_report</code>) costs a bounded amount of memory regardless of how
+dirty the source catalog is.</p>
+<p>Read back after <code>SemanticCatalog::load</code> via
+<code>DataHubCatalog::last_report</code> - a status route or an MCP
+<code>describe_catalog</code> surface is a reader of this, not a second bookkeeping path.</p>
+<h4 id="methods_16">Methods<a class="headerlink" href="#methods_16" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-98-1"><a id="__codelineno-98-1" name="__codelineno-98-1" href="#__codelineno-98-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">counts</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">BTreeMap</span><span class="o">&lt;&amp;'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="kt">usize</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<p>How many skips carried each <code>SkipReason::code</code> - an exact tally, not limited to the
+retained examples.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-99-1"><a id="__codelineno-99-1" name="__codelineno-99-1" href="#__codelineno-99-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">is_empty</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-100-1"><a id="__codelineno-100-1" name="__codelineno-100-1" href="#__codelineno-100-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">len</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">usize</span>
+</span></code></pre></div>
+<p>The exact total skip count - unlike <code>Self::skips</code>, never bounded by retained storage.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-101-1"><a id="__codelineno-101-1" name="__codelineno-101-1" href="#__codelineno-101-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">offenders</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">limit</span><span class="p">:</span><span class="w"> </span><span class="kt">usize</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">Skip</span><span class="p">]</span>
+</span></code></pre></div>
+<p>The first <code>limit</code> retained examples, for a bounded offender list. <code>limit</code> can narrow the
+retention further for display but never widen it past <code>DEFAULT_OFFENDER_LIMIT</code> - skips
+beyond that were never kept in the first place.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-102-1"><a id="__codelineno-102-1" name="__codelineno-102-1" href="#__codelineno-102-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">skips</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">Skip</span><span class="p">]</span>
+</span></code></pre></div>
+<p>The retained example skips: at most <code>DEFAULT_OFFENDER_LIMIT</code>, regardless of <code>Self::len</code>.</p>
+<h4 id="implements_23">Implements<a class="headerlink" href="#implements_23" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Default</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="constant-default_offender_limit"><code>constant DEFAULT_OFFENDER_LIMIT</code><a class="headerlink" href="#constant-default_offender_limit" title="Permanent link">&para;</a></h3>
+<p>How many skips a startup or refresh log line names before it falls back to a count.</p>
+<p>A constant, not a config knob nobody asked for: <code>github.com/telekom/sutura#2138</code> asks for a
+"bounded offender list", not a configurable one.</p>
+<h2 id="module-scope">Module <code>scope</code><a class="headerlink" href="#module-scope" title="Permanent link">&para;</a></h2>
+<p>The four <code>catalogs[].*</code> scope filters, parsed into newtypes.</p>
+<p><code>environments</code>, <code>exclude_environments</code>, <code>urn_prefixes</code>, <code>exclude_urn_prefixes</code> -
+<code>github.com/telekom/sutura#2138</code> part c - are parsed into newtypes rather than carried as bare
+<code>String</code>s. An empty prefix or a contradictory allow/deny pair is a deployment mistake refused
+here, by a type, rather than a silently-permissive filter reached at load time. Filtering
+itself still happens after <code>AspectReader::read</code> returns every
+dataset the source has - these newtypes only validate what the deployment declared, not what
+gets fetched.</p>
+<h3 id="struct-urnprefix"><code>struct UrnPrefix</code><a class="headerlink" href="#struct-urnprefix" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-103-1"><a id="__codelineno-103-1" name="__codelineno-103-1" href="#__codelineno-103-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">UrnPrefix</span>
+</span></code></pre></div>
+<p>A non-empty urn prefix from a <code>urn_prefixes</code>/<code>exclude_urn_prefixes</code> filter.</p>
+<h4 id="methods_17">Methods<a class="headerlink" href="#methods_17" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-104-1"><a id="__codelineno-104-1" name="__codelineno-104-1" href="#__codelineno-104-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-105-1"><a id="__codelineno-105-1" name="__codelineno-105-1" href="#__codelineno-105-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">ScopeFilterError</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<p>Refuses an empty or whitespace-only prefix - <code>ScopeFilterError::EmptyUrnPrefix</code> - since
+one would match every urn (or none), which no operator means to declare.</p>
+<h4 id="implements_24">Implements<a class="headerlink" href="#implements_24" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Ord</code>, <code>PartialEq</code>, <code>PartialOrd</code></p>
+<h3 id="struct-environment"><code>struct Environment</code><a class="headerlink" href="#struct-environment" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-106-1"><a id="__codelineno-106-1" name="__codelineno-106-1" href="#__codelineno-106-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Environment</span>
+</span></code></pre></div>
+<p>A non-empty environment token (a urn's <code>&lt;env&gt;</code>, e.g. <code>PROD</code>) from an <code>environments</code>/
+<code>exclude_environments</code> filter, matched case-insensitively against a dataset's own environment.</p>
+<h4 id="methods_18">Methods<a class="headerlink" href="#methods_18" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-107-1"><a id="__codelineno-107-1" name="__codelineno-107-1" href="#__codelineno-107-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-108-1"><a id="__codelineno-108-1" name="__codelineno-108-1" href="#__codelineno-108-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">matches</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">other</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
+</span></code></pre></div>
+<p>Whether <code>other</code> (a dataset urn's own environment token) names this environment, ignoring
+case - <code>PROD</code> and <code>prod</code> are the same environment, never two filters that happen to agree.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-109-1"><a id="__codelineno-109-1" name="__codelineno-109-1" href="#__codelineno-109-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">ScopeFilterError</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<p>Refuses an empty or whitespace-only environment - <code>ScopeFilterError::EmptyEnvironment</code>.</p>
+<h4 id="implements_25">Implements<a class="headerlink" href="#implements_25" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Ord</code>, <code>PartialEq</code>, <code>PartialOrd</code></p>
+<h3 id="struct-scopefilters"><code>struct ScopeFilters</code><a class="headerlink" href="#struct-scopefilters" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-110-1"><a id="__codelineno-110-1" name="__codelineno-110-1" href="#__codelineno-110-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ScopeFilters</span>
+</span></code></pre></div>
+<p>The four scope filters, parsed and checked for self-contradiction once at construction rather
+than on every <code>DataHubCatalog::in_scope</code> call.</p>
+<h4 id="methods_19">Methods<a class="headerlink" href="#methods_19" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-111-1"><a id="__codelineno-111-1" name="__codelineno-111-1" href="#__codelineno-111-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">empty</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+</span></code></pre></div>
+<p>No filter declared on any axis - every dataset loads. A <code>const fn</code> so
+<code>DataHubCatalog::new</code> can stay <code>const</code> too.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-112-1"><a id="__codelineno-112-1" name="__codelineno-112-1" href="#__codelineno-112-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">environments</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">Environment</span><span class="p">]</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-113-1"><a id="__codelineno-113-1" name="__codelineno-113-1" href="#__codelineno-113-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">exclude_environments</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">Environment</span><span class="p">]</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-114-1"><a id="__codelineno-114-1" name="__codelineno-114-1" href="#__codelineno-114-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">exclude_urn_prefixes</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">UrnPrefix</span><span class="p">]</span>
+</span></code></pre></div>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-115-1"><a id="__codelineno-115-1" name="__codelineno-115-1" href="#__codelineno-115-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">environments</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">exclude_environments</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">urn_prefixes</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">exclude_urn_prefixes</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">ScopeFilterError</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<p>Parses the four raw <code>catalogs[].*</code> lists, refusing an empty prefix/environment
+(<code>ScopeFilterError::EmptyUrnPrefix</code>/<code>ScopeFilterError::EmptyEnvironment</code>) or an
+environment/prefix that is both allowed and excluded
+(<code>ScopeFilterError::ContradictoryEnvironment</code>/<code>ScopeFilterError::ContradictoryUrnPrefix</code>) -
+a declaration that could never match anything, since the deny-list half always wins.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-116-1"><a id="__codelineno-116-1" name="__codelineno-116-1" href="#__codelineno-116-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">urn_prefixes</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">UrnPrefix</span><span class="p">]</span>
+</span></code></pre></div>
+<h4 id="implements_26">Implements<a class="headerlink" href="#implements_26" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Default</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h3 id="enum-scopefiltererror"><code>enum ScopeFilterError</code><a class="headerlink" href="#enum-scopefiltererror" title="Permanent link">&para;</a></h3>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-117-1"><a id="__codelineno-117-1" name="__codelineno-117-1" href="#__codelineno-117-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ScopeFilterError</span>
+</span></code></pre></div>
+<p>A declared scope filter that cannot be honoured as written.</p>
+<h4 id="variants_6">Variants<a class="headerlink" href="#variants_6" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>EmptyUrnPrefix</code></li>
+<li><code>EmptyEnvironment</code></li>
+<li><code>ContradictoryEnvironment</code></li>
+<li><code>ContradictoryUrnPrefix</code></li>
+</ul>
+<h4 id="implements_27">Implements<a class="headerlink" href="#implements_27" title="Permanent link">&para;</a></h4>
+<p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h2 id="module-test_support">Module <code>test_support</code><a class="headerlink" href="#module-test_support" title="Permanent link">&para;</a></h2>
 <p>The happy-path <code>DataHub</code> wire pages this crate's own tests need.</p>
 <p>Over the loopback fake <code>sutura-http-client::test_support</code> now hosts (issue #970's review: this
@@ -3357,14 +3741,14 @@ own header gives: an integration test binary cannot see another crate's <code>te
 the only way to share a fake across crates is through a library, <code>pub</code>, reachable at compile
 time from whichever feature both a reader and its composition root's tests turn on.</p>
 <h3 id="fn-dataset_page"><code>fn dataset_page</code><a class="headerlink" href="#fn-dataset_page" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-74-1"><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">dataset_page</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-118-1"><a id="__codelineno-118-1" name="__codelineno-118-1" href="#__codelineno-118-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">dataset_page</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span>
 </span></code></pre></div>
 <p>One <code>dataset</code> page, over the two tables the certified fixture metric needs: <code>orders</code> (carrying
 every column the metric's measure, time column and required filter name) and <code>customers</code>
 (carrying the dimension's column). Each urn names a bare table on <code>bigquery</code>, so the catalog
 reads the models <code>bigquery__orders</code> and <code>bigquery__customers</code>.</p>
 <h3 id="fn-relationship_page"><code>fn relationship_page</code><a class="headerlink" href="#fn-relationship_page" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">relationship_page</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-119-1"><a id="__codelineno-119-1" name="__codelineno-119-1" href="#__codelineno-119-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">relationship_page</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span>
 </span></code></pre></div>
 <p>One <code>semanticModel</code> page, over the one relationship the certified fixture metric's dimension
 reaches <code>customers</code> through. Served in the shape a REAL <code>DataHub</code> carries - the relationship
@@ -3373,12 +3757,12 @@ a top-level aspect (GMS drops that on write; measured against the docker tier, 2
 the fake and the live tier serve one content over two transports, and
 <code>HttpAspectReader::read_relationships</code> walks both identically.</p>
 <h3 id="fn-metric_page"><code>fn metric_page</code><a class="headerlink" href="#fn-metric_page" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-76-1"><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">metric_page</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-120-1"><a id="__codelineno-120-1" name="__codelineno-120-1" href="#__codelineno-120-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">metric_page</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span>
 </span></code></pre></div>
 <p>One <code>metric</code> page carrying the recorded fixture's OWN certified metric, read through the crate's
 public port rather than restated here - the recorded corpus and this page cannot drift.</p>
 <h3 id="fn-happy_path_answers"><code>fn happy_path_answers</code><a class="headerlink" href="#fn-happy_path_answers" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">happy_path_answers</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Scripted</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-121-1"><a id="__codelineno-121-1" name="__codelineno-121-1" href="#__codelineno-121-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">happy_path_answers</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Scripted</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The three pages a <code>read()</code> call makes, in order, all answering <code>200</code> - what a real <code>DataHub</code>
 carrying exactly the recorded fixture's content would serve.</p>

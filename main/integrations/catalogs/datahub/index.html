@@ -1045,6 +1045,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#unusable-elements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unusable elements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#example" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2724,6 +2735,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#unusable-elements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unusable elements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#example" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2837,9 +2859,65 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td><code>8388608</code></td>
 <td>The size limit for one response page. <code>0</code> is refused.</td>
 </tr>
+<tr>
+<td><code>strict</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td><code>true</code> refuses the whole load on the first unusable column, description, relationship, metric or dimension. <code>false</code> (the default) drops that one element and keeps the rest, counted and logged.</td>
+</tr>
+<tr>
+<td><code>environments</code></td>
+<td>list</td>
+<td>none</td>
+<td>An allow list of DataHub <code>&lt;env&gt;</code> tokens (e.g. <code>PROD</code>). A dataset whose urn carries a different token is scoped out - never offered as a model candidate, never counted as a skip. Empty (the default) keeps every environment.</td>
+</tr>
+<tr>
+<td><code>exclude_environments</code></td>
+<td>list</td>
+<td>none</td>
+<td>A deny list of <code>&lt;env&gt;</code> tokens, applied after <code>environments</code>. A dataset whose token matches is scoped out the same way.</td>
+</tr>
+<tr>
+<td><code>urn_prefixes</code></td>
+<td>list</td>
+<td>none</td>
+<td>An allow list of urn string prefixes. A dataset whose urn matches none of them is scoped out the same way as an excluded environment.</td>
+</tr>
+<tr>
+<td><code>exclude_urn_prefixes</code></td>
+<td>list</td>
+<td>none</td>
+<td>A deny list of urn string prefixes, applied after <code>urn_prefixes</code>.</td>
+</tr>
 </tbody>
 </table>
+<p>All four scope filter keys are read only when <code>kind: datahub</code>; written on any other catalog kind,
+startup refuses, naming the catalog and the key. There is no <code>domains</code> or <code>tags</code> filter - DataHub's
+domain and tag assignments are not read by this catalog at all, scoped or not; filtering on them
+would need the aspect itself to be carried first.</p>
+<p>Filtering happens after fetching: every dataset is still read from DataHub, and the filters decide
+which of them are modelled. A dataset a scope filter excludes is not modelled and is counted under
+the <code>out_of_scope</code> reason, the same in strict and non-strict mode, so an operator can see how much
+the filters removed. A
+relationship or metric that names a model whose only dataset was scoped out IS covered by the
+graceful drop-and-cascade in <a href="#unusable-elements">Unusable elements</a> below in non-strict mode: it
+is dropped and recorded, counted separately from an ordinary dropped-model cascade (a name
+collision, for instance) so the two are told apart in the report. <code>strict: true</code> keeps refusing
+that reference, the same as any other defect it hard-fails on.</p>
 <p><code>sutura serve</code> reads all catalog entries again at the shortest <code>refresh_seconds</code> among them. The default is 900, and <code>0</code> is refused. See <a href="../../../serving/">Serving</a>.</p>
+<h2 id="unusable-elements">Unusable elements<a class="headerlink" href="#unusable-elements" title="Permanent link">&para;</a></h2>
+<p>By default (<code>strict: false</code>) a column, description, relationship, metric or dimension this
+catalog cannot carry is dropped, not a reason to refuse the whole load - a model name collision
+drops every colliding dataset, and a relationship or metric naming a model that was itself
+dropped cascades rather than failing. <code>strict: true</code> reproduces the previous behaviour exactly:
+the first such element refuses the load, by name.</p>
+<p>Every drop is counted by its reason and, for the first 20, kept as a detailed example (urn,
+platform, element path). A fresh load logs one summary line naming the total, the per-reason
+counts and up to 20 offender lines, with a trailing <code>+N more</code> marker past that bound; a refresh
+logs only what changed since the previous load. Read the counts and examples back through
+<code>SemanticCatalog::load</code>'s <code>DataHubCatalog::last_report</code>. The bounded example list means at most 20
+offenders per reason are named exactly; which elements fall outside that bound is not
+reconstructable, only that there were more.</p>
 <p>For TLS, the reader uses <code>security.outbound</code>: <code>transport_anchors</code> (a PEM file, or <code>system</code>) and an
 optional <code>client_certificate</code> and <code>client_key</code>. The BigQuery source does not use them: a PEM file or a
 client certificate beside a <code>bigquery</code> source stops startup.</p>

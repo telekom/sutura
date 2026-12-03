@@ -3473,6 +3473,9 @@ dates - <code>telekom/sutura#778</code>.</p>
 last day that differs per month. Both dates are ISO <code>YYYY-MM-DD</code>.</p>
 <h3 id="use-topargs"><code>use TopArgs</code><a class="headerlink" href="#use-topargs" title="Permanent link">&para;</a></h3>
 <p>A <code>top</code> clause: rank by <code>by</code>, in <code>direction</code>, keep the first <code>n</code>.</p>
+<h3 id="use-catalogstatuscontent"><code>use CatalogStatusContent</code><a class="headerlink" href="#use-catalogstatuscontent" title="Permanent link">&para;</a></h3>
+<p><code>describe_catalog_status</code>'s whole answer: a total and a per-reason count, as of the last catalog
+load or refresh.</p>
 <h3 id="module-execution">Module <code>execution</code><a class="headerlink" href="#module-execution" title="Permanent link">&para;</a></h3>
 <p>Submitted operations on a certified answer; disclosure, not standalone replay.</p>
 <h4 id="enum-executioncontent"><code>enum ExecutionContent</code><a class="headerlink" href="#enum-executioncontent" title="Permanent link">&para;</a></h4>
@@ -3734,6 +3737,20 @@ the predicate's shape and never the source of a value.</p>
 </ul>
 <h5 id="implements_28">Implements<a class="headerlink" href="#implements_28" title="Permanent link">&para;</a></h5>
 <p><code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>JsonSchema</code></p>
+<h3 id="module-status">Module <code>status</code><a class="headerlink" href="#module-status" title="Permanent link">&para;</a></h3>
+<p><code>describe_catalog_status</code>'s whole wire shape - <code>github.com/telekom/sutura#2138</code> part d.</p>
+<p>Its own module for the reason <code>catalog</code> and <code>raw</code> have one: one tool, not a share of lines,
+and <code>wire.rs</code> is close to the limit <code>cargo xtask max-lines</code> enforces and cannot exempt.</p>
+<p>Counts only, never a name or a value - mirrors <code>sutura_http::wire::CatalogStatusBody</code> in shape,
+duplicated rather than shared for the reason the module documentation on <code>crate::wire</code> gives for
+<code>crate::wire::CatalogContent</code>: an adapter never calls another adapter.</p>
+<h4 id="struct-catalogstatuscontent"><code>struct CatalogStatusContent</code><a class="headerlink" href="#struct-catalogstatuscontent" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CatalogStatusContent</span>
+</span></code></pre></div>
+<p><code>describe_catalog_status</code>'s whole answer: a total and a per-reason count, as of the last catalog
+load or refresh.</p>
+<h5 id="implements_29">Implements<a class="headerlink" href="#implements_29" title="Permanent link">&para;</a></h5>
+<p><code>Debug</code>, <code>Serialize</code></p>
 
 
 
