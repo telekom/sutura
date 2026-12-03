@@ -215,3 +215,25 @@ impl<'de> Deserialize<'de> for MetricAspect {
         })
     }
 }
+
+/// The security carve-out `crate::convert`'s `convert_metric` doc comment states in prose - held
+/// here as a mechanism over [`MetricAspect`] itself, the same way `document::security_carve_out`
+/// holds it over [`super::DatasetAspect`] and [`super::SuturaContent`]. It lives in this module
+/// rather than `document.rs` because [`MetricAspect`]'s fields are private to `document::metric`.
+#[cfg(test)]
+mod security_carve_out {
+    use super::MetricAspect;
+
+    #[test]
+    fn metric_aspect_fields_are_accounted_for() {
+        let metric = MetricAspect::new(String::new(), String::new(), String::new());
+        let MetricAspect {
+            urn: _urn,               // derived from name, reporting only, not security-relevant
+            name: _name,             // a metric name, not security-relevant
+            dialect: _dialect,       // the expression's dialect, not security-relevant
+            expression: _expression, // a raw promotion-candidate expression, not security-relevant
+            sutura: _sutura,         // the deployment-defined content; `Audience` is a separate
+                                     // declaration `Metric::new` takes with no default
+        } = metric;
+    }
+}
