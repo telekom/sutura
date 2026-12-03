@@ -1,7 +1,9 @@
 //! Whether a capability is advertised at all - the whole-set listing, the per-scope difference,
 //! and the control that a caller cannot route around the listing by naming an unadvertised tool.
 //!
-//! A file of its own for the same 1000-line reason [`super::deadline`] is.
+//! A file of its own for the same 1000-line reason [`super::deadline`] is. Moved out of
+//! `super::tests` unchanged, except that the two scope-listing tests' expected sets also exclude
+//! [`Capability::DescribeCatalogStatusDetail`] now that it exists.
 
 use rmcp::ServiceError;
 use rmcp::model::ErrorCode;
