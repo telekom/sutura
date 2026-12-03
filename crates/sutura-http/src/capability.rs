@@ -125,12 +125,31 @@ impl GovernedRoute {
 /// `pub` because `tests/operations.rs` compares it against the generated document's operations;
 /// `crate::router::assemble` reads it through [`capability_of`] to refuse an ungoverned route.
 #[must_use]
-pub fn governed() -> [GovernedRoute; 3] {
+pub fn governed() -> [GovernedRoute; 5] {
     [
         GovernedRoute {
             method: Method::GET,
             route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG),
             capability: Capability::DescribeCatalog,
+        },
+        GovernedRoute {
+            method: Method::GET,
+            // Its own capability, not `DescribeCatalog`'s: this table and
+            // `sutura_app::Capability`'s own `no_two_capabilities_share_an_identifier_or_a_scope`
+            // both hold one capability to exactly one route, so the smaller disclosure (a count,
+            // never a name or a value) gets its own scope rather than riding on the larger one. An
+            // operator can now grant drop-count visibility without catalog-listing visibility.
+            route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG_STATUS),
+            capability: Capability::DescribeCatalogStatus,
+        },
+        GovernedRoute {
+            method: Method::GET,
+            // A sibling route for the per-element detail, its own scope again - a grant for the
+            // count must not imply a grant for the per-element list. Unlike `RunRemoteLeg`, this
+            // capability IS served over HTTP by design, so `switched` below does not strip it: MCP
+            // strips it instead, since an operator detail surface is not a tool a model calls.
+            route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG_STATUS_DETAIL),
+            capability: Capability::DescribeCatalogStatusDetail,
         },
         GovernedRoute {
             method: Method::POST,

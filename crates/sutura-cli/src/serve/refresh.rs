@@ -54,6 +54,7 @@ pub(crate) struct Refresher<K> {
     catalogs: Vec<K>,
     surface: Arc<dyn Surface>,
     coverage: Gauge,
+    skips: Gauge,
 }
 
 impl<K> Refresher<K>
@@ -61,14 +62,16 @@ where
     K: SemanticCatalog,
 {
     /// Builds a refresher around the SAME already-open catalogs boot opened and the SAME surface it
-    /// serves - `Arc` because the transports and this poll are two owners of one service - and
-    /// `coverage`, the served state's own `sutura_catalog_metrics` gauge.
+    /// serves - `Arc` because the transports and this poll are two owners of one service -
+    /// `coverage`, the served state's own `sutura_catalog_metrics` gauge, and `skips`, its
+    /// `sutura_catalog_skips_total` counterpart.
     #[must_use]
-    pub(crate) fn new(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge) -> Self {
+    pub(crate) fn new(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, skips: Gauge) -> Self {
         Self {
             catalogs,
             surface,
             coverage,
+            skips,
         }
     }
 
@@ -77,8 +80,32 @@ where
     /// Blocking: the re-read does I/O and a changed bundle re-runs its anchors against the data
     /// systems. [`spawn`] runs it on the blocking pool.
     pub(crate) fn poll_once(&self) -> Outcome {
-        adopt(load_each(&self.catalogs), self.surface.as_ref(), &self.coverage)
+        let next = load_each(&self.catalogs);
+        // Pushed on a successful re-read regardless of what the surface then decides - this is what
+        // the READ just dropped, not a property of adoption - `github.com/telekom/sutura#2138` part
+        // d. A failed re-read leaves the previous status served, the same "keep the last good thing"
+        // rule `adopt` already holds for the bundle itself.
+        if next.is_ok() {
+            let status = merged_status(&self.catalogs);
+            self.skips.set(status.total() as u64);
+            self.surface.set_catalog_status(status);
+        }
+        adopt(next, self.surface.as_ref(), &self.coverage)
     }
+}
+
+/// What every one of these already-open catalogs' last load dropped, merged - the `Refresher`'s
+/// own counterpart to `crate::catalog::load_status`, which runs over the type-erased
+/// [`OpenedCatalogs`] this module's `catalogs: Vec<K>` has already been un-erased from.
+fn merged_status<K>(catalogs: &[K]) -> sutura_domain::pinned::CatalogLoadStatus
+where
+    K: SemanticCatalog,
+{
+    let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
+    for catalog in catalogs {
+        status.merge(&catalog.load_status());
+    }
+    status
 }
 
 fn adopt(next: Result<sutura_domain::pinned::PinnedDefinitions, String>, surface: &dyn Surface, coverage: &Gauge) -> Outcome {
@@ -139,7 +166,13 @@ pub(crate) fn shortest_declared_interval(declared: &sutura_config::Catalogs) -> 
 /// Takes the opened catalogs BY VALUE: the poll is their last holder, so nothing is cloned for it -
 /// and a catalog holding a credential (the `rdbms` reader's connection string) need not be `Clone`
 /// at all.
-pub(crate) fn drive(catalogs: OpenedCatalogs, surface: Arc<dyn Surface>, coverage: Gauge, interval: Option<Duration>) {
+pub(crate) fn drive(
+    catalogs: OpenedCatalogs,
+    surface: Arc<dyn Surface>,
+    coverage: Gauge,
+    skips: Gauge,
+    interval: Option<Duration>,
+) {
     let Some(interval) = interval else {
         return;
     };
@@ -152,31 +185,39 @@ pub(crate) fn drive(catalogs: OpenedCatalogs, surface: Arc<dyn Surface>, coverag
         "this deployment's catalog will be polled and re-pinned on a declared interval"
     );
     match catalogs {
-        OpenedCatalogs::Markdown(catalogs) => spawn(catalogs, surface, coverage, interval),
+        OpenedCatalogs::Markdown(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
         #[cfg(feature = "datahub")]
-        OpenedCatalogs::Datahub(catalogs) => spawn(catalogs, surface, coverage, interval),
-        OpenedCatalogs::Okf(catalogs) => spawn(catalogs, surface, coverage, interval),
+        OpenedCatalogs::Datahub(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
+        OpenedCatalogs::Okf(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
         #[cfg(feature = "openmetadata")]
-        OpenedCatalogs::Openmetadata(catalogs) => spawn(catalogs, surface, coverage, interval),
+        OpenedCatalogs::Openmetadata(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
         #[cfg(feature = "cube")]
-        OpenedCatalogs::Cube(catalogs) => spawn(catalogs, surface, coverage, interval),
+        OpenedCatalogs::Cube(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
         #[cfg(feature = "openapi")]
-        OpenedCatalogs::OpenApi(catalogs) => spawn(catalogs, surface, coverage, interval),
-        OpenedCatalogs::DataContract(catalogs) => spawn(catalogs, surface, coverage, interval),
+        OpenedCatalogs::OpenApi(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
+        OpenedCatalogs::DataContract(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
         #[cfg(feature = "rdbms")]
         catalogs @ OpenedCatalogs::Rdbms(_) => {
-            spawn_poll(
-                move || adopt(crate::catalog::load(&catalogs), surface.as_ref(), &coverage),
-                interval,
-            );
+            spawn_poll(move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips), interval);
         }
         catalogs @ OpenedCatalogs::Mixed(_) => {
-            spawn_poll(
-                move || adopt(crate::catalog::load(&catalogs), surface.as_ref(), &coverage),
-                interval,
-            );
+            spawn_poll(move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips), interval);
         }
     }
+}
+
+/// One poll of an already-opened, still-type-erased [`OpenedCatalogs`] (the `Rdbms`/`Mixed` arms of
+/// [`drive`], which hold no monomorphic `Vec<K>` to run [`Refresher::poll_once`] over) - the status
+/// push `poll_once` does, through `crate::catalog::load_status` rather than `merged_status`, since
+/// there is no single `K` here to call it over.
+fn poll_erased(catalogs: &OpenedCatalogs, surface: &dyn Surface, coverage: &Gauge, skips: &Gauge) -> Outcome {
+    let next = crate::catalog::load(catalogs);
+    if next.is_ok() {
+        let status = crate::catalog::load_status(catalogs);
+        skips.set(status.total() as u64);
+        surface.set_catalog_status(status);
+    }
+    adopt(next, surface, coverage)
 }
 
 /// One kind's worth of the poll loop: polls on `interval`, each poll on the blocking pool.
@@ -184,12 +225,12 @@ pub(crate) fn drive(catalogs: OpenedCatalogs, surface: Arc<dyn Surface>, coverag
 /// The refresher is moved into the blocking task and handed back with its outcome, so nothing is
 /// shared or cloned to get a `'static` closure. A panic inside a poll ends the loop, loudly: a
 /// refresher that may have died half-way is not one to keep calling.
-fn spawn<K>(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, interval: Duration)
+fn spawn<K>(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, skips: Gauge, interval: Duration)
 where
     K: SemanticCatalog + Send + Sync + 'static,
     K::Error: Send + Sync,
 {
-    let refresher = Refresher::new(catalogs, surface, coverage);
+    let refresher = Refresher::new(catalogs, surface, coverage, skips);
     spawn_poll(move || refresher.poll_once(), interval);
 }
 
@@ -374,13 +415,23 @@ pub(crate) mod tests {
     }
 
     fn refreshing(catalog: FakeCatalog, surface: &Arc<FakeSurface>, coverage: sutura_runtime::Gauge) -> Refresher<FakeCatalog> {
-        Refresher::new(vec![catalog], Arc::<FakeSurface>::clone(surface), coverage)
+        Refresher::new(vec![catalog], Arc::<FakeSurface>::clone(surface), coverage, skips().0)
     }
 
     /// The gauge a refresher moves, and the registry that renders it.
     pub(crate) fn coverage() -> (sutura_runtime::Gauge, sutura_runtime::Registry) {
         let mut builder = sutura_runtime::RegistryBuilder::default();
         let gauge = builder.gauge("sutura_catalog_metrics");
+        (gauge, builder.build())
+    }
+
+    /// The `sutura_catalog_skips_total` gauge a refresher moves, and the registry that renders it -
+    /// `coverage`'s own counterpart, built separately since the two gauges live in separate
+    /// registries in production too (`ServiceState::new` builds each from its own call to
+    /// `RegistryBuilder::gauge`).
+    pub(crate) fn skips() -> (sutura_runtime::Gauge, sutura_runtime::Registry) {
+        let mut builder = sutura_runtime::RegistryBuilder::default();
+        let gauge = builder.gauge("sutura_catalog_skips_total");
         (gauge, builder.build())
     }
 

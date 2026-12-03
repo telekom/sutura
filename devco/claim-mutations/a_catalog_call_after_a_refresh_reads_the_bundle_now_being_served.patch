@@ -61,9 +61,9 @@ Claim-Cell-File: crates/sutura-mcp/src/server/tests/refresh.rs
 -use sutura_app::surface::Surface;
 -
  use super::{MalformedQuestion, RenderedCause, invalid};
- use crate::wire::{CatalogContent, DescribeCatalogArgs, NamesIndexContent};
+ use crate::wire::{CatalogContent, CatalogStatusContent, DescribeCatalogArgs, NamesIndexContent};
 
-@@ -66,16 +64,13 @@
+@@ -67,16 +65,13 @@
  pub(super) fn describe<S>(
 -    service: &Arc<S>,
 +    definitions: Arc<sutura_domain::pinned::PinnedDefinitions>,
@@ -82,7 +82,7 @@ Claim-Cell-File: crates/sutura-mcp/src/server/tests/refresh.rs
      let &NamesQuery {
          model_prefix,
          names,
-@@ -114,7 +109,6 @@
+@@ -115,7 +110,6 @@
      //
      // And the view is built here, from the caller this request's own verification resolved - see the
      // doc above for why `scoped_for` maps an absent or process-owner caller to the whole bundle.

@@ -65,6 +65,14 @@ use crate::wire::{AskArgs, DescribeCatalogArgs, RunSqlArgs};
 /// surface.
 pub(crate) const fn description(capability: Capability) -> &'static str {
     match capability {
+        Capability::DescribeCatalogStatus => {
+            "Report how much of this deployment's catalog was dropped on its last load or refresh, \
+             and why: a total count and a count per reason, never a name or a value. Use this to \
+             check whether a catalog looks complete before trusting an empty or short answer from \
+             describe_catalog - a nonzero count here means some metric or dimension this deployment's \
+             source declared did not make it into what describe_catalog lists. It returns no metric \
+             name, no dimension name and no data row."
+        }
         Capability::DescribeCatalog => {
             "List what this deployment measures and what it knows about those measures: every \
              certified metric, the time grains it supports, the dimensions it can be grouped by or \
@@ -94,6 +102,15 @@ pub(crate) const fn description(capability: Capability) -> &'static str {
              tool this surface serves: a remote leg arrives over the node-to-node channel, never a \
              tool call, and this deployment removes it from every agent's tool list regardless of \
              scope."
+        }
+        // Never advertised here either: `crate::server::AgentSurface::asked` strips it the same way
+        // it strips `RunRemoteLeg`. An operator detail surface (per-element URN, platform, element
+        // path and reason) is not a tool a model calls on its own initiative; it is read through
+        // `sutura-http`'s `/catalog/status/detail` only.
+        Capability::DescribeCatalogStatusDetail => {
+            "Not a tool this surface serves. The per-element detail behind \
+             sutura:catalog.status.detail is an operator surface read over HTTP, never advertised to \
+             an agent regardless of scope."
         }
         Capability::RunSql if cfg!(feature = "sql") => {
             "Run one SQL statement over the data systems this deployment lists for it. Off by \
@@ -152,10 +169,17 @@ pub(crate) const fn description(capability: Capability) -> &'static str {
 pub fn input_schema(capability: Capability) -> JsonObject {
     let schema = match capability {
         Capability::AskMetric => schemars::schema_for!(AskArgs),
-        // `RunRemoteLeg` is never advertised: see `description`'s own note. No wire type exists for a
-        // tool this surface never serves, so its schema is nominal - the same empty shape
-        // `DescribeCatalogArgs` has, reused rather than inventing a type with no caller.
-        Capability::DescribeCatalog | Capability::RunRemoteLeg => schemars::schema_for!(DescribeCatalogArgs),
+        // `RunRemoteLeg` and `DescribeCatalogStatusDetail` are never advertised: see `description`'s
+        // own note on each. No wire type exists for a tool this surface never serves, so their schema
+        // is nominal - the same empty shape `DescribeCatalogArgs` has, reused rather than inventing a
+        // type with no caller. `DescribeCatalogStatus` IS served and genuinely takes no arguments, so
+        // it reuses the same empty shape for the opposite reason: there is nothing to add a field for.
+        Capability::DescribeCatalog
+        | Capability::RunRemoteLeg
+        | Capability::DescribeCatalogStatus
+        | Capability::DescribeCatalogStatusDetail => {
+            schemars::schema_for!(DescribeCatalogArgs)
+        }
         Capability::RunSql => schemars::schema_for!(RunSqlArgs),
     };
     // `schemars::Schema` is a JSON value that is an object by construction for a derived struct
@@ -219,10 +243,12 @@ mod tests {
     /// committed bytes are a property of the schema and of nothing else.
     #[test]
     fn the_advertised_tool_schemas_are_the_committed_ones() {
-        // Only what this transport ever advertises - `RunRemoteLeg` is never a tool call here (the
-        // same filter `both_transports_describe_the_same_tools` uses below), so there is no nominal
-        // schema to snapshot for it.
-        for capability in Capability::every().filter(|capability| *capability != Capability::RunRemoteLeg) {
+        // Only what this transport ever advertises - `RunRemoteLeg` and `DescribeCatalogStatusDetail`
+        // are never a tool call here (the same filter `both_transports_describe_the_same_tools` uses
+        // below), so there is no nominal schema to snapshot for either.
+        for capability in Capability::every()
+            .filter(|capability| !matches!(capability, Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail))
+        {
             insta::assert_snapshot!(
                 format!("{}_input_schema", capability.id()),
                 canonical(&serde_json::Value::Object(input_schema(capability)), 0)
@@ -365,12 +391,18 @@ mod tests {
     /// shape in which the two descriptions cannot disagree.
     #[test]
     fn both_transports_describe_the_same_tools() {
-        let tools = every(&Permitted::every_capability().without(Capability::RunRemoteLeg));
+        let tools = every(
+            &Permitted::every_capability()
+                .without(Capability::RunRemoteLeg)
+                .without(Capability::DescribeCatalogStatusDetail),
+        );
         let advertised: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
         // `RunRemoteLeg` is never advertised here, for the reason `description` states: it is not a
         // tool call, it is the node-to-node channel `docs/adr/20261017032054-leg-transport-between-sutura-nodes.md` describes.
+        // `DescribeCatalogStatusDetail` is never advertised either: it is an operator surface read
+        // over HTTP, not a tool a model calls.
         let expected: Vec<&str> = Capability::every()
-            .filter(|capability| *capability != Capability::RunRemoteLeg)
+            .filter(|capability| !matches!(capability, Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail))
             .map(Capability::id)
             .collect();
         assert_eq!(advertised, expected, "{advertised:?}");

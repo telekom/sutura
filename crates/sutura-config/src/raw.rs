@@ -708,6 +708,30 @@ pub(crate) struct RawCatalog {
     /// `parse_catalogs` refuses the key on any other kind.
     #[serde(default, deserialize_with = "null_platforms_as_empty")]
     pub(crate) platforms: RawPlatforms,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. Absent means `false`: skip
+    /// and record a malformed aspect, an unresolvable relationship or a collision rather than
+    /// refusing the whole load. `parse_catalogs` refuses the key on any other kind.
+    #[serde(default)]
+    pub(crate) strict: Option<bool>,
+    /// `catalog.kind: datahub` only - the allow-list of urn `<env>` tokens (e.g. `PROD`) a dataset
+    /// must carry to load. Absent or empty means every environment loads. A dataset this excludes
+    /// is never offered as a model candidate at all - it is scoped out, not a dropped or skipped
+    /// element, so `strict` does not change how it is handled. `parse_catalogs` refuses the key on
+    /// any other kind. `domains`/`tags` filters are explicitly out of scope here.
+    #[serde(default)]
+    pub(crate) environments: Option<Vec<String>>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::environments`]: a
+    /// dataset whose `<env>` token appears here never loads, applied after the allow-list.
+    #[serde(default)]
+    pub(crate) exclude_environments: Option<Vec<String>>,
+    /// `catalog.kind: datahub` only - the allow-list of urn prefixes a dataset's urn must start
+    /// with to load. Absent or empty means every urn loads.
+    #[serde(default)]
+    pub(crate) urn_prefixes: Option<Vec<String>>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::urn_prefixes`]: a
+    /// dataset whose urn starts with one of these never loads, applied after the allow-list.
+    #[serde(default)]
+    pub(crate) exclude_urn_prefixes: Option<Vec<String>>,
     /// `catalog.kind: datahub`/`openmetadata`'s read deadline, in seconds, shared across the
     /// requests one `read()` makes. Absent means the reader's own recommended default - the
     /// matching adapter crate's `DEFAULT_TIMEOUT_SECONDS` - which `sutura-config` cannot name (it

@@ -60,6 +60,16 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Datahub && raw_catalog.strict.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::StrictOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
+        if kind != CatalogKind::Datahub {
+            refuse_scope_filter_keys(&settings, raw_catalog)?;
+        }
         let settings = match kind {
             CatalogKind::Markdown | CatalogKind::Okf | CatalogKind::DataContract => settings,
             CatalogKind::Rdbms => {
@@ -85,6 +95,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     // for being an unusable bound if the deployment WROTE a zero.
                     .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                     .with_datahub_platforms(platforms)
+                    .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
+                    .with_datahub_scope_filters(
+                        raw_catalog.environments.clone().unwrap_or_default(),
+                        raw_catalog.exclude_environments.clone().unwrap_or_default(),
+                        raw_catalog.urn_prefixes.clone().unwrap_or_default(),
+                        raw_catalog.exclude_urn_prefixes.clone().unwrap_or_default(),
+                    )
             }
             CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
@@ -163,6 +180,27 @@ fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegis
         platforms.insert(platform, alias);
     }
     Ok(platforms)
+}
+
+/// Refuses a datahub-only scope filter key (`environments`, `exclude_environments`,
+/// `urn_prefixes`, `exclude_urn_prefixes`) on a catalog of another kind - `#2138` part c, the same
+/// shape as [`refuse_rdbms_keys`].
+fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
+    let written = [
+        ("environments", raw.environments.is_some()),
+        ("exclude_environments", raw.exclude_environments.is_some()),
+        ("urn_prefixes", raw.urn_prefixes.is_some()),
+        ("exclude_urn_prefixes", raw.exclude_urn_prefixes.is_some()),
+    ];
+    match written.into_iter().find(|&(_, written)| written) {
+        Some((key, _)) => Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::ScopeFilterOnOtherKind {
+                name: settings.name().clone(),
+                key,
+            },
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Refuses an rdbms-only key on a catalog of another kind. The raw shape knows these keys, so

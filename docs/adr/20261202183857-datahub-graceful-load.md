@@ -1,0 +1,79 @@
+---
+title: Datahub graceful load
+description: A DataHub catalog drops one unusable element rather than refusing the whole bundle, by default.
+---
+
+# Datahub graceful load
+
+Status: **accepted**.
+
+By default, `sutura-catalog-datahub` now drops one unusable element - a column, a description, a
+relationship, a metric, a dimension, a duplicate model name, a relationship or metric naming a
+model that was itself dropped - and keeps loading the rest of the bundle, rather than refusing
+the whole load (`github.com/telekom/sutura#2138` part a). `catalogs.<name>.strict: true` restores
+the hard-refusal behaviour, for an operator who wants it back. `strict` defaults to `false`.
+
+`strict: true` is not a byte-for-byte replay of the refusals the pre-#2138 code made: it also
+refuses elements that code accepted silently, because the only way to express "treat every one of
+these as a hard error" is to refuse them under the same policy as everything else `strict` covers.
+`fields: []` is the clearest example - the pre-#2138 reader let an empty field list through, while
+`strict: true` now refuses it by the same [`SkipReason::NoFields`](../../crates/sutura-catalog-datahub/src/report.rs)
+name non-strict mode counts instead of dropping.
+
+This amends every per-element refusal `docs/adr/0016-what-datahub-can-carry.md` and its own
+amendments describe as the adapter's behaviour - an unusable column, an unusable description, an
+unmapped platform, a duplicate model name, a dangling relationship endpoint, a relationship naming
+more than one column per side, an unmapped cardinality, a metric with no metric info or no
+dialects, an unusable dimension - none of those is a hard refusal any longer by default. 0016
+itself is not superseded: the capability model it documents (what a `dataset`, `semanticModel` or
+`metric` entity can carry, the `sutura` structured-property transport, the HTTP `AspectReader`'s
+wire shapes) is unchanged by this decision. Only the *consequence* of an element not fitting that
+model changes - from "refuse the load" to "drop the element, count it, keep going" - and `strict`
+is the knob back to 0016's original consequence.
+
+Every dropped element is a typed [`SkipReason`](../../crates/sutura-catalog-datahub/src/report.rs)
+variant, not a string: `NoFields`, `UnmappedPlatform`, `InvalidTablePath`, `InvalidModelName`,
+`DuplicateModel`, `InvalidColumn`, `InvalidColumnDescription`, `InvalidDescription`,
+`InvalidPrimaryKey`, `InvalidRelationship`, `InvalidMetric`, `InvalidDimension`,
+`InvalidMetricDescription`, `MalformedEntity`, `DanglingRelationshipEndpoint`,
+`RelationshipDroppedModel`, `MetricDroppedModel`, `RelationshipOutOfScopeModel`,
+`MetricOutOfScopeModel`. Each carries a stable `code()` for counting and a human `Display`
+message; neither is a surface a caller matches string content against.
+
+**A relationship or metric naming a model that collided (and so was itself dropped) cascades
+rather than failing the whole load.** `RelationshipDroppedModel`/`MetricDroppedModel` are their own
+`SkipReason` variants, distinct from a relationship or metric naming a model no dataset ever
+offered at all - that case is a content defect (a typo, a genuinely unknown model) and still hard
+refuses the load even in non-strict mode, because it is not a graceful-degradation case. A model
+name collision itself drops every colliding dataset, not just the second one seen - "first wins"
+would silently serve a definition nobody chose over another nobody chose either.
+
+**The same cascade covers a model a scope filter excludes** (`catalogs[].environments`,
+`exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes` - `github.com/telekom/sutura#2138`
+part c). A dataset failing a declared filter is never offered as a model candidate, in either
+mode; a relationship or metric that still names that model is dropped and recorded as
+`RelationshipOutOfScopeModel`/`MetricOutOfScopeModel` rather than the collision-only
+`RelationshipDroppedModel`/`MetricDroppedModel`, so a report reader can tell "excluded on purpose"
+from "lost to a collision or an unusable field" apart.
+
+**Storage and logging are bounded, not a mirror of every skip.** `LoadReport` keeps an exact
+`total` and a per-`code` count as plain numbers, but retains the `Skip` detail itself - entity,
+platform, element path, label - for at most `DEFAULT_OFFENDER_LIMIT` (20) examples, so the report
+survives for the life of the catalog (`DataHubCatalog::last_report`) at a bounded memory cost
+regardless of how dirty the source is. A fresh load logs one `tracing::warn!` summary naming the
+total, the per-reason counts and up to 20 offender lines, with a trailing `"+N more"` marker when
+the total exceeds what was retained. A refresh logs only the exact per-reason *count deltas*
+against the previous load - what newly broke, what cleared - not a second full dump; the
+`new`/`changed`/`cleared` example lines underneath that are best-effort, drawn only from each
+load's retained examples, because retention itself is bounded.
+
+Limits: `strict` is a per-catalog key, not per-element - a deployment cannot ask for one dataset to
+hard-refuse while another is graceful. The bounded example lists mean a status surface reading
+`last_report` back can name at most 20 offenders per reason set accurately described by the exact
+counts; which specific elements are outside that bound is not reconstructable from the report
+alone, only that there were more. `strict: true` and non-strict mode share one assembly path -
+`read_with_skips` runs either way, and `strict` decides only whether a collected skip becomes a
+report entry or an early `Err`. That shared path is what keeps the two modes from being
+independently maintained error handling that could silently diverge over time; it is not a proof
+that they never will - a future change to one branch of `strict` without the other is still a
+review-time risk, not one this structure rules out mechanically.

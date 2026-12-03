@@ -133,7 +133,7 @@ pub use sutura_http_client::{
 };
 
 use crate::document::{DatasetAspect, MetricAspect, RelationshipAspect, Snapshot};
-use crate::{AspectReader, DataHubError};
+use crate::{AspectReader, DataHubError, ElementPath, Platform, RawUrn, Skip, SkipReason, SkippedSnapshot};
 
 /// Why one of the three entity reads did not produce the aspects it names.
 ///
@@ -183,8 +183,26 @@ pub enum HttpReaderError {
     /// **Refused rather than guessed** - see the module header on which of the three entity shapes
     /// this applies to. `field` is a dotted path (`"schemaMetadata.value.fields[].fieldPath"`) so a
     /// refusal names exactly where the document stopped matching this reader's expectation.
-    #[error("the {entity} entity's {field} was not present, or not the shape this reader expects")]
-    UnexpectedShape { entity: &'static str, field: &'static str },
+    /// `urn` and `platform` name the entity that owns the refused field - `None` when the defect is
+    /// at the page level (no single record to blame yet) or when the very field that would have
+    /// carried the entity's own urn is what is missing, never a sentinel string a caller could
+    /// mistake for a real urn. `endpoint` is set only for a `semanticModel` relationship's `from`/
+    /// `to`/column refusal, and names the RELATED dataset urn the broken field was about - distinct
+    /// from `urn`, the semanticModel's own, so a message never reads as if a dataset's urn were the
+    /// semanticModel's.
+    #[error(
+        "the {entity} entity's {field} was not present, or not the shape this reader expects (urn {}, platform {}{})",
+        urn.as_ref().map_or("<missing urn>", RawUrn::as_str),
+        platform.as_ref().map_or("<unknown>", Platform::as_str),
+        endpoint.as_ref().map_or_else(String::new, |urn| format!(", endpoint dataset {urn}"))
+    )]
+    UnexpectedShape {
+        entity: &'static str,
+        field: &'static str,
+        urn: Option<RawUrn>,
+        platform: Option<Platform>,
+        endpoint: Option<RawUrn>,
+    },
     /// A relationship endpoint names a dataset urn this read did not return, so it joins no model:
     /// an endpoint resolves only through the exact urn its model was read from.
     #[error("the relationship's {field} names dataset {urn}, which this read did not return")]
@@ -380,9 +398,13 @@ impl HttpAspectReader {
             None | Some(Value::Null) => None,
             Some(Value::String(scroll_id)) => Some(scroll_id.as_str()).filter(|scroll_id| !scroll_id.is_empty()),
             Some(_) => {
+                // A page-level defect, not a single record's - there is no entity to blame yet.
                 return Err(HttpReaderError::UnexpectedShape {
                     entity,
                     field: "scrollId",
+                    urn: None,
+                    platform: None,
+                    endpoint: None,
                 });
             }
         };
@@ -394,9 +416,13 @@ impl HttpAspectReader {
         page.get("entities")
             .and_then(Value::as_array)
             .map(Vec::as_slice)
-            .ok_or(HttpReaderError::UnexpectedShape {
+            // A page-level defect, not a single record's - there is no entity to blame yet.
+            .ok_or_else(|| HttpReaderError::UnexpectedShape {
                 entity,
                 field: "entities",
+                urn: None,
+                platform: None,
+                endpoint: None,
             })
     }
 
@@ -427,15 +453,23 @@ impl HttpAspectReader {
     /// The `dataset` entity type: `schemaMetadata` for columns, `datasetProperties` for prose.
     ///
     /// **Unmeasured against a live instance** - see the module header. `Model.table` is the
-    /// entity's whole URN name segment ([`split_dataset_urn`]), and the catalog names the model from
-    /// it and the platform. `read` records every urn read, and a relationship endpoint resolves only
-    /// through one of those exact urns ([`one_endpoint`]).
-    fn read_datasets(&self, budget: Budget, read: &mut BTreeSet<String>) -> Result<Vec<DatasetAspect>, HttpReaderError> {
+    /// entity's whole URN name segment ([`harvest::split_dataset_urn`]), and the catalog names the
+    /// model from it and the platform. `read` records every urn read, and a relationship endpoint
+    /// resolves only through one of those exact urns ([`harvest::one_endpoint`]).
+    fn read_datasets(
+        &self,
+        budget: Budget,
+        read: &mut BTreeSet<String>,
+        strict: bool,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Vec<DatasetAspect>, HttpReaderError> {
         const ENTITY: &str = "dataset";
         let mut datasets = Vec::new();
         self.read_pages(budget, ENTITY, &["schemaMetadata", "datasetProperties"], |entities| {
             for entity in entities {
-                datasets.push(harvest_dataset(entity, read)?);
+                if let Some(dataset) = harvest_dataset(entity, read, strict, skips)? {
+                    datasets.push(dataset);
+                }
             }
             Ok(())
         })?;
@@ -454,23 +488,52 @@ impl HttpAspectReader {
     /// "Field by field" table already names this as a place `DataHub` is WIDER than this adapter.
     /// A `semanticModel` entity with `semanticModelInfo` but no `relationships` contributes none,
     /// the same way a dataset with no annotation contributes an empty description.
-    fn read_relationships(&self, budget: Budget, read: &BTreeSet<String>) -> Result<Vec<RelationshipAspect>, HttpReaderError> {
+    fn read_relationships(
+        &self,
+        budget: Budget,
+        read: &BTreeSet<String>,
+        strict: bool,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Vec<RelationshipAspect>, HttpReaderError> {
         const ENTITY: &str = "semanticModel";
         let mut relationships = Vec::new();
         self.read_pages(budget, ENTITY, &["semanticModelInfo"], |entities| {
             for entity in entities {
-                let info = entity.get("semanticModelInfo").and_then(|aspect| aspect.get("value")).ok_or(
-                    HttpReaderError::UnexpectedShape {
-                        entity: ENTITY,
-                        field: "semanticModelInfo.value",
-                    },
-                )?;
+                const VALUE_FIELD: &str = "semanticModelInfo.value";
+                // The `semanticModel` entity's own urn - distinct from any dataset urn it relates,
+                // read straight off the entity rather than threaded in, since it is already here.
+                let entity_urn = entity.get("urn").and_then(Value::as_str);
+                let Some(info) = entity.get("semanticModelInfo").and_then(|aspect| aspect.get("value")) else {
+                    if strict {
+                        return Err(HttpReaderError::UnexpectedShape {
+                            entity: ENTITY,
+                            field: VALUE_FIELD,
+                            urn: entity_urn.map(RawUrn::new),
+                            platform: None,
+                            endpoint: None,
+                        });
+                    }
+                    let (urn, skip_entity) = urn_or_unparsed(entity);
+                    skips.push(Skip::new(
+                        urn.unwrap_or_else(|| skip_entity.to_string()),
+                        skip_entity,
+                        None,
+                        Some(ElementPath::new(VALUE_FIELD)),
+                        SkipReason::MalformedEntity {
+                            entity: ENTITY,
+                            field: VALUE_FIELD,
+                        },
+                    ));
+                    continue;
+                };
                 let list = info
                     .get("relationships")
                     .and_then(Value::as_array)
                     .map_or_default(Vec::as_slice);
                 for relationship in list {
-                    relationships.push(harvest_relationship(relationship, read)?);
+                    if let Some(aspect) = harvest_relationship(relationship, read, strict, skips, entity_urn)? {
+                        relationships.push(aspect);
+                    }
                 }
             }
             Ok(())
@@ -483,289 +546,52 @@ impl HttpAspectReader {
     ///
     /// **Measured against a live instance** - see the module header; this maps exactly the envelope
     /// `tests/provisioned.rs`'s `harvest` compared byte-for-byte against the recorded fixture.
-    fn read_metrics(&self, budget: Budget) -> Result<Vec<MetricAspect>, HttpReaderError> {
+    fn read_metrics(&self, budget: Budget, strict: bool, skips: &mut Vec<Skip>) -> Result<Vec<MetricAspect>, HttpReaderError> {
         const ENTITY: &str = "metric";
         let mut metrics = Vec::new();
         self.read_pages(budget, ENTITY, &["metricInfo", "structuredProperties"], |entities| {
             for entity in entities {
-                metrics.push(harvest_metric(entity, &self.property)?);
+                if let Some(metric) = harvest_metric(entity, &self.property, strict, skips)? {
+                    metrics.push(metric);
+                }
             }
             Ok(())
         })?;
         Ok(metrics)
     }
+
+    /// Shared body of [`AspectReader::read`] and [`AspectReader::read_with_skips`]: `strict` picks
+    /// which of the two this reader is asked for, and every entity-level defect below the whole
+    /// snapshot is localised the same way either way - refused by name when `strict`, collected
+    /// into `skips` and the rest of the read continued otherwise.
+    fn read_strict(&self, strict: bool) -> SkippedSnapshot {
+        let budget = Budget::opened(self.bounds.timeout());
+        let mut skips = Vec::new();
+        let snapshot = (|| -> Result<Snapshot, HttpReaderError> {
+            let mut read = BTreeSet::new();
+            let datasets = self.read_datasets(budget, &mut read, strict, &mut skips)?;
+            let relationships = self.read_relationships(budget, &read, strict, &mut skips)?;
+            let metrics = self.read_metrics(budget, strict, &mut skips)?;
+            Ok(Snapshot::new(datasets, relationships, metrics))
+        })();
+        snapshot
+            .map(|snapshot| (snapshot, skips))
+            .map_err(|cause| DataHubError::Read { cause: Box::new(cause) })
+    }
 }
 
 impl AspectReader for HttpAspectReader {
     fn read(&self) -> Result<Snapshot, DataHubError> {
-        let budget = Budget::opened(self.bounds.timeout());
-        let snapshot = (|| -> Result<Snapshot, HttpReaderError> {
-            let mut read = BTreeSet::new();
-            let datasets = self.read_datasets(budget, &mut read)?;
-            let relationships = self.read_relationships(budget, &read)?;
-            let metrics = self.read_metrics(budget)?;
-            Ok(Snapshot::new(datasets, relationships, metrics))
-        })();
-        snapshot.map_err(|cause| DataHubError::Read { cause: Box::new(cause) })
+        self.read_strict(true).map(|(snapshot, _)| snapshot)
+    }
+
+    fn read_with_skips(&self, strict: bool) -> SkippedSnapshot {
+        self.read_strict(strict)
     }
 }
 
-/// Splits a `dataset` URN (`urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<ENV>)`) into its
-/// platform and name segments.
-fn split_dataset_urn(urn: &str) -> Option<(String, String)> {
-    let inner = urn.strip_prefix("urn:li:dataset:(")?.strip_suffix(')')?;
-    let mut parts = inner.splitn(3, ',');
-    let platform_urn = parts.next()?;
-    let name = parts.next()?;
-    let platform = platform_urn.strip_prefix("urn:li:dataPlatform:")?;
-    Some((platform.to_owned(), name.to_owned()))
-}
-
-/// One `dataset` entity into this crate's own [`DatasetAspect`] shape, refusing an unexpected field
-/// by name. See [`HttpAspectReader::read_datasets`] for what is and is not measured here.
-fn harvest_dataset(entity: &Value, read: &mut BTreeSet<String>) -> Result<DatasetAspect, HttpReaderError> {
-    const ENTITY: &str = "dataset";
-    let urn = entity
-        .get("urn")
-        .and_then(Value::as_str)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "urn",
-        })?;
-    let (platform, table) = split_dataset_urn(urn).ok_or(HttpReaderError::UnexpectedShape {
-        entity: ENTITY,
-        field: "urn",
-    })?;
-    read.insert(urn.to_owned());
-    let fields = entity
-        .get("schemaMetadata")
-        .and_then(|aspect| aspect.get("value"))
-        .and_then(|value| value.get("fields"))
-        .and_then(Value::as_array)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "schemaMetadata.value.fields",
-        })?;
-    let columns = fields
-        .iter()
-        .map(|field| {
-            field
-                .get("fieldPath")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or(HttpReaderError::UnexpectedShape {
-                    entity: ENTITY,
-                    field: "schemaMetadata.value.fields[].fieldPath",
-                })
-        })
-        .collect::<Result<Vec<String>, _>>()?;
-    // `nativeDataType`/`description` are both per-field optional - a field carrying neither
-    // contributes no entry, which is what makes `column_metadata` empty rather than aspirational
-    // for a schema nobody has annotated at the column level.
-    let mut column_metadata = serde_json::Map::new();
-    let mut primary_key = Vec::new();
-    for field in fields {
-        let Some(path) = field.get("fieldPath").and_then(Value::as_str) else {
-            continue;
-        };
-        let data_type = field.get("nativeDataType").and_then(Value::as_str);
-        let field_description = field.get("description").and_then(Value::as_str);
-        if data_type.is_some() || field_description.is_some() {
-            let mut entry = serde_json::Map::new();
-            if let Some(data_type) = data_type {
-                drop(entry.insert(String::from("data_type"), Value::String(data_type.to_owned())));
-            }
-            if let Some(field_description) = field_description {
-                drop(entry.insert(String::from("description"), Value::String(field_description.to_owned())));
-            }
-            drop(column_metadata.insert(path.to_owned(), Value::Object(entry)));
-        }
-        if field.get("isPartOfKey").and_then(Value::as_bool) == Some(true) {
-            primary_key.push(Value::String(path.to_owned()));
-        }
-    }
-    // Absent prose is an empty description rather than a refusal: `datasetProperties` may be absent
-    // on a dataset nobody has annotated, and this adapter's own `Description::parse` accepts empty.
-    let description = entity
-        .get("datasetProperties")
-        .and_then(|aspect| aspect.get("value"))
-        .and_then(|value| value.get("description"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let mut document = serde_json::Map::new();
-    drop(document.insert(String::from("table"), Value::String(table)));
-    drop(document.insert(String::from("platform"), Value::String(platform)));
-    drop(document.insert(String::from("columns"), Value::from(columns)));
-    drop(document.insert(String::from("description"), Value::String(description)));
-    drop(document.insert(String::from("column_metadata"), Value::Object(column_metadata)));
-    drop(document.insert(String::from("primary_key"), Value::Array(primary_key)));
-    serde_json::from_value(Value::Object(document))
-        .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })
-}
-
-/// One array field expected to hold exactly one string. `DataHub`'s `fromColumns`/`toColumns` are
-/// arrays; this crate represents one column per relationship side, so more than one is refused.
-fn one_column(value: &Value, field: &'static str) -> Result<String, HttpReaderError> {
-    value
-        .get(field)
-        .and_then(Value::as_array)
-        .filter(|columns| columns.len() == 1)
-        .and_then(|columns| columns.first())
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: "semanticModel",
-            field,
-        })
-}
-
-/// A dataset URN field (`from`/`to`) reduced to the model name this crate's own [`RelationshipAspect`]
-/// names its endpoints by: the model the catalog reads from exactly this urn. Any urn this read did
-/// not return, on any platform or env, is [`HttpReaderError::EndpointNotADatasetRead`].
-fn one_endpoint(value: &Value, field: &'static str, read: &BTreeSet<String>) -> Result<String, HttpReaderError> {
-    let urn = value
-        .get(field)
-        .and_then(Value::as_str)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: "semanticModel",
-            field,
-        })?;
-    let (platform, name) = split_dataset_urn(urn).ok_or(HttpReaderError::UnexpectedShape {
-        entity: "semanticModel",
-        field,
-    })?;
-    if read.contains(urn) {
-        Ok(crate::model_name(&platform, &name))
-    } else {
-        Err(HttpReaderError::EndpointNotADatasetRead {
-            field,
-            urn: urn.to_owned(),
-        })
-    }
-}
-
-/// `ERModelRelationshipCardinality`'s screaming-case wire spelling into the lowercase spelling
-/// `crate::document::Cardinality`'s `Deserialize` accepts - `document.rs`'s own header is explicit
-/// that its shapes are this adapter's canonical statement and not `DataHub`'s literal wire spelling.
-fn map_cardinality(raw: &str) -> Option<&'static str> {
-    match raw {
-        "ONE_ONE" => Some("one_one"),
-        "ONE_N" => Some("one_n"),
-        "N_ONE" => Some("n_one"),
-        "N_N" => Some("n_n"),
-        _ => None,
-    }
-}
-
-/// One relationship element out of a `semanticModel` entity's
-/// `semanticModelInfo.value.relationships[]` array, into this crate's own [`RelationshipAspect`]
-/// shape. See [`HttpAspectReader::read_relationships`] for what is and is not measured here.
-fn harvest_relationship(relationship: &Value, read: &BTreeSet<String>) -> Result<RelationshipAspect, HttpReaderError> {
-    const ENTITY: &str = "semanticModel";
-    let name = relationship
-        .get("name")
-        .and_then(Value::as_str)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "semanticModelInfo.value.relationships[].name",
-        })?;
-    let from_model = one_endpoint(relationship, "from", read)?;
-    let from_column = one_column(relationship, "fromColumns")?;
-    let to_model = one_endpoint(relationship, "to", read)?;
-    let to_column = one_column(relationship, "toColumns")?;
-    let cardinality = match relationship.get("cardinality").and_then(Value::as_str) {
-        None => None,
-        Some(raw) => Some(map_cardinality(raw).ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "semanticModelInfo.value.relationships[].cardinality",
-        })?),
-    };
-    let mut document = serde_json::Map::new();
-    drop(document.insert(String::from("name"), Value::String(name.to_owned())));
-    drop(document.insert(String::from("from_model"), Value::String(from_model)));
-    drop(document.insert(String::from("from_column"), Value::String(from_column)));
-    drop(document.insert(String::from("to_model"), Value::String(to_model)));
-    drop(document.insert(String::from("to_column"), Value::String(to_column)));
-    if let Some(cardinality) = cardinality {
-        drop(document.insert(String::from("cardinality"), Value::String(String::from(cardinality))));
-    }
-    serde_json::from_value(Value::Object(document))
-        .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })
-}
-
-/// One `metric` entity into this crate's own [`MetricAspect`] shape - the mapping
-/// `tests/provisioned.rs`'s `harvest` wrote out first, moved into the library it was always meant to
-/// belong to. `property` is the deployment-declared qualified name a structured property is
-/// registered under; a property whose urn does not end with it is not this deployment's metric
-/// document and is left unread, the same way a metric with none stays a promotion candidate.
-fn harvest_metric(entity: &Value, property: &str) -> Result<MetricAspect, HttpReaderError> {
-    const ENTITY: &str = "metric";
-    let info = entity
-        .get("metricInfo")
-        .and_then(|aspect| aspect.get("value"))
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "metricInfo.value",
-        })?;
-    let name = info
-        .get("name")
-        .and_then(Value::as_str)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "metricInfo.value.name",
-        })?;
-    let dialect_entry = info
-        .get("expression")
-        .and_then(|expression| expression.get("dialects"))
-        .and_then(Value::as_array)
-        .and_then(|dialects| dialects.first())
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "metricInfo.value.expression.dialects[0]",
-        })?;
-    let dialect = dialect_entry
-        .get("dialect")
-        .and_then(Value::as_str)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "dialects[0].dialect",
-        })?;
-    let expression = dialect_entry
-        .get("expression")
-        .and_then(Value::as_str)
-        .ok_or(HttpReaderError::UnexpectedShape {
-            entity: ENTITY,
-            field: "dialects[0].expression",
-        })?;
-    let sutura_scalar = entity
-        .get("structuredProperties")
-        .and_then(|aspect| aspect.get("value"))
-        .and_then(|value| value.get("properties"))
-        .and_then(Value::as_array)
-        .and_then(|properties| {
-            properties.iter().find(|candidate| {
-                candidate
-                    .get("propertyUrn")
-                    .and_then(Value::as_str)
-                    .is_some_and(|urn| urn.ends_with(property))
-            })
-        })
-        .and_then(|matched| matched.get("values"))
-        .and_then(Value::as_array)
-        .and_then(|values| values.first())
-        .and_then(|first| first.get("string"))
-        .and_then(Value::as_str);
-    let mut document = serde_json::Map::new();
-    drop(document.insert(String::from("name"), Value::String(name.to_owned())));
-    drop(document.insert(String::from("dialect"), Value::String(dialect.to_owned())));
-    drop(document.insert(String::from("expression"), Value::String(expression.to_owned())));
-    if let Some(scalar) = sutura_scalar {
-        drop(document.insert(String::from("sutura"), serde_json::json!({ "string_value": scalar })));
-    }
-    serde_json::from_value(Value::Object(document))
-        .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })
-}
+mod harvest;
+use harvest::{harvest_dataset, harvest_metric, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]
 mod tests;

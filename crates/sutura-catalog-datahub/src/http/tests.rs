@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::{HttpReaderError, harvest_dataset, one_endpoint};
+use super::HttpReaderError;
+use super::harvest::{EndpointModel, harvest_dataset, one_endpoint};
+use crate::document::DatasetAspect;
 
 fn urn(name: &str) -> String {
     format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,{name},PROD)")
@@ -17,26 +19,33 @@ fn entity(name: &str) -> Value {
     })
 }
 
+/// `harvest_dataset` in strict mode, unwrapped - strict never returns `Ok(None)`, only `Ok(Some(_))`
+/// or `Err`, so these pre-existing tests (which only ever exercised the strict refusal path) keep
+/// their original shape.
+fn harvest(entity: &Value, read: &mut BTreeSet<String>) -> Result<DatasetAspect, HttpReaderError> {
+    harvest_dataset(entity, read, true, &mut Vec::new()).map(|dataset| dataset.expect("strict harvest never skips"))
+}
+
 #[test]
 fn a_qualified_urn_is_read_as_its_platform_and_its_whole_table() {
-    let dataset = harvest_dataset(&entity("acme.sales.orders"), &mut BTreeSet::new()).expect("a qualified urn is read");
+    let dataset = harvest(&entity("acme.sales.orders"), &mut BTreeSet::new()).expect("a qualified urn is read");
     assert_eq!((dataset.platform(), dataset.table()), ("bigquery", "acme.sales.orders"));
 }
 
 #[test]
 fn two_datasets_with_one_last_segment_are_both_read() {
     let mut read = BTreeSet::new();
-    let sales = harvest_dataset(&entity("acme.sales.orders"), &mut read).expect("the first dataset is read");
-    let archive = harvest_dataset(&entity("acme.archive.orders"), &mut read).expect("the second dataset is read");
+    let sales = harvest(&entity("acme.sales.orders"), &mut read).expect("the first dataset is read");
+    let archive = harvest(&entity("acme.archive.orders"), &mut read).expect("the second dataset is read");
     assert_eq!((sales.table(), archive.table()), ("acme.sales.orders", "acme.archive.orders"));
     assert_eq!(read, BTreeSet::from([urn("acme.archive.orders"), urn("acme.sales.orders")]));
 }
 
 /// `one_endpoint` on a relationship whose `to` names `to`, after `acme.sales.orders` is read.
-fn endpoint_after_one_read(to: &str) -> Result<String, HttpReaderError> {
+fn endpoint_after_one_read(to: &str) -> Result<EndpointModel, HttpReaderError> {
     let mut read = BTreeSet::new();
-    drop(harvest_dataset(&entity("acme.sales.orders"), &mut read)?);
-    one_endpoint(&json!({ "to": to }), "to", &read)
+    drop(harvest(&entity("acme.sales.orders"), &mut read)?);
+    one_endpoint(&json!({ "to": to }), "to", &read, None)
 }
 
 fn assert_not_read(to: &str) {
@@ -50,7 +59,7 @@ fn assert_not_read(to: &str) {
 #[test]
 fn an_endpoint_joins_a_model_only_through_the_urn_it_was_read_from() {
     assert_eq!(
-        endpoint_after_one_read(&urn("acme.sales.orders")).expect("the read urn"),
+        endpoint_after_one_read(&urn("acme.sales.orders")).expect("the read urn").0,
         "bigquery__acme__sales__orders"
     );
     assert_not_read(&urn("acme.archive.orders"));
@@ -72,15 +81,19 @@ fn an_endpoint_on_each_platform_joins_the_model_read_from_its_own_urn() {
     let bigquery = urn("acme.sales.customers");
     let postgres = "urn:li:dataset:(urn:li:dataPlatform:postgres,orders_db.public.customers,PROD)";
     let mut read = BTreeSet::new();
-    drop(harvest_dataset(&entity("acme.sales.customers"), &mut read).expect("the bigquery dataset is read"));
+    drop(harvest(&entity("acme.sales.customers"), &mut read).expect("the bigquery dataset is read"));
     drop(
-        harvest_dataset(
+        harvest(
             &json!({ "urn": postgres, "schemaMetadata": { "value": { "fields": [{ "fieldPath": "order_id" }] } } }),
             &mut read,
         )
         .expect("the postgres dataset is read"),
     );
-    let joined = |to: &str| one_endpoint(&json!({ "to": to }), "to", &read).expect("a read urn joins its model");
+    let joined = |to: &str| {
+        one_endpoint(&json!({ "to": to }), "to", &read, None)
+            .expect("a read urn joins its model")
+            .0
+    };
     assert_eq!(joined(&bigquery), "bigquery__acme__sales__customers");
     assert_eq!(joined(postgres), "postgres__orders_db__public__customers");
 }
@@ -104,8 +117,8 @@ fn two_urns_that_differ_only_in_their_environment_are_refused_as_a_duplicate_mod
         })
     };
     let datasets = vec![
-        harvest_dataset(&in_env("PROD"), &mut read).expect("the PROD urn is read"),
-        harvest_dataset(&in_env("DEV"), &mut read).expect("the DEV urn is read"),
+        harvest(&in_env("PROD"), &mut read).expect("the PROD urn is read"),
+        harvest(&in_env("DEV"), &mut read).expect("the DEV urn is read"),
     ];
     let source = sutura_domain::model::SourceName::parse("local").expect("a test name is a name");
     let catalog = crate::DataHubCatalog::new(
@@ -113,7 +126,8 @@ fn two_urns_that_differ_only_in_their_environment_are_refused_as_a_duplicate_mod
         sutura_domain::pinned::DefinitionVersion::parse("test").expect("a test version is a version"),
         std::collections::BTreeMap::from([(String::from("bigquery"), source)]),
         Harvested(crate::document::Snapshot::new(datasets, Vec::new(), Vec::new())),
-    );
+    )
+    .with_strict(true);
     let refused = sutura_domain::pinned::SemanticCatalog::load(&catalog).expect_err("one model twice is refused");
     assert!(
         matches!(

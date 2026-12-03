@@ -1,11 +1,10 @@
 --- a/crates/sutura-app/src/surface.rs
 +++ b/crates/sutura-app/src/surface.rs
-@@ -597,7 +597,7 @@
+@@ -623,6 +623,6 @@
              bundles.push(pinned);
          }
          let pinned =
 -            crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Composition { cause })?;
 +            crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Catalog { cause: Box::new(cause) })?;
-         Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)
-     }
- 
+         let service = Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)?;
+         *service.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;

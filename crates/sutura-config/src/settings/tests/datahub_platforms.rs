@@ -3,8 +3,14 @@
 //! any other catalog kind, which would never read it, and written empty, null, with a null source or
 //! under a name that is no platform it is refused rather than read as the default.
 //!
+//! `catalogs[].strict` and the `#2138` part c scope filters (`environments`,
+//! `exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes`) live in this file too, not
+//! their own module, to stay under `xtask max-lines`' cap on `settings/tests.rs` - all are
+//! `datahub`-only and share the same refusal shape (`*OnOtherKind`).
+//!
 //! The cells read the settings only through what the base tree already exports - the refusal's
-//! `Debug` and `Display`, the catalog's `Debug` - so they build there and fail on its behaviour.
+//! `Debug` and `Display`, the catalog's `Debug`, `CatalogSettings::strict` - so they build there
+//! and fail on its behaviour.
 
 use crate::catalog::InvalidCatalogSettings;
 use crate::settings::{Environment, Settings, SettingsError, SettingsLoadError, Sources};
@@ -113,4 +119,125 @@ fn platforms_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
     assert!(format!("{cause:?}").starts_with("PlatformsOnOtherKind"), "{cause:?}");
     let shown = cause.to_string();
     assert!(shown.contains("docs") && shown.contains("platforms"), "{shown}");
+}
+
+/// A `datahub` catalog, with `strict` written as `strict_yaml` (or omitted when empty).
+fn strict_overlay(strict_yaml: &str) -> String {
+    format!(
+        "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n    {strict_yaml}\n"
+    )
+}
+
+#[test]
+fn strict_absent_defaults_to_false() {
+    let sources = Sources::defaults(Environment::Development).with_overlay(strict_overlay(""));
+    let settings = Settings::load(&sources).expect("a datahub catalog with no strict key loads");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|c| c.name().as_str() == "catalog")
+        .expect("the declared catalog is present");
+    assert!(!catalog.strict());
+}
+
+#[test]
+fn strict_true_round_trips() {
+    let sources = Sources::defaults(Environment::Development).with_overlay(strict_overlay("strict: true"));
+    let settings = Settings::load(&sources).expect("strict: true loads");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|c| c.name().as_str() == "catalog")
+        .expect("the declared catalog is present");
+    assert!(catalog.strict());
+}
+
+#[test]
+fn strict_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    let overlay = "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         strict: true\n";
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("strict on a markdown catalog is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("StrictOnOtherKind"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("docs") && shown.contains("strict"), "{shown}");
+}
+
+/// A `datahub` catalog, with a scope-filter key written as `filter_yaml`.
+fn scope_filter_overlay(filter_yaml: &str) -> String {
+    format!(
+        "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n    {filter_yaml}\n"
+    )
+}
+
+#[test]
+fn scope_filters_absent_default_to_empty() {
+    let sources = Sources::defaults(Environment::Development).with_overlay(scope_filter_overlay(""));
+    let settings = Settings::load(&sources).expect("a datahub catalog with no scope filter keys loads");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|c| c.name().as_str() == "catalog")
+        .expect("the declared catalog is present");
+    assert_eq!(catalog.environments(), Vec::<String>::new());
+    assert_eq!(catalog.exclude_environments(), Vec::<String>::new());
+    assert_eq!(catalog.urn_prefixes(), Vec::<String>::new());
+    assert_eq!(catalog.exclude_urn_prefixes(), Vec::<String>::new());
+}
+
+#[test]
+fn scope_filters_round_trip() {
+    let sources = Sources::defaults(Environment::Development).with_overlay(scope_filter_overlay(
+        "environments:\n      - PROD\n    exclude_environments:\n      - DEV\n    \
+         urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,\"\n    \
+         exclude_urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,temp\"",
+    ));
+    let settings = Settings::load(&sources).expect("datahub scope filters load");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|c| c.name().as_str() == "catalog")
+        .expect("the declared catalog is present");
+    assert_eq!(catalog.environments(), ["PROD".to_owned()]);
+    assert_eq!(catalog.exclude_environments(), ["DEV".to_owned()]);
+    assert_eq!(
+        catalog.urn_prefixes(),
+        ["urn:li:dataset:(urn:li:dataPlatform:bigquery,".to_owned()]
+    );
+    assert_eq!(
+        catalog.exclude_urn_prefixes(),
+        ["urn:li:dataset:(urn:li:dataPlatform:bigquery,temp".to_owned()]
+    );
+}
+
+#[test]
+fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    for (key, yaml) in [
+        ("environments", "environments:\n      - PROD"),
+        ("exclude_environments", "exclude_environments:\n      - DEV"),
+        ("urn_prefixes", "urn_prefixes:\n      - urn:li:dataset:(x"),
+        ("exclude_urn_prefixes", "exclude_urn_prefixes:\n      - urn:li:dataset:(x"),
+    ] {
+        let overlay = format!(
+            "security:\n  identity: single-user\n  single_user_because: a test\n\
+             catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+             {yaml}\n"
+        );
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a scope filter key on a markdown catalog is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with("ScopeFilterOnOtherKind"), "{key}: {cause:?}");
+        let shown = cause.to_string();
+        assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
+    }
 }

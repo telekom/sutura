@@ -23,16 +23,52 @@ the deployment writes the sutura metric document into a structured property.
 This catalog reads the [settings that every catalog has](../../integrations.md#catalog-settings)
 and these keys. It requires `dir` and `data_dir`, but does not read them.
 
-| Key                  | Type    | Default   | Meaning                                                                                                                                                                                                                                     |
-| -------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `endpoint`           | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`.                                                                                                                                |
-| `token_file`         | path    | required  | A file that holds a DataHub personal access token. sutura reads it once at startup.                                                                                                                                                         |
-| `metric_property`    | string  | required  | The qualified name of the structured property that holds the metric document.                                                                                                                                                               |
-| `platforms`          | map     | none      | Each DataHub platform, mapped to the `sources:` alias that serves its datasets. An alias that `sources:` does not declare, an empty map, a platform with no source, and a platform name that is empty or holds whitespace all stop startup. |
-| `deadline_seconds`   | integer | `30`      | One time limit for all requests of one catalog read. `0` is refused.                                                                                                                                                                        |
-| `max_response_bytes` | integer | `8388608` | The size limit for one response page. `0` is refused.                                                                                                                                                                                       |
+| Key                    | Type    | Default   | Meaning                                                                                                                                                                                                                                     |
+| ---------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`             | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`.                                                                                                                                |
+| `token_file`           | path    | required  | A file that holds a DataHub personal access token. sutura reads it once at startup.                                                                                                                                                         |
+| `metric_property`      | string  | required  | The qualified name of the structured property that holds the metric document.                                                                                                                                                               |
+| `platforms`            | map     | none      | Each DataHub platform, mapped to the `sources:` alias that serves its datasets. An alias that `sources:` does not declare, an empty map, a platform with no source, and a platform name that is empty or holds whitespace all stop startup. |
+| `deadline_seconds`     | integer | `30`      | One time limit for all requests of one catalog read. `0` is refused.                                                                                                                                                                        |
+| `max_response_bytes`   | integer | `8388608` | The size limit for one response page. `0` is refused.                                                                                                                                                                                       |
+| `strict`               | bool    | `false`   | `true` refuses the whole load on the first unusable column, description, relationship, metric or dimension. `false` (the default) drops that one element and keeps the rest, counted and logged.                                            |
+| `environments`         | list    | none      | An allow list of DataHub `<env>` tokens (e.g. `PROD`). A dataset whose urn carries a different token is scoped out - never offered as a model candidate, never counted as a skip. Empty (the default) keeps every environment.              |
+| `exclude_environments` | list    | none      | A deny list of `<env>` tokens, applied after `environments`. A dataset whose token matches is scoped out the same way.                                                                                                                      |
+| `urn_prefixes`         | list    | none      | An allow list of urn string prefixes. A dataset whose urn matches none of them is scoped out the same way as an excluded environment.                                                                                                       |
+| `exclude_urn_prefixes` | list    | none      | A deny list of urn string prefixes, applied after `urn_prefixes`.                                                                                                                                                                           |
+
+All four scope filter keys are read only when `kind: datahub`; written on any other catalog kind,
+startup refuses, naming the catalog and the key. There is no `domains` or `tags` filter - DataHub's
+domain and tag assignments are not read by this catalog at all, scoped or not; filtering on them
+would need the aspect itself to be carried first.
+
+Filtering happens after fetching: every dataset is still read from DataHub, and the filters decide
+which of them are modelled. A dataset a scope filter excludes is not modelled and is counted under
+the `out_of_scope` reason, the same in strict and non-strict mode, so an operator can see how much
+the filters removed. A
+relationship or metric that names a model whose only dataset was scoped out IS covered by the
+graceful drop-and-cascade in [Unusable elements](#unusable-elements) below in non-strict mode: it
+is dropped and recorded, counted separately from an ordinary dropped-model cascade (a name
+collision, for instance) so the two are told apart in the report. `strict: true` keeps refusing
+that reference, the same as any other defect it hard-fails on.
 
 `sutura serve` reads all catalog entries again at the shortest `refresh_seconds` among them. The default is 900, and `0` is refused. See [Serving](../../serving.md).
+
+## Unusable elements
+
+By default (`strict: false`) a column, description, relationship, metric or dimension this
+catalog cannot carry is dropped, not a reason to refuse the whole load - a model name collision
+drops every colliding dataset, and a relationship or metric naming a model that was itself
+dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
+the first such element refuses the load, by name.
+
+Every drop is counted by its reason and, for the first 20, kept as a detailed example (urn,
+platform, element path). A fresh load logs one summary line naming the total, the per-reason
+counts and up to 20 offender lines, with a trailing `+N more` marker past that bound; a refresh
+logs only what changed since the previous load. Read the counts and examples back through
+`SemanticCatalog::load`'s `DataHubCatalog::last_report`. The bounded example list means at most 20
+offenders per reason are named exactly; which elements fall outside that bound is not
+reconstructable, only that there were more.
 
 For TLS, the reader uses `security.outbound`: `transport_anchors` (a PEM file, or `system`) and an
 optional `client_certificate` and `client_key`. The BigQuery source does not use them: a PEM file or a

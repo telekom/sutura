@@ -199,6 +199,28 @@ pub struct CatalogSettings {
     /// serving its datasets. Empty means the single `bigquery` platform, served by this catalog's
     /// own name.
     platforms: BTreeMap<DataHubPlatform, SourceName>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
+    /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
+    /// relationship endpoint or a same-entity collision is skipped and recorded rather than
+    /// refusing the whole load. `true` restores the pre-#2138 refuse-not-guess behaviour, so a
+    /// deployment that wants a bad catalog to fail loudly still can.
+    strict: bool,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138` part c. Empty (what
+    /// [`Self::parse_optional`] starts at) means every environment loads; non-empty is an
+    /// allow-list of urn `<env>` tokens, matched case-insensitively. Filtering happens after the
+    /// reader has already fetched every dataset the source has - this is a client-side filter
+    /// over that snapshot, not a server-side query parameter - and an excluded dataset is counted
+    /// (`out_of_scope`) rather than silently dropped.
+    environments: Vec<String>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::environments`].
+    /// Applied after the same already-fetched snapshot.
+    exclude_environments: Vec<String>,
+    /// `catalog.kind: datahub` only - an allow-list of urn prefixes; empty means every urn loads.
+    /// Applied after the reader has already fetched every dataset, like [`Self::environments`].
+    urn_prefixes: Vec<String>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::urn_prefixes`].
+    /// Applied after the same already-fetched snapshot.
+    exclude_urn_prefixes: Vec<String>,
     /// `catalog.kind: datahub` only - the read deadline in seconds, shared across every
     /// request one `read()` makes, pages included. `None` means the reader's own recommended
     /// default.
@@ -308,6 +330,13 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `platforms`, a key nothing would read.
     #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformsOnOtherKind { name: SourceName },
+    /// A catalog of another kind wrote `strict`, a key nothing would read.
+    #[error("`catalogs.{name}.strict` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
+    StrictOnOtherKind { name: SourceName },
+    /// A catalog of another kind wrote a datahub-only scope filter key (`environments`,
+    /// `exclude_environments`, `urn_prefixes` or `exclude_urn_prefixes`) - a key nothing would read.
+    #[error("`catalogs.{name}.{key}` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
+    ScopeFilterOnOtherKind { name: SourceName, key: &'static str },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
@@ -371,6 +400,11 @@ impl CatalogSettings {
             token_file: None,
             metric_property: None,
             platforms: BTreeMap::new(),
+            strict: false,
+            environments: Vec::new(),
+            exclude_environments: Vec::new(),
+            urn_prefixes: Vec::new(),
+            exclude_urn_prefixes: Vec::new(),
             deadline_seconds: None,
             max_response_bytes: None,
             refresh_seconds: None,
@@ -503,6 +537,63 @@ impl CatalogSettings {
     #[inline]
     pub const fn platforms(&self) -> &BTreeMap<DataHubPlatform, SourceName> {
         &self.platforms
+    }
+
+    /// Adds the `catalog.kind: datahub`-only `strict` flag - `#2138`. Infallible: every `bool` is
+    /// usable.
+    #[must_use]
+    pub const fn with_datahub_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+
+    /// Whether this catalog refuses a malformed aspect, an unresolvable relationship or a
+    /// collision instead of skipping and recording it. `false` for every kind but `datahub`.
+    #[inline]
+    pub const fn strict(&self) -> bool {
+        self.strict
+    }
+
+    /// Adds the four `catalog.kind: datahub`-only scope filters - `#2138` part c. Infallible: an
+    /// empty list is the same as absent (no restriction on that axis), so there is nothing here
+    /// for `InvalidCatalogSettings` to refuse.
+    #[must_use]
+    pub fn with_datahub_scope_filters(
+        mut self,
+        environments: Vec<String>,
+        exclude_environments: Vec<String>,
+        urn_prefixes: Vec<String>,
+        exclude_urn_prefixes: Vec<String>,
+    ) -> Self {
+        self.environments = environments;
+        self.exclude_environments = exclude_environments;
+        self.urn_prefixes = urn_prefixes;
+        self.exclude_urn_prefixes = exclude_urn_prefixes;
+        self
+    }
+
+    /// The urn `<env>` allow-list; empty means every environment loads.
+    #[inline]
+    pub fn environments(&self) -> &[String] {
+        &self.environments
+    }
+
+    /// The urn `<env>` deny-list.
+    #[inline]
+    pub fn exclude_environments(&self) -> &[String] {
+        &self.exclude_environments
+    }
+
+    /// The urn-prefix allow-list; empty means every urn loads.
+    #[inline]
+    pub fn urn_prefixes(&self) -> &[String] {
+        &self.urn_prefixes
+    }
+
+    /// The urn-prefix deny-list.
+    #[inline]
+    pub fn exclude_urn_prefixes(&self) -> &[String] {
+        &self.exclude_urn_prefixes
     }
 
     /// Adds the two `catalog.kind: datahub`-only bounds, when the deployment declared either.

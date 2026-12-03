@@ -38,6 +38,10 @@ use sutura_domain::catalog::{Anchor, AnchorValue, Description, Dimension, Dimens
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
+mod metric;
+
+pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
+
 /// Everything a reader fetched, before any of it is converted.
 ///
 /// `deny_unknown_fields` here too - the three aspect groups are the whole of what a reader must
@@ -114,33 +118,124 @@ impl ColumnMetadata {
     }
 }
 
-/// What a `dataset` entity supplies a model: a table, its columns, the platform it lives on, and a
-/// description.
+/// A `DataHub` dataset urn: `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)`.
+///
+/// Parsed, not carried as `String` - this is the identifier a status or `describe_catalog` surface
+/// would show back to a caller as `DataHub`'s own urn, as opposed to [`crate::model_name`]'s derived
+/// identifier. [`crate::report::Skip::entity`] carries this type directly via
+/// [`crate::report::SkippedEntity::Dataset`].
+/// [`Self::parse`] refuses anything that is not this shape; [`Self::derive`] recomputes the same
+/// shape from a platform and a name for a fixture or test call site that never had a wire urn to
+/// parse, so [`DatasetAspect::new`] and every existing call site keep compiling with no urn to
+/// supply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetUrn(String);
+
+impl DatasetUrn {
+    /// Parses `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)`, refusing anything
+    /// that is not this shape.
+    pub fn parse(raw: &str) -> Result<Self, InvalidDatasetUrn> {
+        let malformed = || InvalidDatasetUrn { urn: raw.to_owned() };
+        let inner = raw
+            .strip_prefix("urn:li:dataset:(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .ok_or_else(malformed)?;
+        let mut parts = inner.splitn(3, ',');
+        let platform = parts.next().ok_or_else(malformed)?;
+        if !platform.starts_with("urn:li:dataPlatform:") {
+            return Err(malformed());
+        }
+        let name = parts.next().ok_or_else(malformed)?;
+        if name.is_empty() || parts.next().is_none() {
+            return Err(malformed());
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    /// Recomputes `DataHub`'s dataset urn shape from a platform and a name, with the environment
+    /// segment defaulted to `PROD` - for a fixture or test call site with no wire urn to parse. This
+    /// is the same shape a real read of that platform/name pair would carry, not a fabricated one.
+    #[must_use]
+    pub fn derive(platform: &str, name: &str) -> Self {
+        Self(format!("urn:li:dataset:(urn:li:dataPlatform:{platform},{name},PROD)"))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The `<env>` token (e.g. `PROD`) - `github.com/telekom/sutura#2138` part c's environment
+    /// scope filter reads this. Always present: [`Self::parse`] already refused any urn with no
+    /// third component, and [`Self::derive`] always writes one.
+    #[must_use]
+    pub fn environment(&self) -> &str {
+        self.0
+            .strip_prefix("urn:li:dataset:(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .and_then(|inner| inner.rsplit_once(','))
+            .map_or("", |(_, env)| env)
+    }
+}
+
+impl core::fmt::Display for DatasetUrn {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for DatasetUrn {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(serde::de::Error::custom)
+    }
+}
+
+/// [`DatasetUrn::parse`]'s refusal: `urn` is not the
+/// `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)` shape.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{urn} is not a usable dataset urn")]
+pub struct InvalidDatasetUrn {
+    urn: String,
+}
+
+/// What a `dataset` entity supplies a model: its own urn, a table, its columns, the platform it
+/// lives on, and a description.
 ///
 /// It names no model: [`crate::DataHubCatalog`] reads the model name off the platform and the
 /// table, so no reader chooses one.
 ///
-/// `column_metadata` and `primary_key` are both additive - see [`Self::with_column_metadata`] and
-/// [`Self::with_primary_key`] - rather than [`Self::new`] parameters, so every existing fixture and
-/// test in this crate keeps compiling. Both are `#[serde(default)]`, so a recorded document that
-/// predates either still deserializes.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// `urn` is deserialized by hand (see the [`Deserialize`] impl below) rather than as a plain field,
+/// because a recorded fixture that predates it has no `"urn"` key to default from with
+/// `#[serde(default)]` alone - that attribute takes no arguments and cannot see the sibling
+/// `platform`/`table` fields a derived fallback needs. `column_metadata` and `primary_key` are both
+/// additive - see [`Self::with_column_metadata`] and [`Self::with_primary_key`] - rather than
+/// [`Self::new`] parameters, so every existing fixture and test in this crate keeps compiling. Both
+/// are `#[serde(default)]`, so a recorded document that predates either still deserializes.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetAspect {
+    urn: DatasetUrn,
     table: String,
     platform: String,
     columns: Vec<String>,
     description: String,
-    #[serde(default)]
     column_metadata: BTreeMap<String, ColumnMetadata>,
-    #[serde(default)]
     primary_key: Vec<String>,
 }
 
 impl DatasetAspect {
-    /// A dataset aspect.
-    pub const fn new(table: String, platform: String, columns: Vec<String>, description: String) -> Self {
+    /// A dataset aspect. The urn is derived from `platform`/`table` - see [`DatasetUrn::derive`] -
+    /// since no caller of this constructor carries `DataHub`'s own wire urn; a real HTTP read
+    /// supplies the literal urn through the `Deserialize` impl below instead.
+    #[must_use]
+    pub fn new(table: String, platform: String, columns: Vec<String>, description: String) -> Self {
+        let urn = DatasetUrn::derive(&platform, &table);
         Self {
+            urn,
             table,
             platform,
             columns,
@@ -164,6 +259,24 @@ impl DatasetAspect {
     pub fn with_primary_key(mut self, primary_key: Vec<String>) -> Self {
         self.primary_key = primary_key;
         self
+    }
+
+    /// Overrides the urn [`Self::new`] derived (always `,PROD)`), additive like
+    /// [`Self::with_column_metadata`] - a test call site exercising a non-default `<env>` token or
+    /// a specific urn prefix (`github.com/telekom/sutura#2138` part c's scope filters) is the only
+    /// caller; a real read never needs it, since its urn already came off the wire.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_urn(mut self, urn: DatasetUrn) -> Self {
+        self.urn = urn;
+        self
+    }
+
+    /// `DataHub`'s own urn for this dataset - the literal wire urn when a real read supplied one,
+    /// else [`DatasetUrn::derive`]'s recomputation of the same shape from `platform`/`table`.
+    #[inline]
+    pub const fn urn(&self) -> &DatasetUrn {
+        &self.urn
     }
 
     #[inline]
@@ -199,15 +312,62 @@ impl DatasetAspect {
     }
 }
 
+impl<'de> Deserialize<'de> for DatasetAspect {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            #[serde(default)]
+            urn: Option<String>,
+            table: String,
+            platform: String,
+            columns: Vec<String>,
+            description: String,
+            #[serde(default)]
+            column_metadata: BTreeMap<String, ColumnMetadata>,
+            #[serde(default)]
+            primary_key: Vec<String>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let urn = match raw.urn {
+            Some(urn) => DatasetUrn::parse(&urn).map_err(serde::de::Error::custom)?,
+            None => DatasetUrn::derive(&raw.platform, &raw.table),
+        };
+        Ok(Self {
+            urn,
+            table: raw.table,
+            platform: raw.platform,
+            columns: raw.columns,
+            description: raw.description,
+            column_metadata: raw.column_metadata,
+            primary_key: raw.primary_key,
+        })
+    }
+}
+
 /// What one `SemanticModelRelationship` supplies: the two endpoints and their columns, plus a
 /// cardinality this adapter may or may not be able to represent.
+///
+/// `from_urn`/`to_urn` are additive, like [`DatasetAspect::with_column_metadata`]: `None` for every
+/// existing [`Self::new`] call site, `Some` only where [`Self::with_urns`] attaches a real wire
+/// read's endpoint urns (`crate::http`'s `harvest_relationship`). `from_model`/`to_model` cannot
+/// supply this themselves even where a real read is behind them - `crate::model_name` is lossy
+/// (hash-truncating past its length limit), so the model name alone cannot be parsed back into the
+/// urn that produced it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelationshipAspect {
     name: String,
     from_model: String,
+    #[serde(default)]
+    from_urn: Option<DatasetUrn>,
     from_column: String,
     to_model: String,
+    #[serde(default)]
+    to_urn: Option<DatasetUrn>,
     to_column: String,
     /// `None` is "not declared", which is not the same as a declared value - see the enum.
     cardinality: Option<Cardinality>,
@@ -226,11 +386,22 @@ impl RelationshipAspect {
         Self {
             name,
             from_model,
+            from_urn: None,
             from_column,
             to_model,
+            to_urn: None,
             to_column,
             cardinality,
         }
+    }
+
+    /// Attaches both endpoints' own urns - evidence a real wire read carries that [`Self::new`]'s
+    /// callers (every fixture and test in this crate) have no urn to supply.
+    #[must_use]
+    pub fn with_urns(mut self, from_urn: Option<DatasetUrn>, to_urn: Option<DatasetUrn>) -> Self {
+        self.from_urn = from_urn;
+        self.to_urn = to_urn;
+        self
     }
 
     #[inline]
@@ -243,6 +414,12 @@ impl RelationshipAspect {
         &self.from_model
     }
 
+    /// The origin endpoint's own `DataHub` urn, when a real wire read attached one.
+    #[inline]
+    pub const fn origin_urn(&self) -> Option<&DatasetUrn> {
+        self.from_urn.as_ref()
+    }
+
     #[inline]
     pub fn origin_column(&self) -> &str {
         &self.from_column
@@ -251,6 +428,12 @@ impl RelationshipAspect {
     #[inline]
     pub fn to_model(&self) -> &str {
         &self.to_model
+    }
+
+    /// The target endpoint's own `DataHub` urn, when a real wire read attached one.
+    #[inline]
+    pub const fn target_urn(&self) -> Option<&DatasetUrn> {
+        self.to_urn.as_ref()
     }
 
     #[inline]
@@ -274,98 +457,6 @@ pub enum Cardinality {
     /// Many-to-many. Refused by the conversion: there is no `JoinType` for `N_1`-to-`N_1`, and a
     /// many-to-many relationship licenses no join.
     NN,
-}
-
-/// What a `metric` entity's `MetricInfo.expression` carries: a raw string in a dialect `DataHub`
-/// names.
-///
-/// A metric that also carries the deployment-defined [`SuturaContent`] becomes a **certified**
-/// metric here; one that does not stays the promotion candidate whose measure is `expression` and
-/// is never converted. The two are the same entity and the distinction is an `Option` because which
-/// one a given metric is depends on what the deployment defined, not on anything this adapter
-/// decides.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MetricAspect {
-    name: String,
-    dialect: String,
-    expression: String,
-    /// The deployment-defined certified content, in the shape `DataHub` can actually store: one
-    /// scalar structured property. `None` for a metric that carries no custom shape.
-    sutura: Option<SuturaProperty>,
-}
-
-impl MetricAspect {
-    /// A promotion-candidate metric aspect, whose measure is a raw expression string.
-    pub const fn new(name: String, dialect: String, expression: String) -> Self {
-        Self {
-            name,
-            dialect,
-            expression,
-            sutura: None,
-        }
-    }
-
-    /// A certified metric aspect: the expression string beside a deployment-defined content.
-    ///
-    /// The two are both carried because `docs/adr/0016`'s *reconcile, never assume* rule still
-    /// applies - the raw expression is a promotion candidate's other half and remains readable even
-    /// where the structured property is what this adapter certifies. The content is serialized into
-    /// the scalar form [`SuturaProperty`] stores, which is the shape the wire and the recorded
-    /// fixtures carry.
-    #[expect(
-        clippy::expect_used,
-        reason = "serializing a value of plain serde data cannot fail; keep in hand so a malformed \
-                  serial output would be a visible panic rather than a silently embedded document"
-    )]
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "a constructor takes its content by value; serializing then discarding it is the shape \
-                  that releases the caller's owned content rather than borrowing it"
-    )]
-    pub fn with_sutura(name: String, dialect: String, expression: String, sutura: SuturaContent) -> Self {
-        let json = serde_json::to_string(&sutura).expect("a metric's certified content is plain data and always serializes");
-        Self {
-            name,
-            dialect,
-            expression,
-            sutura: Some(SuturaProperty::new(json)),
-        }
-    }
-
-    #[inline]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The promotion candidate's other half - the raw expression string in a dialect nothing here
-    /// renders.
-    ///
-    /// One consumer today, outside the read path: `crate::test_support`'s `metric_page` builder
-    /// reads it (and [`Self::dialect`]) to make its fake serve the recorded fixture's OWN content,
-    /// so the wire page cannot drift from the corpus it certifies against. `docs/adr/0016` still
-    /// says the read path never converts it: the aspect is decoded and a metric without the
-    /// `sutura` property is set aside. These accessors are the readable shape a future reporter
-    /// would use.
-    #[inline]
-    pub fn expression(&self) -> &str {
-        &self.expression
-    }
-
-    /// The dialect the raw expression string is written in.
-    ///
-    /// Part of the promotion candidate's other half; read by the same `test_support` page builder
-    /// `expression` is, and nowhere on the read path.
-    #[inline]
-    pub fn dialect(&self) -> &str {
-        &self.dialect
-    }
-
-    /// The deployment-defined certified content, when the metric carries it.
-    #[inline]
-    pub const fn sutura(&self) -> Option<&SuturaProperty> {
-        self.sutura.as_ref()
-    }
 }
 
 /// `DataHub`'s view of the deployment-defined metric content: ONE structured property, whose single
@@ -740,5 +831,131 @@ impl SuturaAnchor {
     /// Into the domain type `Definitions::assemble` holds.
     pub fn into_domain(self) -> Anchor {
         Anchor::new(self.range, self.value)
+    }
+}
+
+/// The security carve-out `crate::convert`'s `convert_model`, `convert_relationship` and
+/// `convert_metric` doc comments state in prose ("no field read here is security-relevant today")
+/// held here as a mechanism instead: an exhaustive destructure with no `..` rest pattern, over
+/// every shape those conversions read a [`Model`](sutura_domain::catalog::Model) or [`Metric`]'s
+/// [`Audience`](sutura_domain::catalog::Audience) from. A field added to any of these structs fails
+/// to compile here until this match says it carries no security- or audience-relevant property,
+/// rather than silently reaching the existing degrade-on-defect path that assumes one never will,
+/// so the carve-out is held by the compiler rather than by a comment.
+///
+/// [`MetricAspect`]'s own exhaustive destructure lives in `metric.rs` instead, because its fields
+/// are private to that module and this one cannot name them.
+#[cfg(test)]
+mod security_carve_out {
+    use sutura_domain::measure::{AggregatedColumn, Term};
+    use sutura_domain::model::Aggregate;
+
+    use super::{
+        BTreeMap, Cardinality, ColumnMetadata, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent,
+        SuturaDimension,
+    };
+
+    #[test]
+    fn dataset_aspect_fields_are_accounted_for() {
+        let aspect = DatasetAspect::new(String::new(), String::new(), Vec::new(), String::new())
+            .with_column_metadata(BTreeMap::new())
+            .with_primary_key(Vec::new());
+        let DatasetAspect {
+            urn: _urn,                         // derived from platform/table, not security-relevant
+            table: _table,                     // physical path, not security-relevant
+            platform: _platform,               // physical path, not security-relevant
+            columns: _columns,                 // physical shape, not security-relevant
+            description: _description,         // prose, not security-relevant
+            column_metadata: _column_metadata, // physical shape evidence, not security-relevant
+            primary_key: _primary_key,         // physical shape evidence, not security-relevant
+        } = aspect;
+    }
+
+    #[test]
+    fn sutura_content_fields_are_accounted_for() {
+        let content = SuturaContent::new(
+            String::new(),
+            Measure::Simple(Term::Aggregate(AggregatedColumn::new(
+                Aggregate::Sum,
+                ColumnName::parse("c").expect("a test column is a column"),
+            ))),
+            String::new(),
+            vec![Grain::Day],
+        );
+        let SuturaContent {
+            model: _model,                       // a model name, not security-relevant
+            measure: _measure,                   // the closed measure vocabulary, not security-relevant
+            time_column: _time_column,           // a column name, not security-relevant
+            grains: _grains,                     // the closed grain vocabulary, not security-relevant
+            description: _description,           // prose, not security-relevant
+            required_filters: _required_filters, // definitional filters, not audience -
+            // `Audience` is a separate declaration `Metric::new` takes with no default
+            dimensions: _dimensions, // dimension allowlists, not security-relevant
+            anchor: _anchor,         // an expected value, not security-relevant
+        } = content;
+    }
+
+    /// [`ColumnMetadata`] is `DatasetAspect::column_metadata`'s value type - both of its fields are
+    /// physical-shape evidence `convert_columns` reads into [`Column::from_metadata`](sutura_domain::catalog::Column::from_metadata),
+    /// never anything `convert_model` treats as audience- or security-relevant.
+    #[test]
+    fn column_metadata_fields_are_accounted_for() {
+        let metadata = ColumnMetadata::new(None, None);
+        let ColumnMetadata {
+            data_type: _data_type,     // a column's native type, not security-relevant
+            description: _description, // prose, not security-relevant
+        } = metadata;
+    }
+
+    /// [`RelationshipAspect`] is what `convert_relationship` reads to build a
+    /// [`Relationship`](sutura_domain::catalog::Relationship) - two endpoints, their columns and a
+    /// cardinality, none of which carries an audience or a security grant; a join licenses no
+    /// access the endpoints' own models did not already have.
+    #[test]
+    fn relationship_aspect_fields_are_accounted_for() {
+        let relationship = RelationshipAspect::new(
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            Some(Cardinality::OneOne),
+        );
+        let RelationshipAspect {
+            name: _name,               // a relationship name, not security-relevant
+            from_model: _from_model,   // a model name, not security-relevant
+            from_urn: _from_urn,       // the origin endpoint's own urn, reporting only
+            from_column: _from_column, // a column name, not security-relevant
+            to_model: _to_model,       // a model name, not security-relevant
+            to_urn: _to_urn,           // the target endpoint's own urn, reporting only
+            to_column: _to_column,     // a column name, not security-relevant
+            cardinality: _cardinality, // the closed cardinality vocabulary, not security-relevant
+        } = relationship;
+    }
+
+    /// [`SuturaDimension`] is one entry of [`SuturaContent::dimensions`] - already covered as a
+    /// whole field above, but destructured exhaustively here in its own right because
+    /// `allowed_values` is the one place a metric's dimension carries a value-level restriction;
+    /// it narrows what a question may filter to, not who may ask it, so it stays non-security the
+    /// same way `required_filters` does.
+    #[test]
+    fn sutura_dimension_fields_are_accounted_for() {
+        use sutura_domain::catalog::Description;
+        use sutura_domain::model::{ColumnName as DomainColumnName, DimensionName};
+
+        let dimension = SuturaDimension::new(
+            DimensionName::parse("d").expect("a test dimension name is a dimension name"),
+            DomainColumnName::parse("c").expect("a test column is a column"),
+            None,
+            None,
+            Description::default(),
+        );
+        let SuturaDimension {
+            name: _name,                     // a dimension name, not security-relevant
+            column: _column,                 // a column name, not security-relevant
+            via: _via,                       // a relationship chain, not security-relevant
+            allowed_values: _allowed_values, // a value-level filter restriction, not an audience
+            description: _description,       // prose, not security-relevant
+        } = dimension;
     }
 }

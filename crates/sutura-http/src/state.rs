@@ -63,6 +63,13 @@ pub struct ServiceState {
     /// `sutura_catalog_metrics`: set from the served bundle at construction and again by whoever
     /// swaps that bundle ([`Self::catalog_coverage`]), so the series follows what is served.
     catalog_coverage: Gauge,
+    /// `sutura_catalog_skips_total`: the total entry count of [`Surface::catalog_status`] at
+    /// construction, and again by whoever re-reads the catalog ([`Self::catalog_skips`]) -
+    /// `github.com/telekom/sutura#2138` part d. One unlabeled gauge rather than a series keyed by
+    /// `SkipReason::code()`: ADR 0015 Decision 3 requires a CLOSED `&'static [Label]` set, and a
+    /// skip reason is an adapter-internal detail, not a stable label set this crate could declare
+    /// closed on every adapter's behalf.
+    catalog_skips: Gauge,
     /// `sutura_spend_headroom_bytes` and `sutura_spend_bytes_total` - registered only when this
     /// deployment's surface reports a headroom value at all, i.e. only when
     /// `governance.per_replica_spend_ceiling` is configured; both series exist under the one
@@ -503,6 +510,12 @@ impl ServiceState {
         // number a coverage ramp is measured against.
         let catalog_coverage = builder.gauge("sutura_catalog_metrics");
         catalog_coverage.set(surface.definitions().definitions().metrics().len() as u64);
+        // `sutura_catalog_skips_total` - the same first-sample discipline as the gauge above: read
+        // from the surface's already-held status, no re-load, `github.com/telekom/sutura#2138`
+        // part d. A catalog kind that has not overridden `Surface::catalog_status`'s default reads
+        // zero here, which is the honest answer for one that tracks no skip at all.
+        let catalog_skips = builder.gauge("sutura_catalog_skips_total");
+        catalog_skips.set(surface.catalog_status().total() as u64);
         // Registered only when the surface reports SOME headroom right now - which it does
         // exactly when a ceiling is configured, since an unconfigured ledger's own accessor
         // returns `None` unconditionally. A fresh ledger's initial reading is its own ceiling, so
@@ -536,6 +549,7 @@ impl ServiceState {
             registry,
             metrics,
             catalog_coverage,
+            catalog_skips,
             spend_headroom,
             inbound: None,
             #[cfg(feature = "agent")]
@@ -686,6 +700,23 @@ impl ServiceState {
     #[must_use]
     pub fn catalog_coverage(&self) -> Gauge {
         self.catalog_coverage.clone()
+    }
+
+    /// The `sutura_catalog_skips_total` gauge, for the one caller that re-reads the catalog: it sets
+    /// the gauge to the re-read's own [`sutura_domain::pinned::CatalogLoadStatus::total`] so the
+    /// series follows the status the surface now holds. A clone shares the series.
+    #[inline]
+    #[must_use]
+    pub fn catalog_skips(&self) -> Gauge {
+        self.catalog_skips.clone()
+    }
+
+    /// The served catalog's current load status - `GET /v1/catalog/status`'s own source,
+    /// `github.com/telekom/sutura#2138` part d. Delegates to [`Surface::catalog_status`], so it
+    /// reads whatever the composition root or the refresh poll last pushed, never a second load.
+    #[must_use]
+    pub fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.surface.catalog_status()
     }
 
     /// The transport's metrics observer: records question outcomes, admission and rate-limit

@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-datahub/src/http/harvest.rs b/crates/sutura-catalog-datahub/src/http/harvest.rs
+index 739531986..6b74400ee 100644
+--- a/crates/sutura-catalog-datahub/src/http/harvest.rs
++++ b/crates/sutura-catalog-datahub/src/http/harvest.rs
+@@ -175,7 +175,7 @@ fn one_column(value: &Value, field: &'static str) -> Result<String, HttpReaderEr
+     value
+         .get(field)
+         .and_then(Value::as_array)
+-        .filter(|columns| columns.len() == 1)
++        .filter(|columns| !columns.is_empty())
+         .and_then(|columns| columns.first())
+         .and_then(Value::as_str)
+         .map(str::to_owned)
