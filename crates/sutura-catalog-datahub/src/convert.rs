@@ -161,6 +161,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 return Err(DataHubError::UnknownPlatform {
                     model: subject,
                     platform: dataset.platform().to_owned(),
+                    urn: dataset.urn().as_str().to_owned(),
                 });
             }
             skips.push(Skip::dataset(
@@ -227,7 +228,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
 
         if columns.is_empty() {
             if self.strict {
-                return Err(DataHubError::NoFields { model: subject });
+                return Err(DataHubError::NoFields {
+                    model: subject,
+                    urn: dataset.urn().as_str().to_owned(),
+                    platform: dataset.platform().to_owned(),
+                });
             }
             skips.push(Skip::dataset(subject, dataset, None, SkipReason::NoFields));
             return Ok(None);

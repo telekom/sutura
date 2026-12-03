@@ -145,7 +145,9 @@ fn a_fields_empty_dataset_is_skipped_and_reported_a_valid_one_still_loads() {
     );
 }
 
-/// `strict: true` reproduces today's hard refusal on the same `fields: []` dataset.
+/// `strict: true` reproduces today's hard refusal on the same `fields: []` dataset, now naming the
+/// dataset's own urn and platform rather than only the derived model name
+/// (`github.com/telekom/sutura#2138` part a, a strict error must name the record to act on).
 #[test]
 fn strict_mode_reproduces_the_hard_refusal_on_a_fields_empty_dataset() {
     let snapshot = Snapshot::new(vec![dataset("empty_table", &[], "")], Vec::new(), Vec::new());
@@ -154,7 +156,43 @@ fn strict_mode_reproduces_the_hard_refusal_on_a_fields_empty_dataset() {
         .load()
         .expect_err("strict mode refuses a fields-empty dataset rather than skip it");
     assert!(
-        matches!(error, DataHubError::NoFields { ref model } if model == "bigquery__empty_table"),
+        matches!(
+            error,
+            DataHubError::NoFields { ref model, ref urn, ref platform }
+                if model == "bigquery__empty_table"
+                    && urn == "urn:li:dataset:(urn:li:dataPlatform:bigquery,empty_table,PROD)"
+                    && platform == "bigquery"
+        ),
+        "{error:?}"
+    );
+}
+
+/// `strict: true` on a dataset whose platform has no declared source names the dataset's own urn
+/// and platform, not just the derived model name.
+#[test]
+fn strict_mode_on_an_unmapped_platform_names_the_urn_and_platform() {
+    let snapshot = Snapshot::new(
+        vec![DatasetAspect::new(
+            String::from("odd_table"),
+            String::from("snowflake"),
+            vec![String::from("id")],
+            String::new(),
+        )],
+        Vec::new(),
+        Vec::new(),
+    );
+    let error = over(snapshot)
+        .with_strict(true)
+        .load()
+        .expect_err("strict mode refuses an unmapped-platform dataset rather than skip it");
+    assert!(
+        matches!(
+            error,
+            DataHubError::UnknownPlatform { ref model, ref urn, ref platform }
+                if model == "snowflake__odd_table"
+                    && urn == "urn:li:dataset:(urn:li:dataPlatform:snowflake,odd_table,PROD)"
+                    && platform == "snowflake"
+        ),
         "{error:?}"
     );
 }

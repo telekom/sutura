@@ -766,7 +766,8 @@ mod tests {
                 http_cause(&error),
                 HttpReaderError::UnexpectedShape {
                     entity: "dataset",
-                    field: "scrollId"
+                    field: "scrollId",
+                    ..
                 }
             ),
             "{}",
@@ -799,7 +800,8 @@ mod tests {
                 http_cause(&error),
                 HttpReaderError::UnexpectedShape {
                     entity: "semanticModel",
-                    field: "fromColumns"
+                    field: "fromColumns",
+                    ..
                 }
             ),
             "expected UnexpectedShape{{entity: \"semanticModel\", field: \"fromColumns\"}}, got: {}",
@@ -837,7 +839,8 @@ mod tests {
                 http_cause(&error),
                 HttpReaderError::UnexpectedShape {
                     entity: "dataset",
-                    field: "schemaMetadata.value.fields"
+                    field: "schemaMetadata.value.fields",
+                    ..
                 }
             ),
             "expected UnexpectedShape{{entity: \"dataset\", field: \"schemaMetadata.value.fields\"}}, got: {}",

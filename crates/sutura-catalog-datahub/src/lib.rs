@@ -188,8 +188,8 @@ pub enum DataHubError {
     /// A `sources.<alias>` entry per platform is what lets a model's data system be opened at all -
     /// `docs/adr/0016` decision 7 - and the mapping is the deployment's, not this adapter's. A model
     /// on an unmapped platform is refused rather than guessed.
-    #[error("model {model} lives on platform {platform}, and no source is declared for it")]
-    UnknownPlatform { model: String, platform: String },
+    #[error("model {model} (urn {urn}) lives on platform {platform}, and no source is declared for it")]
+    UnknownPlatform { model: String, platform: String, urn: String },
     /// A relationship carries no cardinality, or one this adapter cannot represent.
     ///
     /// `docs/adr/0016` decision 5: a relationship reaches a dimension only where cardinality is
@@ -279,8 +279,8 @@ pub enum DataHubError {
     /// finest-grain degradation `github.com/telekom/sutura#2138` asks for bottoms out here: there
     /// is nothing left on this dataset to keep, so `strict: true` refuses it by this name rather
     /// than silently modelling a columnless table.
-    #[error("model {model} has no readable fields")]
-    NoFields { model: String },
+    #[error("model {model} (urn {urn}, platform {platform}) has no readable fields")]
+    NoFields { model: String, urn: String, platform: String },
 }
 
 /// A catalog read from `DataHub`'s entity aspects.
