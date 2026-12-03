@@ -38,6 +38,15 @@ mod keycloak_test;
 #[path = "served/datahub.rs"]
 mod datahub;
 
+// `GET /catalog/status` and `/catalog/status/detail`'s two-capability split, served for real -
+// see `served/catalog_status.rs`'s module header. `datahub`, not a new feature, for the same
+// reason as above: only `sutura-catalog-datahub` can genuinely drop an element today.
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[path = "served/catalog_status.rs"]
+mod catalog_status;
+
 // `examples/metrics-layer` against the compose `cube` profile, `#[ignore]`d behind
 // `just cube-acceptance` - see `served/metrics_layer.rs`'s module header.
 #[cfg(unix)]
