@@ -446,6 +446,74 @@ impl CatalogStatusBody {
     }
 }
 
+/// One dropped element, as `GET /catalog/status/detail` names it - URN, platform, element path and
+/// the typed reason's stable code, every field a plain string because this is already the wire
+/// layer. See [`CatalogStatusDetailBody`] for why this is a separate route rather than a field on
+/// [`CatalogStatusBody`].
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct OffenderBody {
+    /// The dropped element's own identity - a dataset or metric URN, or a best-effort rendering of
+    /// one this process could not parse.
+    urn: String,
+    /// The source platform, when the element named one.
+    platform: Option<String>,
+    /// The element path inside the entity (a column, a dimension, a relationship endpoint), when
+    /// the drop was that specific.
+    element: Option<String>,
+    /// The typed [`sutura_catalog_datahub`-style `SkipReason`]'s stable code - the same string
+    /// `CatalogStatusBody::counts` keys its tally by, repeated here per offender.
+    reason: String,
+}
+
+/// `GET /catalog/status/detail`'s answer: the same drop [`CatalogStatusBody`] counts, named per
+/// element - `github.com/telekom/sutura#2138` part d.
+///
+/// **A sibling route, not a field.** Both answer the identical [`sutura_domain::pinned::CatalogLoadStatus`];
+/// this one additionally renders [`sutura_domain::pinned::CatalogLoadStatus::offenders`], and it is
+/// reachable only under `sutura_app::Capability::DescribeCatalogStatusDetail`'s own scope. Folding
+/// the two into one response gated by response-shape-varies-by-scope would mean one capability maps
+/// to more than one disclosure, which is the invariant `crate::capability`'s own documentation holds
+/// everywhere else - a sibling route keeps "one capability, one route" true here too.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct CatalogStatusDetailBody {
+    /// Exact, the same value [`CatalogStatusBody::total`] reports.
+    #[schema(example = 0)]
+    total: usize,
+    /// Exact, the same value [`CatalogStatusBody::counts`] reports.
+    counts: std::collections::BTreeMap<String, usize>,
+    /// Up to [`sutura_domain::pinned::CatalogLoadStatus::offenders`]'s own bound - never a mirror of
+    /// every drop. See `truncated` for whether more exist than are listed here.
+    offenders: Vec<OffenderBody>,
+    /// `true` when `total` exceeds `offenders.len()` - there were more drops than this bounded list
+    /// retains, and which specific ones is not reconstructable from this response.
+    truncated: bool,
+}
+
+impl CatalogStatusDetailBody {
+    pub(crate) fn of(status: &sutura_domain::pinned::CatalogLoadStatus) -> Self {
+        let offenders: Vec<OffenderBody> = status
+            .offenders()
+            .iter()
+            .map(|offender| OffenderBody {
+                urn: offender.urn().to_owned(),
+                platform: offender.platform().map(ToOwned::to_owned),
+                element: offender.element().map(ToOwned::to_owned),
+                reason: offender.reason().to_owned(),
+            })
+            .collect();
+        Self {
+            total: status.total(),
+            counts: status
+                .counts()
+                .iter()
+                .map(|(&reason, &count)| (String::from(reason), count))
+                .collect(),
+            truncated: offenders.len() < status.total(),
+            offenders,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

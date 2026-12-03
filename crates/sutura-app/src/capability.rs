@@ -73,6 +73,19 @@ pub enum Capability {
     /// behind. A caller holding only this capability cannot recover a single metric or dimension
     /// name from it - `github.com/telekom/sutura#2138` part d.
     DescribeCatalogStatus,
+    /// The same drop as [`Capability::DescribeCatalogStatus`], but per element: URN, platform,
+    /// element path and the typed reason, bounded and possibly truncated.
+    ///
+    /// [`crate::surface::Surface::catalog_status`] again - same value, a wider rendering. A separate
+    /// scope rather than a field unlocked by the same one: a deployment that wants an operator
+    /// dashboard to see HOW MUCH is dropping must not thereby grant seeing WHICH elements dropped,
+    /// so the narrower disclosure keeps its own capability and the detail is a strictly larger one a
+    /// caller needs an additional grant for - `github.com/telekom/sutura#2138` part d.
+    ///
+    /// **Never advertised on the agent surface.** `sutura-mcp` strips this unconditionally, the same
+    /// way it strips [`Capability::RunRemoteLeg`]: an operator detail surface belongs to a transport a
+    /// person reads, not to a tool a model calls on its own initiative.
+    DescribeCatalogStatusDetail,
     /// Read the pinned bundle: which metrics exist, at which grains, with which dimensions and which
     /// filter values.
     ///
@@ -117,7 +130,8 @@ impl Capability {
     /// the same reason.
     const fn next(self) -> Option<Self> {
         match self {
-            Self::DescribeCatalogStatus => Some(Self::DescribeCatalog),
+            Self::DescribeCatalogStatus => Some(Self::DescribeCatalogStatusDetail),
+            Self::DescribeCatalogStatusDetail => Some(Self::DescribeCatalog),
             Self::DescribeCatalog => Some(Self::AskMetric),
             Self::AskMetric => Some(Self::RunRemoteLeg),
             Self::RunRemoteLeg => Some(Self::RunSql),
@@ -143,6 +157,7 @@ impl Capability {
     pub const fn id(self) -> &'static str {
         match self {
             Self::DescribeCatalogStatus => "describe_catalog_status",
+            Self::DescribeCatalogStatusDetail => "describe_catalog_status_detail",
             Self::DescribeCatalog => "describe_catalog",
             Self::AskMetric => "ask_metric",
             Self::RunRemoteLeg => "run_remote_leg",
@@ -164,6 +179,7 @@ impl Capability {
     pub const fn scope(self) -> &'static str {
         match self {
             Self::DescribeCatalogStatus => "sutura:catalog.status",
+            Self::DescribeCatalogStatusDetail => "sutura:catalog.status.detail",
             Self::DescribeCatalog => "sutura:catalog.read",
             Self::AskMetric => "sutura:metrics.ask",
             Self::RunRemoteLeg => "sutura:legs.run",
@@ -300,7 +316,7 @@ mod tests {
     /// `Capability::next`, so comparing its length to its own length would prove nothing. A variant
     /// added to the enum fails this test, which is the reminder that a new capability is a change to
     /// the deployed contract - a scope an authorization server has to be configured with.
-    const HOW_MANY: usize = 5;
+    const HOW_MANY: usize = 6;
 
     #[test]
     fn the_walk_reaches_every_capability() {
@@ -319,6 +335,11 @@ mod tests {
     fn the_identifier_and_the_scope_of_each_capability_are_fixed_strings() {
         assert_eq!(Capability::DescribeCatalogStatus.id(), "describe_catalog_status");
         assert_eq!(Capability::DescribeCatalogStatus.scope(), "sutura:catalog.status");
+        assert_eq!(Capability::DescribeCatalogStatusDetail.id(), "describe_catalog_status_detail");
+        assert_eq!(
+            Capability::DescribeCatalogStatusDetail.scope(),
+            "sutura:catalog.status.detail"
+        );
         assert_eq!(Capability::DescribeCatalog.id(), "describe_catalog");
         assert_eq!(Capability::DescribeCatalog.scope(), "sutura:catalog.read");
         assert_eq!(Capability::AskMetric.id(), "ask_metric");

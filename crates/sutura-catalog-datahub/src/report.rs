@@ -507,9 +507,24 @@ impl LoadReport {
 impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
     /// Reduces a `LoadReport` to the generic summary [`sutura_domain::pinned::SemanticCatalog::load_status`]
     /// exposes - `github.com/telekom/sutura#2138` part d. The one place
-    /// `total` and `counts` are read off this report into that shape, so `DataHubCatalog::load_status`
-    /// and any future caller of this conversion cannot disagree about the reduction.
+    /// `total`, `counts` and `offenders` are read off this report into that shape, so
+    /// `DataHubCatalog::load_status` and any future caller of this conversion cannot disagree about
+    /// the reduction. `offenders` comes from [`LoadReport::skips`], which is already bounded at
+    /// [`DEFAULT_OFFENDER_LIMIT`] - this reduction widens nothing, it only renders each retained
+    /// [`Skip`] as the adapter-agnostic [`sutura_domain::pinned::SkippedElement`] shape.
     fn from(report: &LoadReport) -> Self {
-        Self::new(report.len(), report.counts())
+        let offenders = report
+            .skips()
+            .iter()
+            .map(|skip| {
+                sutura_domain::pinned::SkippedElement::new(
+                    skip.entity().to_string(),
+                    skip.platform().map(ToString::to_string),
+                    skip.element().map(ToString::to_string),
+                    skip.reason().code(),
+                )
+            })
+            .collect();
+        Self::with_offenders(report.len(), report.counts(), offenders)
     }
 }

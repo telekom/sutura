@@ -64,6 +64,9 @@ pub mod base_paths {
     /// How much of the last catalog load or refresh was dropped, by reason -
     /// `github.com/telekom/sutura#2138` part d.
     pub const CATALOG_STATUS: &str = "/catalog/status";
+    /// The same drop, per element - URN, platform, element path, reason - behind its own scope,
+    /// `sutura_app::Capability::DescribeCatalogStatusDetail` - `github.com/telekom/sutura#2138` part d.
+    pub const CATALOG_STATUS_DETAIL: &str = "/catalog/status/detail";
     /// Asking one certified question.
     pub const QUERY: &str = "/query";
     /// Running one raw SQL statement - `docs/adr/0013`'s tool, off by default.
@@ -86,6 +89,7 @@ mod tests {
             SWAGGER_UI_PATH,
             base_paths::CATALOG,
             base_paths::CATALOG_STATUS,
+            base_paths::CATALOG_STATUS_DETAIL,
             base_paths::QUERY,
             base_paths::RUN_SQL,
         ] {

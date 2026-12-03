@@ -44,4 +44,5 @@ pub(crate) fn openapi_router() -> OpenApiRouter<ServiceState> {
         .routes(routes!(query::ask))
         .routes(routes!(run_sql::run_sql))
         .routes(routes!(status::status))
+        .routes(routes!(status::status_detail))
 }

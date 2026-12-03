@@ -374,7 +374,12 @@ impl<S> AgentSurface<S> {
     /// must never read as `Asking::TheProcessOwner` would, so `Asking` has no `Option` anywhere.
     fn asked<'a>(&self, context: &'a RequestContext<RoleServer>) -> Result<Cow<'a, Asked>, ErrorData> {
         let stripped = |established: sutura_domain::identity::RequestContext, permitted: sutura_app::Permitted| {
-            Cow::Owned(Asked::established(established, permitted.without(Capability::RunRemoteLeg)))
+            Cow::Owned(Asked::established(
+                established,
+                permitted
+                    .without(Capability::RunRemoteLeg)
+                    .without(Capability::DescribeCatalogStatusDetail),
+            ))
         };
         match &self.asking {
             Asking::TheProcessOwner { permitted } => Ok(stripped(crate::principal::established(), permitted.clone())),
@@ -383,7 +388,9 @@ impl<S> AgentSurface<S> {
                 .get::<http::request::Parts>()
                 .and_then(|parts| parts.extensions.get::<Asked>())
                 .map(|asked| {
-                    if asked.permitted().includes(Capability::RunRemoteLeg) {
+                    if asked.permitted().includes(Capability::RunRemoteLeg)
+                        || asked.permitted().includes(Capability::DescribeCatalogStatusDetail)
+                    {
                         stripped(asked.context().clone(), asked.permitted().clone())
                     } else {
                         Cow::Borrowed(asked)
@@ -561,8 +568,10 @@ where
             // No argument to parse and no error case - `asked` already proved this caller holds the
             // scope, and the counts themselves do not vary by who is asking.
             Capability::DescribeCatalogStatus => describe::status(&self.service),
-            // Unreachable: `asked` already strips this; kept only for match exhaustiveness.
-            Capability::RunRemoteLeg => return Err(ErrorData::method_not_found::<CallToolRequestMethod>()),
+            // Unreachable: `asked` already strips both of these; kept only for match exhaustiveness.
+            Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail => {
+                return Err(ErrorData::method_not_found::<CallToolRequestMethod>());
+            }
         };
         Ok(CallToolResponse::Complete(result))
     }
