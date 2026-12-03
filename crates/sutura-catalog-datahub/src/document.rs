@@ -834,20 +834,26 @@ impl SuturaAnchor {
     }
 }
 
-/// The security carve-out `crate::convert`'s `convert_model` and `convert_metric` doc comments
-/// state in prose - "no field read here is security-relevant today" - held here as a mechanism
-/// instead: an exhaustive destructure with no `..` rest pattern, over the two shapes those
-/// conversions read a [`Model`](sutura_domain::catalog::Model) or [`Metric`]'s
-/// [`Audience`](sutura_domain::catalog::Audience) from. A field added to either struct fails to
-/// compile here until this match says it carries no security- or audience-relevant property,
-/// rather than silently reaching the existing degrade-on-defect path that assumes one never will
-/// - `github.com/telekom/sutura#2139` review: the carve-out was held only by a comment.
+/// The security carve-out `crate::convert`'s `convert_model`, `convert_relationship` and
+/// `convert_metric` doc comments state in prose ("no field read here is security-relevant today")
+/// held here as a mechanism instead: an exhaustive destructure with no `..` rest pattern, over
+/// every shape those conversions read a [`Model`](sutura_domain::catalog::Model) or [`Metric`]'s
+/// [`Audience`](sutura_domain::catalog::Audience) from. A field added to any of these structs fails
+/// to compile here until this match says it carries no security- or audience-relevant property,
+/// rather than silently reaching the existing degrade-on-defect path that assumes one never will,
+/// per `github.com/telekom/sutura#2139` review: the carve-out was held only by a comment.
+///
+/// [`MetricAspect`]'s own exhaustive destructure lives in `metric.rs` instead, because its fields
+/// are private to that module and this one cannot name them.
 #[cfg(test)]
 mod security_carve_out {
     use sutura_domain::measure::{AggregatedColumn, Term};
     use sutura_domain::model::Aggregate;
 
-    use super::{BTreeMap, ColumnName, DatasetAspect, Grain, Measure, SuturaContent};
+    use super::{
+        BTreeMap, Cardinality, ColumnMetadata, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent,
+        SuturaDimension,
+    };
 
     #[test]
     fn dataset_aspect_fields_are_accounted_for() {
@@ -887,5 +893,69 @@ mod security_carve_out {
             dimensions: _dimensions, // dimension allowlists, not security-relevant
             anchor: _anchor,         // an expected value, not security-relevant
         } = content;
+    }
+
+    /// [`ColumnMetadata`] is `DatasetAspect::column_metadata`'s value type - both of its fields are
+    /// physical-shape evidence `convert_columns` reads into [`Column::from_metadata`](sutura_domain::catalog::Column::from_metadata),
+    /// never anything `convert_model` treats as audience- or security-relevant.
+    #[test]
+    fn column_metadata_fields_are_accounted_for() {
+        let metadata = ColumnMetadata::new(None, None);
+        let ColumnMetadata {
+            data_type: _data_type,     // a column's native type, not security-relevant
+            description: _description, // prose, not security-relevant
+        } = metadata;
+    }
+
+    /// [`RelationshipAspect`] is what `convert_relationship` reads to build a
+    /// [`Relationship`](sutura_domain::catalog::Relationship) - two endpoints, their columns and a
+    /// cardinality, none of which carries an audience or a security grant; a join licenses no
+    /// access the endpoints' own models did not already have.
+    #[test]
+    fn relationship_aspect_fields_are_accounted_for() {
+        let relationship = RelationshipAspect::new(
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            Some(Cardinality::OneOne),
+        );
+        let RelationshipAspect {
+            name: _name,               // a relationship name, not security-relevant
+            from_model: _from_model,   // a model name, not security-relevant
+            from_urn: _from_urn,       // the origin endpoint's own urn, reporting only
+            from_column: _from_column, // a column name, not security-relevant
+            to_model: _to_model,       // a model name, not security-relevant
+            to_urn: _to_urn,           // the target endpoint's own urn, reporting only
+            to_column: _to_column,     // a column name, not security-relevant
+            cardinality: _cardinality, // the closed cardinality vocabulary, not security-relevant
+        } = relationship;
+    }
+
+    /// [`SuturaDimension`] is one entry of [`SuturaContent::dimensions`] - already covered as a
+    /// whole field above, but destructured exhaustively here in its own right because
+    /// `allowed_values` is the one place a metric's dimension carries a value-level restriction;
+    /// it narrows what a question may filter to, not who may ask it, so it stays non-security the
+    /// same way `required_filters` does.
+    #[test]
+    fn sutura_dimension_fields_are_accounted_for() {
+        use sutura_domain::catalog::Description;
+        use sutura_domain::model::{ColumnName as DomainColumnName, DimensionName};
+
+        let dimension = SuturaDimension::new(
+            DimensionName::parse("d").expect("a test dimension name is a dimension name"),
+            DomainColumnName::parse("c").expect("a test column is a column"),
+            None,
+            None,
+            Description::default(),
+        );
+        let SuturaDimension {
+            name: _name,                     // a dimension name, not security-relevant
+            column: _column,                 // a column name, not security-relevant
+            via: _via,                       // a relationship chain, not security-relevant
+            allowed_values: _allowed_values, // a value-level filter restriction, not an audience
+            description: _description,       // prose, not security-relevant
+        } = dimension;
     }
 }
