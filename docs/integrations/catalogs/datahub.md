@@ -42,8 +42,10 @@ startup refuses, naming the catalog and the key. There is no `domains` or `tags`
 domain and tag assignments are not read by this catalog at all, scoped or not; filtering on them
 would need the aspect itself to be carried first.
 
-A dataset a scope filter excludes is treated exactly as if it never existed in the snapshot - not
-as a skip, so it carries no `LoadReport` entry, the same in strict and non-strict mode. But a
+Filtering happens after fetching: every dataset is still read from DataHub, and the filters decide
+which of them are modelled. A dataset a scope filter excludes is not modelled and is counted under
+the `out_of_scope` reason, the same in strict and non-strict mode, so an operator can see how much
+the filters removed. A
 relationship or metric that names a model whose only dataset was scoped out IS covered by the
 graceful drop-and-cascade in [Unusable elements](#unusable-elements) below in non-strict mode: it
 is dropped and recorded, counted separately from an ordinary dropped-model cascade (a name

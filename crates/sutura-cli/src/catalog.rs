@@ -829,17 +829,22 @@ fn open_one_datahub_catalog(
             .collect()
     };
     log_definitions_bound(settings);
-    Ok(
-        sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
-            .with_definitions_bound(settings.max_definitions_bytes())
-            .with_strict(settings.strict())
-            .with_scope_filters(
-                settings.environments().to_vec(),
-                settings.exclude_environments().to_vec(),
-                settings.urn_prefixes().to_vec(),
-                settings.exclude_urn_prefixes().to_vec(),
-            ),
-    )
+    let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
+        .with_definitions_bound(settings.max_definitions_bytes())
+        .with_strict(settings.strict())
+        .with_scope_filters(
+            settings.environments().to_vec(),
+            settings.exclude_environments().to_vec(),
+            settings.urn_prefixes().to_vec(),
+            settings.exclude_urn_prefixes().to_vec(),
+        )
+        .map_err(|cause| {
+            format!(
+                "`catalogs.{}.environments`/`exclude_environments`/`urn_prefixes`/`exclude_urn_prefixes` are not usable scope filters: {cause}",
+                settings.name()
+            )
+        })?;
+    Ok(catalog)
 }
 
 /// The catalog adapter's own error and every cause beneath it, on one line each.

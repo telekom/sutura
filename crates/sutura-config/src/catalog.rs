@@ -207,13 +207,19 @@ pub struct CatalogSettings {
     strict: bool,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138` part c. Empty (what
     /// [`Self::parse_optional`] starts at) means every environment loads; non-empty is an
-    /// allow-list of urn `<env>` tokens.
+    /// allow-list of urn `<env>` tokens, matched case-insensitively. Filtering happens after the
+    /// reader has already fetched every dataset the source has - this is a client-side filter
+    /// over that snapshot, not a server-side query parameter - and an excluded dataset is counted
+    /// (`out_of_scope`) rather than silently dropped.
     environments: Vec<String>,
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::environments`].
+    /// Applied after the same already-fetched snapshot.
     exclude_environments: Vec<String>,
     /// `catalog.kind: datahub` only - an allow-list of urn prefixes; empty means every urn loads.
+    /// Applied after the reader has already fetched every dataset, like [`Self::environments`].
     urn_prefixes: Vec<String>,
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::urn_prefixes`].
+    /// Applied after the same already-fetched snapshot.
     exclude_urn_prefixes: Vec<String>,
     /// `catalog.kind: datahub` only - the read deadline in seconds, shared across every
     /// request one `read()` makes, pages included. `None` means the reader's own recommended

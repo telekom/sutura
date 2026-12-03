@@ -649,7 +649,8 @@ fn content_for_a_kind_it_did_not_declare_fails_the_load() {
     let _: DataHubError = DataHubError::Knowledge { cause: refused };
 }
 
-/// A property declaring one dimension twice is refused, **with the markdown adapter's refusal**.
+/// A property declaring one dimension twice is skipped by default, and **refused in strict
+/// mode, with the markdown adapter's own refusal**.
 ///
 /// **This is #266's D4's runtime evidence, and it is worth more than two separate assertions.** The
 /// defect was not that either adapter was wrong on its own: it was that one content produced two
@@ -657,17 +658,42 @@ fn content_for_a_kind_it_did_not_declare_fails_the_load() {
 /// repeated `name:` with an error of its own; this one collected the sequence into a map keyed by
 /// name and kept the LAST entry, so the metric loaded with the second column and nothing said so.
 ///
-/// So what this asserts is the *same value* `sutura_catalog_local`'s
+/// `github.com/telekom/sutura#2138` part a moved the adapter's *default* answer from refusing the
+/// whole load to dropping just the one metric and reporting it - [`Metric::new`]'s
+/// `InconsistentDefinitions::DuplicateDimension` is now one of `convert_metric`'s
+/// [`SkipReason::InvalidMetric`] causes rather than an unconditional `Err`. Strict mode still
+/// surfaces the *same value* `sutura_catalog_local`'s
 /// `a_dimension_declared_twice_is_refused_rather_than_deduplicated` asserts -
-/// `InconsistentDefinitions::DuplicateDimension` naming the metric and the dimension. `Metric::new`
-/// takes a `Vec` now, so there is nowhere earlier for either adapter to collapse the pair, and the
-/// agreement is a property of the signature rather than of two checks staying in step.
+/// `InconsistentDefinitions::DuplicateDimension` naming the metric and the dimension - which is the
+/// counterpart test below. `Metric::new` takes a `Vec` now, so there is nowhere earlier for either
+/// adapter to collapse the pair, and the agreement is a property of the signature rather than of
+/// two checks staying in step.
 ///
 /// Decoded from the property rather than built by calling `SuturaDimension::new` twice, for the
 /// reason the anchor test below gives: a real reader decodes a sequence it did not write, and the
 /// keying that dropped the duplicate happened after the decode.
 #[test]
-fn a_property_declaring_one_dimension_twice_is_refused_rather_than_deduplicated() {
+fn a_property_declaring_one_dimension_twice_is_skipped_by_default() {
+    let content = concat!(
+        r#"{"model":"bigquery__fct_order","measure":{"simple":{"aggregate":"sum","column":"amount_cents"}},"#,
+        r#""time_column":"order_date","grains":["month"],"dimensions":["#,
+        r#"{"name":"region","column":"region_code"},"#,
+        r#"{"name":"region","column":"other_code"}]}"#
+    );
+    let pinned = over(corpus_carrying(content))
+        .load()
+        .expect("non-strict mode skips the duplicated-dimension metric rather than refusing the whole load");
+    assert!(
+        pinned.definitions().metrics().is_empty(),
+        "the metric is dropped, not loaded with the duplicate silently collapsed"
+    );
+}
+
+/// Strict mode's counterpart to the test above: the same content hard-refuses the whole load,
+/// naming the metric and the duplicated dimension, exactly as `sutura_catalog_local`'s
+/// `a_dimension_declared_twice_is_refused_rather_than_deduplicated` asserts for its own adapter.
+#[test]
+fn a_property_declaring_one_dimension_twice_is_refused_in_strict_mode() {
     let content = concat!(
         r#"{"model":"bigquery__fct_order","measure":{"simple":{"aggregate":"sum","column":"amount_cents"}},"#,
         r#""time_column":"order_date","grains":["month"],"dimensions":["#,
@@ -675,6 +701,7 @@ fn a_property_declaring_one_dimension_twice_is_refused_rather_than_deduplicated(
         r#"{"name":"region","column":"other_code"}]}"#
     );
     let refused = over(corpus_carrying(content))
+        .with_strict(true)
         .load()
         .expect_err("one metric declaring one dimension twice is not a metric");
     assert!(

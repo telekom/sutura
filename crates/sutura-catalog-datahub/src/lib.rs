@@ -104,6 +104,7 @@ pub mod fixture;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod report;
+pub mod scope;
 #[cfg(feature = "fake")]
 pub mod test_support;
 
@@ -114,6 +115,7 @@ use parking_lot::Mutex;
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
 pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
+pub use scope::ScopeFilterError;
 
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
@@ -187,7 +189,8 @@ pub enum DataHubError {
     ///
     /// A `sources.<alias>` entry per platform is what lets a model's data system be opened at all -
     /// `docs/adr/0016` decision 7 - and the mapping is the deployment's, not this adapter's. A model
-    /// on an unmapped platform is refused rather than guessed.
+    /// on an unmapped platform is refused rather than guessed. `urn` names the specific entity that
+    /// carried the unmapped platform, the same reason [`Self::NoFields`] carries one.
     #[error("model {model} (urn {urn}) lives on platform {platform}, and no source is declared for it")]
     UnknownPlatform { model: String, platform: String, urn: String },
     /// A relationship carries no cardinality, or one this adapter cannot represent.
@@ -299,14 +302,9 @@ pub struct DataHubCatalog<R> {
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
     /// degrade and report (`github.com/telekom/sutura#2138` part a).
     strict: bool,
-    /// `catalogs[].environments` - `#2138` part c. Empty means every environment loads.
-    environments: Vec<String>,
-    /// `catalogs[].exclude_environments` - the deny-list counterpart.
-    exclude_environments: Vec<String>,
-    /// `catalogs[].urn_prefixes` - empty means every urn loads.
-    urn_prefixes: Vec<String>,
-    /// `catalogs[].exclude_urn_prefixes` - the deny-list counterpart.
-    exclude_urn_prefixes: Vec<String>,
+    /// The four `catalogs[].*` scope filters, parsed - `#2138` part c. Empty on every axis means
+    /// every dataset loads.
+    scope_filters: scope::ScopeFilters,
     /// The [`LoadReport`] from the most recent [`SemanticCatalog::load`], read back by
     /// [`Self::last_report`].
     last_report: Mutex<Option<LoadReport>>,
@@ -335,10 +333,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             reader,
             definitions_bound: DefinitionsByteBound::DEFAULT,
             strict: false,
-            environments: Vec::new(),
-            exclude_environments: Vec::new(),
-            urn_prefixes: Vec::new(),
-            exclude_urn_prefixes: Vec::new(),
+            scope_filters: scope::ScopeFilters::empty(),
             last_report: Mutex::new(None),
         }
     }
@@ -364,41 +359,47 @@ impl<R: AspectReader> DataHubCatalog<R> {
     }
 
     /// Declares the four `catalogs[].*` scope filters (`environments`, `exclude_environments`,
-    /// `urn_prefixes`, `exclude_urn_prefixes`) - `github.com/telekom/sutura#2138` part c. A
-    /// dataset a filter excludes is never offered as a model candidate - scoped out, not a
-    /// dropped or skipped element, so this applies the same way whether `strict` is set or not.
+    /// `urn_prefixes`, `exclude_urn_prefixes`) - `github.com/telekom/sutura#2138` part c.
+    /// Filtering happens after [`AspectReader::read`] (or [`AspectReader::read_with_skips`])
+    /// returns every dataset the source has - these filters are applied client-side to that
+    /// already-fetched snapshot, never pushed down into the read itself. A dataset a filter
+    /// excludes is never offered as a model candidate, the same whether `strict` is set or not,
+    /// but - unlike a dropped or skipped element - it is counted in the returned
+    /// [`LoadReport`] under [`SkipReason::OutOfScope`] rather than silently absent.
     /// `domains`/`tags` filters are out of scope here.
-    #[must_use]
+    ///
+    /// Refuses ([`ScopeFilterError`]) an empty prefix or environment, or one that is both
+    /// allowed and excluded (`environments` matches case-insensitively, so `PROD` and `prod`
+    /// count as the same environment for this check) - see [`scope::ScopeFilters::parse`].
     pub fn with_scope_filters(
         mut self,
         environments: Vec<String>,
         exclude_environments: Vec<String>,
         urn_prefixes: Vec<String>,
         exclude_urn_prefixes: Vec<String>,
-    ) -> Self {
-        self.environments = environments;
-        self.exclude_environments = exclude_environments;
-        self.urn_prefixes = urn_prefixes;
-        self.exclude_urn_prefixes = exclude_urn_prefixes;
-        self
+    ) -> Result<Self, ScopeFilterError> {
+        self.scope_filters = scope::ScopeFilters::parse(environments, exclude_environments, urn_prefixes, exclude_urn_prefixes)?;
+        Ok(self)
     }
 
     /// Whether `dataset` passes every declared scope filter - `#2138` part c. `true` when no
-    /// filter was declared on that axis.
+    /// filter was declared on that axis. Environment matching is case-insensitive
+    /// ([`scope::Environment::matches`]); urn-prefix matching is exact `str::starts_with`.
     pub(crate) fn in_scope(&self, dataset: &document::DatasetAspect) -> bool {
         let urn = dataset.urn().as_str();
         let env = dataset.urn().environment();
-        if !self.environments.is_empty() && !self.environments.iter().any(|allowed| allowed == env) {
+        let filters = &self.scope_filters;
+        if !filters.environments().is_empty() && !filters.environments().iter().any(|allowed| allowed.matches(env)) {
             return false;
         }
-        if self.exclude_environments.iter().any(|denied| denied == env) {
+        if filters.exclude_environments().iter().any(|denied| denied.matches(env)) {
             return false;
         }
-        if !self.urn_prefixes.is_empty() && !self.urn_prefixes.iter().any(|prefix| urn.starts_with(prefix.as_str())) {
+        if !filters.urn_prefixes().is_empty() && !filters.urn_prefixes().iter().any(|prefix| urn.starts_with(prefix.as_str())) {
             return false;
         }
-        if self
-            .exclude_urn_prefixes
+        if filters
+            .exclude_urn_prefixes()
             .iter()
             .any(|prefix| urn.starts_with(prefix.as_str()))
         {
@@ -444,8 +445,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let mut models = Vec::with_capacity(snapshot.datasets().len());
         for dataset in snapshot.datasets() {
             // `#2138` part c: a dataset a declared scope filter excludes is never offered as a
-            // model candidate at all, in either mode - see `Self::in_scope`'s own note.
+            // model candidate at all, in either mode - see `Self::in_scope`'s own note. It is
+            // still counted (`SkipReason::OutOfScope`), the same in strict and non-strict mode,
+            // since scoping out is not a defect `strict: true` has any reason to refuse on.
             if !self.in_scope(dataset) {
+                let subject = model_name(dataset.platform(), dataset.table());
+                skips.push(Skip::dataset(subject, dataset, None, SkipReason::OutOfScope));
                 continue;
             }
             let Some(model) = self.convert_model(dataset, &duplicate_models, &mut skips)? else {

@@ -18,23 +18,18 @@
 //! `tests/provisioned.rs`'s own header explains.
 #![cfg(all(test, feature = "http", feature = "fake"))]
 
-/// `github.com/telekom/sutura#2138` part a - the HTTP reader's own non-strict (`strict: false`)
-/// path. Each cell mutates one happy-path page from `src/test_support.rs` into exactly one of
-/// the six malformed shapes `src/http/harvest.rs` names, serves it over a REAL loopback fake,
-/// and asserts both the resulting [`Skip`]'s reason AND that the rest of the bundle survived -
-/// a `strict: true` read over the same page is refused with the matching `HttpReaderError`
-/// today, so this is the non-strict mirror rather than a new behaviour.
-#[cfg(test)]
-#[path = "http_reader/graceful_skips.rs"]
-mod graceful_skips;
-
-/// `github.com/telekom/sutura#2138` item 8 - the full `load()` pipeline's graceful-skip behaviour
-/// (empty-fields, unmapped-platform, and the combined acceptance scenario), split out so this
-/// file stays under `xtask max-lines`'s bound. See that module's own header for why it is split
-/// from `graceful_skips` rather than folded into it.
+/// The full `load()` path for `#2138`: empty fields, unmapped platform, and the acceptance scenario.
 #[cfg(test)]
 #[path = "http_reader/full_load_skips.rs"]
 mod full_load_skips;
+/// Non-strict HTTP-reader cells for `github.com/telekom/sutura#2138`: each malformed shape is skipped.
+#[cfg(test)]
+#[path = "http_reader/graceful_skips.rs"]
+mod graceful_skips;
+/// Strict-mode (`strict: true`) counterparts to `graceful_skips`, each refused by name.
+#[cfg(test)]
+#[path = "http_reader/strict_refusals.rs"]
+mod strict_refusals;
 
 #[cfg(test)]
 mod tests {
@@ -47,7 +42,7 @@ mod tests {
     use sutura_catalog_datahub::test_support::{
         DEPLOYMENT_PROPERTY, FakeServer, Scripted, dataset_page, happy_path_answers, metric_page, relationship_page,
     };
-    use sutura_catalog_datahub::{AspectReader as _, DataHubCatalog, DataHubError};
+    use sutura_catalog_datahub::{AspectReader as _, DataHubCatalog, DataHubError, Platform, RawUrn};
     use sutura_domain::identity::Secret;
     use sutura_domain::model::SourceName;
     use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog as _};
@@ -775,10 +770,12 @@ mod tests {
                 HttpReaderError::UnexpectedShape {
                     entity: "dataset",
                     field: "scrollId",
-                    ..
+                    urn: None,
+                    platform: None,
+                    endpoint: None,
                 }
             ),
-            "{}",
+            "a page-level refusal names no entity yet, got: {}",
             http_cause(&error)
         );
     }
@@ -803,17 +800,28 @@ mod tests {
             .read()
             .expect_err("a multi-column relationship side is refused");
         drop(server.finish());
-        assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::UnexpectedShape {
-                    entity: "semanticModel",
-                    field: "fromColumns",
-                    ..
-                }
-            ),
-            "expected UnexpectedShape{{entity: \"semanticModel\", field: \"fromColumns\"}}, got: {}",
-            http_cause(&error)
+        let HttpReaderError::UnexpectedShape {
+            entity,
+            field,
+            urn,
+            platform,
+            endpoint,
+        } = http_cause(&error)
+        else {
+            panic!("expected UnexpectedShape, got: {}", http_cause(&error));
+        };
+        assert_eq!(*entity, "semanticModel");
+        assert_eq!(*field, "fromColumns");
+        // `urn` names the owning semanticModel entity, never the dataset the broken `fromColumns`
+        // happens to be about - that dataset is carried separately, as `endpoint`.
+        assert_eq!(
+            urn.as_ref().map(RawUrn::as_str),
+            Some("urn:li:semanticModel:(urn:li:dataPlatform:bigquery,PROD,orders_to_customer)")
+        );
+        assert_eq!(platform.as_ref().map(Platform::as_str), Some("bigquery"));
+        assert_eq!(
+            endpoint.as_ref().map(RawUrn::as_str),
+            Some("urn:li:dataset:(urn:li:dataPlatform:bigquery,orders,PROD)")
         );
     }
 
@@ -842,18 +850,24 @@ mod tests {
             .read()
             .expect_err("a dataset with no schemaMetadata aspect is refused");
         drop(server.finish());
-        assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::UnexpectedShape {
-                    entity: "dataset",
-                    field: "schemaMetadata.value.fields",
-                    ..
-                }
-            ),
-            "expected UnexpectedShape{{entity: \"dataset\", field: \"schemaMetadata.value.fields\"}}, got: {}",
-            http_cause(&error)
+        let HttpReaderError::UnexpectedShape {
+            entity,
+            field,
+            urn,
+            platform,
+            endpoint,
+        } = http_cause(&error)
+        else {
+            panic!("expected UnexpectedShape, got: {}", http_cause(&error));
+        };
+        assert_eq!(*entity, "dataset");
+        assert_eq!(*field, "schemaMetadata.value.fields");
+        assert_eq!(
+            urn.as_ref().map(RawUrn::as_str),
+            Some("urn:li:dataset:(urn:li:dataPlatform:bigquery,orders,PROD)")
         );
+        assert_eq!(platform.as_ref().map(Platform::as_str), Some("bigquery"));
+        assert_eq!(endpoint.as_ref().map(RawUrn::as_str), None);
     }
 
     /// A userinfo endpoint is refused at PARSE - [`Endpoint::parse`] returns

@@ -76,6 +76,12 @@ pub enum SkipReason {
     /// [`Self::RelationshipOutOfScopeModel`].
     #[error("the metric names model {model}, which a scope filter excluded")]
     MetricOutOfScopeModel { model: ModelName },
+    /// A dataset a declared scope filter excluded (`github.com/telekom/sutura#2138` part c) -
+    /// never offered as a model candidate, but counted here rather than left absent with no
+    /// trace. The same in strict and non-strict mode: scoping out is a deployment choice, not a
+    /// defect `strict: true` has reason to refuse on.
+    #[error("a scope filter excluded this dataset")]
+    OutOfScope,
 }
 
 impl SkipReason {
@@ -103,6 +109,7 @@ impl SkipReason {
             Self::MetricDroppedModel { .. } => "metric_dropped_model",
             Self::RelationshipOutOfScopeModel { .. } => "relationship_out_of_scope_model",
             Self::MetricOutOfScopeModel { .. } => "metric_out_of_scope_model",
+            Self::OutOfScope => "out_of_scope",
         }
     }
 }
@@ -220,6 +227,9 @@ pub enum SkippedEntity {
     },
     /// An entity whose own urn text did not parse - see [`RawUrn`]'s own limitation note.
     Unparsed(RawUrn),
+    /// An entity carrying no `urn` field at all - told apart from `Unparsed` so a report never
+    /// shows fabricated placeholder text standing in for an identity nothing was actually read.
+    NoUrn,
 }
 
 impl core::fmt::Display for SkippedEntity {
@@ -234,6 +244,7 @@ impl core::fmt::Display for SkippedEntity {
                 to.as_ref().map_or("?", DatasetUrn::as_str)
             ),
             Self::Unparsed(raw) => write!(f, "{raw}"),
+            Self::NoUrn => write!(f, "(no urn)"),
         }
     }
 }
@@ -417,15 +428,25 @@ impl LoadReport {
         self.examples.get(..end).unwrap_or(&[])
     }
 
-    /// Logs a fresh load: one summary line naming the catalog, the total, the per-reason counts
-    /// and a bounded offender list, with a trailing `"+N more"` marker when `total` exceeds the
-    /// retained examples, so the line itself says it was truncated rather than silently stopping
-    /// at [`DEFAULT_OFFENDER_LIMIT`]. Quiet when nothing was skipped.
+    /// Logs a fresh load: one line per retained offender (bounded at
+    /// [`DEFAULT_OFFENDER_LIMIT`], naming its urn, platform, element path and reason), followed by
+    /// one summary line naming the catalog, the total and the per-reason counts, with a trailing
+    /// `"+N more"` marker when `total` exceeds the retained examples, so the summary itself says it
+    /// was truncated rather than silently stopping at [`DEFAULT_OFFENDER_LIMIT`]. Quiet when
+    /// nothing was skipped.
     pub(crate) fn log_startup(&self, catalog: &SourceName) {
         if self.is_empty() {
             return;
         }
         let shown = self.offenders(DEFAULT_OFFENDER_LIMIT);
+        for skip in shown {
+            tracing::warn!(
+                catalog = %catalog,
+                skip = %skip,
+                reason = skip.reason().code(),
+                "DataHub catalog element skipped"
+            );
+        }
         let mut offenders: Vec<String> = shown.iter().map(ToString::to_string).collect();
         let hidden = self.total.saturating_sub(shown.len());
         if hidden > 0 {
@@ -440,16 +461,20 @@ impl LoadReport {
         );
     }
 
-    /// Logs a refresh: whether anything changed is decided from `counts` - exact per-reason
-    /// tallies, never bounded by retained storage - not from the retained examples. A skip whose
-    /// reason changed shows up here too: it decrements its old code's count and increments its
-    /// new one, same as a plain clear-and-break would, so "changed-reason" needs no separate
-    /// detection at the count level. Quiet when every count matches `previous`.
+    /// Logs a refresh: whether anything changed is decided from BOTH the exact per-reason
+    /// `counts` AND the retained example identities - a swap where one example clears and a
+    /// different one newly breaks under the SAME code leaves that code's count unchanged, so
+    /// counts alone would miss it. A skip whose reason changed shows up in the count deltas too:
+    /// it decrements its old code's count and increments its new one, same as a plain
+    /// clear-and-break would, so "changed-reason" needs no separate detection at the count level.
+    /// Quiet only when every count matches `previous` AND no retained example appeared, dropped
+    /// out, or changed reason.
     ///
     /// The per-reason deltas are always exact. The `new`/`changed`/`cleared` example lines are
     /// best-effort, drawn only from each report's retained [`DEFAULT_OFFENDER_LIMIT`] examples: a
     /// skip that persists outside both reports' retained examples contributes to the counts above
-    /// but is named in none of the three lists.
+    /// but is named in none of the three lists - and so cannot by itself trigger a log line here,
+    /// since its own swap (if any) is invisible past the retention bound.
     pub(crate) fn log_refresh(&self, catalog: &SourceName, previous: &Self) {
         let mut newly_broken: BTreeMap<&'static str, usize> = BTreeMap::new();
         for (code, count) in &self.counts {
@@ -464,9 +489,6 @@ impl LoadReport {
             if *before > now {
                 cleared_counts.insert(code, before - now);
             }
-        }
-        if newly_broken.is_empty() && cleared_counts.is_empty() {
-            return;
         }
 
         let previous_by_label: BTreeMap<&str, &SkipReason> = previous
@@ -491,6 +513,15 @@ impl LoadReport {
             .map(Skip::label)
             .collect();
 
+        if newly_broken.is_empty()
+            && cleared_counts.is_empty()
+            && new_examples.is_empty()
+            && changed_examples.is_empty()
+            && cleared_examples.is_empty()
+        {
+            return;
+        }
+
         tracing::warn!(
             catalog = %catalog,
             newly_broken = ?newly_broken,
@@ -499,7 +530,7 @@ impl LoadReport {
             new_examples = ?new_examples,
             changed_examples = ?changed_examples,
             cleared_examples = ?cleared_examples,
-            "DataHub catalog refresh skip counts changed"
+            "DataHub catalog refresh skips changed"
         );
     }
 }

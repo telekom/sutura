@@ -199,3 +199,83 @@ fn a_metric_with_no_metric_info_or_no_dialects_is_skipped_by_default() {
         assert_eq!(survivors.metrics, 0);
     }
 }
+
+#[test]
+fn a_dataset_urn_missing_its_environment_segment_is_skipped_by_default() {
+    let mut dataset = dataset_page();
+    // Two segments only - platform and name, no environment - so `split_dataset_urn` refuses it
+    // the same way `DatasetUrn::parse` would.
+    dataset["entities"][0]["urn"] = json!("urn:li:dataset:(urn:li:dataPlatform:bigquery,orders)");
+    let (survivors, skips) = skips_over(&dataset, &relationship_page(), &metric_page());
+    // Two skips: the malformed urn itself, and the relationship that names the now-dropped
+    // `orders` urn, which dangles and is dropped too - the same cascade
+    // `a_relationship_endpoint_naming_a_dataset_this_read_did_not_return_is_skipped_by_default`
+    // exercises directly.
+    assert_eq!(skips.len(), 2, "{skips:?}");
+    assert!(
+        skips.iter().any(|skip| skip.reason()
+            == &SkipReason::MalformedEntity {
+                entity: "dataset",
+                field: "urn",
+            }),
+        "{skips:?}"
+    );
+    assert!(
+        skips
+            .iter()
+            .any(|skip| matches!(skip.reason(), SkipReason::DanglingRelationshipEndpoint { .. })),
+        "{skips:?}"
+    );
+    assert_eq!(survivors.datasets, 1, "only customers survives");
+    assert_eq!(
+        survivors.relationships, 0,
+        "the relationship names the dropped orders urn, so it dangles and is dropped too"
+    );
+    assert_eq!(survivors.metrics, 1);
+}
+
+#[test]
+fn a_relationship_with_no_name_field_is_skipped_by_default() {
+    let mut relationship = relationship_page();
+    drop(
+        relationship["entities"][0]["semanticModelInfo"]["value"]["relationships"][0]
+            .as_object_mut()
+            .expect("a relationship element is an object")
+            .remove("name"),
+    );
+    let (survivors, skips) = skips_over(&dataset_page(), &relationship, &metric_page());
+    assert_eq!(skips.len(), 1, "{skips:?}");
+    assert_eq!(
+        skips[0].reason(),
+        &SkipReason::MalformedEntity {
+            entity: "semanticModel",
+            field: "semanticModelInfo.value.relationships[].name",
+        }
+    );
+    assert_eq!(survivors.datasets, 2);
+    assert_eq!(survivors.relationships, 0);
+    assert_eq!(survivors.metrics, 1);
+}
+
+#[test]
+fn a_semantic_model_entity_with_no_semantic_model_info_value_is_skipped_by_default() {
+    let mut relationship = relationship_page();
+    drop(
+        relationship["entities"][0]
+            .as_object_mut()
+            .expect("a semanticModel entity is an object")
+            .remove("semanticModelInfo"),
+    );
+    let (survivors, skips) = skips_over(&dataset_page(), &relationship, &metric_page());
+    assert_eq!(skips.len(), 1, "{skips:?}");
+    assert_eq!(
+        skips[0].reason(),
+        &SkipReason::MalformedEntity {
+            entity: "semanticModel",
+            field: "semanticModelInfo.value",
+        }
+    );
+    assert_eq!(survivors.datasets, 2);
+    assert_eq!(survivors.relationships, 0);
+    assert_eq!(survivors.metrics, 1);
+}

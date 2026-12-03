@@ -145,8 +145,8 @@ fn a_fields_empty_dataset_is_skipped_and_reported_a_valid_one_still_loads() {
     );
 }
 
-/// `strict: true` reproduces today's hard refusal on the same `fields: []` dataset, now naming the
-/// dataset's own urn and platform rather than only the derived model name
+/// `strict: true` refuses the same `fields: []` dataset non-strict mode would skip, and the
+/// refusal names the dataset's own urn and platform, not only the derived model name
 /// (`github.com/telekom/sutura#2138` part a, a strict error must name the record to act on).
 #[test]
 fn strict_mode_reproduces_the_hard_refusal_on_a_fields_empty_dataset() {
@@ -618,8 +618,8 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
     let rendered = sink.contents();
     let line = rendered
         .lines()
-        .find(|line| line.contains("DataHub catalog refresh skip counts changed"))
-        .expect("the refresh logs a skip-counts-changed line");
+        .find(|line| line.contains("DataHub catalog refresh skips changed"))
+        .expect("the refresh logs a skips-changed line");
     let parsed: serde_json::Value = serde_json::from_str(line).expect("the captured line is one JSON object");
     // Bunyan renders each `?`-formatted field as a string holding `Debug`'s own `{"k": v}`
     // syntax, which happens to be valid JSON - parsed again rather than matched as a substring.
@@ -631,11 +631,10 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
     assert_eq!(cleared["invalid_column"], 1, "{parsed}");
 }
 
-/// A refresh whose per-reason counts are unchanged - even though the specific skipped column
-/// differs from the first load - stays quiet: the diff is over counts, not identities
-/// (`github.com/telekom/sutura#2138` part b correction).
+/// A refresh whose snapshot is byte-for-byte identical to the first load's stays quiet: nothing
+/// changed, by either count or identity (`github.com/telekom/sutura#2138` part b).
 #[test]
-fn a_refresh_with_no_count_change_stays_quiet() {
+fn an_identical_refresh_stays_quiet() {
     let mut catalog = over(Snapshot::new(
         vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
         Vec::new(),
@@ -655,8 +654,78 @@ fn a_refresh_with_no_count_change_stays_quiet() {
     });
     let rendered = sink.contents();
     assert!(
-        !rendered.contains("DataHub catalog refresh skip counts changed"),
-        "an identical count should not be logged as a change: {rendered}"
+        !rendered.contains("DataHub catalog refresh skips changed"),
+        "an identical refresh should not be logged as a change: {rendered}"
+    );
+}
+
+/// A refresh that swaps WHICH column is bad, while the per-reason counts stay exactly the same
+/// (one `invalid_column` clears, a different one newly breaks, net zero), is still logged: the
+/// diff is over counts AND retained example identities, not counts alone, so a swap under one
+/// unchanged code is not silently dropped (`github.com/telekom/sutura#2138` part b correction).
+#[test]
+fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged() {
+    let mut catalog = over(Snapshot::new(
+        vec![dataset(
+            "fct_order",
+            &["amount_cents", "first bad col"],
+            "Net revenue orders.",
+        )],
+        Vec::new(),
+        Vec::new(),
+    ));
+    catalog.load().expect("the first load skips the one bad column");
+
+    catalog.reader.0 = Snapshot::new(
+        vec![dataset(
+            "fct_order",
+            &["amount_cents", "second bad col"],
+            "Net revenue orders.",
+        )],
+        Vec::new(),
+        Vec::new(),
+    );
+
+    let (sink, subscriber) = captured();
+    tracing::subscriber::with_default(subscriber, || {
+        catalog.load().expect("the refresh still loads the model");
+    });
+    let rendered = sink.contents();
+    let line = rendered
+        .lines()
+        .find(|line| line.contains("DataHub catalog refresh skips changed"))
+        .expect("a count-neutral identity swap is still logged as a change");
+    let parsed: serde_json::Value = serde_json::from_str(line).expect("the captured line is one JSON object");
+    // Bunyan renders each `?`-formatted field as a string holding `Debug`'s own `{"k": v}`
+    // syntax, which happens to be valid JSON - parsed again rather than matched as a substring.
+    let newly_broken: serde_json::Value =
+        serde_json::from_str(parsed["newly_broken"].as_str().expect("a string field")).expect("valid JSON");
+    let cleared: serde_json::Value =
+        serde_json::from_str(parsed["cleared"].as_str().expect("a string field")).expect("valid JSON");
+    assert!(
+        newly_broken.get("invalid_column").is_none(),
+        "{parsed} the count did not change"
+    );
+    assert!(cleared.get("invalid_column").is_none(), "{parsed} the count did not change");
+    let new_examples: serde_json::Value =
+        serde_json::from_str(parsed["new_examples"].as_str().expect("a string field")).expect("valid JSON");
+    assert!(
+        new_examples
+            .as_array()
+            .expect("an array field")
+            .iter()
+            .any(|v| v.as_str().unwrap_or("").contains("second bad col")),
+        "{parsed}"
+    );
+    let cleared_examples: serde_json::Value =
+        serde_json::from_str(parsed["cleared_examples"].as_str().expect("a string field")).expect("valid JSON");
+    assert!(
+        cleared_examples
+            .as_array()
+            .expect("an array field")
+            .iter()
+            .any(|v| v.as_str().unwrap_or("").contains("first bad col")),
+        "{parsed}"
     );
 }
 
@@ -718,5 +787,58 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
         "each offender line names the urn (not just the derived label), platform, element path \
          and reason: {}",
         offenders[0]
+    );
+}
+
+/// The first load emits one line PER retained offender, in addition to the summary line - bounded
+/// at [`crate::DEFAULT_OFFENDER_LIMIT`] rather than one line per skip, so a catalog with many bad
+/// columns still produces a bounded number of log lines (`github.com/telekom/sutura#2138` part b,
+/// the startup log's own offender detail).
+#[test]
+fn a_startup_log_also_lines_one_entry_per_offender_bounded() {
+    let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
+        .map(|i| format!("bad col {i}"))
+        .collect();
+    let mut columns: Vec<&str> = vec!["amount_cents"];
+    columns.extend(bad_columns.iter().map(String::as_str));
+    let catalog = over(Snapshot::new(
+        vec![dataset("fct_order", &columns, "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    ));
+
+    let (sink, subscriber) = captured();
+    tracing::subscriber::with_default(subscriber, || {
+        catalog.load().expect("the one good column still loads");
+    });
+    let rendered = sink.contents();
+    let per_offender_lines: Vec<&str> = rendered
+        .lines()
+        .filter(|line| line.contains("DataHub catalog element skipped"))
+        .collect();
+    assert_eq!(
+        per_offender_lines.len(),
+        crate::DEFAULT_OFFENDER_LIMIT,
+        "one line per retained offender, bounded by the retention limit, not the full total: {per_offender_lines:?}"
+    );
+    let first: serde_json::Value =
+        serde_json::from_str(per_offender_lines[0]).expect("each per-offender line is one JSON object");
+    assert_eq!(first["reason"], "invalid_column", "{first}");
+    assert!(
+        first["skip"]
+            .as_str()
+            .expect("a string field")
+            .contains("bigquery__fct_order"),
+        "the per-offender line names the urn too: {first}"
+    );
+
+    let summary_lines: Vec<&str> = rendered
+        .lines()
+        .filter(|line| line.contains("DataHub catalog loaded with skipped elements"))
+        .collect();
+    assert_eq!(
+        summary_lines.len(),
+        1,
+        "the per-offender lines are in ADDITION to the one summary line, not a replacement: {summary_lines:?}"
     );
 }

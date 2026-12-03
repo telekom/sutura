@@ -108,8 +108,8 @@ fn an_empty_fields_array_over_http_is_skipped_as_no_fields_not_fatal() {
 /// half of the same scenario.
 ///
 /// RED/GREEN mutation: in `convert.rs::convert_model`, change the non-strict branch to `return
-/// Ok(None)` without pushing a `Skip` - this cell's report-length assertion goes red even though
-/// the load itself still "succeeds".
+/// Ok(None)` without pushing a `Skip` - this cell's `report.skips().iter().any(...)` assertion
+/// goes red (an empty `[]`) even though the load itself still "succeeds".
 #[test]
 fn an_unmapped_platform_dataset_over_http_is_skipped_as_unmapped_platform_not_fatal() {
     let mut dataset = dataset_page();
@@ -208,14 +208,14 @@ fn fields_empty_and_unmapped_platform_both_named_by_urn_while_the_valid_dataset_
         .lines()
         .find(|line| line.contains("DataHub catalog loaded with skipped elements"))
         .expect("the startup line is logged");
+    // Each skip is named by its urn and carries its own reason next to it, not just the summary
+    // `counts = {...}` field (which holds the reason codes whether or not the entries do).
     assert!(
-        line.contains("urn:li:dataset:(urn:li:dataPlatform:bigquery,orders,PROD)"),
-        "the no-fields skip is named by urn: {line}"
+        line.contains("[urn:li:dataset:(urn:li:dataPlatform:bigquery,orders,PROD)]: no readable fields remained"),
+        "the no-fields skip's own offender entry must carry its reason: {line}"
     );
     assert!(
-        line.contains("urn:li:dataset:(urn:li:dataPlatform:postgres,customers,PROD)"),
-        "the unmapped-platform skip is named by urn: {line}"
+        line.contains("[urn:li:dataset:(urn:li:dataPlatform:postgres,customers,PROD)]: platform postgres has no declared source"),
+        "the unmapped-platform skip's own offender entry must carry its reason: {line}"
     );
-    assert!(line.contains("no_fields"), "{line}");
-    assert!(line.contains("unmapped_platform"), "{line}");
 }

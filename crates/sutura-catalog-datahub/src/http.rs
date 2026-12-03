@@ -133,7 +133,7 @@ pub use sutura_http_client::{
 };
 
 use crate::document::{DatasetAspect, MetricAspect, RelationshipAspect, Snapshot};
-use crate::{AspectReader, DataHubError, Skip, SkippedSnapshot};
+use crate::{AspectReader, DataHubError, ElementPath, Platform, RawUrn, Skip, SkipReason, SkippedSnapshot};
 
 /// Why one of the three entity reads did not produce the aspects it names.
 ///
@@ -183,18 +183,25 @@ pub enum HttpReaderError {
     /// **Refused rather than guessed** - see the module header on which of the three entity shapes
     /// this applies to. `field` is a dotted path (`"schemaMetadata.value.fields[].fieldPath"`) so a
     /// refusal names exactly where the document stopped matching this reader's expectation.
-    /// `urn` and `platform` name the specific record that refused: a deployment with hundreds of
-    /// datasets cannot act on "a dataset's `schemaMetadata.value.fields` was unexpected" alone.
-    /// Either is `"<missing urn>"`/`"<unknown>"` when the defect is at the page level (no single
-    /// record to blame yet) or when the very field that would have carried it is what is missing.
+    /// `urn` and `platform` name the entity that owns the refused field - `None` when the defect is
+    /// at the page level (no single record to blame yet) or when the very field that would have
+    /// carried the entity's own urn is what is missing, never a sentinel string a caller could
+    /// mistake for a real urn. `endpoint` is set only for a `semanticModel` relationship's `from`/
+    /// `to`/column refusal, and names the RELATED dataset urn the broken field was about - distinct
+    /// from `urn`, the semanticModel's own, so a message never reads as if a dataset's urn were the
+    /// semanticModel's.
     #[error(
-        "the {entity} entity's {field} was not present, or not the shape this reader expects (urn {urn}, platform {platform})"
+        "the {entity} entity's {field} was not present, or not the shape this reader expects (urn {}, platform {}{})",
+        urn.as_ref().map_or("<missing urn>", RawUrn::as_str),
+        platform.as_ref().map_or("<unknown>", Platform::as_str),
+        endpoint.as_ref().map_or_else(String::new, |urn| format!(", endpoint dataset {urn}"))
     )]
     UnexpectedShape {
         entity: &'static str,
         field: &'static str,
-        urn: String,
-        platform: String,
+        urn: Option<RawUrn>,
+        platform: Option<Platform>,
+        endpoint: Option<RawUrn>,
     },
     /// A relationship endpoint names a dataset urn this read did not return, so it joins no model:
     /// an endpoint resolves only through the exact urn its model was read from.
@@ -395,8 +402,9 @@ impl HttpAspectReader {
                 return Err(HttpReaderError::UnexpectedShape {
                     entity,
                     field: "scrollId",
-                    urn: String::from("<missing urn>"),
-                    platform: String::from("<unknown>"),
+                    urn: None,
+                    platform: None,
+                    endpoint: None,
                 });
             }
         };
@@ -409,11 +417,12 @@ impl HttpAspectReader {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             // A page-level defect, not a single record's - there is no entity to blame yet.
-            .ok_or(HttpReaderError::UnexpectedShape {
+            .ok_or_else(|| HttpReaderError::UnexpectedShape {
                 entity,
                 field: "entities",
-                urn: String::from("<missing urn>"),
-                platform: String::from("<unknown>"),
+                urn: None,
+                platform: None,
+                endpoint: None,
             })
     }
 
@@ -490,23 +499,39 @@ impl HttpAspectReader {
         let mut relationships = Vec::new();
         self.read_pages(budget, ENTITY, &["semanticModelInfo"], |entities| {
             for entity in entities {
+                const VALUE_FIELD: &str = "semanticModelInfo.value";
                 // The `semanticModel` entity's own urn - distinct from any dataset urn it relates,
                 // read straight off the entity rather than threaded in, since it is already here.
-                let entity_urn = entity.get("urn").and_then(Value::as_str).unwrap_or("<missing urn>");
-                let info = entity.get("semanticModelInfo").and_then(|aspect| aspect.get("value")).ok_or(
-                    HttpReaderError::UnexpectedShape {
-                        entity: ENTITY,
-                        field: "semanticModelInfo.value",
-                        urn: entity_urn.to_owned(),
-                        platform: String::from("<unknown>"),
-                    },
-                )?;
+                let entity_urn = entity.get("urn").and_then(Value::as_str);
+                let Some(info) = entity.get("semanticModelInfo").and_then(|aspect| aspect.get("value")) else {
+                    if strict {
+                        return Err(HttpReaderError::UnexpectedShape {
+                            entity: ENTITY,
+                            field: VALUE_FIELD,
+                            urn: entity_urn.map(RawUrn::new),
+                            platform: None,
+                            endpoint: None,
+                        });
+                    }
+                    let (urn, skip_entity) = urn_or_unparsed(entity);
+                    skips.push(Skip::new(
+                        urn.unwrap_or_else(|| skip_entity.to_string()),
+                        skip_entity,
+                        None,
+                        Some(ElementPath::new(VALUE_FIELD)),
+                        SkipReason::MalformedEntity {
+                            entity: ENTITY,
+                            field: VALUE_FIELD,
+                        },
+                    ));
+                    continue;
+                };
                 let list = info
                     .get("relationships")
                     .and_then(Value::as_array)
                     .map_or_default(Vec::as_slice);
                 for relationship in list {
-                    if let Some(aspect) = harvest_relationship(relationship, read, strict, skips)? {
+                    if let Some(aspect) = harvest_relationship(relationship, read, strict, skips, entity_urn)? {
                         relationships.push(aspect);
                     }
                 }
@@ -566,7 +591,7 @@ impl AspectReader for HttpAspectReader {
 }
 
 mod harvest;
-use harvest::{harvest_dataset, harvest_metric, harvest_relationship};
+use harvest::{harvest_dataset, harvest_metric, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]
 mod tests;

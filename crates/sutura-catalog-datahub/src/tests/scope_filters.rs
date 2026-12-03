@@ -1,7 +1,8 @@
 //! The `environments`/`exclude_environments`/`urn_prefixes`/`exclude_urn_prefixes` scope filters
 //! (`github.com/telekom/sutura#2138` part c): a dataset a declared filter excludes is scoped out -
-//! never offered as a model candidate, with no `Skip`/`LoadReport` entry, the same in strict and
-//! non-strict mode. `domains`/`tags` filters are explicitly out of scope and are not tested here.
+//! never offered as a model candidate, but counted in the `LoadReport` under
+//! `SkipReason::OutOfScope`, the same in strict and non-strict mode. `domains`/`tags` filters are
+//! explicitly out of scope and are not tested here.
 
 use super::*;
 use crate::document::DatasetUrn;
@@ -18,8 +19,10 @@ fn two_environments() -> Snapshot {
 }
 
 #[test]
-fn an_environments_allow_list_keeps_only_the_matching_dataset_with_no_report_entry() {
-    let catalog = over(two_environments()).with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new());
+fn an_environments_allow_list_keeps_only_the_matching_dataset_and_counts_the_rest() {
+    let catalog = over(two_environments())
+        .with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new())
+        .expect("a single allow-listed environment is a usable filter");
     let pinned = catalog.load().expect("the in-scope dataset still loads");
     assert_eq!(
         pinned
@@ -31,15 +34,19 @@ fn an_environments_allow_list_keeps_only_the_matching_dataset_with_no_report_ent
         ["bigquery__fct_order"],
         "only the PROD dataset becomes a model"
     );
-    assert!(
-        catalog.last_report().expect("a report always exists after a load").is_empty(),
-        "a scoped-out dataset is not a skip - it is never offered as a candidate at all"
+    let report = catalog.last_report().expect("a report always exists after a load");
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("out_of_scope", 1)]),
+        "the DEV dataset is scoped out, not a skip, but still counted"
     );
 }
 
 #[test]
-fn an_exclude_environments_deny_list_drops_the_matching_dataset_with_no_report_entry() {
-    let catalog = over(two_environments()).with_scope_filters(Vec::new(), vec![String::from("DEV")], Vec::new(), Vec::new());
+fn an_exclude_environments_deny_list_drops_the_matching_dataset_and_counts_it() {
+    let catalog = over(two_environments())
+        .with_scope_filters(Vec::new(), vec![String::from("DEV")], Vec::new(), Vec::new())
+        .expect("a single deny-listed environment is a usable filter");
     let pinned = catalog.load().expect("the non-excluded dataset still loads");
     assert_eq!(
         pinned
@@ -51,20 +58,40 @@ fn an_exclude_environments_deny_list_drops_the_matching_dataset_with_no_report_e
         ["bigquery__fct_order"],
         "the DEV dataset is excluded, PROD is kept"
     );
-    assert!(
-        catalog.last_report().expect("a report always exists after a load").is_empty(),
-        "a scoped-out dataset is not a skip"
+    let report = catalog.last_report().expect("a report always exists after a load");
+    assert_eq!(report.counts(), std::collections::BTreeMap::from([("out_of_scope", 1)]));
+}
+
+/// `exclude_environments` matches case-insensitively ([`crate::scope::Environment::matches`]): a
+/// deny-list entry spelled `dev` still excludes a urn whose own environment token is `DEV`.
+#[test]
+fn an_exclude_environments_entry_matches_a_differently_cased_dataset_environment() {
+    let catalog = over(two_environments())
+        .with_scope_filters(Vec::new(), vec![String::from("dev")], Vec::new(), Vec::new())
+        .expect("a single deny-listed environment is a usable filter");
+    let pinned = catalog.load().expect("the non-excluded dataset still loads");
+    assert_eq!(
+        pinned
+            .definitions()
+            .models()
+            .keys()
+            .map(ModelName::to_string)
+            .collect::<Vec<_>>(),
+        ["bigquery__fct_order"],
+        "the DEV dataset is excluded despite the lower-case filter spelling"
     );
 }
 
 #[test]
 fn a_urn_prefixes_allow_list_keeps_only_the_matching_dataset() {
-    let catalog = over(two_environments()).with_scope_filters(
-        Vec::new(),
-        Vec::new(),
-        vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct")],
-        Vec::new(),
-    );
+    let catalog = over(two_environments())
+        .with_scope_filters(
+            Vec::new(),
+            Vec::new(),
+            vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct")],
+            Vec::new(),
+        )
+        .expect("a single allow-listed urn prefix is a usable filter");
     let pinned = catalog.load().expect("the matching-prefix dataset still loads");
     assert_eq!(
         pinned
@@ -75,17 +102,20 @@ fn a_urn_prefixes_allow_list_keeps_only_the_matching_dataset() {
             .collect::<Vec<_>>(),
         ["bigquery__fct_order"]
     );
-    assert!(catalog.last_report().expect("a report always exists after a load").is_empty());
+    let report = catalog.last_report().expect("a report always exists after a load");
+    assert_eq!(report.counts(), std::collections::BTreeMap::from([("out_of_scope", 1)]));
 }
 
 #[test]
 fn an_exclude_urn_prefixes_deny_list_drops_the_matching_dataset() {
-    let catalog = over(two_environments()).with_scope_filters(
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,dim")],
-    );
+    let catalog = over(two_environments())
+        .with_scope_filters(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,dim")],
+        )
+        .expect("a single deny-listed urn prefix is a usable filter");
     let pinned = catalog.load().expect("the non-excluded dataset still loads");
     assert_eq!(
         pinned
@@ -96,7 +126,8 @@ fn an_exclude_urn_prefixes_deny_list_drops_the_matching_dataset() {
             .collect::<Vec<_>>(),
         ["bigquery__fct_order"]
     );
-    assert!(catalog.last_report().expect("a report always exists after a load").is_empty());
+    let report = catalog.last_report().expect("a report always exists after a load");
+    assert_eq!(report.counts(), std::collections::BTreeMap::from([("out_of_scope", 1)]));
 }
 
 /// No filter declared on an axis means every dataset on that axis loads - the empty-is-permissive
@@ -115,6 +146,7 @@ fn no_filters_declared_keeps_every_dataset() {
 fn scope_filters_apply_the_same_way_in_strict_mode() {
     let catalog = over(two_environments())
         .with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new())
+        .expect("a single allow-listed environment is a usable filter")
         .with_strict(true);
     let pinned = catalog
         .load()
@@ -158,7 +190,9 @@ fn a_relationship_naming_a_scoped_out_models_name_is_skipped_the_rest_loads() {
         )],
         Vec::new(),
     );
-    let catalog = over(snapshot).with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new());
+    let catalog = over(snapshot)
+        .with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new())
+        .expect("a single allow-listed environment is a usable filter");
     let pinned = catalog.load().expect("the order model still loads without its relationship");
     assert_eq!(pinned.definitions().models().len(), 1, "only the in-scope model survives");
     assert_eq!(
@@ -169,7 +203,7 @@ fn a_relationship_naming_a_scoped_out_models_name_is_skipped_the_rest_loads() {
     let report = catalog.last_report().expect("a load that skipped something reports it");
     assert_eq!(
         report.counts(),
-        std::collections::BTreeMap::from([("relationship_out_of_scope_model", 1)])
+        std::collections::BTreeMap::from([("out_of_scope", 1), ("relationship_out_of_scope_model", 1)])
     );
     let cascade = report
         .skips()
@@ -215,7 +249,9 @@ fn a_metric_naming_a_scoped_out_models_name_is_skipped_the_rest_loads() {
             ),
         )],
     );
-    let catalog = over(snapshot).with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new());
+    let catalog = over(snapshot)
+        .with_scope_filters(vec![String::from("PROD")], Vec::new(), Vec::new(), Vec::new())
+        .expect("a single allow-listed environment is a usable filter");
     let pinned = catalog.load().expect("the load still succeeds with the metric dropped");
     assert_eq!(
         pinned.definitions().metrics().len(),
@@ -225,7 +261,7 @@ fn a_metric_naming_a_scoped_out_models_name_is_skipped_the_rest_loads() {
     let report = catalog.last_report().expect("a load that skipped something reports it");
     assert_eq!(
         report.counts(),
-        std::collections::BTreeMap::from([("metric_out_of_scope_model", 1)])
+        std::collections::BTreeMap::from([("metric_out_of_scope_model", 1), ("out_of_scope", 1)])
     );
     let cascade = report
         .skips()

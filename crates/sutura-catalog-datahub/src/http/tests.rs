@@ -45,7 +45,7 @@ fn two_datasets_with_one_last_segment_are_both_read() {
 fn endpoint_after_one_read(to: &str) -> Result<EndpointModel, HttpReaderError> {
     let mut read = BTreeSet::new();
     drop(harvest(&entity("acme.sales.orders"), &mut read)?);
-    one_endpoint(&json!({ "to": to }), "to", &read)
+    one_endpoint(&json!({ "to": to }), "to", &read, None)
 }
 
 fn assert_not_read(to: &str) {
@@ -90,7 +90,7 @@ fn an_endpoint_on_each_platform_joins_the_model_read_from_its_own_urn() {
         .expect("the postgres dataset is read"),
     );
     let joined = |to: &str| {
-        one_endpoint(&json!({ "to": to }), "to", &read)
+        one_endpoint(&json!({ "to": to }), "to", &read, None)
             .expect("a read urn joins its model")
             .0
     };

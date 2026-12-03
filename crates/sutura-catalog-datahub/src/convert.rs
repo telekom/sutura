@@ -5,7 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sutura_domain::catalog::{Audience, Column, ColumnType, Description, JoinKey, JoinKeys, Metric, Model, Relationship};
+use sutura_domain::catalog::{
+    Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model, Relationship,
+};
 use sutura_domain::model::{ColumnName, JoinType, MetricName, ModelName, QualifiedTable, RelationshipName};
 
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
@@ -373,6 +375,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
     }
 
     /// One `SemanticModelRelationship` into a [`Relationship`].
+    ///
+    /// **No field read here is security-relevant today**: a relationship carries only shape - an
+    /// origin, a target and a cardinality - none of which narrows or widens what a caller sees. The
+    /// day a column-level restriction or an allowlist-relevant property is read from `DataHub` for a
+    /// relationship, its own refusal must drop the whole relationship rather than degrade, and this
+    /// comment is where that carve-out belongs.
     pub(crate) fn convert_relationship(relationship: &RelationshipAspect) -> Result<Relationship, DataHubError> {
         let name = Self::identifier(
             relationship.name(),
@@ -452,6 +460,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// one bad dimension is dropped and the rest kept (`github.com/telekom/sutura#2138` part a). A
     /// broken `sutura` property body, identifier or metric-level structural failure still skips
     /// the whole metric (there is no partial metric), and is reported rather than refused.
+    ///
+    /// **No field read here is security-relevant today**: this function reads no field that
+    /// decides who may see the result - the metric's [`Audience`] is fixed to `Open` below rather
+    /// than read from `DataHub` (see the comment on that construction). The day a restricted-
+    /// audience property is read, its own refusal must skip the whole metric rather than degrade,
+    /// and this comment is where that carve-out belongs.
     pub(crate) fn convert_metric(
         metric: &document::MetricAspect,
         property: &document::SuturaProperty,
@@ -543,7 +557,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     return Err(DataHubError::Description { on: subject, cause });
                 }
                 skips.push(Skip::metric(
-                    subject,
+                    subject.clone(),
                     metric,
                     Some(ElementPath::new("description")),
                     SkipReason::InvalidMetricDescription,
@@ -552,7 +566,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             }
         };
 
-        Metric::new(
+        match Metric::new(
             name,
             model,
             content.measure().clone(),
@@ -567,9 +581,28 @@ impl<R: AspectReader> DataHubCatalog<R> {
             // rather than invented. A restricted DataHub-sourced metric needs a property this
             // adapter does not read today.
             Audience::Open,
-        )
-        .map(Some)
-        .map_err(|cause| DataHubError::Inconsistent { cause })
+        ) {
+            Ok(metric) => Ok(Some(metric)),
+            Err(cause) if strict => Err(DataHubError::Inconsistent { cause }),
+            // `Metric::new` only ever refuses over its own declared dimensions - a duplicated
+            // name or two dimensions sharing one label - so the element path names the offending
+            // dimension; any future cause this adapter does not yet know falls back to a neutral
+            // path rather than mis-naming one.
+            Err(cause) => {
+                let element = match &cause {
+                    InconsistentDefinitions::DuplicateDimension { dimension, .. } => dimension.as_str(),
+                    InconsistentDefinitions::TwoDimensionsOneLabel { second, .. } => second.as_str(),
+                    _ => "dimensions",
+                };
+                skips.push(Skip::metric(
+                    subject,
+                    metric,
+                    Some(ElementPath::new(element)),
+                    SkipReason::InvalidMetric,
+                ));
+                Ok(None)
+            }
+        }
     }
 
     /// Parses one identifier, mapping the domain refusal into this adapter's typed error.
