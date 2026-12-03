@@ -382,15 +382,23 @@ pub struct LoadReport {
 
 impl LoadReport {
     /// Wraps the skips an [`crate::DataHubCatalog::assemble`] run collected. `skips` itself is
-    /// transient - `total` and `counts` are tallied from all of it, but only the first
-    /// [`DEFAULT_OFFENDER_LIMIT`] entries survive as `examples` into the stored report.
+    /// transient - `counts` is tallied from all of it, but only the first
+    /// [`DEFAULT_OFFENDER_LIMIT`] defects survive as `examples` into the stored report.
+    ///
+    /// A dataset a declared scope filter excluded ([`SkipReason::OutOfScope`]) is counted under
+    /// its own reason but is not a defect: it is left out of `total` and of `examples`, so an
+    /// expected exclusion neither marks the load as unhealthy nor pushes a real broken element
+    /// out of the bounded offender list.
     pub(crate) fn new(skips: Vec<Skip>) -> Self {
         let mut counts = BTreeMap::new();
         for skip in &skips {
             *counts.entry(skip.reason.code()).or_insert(0) += 1;
         }
-        let total = skips.len();
-        let mut examples = skips;
+        let mut examples: Vec<Skip> = skips
+            .into_iter()
+            .filter(|skip| !matches!(skip.reason, SkipReason::OutOfScope))
+            .collect();
+        let total = examples.len();
         examples.truncate(DEFAULT_OFFENDER_LIMIT);
         Self { total, counts, examples }
     }

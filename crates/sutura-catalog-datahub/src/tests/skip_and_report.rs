@@ -478,7 +478,7 @@ fn a_metric_naming_a_collision_dropped_model_is_skipped_the_rest_loads() {
 }
 
 /// A metric naming a model NO dataset ever offered - not one that was dropped - still hard-fails
-/// through the domain exactly as before item 3's cascade change: a typo or a genuinely unknown
+/// through the domain exactly as before the cascade was added: a typo or a genuinely unknown
 /// model is a content defect, not a graceful-degradation case, so it must not be silently
 /// swallowed by the new cascade-skip path. Pins the split `dropped_models` draws against
 /// `tests::a_metric_that_does_not_hold_together_is_refused_by_its_own_defect`'s own
@@ -521,7 +521,7 @@ fn a_metric_naming_a_model_no_dataset_ever_offered_still_refuses_the_load() {
     );
 }
 
-/// `strict: true` is unaffected by item 3: the two pre-existing collision tests
+/// `strict: true` is unaffected by the cascade: the two pre-existing collision tests
 /// (`tests::two_paths_that_read_as_one_model_name_are_refused_as_a_duplicate_model` and
 /// `tests::two_long_paths_that_differ_only_where_a_character_became_an_underscore_are_refused_as_a_duplicate_model`)
 /// already pin that a collision is refused by `Definitions::assemble_bounded`'s own

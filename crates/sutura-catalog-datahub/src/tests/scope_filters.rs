@@ -106,6 +106,25 @@ fn a_urn_prefixes_allow_list_keeps_only_the_matching_dataset() {
     assert_eq!(report.counts(), std::collections::BTreeMap::from([("out_of_scope", 1)]));
 }
 
+/// An expected exclusion is counted under `out_of_scope` but is not a defect: it neither raises
+/// the defect total an exit code reads nor takes a slot in the bounded offender list.
+#[test]
+fn a_scoped_out_dataset_is_counted_but_is_not_an_offender() {
+    let catalog = over(two_environments())
+        .with_scope_filters(
+            Vec::new(),
+            Vec::new(),
+            vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct")],
+            Vec::new(),
+        )
+        .expect("a single allow-listed urn prefix is a usable filter");
+    catalog.load().expect("the matching-prefix dataset still loads");
+    let report = catalog.last_report().expect("a report always exists after a load");
+    assert_eq!(report.counts(), std::collections::BTreeMap::from([("out_of_scope", 1)]));
+    assert_eq!(report.len(), 0, "an expected exclusion is not a defect");
+    assert!(report.skips().is_empty(), "an expected exclusion takes no offender slot");
+}
+
 #[test]
 fn an_exclude_urn_prefixes_deny_list_drops_the_matching_dataset() {
     let catalog = over(two_environments())

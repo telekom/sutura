@@ -15,10 +15,10 @@ use std::fmt;
 pub struct UrnPrefix(String);
 
 impl UrnPrefix {
-    /// Refuses an empty prefix - [`ScopeFilterError::EmptyUrnPrefix`] - since one would match
-    /// every urn, which is what declaring no filter at all already means.
+    /// Refuses an empty or whitespace-only prefix - [`ScopeFilterError::EmptyUrnPrefix`] - since
+    /// one would match every urn (or none), which no operator means to declare.
     pub fn parse(raw: String) -> Result<Self, ScopeFilterError> {
-        if raw.is_empty() {
+        if raw.trim().is_empty() {
             return Err(ScopeFilterError::EmptyUrnPrefix);
         }
         Ok(Self(raw))
@@ -36,9 +36,9 @@ impl UrnPrefix {
 pub struct Environment(String);
 
 impl Environment {
-    /// Refuses an empty environment - [`ScopeFilterError::EmptyEnvironment`].
+    /// Refuses an empty or whitespace-only environment - [`ScopeFilterError::EmptyEnvironment`].
     pub fn parse(raw: String) -> Result<Self, ScopeFilterError> {
-        if raw.is_empty() {
+        if raw.trim().is_empty() {
             return Err(ScopeFilterError::EmptyEnvironment);
         }
         Ok(Self(raw))
@@ -108,7 +108,11 @@ impl ScopeFilters {
             }
         }
         for allowed in &urn_prefixes {
-            if exclude_urn_prefixes.iter().any(|denied| denied.as_str() == allowed.as_str()) {
+            // An allowed prefix that an exclude prefix covers (equal or shorter) can match nothing.
+            if exclude_urn_prefixes
+                .iter()
+                .any(|denied| allowed.as_str().starts_with(denied.as_str()))
+            {
                 return Err(ScopeFilterError::ContradictoryUrnPrefix(allowed.as_str().to_owned()));
             }
         }
@@ -230,6 +234,30 @@ mod tests {
                 Vec::new(),
                 vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct")],
                 vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct")]
+            ),
+            Err(ScopeFilterError::ContradictoryUrnPrefix(String::from(
+                "urn:li:dataset:(urn:li:dataPlatform:bigquery,fct"
+            )))
+        );
+    }
+
+    #[test]
+    fn a_whitespace_only_prefix_or_environment_is_refused() {
+        assert_eq!(UrnPrefix::parse(String::from("  ")), Err(ScopeFilterError::EmptyUrnPrefix));
+        assert_eq!(
+            Environment::parse(String::from("\t")),
+            Err(ScopeFilterError::EmptyEnvironment)
+        );
+    }
+
+    #[test]
+    fn an_allowed_prefix_covered_by_a_shorter_excluded_prefix_is_refused() {
+        assert_eq!(
+            ScopeFilters::parse(
+                Vec::new(),
+                Vec::new(),
+                vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct")],
+                vec![String::from("urn:li:dataset:(urn:li:dataPlatform:bigquery")]
             ),
             Err(ScopeFilterError::ContradictoryUrnPrefix(String::from(
                 "urn:li:dataset:(urn:li:dataPlatform:bigquery,fct"

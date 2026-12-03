@@ -1,4 +1,4 @@
-//! `github.com/telekom/sutura#2138` item 8 - the full `DataHubCatalog::load()` pipeline's
+//! `github.com/telekom/sutura#2138` - the full `DataHubCatalog::load()` pipeline's
 //! graceful-skip behaviour over the REAL HTTP reader, not a unit-level stub: an empty-fields
 //! dataset, an unmapped-platform dataset, and the acceptance scenario combining both with a
 //! still-loading valid dataset and the captured startup log. Split out of `http_reader.rs` itself

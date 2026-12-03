@@ -129,8 +129,8 @@ fn a_semantic_model_entity_with_no_semantic_model_info_value_is_refused() {
 }
 
 /// **A dataset field missing its own `fieldPath` is refused BY NAME, naming the dataset's urn
-/// and platform** - the field-level mirror of the no-`schemaMetadata`-at-all cell above. A
-/// review found neither existing cell pinned which entity a `fieldPath` refusal names.
+/// and platform** - the field-level mirror of `http_reader.rs`'s no-`schemaMetadata` cell, pinning
+/// which entity a `fieldPath` refusal names.
 ///
 /// RED/GREEN mutation: in `harvest_dataset`'s `fieldPath`-missing strict branch, change
 /// `urn: Some(RawUrn::new(urn))` to `urn: None` - this assertion on the exact urn goes red.

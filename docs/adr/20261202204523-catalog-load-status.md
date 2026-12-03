@@ -105,8 +105,7 @@ offered to an agent as something to attempt, scope held or not.
 - **Held by the same type across every surface, not re-verified per surface.** A transport that
   renders `CatalogLoadStatus` wrong renders it wrong everywhere at once; there is no independent
   computation at each surface to catch a transport-level divergence. `crate::catalog::load_status`
-  and `crate::serve::refresh::merged_status` performing the identical merge was flagged in review as
-  the thing to watch for drifting apart - they are two functions, not one, because one is in the CLI
+  and `crate::serve::refresh::merged_status` performing the identical merge is the thing to watch for drifting apart - they are two functions, not one, because one is in the CLI
   composition root and the other in the served refresh path, and the shared logic is
   `CatalogLoadStatus::merge` itself rather than a single call site.
 - **`offenders` is bounded by the producing adapter, not by this type.** `CatalogLoadStatus` itself

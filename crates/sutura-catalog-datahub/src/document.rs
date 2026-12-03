@@ -841,7 +841,7 @@ impl SuturaAnchor {
 /// [`Audience`](sutura_domain::catalog::Audience) from. A field added to any of these structs fails
 /// to compile here until this match says it carries no security- or audience-relevant property,
 /// rather than silently reaching the existing degrade-on-defect path that assumes one never will,
-/// per `github.com/telekom/sutura#2139` review: the carve-out was held only by a comment.
+/// so the carve-out is held by the compiler rather than by a comment.
 ///
 /// [`MetricAspect`]'s own exhaustive destructure lives in `metric.rs` instead, because its fields
 /// are private to that module and this one cannot name them.

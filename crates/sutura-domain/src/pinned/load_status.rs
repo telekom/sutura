@@ -121,13 +121,41 @@ impl CatalogLoadStatus {
     }
 
     /// Folds `other` into `self`, summing `total`, merging `counts` reason by reason, and
-    /// concatenating `offenders` - how a deployment with more than one open catalog reduces each
-    /// one's status to a single value (`OpenedCatalogs::load_status` in `sutura-cli`).
+    /// appending `offenders` up to [`MERGED_OFFENDER_LIMIT`] - how a deployment with more than one
+    /// open catalog reduces each one's status to a single value (`OpenedCatalogs::load_status` in
+    /// `sutura-cli`). Each catalog's list is already bounded; this bounds the merged one too, so
+    /// `total` exceeding `offenders().len()` is how a reader learns the list was truncated.
     pub fn merge(&mut self, other: &Self) {
         self.total += other.total;
         for (&reason, &count) in &other.counts {
             *self.counts.entry(reason).or_insert(0) += count;
         }
-        self.offenders.extend(other.offenders.iter().cloned());
+        let room = MERGED_OFFENDER_LIMIT.saturating_sub(self.offenders.len());
+        self.offenders.extend(other.offenders.iter().take(room).cloned());
+    }
+}
+
+/// The most offenders a merged [`CatalogLoadStatus`] keeps, however many catalogs it folds.
+pub const MERGED_OFFENDER_LIMIT: usize = 100;
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{CatalogLoadStatus, MERGED_OFFENDER_LIMIT, SkippedElement};
+
+    #[test]
+    fn a_merged_status_keeps_exact_totals_but_a_bounded_offender_list() {
+        let one = |n: usize| {
+            let offenders = (0..n)
+                .map(|i| SkippedElement::new(format!("urn:{i}"), None, None, "invalid_column"))
+                .collect();
+            CatalogLoadStatus::with_offenders(n, BTreeMap::from([("invalid_column", n)]), offenders)
+        };
+        let mut merged = one(60);
+        merged.merge(&one(60));
+        assert_eq!(merged.total(), 120);
+        assert_eq!(merged.counts(), &BTreeMap::from([("invalid_column", 120)]));
+        assert_eq!(merged.offenders().len(), MERGED_OFFENDER_LIMIT);
     }
 }

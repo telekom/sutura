@@ -35,7 +35,7 @@ mod not_validated;
 mod version;
 pub mod view;
 
-pub use load_status::{CatalogLoadStatus, SkippedElement};
+pub use load_status::{CatalogLoadStatus, MERGED_OFFENDER_LIMIT, SkippedElement};
 
 use std::collections::BTreeMap;
 
