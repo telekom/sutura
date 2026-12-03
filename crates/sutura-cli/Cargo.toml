@@ -290,6 +290,10 @@ sutura-runtime = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
 # A question arrives as a file a person wrote, so it is read the same way a catalog document is.
 serde_norway = { workspace = true }
+# `catalog-status --json` renders the domain `CatalogLoadStatus`/`SkippedElement` types as one
+# object - `github.com/telekom/sutura#2138` part d. Moved here from a dev-dependency at that change:
+# before it, nothing in the shipped binary's own code named it.
+serde_json = { workspace = true }
 # `serve::run`'s own logging, moved here from a dev-dependency at the fold: `sutura-serve` logged
 # unconditionally, and folding it in means every `sutura` invocation links `tracing` now rather
 # than only a test binary's.
@@ -309,11 +313,6 @@ arrow-ipc = "59"
 arrow-schema = { workspace = true }
 # The served Oracle cell provisions its own table through the same driver as the adapter.
 oracledb = { workspace = true }
-# `#[cfg(test)]` modules in `src/` and the integration tests under `tests/` parse JSON
-# records (audit, MCP, served). Already in the resolved graph through the normal dependencies;
-# this names it for the test code that uses it directly. `import wren`'s parse moved with the
-# converter to `sutura-catalog-wren`, so nothing in the shipped binary's own code names it.
-serde_json = { workspace = true }
 # The hosted served acceptance loads its own BigQuery tables through the adapter's fixture-only
 # importer. This feature is absent from the shipped binary. `sutura-http-client`'s `delegation` is
 # the real exchange the Keycloak tier cell drives (#1208), over its bounded agent; `tls-test` is

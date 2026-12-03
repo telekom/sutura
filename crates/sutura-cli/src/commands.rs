@@ -194,33 +194,6 @@ pub(crate) fn catalog(args: &[String]) -> ExitCode {
     })())
 }
 
-/// `catalog-status`: what the declared `catalogs:` tree's last load dropped, by reason -
-/// `github.com/telekom/sutura#2138` part d.
-///
-/// Reads `catalogs:` through the SAME opener `sutura serve` and `sutura mcp` both call -
-/// `crate::catalog::open_catalog`/`load` - rather than a directory argument, so a shared-service-
-/// user deployment checks the catalog it actually serves. The status printed is read back from
-/// each opened catalog's own [`sutura_domain::pinned::SemanticCatalog::load_status`] after that one
-/// load, never a second accounting pass.
-pub(crate) fn catalog_status(_args: &[String]) -> ExitCode {
-    report((|| {
-        let settings = crate::sources::configured()?;
-        let outbound = crate::serve::outbound::resolve(&settings)?;
-        let catalogs = crate::catalog::open_catalog(settings.catalogs(), outbound.as_ref())?;
-        let _pinned = crate::catalog::load(&catalogs)?;
-        let status = crate::catalog::load_status(&catalogs);
-        if status.is_empty() {
-            println!("clean - this load dropped nothing");
-        } else {
-            println!("dropped {} element(s)", status.total());
-            for (reason, count) in status.counts() {
-                println!("  {reason:<20}{count}");
-            }
-        }
-        Ok(())
-    })())
-}
-
 /// `describe <dir> <metric>`: one metric in full, prose included.
 ///
 /// **`prompt.catalog_prose` is deliberately not read here, and the reader is why.** That setting

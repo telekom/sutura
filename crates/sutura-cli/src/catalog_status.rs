@@ -1,0 +1,189 @@
+//! `catalog-status [--json]`: what the declared `catalogs:` tree's last load dropped, by reason
+//! and by element - `github.com/telekom/sutura#2138` part d. Split out of `commands.rs` to keep
+//! that file under the hygiene gate's line cap.
+
+use std::fmt::Write as _;
+use std::process::ExitCode;
+
+/// `catalog-status [--json]`: what the declared `catalogs:` tree's last load dropped, by reason and
+/// by element - `github.com/telekom/sutura#2138` part d.
+///
+/// Reads `catalogs:` through the SAME opener `sutura serve` and `sutura mcp` both call -
+/// `crate::catalog::open_catalog`/`load` - rather than a directory argument, so a shared-service-
+/// user deployment checks the catalog it actually serves. The status printed is read back from
+/// each opened catalog's own [`sutura_domain::pinned::SemanticCatalog::load_status`] after that one
+/// load, never a second accounting pass.
+///
+/// **Prints the offender list by default** - URN, platform, element path and reason - unlike the
+/// counts-only default over HTTP/MCP: the two-scope split that gates the list behind
+/// `sutura:catalog.status.detail` there exists to keep it from a caller narrower than the operator,
+/// and there is no narrower caller at this terminal to keep it from. `--json` renders the identical
+/// data as one object for a caller that parses the output instead of reading it.
+///
+/// **Exits non-zero whenever anything was dropped**, clean run or not: a load that silently kept
+/// going and said so is still not success for a command whose only job is to report it, so this
+/// does not go through [`crate::commands::report`] - that helper's `Ok(())` is always
+/// [`ExitCode::SUCCESS`], which is the wrong shape here.
+pub(crate) fn catalog_status(args: &[String]) -> ExitCode {
+    let json = matches!(args.first().map(String::as_str), Some("--json"));
+    match catalog_status_load() {
+        Ok(status) => {
+            println!("{}", render_catalog_status(&status, json));
+            if status.total() > 0 {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(message) => {
+            eprintln!("sutura: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The I/O half of [`catalog_status`]: opens and loads the declared catalog tree and reads back its
+/// status. Split out so [`render_catalog_status`] - the formatting half - is unit-testable against a
+/// status built by hand, with no settings or catalog to open.
+fn catalog_status_load() -> Result<sutura_domain::pinned::CatalogLoadStatus, String> {
+    let settings = crate::sources::configured()?;
+    let outbound = crate::serve::outbound::resolve(&settings)?;
+    let catalogs = crate::catalog::open_catalog(settings.catalogs(), outbound.as_ref())?;
+    let _pinned = crate::catalog::load(&catalogs)?;
+    Ok(crate::catalog::load_status(&catalogs))
+}
+
+/// `catalog-status`'s stdout, in either shape - the human-readable listing, or the same data as one
+/// JSON object when `json` is set. Never includes a trailing newline; the caller's `println!` adds
+/// exactly one.
+fn render_catalog_status(status: &sutura_domain::pinned::CatalogLoadStatus, json: bool) -> String {
+    if json {
+        let offenders: Vec<serde_json::Value> = status
+            .offenders()
+            .iter()
+            .map(|offender| {
+                serde_json::json!({
+                    "urn": offender.urn(),
+                    "platform": offender.platform(),
+                    "element": offender.element(),
+                    "reason": offender.reason(),
+                })
+            })
+            .collect();
+        let truncated = status.total() > offenders.len();
+        let value = serde_json::json!({
+            "total": status.total(),
+            "counts": status.counts(),
+            "offenders": offenders,
+            "truncated": truncated,
+        });
+        return serde_json::to_string_pretty(&value).unwrap_or_default();
+    }
+    if status.is_empty() {
+        return String::from("clean - this load dropped nothing");
+    }
+    let mut out = format!("dropped {} element(s)", status.total());
+    for (reason, count) in status.counts() {
+        write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
+    }
+    let offenders = status.offenders();
+    if !offenders.is_empty() {
+        write!(out, "\n\noffenders ({} of {} shown):", offenders.len(), status.total()).unwrap_or_default();
+        for offender in offenders {
+            write!(
+                out,
+                "\n  urn={} platform={} element={} reason={}",
+                offender.urn(),
+                offender.platform().unwrap_or("-"),
+                offender.element().unwrap_or("-"),
+                offender.reason(),
+            )
+            .unwrap_or_default();
+        }
+    }
+    out
+}
+
+/// `catalog-status`'s formatting half, built by hand against [`CatalogLoadStatus`] directly -
+/// `github.com/telekom/sutura#2138` part d - so it needs no catalog to open and no fixture to
+/// load, unlike the acceptance test in `tests/catalog_status.rs`.
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use sutura_domain::pinned::{CatalogLoadStatus, SkippedElement};
+
+    use super::render_catalog_status;
+
+    #[test]
+    fn a_clean_status_renders_the_same_sentence_in_either_mode() {
+        let clean = CatalogLoadStatus::default();
+        assert_eq!(render_catalog_status(&clean, false), "clean - this load dropped nothing");
+        let json = render_catalog_status(&clean, true);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("clean --json is valid JSON");
+        assert_eq!(value["total"], 0);
+        assert_eq!(value["offenders"], serde_json::json!([]));
+        assert_eq!(value["truncated"], false);
+    }
+
+    /// A status with one retained offender for every dropped element - `truncated` is `false`
+    /// because nothing beyond the retained list was dropped.
+    fn one_offender() -> CatalogLoadStatus {
+        let mut counts = BTreeMap::new();
+        counts.insert("unmapped_platform", 1);
+        CatalogLoadStatus::with_offenders(
+            1,
+            counts,
+            vec![SkippedElement::new(
+                "urn:li:dataset:(urn:li:dataPlatform:odd,ds,PROD)",
+                Some("odd".to_owned()),
+                None,
+                "unmapped_platform",
+            )],
+        )
+    }
+
+    #[test]
+    fn the_human_rendering_names_the_urn_platform_and_reason() {
+        let rendered = render_catalog_status(&one_offender(), false);
+        assert!(rendered.starts_with("dropped 1 element(s)"), "{rendered}");
+        assert!(
+            rendered
+                .contains("urn=urn:li:dataset:(urn:li:dataPlatform:odd,ds,PROD) platform=odd element=- reason=unmapped_platform"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn the_json_rendering_carries_the_same_fields_the_human_one_does() {
+        let json = render_catalog_status(&one_offender(), true);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
+        assert_eq!(value["total"], 1);
+        assert_eq!(value["counts"]["unmapped_platform"], 1);
+        assert_eq!(value["truncated"], false);
+        let offender = &value["offenders"][0];
+        assert_eq!(offender["urn"], "urn:li:dataset:(urn:li:dataPlatform:odd,ds,PROD)");
+        assert_eq!(offender["platform"], "odd");
+        assert_eq!(offender["element"], serde_json::Value::Null);
+        assert_eq!(offender["reason"], "unmapped_platform");
+    }
+
+    #[test]
+    fn more_dropped_than_retained_is_reported_as_truncated() {
+        // The retained list is bounded by the producing adapter, so a status can carry a `total`
+        // wider than its `offenders` - the one thing a reader must be told rather than left to
+        // infer from a list it cannot otherwise tell is partial.
+        let mut counts = BTreeMap::new();
+        counts.insert("unmapped_platform", 5);
+        let status = CatalogLoadStatus::with_offenders(
+            5,
+            counts,
+            vec![SkippedElement::new("urn:one", None, None, "unmapped_platform")],
+        );
+        let json = render_catalog_status(&status, true);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
+        assert_eq!(value["truncated"], true);
+        let rendered = render_catalog_status(&status, false);
+        assert!(rendered.contains("offenders (1 of 5 shown):"), "{rendered}");
+    }
+}

@@ -62,15 +62,17 @@ fn the_schemas_the_binary_advertises_are_the_committed_ones() {
     // Derived from `sutura_app::Capability` rather than from a list written here, so a third
     // capability is covered by this test the day it is added. `RunRemoteLeg` is excluded the same
     // way `sutura_mcp::tool` excludes it from every list it serves: it is the node-to-node
-    // channel, never a tool this or any other surface advertises.
+    // channel, never a tool this or any other surface advertises. `DescribeCatalogStatusDetail`
+    // (`telekom/sutura#2138` part d) is excluded for the same reason `tool.rs`'s own `description`
+    // gives it: it is an operator surface read over HTTP, never advertised to an agent regardless
+    // of scope.
+    let never_advertised =
+        |capability: &Capability| !matches!(capability, Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail);
     let advertised: Vec<&str> = listed.iter().filter_map(|tool| tool["name"].as_str()).collect();
-    let expected: Vec<&str> = Capability::every()
-        .filter(|capability| *capability != Capability::RunRemoteLeg)
-        .map(Capability::id)
-        .collect();
+    let expected: Vec<&str> = Capability::every().filter(never_advertised).map(Capability::id).collect();
     assert_eq!(advertised, expected, "{listed:?}");
 
-    for capability in Capability::every().filter(|capability| *capability != Capability::RunRemoteLeg) {
+    for capability in Capability::every().filter(never_advertised) {
         let tool = listed
             .iter()
             .find(|tool| tool["name"] == capability.id())
