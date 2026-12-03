@@ -28,6 +28,14 @@
 #[path = "http_reader/graceful_skips.rs"]
 mod graceful_skips;
 
+/// `github.com/telekom/sutura#2138` item 8 - the full `load()` pipeline's graceful-skip behaviour
+/// (empty-fields, unmapped-platform, and the combined acceptance scenario), split out so this
+/// file stays under `xtask max-lines`'s bound. See that module's own header for why it is split
+/// from `graceful_skips` rather than folded into it.
+#[cfg(test)]
+#[path = "http_reader/full_load_skips.rs"]
+mod full_load_skips;
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
