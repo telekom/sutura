@@ -353,8 +353,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
 
     /// Declares `catalogs[].strict` - refuse on the first unusable field, aspect, relationship or
     /// metric of any grain, rather than drop it and keep the rest
-    /// (`github.com/telekom/sutura#2138` part a). Off by default: today's existing hard-refusal
-    /// behaviour is exactly what `strict: true` reproduces, not a new stricter mode.
+    /// (`github.com/telekom/sutura#2138` part a). Off by default. `strict: true` is not a byte for
+    /// byte replay of the pre-#2138 refusals: it also refuses elements that code accepted
+    /// silently, for example `fields: []`, which is now [`report::SkipReason::NoFields`] rather
+    /// than passing through unflagged.
     #[must_use]
     pub const fn with_strict(mut self, strict: bool) -> Self {
         self.strict = strict;

@@ -127,7 +127,7 @@ impl ColumnMetadata {
 /// [`Self::parse`] refuses anything that is not this shape; [`Self::derive`] recomputes the same
 /// shape from a platform and a name for a fixture or test call site that never had a wire urn to
 /// parse, so [`DatasetAspect::new`] and every existing call site keep compiling with no urn to
-/// supply, per the coordinator's "derive, don't touch every call site" direction.
+/// supply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetUrn(String);
 
