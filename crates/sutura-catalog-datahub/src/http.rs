@@ -183,8 +183,19 @@ pub enum HttpReaderError {
     /// **Refused rather than guessed** - see the module header on which of the three entity shapes
     /// this applies to. `field` is a dotted path (`"schemaMetadata.value.fields[].fieldPath"`) so a
     /// refusal names exactly where the document stopped matching this reader's expectation.
-    #[error("the {entity} entity's {field} was not present, or not the shape this reader expects")]
-    UnexpectedShape { entity: &'static str, field: &'static str },
+    /// `urn` and `platform` name the specific record that refused: a deployment with hundreds of
+    /// datasets cannot act on "a dataset's `schemaMetadata.value.fields` was unexpected" alone.
+    /// Either is `"<missing urn>"`/`"<unknown>"` when the defect is at the page level (no single
+    /// record to blame yet) or when the very field that would have carried it is what is missing.
+    #[error(
+        "the {entity} entity's {field} was not present, or not the shape this reader expects (urn {urn}, platform {platform})"
+    )]
+    UnexpectedShape {
+        entity: &'static str,
+        field: &'static str,
+        urn: String,
+        platform: String,
+    },
     /// A relationship endpoint names a dataset urn this read did not return, so it joins no model:
     /// an endpoint resolves only through the exact urn its model was read from.
     #[error("the relationship's {field} names dataset {urn}, which this read did not return")]
@@ -380,9 +391,12 @@ impl HttpAspectReader {
             None | Some(Value::Null) => None,
             Some(Value::String(scroll_id)) => Some(scroll_id.as_str()).filter(|scroll_id| !scroll_id.is_empty()),
             Some(_) => {
+                // A page-level defect, not a single record's - there is no entity to blame yet.
                 return Err(HttpReaderError::UnexpectedShape {
                     entity,
                     field: "scrollId",
+                    urn: String::from("<missing urn>"),
+                    platform: String::from("<unknown>"),
                 });
             }
         };
@@ -394,9 +408,12 @@ impl HttpAspectReader {
         page.get("entities")
             .and_then(Value::as_array)
             .map(Vec::as_slice)
+            // A page-level defect, not a single record's - there is no entity to blame yet.
             .ok_or(HttpReaderError::UnexpectedShape {
                 entity,
                 field: "entities",
+                urn: String::from("<missing urn>"),
+                platform: String::from("<unknown>"),
             })
     }
 
@@ -473,10 +490,15 @@ impl HttpAspectReader {
         let mut relationships = Vec::new();
         self.read_pages(budget, ENTITY, &["semanticModelInfo"], |entities| {
             for entity in entities {
+                // The `semanticModel` entity's own urn - distinct from any dataset urn it relates,
+                // read straight off the entity rather than threaded in, since it is already here.
+                let entity_urn = entity.get("urn").and_then(Value::as_str).unwrap_or("<missing urn>");
                 let info = entity.get("semanticModelInfo").and_then(|aspect| aspect.get("value")).ok_or(
                     HttpReaderError::UnexpectedShape {
                         entity: ENTITY,
                         field: "semanticModelInfo.value",
+                        urn: entity_urn.to_owned(),
+                        platform: String::from("<unknown>"),
                     },
                 )?;
                 let list = info

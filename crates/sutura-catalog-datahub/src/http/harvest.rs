@@ -50,21 +50,20 @@ pub(super) fn harvest_dataset(
     const ENTITY: &str = "dataset";
     macro_rules! skip_or_refuse {
         ($element:expr, $reason:expr) => {{
+            let (urn, skip_entity) = urn_or_unparsed(entity);
+            let platform = urn.as_deref().and_then(split_dataset_urn).map(|(platform, _)| platform);
             if strict {
                 return Err(HttpReaderError::UnexpectedShape {
                     entity: ENTITY,
                     field: $element,
+                    urn: urn.unwrap_or_else(|| String::from("<missing urn>")),
+                    platform: platform.unwrap_or_else(|| String::from("<unknown>")),
                 });
             }
-            let (urn, skip_entity) = urn_or_unparsed(entity);
-            let platform = urn
-                .as_deref()
-                .and_then(split_dataset_urn)
-                .map(|(platform, _)| Platform::new(platform));
             skips.push(Skip::new(
                 urn.unwrap_or_else(|| String::from("<missing urn>")),
                 skip_entity,
-                platform,
+                platform.map(Platform::new),
                 Some(ElementPath::new($element)),
                 $reason,
             ));
@@ -115,6 +114,8 @@ pub(super) fn harvest_dataset(
                 return Err(HttpReaderError::UnexpectedShape {
                     entity: ENTITY,
                     field: "schemaMetadata.value.fields[].fieldPath",
+                    urn: urn.to_owned(),
+                    platform,
                 });
             }
             skips.push(Skip::new(
@@ -171,7 +172,9 @@ pub(super) fn harvest_dataset(
 
 /// One array field expected to hold exactly one string. `DataHub`'s `fromColumns`/`toColumns` are
 /// arrays; this crate represents one column per relationship side, so more than one is refused.
-fn one_column(value: &Value, field: &'static str) -> Result<String, HttpReaderError> {
+/// `endpoint_urn` is the relationship side's already-resolved dataset urn, named on refusal since
+/// `value` here is the relationship element, not the dataset itself.
+fn one_column(value: &Value, field: &'static str, endpoint_urn: &str) -> Result<String, HttpReaderError> {
     value
         .get(field)
         .and_then(Value::as_array)
@@ -179,9 +182,11 @@ fn one_column(value: &Value, field: &'static str) -> Result<String, HttpReaderEr
         .and_then(|columns| columns.first())
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or(HttpReaderError::UnexpectedShape {
+        .ok_or_else(|| HttpReaderError::UnexpectedShape {
             entity: "semanticModel",
             field,
+            urn: endpoint_urn.to_owned(),
+            platform: split_dataset_urn(endpoint_urn).map_or_else(|| String::from("<unknown>"), |(platform, _)| platform),
         })
 }
 
@@ -204,10 +209,14 @@ pub(super) fn one_endpoint(
         .ok_or(HttpReaderError::UnexpectedShape {
             entity: "semanticModel",
             field,
+            urn: String::from("<missing urn>"),
+            platform: String::from("<unknown>"),
         })?;
-    let (platform, name) = split_dataset_urn(urn).ok_or(HttpReaderError::UnexpectedShape {
+    let (platform, name) = split_dataset_urn(urn).ok_or_else(|| HttpReaderError::UnexpectedShape {
         entity: "semanticModel",
         field,
+        urn: urn.to_owned(),
+        platform: String::from("<unknown>"),
     })?;
     if !read.contains(urn) {
         return Err(HttpReaderError::EndpointNotADatasetRead {
@@ -219,6 +228,8 @@ pub(super) fn one_endpoint(
     let parsed = DatasetUrn::parse(urn).map_err(|_cause| HttpReaderError::UnexpectedShape {
         entity: "semanticModel",
         field,
+        urn: urn.to_owned(),
+        platform: platform.clone(),
     })?;
     Ok((model, parsed))
 }
@@ -259,6 +270,8 @@ pub(super) fn harvest_relationship(
         .ok_or(HttpReaderError::UnexpectedShape {
             entity: ENTITY,
             field: "semanticModelInfo.value.relationships[].name",
+            urn: String::from("<missing urn>"),
+            platform: String::from("<unknown>"),
         })?;
     let mut from_urn: Option<DatasetUrn> = None;
     let mut to_urn: Option<DatasetUrn> = None;
@@ -289,8 +302,9 @@ pub(super) fn harvest_relationship(
         }
         Err(cause) => return Err(cause),
     };
+    let from_urn_str = from_dataset_urn.as_str().to_owned();
     from_urn = Some(from_dataset_urn);
-    let from_column = match one_column(relationship, "fromColumns") {
+    let from_column = match one_column(relationship, "fromColumns", &from_urn_str) {
         Ok(column) => column,
         Err(HttpReaderError::UnexpectedShape { field, .. }) if !strict => {
             skip_relationship!(field, SkipReason::MalformedEntity { entity: ENTITY, field })
@@ -307,8 +321,9 @@ pub(super) fn harvest_relationship(
         }
         Err(cause) => return Err(cause),
     };
+    let to_urn_str = to_dataset_urn.as_str().to_owned();
     to_urn = Some(to_dataset_urn);
-    let to_column = match one_column(relationship, "toColumns") {
+    let to_column = match one_column(relationship, "toColumns", &to_urn_str) {
         Ok(column) => column,
         Err(HttpReaderError::UnexpectedShape { field, .. }) if !strict => {
             skip_relationship!(field, SkipReason::MalformedEntity { entity: ENTITY, field })
@@ -327,9 +342,12 @@ pub(super) fn harvest_relationship(
                 }
             ),
             None => {
+                let urn = from_urn.as_ref().map_or("<missing urn>", DatasetUrn::as_str);
                 return Err(HttpReaderError::UnexpectedShape {
                     entity: ENTITY,
                     field: "semanticModelInfo.value.relationships[].cardinality",
+                    urn: urn.to_owned(),
+                    platform: split_dataset_urn(urn).map_or_else(|| String::from("<unknown>"), |(platform, _)| platform),
                 });
             }
         },
@@ -367,13 +385,15 @@ pub(super) fn harvest_metric(
     const ENTITY: &str = "metric";
     macro_rules! skip_or_refuse {
         ($field:expr, $reason:expr) => {{
+            let (urn, skip_entity) = urn_or_unparsed(entity);
             if strict {
                 return Err(HttpReaderError::UnexpectedShape {
                     entity: ENTITY,
                     field: $field,
+                    urn: urn.unwrap_or_else(|| String::from("<missing urn>")),
+                    platform: String::from("<unknown>"),
                 });
             }
-            let (urn, skip_entity) = urn_or_unparsed(entity);
             skips.push(Skip::new(
                 urn.unwrap_or_else(|| String::from("<missing urn>")),
                 skip_entity,
