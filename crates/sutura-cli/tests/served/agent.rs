@@ -131,6 +131,7 @@ fn a_single_user_loopback_agent_surface_with_no_inbound_identity_answers_as_the_
             )
         ),
         vec![
+            String::from("describe_catalog_status"),
             String::from("describe_catalog"),
             String::from("ask_metric"),
             String::from("run_sql")
@@ -139,7 +140,11 @@ fn a_single_user_loopback_agent_surface_with_no_inbound_identity_answers_as_the_
     );
     assert_eq!(
         listed("agent-single-user-run-sql-off", &deployment),
-        vec![String::from("describe_catalog"), String::from("ask_metric")],
+        vec![
+            String::from("describe_catalog_status"),
+            String::from("describe_catalog"),
+            String::from("ask_metric")
+        ],
         "a deployment with no inbound identity offers no run_sql while it is off"
     );
 }

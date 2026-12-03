@@ -193,6 +193,8 @@ sutura_answer_rows_count 0
 sutura_engine_worker_threads 3
 # TYPE sutura_catalog_metrics gauge
 sutura_catalog_metrics 1
+# TYPE sutura_catalog_skips_total gauge
+sutura_catalog_skips_total 0
 "#;
 
 #[tokio::test]
