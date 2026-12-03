@@ -332,6 +332,65 @@ fn a_relationship_naming_a_collision_dropped_model_is_skipped_the_rest_loads() {
     );
 }
 
+/// A relationship naming a model on a platform this catalog never declared is itself skipped
+/// rather than failing the whole load with `Inconsistent`/`RelationshipToUnknownModel` -
+/// `github.com/telekom/sutura#2138`'s own reported scenario. An unmapped-platform dataset is a
+/// dropped candidate exactly like a collision, not a name no dataset ever offered.
+#[test]
+fn a_relationship_naming_an_unmapped_platform_model_is_skipped_the_rest_loads() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("fct_order", &["order_id", "customer_id"], "Net revenue orders."),
+            DatasetAspect::new(
+                String::from("dim_customer"),
+                String::from("dbt"),
+                vec![String::from("customer_id")],
+                String::new(),
+            ),
+        ],
+        vec![RelationshipAspect::new(
+            String::from("orders_to_customer"),
+            String::from(ORDERS),
+            String::from("customer_id"),
+            String::from("dbt__dim_customer"),
+            String::from("customer_id"),
+            Some(Cardinality::NOne),
+        )],
+        Vec::new(),
+    );
+    let catalog = over(snapshot);
+    let pinned = catalog.load().expect("the order model still loads without its relationship");
+    assert_eq!(
+        pinned.definitions().models().len(),
+        1,
+        "only the mapped-platform model survives"
+    );
+    assert_eq!(
+        pinned.definitions().relationships().len(),
+        0,
+        "the dangling relationship is dropped"
+    );
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        report.counts(),
+        std::collections::BTreeMap::from([("unmapped_platform", 1), ("relationship_dropped_model", 1)])
+    );
+    let cascade = report
+        .skips()
+        .iter()
+        .find(|skip| skip.reason().code() == "relationship_dropped_model")
+        .expect("the cascade skip is in the report");
+    assert!(
+        matches!(
+            cascade.reason(),
+            SkipReason::RelationshipDroppedModel { field, model }
+                if *field == "target" && model.as_str() == "dbt__dim_customer"
+        ),
+        "{:?}",
+        cascade.reason()
+    );
+}
+
 /// A metric naming a model that collided (so was dropped) is itself skipped rather than failing
 /// the whole load - the metric-side cascade of `github.com/telekom/sutura#2138` part a.
 #[test]

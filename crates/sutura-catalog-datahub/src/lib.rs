@@ -454,13 +454,17 @@ impl<R: AspectReader> DataHubCatalog<R> {
 
         let kept_models: BTreeSet<ModelName> = models.iter().map(|model| model.name().clone()).collect();
 
-        // Non-strict only: every model name a dataset in `snapshot` WOULD have produced had
-        // `convert_model` kept it, minus the ones it did keep - i.e. a name that was a real
-        // candidate and lost it (collision or any other model-level skip), told apart from a name
-        // no dataset ever offered. Only the former cascades below; the latter is exactly as
-        // unknown as before this change and still reaches `Definitions::assemble_bounded` to be
-        // refused by its own name (`UnknownModel`, `RelationshipFromUnknownModel`, ...) - a
-        // metric or relationship naming a model that was simply never real is a content defect,
+        // Non-strict only: every model name an in-scope dataset in `snapshot` would carry, minus
+        // the ones `convert_model` actually kept - i.e. a name that was a real dataset and lost it
+        // (collision, unmapped platform, an unusable name/table, or no readable field), told apart
+        // from a name no dataset ever offered. Deliberately `dropped_candidate_name`, not
+        // `candidate_model_name`: the latter is `None` for an unmapped platform too, which is
+        // `github.com/telekom/sutura#2138`'s own reported scenario (a relationship naming a model
+        // on a platform this catalog never declared) and must cascade exactly like any other
+        // model-level skip, not fail the whole load. Only a name that WAS a real dataset cascades
+        // below; a name no dataset ever offered at all is still exactly as unknown as before this
+        // change and still reaches `Definitions::assemble_bounded` to be refused by its own name
+        // (`UnknownModel`, `RelationshipFromUnknownModel`, ...) - that one stays a content defect,
         // not a graceful-degradation case.
         let dropped_models: BTreeSet<ModelName> = if self.strict {
             BTreeSet::new()
@@ -468,7 +472,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             snapshot
                 .datasets()
                 .iter()
-                .filter_map(|dataset| self.candidate_model_name(dataset))
+                .filter_map(|dataset| self.dropped_candidate_name(dataset))
                 .filter(|name| !kept_models.contains(name))
                 .collect()
         };

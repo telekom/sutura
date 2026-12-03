@@ -63,8 +63,28 @@ impl<R: AspectReader> DataHubCatalog<R> {
         if !self.sources.contains_key(dataset.platform()) {
             return None;
         }
+        Self::dataset_model_name(dataset)
+    }
+
+    /// The model name a dataset's platform/table would parse to, ignoring BOTH scope and whether
+    /// this catalog has a declared source for the platform at all.
+    fn dataset_model_name(dataset: &document::DatasetAspect) -> Option<ModelName> {
         let subject = model_name(dataset.platform(), dataset.table());
         ModelName::parse(&subject).ok()
+    }
+
+    /// The model name an in-scope dataset would carry even when nothing in this catalog declares
+    /// its platform - the other half of the dangling-reference cascade `Self::candidate_model_name`
+    /// cannot cover, because an unmapped platform is `None` there by design (it is also what
+    /// `Self::convert_model` itself skips on). `github.com/telekom/sutura#2138`'s own scenario is a
+    /// relationship naming exactly this kind of model, so it must be treated as a dropped
+    /// candidate, not as a name nothing ever offered. `None` when `dataset` is out of scope or the
+    /// resulting name itself does not parse as a [`ModelName`].
+    pub(crate) fn dropped_candidate_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
+        if !self.in_scope(dataset) {
+            return None;
+        }
+        Self::dataset_model_name(dataset)
     }
 
     /// Every model name two or more of `snapshot`'s datasets would map to - empty in strict mode,
