@@ -11,22 +11,48 @@ Status: **accepted**.
 ## Decision
 
 `SemanticCatalog` gains a default method, `load_status`, returning `CatalogLoadStatus { total,
-counts: BTreeMap<&'static str, usize> }` - what the adapter's own last `load()` dropped, by reason,
-read back rather than recomputed. The default returns empty: an adapter that cannot drop anything
-(`sutura-catalog-local`'s markdown kind, today) need not override it, and a third variant added to
-`OpenedCatalogs` is not forced to invent a reason it has none of.
+counts: BTreeMap<&'static str, usize>, offenders: Vec<SkippedElement> }` - what the adapter's own
+last `load()` dropped, by reason and (bounded) by element, read back rather than recomputed. The
+default returns empty: an adapter that cannot drop anything (`sutura-catalog-local`'s markdown kind,
+today) need not override it, and a third variant added to `OpenedCatalogs` is not forced to invent a
+reason it has none of.
 
 One function, `crate::catalog::load_status`, merges every open catalog's own value (one `merge` per
 variant, `Mixed` through its per-entry `catalog.load_status()`) into one `CatalogLoadStatus` - the
 same shape `crate::serve::refresh::merged_status` already produced for a poll, now shared rather than
-duplicated. It is exposed on four surfaces, reading the same value each time:
+duplicated. `CatalogLoadStatus::merge` sums `total`, merges `counts` reason by reason, and
+concatenates `offenders`; `with_offenders` is the one constructor that populates the list at all -
+`sutura-catalog-datahub`'s `From<&LoadReport>` is its one caller, so `total`, `counts` and
+`offenders` are always derived from the same report.
 
-| Surface                            | What it reads                                                                               |
-| ---------------------------------- | ------------------------------------------------------------------------------------------- |
-| `sutura catalog-status` CLI        | `crate::catalog::load_status` after its own `load()`, through the declared `catalogs:` tree |
-| `GET /v1/catalog/status`           | `Surface::catalog_status()`, set at boot and on every refresh                               |
-| `describe_catalog_status` MCP tool | the same `Surface::catalog_status()`                                                        |
-| `sutura_catalog_skips_total` gauge | `Surface::catalog_status().total()`, set at boot and on every refresh                       |
+`SkippedElement` (`urn`, optional `platform`, optional `element` path, `reason`) is the per-drop
+record behind `offenders`. It is strictly more sensitive than the counts - a urn (and sometimes a
+platform or element path) is exactly the value a counts-only surface must never leak - so it is read
+through a second, narrower capability rather than folded into the first. The status surface is
+therefore two capabilities, not one:
+
+| Capability                                | Scope                          | What it adds over the other                                                      |
+| ----------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------- |
+| `Capability::DescribeCatalogStatus`       | `sutura:catalog.status`        | `total` and `counts`, no element ever named                                      |
+| `Capability::DescribeCatalogStatusDetail` | `sutura:catalog.status.detail` | the same `total`/`counts` plus `offenders` (URN, platform, element path, reason) |
+
+Holding `sutura:catalog.status` does not imply `sutura:catalog.status.detail`; a caller without the
+detail scope gets `403 insufficient_scope` from the detail route, not a truncated list. It is
+exposed on these surfaces, each reading the same underlying value:
+
+| Surface                            | What it reads                                                                                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sutura catalog-status` CLI        | `crate::catalog::load_status` after its own `load()`, through the declared `catalogs:` tree; prints offenders and exits non-zero whenever `total() > 0` |
+| `GET /v1/catalog/status`           | `Surface::catalog_status()`, set at boot and on every refresh - counts only                                                                             |
+| `GET /v1/catalog/status/detail`    | the same `Surface::catalog_status()`, rendered with `offenders` included                                                                                |
+| `describe_catalog_status` MCP tool | the same `Surface::catalog_status()` - counts only                                                                                                      |
+| `sutura_catalog_skips_total` gauge | `Surface::catalog_status().total()`, set at boot and on every refresh                                                                                   |
+
+**`DescribeCatalogStatusDetail` is never advertised on the MCP surface, at any scope.** It is
+excluded from `tools/list` the same way `Capability::RunRemoteLeg` (the node-to-node channel) is:
+both are operator/infrastructure surfaces, not something an agent is ever offered a tool for,
+regardless of what the caller's token carries. The CLI and `GET /v1/catalog/status/detail` are the
+only two surfaces that can render an offender.
 
 ## Rationale
 
@@ -54,6 +80,15 @@ before `load_status()` - the method is meaningless before a load has run at all 
 `SemanticCatalog::load_status`'s own doc), and the CLI is the one caller of this value that does
 not already have a load behind it the way `serve`/`mcp`'s boot path does.
 
+**A second capability for offenders, not a field gated behind an "if scope allows" check inside the
+first tool/route.** The same reasoning that split `DescribeCatalogStatus` from `DescribeCatalog`
+applies a second time: a deployment that wants the dashboard to see *how much* without seeing *which
+URN* is a real, narrower posture, and a single response shape that conditionally includes
+`offenders` would make that posture a matter of what the handler happens to check rather than what
+the capability declares. Keeping it off MCP entirely - rather than advertising the tool and letting
+an un-scoped caller see a 403 - follows `RunRemoteLeg`'s precedent: an operator surface is not
+offered to an agent as something to attempt, scope held or not.
+
 ## Limits
 
 - **Only `sutura-catalog-datahub` overrides it today.** It reduces its own `LoadReport` (parts a-c)
@@ -67,10 +102,20 @@ not already have a load behind it the way `serve`/`mcp`'s boot path does.
 - **The count is catalog-agnostic.** Two different catalogs dropping for the same reason string are
   merged into one number; nothing here says which catalog, model or document a drop came from - that
   detail, if an adapter logs it, is in the process log, not in this value.
-- **Held by the same type across four surfaces, not re-verified per surface.** A transport that
+- **Held by the same type across every surface, not re-verified per surface.** A transport that
   renders `CatalogLoadStatus` wrong renders it wrong everywhere at once; there is no independent
   computation at each surface to catch a transport-level divergence. `crate::catalog::load_status`
   and `crate::serve::refresh::merged_status` performing the identical merge was flagged in review as
   the thing to watch for drifting apart - they are two functions, not one, because one is in the CLI
   composition root and the other in the served refresh path, and the shared logic is
   `CatalogLoadStatus::merge` itself rather than a single call site.
+- **`offenders` is bounded by the producing adapter, not by this type.** `CatalogLoadStatus` itself
+  enforces no cap; `sutura-catalog-datahub`'s own retention limit decides how many elements survive
+  into `with_offenders`, so a caller cannot infer "this many total offenders existed" from
+  `offenders().len()` once a load drops more than that bound - only `counts` is exact.
+- **One type, two capabilities, no independent re-check that a response actually honoured the
+  split.** `CatalogStatusBody` and `CatalogStatusDetailBody` are two wire types in `sutura-http`
+  precisely so a route can only serialise the shape its own `#[utoipa::path]` declares - but nothing
+  here stops a future surface from reading `CatalogLoadStatus::offenders()` under the counts-only
+  capability's handler; that boundary is enforced by which handler is wired to which scope, not by
+  the domain type refusing to hand the list back.
