@@ -673,11 +673,12 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
         "the line says how many offenders it left out: {offenders:?}"
     );
     assert!(
-        offenders[0].contains("bigquery__fct_order")
+        offenders[0].contains("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct_order,PROD)")
             && offenders[0].contains("(bigquery)")
             && offenders[0].contains("bad col 0")
             && offenders[0].contains("is not a usable identifier"),
-        "each offender line names the urn, platform, element path and reason: {}",
+        "each offender line names the urn (not just the derived label), platform, element path \
+         and reason: {}",
         offenders[0]
     );
 }
