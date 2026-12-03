@@ -36,7 +36,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/health" and mode.startswith("sutura"):
             self._reply(200, {"status": "ok"})
         elif self.path == "/openapi.json":
-            paths = {"/v1/catalog": {"get": {}}, "/v1/query": {"post": {}}}
+            paths = {
+                "/v1/catalog": {"get": {}},
+                "/v1/query": {"post": {}},
+                "/v1/catalog/status": {"get": {}},
+                "/v1/catalog/status/detail": {"get": {}},
+            }
             if mode == "sutura-missing-operation":
                 del paths["/v1/query"]
             elif mode == "sutura-extra-operation":
