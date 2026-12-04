@@ -545,6 +545,15 @@ fn relationship_with(cardinality: Option<Cardinality>) -> Snapshot {
 }
 
 #[test]
+fn an_empty_snapshot_is_a_valid_degraded_catalog() {
+    let pinned = over(Snapshot::new(Vec::new(), Vec::new(), Vec::new()))
+        .load()
+        .expect("an empty DataHub snapshot remains servable");
+    assert!(pinned.definitions().models().is_empty());
+    assert!(pinned.definitions().metrics().is_empty());
+}
+
+#[test]
 fn a_relationship_alone_licenses_no_dimension() {
     let pinned = over(corpus()).load().expect("the recorded corpus loads");
     let produced = MetadataCapabilities::produced(pinned.definitions(), pinned.knowledge());
