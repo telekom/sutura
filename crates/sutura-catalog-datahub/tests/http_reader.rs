@@ -174,11 +174,12 @@ mod tests {
                 http_cause(&error),
                 HttpReaderError::TooLarge {
                     entity: "dataset",
-                    cap: CAP,
-                    page_size: 1
+                    max_response_bytes: CAP,
+                    page_size: 1,
+                    ..
                 }
             ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}, page_size: 1}}, got: {}",
+            "expected TooLarge{{entity: \"dataset\", max_response_bytes: {CAP}, page_size: 1}}, got: {}",
             http_cause(&error)
         );
     }
@@ -202,11 +203,12 @@ mod tests {
                 http_cause(&error),
                 HttpReaderError::TooLarge {
                     entity: "dataset",
-                    cap: CAP,
-                    page_size: 1
+                    max_response_bytes: CAP,
+                    page_size: 1,
+                    ..
                 }
             ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}, page_size: 1}}, got: {}",
+            "expected TooLarge{{entity: \"dataset\", max_response_bytes: {CAP}, page_size: 1}}, got: {}",
             http_cause(&error)
         );
         assert_eq!(
