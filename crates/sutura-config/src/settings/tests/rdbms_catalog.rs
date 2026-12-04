@@ -190,7 +190,7 @@ fn a_non_rdbms_catalog_without_either_directory_is_refused_at_load() {
         let overlay = format!("catalogs:\n  - name: model\n    kind: markdown\n{directories}    version: test-1\n");
         let error = load(&overlay).expect_err("a non-rdbms catalog needs both directories");
         match error.reason() {
-            SettingsError::Catalog { cause } => match cause.as_ref() {
+            SettingsError::Catalog { cause } => match cause {
                 InvalidCatalogSettings::EmptyPath { name } => assert_eq!(*name, expected),
                 other => panic!("expected a catalog path refusal for {expected}, got {other:?}"),
             },

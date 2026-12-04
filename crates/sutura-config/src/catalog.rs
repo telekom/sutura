@@ -343,12 +343,13 @@ pub enum InvalidCatalogSettings {
     },
     /// Two `platforms:` keys that read as one platform once trimmed, so the second would silently replace
     /// the first.
-    #[error("`catalogs.{name}.platforms` writes the platform `{platform}` twice, as {first:?} and {second:?} - keep one")]
+    #[error("`catalogs.{name}.platforms` writes the platform `{platform}` twice, as {:?} and {:?} - keep one", written.0, written.1)]
     DuplicatePlatform {
         name: SourceName,
         platform: DataHubPlatform,
-        first: String,
-        second: String,
+        // Boxed: only taken on an already-anomalous duplicate-key path, and the pair
+        // of raw written spellings otherwise doubles this variant's size for the common case.
+        written: Box<(String, String)>,
     },
     /// `platforms` was written with no entry, which would read as the default and so declares nothing.
     #[error("`catalogs.{name}.platforms` is empty - remove the key for the default, or map a platform to a source")]
@@ -411,25 +412,31 @@ pub enum InvalidCatalogSettings {
     /// Two `platform_instances.{platform}` keys parse to the same [`PlatformInstanceKey`] once
     /// trimmed, so the second would silently replace the first.
     #[error(
-        "`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {first:?} and {second:?} - keep one"
+        "`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {:?} and {:?} - keep one",
+        written.0,
+        written.1
     )]
     DuplicatePlatformInstance {
         name: SourceName,
         platform: DataHubPlatform,
         instance: PlatformInstanceKey,
-        first: String,
-        second: String,
+        // Boxed: only taken on an already-anomalous duplicate-key path, and the pair
+        // of raw written spellings otherwise doubles this variant's size for the common case.
+        written: Box<(String, String)>,
     },
     /// Two `platform_instances` outer keys parse to the same [`DataHubPlatform`] once trimmed, so
     /// the second would silently replace the first.
     #[error(
-        "`catalogs.{name}.platform_instances` writes the platform `{platform}` twice, as {first:?} and {second:?} - keep one"
+        "`catalogs.{name}.platform_instances` writes the platform `{platform}` twice, as {:?} and {:?} - keep one",
+        written.0,
+        written.1
     )]
     DuplicatePlatformInstancePlatform {
         name: SourceName,
         platform: DataHubPlatform,
-        first: String,
-        second: String,
+        // Boxed: only taken on an already-anomalous duplicate-key path, and the pair
+        // of raw written spellings otherwise doubles this variant's size for the common case.
+        written: Box<(String, String)>,
     },
     /// A catalog of another kind wrote `platform_instances`, a key nothing would read.
     #[error("`catalogs.{name}.platform_instances` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]

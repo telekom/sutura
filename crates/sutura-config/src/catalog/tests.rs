@@ -19,7 +19,7 @@ pub(super) fn assert_description_error(
     let SettingsError::Catalog { cause } = error.reason() else {
         panic!("expected SettingsError::Catalog(InvalidCatalogSettings::Rdbms), got {error:?}");
     };
-    let InvalidCatalogSettings::Rdbms { cause, .. } = cause.as_ref() else {
+    let InvalidCatalogSettings::Rdbms { cause, .. } = cause else {
         panic!("expected InvalidCatalogSettings::Rdbms, got {error:?}");
     };
     let InvalidRdbmsCatalog::Descriptions { cause } = cause else {

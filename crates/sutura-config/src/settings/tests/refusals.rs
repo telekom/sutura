@@ -155,7 +155,7 @@ fn an_openapi_catalog_without_an_endpoint_is_refused_naming_the_key() {
             error.reason(),
             SettingsError::Catalog { cause }
                 if matches!(
-                    cause.as_ref(),
+                    cause,
                     InvalidCatalogSettings::MissingForReader {
                         kind: "openapi",
                         field: "endpoint"

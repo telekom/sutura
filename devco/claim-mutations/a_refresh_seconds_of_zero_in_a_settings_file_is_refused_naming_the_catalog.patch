@@ -6,6 +6,6 @@
          let settings = settings
 -            .with_refresh_seconds(Some(raw_catalog.refresh_seconds))
 +            .with_refresh_seconds(Some(raw_catalog.refresh_seconds.max(1)))
-             .map_err(|cause| SettingsError::Catalog { cause: Box::new(cause) })?;
+             .map_err(|cause| SettingsError::Catalog { cause })?;
          // Every kind, not `rdbms` alone - `#2071`.
          let settings = settings
