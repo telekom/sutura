@@ -54,6 +54,13 @@ impl EnvironmentToken {
     }
 }
 
+/// Compares with the written text, so a test reads the same against `&[String]`.
+impl PartialEq<String> for EnvironmentToken {
+    fn eq(&self, other: &String) -> bool {
+        self.0 == *other
+    }
+}
+
 impl core::fmt::Display for EnvironmentToken {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(&self.0)
