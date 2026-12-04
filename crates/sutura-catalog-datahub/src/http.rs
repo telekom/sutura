@@ -8,7 +8,8 @@
 //!
 //! **The `metric` entity's wire shape is confirmed against a live instance.**
 //! `tests/provisioned.rs`'s *Revision, 2026-09-04* round-tripped the recorded fixture's own document
-//! through a real `DataHub` 1.7.0 and compared what came back against the fixture byte-for-byte, so
+//! through a real `DataHub` 1.7.0 (not re-measured against the later 1.9.1 pin) and compared what
+//! came back against the fixture byte-for-byte, so
 //! [`harvest_metric`] maps exactly the envelope that suite measured: `entities[]`, each carrying
 //! `metricInfo.value` and `structuredProperties.value.properties[]`.
 //!
@@ -16,7 +17,8 @@
 //! `dataset` entity's is NOT.** Real `DataHub` 1.7.0 carries a joined relationship NOT as a
 //! top-level `semanticModelRelationship` aspect (which GMS drops on write) but nested inside the
 //! `semanticModel` entity's own `semanticModelInfo.value.relationships[]` array - measured on this
-//! repository's docker tier (2026-09-16) by upserting the recorded corpus's `orders_to_customer`
+//! repository's docker tier (2026-09-16, pinned 1.7.0; not re-measured against the later 1.9.1
+//! pin) by upserting the recorded corpus's `orders_to_customer`
 //! relationship under `semanticModelInfo` and reading it back. So
 //! [`HttpAspectReader::read_relationships`] maps the aspect it fetches to the array
 //! [`harvest_relationship`] walks, and the fake `happy_path_answers` page serves the same nested

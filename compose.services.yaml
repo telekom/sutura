@@ -147,11 +147,13 @@ x-datahub-backend-environment: &datahub-backend-environment
   # can reach these containers, because the one published port is ephemeral. A deployment's
   # signing key is a secret; a throwaway container's is a value that has to be non-empty - and, for
   # HS256, at least 256 bits long: jjwt (which GMS validates HS256 access tokens with) refuses a
-  # verification key under that size, measured on the pinned 1.7.0 tier. `sutura-dev`'s `mint-pat`
+  # verification key under that size, measured on the then-pinned 1.7.0 (not re-run on 1.9.1).
+  # `sutura-dev`'s `mint-pat`
   # uses the SAME litmus and value; the tier self-mints, because headless GMS exposes no token
   # surface (`/auth/authenticate` and `/auth/accessTokens` live in the absent React frontend).
   DATAHUB_TOKEN_SERVICE_SALT: sutura-dev-salt
   DATAHUB_TOKEN_SERVICE_SIGNING_KEY: sutura-dev-signing-key-with-256-bits
+  DATAHUB_SYSTEM_CLIENT_SECRET: sutura-dev-system-client-secret
   EBEAN_DATASOURCE_DRIVER: com.mysql.jdbc.Driver
   EBEAN_DATASOURCE_HOST: mysql:3306
   EBEAN_DATASOURCE_USERNAME: root
@@ -349,7 +351,7 @@ services:
   # `docker/quickstart/docker-compose.quickstart-profile.yml` - the only compose file under
   # `docker/quickstart/` at tag `v1.7.0`, generated from `docker/profiles/docker-compose.yml`. Read
   # at `v1.7.0` rather than at `master`, because `v1.7.0` is the release `docs/adr/0016` measured.
-  # It declares seven services selected by two dozen profiles.
+  # It declares seven services selected by two dozen profiles; not re-read at the `v1.9.1` pin.
   #
   # **This tier is upstream's own `quickstart-backend` selection, minus its actions container** - so
   # "no frontend" is not a departure invented here. At `v1.7.0` the frontend service
@@ -384,13 +386,11 @@ services:
   #     LIMIT ("a real reader carries a personal access token as a bearer, so what this tier can
   #     prove is the read path and the decoding, and NOT that the adapter authenticates") - and it
   #     stayed true until the wave-one E2E's tier mode started presenting a PAT. The headless GMS
-  #     this tier runs exposes NO token-minting surface: `/auth/authenticate` and `/auth/accessTokens`
-  #     live in the React frontend this file deliberately omits (both 404 on the pinned 1.7.0 GMS,
-  #     measured), so the TIER mints its own PAT offline with its own `DATAHUB_TOKEN_SERVICE_SIGNING_KEY`
-  #     (`sutura-dev mint-pat`), and `just e2e-datahub-adbc --datahub tier` and
-  #     `just datahub-acceptance` both present it as their bearer. The limit that REMAINS is that a
-  #     self-minted PAT is not a DB-backed token-service token (no per-token revocation or audit),
-  #     and that this is still a single-node tier with generated secrets, not a production DataHub.
+  #     this tier runs exposes NO token-minting surface (`/auth/authenticate`, `/auth/accessTokens`
+  #     404 on the then-pinned 1.7.0 GMS, measured; not re-probed on 1.9.1), so the TIER mints its
+  #     PAT offline with its `DATAHUB_TOKEN_SERVICE_SIGNING_KEY` (`sutura-dev mint-pat`), and
+  #     `just e2e-datahub-adbc --datahub tier` and `just datahub-acceptance` both present it. Limit:
+  #     no DB-backed token (no revocation/audit), single-node tier, generated secrets, not prod.
   #
   # ## Why it is behind a profile, where `clickhouse` is not
   #
@@ -488,7 +488,7 @@ services:
   # then exits. GMS gates on it having exited SUCCESSFULLY, so a failed migration is a GMS that never
   # starts rather than a GMS answering out of an empty index.
   datahub-system-update:
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-upgrade:v1.7.0
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-upgrade:v1.9.1
     profiles:
       - datahub
     hostname: datahub-system-update
@@ -518,7 +518,7 @@ services:
     #   tiers - at which point it takes `nix/postgres-tier.nix`'s shape like everything else. Until
     #   then the provisioned instance is reached by `just datahub-acceptance` over this docker tier,
     #   and NO nix check covers it: a green `just validate` says nothing about DataHub.
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-gms:v1.7.0
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-gms:v1.9.1
     profiles:
       - datahub
     hostname: datahub-gms

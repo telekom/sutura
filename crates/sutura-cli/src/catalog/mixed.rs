@@ -17,6 +17,33 @@ use sutura_app::assemble;
 use sutura_domain::catalog::{CatalogPrecedence, DefinitionsByteBound, UnlinkedContribution};
 use sutura_domain::pinned::PinnedDefinitions;
 
+/// Logs one `tracing::warn!` per degraded entry (named, with its skip counts by reason and its
+/// model count) and attaches `per_catalog` to `service` - the shared tail of `catalog.rs`'s
+/// `start_composed`'s `Mixed` arm, pulled out only to keep that function under the line cap.
+pub(crate) fn warn_degraded_and_attach_status<S>(service: &S, per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus>)
+where
+    S: sutura_app::surface::Surface,
+{
+    for entry in &per_catalog {
+        if entry.degraded() {
+            let by_reason = entry
+                .status()
+                .counts()
+                .iter()
+                .map(|(reason, count)| format!("{reason}={count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            tracing::warn!(
+                catalog = entry.name(),
+                total_dropped = entry.status().total(),
+                models = entry.status().models(),
+                "catalog degraded: kept zero models ({by_reason}) - run `sutura catalog-status` for details"
+            );
+        }
+    }
+    service.set_per_catalog_status(per_catalog);
+}
+
 /// One opened catalog inside a [`super::OpenedCatalogs::Mixed`] deployment, paired with its
 /// configured `catalogs.<name>.precedence` weight.
 #[derive(Debug)]
@@ -33,8 +60,13 @@ pub(crate) enum MixedCatalog {
     Markdown(LocalCatalog),
     Okf(sutura_catalog_okf::OkfCatalog),
     DataContract(sutura_catalog_datacontract::DataContractCatalog),
+    // Boxed: `DataHubCatalog` grew a `platform_instances: BTreeMap<PlatformInstanceKey, SourceName>` field
+    // (`github.com/telekom/sutura#2141`), which otherwise makes this the largest variant by a
+    // wide margin and would size every `MixedCatalog` value - including the common ones this
+    // match handles far more often - to the DataHub variant's own footprint
+    // (`clippy::large_enum_variant`). One heap allocation per DataHub catalog open, not per match.
     #[cfg(feature = "datahub")]
-    Datahub(sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>),
+    Datahub(Box<sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>>),
     #[cfg(feature = "openmetadata")]
     Openmetadata(sutura_catalog_openmetadata::OpenMetadataCatalog<sutura_catalog_openmetadata::http::HttpSnapshotReader>),
     #[cfg(feature = "cube")]
@@ -172,7 +204,9 @@ pub(crate) fn open_mixed_catalogs(
                 sutura_config::CatalogKind::Okf => MixedCatalog::Okf(open_one_okf_catalog(settings)?),
                 sutura_config::CatalogKind::DataContract => MixedCatalog::DataContract(open_one_data_contract_catalog(settings)?),
                 #[cfg(feature = "datahub")]
-                sutura_config::CatalogKind::Datahub => MixedCatalog::Datahub(open_one_datahub_catalog(settings, outbound)?),
+                sutura_config::CatalogKind::Datahub => {
+                    MixedCatalog::Datahub(Box::new(open_one_datahub_catalog(settings, outbound)?))
+                }
                 #[cfg(not(feature = "datahub"))]
                 sutura_config::CatalogKind::Datahub => {
                     return Err(String::from(
