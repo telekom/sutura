@@ -3338,7 +3338,15 @@ each entity type's pages (datasets, relationships, then metrics) and shares ONE 
 every request - opened once, and what is left after one request is what the next gets - the same
 shape <code>sutura_domain::warehouse::deadline::Deadline</code> holds for a job's execution, and for the
 same reason: a budget opened per request lets independent timeouts sum to several times what a
-deployment declared. <strong>The response-size cap is per page</strong>, and one page is read at a time.
+deployment declared. <strong>The response-size cap is per page</strong>, and one page is read at a time. A
+page over the cap is not an immediate refusal: the requested count is halved and the SAME page
+retried, repeating down to a floor of one entity, before a <code>HttpReaderError::TooLarge</code>
+refusal names that floor's page size, the cap and the deadline -
+<code>github.com/telekom/sutura#2143</code>. The halved size STICKS for the rest of that entity type's
+scroll - every later page starts at it too, rather than re-paying the oversized request on
+every page - which trades one smaller page size for a read that would otherwise re-transfer an
+oversized page repeatedly and fail the shared deadline outright on a deployment whose typical
+entity is large but whose single largest is still under the cap.
 <strong>Stated limit: nothing bounds the bytes across pages.</strong> What a read keeps is bounded by
 <code>PageLimits</code>' entity bound, and the bytes it transfers by the deadline.</p>
 <h1 id="auth">Auth<a class="headerlink" href="#auth" title="Permanent link">&para;</a></h1>
@@ -3418,7 +3426,7 @@ variant - so this stays inspectable by a caller that knows to downcast, the <cod
 <li><code>Unreachable</code> - The entity's page was not reached.</li>
 <li><code>Unreadable</code> - The entity's page was reached and its answer could not be read.</li>
 <li><code>Refused</code> - <code>DataHub</code> refused the request. <code>Display</code> renders the status and never <code>detail</code>, because a cause-chain walk that flattens every link with <code>Display</code> must not carry endpoint-owned text.</li>
-<li><code>TooLarge</code> - The page was larger than the cap this reader will read.</li>
+<li><code>TooLarge</code> - The page was larger than the cap this reader will read, even after halving the requested page size down to one entity - there is no smaller request left to retry with.</li>
 <li><code>NotADocument</code> - The page was not a JSON document.</li>
 <li><code>UnexpectedShape</code> - One entity's aspect did not carry a field this reader expects, or carried it in a shape it does not recognise.</li>
 </ul>

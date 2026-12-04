@@ -2857,7 +2857,7 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td><code>max_response_bytes</code></td>
 <td>integer</td>
 <td><code>8388608</code></td>
-<td>The size limit for one response page. <code>0</code> is refused.</td>
+<td>The size limit for one response page. A page over the limit halves the requested page size and retries, down to one entity; the halved size then sticks for the rest of that entity kind's scroll rather than restarting at the configured size. Each retry spends the read's shared <code>deadline_seconds</code> like any other request. A page that is still over the limit at one entity refuses, naming <code>max_response_bytes</code> and the page size. <code>0</code> is refused.</td>
 </tr>
 <tr>
 <td><code>strict</code></td>
