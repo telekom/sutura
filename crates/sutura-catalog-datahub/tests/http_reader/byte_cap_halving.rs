@@ -62,7 +62,7 @@ fn datasets_of(names: &[&str], scroll_id: Option<&str>) -> serde_json::Value {
 /// `HttpAspectReader::fetch` - the oversized body (still within `ureq`'s own generous backstop
 /// limit) would then reach `serde_json::from_str` and this assertion goes red.
 #[test]
-fn a_response_over_the_cap_is_refused_at_the_halved_floor() {
+fn a_response_over_the_cap_is_refused() {
     const CAP: u64 = 16;
     // One byte past the declared cap - not JSON, and deliberately so: the length check in
     // `HttpAspectReader::fetch` runs BEFORE the JSON decode, so this proves the refusal fires on
@@ -103,7 +103,7 @@ fn a_response_over_the_cap_is_refused_at_the_halved_floor() {
 /// carries no scroll id - the second page would reach the JSON decode and be refused as
 /// `NotADocument`, and this assertion goes red.
 #[test]
-fn a_page_after_the_first_over_the_cap_is_refused_at_the_halved_floor() {
+fn a_page_after_the_first_over_the_cap_is_refused() {
     const CAP: u64 = 512;
     let oversized = || {
         Scripted::raw(
