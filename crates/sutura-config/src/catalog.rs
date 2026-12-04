@@ -343,13 +343,13 @@ pub enum InvalidCatalogSettings {
     },
     /// Two `platforms:` keys that read as one platform once trimmed, so the second would silently replace
     /// the first.
-    #[error("`catalogs.{name}.platforms` writes the platform `{platform}` twice, as {:?} and {:?} - keep one", written.0, written.1)]
+    #[error("`catalogs.{name}.platforms` writes the platform `{platform}` twice, as {written} - keep one")]
     DuplicatePlatform {
         name: SourceName,
         platform: DataHubPlatform,
-        // Boxed: only taken on an already-anomalous duplicate-key path, and the pair
-        // of raw written spellings otherwise doubles this variant's size for the common case.
-        written: Box<(String, String)>,
+        // Formatted once on this already-anomalous path: `catalog.rs`'s own `Debug` quoting of
+        // the two written spellings, so the variant carries one String rather than a pair.
+        written: String,
     },
     /// `platforms` was written with no entry, which would read as the default and so declares nothing.
     #[error("`catalogs.{name}.platforms` is empty - remove the key for the default, or map a platform to a source")]
@@ -411,32 +411,22 @@ pub enum InvalidCatalogSettings {
     },
     /// Two `platform_instances.{platform}` keys parse to the same [`PlatformInstanceKey`] once
     /// trimmed, so the second would silently replace the first.
-    #[error(
-        "`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {:?} and {:?} - keep one",
-        written.0,
-        written.1
-    )]
+    #[error("`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {written} - keep one")]
     DuplicatePlatformInstance {
         name: SourceName,
         platform: DataHubPlatform,
         instance: PlatformInstanceKey,
-        // Boxed: only taken on an already-anomalous duplicate-key path, and the pair
-        // of raw written spellings otherwise doubles this variant's size for the common case.
-        written: Box<(String, String)>,
+        // Formatted once on this already-anomalous path: see `DuplicatePlatform`.
+        written: String,
     },
     /// Two `platform_instances` outer keys parse to the same [`DataHubPlatform`] once trimmed, so
     /// the second would silently replace the first.
-    #[error(
-        "`catalogs.{name}.platform_instances` writes the platform `{platform}` twice, as {:?} and {:?} - keep one",
-        written.0,
-        written.1
-    )]
+    #[error("`catalogs.{name}.platform_instances` writes the platform `{platform}` twice, as {written} - keep one")]
     DuplicatePlatformInstancePlatform {
         name: SourceName,
         platform: DataHubPlatform,
-        // Boxed: only taken on an already-anomalous duplicate-key path, and the pair
-        // of raw written spellings otherwise doubles this variant's size for the common case.
-        written: Box<(String, String)>,
+        // Formatted once on this already-anomalous path: see `DuplicatePlatform`.
+        written: String,
     },
     /// A catalog of another kind wrote `platform_instances`, a key nothing would read.
     #[error("`catalogs.{name}.platform_instances` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
