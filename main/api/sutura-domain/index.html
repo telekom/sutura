@@ -3847,6 +3847,25 @@ because the sources and relationships are cross-references only the assembled
 <code>Definitions</code> can see.</p>
 <h4 id="implements_23">Implements<a class="headerlink" href="#implements_23" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
+<h3 id="use-datahubplatform"><code>use DataHubPlatform</code><a class="headerlink" href="#use-datahubplatform" title="Permanent link">&para;</a></h3>
+<p>A <code>DataHub</code> data platform's name as <code>platforms:</code> keys it: what a dataset's platform URN ends in.</p>
+<p>Refuses only shapes that cannot be one - empty, or any whitespace. Whether <code>DataHub</code> knows the
+platform is not this type's question: an unmapped platform is refused where the models load.</p>
+<h3 id="use-invaliddatahubplatform"><code>use InvalidDataHubPlatform</code><a class="headerlink" href="#use-invaliddatahubplatform" title="Permanent link">&para;</a></h3>
+<p>Why a written <code>platforms:</code> key cannot be a <code>DataHub</code> platform name.</p>
+<h3 id="use-invalidplatforminstancekey"><code>use InvalidPlatformInstanceKey</code><a class="headerlink" href="#use-invalidplatforminstancekey" title="Permanent link">&para;</a></h3>
+<p>Why a written <code>platform_instances:</code> key cannot be a platform-instance token.</p>
+<h3 id="use-platforminstancekey"><code>use PlatformInstanceKey</code><a class="headerlink" href="#use-platforminstancekey" title="Permanent link">&para;</a></h3>
+<p>A <code>DataHub</code> platform-instance token as <code>platform_instances:</code> keys it: the leading segment of a
+<code>&lt;instance&gt;.&lt;db&gt;.&lt;schema&gt;.&lt;table&gt;</code> dataset path.</p>
+<p>Refuses only shapes that cannot be one: empty, carrying a <code>.</code> (which would itself be a path
+separator, so a key written with one could never match a real instance segment), or any
+character outside <code>[A-Za-z0-9_-]</code>. Whether any dataset actually carries this instance is not
+this type's question.</p>
+<p><strong>Stated limit</strong>: <code>[A-Za-z0-9_-]</code> is not verified against <code>DataHub</code>'s own instance-naming
+rule - it is the plain, URL- and YAML-safe subset this codebase accepts. A deployment whose
+<code>DataHub</code> instance tokens use a wider character set would have a real instance this type
+refuses to name; nothing here has checked that against a live <code>DataHub</code>.</p>
 <h3 id="use-prefilterineligible"><code>use PrefilterIneligible</code><a class="headerlink" href="#use-prefilterineligible" title="Permanent link">&para;</a></h3>
 <p>Why <code>needle</code> may not be pushed down against a column's <code>TextPolicy</code>.</p>
 <p>Closed, and carries nothing from a row or a clock: every variant is decidable from the needle's
