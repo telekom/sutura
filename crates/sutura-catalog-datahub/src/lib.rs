@@ -414,6 +414,31 @@ impl<R: AspectReader> DataHubCatalog<R> {
         self.last_report.lock().clone()
     }
 
+    /// The declaration pinned by a non-strict, zero-model load - see [`SemanticCatalog::load`]'s
+    /// note on `github.com/telekom/sutura#2142`. Every kind `<Self as
+    /// SemanticCatalog>::capabilities` declares, but declared-and-may-provide throughout, so an
+    /// empty bundle is a faithful (if unhelpful) contribution rather than an unfaithful one.
+    fn empty_capabilities() -> MetadataCapabilities {
+        MetadataCapabilities::of(
+            DefinitionCapabilities::of_may_provide([
+                DefinitionKind::Structure,
+                DefinitionKind::Descriptions,
+                DefinitionKind::Relationships,
+            ])
+            .and_may_provide([
+                DefinitionKind::Cardinality,
+                DefinitionKind::Metrics,
+                DefinitionKind::Grains,
+                DefinitionKind::RequiredFilters,
+                DefinitionKind::AllowedValues,
+                DefinitionKind::Anchors,
+                DefinitionKind::ColumnTypes,
+                DefinitionKind::ColumnDescriptions,
+            ]),
+            KnowledgeCapabilities::none(),
+        )
+    }
+
     /// Records a fresh [`LoadReport`], logging only what changed since the previous one.
     fn report_load(&self, report: LoadReport) {
         let mut guard = self.last_report.lock();
@@ -644,11 +669,24 @@ where
         let (snapshot, reader_skips) = self.reader.read_with_skips(self.strict)?;
         let ((definitions, knowledge), report) = self.assemble(&snapshot, reader_skips)?;
         self.report_load(report);
+        // `github.com/telekom/sutura#2142`: `strict: false` and every candidate skipped is a
+        // deployment with zero loadable datasets, not a defect `capabilities()`'s unconditional
+        // half should catch - so THIS load's pinned declaration drops to the all-conditional half
+        // (`Self::empty_capabilities`) rather than the static one, and `assemble_weighted`'s
+        // fidelity check (`sutura-app/src/assemble.rs`) agrees that an empty bundle matches an
+        // empty declaration. A load that kept even one model still pins the unconditional
+        // declaration, so a real adapter defect is still caught there. `strict: true` never
+        // reaches here empty: `read_with_skips` already refused by name on the first skip.
+        let capabilities = if !self.strict && definitions.models().is_empty() {
+            Self::empty_capabilities()
+        } else {
+            <Self as SemanticCatalog>::capabilities()
+        };
         PinnedDefinitions::pin(
             self.version.clone(),
             definitions,
             knowledge,
-            ContributionManifest::single(self.name.clone(), Contribution::of(<Self as SemanticCatalog>::capabilities())),
+            ContributionManifest::single(self.name.clone(), Contribution::of(capabilities)),
         )
         .map_err(|cause| DataHubError::Digest { cause })
     }
