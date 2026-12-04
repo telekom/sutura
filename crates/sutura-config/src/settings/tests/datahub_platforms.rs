@@ -430,6 +430,27 @@ fn an_invalid_domain_or_tag_urn_written_on_a_datahub_catalog_itself_is_refused_b
 }
 
 #[test]
+fn an_invalid_environment_token_written_on_a_datahub_catalog_itself_is_refused_by_name_and_cause() {
+    for (key, yaml) in [
+        ("environments", "environments:\n      - \"not-an-env\""),
+        ("exclude_environments", "exclude_environments:\n      - \"not-an-env\""),
+    ] {
+        let overlay = scope_filter_overlay(yaml);
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("an invalid environment token is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(
+            format!("{cause:?}").starts_with("InvalidEnvironmentToken"),
+            "{key}: {cause:?}"
+        );
+        let shown = cause.to_string();
+        assert!(shown.contains("catalog") && shown.contains(key), "{key}: {shown}");
+    }
+}
+
+#[test]
 fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
     for (key, yaml) in [
         ("environments", "environments:\n      - PROD"),

@@ -114,6 +114,12 @@ mod golden;
 #[cfg(feature = "http")]
 #[path = "provisioned/platform_filter.rs"]
 mod platform_filter;
+// `#2148`: the same claim as `platform_filter` above, for `environments`, `domains` and `tags` -
+// also `http`-gated for the same reason.
+#[cfg(test)]
+#[cfg(feature = "http")]
+#[path = "provisioned/scope_filter_live.rs"]
+mod scope_filter_live;
 
 #[cfg(test)]
 mod tests {

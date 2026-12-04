@@ -735,14 +735,19 @@ fn deny_clause<'value>(field: &str, values: impl Iterator<Item = &'value str>) -
 /// Escapes Lucene/Elasticsearch query-syntax special characters so a deployment-supplied urn
 /// (a platform, environment, domain or tag name) splices into a `query=` value as a literal
 /// rather than as syntax - `:` and `(`/`)` were confirmed necessary by the live probe; the rest
-/// of the documented special-character set is escaped defensively.
+/// of the documented special-character set is escaped defensively. Whitespace is escaped too:
+/// unescaped, it is an implicit term separator, not merely an unsafe character - an unescaped
+/// space would silently split one value into several Lucene terms rather than leaving it a
+/// single literal.
 fn escape_lucene(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
-        if matches!(
-            ch,
-            '+' | '-' | '&' | '|' | '!' | '(' | ')' | '{' | '}' | '[' | ']' | '^' | '"' | '~' | '*' | '?' | ':' | '\\' | '/'
-        ) {
+        if ch.is_whitespace()
+            || matches!(
+                ch,
+                '+' | '-' | '&' | '|' | '!' | '(' | ')' | '{' | '}' | '[' | ']' | '^' | '"' | '~' | '*' | '?' | ':' | '\\' | '/'
+            )
+        {
             escaped.push('\\');
         }
         escaped.push(ch);

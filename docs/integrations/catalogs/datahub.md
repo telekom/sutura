@@ -47,16 +47,29 @@ startup refuses, naming the catalog and the key.
 
 **`platforms`, `environments`/`exclude_environments` and `domains`/`exclude_domains`/`tags`/`exclude_tags`
 are pushed into the `dataset` entity list's server-side search query** - a dataset they exclude is
-never fetched at all, not merely dropped after the fact, verified against a live DataHub GMS
-(`github.com/telekom/sutura#2144`). `urn_prefixes`/`exclude_urn_prefixes` stay **client-side-only**,
-a stated limit: the only server-side approximation measured for a urn prefix matched as an
-unbounded substring, not a confirmed prefix match, so pushing it risked silently including or
-excluding a dataset a deployment did not intend.
+never fetched at all, not merely dropped after the fact (`github.com/telekom/sutura#2144`). There
+is no `include_platforms`/`exclude_platforms` key: `platforms` is already the full allow list (a
+platform it does not name is excluded the same server-side way), and there is no platform deny
+list to write. `urn_prefixes`/`exclude_urn_prefixes` stay **client-side-only**, a stated limit: the
+only server-side approximation measured for a urn prefix matched as an unbounded substring, not a
+confirmed prefix match, so pushing it risked silently including or excluding a dataset a deployment
+did not intend.
 
-A dataset a client-side scope filter (`urn_prefixes`/`exclude_urn_prefixes`) excludes is not
-modelled and is counted under the `out_of_scope` reason, the same in strict and non-strict mode, so
-an operator can see how much the filters removed. A dataset a server-side filter excludes was never
-fetched, so it is never counted at all - not even as `out_of_scope`. Either way, a
+`environments`/`exclude_environments` also keeps the client-side check it had before the
+server-side push, as a backstop: a dataset that server-side filtering fails to exclude is still
+caught here. `platforms` and `domains`/`exclude_domains`/`tags`/`exclude_tags` have no such
+backstop - they are enforced server-side only, so a dataset the query does not exclude is modelled.
+The server-side exclusion is measured against a real DataHub 1.9.1 GMS, for `environments`,
+`domains` and `tags`, by `crates/sutura-catalog-datahub/tests/provisioned/scope_filter_live.rs`'s
+three `#[ignore]`-gated cells (`just datahub-acceptance`); `platforms` has its own such cell in
+the sibling `platform_filter.rs`. Without a passing cell, the matching key would stay
+client-side-only instead, the same stated limit `urn_prefixes` carries below.
+
+A dataset a client-side scope filter excludes - `urn_prefixes`/`exclude_urn_prefixes` always,
+`environments`/`exclude_environments` only on the backstop path above - is not modelled and is
+counted under the `out_of_scope` reason, the same in strict and non-strict mode, so an operator can
+see how much the filters removed. A dataset a server-side filter excludes was never fetched, so it
+is never counted at all - not even as `out_of_scope`. Either way, a
 relationship or metric that names a model whose only dataset was scoped out IS covered by the
 graceful drop-and-cascade in [Unusable elements](#unusable-elements) below in non-strict mode: it
 is dropped and recorded, counted separately from an ordinary dropped-model cascade (a name

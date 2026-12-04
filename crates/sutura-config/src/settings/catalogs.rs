@@ -98,8 +98,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
                 let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
-                let environments = parse_environment_tokens(raw_catalog.environments.as_deref());
-                let exclude_environments = parse_environment_tokens(raw_catalog.exclude_environments.as_deref());
+                let environments =
+                    parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
+                let exclude_environments = parse_environment_tokens(
+                    settings.name(),
+                    "exclude_environments",
+                    raw_catalog.exclude_environments.as_deref(),
+                )?;
                 let domains = parse_domain_urns(settings.name(), "domains", raw_catalog.domains.as_deref())?;
                 let exclude_domains =
                     parse_domain_urns(settings.name(), "exclude_domains", raw_catalog.exclude_domains.as_deref())?;
@@ -303,17 +308,29 @@ fn parse_platform_instances(
 }
 
 /// Wraps a `catalogs[].environments`/`.exclude_environments` list as [`EnvironmentToken`]s -
-/// `#2138` part c. Absent is empty (every environment loads). **Not yet a refusal**: this issue
-/// carries the type end to end but does not enforce its character set, so a value that was
-/// accepted before `#2149` is still accepted - `#2148` switches this to
-/// [`EnvironmentToken::parse`] and refuses by name and cause there.
-fn parse_environment_tokens(written: Option<&[String]>) -> Vec<EnvironmentToken> {
+/// `#2138` part c. Absent is empty (every environment loads). A value that is not an `<env>`
+/// token is refused by name and cause - `#2148` lifts the refusal `#2149` left unenforced, the
+/// same shape as [`parse_domain_urns`]/[`parse_tag_urns`].
+fn parse_environment_tokens(
+    name: &SourceName,
+    key: &'static str,
+    written: Option<&[String]>,
+) -> Result<Vec<EnvironmentToken>, SettingsError> {
     let Some(written) = written else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     written
         .iter()
-        .map(|value| EnvironmentToken::accept_unvalidated(value))
+        .map(|value| {
+            EnvironmentToken::parse(value).map_err(|cause| SettingsError::Catalog {
+                cause: InvalidCatalogSettings::InvalidEnvironmentToken {
+                    name: name.clone(),
+                    key,
+                    written: value.clone(),
+                    cause,
+                },
+            })
+        })
         .collect()
 }
 

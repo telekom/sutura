@@ -148,6 +148,31 @@ fn escaping_a_colon_and_parens_matches_the_live_probe() {
 }
 
 #[test]
+fn escaping_whitespace_keeps_it_one_term() {
+    // Unescaped, Lucene treats a space as an implicit term separator - a value containing one
+    // would otherwise split into several terms instead of matching as a single literal.
+    assert_eq!(escape_lucene("has space"), "has\\ space");
+    assert_eq!(escape_lucene("tab\ttab"), "tab\\\ttab");
+}
+
+#[test]
+fn every_documented_special_character_is_escaped() {
+    for ch in [
+        '+', '-', '&', '|', '!', '(', ')', '{', '}', '[', ']', '^', '"', '~', '*', '?', ':', '\\', '/',
+    ] {
+        let escaped = escape_lucene(&ch.to_string());
+        assert_eq!(escaped, format!("\\{ch}"), "operator {ch:?} was not escaped");
+    }
+}
+
+#[test]
+fn an_unsafe_value_splices_into_the_built_query_as_a_single_escaped_term() {
+    let query = build_dataset_query(&[], &[], &[], &[String::from("has space & a (paren)")], &[], &[], &[])
+        .expect("a domain filter is a filter");
+    assert_eq!(query, "domains:has\\ space\\ \\&\\ a\\ \\(paren\\)");
+}
+
+#[test]
 fn no_filter_at_all_builds_no_query() {
     assert_eq!(build_dataset_query(&[], &[], &[], &[], &[], &[], &[]), None);
 }

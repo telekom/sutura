@@ -787,6 +787,57 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
 /// `security.outbound`) hands the reader `ureq`'s compiled-in roots, the behaviour before #125;
 /// the reader itself never reads the bundle a second time.
 #[cfg(feature = "datahub")]
+/// The platform names the server-side `query=` (`#2144`/`#2148`, see `build_dataset_query`'s own
+/// doc comment for what it verifies and what stays client-side-only) must allow-list: every
+/// platform named in `sources` (the resolved `platforms:` map, or the `bigquery` default) plus
+/// every platform named only through `platform_instances:`. A platform reached only the second
+/// way must still narrow the query, or its datasets are fetched unfiltered and relied on to be
+/// excluded client-side instead. Pure and sorted, so it is testable without an `AspectReader`.
+fn query_platform_names<'settings>(
+    sources: &'settings std::collections::BTreeMap<String, sutura_domain::model::SourceName>,
+    platform_instances: &'settings sutura_config::catalog::PlatformInstances,
+) -> Vec<&'settings str> {
+    use sutura_config::catalog::DataHubPlatform;
+
+    sources
+        .keys()
+        .map(String::as_str)
+        .chain(platform_instances.keys().map(DataHubPlatform::as_str))
+        .collect::<std::collections::BTreeSet<&str>>()
+        .into_iter()
+        .collect()
+}
+
+/// The server-side `query=` this catalog's settings assemble, pulled out of
+/// `open_one_datahub_catalog` so the wiring from a parsed `CatalogSettings` to the exact built
+/// query is testable offline - `#2148` - the same reason [`query_platform_names`] is its own
+/// function rather than inlined.
+fn catalog_dataset_query(settings: &sutura_config::CatalogSettings, platforms: &[&str]) -> Option<String> {
+    let environments: Vec<String> = settings
+        .environments()
+        .iter()
+        .map(|token| token.as_str().to_owned())
+        .collect();
+    let exclude_environments: Vec<String> = settings
+        .exclude_environments()
+        .iter()
+        .map(|token| token.as_str().to_owned())
+        .collect();
+    let domains: Vec<String> = settings.domains().iter().map(|urn| urn.as_str().to_owned()).collect();
+    let exclude_domains: Vec<String> = settings.exclude_domains().iter().map(|urn| urn.as_str().to_owned()).collect();
+    let tags: Vec<String> = settings.tags().iter().map(|urn| urn.as_str().to_owned()).collect();
+    let exclude_tags: Vec<String> = settings.exclude_tags().iter().map(|urn| urn.as_str().to_owned()).collect();
+    sutura_catalog_datahub::http::build_dataset_query(
+        platforms,
+        &environments,
+        &exclude_environments,
+        &domains,
+        &exclude_domains,
+        &tags,
+        &exclude_tags,
+    )
+}
+
 fn open_one_datahub_catalog(
     settings: &sutura_config::CatalogSettings,
     outbound: Option<&sutura_tls::Declared>,
@@ -833,34 +884,8 @@ fn open_one_datahub_catalog(
             .map(|(platform, source)| (String::from(platform.as_str()), source.clone()))
             .collect()
     };
-    // `#2144`: the server-side `query=` narrows the `dataset` entity list to exactly these
-    // platform names, plus the declared environments/domains/tags - see `build_dataset_query`'s
-    // own doc comment for what is verified and what is a stated limit (`urn_prefixes` stays
-    // client-side-only).
-    let platforms: Vec<&str> = sources.keys().map(String::as_str).collect();
-    let environments: Vec<String> = settings
-        .environments()
-        .iter()
-        .map(|token| token.as_str().to_owned())
-        .collect();
-    let exclude_environments: Vec<String> = settings
-        .exclude_environments()
-        .iter()
-        .map(|token| token.as_str().to_owned())
-        .collect();
-    let domains: Vec<String> = settings.domains().iter().map(|urn| urn.as_str().to_owned()).collect();
-    let exclude_domains: Vec<String> = settings.exclude_domains().iter().map(|urn| urn.as_str().to_owned()).collect();
-    let tags: Vec<String> = settings.tags().iter().map(|urn| urn.as_str().to_owned()).collect();
-    let exclude_tags: Vec<String> = settings.exclude_tags().iter().map(|urn| urn.as_str().to_owned()).collect();
-    let dataset_query = sutura_catalog_datahub::http::build_dataset_query(
-        &platforms,
-        &environments,
-        &exclude_environments,
-        &domains,
-        &exclude_domains,
-        &tags,
-        &exclude_tags,
-    );
+    let platforms: Vec<&str> = query_platform_names(&sources, settings.platform_instances());
+    let dataset_query = catalog_dataset_query(settings, &platforms);
     let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
     log_definitions_bound(settings);
     let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
@@ -895,78 +920,7 @@ fn flatten(error: &dyn core::error::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::load_each;
-    use sutura_catalog_local::LocalCatalog;
-    use sutura_domain::model::SourceName;
-    use sutura_domain::pinned::DefinitionVersion;
-
-    /// A scratch directory of this test's own, cleared on the way in - same shape
-    /// `sutura_catalog_local::tests::scratch` uses, since `tempfile` is not a dependency here either.
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("sutura-cli-catalog-{name}-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("a scratch directory is creatable");
-        dir
-    }
-
-    /// `LocalCatalog::capabilities` declares `MetadataCapabilities::everything()` regardless of a
-    /// given directory's content, so a directory holding one model and no relationships composes
-    /// to a `CompositionError::Unfaithful` naming `DefinitionKind::Relationships` - the kind
-    /// `UnfaithfulDeclaration::Unprovided` already carries as a field. Before this fix,
-    /// `cause.to_string()` rendered only `CompositionError::Unfaithful`'s own message, which does not
-    /// interpolate that field, and the kind was reachable only by walking the `#[source]` chain.
-    #[test]
-    fn a_composition_refusal_names_the_kind_it_already_carries() {
-        let root = scratch("unfaithful");
-        std::fs::write(
-            root.join("model.md"),
-            "---\nkind: model\nname: orders\nsource: local\ntable: fct_order\ncolumns: [amount_cents]\n---\n\
-             Orders, one row per order.\n",
-        )
-        .expect("a document is writable");
-        let catalog = LocalCatalog::new(
-            SourceName::parse("test").expect("a test name is a name"),
-            root.clone(),
-            DefinitionVersion::parse("test-1").expect("a test version is a version"),
-        );
-        let message = load_each(&[catalog]).expect_err("one model with no relationships is not everything");
-        drop(std::fs::remove_dir_all(&root));
-        assert!(
-            message.contains("relationships"),
-            "the flattened message should name the undersupplied kind: {message}"
-        );
-    }
-
-    /// A tree's own `kind: declaration` document is held to its content at composition, so a
-    /// hand-written one cannot over-claim (`github.com/telekom/sutura#1278`).
-    #[test]
-    fn a_declaration_document_that_over_claims_does_not_compose() {
-        let root = scratch("over-claims");
-        std::fs::write(
-            root.join("model.md"),
-            "---\nkind: model\nname: orders\nsource: local\ntable: fct_order\ncolumns: [amount_cents]\n---\n\
-             Orders, one row per order.\n",
-        )
-        .expect("a document is writable");
-        std::fs::write(
-            root.join("declaration.md"),
-            "---\nkind: declaration\ndefinitions: [structure, descriptions, relationships]\nknowledge: []\n---\n",
-        )
-        .expect("a document is writable");
-        let catalog = LocalCatalog::new(
-            SourceName::parse("test").expect("a test name is a name"),
-            root.clone(),
-            DefinitionVersion::parse("test-1").expect("a test version is a version"),
-        );
-        let message = load_each(&[catalog]).expect_err("a tree declaring relationships it lacks does not compose");
-        drop(std::fs::remove_dir_all(&root));
-        assert!(
-            message.contains("declares relationships, and the bundle carries none"),
-            "the refusal should name the over-claimed kind: {message}"
-        );
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod planned_tests;

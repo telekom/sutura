@@ -1,6 +1,6 @@
 --- a/crates/sutura-cli/src/catalog.rs
 +++ b/crates/sutura-cli/src/catalog.rs
-@@ -794,6 +794,7 @@
+@@ -845,6 +845,7 @@ fn open_one_datahub_catalog(
      use sutura_catalog_datahub::http::{
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
@@ -8,8 +8,8 @@
  
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -849,7 +850,12 @@
-     );
+@@ -888,7 +889,12 @@ fn open_one_datahub_catalog(
+     let dataset_query = catalog_dataset_query(settings, &platforms);
      let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
      log_definitions_bound(settings);
 -    let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
