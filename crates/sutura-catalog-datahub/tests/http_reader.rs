@@ -18,6 +18,10 @@
 //! `tests/provisioned.rs`'s own header explains.
 #![cfg(all(test, feature = "http", feature = "fake"))]
 
+/// Byte-cap halving-retry cells for `github.com/telekom/sutura#2143`.
+#[cfg(test)]
+#[path = "http_reader/byte_cap_halving.rs"]
+mod byte_cap_halving;
 /// The full `load()` path for `#2138`: empty fields, unmapped platform, and the acceptance scenario.
 #[cfg(test)]
 #[path = "http_reader/full_load_skips.rs"]
@@ -150,41 +154,6 @@ mod tests {
         assert!(
             !format!("{cause:?}").contains(MARKER),
             "Debug must not carry DataHub's own text"
-        );
-    }
-
-    /// **A response over the declared cap is refused, not decoded.**
-    ///
-    /// RED/GREEN mutation: delete the `if text.len() as u64 > cap { return Err(TooLarge ..) }` check
-    /// in `HttpAspectReader::fetch` - the oversized body (still within `ureq`'s own generous backstop
-    /// limit) would then reach `serde_json::from_str` and this assertion goes red.
-    #[test]
-    fn a_response_over_the_cap_is_refused() {
-        const CAP: u64 = 16;
-        // One byte past the declared cap - not JSON, and deliberately so: the length check in
-        // `HttpAspectReader::fetch` runs BEFORE the JSON decode, so this proves the refusal fires on
-        // size alone. Small enough to stay well inside `fetch`'s own backstop limit (`cap` plus a
-        // margin), which is measured to matter: a body landing exactly ON a limit set to `cap + 1`
-        // failed the read outright on this `ureq` version, which is why `fetch` no longer relies on
-        // that library's own boundary behaviour for the precise refusal - this test's explicit
-        // length-check assertion is what is under test, not `ureq`'s.
-        let oversized = Scripted::raw(
-            200,
-            vec![b'x'; usize::try_from(CAP + 1).expect("a small test constant fits in usize")],
-        );
-        let server = FakeServer::start(vec![oversized]);
-        let error = reader(&server, 10, CAP).read().expect_err("an oversized page is refused");
-        drop(server.finish());
-        assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::TooLarge {
-                    entity: "dataset",
-                    cap: CAP
-                }
-            ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}}}, got: {}",
-            http_cause(&error)
         );
     }
 
@@ -666,40 +635,6 @@ mod tests {
             http_cause(&error)
         );
         assert_eq!(server.finish().len(), 1, "the second page was never requested");
-    }
-
-    /// **A page after the first is held to the byte cap as the first is.**
-    ///
-    /// The first page fits the declared cap; the second is one byte over it and is not JSON, deliberately:
-    /// the length check runs before the decode, so the refusal fires on size alone.
-    ///
-    /// RED/GREEN mutation: in `HttpAspectReader::fetch`, check the length only for a request that carries no
-    /// scroll id - the second page would reach the JSON decode and be refused as `NotADocument`, and this
-    /// assertion goes red.
-    #[test]
-    fn a_page_after_the_first_over_the_cap_is_refused() {
-        const CAP: u64 = 512;
-        let second = Scripted::raw(
-            200,
-            vec![b'x'; usize::try_from(CAP + 1).expect("a small test constant fits in usize")],
-        );
-        let server = FakeServer::start(vec![Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)), second]);
-        let error = reader(&server, 10, CAP)
-            .with_page_limits(two_per_page())
-            .read()
-            .expect_err("an oversized second page is refused");
-        assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::TooLarge {
-                    entity: "dataset",
-                    cap: CAP
-                }
-            ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}}}, got: {}",
-            http_cause(&error)
-        );
-        assert_eq!(server.finish().len(), 2, "the first page fit the cap and the second was read");
     }
 
     /// **A list above the entity bound is refused, never cut short.** One more metric than the bound
