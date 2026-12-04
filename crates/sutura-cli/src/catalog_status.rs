@@ -114,9 +114,9 @@ fn render_catalog_status_with_per_catalog(
         return serde_json::to_string_pretty(&value).unwrap_or_default();
     }
     let mut out = if status.is_empty() {
-        String::from("clean - this load dropped nothing")
+        format!("clean - this load dropped nothing ({} model(s) kept)", status.models())
     } else {
-        let mut out = format!("dropped {} element(s)", status.total());
+        let mut out = format!("dropped {} element(s), {} model(s) kept", status.total(), status.models());
         for (reason, count) in status.counts() {
             write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
         }
@@ -175,7 +175,10 @@ mod tests {
     #[test]
     fn a_clean_status_renders_the_same_sentence_in_either_mode() {
         let clean = CatalogLoadStatus::default();
-        assert_eq!(render_catalog_status(&clean, false), "clean - this load dropped nothing");
+        assert_eq!(
+            render_catalog_status(&clean, false),
+            "clean - this load dropped nothing (0 model(s) kept)"
+        );
         let json = render_catalog_status(&clean, true);
         let value: serde_json::Value = serde_json::from_str(&json).expect("clean --json is valid JSON");
         assert_eq!(value["total"], 0);
