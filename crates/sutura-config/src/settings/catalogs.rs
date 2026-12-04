@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
-use crate::catalog::{CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, InvalidCatalogSettings, RdbmsSettings};
+use crate::catalog::{
+    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, InvalidCatalogSettings, PlatformInstanceKey, RdbmsSettings,
+};
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
 
@@ -74,7 +76,9 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
-        if kind != CatalogKind::Datahub {
+        if kind == CatalogKind::Datahub {
+            refuse_datahub_search_filter_keys(&settings, raw_catalog)?;
+        } else {
             refuse_scope_filter_keys(&settings, raw_catalog)?;
         }
         let settings = match kind {
@@ -94,7 +98,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
-                let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
+                parse_platform_instances(settings.name(), raw_catalog, sources)?;
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
                     .map_err(|cause| SettingsError::Catalog { cause })?
@@ -103,7 +107,6 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     // for being an unusable bound if the deployment WROTE a zero.
                     .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                     .with_datahub_platforms(platforms)
-                    .with_datahub_platform_instances(platform_instances)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
                         raw_catalog.environments.clone().unwrap_or_default(),
@@ -197,30 +200,28 @@ fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegis
     Ok(platforms)
 }
 
-/// A `datahub` entry's instance-token-to-source map - `github.com/telekom/sutura#2141`.
-type PlatformInstances = BTreeMap<String, SourceName>;
-
-/// Reads a `datahub` entry's `platform_instances` map: absent is the default (no dataset is
-/// expected to carry a platform-instance segment), empty is refused, every key is used exactly as
-/// written (an instance token is an arbitrary `DataHub`-chosen string, not a platform name, so
-/// there is nothing to parse it against) and every value must be a declared source alias.
-fn parse_platform_instances(
-    catalog: &SourceName,
-    raw: &RawCatalog,
-    sources: &SourceRegistry,
-) -> Result<PlatformInstances, SettingsError> {
+/// Validates a `datahub` entry's `platform_instances` map and refuses it - absent is the default
+/// (no dataset is expected to carry a platform-instance segment), empty is refused, every key must
+/// be a well-formed [`PlatformInstanceKey`] and every value a declared source alias - but nothing
+/// in `#2149` reads a well-formed map either: `DataHubCatalog` is not yet told about it, so a
+/// deployment that declared one and had it silently ignored would be worse off than one refused
+/// outright. `#2146` lifts this once the catalog is wired, keying the result by `(platform,
+/// instance)` as that PR's own fix requires.
+fn parse_platform_instances(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegistry) -> Result<(), SettingsError> {
     let refuse = |cause| SettingsError::Catalog { cause };
     let Some(written) = raw.platform_instances.as_ref() else {
-        return Ok(PlatformInstances::new());
+        return Ok(());
     };
     if written.is_empty() {
         return Err(refuse(InvalidCatalogSettings::EmptyPlatformInstances {
             name: catalog.clone(),
         }));
     }
-    let mut platform_instances = PlatformInstances::new();
     for (instance, value) in written {
-        if instance.trim().is_empty() {
+        // `PlatformInstanceKey::parse` is the structural check - blank, a `.`, or any character
+        // outside the plain safe set - all surfaced under the one established refusal, since the
+        // blanket `PlatformInstancesNotYetSupported` below fires regardless of which shape failed.
+        if PlatformInstanceKey::parse(instance).is_err() {
             return Err(refuse(InvalidCatalogSettings::EmptyPlatformInstanceKey {
                 name: catalog.clone(),
             }));
@@ -231,19 +232,20 @@ fn parse_platform_instances(
                 instance: instance.clone(),
             }));
         };
-        let alias = SourceName::parse(source_alias)
+        if SourceName::parse(source_alias)
             .ok()
-            .filter(|alias| sources.get(alias).is_some())
-            .ok_or_else(|| {
-                refuse(InvalidCatalogSettings::UnknownPlatformInstanceSource {
-                    name: catalog.clone(),
-                    instance: instance.clone(),
-                    source_alias: source_alias.clone(),
-                })
-            })?;
-        platform_instances.insert(instance.clone(), alias);
+            .is_none_or(|alias| sources.get(&alias).is_none())
+        {
+            return Err(refuse(InvalidCatalogSettings::UnknownPlatformInstanceSource {
+                name: catalog.clone(),
+                instance: instance.clone(),
+                source_alias: source_alias.clone(),
+            }));
+        }
     }
-    Ok(platform_instances)
+    Err(refuse(InvalidCatalogSettings::PlatformInstancesNotYetSupported {
+        name: catalog.clone(),
+    }))
 }
 
 /// Refuses a datahub-only scope or search filter key (`environments`, `exclude_environments`,
@@ -264,6 +266,30 @@ fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
     match written.into_iter().find(|&(_, written)| written) {
         Some((key, _)) => Err(SettingsError::Catalog {
             cause: InvalidCatalogSettings::ScopeFilterOnOtherKind {
+                name: settings.name().clone(),
+                key,
+            },
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Refuses `domains`/`exclude_domains`/`tags`/`exclude_tags` on a `datahub` catalog itself -
+/// `github.com/telekom/sutura#2149`. The server-side search-filter plumbing
+/// ([`CatalogSettings::with_datahub_search_filters`]) exists so `#2148` can wire it, but nothing
+/// in THIS PR reads it: a key that parsed cleanly and then did nothing would be a silent no-op,
+/// worse than refusing it outright. `#2148` lifts this refusal once the filter is actually built
+/// into the reader's query.
+fn refuse_datahub_search_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
+    let written = [
+        ("domains", raw.domains.is_some()),
+        ("exclude_domains", raw.exclude_domains.is_some()),
+        ("tags", raw.tags.is_some()),
+        ("exclude_tags", raw.exclude_tags.is_some()),
+    ];
+    match written.into_iter().find(|&(_, written)| written) {
+        Some((key, _)) => Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::DatahubSearchFiltersNotYetSupported {
                 name: settings.name().clone(),
                 key,
             },

@@ -694,8 +694,8 @@ pub(crate) struct RawCatalog {
     /// `datahub` or `openmetadata`.
     #[serde(default)]
     pub(crate) endpoint: Option<String>,
-    /// `catalog.kind: datahub`/`openmetadata`'s personal access token FILE - never the token
-    /// itself. The naming convention `sources.<alias>.password_file` already holds.
+    /// `catalog.kind: datahub`/`openmetadata`'s personal access token FILE - never the token itself.
+    /// The naming convention `sources.<alias>.password_file` already holds.
     #[serde(default)]
     pub(crate) token_file: Option<String>,
     /// `catalog.kind: datahub`'s deployment-chosen structured property name - `docs/adr/0016`
@@ -704,56 +704,57 @@ pub(crate) struct RawCatalog {
     pub(crate) metric_property: Option<String>,
     /// `catalog.kind: datahub` only: each `DataHub` platform name mapped to the declared `sources:`
     /// alias that serves its datasets. Absent selects the single `bigquery` platform served by this
-    /// catalog's own name; written empty, null or with a null value it is refused.
+    /// catalog's own name; written empty, null or with a null value it is refused, and
+    /// `parse_catalogs` refuses the key on any other kind.
     #[serde(default, deserialize_with = "null_platforms_as_empty")]
     pub(crate) platforms: RawPlatforms,
-    /// `catalog.kind: datahub` only - `#2141`. Maps an instance token (the leading segment of
-    /// `DataHub`'s `<instance>.<db>.<schema>.<table>` naming) to the declared `sources:` alias
-    /// serving it. Absent means no dataset carries an instance segment; the same empty/null shape
-    /// `platforms` has.
+    /// `catalog.kind: datahub` only - `#2141`. Instance token (leading segment of
+    /// `<instance>.<db>.<schema>.<table>`) mapped to its `sources:` alias; same empty/null shape.
     #[serde(default, deserialize_with = "null_platforms_as_empty")]
     pub(crate) platform_instances: RawPlatforms,
-    /// `catalog.kind: datahub` only - `#2138`. Absent means `false`: skip and record a malformed
-    /// aspect, an unresolvable relationship or a collision rather than refusing the whole load.
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. Absent means `false`: skip
+    /// and record a malformed aspect, an unresolvable relationship or a collision rather than
+    /// refusing the whole load. `parse_catalogs` refuses the key on any other kind.
     #[serde(default)]
     pub(crate) strict: Option<bool>,
-    /// `catalog.kind: datahub` only - allow-list of urn `<env>` tokens (e.g. `PROD`) a dataset
-    /// must carry to load. Absent or empty means every environment loads. Excluded means scoped
-    /// out, not a dropped/skipped element, so `strict` does not change how it is handled.
+    /// `catalog.kind: datahub` only - the allow-list of urn `<env>` tokens (e.g. `PROD`) a dataset
+    /// must carry to load. Absent or empty means every environment loads. Scoped out, not dropped,
+    /// so `strict` does not apply. `parse_catalogs` refuses the key on any other kind.
     #[serde(default)]
     pub(crate) environments: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - deny-list counterpart to [`Self::environments`].
+    /// Deny-list counterpart to [`Self::environments`]: a matching `<env>` token never loads.
     #[serde(default)]
     pub(crate) exclude_environments: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - allow-list of urn prefixes a dataset's urn must start with
-    /// to load. Absent or empty means every urn loads.
+    /// `catalog.kind: datahub` only - the allow-list of urn prefixes a dataset's urn must start
+    /// with to load. Absent or empty means every urn loads.
     #[serde(default)]
     pub(crate) urn_prefixes: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - deny-list counterpart to [`Self::urn_prefixes`].
+    /// Deny-list counterpart to [`Self::urn_prefixes`]: a matching urn prefix never loads.
     #[serde(default)]
     pub(crate) exclude_urn_prefixes: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - `#2144`. Allow-list of domain urns, pushed server-side.
+    /// `catalog.kind: datahub` only - `#2144`. Allow-list of domain urns, server-side.
     #[serde(default)]
     pub(crate) domains: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - deny-list counterpart to [`Self::domains`].
+    /// Deny-list counterpart to [`Self::domains`].
     #[serde(default)]
     pub(crate) exclude_domains: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - `#2144`. Allow-list of `urn:li:tag:...` urns, same
-    /// server-side-only shape as [`Self::domains`].
+    /// Allow-list of `urn:li:tag:...` urns, same server-side shape as [`Self::domains`].
     #[serde(default)]
     pub(crate) tags: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - deny-list counterpart to [`Self::tags`].
+    /// Deny-list counterpart to [`Self::tags`].
     #[serde(default)]
     pub(crate) exclude_tags: Option<Vec<String>>,
     /// `catalog.kind: datahub`/`openmetadata`'s read deadline, in seconds, shared across the
     /// requests one `read()` makes. Absent means the reader's own recommended default - the
-    /// matching adapter crate's `DEFAULT_TIMEOUT_SECONDS`, named where the composition root reads
-    /// it since `sutura-config` does not depend on that crate.
+    /// matching adapter crate's `DEFAULT_TIMEOUT_SECONDS` - which `sutura-config` cannot name (it
+    /// does not depend on that crate), so the default lives where the composition root reads it,
+    /// and this field's absence is what selects it.
     #[serde(default)]
     pub(crate) deadline_seconds: Option<u64>,
     /// `catalog.kind: datahub`/`openmetadata`'s response-size cap, in bytes, read before decode.
-    /// Absent means the reader's own recommended default, the matching adapter crate's
-    /// `DEFAULT_MAX_RESPONSE_BYTES`, for the same reason as `deadline_seconds` above.
+    /// Absent means the reader's own recommended default - the matching adapter crate's
+    /// `DEFAULT_MAX_RESPONSE_BYTES` - for the same reason `deadline_seconds` above does not name it
+    /// here.
     #[serde(default)]
     pub(crate) max_response_bytes: Option<u64>,
     /// Every kind, not `datahub` alone - `github.com/telekom/sutura#975`. Absent means

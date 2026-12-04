@@ -218,6 +218,127 @@ fn scope_filters_round_trip() {
     );
 }
 
+/// A `datahub` catalog, over `billing` and `ledger` sources, with `platform_instances` written as
+/// `instances_yaml`.
+fn platform_instance_overlay(instances_yaml: &str) -> String {
+    format!(
+        "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n    {instances_yaml}\n\
+         sources:\n  billing:\n    kind: files\n    data_dir: /srv/data\n    posture: shared-service-user\n  ledger:\n    kind: files\n    data_dir: /srv/ledger\n    posture: shared-service-user\n"
+    )
+}
+
+#[test]
+fn platform_instances_written_empty_or_null_are_refused_rather_than_read_as_the_default() {
+    for written in ["platform_instances: {}", "platform_instances:", "platform_instances: null"] {
+        let sources = Sources::defaults(Environment::Development).with_overlay(platform_instance_overlay(written));
+        let error = Settings::load(&sources).expect_err("an empty platform_instances is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(
+            format!("{cause:?}").starts_with("EmptyPlatformInstances"),
+            "{written}: {cause:?}"
+        );
+    }
+}
+
+#[test]
+fn a_platform_instance_key_that_is_blank_has_a_dot_or_an_unsafe_character_is_refused() {
+    for key in ["\"\"", "\"  \"", "\"us.east\"", "\"two words\""] {
+        let overlay = platform_instance_overlay(&format!("platform_instances:\n      {key}: billing"));
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a malformed platform_instances key is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(
+            format!("{cause:?}").starts_with("EmptyPlatformInstanceKey"),
+            "{key}: {cause:?}"
+        );
+    }
+}
+
+#[test]
+fn a_platform_instance_written_with_no_source_is_refused_naming_it() {
+    let overlay = platform_instance_overlay("platform_instances:\n      us-east:");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("an instance with no source is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("PlatformInstanceWithoutSource"), "{cause:?}");
+    assert!(cause.to_string().contains("us-east"), "{cause}");
+}
+
+#[test]
+fn a_platform_instance_mapped_to_an_undeclared_source_is_refused_naming_both() {
+    let overlay = platform_instance_overlay("platform_instances:\n      us-east: ghost");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("an instance naming an undeclared source is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("UnknownPlatformInstanceSource"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("us-east") && shown.contains("ghost"), "{shown}");
+}
+
+#[test]
+fn a_platform_instance_that_parses_cleanly_is_still_refused_as_not_yet_supported() {
+    let overlay = platform_instance_overlay("platform_instances:\n      us-east: billing");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("platform_instances is not yet read - #2146 lifts this");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(
+        format!("{cause:?}").starts_with("PlatformInstancesNotYetSupported"),
+        "{cause:?}"
+    );
+    assert!(cause.to_string().contains("catalog"), "{cause}");
+}
+
+#[test]
+fn platform_instances_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    let overlay = "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         platform_instances:\n      us-east: billing\n\
+         sources:\n  billing:\n    kind: files\n    data_dir: /srv/data\n    posture: shared-service-user\n";
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("platform_instances on a markdown catalog is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("PlatformInstancesOnOtherKind"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("docs") && shown.contains("platform_instances"), "{shown}");
+}
+
+#[test]
+fn each_datahub_search_filter_key_written_on_a_datahub_catalog_itself_is_refused_as_not_yet_supported() {
+    for (key, yaml) in [
+        ("domains", "domains:\n      - \"urn:li:domain:finance\""),
+        ("exclude_domains", "exclude_domains:\n      - \"urn:li:domain:test\""),
+        ("tags", "tags:\n      - \"urn:li:tag:pii\""),
+        ("exclude_tags", "exclude_tags:\n      - \"urn:li:tag:deprecated\""),
+    ] {
+        let overlay = scope_filter_overlay(yaml);
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a search filter key is not yet read");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(
+            format!("{cause:?}").starts_with("DatahubSearchFiltersNotYetSupported"),
+            "{key}: {cause:?}"
+        );
+        let shown = cause.to_string();
+        assert!(shown.contains("catalog") && shown.contains(key), "{key}: {shown}");
+    }
+}
+
 #[test]
 fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
     for (key, yaml) in [
