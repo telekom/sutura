@@ -18,6 +18,10 @@
 //! `tests/provisioned.rs`'s own header explains.
 #![cfg(all(test, feature = "http", feature = "fake"))]
 
+/// Byte-cap halving-retry cells for `github.com/telekom/sutura#2143`.
+#[cfg(test)]
+#[path = "http_reader/byte_cap_halving.rs"]
+mod byte_cap_halving;
 /// The full `load()` path for `#2138`: empty fields, unmapped platform, and the acceptance scenario.
 #[cfg(test)]
 #[path = "http_reader/full_load_skips.rs"]
@@ -86,6 +90,15 @@ mod tests {
         cause
             .downcast_ref::<HttpReaderError>()
             .unwrap_or_else(|| panic!("the boxed cause is this reader's own error type: {cause}"))
+    }
+
+    /// `TooLarge` text names `max_response_bytes`, the floor page size and `deadline_seconds`.
+    fn assert_too_large_text(error: &DataHubError, cap: u64, page_size: usize) {
+        let text = format!("{}", http_cause(error));
+        let needles = [format!("{cap}-byte max_response_bytes"), format!("page size of {page_size}")];
+        for needle in needles.iter().map(String::as_str).chain(["deadline_seconds"]) {
+            assert!(text.contains(needle), "{needle:?} missing from: {text}");
+        }
     }
 
     /// **The bearer is sent on every one of the three requests.**
@@ -168,24 +181,19 @@ mod tests {
         // failed the read outright on this `ureq` version, which is why `fetch` no longer relies on
         // that library's own boundary behaviour for the precise refusal - this test's explicit
         // length-check assertion is what is under test, not `ureq`'s.
-        let oversized = Scripted::raw(
-            200,
-            vec![b'x'; usize::try_from(CAP + 1).expect("a small test constant fits in usize")],
-        );
-        let server = FakeServer::start(vec![oversized]);
-        let error = reader(&server, 10, CAP).read().expect_err("an oversized page is refused");
-        drop(server.finish());
+        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
+        let server = FakeServer::start(vec![oversized(), oversized()]);
+        let error = reader(&server, 10, CAP)
+            .with_page_limits(two_per_page())
+            .read()
+            .expect_err("an oversized page is refused even at the halved floor");
+        assert_eq!(server.finish().len(), 2, "the loop halved once before refusing at the floor");
         assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::TooLarge {
-                    entity: "dataset",
-                    cap: CAP
-                }
-            ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}}}, got: {}",
+            matches!(http_cause(&error), HttpReaderError::TooLarge { entity: "dataset", .. }),
+            "expected a dataset TooLarge refusal, got: {}",
             http_cause(&error)
         );
+        assert_too_large_text(&error, CAP, 1);
     }
 
     /// **A body that is not UTF-8 is refused as unreadable, not as unreached.**
@@ -679,27 +687,20 @@ mod tests {
     #[test]
     fn a_page_after_the_first_over_the_cap_is_refused() {
         const CAP: u64 = 512;
-        let second = Scripted::raw(
-            200,
-            vec![b'x'; usize::try_from(CAP + 1).expect("a small test constant fits in usize")],
-        );
-        let server = FakeServer::start(vec![Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)), second]);
+        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
+        let first = Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None));
+        let server = FakeServer::start(vec![first, oversized(), oversized()]);
         let error = reader(&server, 10, CAP)
             .with_page_limits(two_per_page())
             .read()
-            .expect_err("an oversized second page is refused");
+            .expect_err("an oversized second page is refused even at the halved floor");
         assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::TooLarge {
-                    entity: "dataset",
-                    cap: CAP
-                }
-            ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}}}, got: {}",
+            matches!(http_cause(&error), HttpReaderError::TooLarge { entity: "dataset", .. }),
+            "expected a dataset TooLarge refusal, got: {}",
             http_cause(&error)
         );
-        assert_eq!(server.finish().len(), 2, "the first page fit the cap and the second was read");
+        assert_too_large_text(&error, CAP, 1);
+        assert_eq!(server.finish().len(), 3, "page 1 fit; page 2 at count 2 then 1, refused");
     }
 
     /// **A list above the entity bound is refused, never cut short.** One more metric than the bound
