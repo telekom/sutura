@@ -431,6 +431,12 @@ pub struct CatalogStatusBody {
     /// How many were dropped per reason, keyed by the adapter's own stable reason code (e.g. a
     /// `DataHub` `SkipReason::code`). Absent reasons are absent keys, not zero-valued ones.
     counts: std::collections::BTreeMap<String, usize>,
+    /// How many models the composed bundle actually kept, as of the last load - `models: 0`
+    /// alongside a nonzero `total` is exactly the degraded-but-not-refused state
+    /// `github.com/telekom/sutura#2142` asked this route show, rather than leaving it only
+    /// inferable from `GET /catalog` coming back empty.
+    #[schema(example = 0)]
+    models: usize,
 }
 
 impl CatalogStatusBody {
@@ -442,6 +448,7 @@ impl CatalogStatusBody {
                 .iter()
                 .map(|(&reason, &count)| (String::from(reason), count))
                 .collect(),
+            models: status.models(),
         }
     }
 }

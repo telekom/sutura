@@ -49,8 +49,12 @@ fn catalog_status_load() -> Result<sutura_domain::pinned::CatalogLoadStatus, Str
     let settings = crate::sources::configured()?;
     let outbound = crate::serve::outbound::resolve(&settings)?;
     let catalogs = crate::catalog::open_catalog(settings.catalogs(), outbound.as_ref())?;
-    let _pinned = crate::catalog::load(&catalogs)?;
-    Ok(crate::catalog::load_status(&catalogs))
+    let pinned = crate::catalog::load(&catalogs)?;
+    // `github.com/telekom/sutura#2142`: the kept-model count is a property of the composed bundle
+    // this load produced, not of any one catalog's own drop bookkeeping - attached once, here,
+    // rather than re-derived per adapter.
+    let models = pinned.definitions().models().len();
+    Ok(crate::catalog::load_status(&catalogs).with_model_count(models))
 }
 
 /// `catalog-status`'s stdout, in either shape - the human-readable listing, or the same data as one
@@ -76,13 +80,14 @@ fn render_catalog_status(status: &sutura_domain::pinned::CatalogLoadStatus, json
             "counts": status.counts(),
             "offenders": offenders,
             "truncated": truncated,
+            "models": status.models(),
         });
         return serde_json::to_string_pretty(&value).unwrap_or_default();
     }
     if status.is_empty() {
-        return String::from("clean - this load dropped nothing");
+        return format!("clean - this load dropped nothing ({} model(s) kept)", status.models());
     }
-    let mut out = format!("dropped {} element(s)", status.total());
+    let mut out = format!("dropped {} element(s), {} model(s) kept", status.total(), status.models());
     for (reason, count) in status.counts() {
         write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
     }
@@ -118,12 +123,31 @@ mod tests {
     #[test]
     fn a_clean_status_renders_the_same_sentence_in_either_mode() {
         let clean = CatalogLoadStatus::default();
-        assert_eq!(render_catalog_status(&clean, false), "clean - this load dropped nothing");
+        assert_eq!(
+            render_catalog_status(&clean, false),
+            "clean - this load dropped nothing (0 model(s) kept)"
+        );
         let json = render_catalog_status(&clean, true);
         let value: serde_json::Value = serde_json::from_str(&json).expect("clean --json is valid JSON");
         assert_eq!(value["total"], 0);
         assert_eq!(value["offenders"], serde_json::json!([]));
         assert_eq!(value["truncated"], false);
+        assert_eq!(value["models"], 0);
+    }
+
+    /// `github.com/telekom/sutura#2142`: a zero-model load is a nonzero `total` alongside
+    /// `models: 0` - visible here, not only inferable from `GET /catalog` coming back empty.
+    #[test]
+    fn a_zero_model_load_shows_zero_models_alongside_the_skip_counts() {
+        let mut counts = BTreeMap::new();
+        counts.insert("empty_capabilities", 1);
+        let status = CatalogLoadStatus::with_offenders(1, counts, Vec::new()).with_model_count(0);
+        let rendered = render_catalog_status(&status, false);
+        assert!(rendered.contains("0 model(s) kept"), "{rendered}");
+        let json = render_catalog_status(&status, true);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
+        assert_eq!(value["models"], 0);
+        assert_eq!(value["total"], 1);
     }
 
     /// A status with one retained offender for every dropped element - `truncated` is `false`

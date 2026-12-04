@@ -624,6 +624,10 @@ where
         }
         let pinned =
             crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Composition { cause })?;
+        // `github.com/telekom/sutura#2142`: attached only here, after assembly held, rather than per
+        // catalog - the model count a dropped-everything load actually kept is a property of the
+        // composed bundle, not of any one contributor's own drop bookkeeping.
+        let status = status.with_model_count(pinned.definitions().models().len());
         let service = Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)?;
         *service.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
         Ok(service)
