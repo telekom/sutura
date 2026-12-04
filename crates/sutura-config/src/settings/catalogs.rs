@@ -100,13 +100,8 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
                 parse_platform_instances(settings.name(), raw_catalog, sources)?;
-                let environments =
-                    parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
-                let exclude_environments = parse_environment_tokens(
-                    settings.name(),
-                    "exclude_environments",
-                    raw_catalog.exclude_environments.as_deref(),
-                )?;
+                let environments = parse_environment_tokens(raw_catalog.environments.as_deref());
+                let exclude_environments = parse_environment_tokens(raw_catalog.exclude_environments.as_deref());
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
                     .map_err(|cause| SettingsError::Catalog { cause })?
@@ -267,29 +262,18 @@ fn parse_platform_instances(catalog: &SourceName, raw: &RawCatalog, sources: &So
     }))
 }
 
-/// Parses a `catalogs[].environments`/`.exclude_environments` list into [`EnvironmentToken`]s -
-/// `#2138` part c. Absent is empty (every environment loads); a written value that is not a
-/// well-formed token is refused by name and cause rather than silently never matching.
-fn parse_environment_tokens(
-    catalog: &SourceName,
-    key: &'static str,
-    written: Option<&[String]>,
-) -> Result<Vec<EnvironmentToken>, SettingsError> {
+/// Wraps a `catalogs[].environments`/`.exclude_environments` list as [`EnvironmentToken`]s -
+/// `#2138` part c. Absent is empty (every environment loads). **Not yet a refusal**: this issue
+/// carries the type end to end but does not enforce its character set, so a value that was
+/// accepted before `#2149` is still accepted - `#2148` switches this to
+/// [`EnvironmentToken::parse`] and refuses by name and cause there.
+fn parse_environment_tokens(written: Option<&[String]>) -> Vec<EnvironmentToken> {
     let Some(written) = written else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     written
         .iter()
-        .map(|value| {
-            EnvironmentToken::parse(value).map_err(|cause| SettingsError::Catalog {
-                cause: InvalidCatalogSettings::InvalidEnvironmentToken {
-                    name: catalog.clone(),
-                    key,
-                    written: value.clone(),
-                    cause,
-                },
-            })
-        })
+        .map(|value| EnvironmentToken::accept_unvalidated(value))
         .collect()
 }
 

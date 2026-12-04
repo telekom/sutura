@@ -701,9 +701,8 @@ impl CatalogSettings {
 
     /// Adds the four `catalog.kind: datahub`-only search filters - `#2144`. Infallible like
     /// [`Self::with_datahub_scope_filters`], and kept as a separate method (rather than widening
-    /// that one to eight parameters) to stay under clippy's `too_many_arguments`. Unlike the
-    /// scope filters, these are pushed into the reader's server-side search query rather than
-    /// applied to an already-fetched snapshot.
+    /// that one to eight parameters) to stay under clippy's `too_many_arguments`. Shaped for the
+    /// server-side search query `#2148` builds; nothing reads these values yet at this head.
     #[must_use]
     pub fn with_datahub_search_filters(
         mut self,
@@ -719,8 +718,8 @@ impl CatalogSettings {
         self
     }
 
-    /// The `urn:li:domain:...` allow-list pushed into the reader's server-side search query;
-    /// empty means every domain loads.
+    /// The `urn:li:domain:...` allow-list, shaped for the server-side search query `#2148`
+    /// builds; empty means every domain loads. Nothing reads this value yet at this head.
     #[inline]
     pub fn domains(&self) -> &[DomainUrn] {
         &self.domains
@@ -732,8 +731,9 @@ impl CatalogSettings {
         &self.exclude_domains
     }
 
-    /// The `urn:li:tag:...` allow-list pushed into the reader's server-side search query; empty
-    /// means every tag loads (and every dataset, since tags are an intersection filter).
+    /// The `urn:li:tag:...` allow-list, shaped for the server-side search query `#2148` builds;
+    /// empty means every tag loads (and every dataset, since tags are an intersection filter).
+    /// Nothing reads this value yet at this head.
     #[inline]
     pub fn tags(&self) -> &[TagUrn] {
         &self.tags

@@ -270,6 +270,19 @@ fn a_platform_instance_key_that_is_blank_has_a_dot_or_an_unsafe_character_is_ref
 }
 
 #[test]
+fn two_platform_instance_keys_equal_once_trimmed_are_refused_naming_both_spellings() {
+    let overlay = platform_instance_overlay("platform_instances:\n      \" prod\": billing\n      prod: ghost");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("two platform_instances keys equal once trimmed are refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("DuplicatePlatformInstance"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("billing") && shown.contains("ghost"), "{shown}");
+}
+
+#[test]
 fn a_platform_instance_written_with_no_source_is_refused_naming_it() {
     let overlay = platform_instance_overlay("platform_instances:\n      us-east:");
     let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
