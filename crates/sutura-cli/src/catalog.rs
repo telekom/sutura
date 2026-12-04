@@ -756,6 +756,12 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
 /// `sutura-config` refuses an alias nobody declared). An entry that writes none keeps the single
 /// `bigquery` platform served by the catalog's own name.
 ///
+/// **`catalogs.<name>.platform_instances` strips a `DataHub` platform-instance segment** -
+/// `github.com/telekom/sutura#2141`. A table path named `<instance>.<db>.<schema>.<table>` has
+/// more parts than `QualifiedTable::parse` accepts; the instance token selects its own source
+/// here and is stripped before parsing. An instance with no entry is a typed skip
+/// (`SkipReason::UnmappedPlatformInstance`) naming it, never a silent guess.
+///
 /// **The read bounds are `catalogs.<name>.deadline_seconds`/`max_response_bytes`, each defaulting
 /// to the reader's own recommended constant when absent.** `docs/adr/0016`'s 2026-09-14 revision
 /// asks for a deadline and a response-size cap that are settings with defaults, not constants -
@@ -781,6 +787,11 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
 /// `security.outbound`) hands the reader `ureq`'s compiled-in roots, the behaviour before #125;
 /// the reader itself never reads the bundle a second time.
 #[cfg(feature = "datahub")]
+#[expect(
+    clippy::expect_used,
+    reason = "platform_instances keys are sutura_config::catalog::PlatformInstanceKey already, so re-parsing \
+              the identical character set here into sutura-catalog-datahub's own mirror type cannot fail"
+)]
 fn open_one_datahub_catalog(
     settings: &sutura_config::CatalogSettings,
     outbound: Option<&sutura_tls::Declared>,
@@ -831,10 +842,23 @@ fn open_one_datahub_catalog(
     log_definitions_bound(settings);
     let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
         .with_definitions_bound(settings.max_definitions_bytes())
+        .with_platform_instances(
+            settings
+                .platform_instances()
+                .iter()
+                .map(|(key, source)| {
+                    (
+                        sutura_catalog_datahub::PlatformInstanceKey::parse(key.as_str())
+                            .expect("sutura-config already validated this instance token"),
+                        source.clone(),
+                    )
+                })
+                .collect(),
+        )
         .with_strict(settings.strict())
         .with_scope_filters(
-            settings.environments().to_vec(),
-            settings.exclude_environments().to_vec(),
+            settings.environments().iter().map(ToString::to_string).collect(),
+            settings.exclude_environments().iter().map(ToString::to_string).collect(),
             settings.urn_prefixes().to_vec(),
             settings.exclude_urn_prefixes().to_vec(),
         )

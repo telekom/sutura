@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
-use crate::catalog::{CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, InvalidCatalogSettings, RdbmsSettings};
+use crate::catalog::{
+    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, EnvironmentToken, InvalidCatalogSettings, PlatformInstanceKey,
+    RdbmsSettings,
+};
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
 
@@ -60,6 +63,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Datahub && raw_catalog.platform_instances.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::PlatformInstancesOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
         if kind != CatalogKind::Datahub && raw_catalog.strict.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::StrictOnOtherKind {
@@ -67,7 +77,9 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
-        if kind != CatalogKind::Datahub {
+        if kind == CatalogKind::Datahub {
+            refuse_datahub_search_filter_keys(&settings, raw_catalog)?;
+        } else {
             refuse_scope_filter_keys(&settings, raw_catalog)?;
         }
         let settings = match kind {
@@ -87,6 +99,9 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
+                parse_platform_instances(settings.name(), raw_catalog, sources)?;
+                let environments = parse_environment_tokens(raw_catalog.environments.as_deref());
+                let exclude_environments = parse_environment_tokens(raw_catalog.exclude_environments.as_deref());
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
                     .map_err(|cause| SettingsError::Catalog { cause })?
@@ -97,11 +112,16 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_platforms(platforms)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
-                        raw_catalog.environments.clone().unwrap_or_default(),
-                        raw_catalog.exclude_environments.clone().unwrap_or_default(),
+                        environments,
+                        exclude_environments,
                         raw_catalog.urn_prefixes.clone().unwrap_or_default(),
                         raw_catalog.exclude_urn_prefixes.clone().unwrap_or_default(),
                     )
+                    // `domains`/`exclude_domains`/`tags`/`exclude_tags` are always empty here:
+                    // `refuse_datahub_search_filter_keys` above already refused any non-empty
+                    // value before this arm runs, so there is nothing left to parse into
+                    // `DomainUrn`/`TagUrn` - `#2148` lifts the refusal and does that parsing.
+                    .with_datahub_search_filters(Vec::new(), Vec::new(), Vec::new(), Vec::new())
             }
             CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
@@ -182,19 +202,123 @@ fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegis
     Ok(platforms)
 }
 
-/// Refuses a datahub-only scope filter key (`environments`, `exclude_environments`,
-/// `urn_prefixes`, `exclude_urn_prefixes`) on a catalog of another kind - `#2138` part c, the same
-/// shape as [`refuse_rdbms_keys`].
+/// Validates a `datahub` entry's `platform_instances` map and refuses it - absent is the default
+/// (no dataset is expected to carry a platform-instance segment), empty is refused, every key must
+/// be a well-formed [`PlatformInstanceKey`] and every value a declared source alias - but nothing
+/// in `#2149` reads a well-formed map either: `DataHubCatalog` is not yet told about it, so a
+/// deployment that declared one and had it silently ignored would be worse off than one refused
+/// outright. `#2146` lifts this once the catalog is wired, keying the result by `(platform,
+/// instance)` as that PR's own fix requires.
+fn parse_platform_instances(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegistry) -> Result<(), SettingsError> {
+    let refuse = |cause| SettingsError::Catalog { cause };
+    let Some(written) = raw.platform_instances.as_ref() else {
+        return Ok(());
+    };
+    if written.is_empty() {
+        return Err(refuse(InvalidCatalogSettings::EmptyPlatformInstances {
+            name: catalog.clone(),
+        }));
+    }
+    // The key stored here is `PlatformInstanceKey` itself - what `#2146` hands
+    // `CatalogSettings::with_datahub_platform_instances` - not the written string: a written key
+    // is parsed once and the typed value carried through the rest of this loop, including the
+    // duplicate check below, rather than re-deriving or discarding it.
+    let mut parsed: BTreeMap<PlatformInstanceKey, &str> = BTreeMap::new();
+    for (instance, value) in written {
+        let key = PlatformInstanceKey::parse(instance).map_err(|cause| {
+            refuse(InvalidCatalogSettings::InvalidPlatformInstanceKey {
+                name: catalog.clone(),
+                written: instance.clone(),
+                cause,
+            })
+        })?;
+        if let Some(first) = parsed.insert(key.clone(), instance) {
+            return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstance {
+                name: catalog.clone(),
+                instance: key,
+                first: first.to_owned(),
+                second: instance.clone(),
+            }));
+        }
+        let Some(source_alias) = value else {
+            return Err(refuse(InvalidCatalogSettings::PlatformInstanceWithoutSource {
+                name: catalog.clone(),
+                instance: key,
+            }));
+        };
+        if SourceName::parse(source_alias)
+            .ok()
+            .is_none_or(|alias| sources.get(&alias).is_none())
+        {
+            return Err(refuse(InvalidCatalogSettings::UnknownPlatformInstanceSource {
+                name: catalog.clone(),
+                instance: key,
+                source_alias: source_alias.clone(),
+            }));
+        }
+    }
+    Err(refuse(InvalidCatalogSettings::PlatformInstancesNotYetSupported {
+        name: catalog.clone(),
+    }))
+}
+
+/// Wraps a `catalogs[].environments`/`.exclude_environments` list as [`EnvironmentToken`]s -
+/// `#2138` part c. Absent is empty (every environment loads). **Not yet a refusal**: this issue
+/// carries the type end to end but does not enforce its character set, so a value that was
+/// accepted before `#2149` is still accepted - `#2148` switches this to
+/// [`EnvironmentToken::parse`] and refuses by name and cause there.
+fn parse_environment_tokens(written: Option<&[String]>) -> Vec<EnvironmentToken> {
+    let Some(written) = written else {
+        return Vec::new();
+    };
+    written
+        .iter()
+        .map(|value| EnvironmentToken::accept_unvalidated(value))
+        .collect()
+}
+
+/// Refuses a datahub-only scope or search filter key (`environments`, `exclude_environments`,
+/// `urn_prefixes`, `exclude_urn_prefixes`, `domains`, `exclude_domains`, `tags`, `exclude_tags`)
+/// on a catalog of another kind - `#2138` part c and `#2144`, the same shape as
+/// [`refuse_rdbms_keys`].
 fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
     let written = [
         ("environments", raw.environments.is_some()),
         ("exclude_environments", raw.exclude_environments.is_some()),
         ("urn_prefixes", raw.urn_prefixes.is_some()),
         ("exclude_urn_prefixes", raw.exclude_urn_prefixes.is_some()),
+        ("domains", raw.domains.is_some()),
+        ("exclude_domains", raw.exclude_domains.is_some()),
+        ("tags", raw.tags.is_some()),
+        ("exclude_tags", raw.exclude_tags.is_some()),
     ];
     match written.into_iter().find(|&(_, written)| written) {
         Some((key, _)) => Err(SettingsError::Catalog {
             cause: InvalidCatalogSettings::ScopeFilterOnOtherKind {
+                name: settings.name().clone(),
+                key,
+            },
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Refuses `domains`/`exclude_domains`/`tags`/`exclude_tags` on a `datahub` catalog itself -
+/// `github.com/telekom/sutura#2149`. The server-side search-filter plumbing
+/// ([`CatalogSettings::with_datahub_search_filters`]) exists so `#2148` can wire it, but nothing
+/// in THIS PR reads it: a key that parsed cleanly and then did nothing would be a silent no-op,
+/// worse than refusing it outright. `#2148` lifts this refusal once the filter is actually built
+/// into the reader's query.
+fn refuse_datahub_search_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
+    let written = [
+        ("domains", raw.domains.is_some()),
+        ("exclude_domains", raw.exclude_domains.is_some()),
+        ("tags", raw.tags.is_some()),
+        ("exclude_tags", raw.exclude_tags.is_some()),
+    ];
+    match written.into_iter().find(|&(_, written)| written) {
+        Some((key, _)) => Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::DatahubSearchFiltersNotYetSupported {
                 name: settings.name().clone(),
                 key,
             },
