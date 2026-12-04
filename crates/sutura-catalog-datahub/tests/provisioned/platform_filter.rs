@@ -9,6 +9,7 @@
 //! a deployment naming only `PLATFORM`, and asserts the reader's own [`LoadReport`] names zero skips:
 //! not `OutOfScope`, not anything else, because `OTHER_PLATFORM`'s dataset was never on the page to
 //! begin with.
+#![cfg(test)]
 
 use std::collections::BTreeMap;
 

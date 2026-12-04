@@ -12,6 +12,7 @@
 //! passing cell here, the matching config key would have to move back to client-side-only, the
 //! same stated limit `urn_prefixes` already carries - `docs/integrations/catalogs/datahub.md`
 //! says which.
+#![cfg(test)]
 
 use std::collections::BTreeMap;
 
