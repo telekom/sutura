@@ -859,7 +859,10 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
     );
     let instance_source = SourceName::parse("bq_warehouse1").expect("a test source name is a name");
     let pinned = over(snapshot)
-        .with_platform_instances(BTreeMap::from([(String::from("warehouse1"), instance_source.clone())]))
+        .with_platform_instances(BTreeMap::from([(
+            crate::instance::PlatformInstanceKey::parse("warehouse1").expect("a test instance key is a key"),
+            instance_source.clone(),
+        )]))
         .load()
         .expect("a mapped platform instance loads");
     let model = pinned.definitions().models().values().next().expect("the dataset is a model");

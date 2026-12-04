@@ -60,7 +60,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
         if table.split('.').count() > 3
             && let Some((instance, rest)) = table.split_once('.')
         {
-            return self.platform_instances.get(instance).map_or_else(
+            let key = crate::instance::PlatformInstanceKey::parse(instance).ok();
+            return key.and_then(|key| self.platform_instances.get(&key)).map_or_else(
                 || {
                     Err(PlatformResolution::PlatformInstance {
                         instance: instance.to_owned(),
@@ -137,7 +138,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let table = dataset.table();
         if table.split('.').count() > 3
             && let Some((instance, rest)) = table.split_once('.')
-            && self.platform_instances.contains_key(instance)
+            && let Ok(key) = crate::instance::PlatformInstanceKey::parse(instance)
+            && self.platform_instances.contains_key(&key)
         {
             return rest.to_owned();
         }
