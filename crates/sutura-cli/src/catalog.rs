@@ -356,6 +356,12 @@ where
     // Populated only by the `Mixed` arm below - see `Surface::per_catalog_status`'s own doc for
     // why every other deployment shape leaves this empty.
     let mut mixed_per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus> = Vec::new();
+    // Set only by the `Rdbms`/`Mixed` arms below - the other arms build through
+    // `LocalService::start_composed`, which already attaches a correctly-model-counted status to
+    // the service it returns (`sutura_app::surface::Surface::start_composed`'s own doc on
+    // `github.com/telekom/sutura#2142`); overwriting it from `load_status` uniformly, as this used
+    // to, zeroed every one of those arms' model count back out.
+    let mut manual_status: Option<sutura_domain::pinned::CatalogLoadStatus> = None;
     let service = match catalogs {
         OpenedCatalogs::Markdown(catalogs) => start!(catalogs),
         #[cfg(feature = "datahub")]
@@ -369,16 +375,22 @@ where
         OpenedCatalogs::OpenApi(catalogs) => start!(catalogs),
         OpenedCatalogs::DataContract(catalogs) => start!(catalogs),
         #[cfg(feature = "rdbms")]
-        OpenedCatalogs::Rdbms(_) => LocalService::start_pinned(
-            load(catalogs)?,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
+        OpenedCatalogs::Rdbms(_) => {
+            let bundle = load(catalogs)?;
+            manual_status = Some(load_status(catalogs).with_model_count(bundle.definitions().models().len()));
+            LocalService::start_pinned(
+                bundle,
+                engines,
+                sutura_runtime::TracingAuditSink::new(),
+                broker,
+                combiner,
+                working_set_bytes,
+            )
+        }
         OpenedCatalogs::Mixed(entries) => {
             let (bundle, per_catalog) = mixed::load_mixed(entries)?;
+            let models = per_catalog.iter().map(|entry| entry.status().models()).sum();
+            manual_status = Some(load_status(catalogs).with_model_count(models));
             mixed_per_catalog = per_catalog;
             LocalService::start_pinned(
                 bundle,
@@ -391,24 +403,29 @@ where
         }
     }
     .map(|service| {
-        // `LocalService::start_composed` already captures status for the single-kind-generic
-        // path, but the `Rdbms`/`Mixed` arms above build through `start_pinned` and capture none -
-        // setting it uniformly here, from each catalog's own cached `load_status`, closes that gap
-        // for those two arms without reloading anything (`load_status`'s own doc comment).
         use sutura_app::surface::Surface as _;
-        service.set_catalog_status(load_status(catalogs));
+        if let Some(status) = manual_status {
+            service.set_catalog_status(status);
+        }
         if !mixed_per_catalog.is_empty() {
             for entry in &mixed_per_catalog {
                 if entry.degraded() {
+                    let by_reason = entry
+                        .status()
+                        .counts()
+                        .iter()
+                        .map(|(reason, count)| format!("{reason}={count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     tracing::warn!(
                         catalog = entry.name(),
                         total_dropped = entry.status().total(),
                         models = entry.status().models(),
-                        "catalog degraded: kept zero models - run `sutura catalog-status` for its skip counts"
+                        "catalog degraded: kept zero models ({by_reason}) - run `sutura catalog-status` for details"
                     );
                 }
             }
-            service.set_per_catalog_status(mixed_per_catalog.clone());
+            service.set_per_catalog_status(mixed_per_catalog);
         }
         let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
         let tools = settings.tools();

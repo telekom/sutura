@@ -73,12 +73,15 @@ that bound is not reconstructable, only that there were more.
 **`strict: false` and every candidate dropped loads an empty catalog, not a refusal
 (`github.com/telekom/sutura#2142`)**: `sutura serve` still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.
-`sutura catalog-status` and the status route report this catalog by name, alongside the other
-catalogs in a mixed deployment, with its own model count and its per-reason skip counts
-(`github.com/telekom/sutura#2147`); a catalog that had elements to drop but kept none of them is
-marked degraded there. Startup also logs a warning naming the degraded catalog and its skip
-counts, pointing at `sutura catalog-status` for the detail. `strict: true` never reaches this: it
-already refused on the first dropped element, by name, before an empty load is possible.
+`sutura catalog-status` and the status route always report the top-level model count and the
+counts by drop reason. In a **mixed** deployment (`github.com/telekom/sutura#2147`) they also
+report a per-catalog entry naming each catalog in the mix by name, with that catalog's own model
+count; a catalog that had elements to drop but kept none of them is marked degraded there. A
+single-kind deployment has no per-catalog entry - only the top-level counts, which already are
+that one catalog's. Startup logs a warning naming the degraded catalog, its skip counts by reason
+and its model count, pointing at `sutura catalog-status` for the full detail. `strict: true` never
+reaches this: it already refused on the first dropped element, by name, before an empty load is
+possible.
 
 For TLS, the reader uses `security.outbound`: `transport_anchors` (a PEM file, or `system`) and an
 optional `client_certificate` and `client_key`. The BigQuery source does not use them: a PEM file or a

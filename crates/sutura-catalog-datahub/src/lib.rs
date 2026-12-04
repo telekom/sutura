@@ -418,6 +418,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// note on `github.com/telekom/sutura#2142`. Every kind `<Self as
     /// SemanticCatalog>::capabilities` declares, but declared-and-may-provide throughout, so an
     /// empty bundle is a faithful (if unhelpful) contribution rather than an unfaithful one.
+    ///
+    /// Shares [`REQUIRED_OR_MAY_PROVIDE`] with [`Self::capabilities`] rather than naming the eight
+    /// kinds twice - the two declarations differ only in whether the first three are required or
+    /// may-provide, and a ninth kind added to one without the other would silently narrow whichever
+    /// was missed.
     fn empty_capabilities() -> MetadataCapabilities {
         MetadataCapabilities::of(
             DefinitionCapabilities::of_may_provide([
@@ -425,16 +430,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 DefinitionKind::Descriptions,
                 DefinitionKind::Relationships,
             ])
-            .and_may_provide([
-                DefinitionKind::Cardinality,
-                DefinitionKind::Metrics,
-                DefinitionKind::Grains,
-                DefinitionKind::RequiredFilters,
-                DefinitionKind::AllowedValues,
-                DefinitionKind::Anchors,
-                DefinitionKind::ColumnTypes,
-                DefinitionKind::ColumnDescriptions,
-            ]),
+            .and_may_provide(REQUIRED_OR_MAY_PROVIDE),
             KnowledgeCapabilities::none(),
         )
     }
@@ -609,6 +605,20 @@ impl<R: AspectReader> DataHubCatalog<R> {
     }
 }
 
+/// The eight kinds [`DataHubCatalog::capabilities`] and [`DataHubCatalog::empty_capabilities`]
+/// both declare may-provide - every kind beyond the three always-unconditional ones, shared so the
+/// two declarations cannot drift out of step with each other.
+const REQUIRED_OR_MAY_PROVIDE: [DefinitionKind; 8] = [
+    DefinitionKind::Cardinality,
+    DefinitionKind::Metrics,
+    DefinitionKind::Grains,
+    DefinitionKind::RequiredFilters,
+    DefinitionKind::AllowedValues,
+    DefinitionKind::Anchors,
+    DefinitionKind::ColumnTypes,
+    DefinitionKind::ColumnDescriptions,
+];
+
 impl<R> SemanticCatalog for DataHubCatalog<R>
 where
     R: AspectReader,
@@ -651,16 +661,7 @@ where
                 DefinitionKind::Descriptions,
                 DefinitionKind::Relationships,
             ])
-            .and_may_provide([
-                DefinitionKind::Cardinality,
-                DefinitionKind::Metrics,
-                DefinitionKind::Grains,
-                DefinitionKind::RequiredFilters,
-                DefinitionKind::AllowedValues,
-                DefinitionKind::Anchors,
-                DefinitionKind::ColumnTypes,
-                DefinitionKind::ColumnDescriptions,
-            ]),
+            .and_may_provide(REQUIRED_OR_MAY_PROVIDE),
             KnowledgeCapabilities::none(),
         )
     }
