@@ -1,5 +1,6 @@
-//! The platform-instance token a `catalogs[].platform_instances` key is -
-//! `github.com/telekom/sutura#2141`.
+//! The platform-instance token a `catalogs[].platform_instances` key is - shared by
+//! `sutura-config` (settings) and the `sutura-catalog-datahub` adapter, for the same reason
+//! [`super::datahub_platform`] is - `github.com/telekom/sutura#2141`/`#2146`.
 
 /// A `DataHub` platform-instance token as `platform_instances:` keys it: the leading segment of a
 /// `<instance>.<db>.<schema>.<table>` dataset path.

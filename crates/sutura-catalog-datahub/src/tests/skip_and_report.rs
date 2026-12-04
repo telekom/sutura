@@ -842,3 +842,148 @@ fn a_startup_log_also_lines_one_entry_per_offender_bounded() {
         "the per-offender lines are in ADDITION to the one summary line, not a replacement: {summary_lines:?}"
     );
 }
+
+/// A platform-instance table path (`<instance>.<db>.<schema>.<table>`, `#2141`) resolves through
+/// `platform_instances`, with the instance segment stripped before the rest is parsed as the
+/// table.
+#[test]
+fn a_platform_instance_table_path_resolves_through_the_declared_source() {
+    let snapshot = Snapshot::new(
+        vec![dataset(
+            "warehouse1.acme.sales.orders",
+            &["amount_cents"],
+            "Net revenue orders.",
+        )],
+        Vec::new(),
+        Vec::new(),
+    );
+    let instance_source = SourceName::parse("bq_warehouse1").expect("a test source name is a name");
+    let pinned = over(snapshot)
+        .with_platform_instances(&BTreeMap::from([(
+            crate::DataHubPlatform::parse("bigquery").expect("a test platform is a platform"),
+            BTreeMap::from([(
+                crate::PlatformInstanceKey::parse("warehouse1").expect("a test instance key is a key"),
+                instance_source.clone(),
+            )]),
+        )]))
+        .load()
+        .expect("a mapped platform instance loads");
+    let model = pinned.definitions().models().values().next().expect("the dataset is a model");
+    assert_eq!(
+        model.source(),
+        &instance_source,
+        "the model binds to the instance's own source"
+    );
+    let expected = sutura_domain::model::QualifiedTable::parse("acme.sales.orders")
+        .expect("the instance segment is stripped before the table is parsed");
+    assert_eq!(
+        model.table(),
+        &expected,
+        "the instance segment never reaches QualifiedTable::parse"
+    );
+    assert_eq!(
+        model.name(),
+        &ModelName::parse("bigquery__warehouse1__acme__sales__orders").expect("a test model name is a name"),
+        "the instance token is kept in the model name, not just stripped from the table path (#2146)"
+    );
+}
+
+/// `#2146`: two platform instances resolving the SAME `<db>.<schema>.<table>` get distinct model
+/// names - the instance token in the name is what tells them apart, since `QualifiedTable` itself
+/// is identical for both.
+#[test]
+fn two_platform_instances_sharing_a_table_path_get_distinct_model_names() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("warehouse1.acme.sales.orders", &["amount_cents"], "Instance 1."),
+            dataset("warehouse2.acme.sales.orders", &["amount_cents"], "Instance 2."),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let source1 = SourceName::parse("bq_warehouse1").expect("a test source name is a name");
+    let source2 = SourceName::parse("bq_warehouse2").expect("a test source name is a name");
+    let pinned = over(snapshot)
+        .with_platform_instances(&BTreeMap::from([(
+            crate::DataHubPlatform::parse("bigquery").expect("a test platform is a platform"),
+            BTreeMap::from([
+                (
+                    crate::PlatformInstanceKey::parse("warehouse1").expect("a test instance key is a key"),
+                    source1,
+                ),
+                (
+                    crate::PlatformInstanceKey::parse("warehouse2").expect("a test instance key is a key"),
+                    source2,
+                ),
+            ]),
+        )]))
+        .load()
+        .expect("two instances of the same platform, each mapped, both load");
+    let names: std::collections::BTreeSet<_> = pinned
+        .definitions()
+        .models()
+        .values()
+        .map(sutura_domain::catalog::Model::name)
+        .collect();
+    assert_eq!(
+        names.len(),
+        2,
+        "two distinct instances must not collide on model name: {names:?}"
+    );
+    assert!(names.contains(&ModelName::parse("bigquery__warehouse1__acme__sales__orders").expect("a test model name is a name")));
+    assert!(names.contains(&ModelName::parse("bigquery__warehouse2__acme__sales__orders").expect("a test model name is a name")));
+}
+
+/// A platform-instance segment with no `platform_instances` entry is skipped and reported under
+/// its own reason, naming the instance - never the generic `InvalidTablePath`.
+#[test]
+fn an_unmapped_platform_instance_is_skipped_and_reported_by_name() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("fct_order", &["amount_cents"], "Net revenue orders."),
+            dataset("warehouse1.acme.sales.orders", &["amount_cents"], ""),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let catalog = over(snapshot);
+    let pinned = catalog.load().expect("the mapped dataset still loads");
+    assert_eq!(pinned.definitions().models().len(), 1);
+    let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(report.len(), 1);
+    assert!(
+        matches!(
+            report.skips()[0].reason(),
+            SkipReason::UnmappedPlatformInstance { instance, platform }
+                if instance == "warehouse1" && platform == "bigquery"
+        ),
+        "{:?}",
+        report.skips()[0].reason()
+    );
+}
+
+/// `strict: true` on an unmapped platform instance refuses the load, naming the instance, the
+/// platform and the dataset's own urn - not just the derived model name.
+#[test]
+fn strict_mode_on_an_unmapped_platform_instance_names_the_instance_and_urn() {
+    let snapshot = Snapshot::new(
+        vec![dataset("warehouse1.acme.sales.orders", &["amount_cents"], "")],
+        Vec::new(),
+        Vec::new(),
+    );
+    let error = over(snapshot)
+        .with_strict(true)
+        .load()
+        .expect_err("strict mode refuses an unmapped platform instance rather than skip it");
+    assert!(
+        matches!(
+            error,
+            DataHubError::UnknownPlatformInstance { ref model, ref urn, ref platform, ref instance }
+                if model == "bigquery__warehouse1__acme__sales__orders"
+                    && urn == "urn:li:dataset:(urn:li:dataPlatform:bigquery,warehouse1.acme.sales.orders,PROD)"
+                    && platform == "bigquery"
+                    && instance == "warehouse1"
+        ),
+        "{error:?}"
+    );
+}

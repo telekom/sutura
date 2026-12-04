@@ -29,6 +29,7 @@ and these keys. It requires `dir` and `data_dir`, but does not read them.
 | `token_file`           | path    | required  | A file that holds a DataHub personal access token. sutura reads it once at startup.                                                                                                                                                                                                                                                                                                                                                                       |
 | `metric_property`      | string  | required  | The qualified name of the structured property that holds the metric document.                                                                                                                                                                                                                                                                                                                                                                             |
 | `platforms`            | map     | none      | Each DataHub platform, mapped to the `sources:` alias that serves its datasets. An alias that `sources:` does not declare, an empty map, a platform with no source, and a platform name that is empty or holds whitespace all stop startup.                                                                                                                                                                                                               |
+| `platform_instances`   | map     | none      | Each DataHub platform name, mapped to its own instance-token-to-`sources:`-alias map - `github.com/telekom/sutura#2141`/`#2146`. Keyed by `(platform, instance)` so the same instance token resolves on its own platform only. An alias that `sources:` does not declare, an empty map at either level, an instance with no source, and a blank platform or instance token all stop startup.                                                              |
 | `deadline_seconds`     | integer | `30`      | One time limit for all requests of one catalog read. `0` is refused.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `max_response_bytes`   | integer | `8388608` | The size limit for one response page. A page over the limit halves the requested page size and retries, down to one entity; the halved size then sticks for the rest of that entity kind's scroll rather than restarting at the configured size. Each retry spends the read's shared `deadline_seconds` like any other request. A page that is still over the limit at one entity refuses, naming `max_response_bytes` and the page size. `0` is refused. |
 | `strict`               | bool    | `false`   | `true` refuses the whole load on the first unusable column, description, relationship, metric or dimension. `false` (the default) drops that one element and keeps the rest, counted and logged.                                                                                                                                                                                                                                                          |
@@ -97,12 +98,26 @@ model must be on the `bigquery` platform, and sutura binds it to the source whos
 catalog `name`. A model on a platform that is not mapped is refused at load, by name.
 The [federated](../../examples/federated.md) example maps `postgres` and `clickhouse`.
 
+DataHub's own platform-instance naming (`github.com/telekom/sutura#2141`) writes a dataset's table
+path as `<instance>.<db>.<schema>.<table>` - one segment more than a table path otherwise carries.
+That leading segment is looked up in `platform_instances` and stripped before the rest of the path
+is parsed; the model is then bound to the source `platform_instances` names for that instance, not
+to `platforms`. There is no `database:` setting here - the `<db>` segment comes from the dataset's
+own urn, read as written, never from a config key. An instance segment with no `platform_instances`
+entry is dropped under its own reason (named by the instance) rather than the generic "not a usable
+table path" - `strict: true` refuses it by name instead.
+
 A model is named by its platform and the whole path of its dataset, joined by `__`, with `_` for
 each character a model name refuses. The dataset `acme-prod.sales.orders` on `bigquery` is the
-model `bigquery__acme_prod__sales__orders`. A metric document names its model by this name in its
-`model` field. A name longer than 63 characters keeps its first 54 characters, then `_` and eight
-hex digits of a hash of the whole name. Two datasets that map to one name are refused as a
-duplicate model.
+model `bigquery__acme_prod__sales__orders`. A platform-instance dataset keeps its instance token in
+the name too: `warehouse1.acme.sales.orders` on `bigquery` is
+`bigquery__warehouse1__acme__sales__orders`, not the instance-stripped
+`bigquery__acme__sales__orders`, because two instances of the same platform can otherwise resolve
+the identical `<db>.<schema>.<table>` and collide on name; there is no `strip_platform_instance`
+setting to opt out of this, the instance is always kept. A metric document names its model by this
+name in its `model` field. A name longer than 63 characters keeps its first 54 characters, then `_`
+and eight hex digits of a hash of the whole name. Two datasets that map to one name are refused as
+a duplicate model.
 
 A relationship endpoint (`from` or `to` of a semantic model) joins only through the exact dataset urn
 it names, and that urn must name a dataset the same read returned. An endpoint that names any other

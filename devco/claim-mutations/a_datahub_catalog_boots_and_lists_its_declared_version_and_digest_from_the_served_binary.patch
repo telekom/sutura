@@ -5,7 +5,7 @@
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
 +    use sutura_domain::pinned::DefinitionVersion;
- 
+
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
 @@ -840,7 +841,12 @@
@@ -20,5 +20,5 @@
 +        reader,
 +    )
          .with_definitions_bound(settings.max_definitions_bytes())
-         .with_platform_instances(
-             settings
+         .with_platform_instances(settings.platform_instances())
+         .with_strict(settings.strict())
