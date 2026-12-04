@@ -243,6 +243,12 @@ pub struct HttpAspectReader {
     bounds: ReadBounds,
     limits: PageLimits,
     agent: sutura_tls::Rotating<ureq::Agent>,
+    /// `github.com/telekom/sutura#2144`. A server-side Lucene `query=` value narrowing the
+    /// `dataset` entity list only - built by [`build_dataset_query`] from the declared
+    /// platforms/environments/domains/tags. `None` (the default) fetches every dataset, same as
+    /// before this field existed. Never applied to the `semanticModel`/`metric` reads, which are
+    /// unrelated entity types.
+    dataset_query: Option<String>,
 }
 
 impl HttpAspectReader {
@@ -286,6 +292,7 @@ impl HttpAspectReader {
             bounds,
             limits: PageLimits::DEFAULT.with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY),
             agent,
+            dataset_query: None,
         }
     }
 
@@ -294,6 +301,15 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_page_limits(mut self, limits: PageLimits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// `#2144`. Sets the server-side Lucene `query=` value for the `dataset` entity list -
+    /// typically [`build_dataset_query`]'s result. `None` fetches every dataset, as before this
+    /// existed.
+    #[must_use]
+    pub fn with_dataset_query(mut self, query: Option<String>) -> Self {
+        self.dataset_query = query;
         self
     }
 
@@ -349,6 +365,15 @@ impl HttpAspectReader {
         let mut request = self.agent.current().get(&url);
         if let Some(scroll_id) = pager.cursor() {
             request = request.query("scrollId", scroll_id);
+        }
+        // `#2144`: only the `dataset` entity list is narrowed server-side - `semanticModel` and
+        // `metric` are unrelated entity types with no platform/environment/domain/tag of their
+        // own to filter on. The Lucene text is the caller's own text; this only percent-encodes
+        // it for the URL, same as `scrollId` above.
+        if entity == "dataset"
+            && let Some(query) = &self.dataset_query
+        {
+            request = request.query("query", query);
         }
         let mut response = request
             .config()
@@ -587,6 +612,99 @@ impl HttpAspectReader {
             .map(|snapshot| (snapshot, skips))
             .map_err(|cause| DataHubError::Read { cause: Box::new(cause) })
     }
+}
+
+/// `github.com/telekom/sutura#2144`. Builds the `dataset` entity list's server-side Lucene `query=` value.
+///
+/// Built from the declared platforms (always, from `platforms:`'s own keys - every deployment
+/// names at least one), environments and domains/tags allow/deny lists. `None` when every axis is
+/// empty, so [`HttpAspectReader::with_dataset_query`]'s default ("fetch everything") still applies
+/// to a deployment that declares no filter at all.
+///
+/// **Verified against a live `DataHub` 1.7.0 GMS (curl probe, this issue)**: `platform:<name>`
+/// (exact), `origin:<name>` (exact), `domains:<urn>` and `tags:<urn>` (exact, needing the
+/// colon-escaping [`escape_lucene`] does) all match, and `AND`/`OR`/`NOT` combine as expected.
+///
+/// **Stated limit: `urn_prefixes`/`exclude_urn_prefixes` are deliberately NOT built in here** and
+/// stay client-side-only ([`crate::scope::ScopeFilters`], applied after the fetch) - the only
+/// server-side approximation measured (`urn:prefix*`) matched as an unbounded substring, not a
+/// confirmed `str::starts_with`-equivalent prefix, and pushing an unverified semantic risks
+/// silently including or excluding a dataset a deployment did not intend.
+///
+/// **Second stated limit: an unknown field name in a hand-typed query answers `200` with
+/// `totalCount: 0`, not an error** - measured in the same probe. A typo here would silently
+/// exclude every dataset rather than fail loudly; the clause names below (`platform`, `origin`,
+/// `domains`, `tags`) are exactly the ones the probe confirmed, and [`tests`] pins their shape.
+#[must_use]
+pub fn build_dataset_query(
+    platforms: &[&str],
+    environments: &[String],
+    exclude_environments: &[String],
+    domains: &[String],
+    exclude_domains: &[String],
+    tags: &[String],
+    exclude_tags: &[String],
+) -> Option<String> {
+    let mut clauses = Vec::new();
+    if let Some(clause) = allow_clause("platform", platforms.iter().copied()) {
+        clauses.push(clause);
+    }
+    if let Some(clause) = allow_clause("origin", environments.iter().map(String::as_str)) {
+        clauses.push(clause);
+    }
+    if let Some(clause) = deny_clause("origin", exclude_environments.iter().map(String::as_str)) {
+        clauses.push(clause);
+    }
+    if let Some(clause) = allow_clause("domains", domains.iter().map(String::as_str)) {
+        clauses.push(clause);
+    }
+    if let Some(clause) = deny_clause("domains", exclude_domains.iter().map(String::as_str)) {
+        clauses.push(clause);
+    }
+    if let Some(clause) = allow_clause("tags", tags.iter().map(String::as_str)) {
+        clauses.push(clause);
+    }
+    if let Some(clause) = deny_clause("tags", exclude_tags.iter().map(String::as_str)) {
+        clauses.push(clause);
+    }
+    if clauses.is_empty() {
+        return None;
+    }
+    Some(clauses.join(" AND "))
+}
+
+/// One field's `OR`-joined allow-list, parenthesised when there is more than one value so it
+/// combines safely with the `AND`-joined clauses around it.
+fn allow_clause<'value>(field: &str, values: impl Iterator<Item = &'value str>) -> Option<String> {
+    let terms: Vec<String> = values.map(|value| format!("{field}:{}", escape_lucene(value))).collect();
+    match terms.len() {
+        0 => None,
+        1 => Some(terms.into_iter().next().unwrap_or_default()),
+        _ => Some(format!("({})", terms.join(" OR "))),
+    }
+}
+
+/// The deny-list counterpart to [`allow_clause`]: `NOT (a OR b)`.
+fn deny_clause<'value>(field: &str, values: impl Iterator<Item = &'value str>) -> Option<String> {
+    allow_clause(field, values).map(|clause| format!("NOT {clause}"))
+}
+
+/// Escapes Lucene/Elasticsearch query-syntax special characters so a deployment-supplied urn
+/// (a platform, environment, domain or tag name) splices into a `query=` value as a literal
+/// rather than as syntax - `:` and `(`/`)` were confirmed necessary by the live probe; the rest
+/// of the documented special-character set is escaped defensively.
+fn escape_lucene(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(
+            ch,
+            '+' | '-' | '&' | '|' | '!' | '(' | ')' | '{' | '}' | '[' | ']' | '^' | '"' | '~' | '*' | '?' | ':' | '\\' | '/'
+        ) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 impl AspectReader for HttpAspectReader {

@@ -226,6 +226,18 @@ pub struct CatalogSettings {
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::urn_prefixes`].
     /// Applied after the same already-fetched snapshot.
     exclude_urn_prefixes: Vec<String>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of
+    /// `urn:li:domain:...` urns, pushed into the reader's server-side search `query=` param
+    /// rather than applied to an already-fetched snapshot - unlike [`Self::environments`], a
+    /// dataset this excludes is never fetched at all.
+    domains: Vec<String>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::domains`].
+    exclude_domains: Vec<String>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of
+    /// `urn:li:tag:...` urns, the same server-side-only shape as [`Self::domains`].
+    tags: Vec<String>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::tags`].
+    exclude_tags: Vec<String>,
     /// `catalog.kind: datahub` only - the read deadline in seconds, shared across every
     /// request one `read()` makes, pages included. `None` means the reader's own recommended
     /// default.
@@ -432,6 +444,10 @@ impl CatalogSettings {
             exclude_environments: Vec::new(),
             urn_prefixes: Vec::new(),
             exclude_urn_prefixes: Vec::new(),
+            domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            tags: Vec::new(),
+            exclude_tags: Vec::new(),
             deadline_seconds: None,
             max_response_bytes: None,
             refresh_seconds: None,
@@ -636,6 +652,52 @@ impl CatalogSettings {
     #[inline]
     pub fn exclude_urn_prefixes(&self) -> &[String] {
         &self.exclude_urn_prefixes
+    }
+
+    /// Adds the four `catalog.kind: datahub`-only search filters - `#2144`. Infallible like
+    /// [`Self::with_datahub_scope_filters`], and kept as a separate method (rather than widening
+    /// that one to eight parameters) to stay under clippy's `too_many_arguments`. Unlike the
+    /// scope filters, these are pushed into the reader's server-side search query rather than
+    /// applied to an already-fetched snapshot.
+    #[must_use]
+    pub fn with_datahub_search_filters(
+        mut self,
+        domains: Vec<String>,
+        exclude_domains: Vec<String>,
+        tags: Vec<String>,
+        exclude_tags: Vec<String>,
+    ) -> Self {
+        self.domains = domains;
+        self.exclude_domains = exclude_domains;
+        self.tags = tags;
+        self.exclude_tags = exclude_tags;
+        self
+    }
+
+    /// The `urn:li:domain:...` allow-list pushed into the reader's server-side search query;
+    /// empty means every domain loads.
+    #[inline]
+    pub fn domains(&self) -> &[String] {
+        &self.domains
+    }
+
+    /// The domain deny-list counterpart to [`Self::domains`].
+    #[inline]
+    pub fn exclude_domains(&self) -> &[String] {
+        &self.exclude_domains
+    }
+
+    /// The `urn:li:tag:...` allow-list pushed into the reader's server-side search query; empty
+    /// means every tag loads (and every dataset, since tags are an intersection filter).
+    #[inline]
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    /// The tag deny-list counterpart to [`Self::tags`].
+    #[inline]
+    pub fn exclude_tags(&self) -> &[String] {
+        &self.exclude_tags
     }
 
     /// Adds the two `catalog.kind: datahub`-only bounds, when the deployment declared either.

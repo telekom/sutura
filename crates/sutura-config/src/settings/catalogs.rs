@@ -111,6 +111,12 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                         raw_catalog.urn_prefixes.clone().unwrap_or_default(),
                         raw_catalog.exclude_urn_prefixes.clone().unwrap_or_default(),
                     )
+                    .with_datahub_search_filters(
+                        raw_catalog.domains.clone().unwrap_or_default(),
+                        raw_catalog.exclude_domains.clone().unwrap_or_default(),
+                        raw_catalog.tags.clone().unwrap_or_default(),
+                        raw_catalog.exclude_tags.clone().unwrap_or_default(),
+                    )
             }
             CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
@@ -240,15 +246,20 @@ fn parse_platform_instances(
     Ok(platform_instances)
 }
 
-/// Refuses a datahub-only scope filter key (`environments`, `exclude_environments`,
-/// `urn_prefixes`, `exclude_urn_prefixes`) on a catalog of another kind - `#2138` part c, the same
-/// shape as [`refuse_rdbms_keys`].
+/// Refuses a datahub-only scope or search filter key (`environments`, `exclude_environments`,
+/// `urn_prefixes`, `exclude_urn_prefixes`, `domains`, `exclude_domains`, `tags`, `exclude_tags`)
+/// on a catalog of another kind - `#2138` part c and `#2144`, the same shape as
+/// [`refuse_rdbms_keys`].
 fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
     let written = [
         ("environments", raw.environments.is_some()),
         ("exclude_environments", raw.exclude_environments.is_some()),
         ("urn_prefixes", raw.urn_prefixes.is_some()),
         ("exclude_urn_prefixes", raw.exclude_urn_prefixes.is_some()),
+        ("domains", raw.domains.is_some()),
+        ("exclude_domains", raw.exclude_domains.is_some()),
+        ("tags", raw.tags.is_some()),
+        ("exclude_tags", raw.exclude_tags.is_some()),
     ];
     match written.into_iter().find(|&(_, written)| written) {
         Some((key, _)) => Err(SettingsError::Catalog {
