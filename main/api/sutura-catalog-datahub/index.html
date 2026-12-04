@@ -2592,8 +2592,9 @@
 <h1 id="sutura-catalog-datahub">sutura-catalog-datahub<a class="headerlink" href="#sutura-catalog-datahub" title="Permanent link">&para;</a></h1>
 <p>The public API of <code>sutura-catalog-datahub</code>, rendered from rustdoc JSON.</p>
 <p>A <code>SemanticCatalog</code> over <code>DataHub</code>'s entity aspects: the canonical <strong>declaring</strong> source.</p>
-<p>The architecture decision is the measurement that decides what this adapter is.
-<code>DataHub</code> 1.7.0 holds a measure as a raw expression string in a dialect set that does not intersect
+<p>The architecture decision is the measurement that decides what this adapter is,
+taken against the then-pinned <code>DataHub</code> 1.7.0 and not re-measured against the later 1.9.1 pin.
+<code>DataHub</code> holds a measure as a raw expression string in a dialect set that does not intersect
 this repository's, and its physical relationships default cardinality to many-to-many - so it
 supplies the physical model, the descriptions and the join columns, and supplies no measure this
 adapter will execute <strong>unless the deployment defines the metric itself</strong>, no reliable cardinality,
@@ -3288,14 +3289,16 @@ build that does not ask for this reader links no outbound TLS stack.</p>
 <h1 id="what-is-measured-and-what-is-not-stated-here-because-it-decides-how-this-module-is-written">What is measured, and what is not - stated here because it decides how this module is written<a class="headerlink" href="#what-is-measured-and-what-is-not-stated-here-because-it-decides-how-this-module-is-written" title="Permanent link">&para;</a></h1>
 <p><strong>The <code>metric</code> entity's wire shape is confirmed against a live instance.</strong>
 <code>tests/provisioned.rs</code>'s <em>Revision, 2026-09-04</em> round-tripped the recorded fixture's own document
-through a real <code>DataHub</code> 1.7.0 and compared what came back against the fixture byte-for-byte, so
+through a real <code>DataHub</code> 1.7.0 (not re-measured against the later 1.9.1 pin) and compared what
+came back against the fixture byte-for-byte, so
 <code>harvest_metric</code> maps exactly the envelope that suite measured: <code>entities[]</code>, each carrying
 <code>metricInfo.value</code> and <code>structuredProperties.value.properties[]</code>.</p>
 <p><strong>The <code>semanticModel</code> entity's relationship shape IS measured against a live instance, the
 <code>dataset</code> entity's is NOT.</strong> Real <code>DataHub</code> 1.7.0 carries a joined relationship NOT as a
 top-level <code>semanticModelRelationship</code> aspect (which GMS drops on write) but nested inside the
 <code>semanticModel</code> entity's own <code>semanticModelInfo.value.relationships[]</code> array - measured on this
-repository's docker tier (2026-09-16) by upserting the recorded corpus's <code>orders_to_customer</code>
+repository's docker tier (2026-09-16, pinned 1.7.0; not re-measured against the later 1.9.1
+pin) by upserting the recorded corpus's <code>orders_to_customer</code>
 relationship under <code>semanticModelInfo</code> and reading it back. So
 <code>HttpAspectReader::read_relationships</code> maps the aspect it fetches to the array
 <code>harvest_relationship</code> walks, and the fake <code>happy_path_answers</code> page serves the same nested
