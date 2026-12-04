@@ -37,6 +37,16 @@ impl EnvironmentToken {
         Ok(Self(String::from(trimmed)))
     }
 
+    /// Wraps a written `<env>` token, trimmed, without checking its character set - `#2149`
+    /// carries the type end to end but does not yet enforce it: a value `EnvironmentToken::parse`
+    /// would refuse was accepted before this issue, and refusing it now would be a behaviour
+    /// change this issue does not own. `#2148` replaces every caller of this with
+    /// [`Self::parse`] and lifts the refusal.
+    #[must_use]
+    pub(crate) fn accept_unvalidated(raw: &str) -> Self {
+        Self(String::from(raw.trim()))
+    }
+
     /// The token as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
