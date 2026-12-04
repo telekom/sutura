@@ -60,6 +60,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Datahub && raw_catalog.platform_instances.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::PlatformInstancesOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
         if kind != CatalogKind::Datahub && raw_catalog.strict.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::StrictOnOtherKind {
@@ -87,6 +94,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
+                let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
                     .map_err(|cause| SettingsError::Catalog { cause })?
@@ -95,6 +103,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     // for being an unusable bound if the deployment WROTE a zero.
                     .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                     .with_datahub_platforms(platforms)
+                    .with_datahub_platform_instances(platform_instances)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
                         raw_catalog.environments.clone().unwrap_or_default(),
@@ -180,6 +189,55 @@ fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegis
         platforms.insert(platform, alias);
     }
     Ok(platforms)
+}
+
+/// A `datahub` entry's instance-token-to-source map - `github.com/telekom/sutura#2141`.
+type PlatformInstances = BTreeMap<String, SourceName>;
+
+/// Reads a `datahub` entry's `platform_instances` map: absent is the default (no dataset is
+/// expected to carry a platform-instance segment), empty is refused, every key is used exactly as
+/// written (an instance token is an arbitrary `DataHub`-chosen string, not a platform name, so
+/// there is nothing to parse it against) and every value must be a declared source alias.
+fn parse_platform_instances(
+    catalog: &SourceName,
+    raw: &RawCatalog,
+    sources: &SourceRegistry,
+) -> Result<PlatformInstances, SettingsError> {
+    let refuse = |cause| SettingsError::Catalog { cause };
+    let Some(written) = raw.platform_instances.as_ref() else {
+        return Ok(PlatformInstances::new());
+    };
+    if written.is_empty() {
+        return Err(refuse(InvalidCatalogSettings::EmptyPlatformInstances {
+            name: catalog.clone(),
+        }));
+    }
+    let mut platform_instances = PlatformInstances::new();
+    for (instance, value) in written {
+        if instance.trim().is_empty() {
+            return Err(refuse(InvalidCatalogSettings::EmptyPlatformInstanceKey {
+                name: catalog.clone(),
+            }));
+        }
+        let Some(source_alias) = value else {
+            return Err(refuse(InvalidCatalogSettings::PlatformInstanceWithoutSource {
+                name: catalog.clone(),
+                instance: instance.clone(),
+            }));
+        };
+        let alias = SourceName::parse(source_alias)
+            .ok()
+            .filter(|alias| sources.get(alias).is_some())
+            .ok_or_else(|| {
+                refuse(InvalidCatalogSettings::UnknownPlatformInstanceSource {
+                    name: catalog.clone(),
+                    instance: instance.clone(),
+                    source_alias: source_alias.clone(),
+                })
+            })?;
+        platform_instances.insert(instance.clone(), alias);
+    }
+    Ok(platform_instances)
 }
 
 /// Refuses a datahub-only scope filter key (`environments`, `exclude_environments`,

@@ -193,6 +193,18 @@ pub enum DataHubError {
     /// carried the unmapped platform, the same reason [`Self::NoFields`] carries one.
     #[error("model {model} (urn {urn}) lives on platform {platform}, and no source is declared for it")]
     UnknownPlatform { model: String, platform: String, urn: String },
+    /// A dataset's table path carried a platform-instance segment
+    /// (`<instance>.<db>.<schema>.<table>`, `github.com/telekom/sutura#2141`) with no matching
+    /// entry in `catalogs[].platform_instances`.
+    #[error(
+        "model {model} (urn {urn}) names platform instance {instance:?} (platform {platform}), and no platform_instances entry is declared for it"
+    )]
+    UnknownPlatformInstance {
+        model: String,
+        platform: String,
+        instance: String,
+        urn: String,
+    },
     /// A relationship carries no cardinality, or one this adapter cannot represent.
     ///
     /// `docs/adr/0016` decision 5: a relationship reaches a dimension only where cardinality is
@@ -297,6 +309,12 @@ pub struct DataHubCatalog<R> {
     name: SourceName,
     version: DefinitionVersion,
     sources: BTreeMap<String, SourceName>,
+    /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`: a platform-instance
+    /// segment (`DataHub`'s `<instance>.<db>.<schema>.<table>` naming) that selects its own source,
+    /// keyed by the instance token itself rather than by platform, since one platform can carry
+    /// several instances. Empty means no dataset is expected to carry an instance segment - one
+    /// that does is [`SkipReason::UnmappedPlatformInstance`], never silently guessed.
+    platform_instances: BTreeMap<String, SourceName>,
     reader: R,
     definitions_bound: DefinitionsByteBound,
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
@@ -330,6 +348,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             name,
             version,
             sources,
+            platform_instances: BTreeMap::new(),
             reader,
             definitions_bound: DefinitionsByteBound::DEFAULT,
             strict: false,
@@ -343,6 +362,18 @@ impl<R: AspectReader> DataHubCatalog<R> {
     #[must_use]
     pub const fn with_definitions_bound(mut self, definitions_bound: DefinitionsByteBound) -> Self {
         self.definitions_bound = definitions_bound;
+        self
+    }
+
+    /// Declares `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`: maps an
+    /// instance token (the leading segment of an `<instance>.<db>.<schema>.<table>` table path) to
+    /// the source its datasets actually read from. A dataset whose table path carries an instance
+    /// segment with no entry here is [`SkipReason::UnmappedPlatformInstance`] (strict:
+    /// [`DataHubError::UnknownPlatformInstance`]), naming the instance rather than falling through
+    /// to the generic [`SkipReason::InvalidTablePath`].
+    #[must_use]
+    pub fn with_platform_instances(mut self, platform_instances: BTreeMap<String, SourceName>) -> Self {
+        self.platform_instances = platform_instances;
         self
     }
 
@@ -621,10 +652,12 @@ where
     /// half is empty is the crate header's subject.
     fn capabilities() -> MetadataCapabilities {
         MetadataCapabilities::of(
-            DefinitionCapabilities::of_may_provide([
+            DefinitionCapabilities::of([
                 DefinitionKind::Structure,
                 DefinitionKind::Descriptions,
                 DefinitionKind::Relationships,
+            ])
+            .and_may_provide([
                 DefinitionKind::Cardinality,
                 DefinitionKind::Metrics,
                 DefinitionKind::Grains,

@@ -199,6 +199,11 @@ pub struct CatalogSettings {
     /// serving its datasets. Empty means the single `bigquery` platform, served by this catalog's
     /// own name.
     platforms: BTreeMap<DataHubPlatform, SourceName>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2141`. Maps an instance token
+    /// (the leading segment of `DataHub`'s `<instance>.<db>.<schema>.<table>` platform-instance
+    /// naming) to the declared source alias serving it. Empty means no dataset is expected to
+    /// carry an instance segment - one that does is a typed skip/refusal naming the instance.
+    platform_instances: BTreeMap<String, SourceName>,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
     /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
     /// relationship endpoint or a same-entity collision is skipped and recorded rather than
@@ -330,6 +335,27 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `platforms`, a key nothing would read.
     #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformsOnOtherKind { name: SourceName },
+    /// A `catalog.kind: datahub` entry maps a platform instance to a source nobody declared under
+    /// `sources:` - `#2141`.
+    #[error("`catalogs.{name}.platform_instances.{instance}` names source `{source_alias}`, which `sources:` does not declare")]
+    UnknownPlatformInstanceSource {
+        name: SourceName,
+        instance: String,
+        source_alias: String,
+    },
+    /// `platform_instances` was written with no entry, which would read as the default and so
+    /// declares nothing.
+    #[error("`catalogs.{name}.platform_instances` is empty - remove the key for the default, or map an instance to a source")]
+    EmptyPlatformInstances { name: SourceName },
+    /// A `platform_instances` key was blank once trimmed.
+    #[error("`catalogs.{name}.platform_instances` has a blank instance token - write the instance as DataHub names it")]
+    EmptyPlatformInstanceKey { name: SourceName },
+    /// An instance was written with no source.
+    #[error("`catalogs.{name}.platform_instances.{instance}` names no source - write a declared `sources:` alias")]
+    PlatformInstanceWithoutSource { name: SourceName, instance: String },
+    /// A catalog of another kind wrote `platform_instances`, a key nothing would read.
+    #[error("`catalogs.{name}.platform_instances` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
+    PlatformInstancesOnOtherKind { name: SourceName },
     /// A catalog of another kind wrote `strict`, a key nothing would read.
     #[error("`catalogs.{name}.strict` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     StrictOnOtherKind { name: SourceName },
@@ -400,6 +426,7 @@ impl CatalogSettings {
             token_file: None,
             metric_property: None,
             platforms: BTreeMap::new(),
+            platform_instances: BTreeMap::new(),
             strict: false,
             environments: Vec::new(),
             exclude_environments: Vec::new(),
@@ -537,6 +564,21 @@ impl CatalogSettings {
     #[inline]
     pub const fn platforms(&self) -> &BTreeMap<DataHubPlatform, SourceName> {
         &self.platforms
+    }
+
+    /// Adds the `catalog.kind: datahub`-only instance-token-to-source map - `#2141`.
+    /// `parse_catalogs` has already checked that every value names a declared source.
+    #[must_use]
+    pub fn with_datahub_platform_instances(mut self, platform_instances: BTreeMap<String, SourceName>) -> Self {
+        self.platform_instances = platform_instances;
+        self
+    }
+
+    /// The declared instance-token-to-source map; empty means no dataset is expected to carry a
+    /// platform-instance segment.
+    #[inline]
+    pub const fn platform_instances(&self) -> &BTreeMap<String, SourceName> {
+        &self.platform_instances
     }
 
     /// Adds the `catalog.kind: datahub`-only `strict` flag - `#2138`. Infallible: every `bool` is

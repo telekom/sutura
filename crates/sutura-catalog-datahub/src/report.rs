@@ -23,6 +23,13 @@ pub enum SkipReason {
     UnmappedPlatform { platform: String },
     #[error("table path is not usable")]
     InvalidTablePath,
+    /// The table path's leading segment looks like a platform instance (the path has more parts
+    /// than [`sutura_domain::model::QualifiedTable`] accepts) but names no entry in the
+    /// deployment's `platform_instances` map - `github.com/telekom/sutura#2141`. Named apart from
+    /// [`Self::InvalidTablePath`] so an operator sees exactly which instance to add, rather than a
+    /// generic parse failure.
+    #[error("platform instance {instance:?} (platform {platform}) has no declared platform_instances entry")]
+    UnmappedPlatformInstance { instance: String, platform: String },
     #[error("model name is not a usable identifier")]
     InvalidModelName,
     #[error("duplicate model name {model}")]
@@ -93,6 +100,7 @@ impl SkipReason {
             Self::NoFields => "no_fields",
             Self::UnmappedPlatform { .. } => "unmapped_platform",
             Self::InvalidTablePath => "invalid_table_path",
+            Self::UnmappedPlatformInstance { .. } => "unmapped_platform_instance",
             Self::InvalidModelName => "invalid_model_name",
             Self::DuplicateModel { .. } => "duplicate_model",
             Self::InvalidColumn { .. } => "invalid_column",

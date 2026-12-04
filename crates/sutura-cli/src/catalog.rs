@@ -756,6 +756,12 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
 /// `sutura-config` refuses an alias nobody declared). An entry that writes none keeps the single
 /// `bigquery` platform served by the catalog's own name.
 ///
+/// **`catalogs.<name>.platform_instances` strips a `DataHub` platform-instance segment** -
+/// `github.com/telekom/sutura#2141`. A table path named `<instance>.<db>.<schema>.<table>` has
+/// more parts than `QualifiedTable::parse` accepts; the instance token selects its own source
+/// here and is stripped before parsing. An instance with no entry is a typed skip
+/// (`SkipReason::UnmappedPlatformInstance`) naming it, never a silent guess.
+///
 /// **The read bounds are `catalogs.<name>.deadline_seconds`/`max_response_bytes`, each defaulting
 /// to the reader's own recommended constant when absent.** `docs/adr/0016`'s 2026-09-14 revision
 /// asks for a deadline and a response-size cap that are settings with defaults, not constants -
@@ -831,6 +837,7 @@ fn open_one_datahub_catalog(
     log_definitions_bound(settings);
     let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
         .with_definitions_bound(settings.max_definitions_bytes())
+        .with_platform_instances(settings.platform_instances().clone())
         .with_strict(settings.strict())
         .with_scope_filters(
             settings.environments().to_vec(),

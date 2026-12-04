@@ -708,6 +708,13 @@ pub(crate) struct RawCatalog {
     /// `parse_catalogs` refuses the key on any other kind.
     #[serde(default, deserialize_with = "null_platforms_as_empty")]
     pub(crate) platforms: RawPlatforms,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2141`. Maps an instance token
+    /// (the leading segment of `DataHub`'s `<instance>.<db>.<schema>.<table>` platform-instance
+    /// naming) to the declared `sources:` alias serving it. Absent means no dataset is expected to
+    /// carry an instance segment; written empty, null or with a null value it is refused, the same
+    /// shape `platforms` is, and `parse_catalogs` refuses the key on any other kind.
+    #[serde(default, deserialize_with = "null_platforms_as_empty")]
+    pub(crate) platform_instances: RawPlatforms,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. Absent means `false`: skip
     /// and record a malformed aspect, an unresolvable relationship or a collision rather than
     /// refusing the whole load. `parse_catalogs` refuses the key on any other kind.

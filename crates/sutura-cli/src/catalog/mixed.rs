@@ -33,7 +33,7 @@ pub(crate) enum MixedCatalog {
     Okf(sutura_catalog_okf::OkfCatalog),
     DataContract(sutura_catalog_datacontract::DataContractCatalog),
     #[cfg(feature = "datahub")]
-    Datahub(sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>),
+    Datahub(Box<sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>>),
     #[cfg(feature = "openmetadata")]
     Openmetadata(sutura_catalog_openmetadata::OpenMetadataCatalog<sutura_catalog_openmetadata::http::HttpSnapshotReader>),
     #[cfg(feature = "cube")]
@@ -171,7 +171,9 @@ pub(crate) fn open_mixed_catalogs(
                 sutura_config::CatalogKind::Okf => MixedCatalog::Okf(open_one_okf_catalog(settings)?),
                 sutura_config::CatalogKind::DataContract => MixedCatalog::DataContract(open_one_data_contract_catalog(settings)?),
                 #[cfg(feature = "datahub")]
-                sutura_config::CatalogKind::Datahub => MixedCatalog::Datahub(open_one_datahub_catalog(settings, outbound)?),
+                sutura_config::CatalogKind::Datahub => {
+                    MixedCatalog::Datahub(Box::new(open_one_datahub_catalog(settings, outbound)?))
+                }
                 #[cfg(not(feature = "datahub"))]
                 sutura_config::CatalogKind::Datahub => {
                     return Err(String::from(
