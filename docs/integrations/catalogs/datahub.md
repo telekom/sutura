@@ -73,9 +73,11 @@ that bound is not reconstructable, only that there were more.
 **`strict: false` and every candidate dropped loads an empty catalog, not a refusal
 (`github.com/telekom/sutura#2142`)**: `sutura serve` still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.
-Neither `sutura catalog-status` nor the status route counts models - both still show the same
-per-reason skip counts either way - so a zero-model catalog is only visible by the absence of its
-models from `GET /catalog`, not as a count of its own. `strict: true` never reaches this: it
+`sutura catalog-status` and the status route report this catalog by name, alongside the other
+catalogs in a mixed deployment, with its own model count and its per-reason skip counts
+(`github.com/telekom/sutura#2147`); a catalog that had elements to drop but kept none of them is
+marked degraded there. Startup also logs a warning naming the degraded catalog and its skip
+counts, pointing at `sutura catalog-status` for the detail. `strict: true` never reaches this: it
 already refused on the first dropped element, by name, before an empty load is possible.
 
 For TLS, the reader uses `security.outbound`: `transport_anchors` (a PEM file, or `system`) and an

@@ -437,10 +437,20 @@ pub struct CatalogStatusBody {
     /// inferable from `GET /catalog` coming back empty.
     #[schema(example = 0)]
     models: usize,
+    /// Each catalog's own model count and skip counts, for a `Mixed` deployment -
+    /// `github.com/telekom/sutura#2147`. Empty for a single-kind deployment, where `total` and
+    /// `models` above already tell the whole story; see
+    /// [`sutura_domain::pinned::PerCatalogStatus`] for why only `Mixed` names its catalogs
+    /// individually.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    per_catalog: Vec<PerCatalogStatusBody>,
 }
 
 impl CatalogStatusBody {
-    pub(crate) fn of(status: &sutura_domain::pinned::CatalogLoadStatus) -> Self {
+    pub(crate) fn with_per_catalog(
+        status: &sutura_domain::pinned::CatalogLoadStatus,
+        per_catalog: &[sutura_domain::pinned::PerCatalogStatus],
+    ) -> Self {
         Self {
             total: status.total(),
             counts: status
@@ -449,6 +459,44 @@ impl CatalogStatusBody {
                 .map(|(&reason, &count)| (String::from(reason), count))
                 .collect(),
             models: status.models(),
+            per_catalog: per_catalog.iter().map(PerCatalogStatusBody::of).collect(),
+        }
+    }
+}
+
+/// One named catalog's own slice of [`CatalogStatusBody::per_catalog`] -
+/// `github.com/telekom/sutura#2147`.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct PerCatalogStatusBody {
+    /// The catalog's own configured name.
+    name: String,
+    /// Exact, the same value a merged [`CatalogStatusBody::total`] would report for this catalog
+    /// alone.
+    #[schema(example = 0)]
+    total: usize,
+    /// This catalog's own per-reason skip counts.
+    counts: std::collections::BTreeMap<String, usize>,
+    /// How many models this one catalog kept.
+    #[schema(example = 0)]
+    models: usize,
+    /// `true` when this catalog had something to load but kept zero models - see
+    /// [`sutura_domain::pinned::PerCatalogStatus::degraded`].
+    degraded: bool,
+}
+
+impl PerCatalogStatusBody {
+    fn of(entry: &sutura_domain::pinned::PerCatalogStatus) -> Self {
+        Self {
+            name: String::from(entry.name()),
+            total: entry.status().total(),
+            counts: entry
+                .status()
+                .counts()
+                .iter()
+                .map(|(&reason, &count)| (String::from(reason), count))
+                .collect(),
+            models: entry.status().models(),
+            degraded: entry.degraded(),
         }
     }
 }

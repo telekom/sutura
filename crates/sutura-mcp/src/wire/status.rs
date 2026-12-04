@@ -19,10 +19,33 @@ pub struct CatalogStatusContent {
     /// `github.com/telekom/sutura#2142`; zero alongside a nonzero `total` is the degraded state
     /// the issue asked this surface show rather than leave inferable only from an empty catalog.
     models: usize,
+    /// Each catalog's own model count and skip counts, for a `Mixed` deployment -
+    /// `github.com/telekom/sutura#2147`. Empty for a single-kind deployment.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    per_catalog: Vec<PerCatalogStatusContent>,
+}
+
+/// One named catalog's own slice of [`CatalogStatusContent::per_catalog`] -
+/// `github.com/telekom/sutura#2147`.
+#[derive(Debug, serde::Serialize)]
+pub struct PerCatalogStatusContent {
+    name: String,
+    total: usize,
+    counts: BTreeMap<String, usize>,
+    models: usize,
+    degraded: bool,
 }
 
 impl CatalogStatusContent {
+    #[cfg(test)]
     pub(crate) fn of(status: &sutura_domain::pinned::CatalogLoadStatus) -> Self {
+        Self::with_per_catalog(status, &[])
+    }
+
+    pub(crate) fn with_per_catalog(
+        status: &sutura_domain::pinned::CatalogLoadStatus,
+        per_catalog: &[sutura_domain::pinned::PerCatalogStatus],
+    ) -> Self {
         Self {
             total: status.total(),
             counts: status
@@ -31,6 +54,21 @@ impl CatalogStatusContent {
                 .map(|(&reason, &count)| (String::from(reason), count))
                 .collect(),
             models: status.models(),
+            per_catalog: per_catalog
+                .iter()
+                .map(|entry| PerCatalogStatusContent {
+                    name: String::from(entry.name()),
+                    total: entry.status().total(),
+                    counts: entry
+                        .status()
+                        .counts()
+                        .iter()
+                        .map(|(&reason, &count)| (String::from(reason), count))
+                        .collect(),
+                    models: entry.status().models(),
+                    degraded: entry.degraded(),
+                })
+                .collect(),
         }
     }
 
@@ -44,6 +82,16 @@ impl CatalogStatusContent {
             out.push_str(reason);
             out.push_str(": ");
             out.push_str(&count.to_string());
+        }
+        for entry in &self.per_catalog {
+            out.push_str("\ncatalog ");
+            out.push_str(&entry.name);
+            out.push_str(": total ");
+            out.push_str(&entry.total.to_string());
+            out.push_str(" models ");
+            out.push_str(&entry.models.to_string());
+            out.push_str(" degraded ");
+            out.push_str(&entry.degraded.to_string());
         }
         out
     }

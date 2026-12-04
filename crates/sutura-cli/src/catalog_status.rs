@@ -27,8 +27,8 @@ use std::process::ExitCode;
 pub(crate) fn catalog_status(args: &[String]) -> ExitCode {
     let json = matches!(args.first().map(String::as_str), Some("--json"));
     match catalog_status_load() {
-        Ok(status) => {
-            println!("{}", render_catalog_status(&status, json));
+        Ok((status, per_catalog)) => {
+            println!("{}", render_catalog_status(&status, &per_catalog, json));
             if status.total() > 0 {
                 ExitCode::FAILURE
             } else {
@@ -45,22 +45,35 @@ pub(crate) fn catalog_status(args: &[String]) -> ExitCode {
 /// The I/O half of [`catalog_status`]: opens and loads the declared catalog tree and reads back its
 /// status. Split out so [`render_catalog_status`] - the formatting half - is unit-testable against a
 /// status built by hand, with no settings or catalog to open.
-fn catalog_status_load() -> Result<sutura_domain::pinned::CatalogLoadStatus, String> {
+type CatalogStatusLoad = Result<
+    (
+        sutura_domain::pinned::CatalogLoadStatus,
+        Vec<sutura_domain::pinned::PerCatalogStatus>,
+    ),
+    String,
+>;
+
+fn catalog_status_load() -> CatalogStatusLoad {
     let settings = crate::sources::configured()?;
     let outbound = crate::serve::outbound::resolve(&settings)?;
     let catalogs = crate::catalog::open_catalog(settings.catalogs(), outbound.as_ref())?;
-    let pinned = crate::catalog::load(&catalogs)?;
+    let (pinned, per_catalog) = crate::catalog::load_with_per_catalog_status(&catalogs)?;
     // `github.com/telekom/sutura#2142`: the kept-model count is a property of the composed bundle
     // this load produced, not of any one catalog's own drop bookkeeping - attached once, here,
     // rather than re-derived per adapter.
     let models = pinned.definitions().models().len();
-    Ok(crate::catalog::load_status(&catalogs).with_model_count(models))
+    let merged = crate::catalog::load_status(&catalogs).with_model_count(models);
+    Ok((merged, per_catalog))
 }
 
 /// `catalog-status`'s stdout, in either shape - the human-readable listing, or the same data as one
 /// JSON object when `json` is set. Never includes a trailing newline; the caller's `println!` adds
 /// exactly one.
-fn render_catalog_status(status: &sutura_domain::pinned::CatalogLoadStatus, json: bool) -> String {
+fn render_catalog_status(
+    status: &sutura_domain::pinned::CatalogLoadStatus,
+    per_catalog: &[sutura_domain::pinned::PerCatalogStatus],
+    json: bool,
+) -> String {
     if json {
         let offenders: Vec<serde_json::Value> = status
             .offenders()
@@ -75,33 +88,60 @@ fn render_catalog_status(status: &sutura_domain::pinned::CatalogLoadStatus, json
             })
             .collect();
         let truncated = status.total() > offenders.len();
+        let per_catalog: Vec<serde_json::Value> = per_catalog
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "name": entry.name(),
+                    "total": entry.status().total(),
+                    "models": entry.status().models(),
+                    "degraded": entry.degraded(),
+                })
+            })
+            .collect();
         let value = serde_json::json!({
             "total": status.total(),
             "counts": status.counts(),
             "offenders": offenders,
             "truncated": truncated,
             "models": status.models(),
+            "per_catalog": per_catalog,
         });
         return serde_json::to_string_pretty(&value).unwrap_or_default();
     }
-    if status.is_empty() {
-        return format!("clean - this load dropped nothing ({} model(s) kept)", status.models());
-    }
-    let mut out = format!("dropped {} element(s), {} model(s) kept", status.total(), status.models());
-    for (reason, count) in status.counts() {
-        write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
-    }
-    let offenders = status.offenders();
-    if !offenders.is_empty() {
-        write!(out, "\n\noffenders ({} of {} shown):", offenders.len(), status.total()).unwrap_or_default();
-        for offender in offenders {
+    let mut out = if status.is_empty() {
+        format!("clean - this load dropped nothing ({} model(s) kept)", status.models())
+    } else {
+        let mut out = format!("dropped {} element(s), {} model(s) kept", status.total(), status.models());
+        for (reason, count) in status.counts() {
+            write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
+        }
+        let offenders = status.offenders();
+        if !offenders.is_empty() {
+            write!(out, "\n\noffenders ({} of {} shown):", offenders.len(), status.total()).unwrap_or_default();
+            for offender in offenders {
+                write!(
+                    out,
+                    "\n  urn={} platform={} element={} reason={}",
+                    offender.urn(),
+                    offender.platform().unwrap_or("-"),
+                    offender.element().unwrap_or("-"),
+                    offender.reason(),
+                )
+                .unwrap_or_default();
+            }
+        }
+        out
+    };
+    if !per_catalog.is_empty() {
+        write!(out, "\n\nper catalog:").unwrap_or_default();
+        for entry in per_catalog {
             write!(
                 out,
-                "\n  urn={} platform={} element={} reason={}",
-                offender.urn(),
-                offender.platform().unwrap_or("-"),
-                offender.element().unwrap_or("-"),
-                offender.reason(),
+                "\n  {}: {} model(s) kept{}",
+                entry.name(),
+                entry.status().models(),
+                if entry.degraded() { " (degraded - 0 models kept)" } else { "" },
             )
             .unwrap_or_default();
         }
@@ -124,10 +164,10 @@ mod tests {
     fn a_clean_status_renders_the_same_sentence_in_either_mode() {
         let clean = CatalogLoadStatus::default();
         assert_eq!(
-            render_catalog_status(&clean, false),
+            render_catalog_status(&clean, &[], false),
             "clean - this load dropped nothing (0 model(s) kept)"
         );
-        let json = render_catalog_status(&clean, true);
+        let json = render_catalog_status(&clean, &[], true);
         let value: serde_json::Value = serde_json::from_str(&json).expect("clean --json is valid JSON");
         assert_eq!(value["total"], 0);
         assert_eq!(value["offenders"], serde_json::json!([]));
@@ -142,9 +182,9 @@ mod tests {
         let mut counts = BTreeMap::new();
         counts.insert("empty_capabilities", 1);
         let status = CatalogLoadStatus::with_offenders(1, counts, Vec::new()).with_model_count(0);
-        let rendered = render_catalog_status(&status, false);
+        let rendered = render_catalog_status(&status, &[], false);
         assert!(rendered.contains("0 model(s) kept"), "{rendered}");
-        let json = render_catalog_status(&status, true);
+        let json = render_catalog_status(&status, &[], true);
         let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
         assert_eq!(value["models"], 0);
         assert_eq!(value["total"], 1);
@@ -169,7 +209,7 @@ mod tests {
 
     #[test]
     fn the_human_rendering_names_the_urn_platform_and_reason() {
-        let rendered = render_catalog_status(&one_offender(), false);
+        let rendered = render_catalog_status(&one_offender(), &[], false);
         assert!(rendered.starts_with("dropped 1 element(s)"), "{rendered}");
         assert!(
             rendered
@@ -180,7 +220,7 @@ mod tests {
 
     #[test]
     fn the_json_rendering_carries_the_same_fields_the_human_one_does() {
-        let json = render_catalog_status(&one_offender(), true);
+        let json = render_catalog_status(&one_offender(), &[], true);
         let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
         assert_eq!(value["total"], 1);
         assert_eq!(value["counts"]["unmapped_platform"], 1);
@@ -204,10 +244,10 @@ mod tests {
             counts,
             vec![SkippedElement::new("urn:one", None, None, "unmapped_platform")],
         );
-        let json = render_catalog_status(&status, true);
+        let json = render_catalog_status(&status, &[], true);
         let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
         assert_eq!(value["truncated"], true);
-        let rendered = render_catalog_status(&status, false);
+        let rendered = render_catalog_status(&status, &[], false);
         assert!(rendered.contains("offenders (1 of 5 shown):"), "{rendered}");
     }
 }

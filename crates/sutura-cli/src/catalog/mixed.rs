@@ -21,6 +21,7 @@ use sutura_domain::pinned::PinnedDefinitions;
 /// configured `catalogs.<name>.precedence` weight.
 #[derive(Debug)]
 pub(crate) struct MixedEntry {
+    pub(crate) name: String,
     pub(crate) precedence: CatalogPrecedence,
     pub(crate) catalog: MixedCatalog,
 }
@@ -236,6 +237,7 @@ pub(crate) fn open_mixed_catalogs(
                 }
             };
             Ok(MixedEntry {
+                name: settings.name().to_string(),
                 precedence: settings.precedence(),
                 catalog,
             })
@@ -253,14 +255,31 @@ pub(crate) fn open_mixed_catalogs(
 /// Any RDBMS entry's native dictionary authority allowlist (if declared) is still checked against
 /// every model in the composed mix, linked or unlinked - the one check this general path keeps
 /// from the rdbms+markdown-only path it replaces.
-pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, String> {
+/// [`load_mixed`]'s own result shape, named once so neither it nor its callers repeat the tuple -
+/// `clippy::type_complexity` holds the line at one written-out nesting.
+pub(crate) type MixedLoadWithStatus = Result<(PinnedDefinitions, Vec<sutura_domain::pinned::PerCatalogStatus>), String>;
+
+pub(crate) fn load_mixed(entries: &[MixedEntry]) -> MixedLoadWithStatus {
     let bound = DefinitionsByteBound::composed(entries.iter().map(|entry| entry.catalog.definitions_bound()));
     let mut bundles = Vec::with_capacity(entries.len());
     let mut unlinked = Vec::new();
     let mut allowlists: Vec<NativeAllowlist> = Vec::new();
+    // `github.com/telekom/sutura#2142` follow-up: each entry's own model count and load status,
+    // captured in this same loop so a `Mixed` deployment can report per-catalog detail without a
+    // second load - `entry.catalog.load_status()` just reads back what the `load()` call above
+    // already recorded, never dialling out again.
+    let mut per_catalog = Vec::with_capacity(entries.len());
     for entry in entries {
         let (loaded, allowlist) = entry.catalog.load()?;
         record_allowlist(&mut allowlists, allowlist)?;
+        let models = match &loaded {
+            Loaded::Linked(bundle) => bundle.definitions().models().len(),
+            Loaded::Unlinked(contribution) => contribution.models().len(),
+        };
+        per_catalog.push(sutura_domain::pinned::PerCatalogStatus::new(
+            entry.name.clone(),
+            entry.catalog.load_status().with_model_count(models),
+        ));
         match loaded {
             Loaded::Linked(bundle) => bundles.push((bundle, entry.precedence)),
             Loaded::Unlinked(contribution) => unlinked.push((contribution, entry.precedence)),
@@ -276,7 +295,8 @@ pub(crate) fn load_mixed(entries: &[MixedEntry]) -> Result<PinnedDefinitions, St
             allowlist.check_model(model).map_err(|cause| flatten(&cause))?;
         }
     }
-    assemble::assemble_weighted_bounded(&bundles, &unlinked, bound).map_err(|cause| flatten(&cause))
+    let composed = assemble::assemble_weighted_bounded(&bundles, &unlinked, bound).map_err(|cause| flatten(&cause))?;
+    Ok((composed, per_catalog))
 }
 
 /// Folds one entry's loaded native dictionary authority (if it declared one) into the running set,

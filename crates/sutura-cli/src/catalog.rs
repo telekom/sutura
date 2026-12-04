@@ -194,7 +194,18 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
         OpenedCatalogs::DataContract(catalogs) => load_each(catalogs),
         #[cfg(feature = "rdbms")]
         OpenedCatalogs::Rdbms(catalogs) => load_rdbms_only(catalogs),
+        OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries).map(|(bundle, _per_catalog)| bundle),
+    }
+}
+
+/// Like [`load`], but for an [`OpenedCatalogs::Mixed`] deployment also returns each entry's own
+/// model count and load status - `github.com/telekom/sutura#2142` follow-up: the issue's scenario
+/// (one empty catalog next to a healthy one of a different kind) is only representable as `Mixed`,
+/// so every other variant's Vec is empty, a documented limit rather than an omission.
+pub(crate) fn load_with_per_catalog_status(catalogs: &OpenedCatalogs) -> mixed::MixedLoadWithStatus {
+    match catalogs {
         OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries),
+        other => load(other).map(|bundle| (bundle, Vec::new())),
     }
 }
 
@@ -342,6 +353,9 @@ where
             )
         };
     }
+    // Populated only by the `Mixed` arm below - see `Surface::per_catalog_status`'s own doc for
+    // why every other deployment shape leaves this empty.
+    let mut mixed_per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus> = Vec::new();
     let service = match catalogs {
         OpenedCatalogs::Markdown(catalogs) => start!(catalogs),
         #[cfg(feature = "datahub")]
@@ -363,14 +377,18 @@ where
             combiner,
             working_set_bytes,
         ),
-        OpenedCatalogs::Mixed(_) => LocalService::start_pinned(
-            load(catalogs)?,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
+        OpenedCatalogs::Mixed(entries) => {
+            let (bundle, per_catalog) = mixed::load_mixed(entries)?;
+            mixed_per_catalog = per_catalog;
+            LocalService::start_pinned(
+                bundle,
+                engines,
+                sutura_runtime::TracingAuditSink::new(),
+                broker,
+                combiner,
+                working_set_bytes,
+            )
+        }
     }
     .map(|service| {
         // `LocalService::start_composed` already captures status for the single-kind-generic
@@ -379,6 +397,19 @@ where
         // for those two arms without reloading anything (`load_status`'s own doc comment).
         use sutura_app::surface::Surface as _;
         service.set_catalog_status(load_status(catalogs));
+        if !mixed_per_catalog.is_empty() {
+            for entry in &mixed_per_catalog {
+                if entry.degraded() {
+                    tracing::warn!(
+                        catalog = entry.name(),
+                        total_dropped = entry.status().total(),
+                        models = entry.status().models(),
+                        "catalog degraded: kept zero models - run `sutura catalog-status` for its skip counts"
+                    );
+                }
+            }
+            service.set_per_catalog_status(mixed_per_catalog.clone());
+        }
         let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
         let tools = settings.tools();
         if let Some(sources) = tools.run_sql_listed() {

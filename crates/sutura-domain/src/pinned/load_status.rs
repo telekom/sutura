@@ -154,12 +154,50 @@ impl CatalogLoadStatus {
         }
         let room = MERGED_OFFENDER_LIMIT.saturating_sub(self.offenders.len());
         self.offenders.extend(other.offenders.iter().take(room).cloned());
-        self.models += other.models;
+        self.models = self.models.saturating_add(other.models);
     }
 }
 
 /// The most offenders a merged [`CatalogLoadStatus`] keeps, however many catalogs it folds.
 pub const MERGED_OFFENDER_LIMIT: usize = 100;
+
+/// One named catalog's own [`CatalogLoadStatus`], kept apart from the merged aggregate.
+///
+/// `github.com/telekom/sutura#2142`'s follow-up: a deployment mixing more than one catalog *kind*
+/// (`OpenedCatalogs::Mixed`) can otherwise only see the merged total, which hides a single empty
+/// catalog behind a healthy neighbour's nonzero model count. Limited to `Mixed` deployments - a
+/// single-kind vector of the same adapter (possibly several instances) still only reports merged,
+/// since nothing upstream of this type currently names which instance is which.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PerCatalogStatus {
+    name: String,
+    status: CatalogLoadStatus,
+}
+
+impl PerCatalogStatus {
+    #[must_use]
+    pub const fn new(name: String, status: CatalogLoadStatus) -> Self {
+        Self { name, status }
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn status(&self) -> &CatalogLoadStatus {
+        &self.status
+    }
+
+    /// `true` for a catalog that kept zero models despite having something to load - the
+    /// scenario `github.com/telekom/sutura#2142` names: one empty catalog next to a healthy one,
+    /// invisible in a merged-only total.
+    #[must_use]
+    pub const fn degraded(&self) -> bool {
+        self.status.total() > 0 && self.status.models() == 0
+    }
+}
 
 #[cfg(test)]
 mod tests {
