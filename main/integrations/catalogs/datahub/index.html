@@ -2895,21 +2895,65 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td>none</td>
 <td>A deny list of urn string prefixes, applied after <code>urn_prefixes</code>.</td>
 </tr>
+<tr>
+<td><code>domains</code></td>
+<td>list</td>
+<td>none</td>
+<td>An allow list of DataHub domain urns (e.g. <code>urn:li:domain:finance</code>). A dataset not in one of them is scoped out the same way as an excluded environment - <code>github.com/telekom/sutura#2144</code>.</td>
+</tr>
+<tr>
+<td><code>exclude_domains</code></td>
+<td>list</td>
+<td>none</td>
+<td>A deny list of domain urns, applied after <code>domains</code>.</td>
+</tr>
+<tr>
+<td><code>tags</code></td>
+<td>list</td>
+<td>none</td>
+<td>An allow list of DataHub tag urns (e.g. <code>urn:li:tag:pii</code>). A dataset not carrying one of them is scoped out the same way as an excluded environment.</td>
+</tr>
+<tr>
+<td><code>exclude_tags</code></td>
+<td>list</td>
+<td>none</td>
+<td>A deny list of tag urns, applied after <code>tags</code>.</td>
+</tr>
 </tbody>
 </table>
-<p>All four scope filter keys are read only when <code>kind: datahub</code>; written on any other catalog kind,
-startup refuses, naming the catalog and the key. There is no <code>domains</code> or <code>tags</code> filter - DataHub's
-domain and tag assignments are not read by this catalog at all, scoped or not; filtering on them
-would need the aspect itself to be carried first.</p>
-<p>Filtering happens after fetching: every dataset is still read from DataHub, and the filters decide
-which of them are modelled. A dataset a scope filter excludes is not modelled and is counted under
-the <code>out_of_scope</code> reason, the same in strict and non-strict mode, so an operator can see how much
-the filters removed. A
+<p>All eight scope filter keys are read only when <code>kind: datahub</code>; written on any other catalog kind,
+startup refuses, naming the catalog and the key.</p>
+<p><strong><code>platforms</code>, <code>environments</code>/<code>exclude_environments</code> and <code>domains</code>/<code>exclude_domains</code>/<code>tags</code>/<code>exclude_tags</code>
+are pushed into the <code>dataset</code> entity list's server-side search query</strong> - a dataset they exclude is
+never fetched at all, not merely dropped after the fact (<code>github.com/telekom/sutura#2144</code>). There
+is no <code>include_platforms</code>/<code>exclude_platforms</code> key: <code>platforms</code> is already the full allow list (a
+platform it does not name is excluded the same server-side way), and there is no platform deny
+list to write. <code>urn_prefixes</code>/<code>exclude_urn_prefixes</code> stay <strong>client-side-only</strong>, a stated limit: the
+only server-side approximation measured for a urn prefix matched as an unbounded substring, not a
+confirmed prefix match, so pushing it risked silently including or excluding a dataset a deployment
+did not intend.</p>
+<p><code>environments</code>/<code>exclude_environments</code> also keeps the client-side check it had before the
+server-side push, as a backstop: a dataset that server-side filtering fails to exclude is still
+caught here. <code>platforms</code> and <code>domains</code>/<code>exclude_domains</code>/<code>tags</code>/<code>exclude_tags</code> have no such
+backstop - they are enforced server-side only, so a dataset the query does not exclude is modelled.
+The server-side exclusion is measured against a real DataHub 1.9.1 GMS, for <code>environments</code>,
+<code>domains</code> and <code>tags</code>, by <code>crates/sutura-catalog-datahub/tests/provisioned/scope_filter_live.rs</code>'s
+three <code>#[ignore]</code>-gated cells (<code>just datahub-acceptance</code>); <code>platforms</code> has its own such cell in
+the sibling <code>platform_filter.rs</code>. Without a passing cell, the matching key would stay
+client-side-only instead, the same stated limit <code>urn_prefixes</code> carries below.</p>
+<p>A dataset a client-side scope filter excludes - <code>urn_prefixes</code>/<code>exclude_urn_prefixes</code> always,
+<code>environments</code>/<code>exclude_environments</code> only on the backstop path above - is not modelled and is
+counted under the <code>out_of_scope</code> reason, the same in strict and non-strict mode, so an operator can
+see how much the filters removed. A dataset a server-side filter excludes was never fetched, so it
+is never counted at all - not even as <code>out_of_scope</code>. Either way, a
 relationship or metric that names a model whose only dataset was scoped out IS covered by the
 graceful drop-and-cascade in <a href="#unusable-elements">Unusable elements</a> below in non-strict mode: it
 is dropped and recorded, counted separately from an ordinary dropped-model cascade (a name
 collision, for instance) so the two are told apart in the report. <code>strict: true</code> keeps refusing
 that reference, the same as any other defect it hard-fails on.</p>
+<p><strong>Second stated limit:</strong> an unknown field name in a hand-typed query answers <code>200</code> with
+<code>totalCount: 0</code>, not an error - a deployment adding a filter axis here should expect a silent
+empty result on a typo, not a loud refusal.</p>
 <p><code>sutura serve</code> reads all catalog entries again at the shortest <code>refresh_seconds</code> among them. The default is 900, and <code>0</code> is refused. See <a href="../../../serving/">Serving</a>.</p>
 <h2 id="unusable-elements">Unusable elements<a class="headerlink" href="#unusable-elements" title="Permanent link">&para;</a></h2>
 <p>By default (<code>strict: false</code>) a column, description, relationship, metric or dimension this
