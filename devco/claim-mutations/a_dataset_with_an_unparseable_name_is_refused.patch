@@ -1,9 +1,9 @@
 diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
 --- a/crates/sutura-catalog-datahub/src/convert.rs
 +++ b/crates/sutura-catalog-datahub/src/convert.rs
-@@ -106,7 +106,7 @@
-             return Ok(None);
+@@ -256,7 +256,7 @@
          };
+         let subject = model_name(dataset.platform(), &effective_table);
 
 -        let name = match ModelName::parse(&subject) {
 +        let name = match ModelName::parse(dataset.table()) {
