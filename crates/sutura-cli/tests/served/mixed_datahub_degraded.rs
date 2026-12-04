@@ -113,14 +113,12 @@ mod tests {
     /// skip, the `markdown` one healthy with its models kept and not degraded.
     #[test]
     fn a_mixed_deployment_with_one_empty_datahub_catalog_starts_and_reports_it_degraded() {
-        // The composition root loads a `Mixed` catalog's entries TWICE at boot, from two different
-        // call sites rather than one re-loading the other: `crate::catalog::load`, called before the
-        // engine is opened (`crates/sutura-cli/src/serve.rs`), dispatches a `Mixed` deployment to
-        // `mixed::load_mixed`; `crate::catalog::start_composed`'s own `Mixed` arm (`catalog.rs`) calls
-        // `mixed::load_mixed` again itself, through `LocalService::start_pinned` rather than
-        // `LocalService::start_composed` - `Mixed` never goes through that generic re-load path at
-        // all, unlike every single-kind catalog. Each `load_mixed` call reads the datahub catalog's
-        // three pages once, so the fake must answer SIX connections: `zero_model_answers()` twice.
+        // The composition root loads a `Mixed` catalog's entries TWICE at boot, from two distinct
+        // call sites, each calling `mixed::load_mixed` directly rather than one reloading the other:
+        // `crate::catalog::load`, called from `crates/sutura-cli/src/serve.rs:251` before the engine
+        // is opened (to size it), and `crate::catalog::start_composed`'s own `Mixed` arm at
+        // `catalog.rs:391`. Two `load_mixed` calls, each reading the datahub catalog's three pages
+        // once, so the fake must answer SIX connections: `zero_model_answers()` twice.
         let mut answers = zero_model_answers();
         answers.extend(zero_model_answers());
         let server = FakeServer::start(answers);
@@ -129,13 +127,6 @@ mod tests {
         let reply = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG_STATUS), Some(TOKEN));
         assert_eq!(reply.status, 200, "{}", reply.body);
         let body = reply.json();
-        // The top-level `models` count is the composed bundle's, not the degraded catalog's zeroed
-        // one clobbering it - `github.com/telekom/sutura#2147` item 1: the healthy markdown catalog's
-        // models must still show up here even though the datahub catalog alone kept none.
-        assert!(
-            body["models"].as_u64().unwrap_or(0) > 0,
-            "the composed bundle must still report the healthy catalog's models at the top level: {body}"
-        );
         let per_catalog = body["per_catalog"]
             .as_array()
             .expect("a mixed deployment reports per-catalog status");
@@ -154,9 +145,20 @@ mod tests {
             .find(|entry| entry["name"] == "model")
             .unwrap_or_else(|| panic!("no per-catalog entry named model: {body}"));
         assert_eq!(healthy["degraded"], false, "{body}");
+        let healthy_models = healthy["models"].as_u64().unwrap_or(0);
         assert!(
-            healthy["models"].as_u64().unwrap_or(0) > 0,
+            healthy_models > 0,
             "the healthy markdown catalog must keep at least one model: {body}"
+        );
+        // The top-level `models` count is the COMPOSED BUNDLE's own count
+        // (`bundle.definitions().models().len()`, `catalog.rs`'s `Mixed` arm), not a sum over
+        // `per_catalog` - the degraded catalog kept zero, so the composed total must equal exactly
+        // the healthy catalog's count, not merely be positive - `github.com/telekom/sutura#2147`
+        // item 1.
+        assert_eq!(
+            body["models"].as_u64().unwrap_or(0),
+            healthy_models,
+            "the top-level models count must equal the composed bundle's own count: {body}"
         );
 
         // Every connection the fake served answered the datahub catalog's own pages - no secret and

@@ -389,7 +389,10 @@ where
         }
         OpenedCatalogs::Mixed(entries) => {
             let (bundle, per_catalog) = mixed::load_mixed(entries)?;
-            let models = per_catalog.iter().map(|entry| entry.status().models()).sum();
+            // The composed bundle's own count, not a sum over `per_catalog` - precedence can drop a
+            // model one contributing catalog kept (a collision another catalog in the mix wins), so
+            // the sum can overstate what the composed bundle actually serves.
+            let models = bundle.definitions().models().len();
             manual_status = Some(load_status(catalogs).with_model_count(models));
             mixed_per_catalog = per_catalog;
             LocalService::start_pinned(
