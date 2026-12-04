@@ -37,21 +37,48 @@ and these keys. It requires `dir` and `data_dir`, but does not read them.
 | `exclude_environments` | list    | none      | A deny list of `<env>` tokens, applied after `environments`. A dataset whose token matches is scoped out the same way.                                                                                                                                                                                                                                                                                                                                    |
 | `urn_prefixes`         | list    | none      | An allow list of urn string prefixes. A dataset whose urn matches none of them is scoped out the same way as an excluded environment.                                                                                                                                                                                                                                                                                                                     |
 | `exclude_urn_prefixes` | list    | none      | A deny list of urn string prefixes, applied after `urn_prefixes`.                                                                                                                                                                                                                                                                                                                                                                                         |
+| `domains`              | list    | none      | An allow list of DataHub domain urns (e.g. `urn:li:domain:finance`). A dataset not in one of them is scoped out the same way as an excluded environment - `github.com/telekom/sutura#2144`.                                                                                                                                                                                                                                                               |
+| `exclude_domains`      | list    | none      | A deny list of domain urns, applied after `domains`.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `tags`                 | list    | none      | An allow list of DataHub tag urns (e.g. `urn:li:tag:pii`). A dataset not carrying one of them is scoped out the same way as an excluded environment.                                                                                                                                                                                                                                                                                                      |
+| `exclude_tags`         | list    | none      | A deny list of tag urns, applied after `tags`.                                                                                                                                                                                                                                                                                                                                                                                                            |
 
-All four scope filter keys are read only when `kind: datahub`; written on any other catalog kind,
-startup refuses, naming the catalog and the key. There is no `domains` or `tags` filter - DataHub's
-domain and tag assignments are not read by this catalog at all, scoped or not; filtering on them
-would need the aspect itself to be carried first.
+All eight scope filter keys are read only when `kind: datahub`; written on any other catalog kind,
+startup refuses, naming the catalog and the key.
 
-Filtering happens after fetching: every dataset is still read from DataHub, and the filters decide
-which of them are modelled. A dataset a scope filter excludes is not modelled and is counted under
-the `out_of_scope` reason, the same in strict and non-strict mode, so an operator can see how much
-the filters removed. A
+**`platforms`, `environments`/`exclude_environments` and `domains`/`exclude_domains`/`tags`/`exclude_tags`
+are pushed into the `dataset` entity list's server-side search query** - a dataset they exclude is
+never fetched at all, not merely dropped after the fact (`github.com/telekom/sutura#2144`). There
+is no `include_platforms`/`exclude_platforms` key: `platforms` is already the full allow list (a
+platform it does not name is excluded the same server-side way), and there is no platform deny
+list to write. `urn_prefixes`/`exclude_urn_prefixes` stay **client-side-only**, a stated limit: the
+only server-side approximation measured for a urn prefix matched as an unbounded substring, not a
+confirmed prefix match, so pushing it risked silently including or excluding a dataset a deployment
+did not intend.
+
+`environments`/`exclude_environments` also keeps the client-side check it had before the
+server-side push, as a backstop: a dataset that server-side filtering fails to exclude is still
+caught here. `platforms` and `domains`/`exclude_domains`/`tags`/`exclude_tags` have no such
+backstop - they are enforced server-side only, so a dataset the query does not exclude is modelled.
+The server-side exclusion is measured against a real DataHub 1.9.1 GMS, for `environments`,
+`domains` and `tags`, by `crates/sutura-catalog-datahub/tests/provisioned/scope_filter_live.rs`'s
+three `#[ignore]`-gated cells (`just datahub-acceptance`); `platforms` has its own such cell in
+the sibling `platform_filter.rs`. Without a passing cell, the matching key would stay
+client-side-only instead, the same stated limit `urn_prefixes` carries below.
+
+A dataset a client-side scope filter excludes - `urn_prefixes`/`exclude_urn_prefixes` always,
+`environments`/`exclude_environments` only on the backstop path above - is not modelled and is
+counted under the `out_of_scope` reason, the same in strict and non-strict mode, so an operator can
+see how much the filters removed. A dataset a server-side filter excludes was never fetched, so it
+is never counted at all - not even as `out_of_scope`. Either way, a
 relationship or metric that names a model whose only dataset was scoped out IS covered by the
 graceful drop-and-cascade in [Unusable elements](#unusable-elements) below in non-strict mode: it
 is dropped and recorded, counted separately from an ordinary dropped-model cascade (a name
 collision, for instance) so the two are told apart in the report. `strict: true` keeps refusing
 that reference, the same as any other defect it hard-fails on.
+
+**Second stated limit:** an unknown field name in a hand-typed query answers `200` with
+`totalCount: 0`, not an error - a deployment adding a filter axis here should expect a silent
+empty result on a typo, not a loud refusal.
 
 `sutura serve` reads all catalog entries again at the shortest `refresh_seconds` among them. The default is 900, and `0` is refused. See [Serving](../../serving.md).
 

@@ -11,8 +11,8 @@ use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
-    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, EnvironmentToken, InvalidCatalogSettings, PlatformInstanceKey,
-    PlatformInstances, RdbmsSettings,
+    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DomainUrn, EnvironmentToken, InvalidCatalogSettings,
+    PlatformInstanceKey, PlatformInstances, RdbmsSettings, TagUrn,
 };
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
@@ -77,9 +77,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
-        if kind == CatalogKind::Datahub {
-            refuse_datahub_search_filter_keys(&settings, raw_catalog)?;
-        } else {
+        if kind != CatalogKind::Datahub {
             refuse_scope_filter_keys(&settings, raw_catalog)?;
         }
         let settings = match kind {
@@ -100,8 +98,18 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
                 let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
-                let environments = parse_environment_tokens(raw_catalog.environments.as_deref());
-                let exclude_environments = parse_environment_tokens(raw_catalog.exclude_environments.as_deref());
+                let environments =
+                    parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
+                let exclude_environments = parse_environment_tokens(
+                    settings.name(),
+                    "exclude_environments",
+                    raw_catalog.exclude_environments.as_deref(),
+                )?;
+                let domains = parse_domain_urns(settings.name(), "domains", raw_catalog.domains.as_deref())?;
+                let exclude_domains =
+                    parse_domain_urns(settings.name(), "exclude_domains", raw_catalog.exclude_domains.as_deref())?;
+                let tags = parse_tag_urns(settings.name(), "tags", raw_catalog.tags.as_deref())?;
+                let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
                     .map_err(|cause| SettingsError::Catalog { cause })?
@@ -118,11 +126,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                         raw_catalog.urn_prefixes.clone().unwrap_or_default(),
                         raw_catalog.exclude_urn_prefixes.clone().unwrap_or_default(),
                     )
-                    // `domains`/`exclude_domains`/`tags`/`exclude_tags` are always empty here:
-                    // `refuse_datahub_search_filter_keys` above already refused any non-empty
-                    // value before this arm runs, so there is nothing left to parse into
-                    // `DomainUrn`/`TagUrn` - `#2148` lifts the refusal and does that parsing.
-                    .with_datahub_search_filters(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                    .with_datahub_search_filters(domains, exclude_domains, tags, exclude_tags)
             }
             CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
@@ -304,17 +308,29 @@ fn parse_platform_instances(
 }
 
 /// Wraps a `catalogs[].environments`/`.exclude_environments` list as [`EnvironmentToken`]s -
-/// `#2138` part c. Absent is empty (every environment loads). **Not yet a refusal**: this issue
-/// carries the type end to end but does not enforce its character set, so a value that was
-/// accepted before `#2149` is still accepted - `#2148` switches this to
-/// [`EnvironmentToken::parse`] and refuses by name and cause there.
-fn parse_environment_tokens(written: Option<&[String]>) -> Vec<EnvironmentToken> {
+/// `#2138` part c. Absent is empty (every environment loads). A value that is not an `<env>`
+/// token is refused by name and cause - `#2148` lifts the refusal `#2149` left unenforced, the
+/// same shape as [`parse_domain_urns`]/[`parse_tag_urns`].
+fn parse_environment_tokens(
+    name: &SourceName,
+    key: &'static str,
+    written: Option<&[String]>,
+) -> Result<Vec<EnvironmentToken>, SettingsError> {
     let Some(written) = written else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     written
         .iter()
-        .map(|value| EnvironmentToken::accept_unvalidated(value))
+        .map(|value| {
+            EnvironmentToken::parse(value).map_err(|cause| SettingsError::Catalog {
+                cause: InvalidCatalogSettings::InvalidEnvironmentToken {
+                    name: name.clone(),
+                    key,
+                    written: value.clone(),
+                    cause,
+                },
+            })
+        })
         .collect()
 }
 
@@ -344,28 +360,49 @@ fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
     }
 }
 
-/// Refuses `domains`/`exclude_domains`/`tags`/`exclude_tags` on a `datahub` catalog itself -
-/// `github.com/telekom/sutura#2149`. The server-side search-filter plumbing
-/// ([`CatalogSettings::with_datahub_search_filters`]) exists so `#2148` can wire it, but nothing
-/// in THIS PR reads it: a key that parsed cleanly and then did nothing would be a silent no-op,
-/// worse than refusing it outright. `#2148` lifts this refusal once the filter is actually built
-/// into the reader's query.
-fn refuse_datahub_search_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
-    let written = [
-        ("domains", raw.domains.is_some()),
-        ("exclude_domains", raw.exclude_domains.is_some()),
-        ("tags", raw.tags.is_some()),
-        ("exclude_tags", raw.exclude_tags.is_some()),
-    ];
-    match written.into_iter().find(|&(_, written)| written) {
-        Some((key, _)) => Err(SettingsError::Catalog {
-            cause: InvalidCatalogSettings::DatahubSearchFiltersNotYetSupported {
-                name: settings.name().clone(),
-                key,
-            },
-        }),
-        None => Ok(()),
-    }
+/// Wraps a `catalogs[].domains`/`.exclude_domains` list as [`DomainUrn`]s - `#2144`/`#2148`.
+/// Absent is empty (every domain loads). A value that is not a domain urn refuses by name and
+/// cause, unlike the `environments` counterpart - `#2149`'s refusal of these keys is lifted here
+/// instead of left unenforced, since `#2148` is also what builds the server-side query that
+/// reads them.
+fn parse_domain_urns(name: &SourceName, key: &'static str, written: Option<&[String]>) -> Result<Vec<DomainUrn>, SettingsError> {
+    let Some(written) = written else {
+        return Ok(Vec::new());
+    };
+    written
+        .iter()
+        .map(|value| {
+            DomainUrn::parse(value).map_err(|cause| SettingsError::Catalog {
+                cause: InvalidCatalogSettings::InvalidDomainFilter {
+                    name: name.clone(),
+                    key,
+                    written: value.clone(),
+                    cause,
+                },
+            })
+        })
+        .collect()
+}
+
+/// Wraps a `catalogs[].tags`/`.exclude_tags` list as [`TagUrn`]s - the exact counterpart of
+/// [`parse_domain_urns`].
+fn parse_tag_urns(name: &SourceName, key: &'static str, written: Option<&[String]>) -> Result<Vec<TagUrn>, SettingsError> {
+    let Some(written) = written else {
+        return Ok(Vec::new());
+    };
+    written
+        .iter()
+        .map(|value| {
+            TagUrn::parse(value).map_err(|cause| SettingsError::Catalog {
+                cause: InvalidCatalogSettings::InvalidTagFilter {
+                    name: name.clone(),
+                    key,
+                    written: value.clone(),
+                    cause,
+                },
+            })
+        })
+        .collect()
 }
 
 /// Refuses an rdbms-only key on a catalog of another kind. The raw shape knows these keys, so

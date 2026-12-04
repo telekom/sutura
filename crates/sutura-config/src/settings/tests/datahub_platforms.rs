@@ -3,16 +3,17 @@
 //! any other catalog kind, which would never read it, and written empty, null, with a null source or
 //! under a name that is no platform it is refused rather than read as the default.
 //!
-//! `catalogs[].strict` and the `#2138` part c scope filters (`environments`,
-//! `exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes`) live in this file too, not
-//! their own module, to stay under `xtask max-lines`' cap on `settings/tests.rs` - all are
-//! `datahub`-only and share the same refusal shape (`*OnOtherKind`).
+//! `catalogs[].strict` and the `#2138` part c / `#2144` scope and search filters (`environments`,
+//! `exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes`, `domains`, `exclude_domains`,
+//! `tags`, `exclude_tags`) live in this file too, not their own module, to stay under
+//! `xtask max-lines`' cap on `settings/tests.rs` - all are `datahub`-only and share the same
+//! refusal shape (`*OnOtherKind`).
 //!
 //! The cells read the settings only through what the base tree already exports - the refusal's
 //! `Debug` and `Display`, the catalog's `Debug`, `CatalogSettings::strict` - so they build there
 //! and fail on its behaviour.
 
-use crate::catalog::{DataHubPlatform, InvalidCatalogSettings, PlatformInstanceKey};
+use crate::catalog::{DataHubPlatform, DomainUrn, InvalidCatalogSettings, PlatformInstanceKey, TagUrn};
 use crate::settings::{Environment, Settings, SettingsError, SettingsLoadError, Sources};
 use sutura_domain::model::SourceName;
 
@@ -199,7 +200,9 @@ fn scope_filters_round_trip() {
     let sources = Sources::defaults(Environment::Development).with_overlay(scope_filter_overlay(
         "environments:\n      - PROD\n    exclude_environments:\n      - DEV\n    \
          urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,\"\n    \
-         exclude_urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,temp\"",
+         exclude_urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,temp\"\n    \
+         domains:\n      - \"urn:li:domain:finance\"\n    exclude_domains:\n      - \"urn:li:domain:scratch\"\n    \
+         tags:\n      - \"urn:li:tag:pii\"\n    exclude_tags:\n      - \"urn:li:tag:deprecated\"",
     ));
     let settings = Settings::load(&sources).expect("datahub scope filters load");
     let catalog = settings
@@ -216,6 +219,22 @@ fn scope_filters_round_trip() {
     assert_eq!(
         catalog.exclude_urn_prefixes(),
         ["urn:li:dataset:(urn:li:dataPlatform:bigquery,temp".to_owned()]
+    );
+    assert_eq!(
+        catalog.domains().iter().map(DomainUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:domain:finance"]
+    );
+    assert_eq!(
+        catalog.exclude_domains().iter().map(DomainUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:domain:scratch"]
+    );
+    assert_eq!(
+        catalog.tags().iter().map(TagUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:tag:pii"]
+    );
+    assert_eq!(
+        catalog.exclude_tags().iter().map(TagUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:tag:deprecated"]
     );
 }
 
@@ -383,21 +402,43 @@ fn platform_instances_on_a_markdown_catalog_is_refused_naming_the_catalog_and_ke
 }
 
 #[test]
-fn each_datahub_search_filter_key_written_on_a_datahub_catalog_itself_is_refused_as_not_yet_supported() {
-    for (key, yaml) in [
-        ("domains", "domains:\n      - \"urn:li:domain:finance\""),
-        ("exclude_domains", "exclude_domains:\n      - \"urn:li:domain:test\""),
-        ("tags", "tags:\n      - \"urn:li:tag:pii\""),
-        ("exclude_tags", "exclude_tags:\n      - \"urn:li:tag:deprecated\""),
+fn an_invalid_domain_or_tag_urn_written_on_a_datahub_catalog_itself_is_refused_by_name_and_cause() {
+    for (key, yaml, variant) in [
+        ("domains", "domains:\n      - \"not-a-urn\"", "InvalidDomainFilter"),
+        (
+            "exclude_domains",
+            "exclude_domains:\n      - \"not-a-urn\"",
+            "InvalidDomainFilter",
+        ),
+        ("tags", "tags:\n      - \"not-a-urn\"", "InvalidTagFilter"),
+        ("exclude_tags", "exclude_tags:\n      - \"not-a-urn\"", "InvalidTagFilter"),
     ] {
         let overlay = scope_filter_overlay(yaml);
         let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
-        let error = Settings::load(&sources).expect_err("a search filter key is not yet read");
+        let error = Settings::load(&sources).expect_err("an invalid domain/tag urn is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with(variant), "{key}: {cause:?}");
+        let shown = cause.to_string();
+        assert!(shown.contains("catalog") && shown.contains(key), "{key}: {shown}");
+    }
+}
+
+#[test]
+fn an_invalid_environment_token_written_on_a_datahub_catalog_itself_is_refused_by_name_and_cause() {
+    for (key, yaml) in [
+        ("environments", "environments:\n      - \"not-an-env\""),
+        ("exclude_environments", "exclude_environments:\n      - \"not-an-env\""),
+    ] {
+        let overlay = scope_filter_overlay(yaml);
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("an invalid environment token is refused");
         let SettingsError::Catalog { ref cause } = *error.reason() else {
             panic!("expected a catalog refusal, got {error:?}");
         };
         assert!(
-            format!("{cause:?}").starts_with("DatahubSearchFiltersNotYetSupported"),
+            format!("{cause:?}").starts_with("InvalidEnvironmentToken"),
             "{key}: {cause:?}"
         );
         let shown = cause.to_string();

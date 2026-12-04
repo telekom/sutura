@@ -263,6 +263,12 @@ pub struct HttpAspectReader {
     bounds: ReadBounds,
     limits: PageLimits,
     agent: sutura_tls::Rotating<ureq::Agent>,
+    /// `github.com/telekom/sutura#2144`. A server-side Lucene `query=` value narrowing the
+    /// `dataset` entity list only - built by [`build_dataset_query`] from the declared
+    /// platforms/environments/domains/tags. `None` (the default) fetches every dataset, same as
+    /// before this field existed. Never applied to the `semanticModel`/`metric` reads, which are
+    /// unrelated entity types.
+    dataset_query: Option<String>,
 }
 
 impl HttpAspectReader {
@@ -306,6 +312,7 @@ impl HttpAspectReader {
             bounds,
             limits: PageLimits::DEFAULT.with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY),
             agent,
+            dataset_query: None,
         }
     }
 
@@ -314,6 +321,15 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_page_limits(mut self, limits: PageLimits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// `#2144`. Sets the server-side Lucene `query=` value for the `dataset` entity list -
+    /// typically [`build_dataset_query`]'s result. `None` fetches every dataset, as before this
+    /// existed.
+    #[must_use]
+    pub fn with_dataset_query(mut self, query: Option<String>) -> Self {
+        self.dataset_query = query;
         self
     }
 
@@ -372,6 +388,13 @@ impl HttpAspectReader {
         let mut request = self.agent.current().get(&url);
         if let Some(scroll_id) = pager.cursor() {
             request = request.query("scrollId", scroll_id);
+        }
+        // `#2144`: only the `dataset` entity list is narrowed server-side - the `semanticModel`
+        // and `metric` reads never carry a scope filter, so this field only ever applies here.
+        if entity == "dataset"
+            && let Some(query) = &self.dataset_query
+        {
+            request = request.query("query", query);
         }
         let mut response = request
             .config()
@@ -646,6 +669,10 @@ impl HttpAspectReader {
             .map_err(|cause| DataHubError::Read { cause: Box::new(cause) })
     }
 }
+
+pub use query::{DatasetQueryTooLong, build_dataset_query};
+
+mod query;
 
 impl AspectReader for HttpAspectReader {
     fn read(&self) -> Result<Snapshot, DataHubError> {

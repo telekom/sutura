@@ -239,16 +239,11 @@ pub struct CatalogSettings {
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::urn_prefixes`].
     /// Applied after the same already-fetched snapshot.
     exclude_urn_prefixes: Vec<String>,
-    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of
-    /// `urn:li:domain:...` urns. The shape exists for `#2148`, which pushes it into the reader's
-    /// server-side search `query=` param; at this head a non-empty value is refused outright
-    /// (see [`InvalidCatalogSettings::DatahubSearchFiltersNotYetSupported`]), so it is never
-    /// applied, server-side or otherwise.
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of `urn:li:domain:...` urns, pushed by `#2148` into the reader's server-side search `query=`.
     domains: Vec<DomainUrn>,
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::domains`].
     exclude_domains: Vec<DomainUrn>,
-    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of
-    /// `urn:li:tag:...` urns, the same shape as [`Self::domains`].
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`, same shape as [`Self::domains`].
     tags: Vec<TagUrn>,
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::tags`].
     exclude_tags: Vec<TagUrn>,
@@ -452,10 +447,24 @@ pub enum InvalidCatalogSettings {
         #[source]
         cause: InvalidEnvironmentToken,
     },
-    /// A `datahub` entry wrote a search filter (`domains`, `exclude_domains`, `tags` or
-    /// `exclude_tags`) - `#2148` builds the server-side query that would read it.
-    #[error("`catalogs.{name}.{key}` is not yet read - remove it until `github.com/telekom/sutura#2148` lands")]
-    DatahubSearchFiltersNotYetSupported { name: SourceName, key: &'static str },
+    /// A `domains`/`exclude_domains` entry cannot be a domain urn.
+    #[error("`catalogs.{name}.{key}` has the value `{written}`, which is not a domain urn: {cause}")]
+    InvalidDomainFilter {
+        name: SourceName,
+        key: &'static str,
+        written: String,
+        #[source]
+        cause: InvalidDomainUrn,
+    },
+    /// A `tags`/`exclude_tags` entry cannot be a tag urn.
+    #[error("`catalogs.{name}.{key}` has the value `{written}`, which is not a tag urn: {cause}")]
+    InvalidTagFilter {
+        name: SourceName,
+        key: &'static str,
+        written: String,
+        #[source]
+        cause: InvalidTagUrn,
+    },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
@@ -694,8 +703,7 @@ impl CatalogSettings {
     }
 
     /// Adds the four `catalog.kind: datahub`-only scope filters - `#2138` part c. Infallible: an
-    /// empty list is the same as absent (no restriction on that axis), so there is nothing here
-    /// for `InvalidCatalogSettings` to refuse.
+    /// empty list is the same as absent (no restriction on that axis).
     #[must_use]
     pub fn with_datahub_scope_filters(
         mut self,
@@ -736,9 +744,8 @@ impl CatalogSettings {
     }
 
     /// Adds the four `catalog.kind: datahub`-only search filters - `#2144`. Infallible like
-    /// [`Self::with_datahub_scope_filters`], and kept as a separate method (rather than widening
-    /// that one to eight parameters) to stay under clippy's `too_many_arguments`. Shaped for the
-    /// server-side search query `#2148` builds; nothing reads these values yet at this head.
+    /// [`Self::with_datahub_scope_filters`]; kept separate to stay under clippy's
+    /// `too_many_arguments`. Built into the server-side search query by `#2148`.
     #[must_use]
     pub fn with_datahub_search_filters(
         mut self,
@@ -754,8 +761,8 @@ impl CatalogSettings {
         self
     }
 
-    /// The `urn:li:domain:...` allow-list, shaped for the server-side search query `#2148`
-    /// builds; empty means every domain loads. Nothing reads this value yet at this head.
+    /// The `urn:li:domain:...` allow-list, built into the server-side search query `#2148`
+    /// builds; empty means every domain loads.
     #[inline]
     pub fn domains(&self) -> &[DomainUrn] {
         &self.domains
@@ -767,9 +774,8 @@ impl CatalogSettings {
         &self.exclude_domains
     }
 
-    /// The `urn:li:tag:...` allow-list, shaped for the server-side search query `#2148` builds;
+    /// The `urn:li:tag:...` allow-list, built into the server-side search query `#2148` builds;
     /// empty means every tag loads (and every dataset, since tags are an intersection filter).
-    /// Nothing reads this value yet at this head.
     #[inline]
     pub fn tags(&self) -> &[TagUrn] {
         &self.tags
