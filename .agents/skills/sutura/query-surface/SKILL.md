@@ -196,7 +196,7 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   `sutura --features datahub` serves the loopback fake end to end - not that any deployment
   can point at a `DataHub` instance today.
 - **The provisioned DataHub tier proves the VENUE, the PLATFORM's half and, through ONE `#[ignore]`d cell, a read path over the golden catalog.**
-  `just dev-up-datahub` stands up DataHub 1.7.0 behind a compose profile - upstream's own
+  `just dev-up-datahub` stands up DataHub 1.9.1 behind a compose profile - upstream's own
   `quickstart-backend` selection minus its actions container - and `just datahub-acceptance` gets a
   `2xx` off `openapi/v3/entity/dataset` **and** round-trips the recorded corpus's own document
   through a structured property registered under a name the TEST chooses and the library never

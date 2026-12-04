@@ -138,8 +138,7 @@ x-datahub-backend-environment: &datahub-backend-environment
   # Postgres tier's postmaster was still alive and no longer named, and `sutura-postgres-tier start`
   # does the same to the docker entries. So a running service can be invisible to the file that is
   # the only way to learn its address. That is a defect with no gate - see the note on
-  # `just datahub-acceptance` - and it is NOT a port clash: parallelism survives it, discovery does
-  # not.
+  # `just datahub-acceptance` - and it is NOT a port clash: parallelism survives it, discovery does not.
   DATAHUB_GMS_PORT: "8080"
   DATAHUB_PRECREATE_TOPICS: "true"
   DATAHUB_SQL_SETUP_ENABLED: "true"
@@ -152,6 +151,7 @@ x-datahub-backend-environment: &datahub-backend-environment
   # surface (`/auth/authenticate` and `/auth/accessTokens` live in the absent React frontend).
   DATAHUB_TOKEN_SERVICE_SALT: sutura-dev-salt
   DATAHUB_TOKEN_SERVICE_SIGNING_KEY: sutura-dev-signing-key-with-256-bits
+  DATAHUB_SYSTEM_CLIENT_SECRET: sutura-dev-system-client-secret
   EBEAN_DATASOURCE_DRIVER: com.mysql.jdbc.Driver
   EBEAN_DATASOURCE_HOST: mysql:3306
   EBEAN_DATASOURCE_USERNAME: root
@@ -488,7 +488,7 @@ services:
   # then exits. GMS gates on it having exited SUCCESSFULLY, so a failed migration is a GMS that never
   # starts rather than a GMS answering out of an empty index.
   datahub-system-update:
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-upgrade:v1.7.0
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-upgrade:v1.9.1
     profiles:
       - datahub
     hostname: datahub-system-update
@@ -518,7 +518,7 @@ services:
     #   tiers - at which point it takes `nix/postgres-tier.nix`'s shape like everything else. Until
     #   then the provisioned instance is reached by `just datahub-acceptance` over this docker tier,
     #   and NO nix check covers it: a green `just validate` says nothing about DataHub.
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-gms:v1.7.0
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/acryldata/datahub-gms:v1.9.1
     profiles:
       - datahub
     hostname: datahub-gms
