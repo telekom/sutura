@@ -103,6 +103,7 @@ pub mod document;
 pub mod fixture;
 #[cfg(feature = "http")]
 pub mod http;
+pub mod instance;
 pub mod report;
 pub mod scope;
 #[cfg(feature = "fake")]
@@ -114,6 +115,7 @@ use parking_lot::Mutex;
 
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
+pub use instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 pub use scope::ScopeFilterError;
 
@@ -314,7 +316,7 @@ pub struct DataHubCatalog<R> {
     /// keyed by the instance token itself rather than by platform, since one platform can carry
     /// several instances. Empty means no dataset is expected to carry an instance segment - one
     /// that does is [`SkipReason::UnmappedPlatformInstance`], never silently guessed.
-    platform_instances: BTreeMap<String, SourceName>,
+    platform_instances: BTreeMap<PlatformInstanceKey, SourceName>,
     reader: R,
     definitions_bound: DefinitionsByteBound,
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
@@ -372,7 +374,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// [`DataHubError::UnknownPlatformInstance`]), naming the instance rather than falling through
     /// to the generic [`SkipReason::InvalidTablePath`].
     #[must_use]
-    pub fn with_platform_instances(mut self, platform_instances: BTreeMap<String, SourceName>) -> Self {
+    pub fn with_platform_instances(mut self, platform_instances: BTreeMap<PlatformInstanceKey, SourceName>) -> Self {
         self.platform_instances = platform_instances;
         self
     }

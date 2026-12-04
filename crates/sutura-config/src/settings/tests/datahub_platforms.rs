@@ -187,8 +187,8 @@ fn scope_filters_absent_default_to_empty() {
         .each()
         .find(|c| c.name().as_str() == "catalog")
         .expect("the declared catalog is present");
-    assert_eq!(catalog.environments(), Vec::<String>::new());
-    assert_eq!(catalog.exclude_environments(), Vec::<String>::new());
+    assert_eq!(catalog.environments(), []);
+    assert_eq!(catalog.exclude_environments(), []);
     assert_eq!(catalog.urn_prefixes(), Vec::<String>::new());
     assert_eq!(catalog.exclude_urn_prefixes(), Vec::<String>::new());
 }
@@ -206,8 +206,18 @@ fn scope_filters_round_trip() {
         .each()
         .find(|c| c.name().as_str() == "catalog")
         .expect("the declared catalog is present");
-    assert_eq!(catalog.environments(), ["PROD".to_owned()]);
-    assert_eq!(catalog.exclude_environments(), ["DEV".to_owned()]);
+    assert_eq!(
+        catalog.environments().iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["PROD".to_owned()]
+    );
+    assert_eq!(
+        catalog
+            .exclude_environments()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["DEV".to_owned()]
+    );
     assert_eq!(
         catalog.urn_prefixes(),
         ["urn:li:dataset:(urn:li:dataPlatform:bigquery,".to_owned()]
@@ -253,10 +263,9 @@ fn a_platform_instance_key_that_is_blank_has_a_dot_or_an_unsafe_character_is_ref
         let SettingsError::Catalog { ref cause } = *error.reason() else {
             panic!("expected a catalog refusal, got {error:?}");
         };
-        assert!(
-            format!("{cause:?}").starts_with("EmptyPlatformInstanceKey"),
-            "{key}: {cause:?}"
-        );
+        let shown = format!("{cause:?}");
+        assert!(shown.starts_with("InvalidPlatformInstanceKey"), "{key}: {shown}");
+        assert!(shown.contains(key.trim_matches('"')), "{key}: {shown}");
     }
 }
 
