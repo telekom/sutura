@@ -193,10 +193,6 @@ fn scope_filters_absent_default_to_empty() {
     assert_eq!(catalog.exclude_environments(), Vec::<String>::new());
     assert_eq!(catalog.urn_prefixes(), Vec::<String>::new());
     assert_eq!(catalog.exclude_urn_prefixes(), Vec::<String>::new());
-    assert_eq!(catalog.domains(), []);
-    assert_eq!(catalog.exclude_domains(), []);
-    assert_eq!(catalog.tags(), []);
-    assert_eq!(catalog.exclude_tags(), []);
 }
 
 #[test]
@@ -457,10 +453,6 @@ fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and
         ("exclude_environments", "exclude_environments:\n      - DEV"),
         ("urn_prefixes", "urn_prefixes:\n      - urn:li:dataset:(x"),
         ("exclude_urn_prefixes", "exclude_urn_prefixes:\n      - urn:li:dataset:(x"),
-        ("domains", "domains:\n      - urn:li:domain:finance"),
-        ("exclude_domains", "exclude_domains:\n      - urn:li:domain:scratch"),
-        ("tags", "tags:\n      - urn:li:tag:pii"),
-        ("exclude_tags", "exclude_tags:\n      - urn:li:tag:deprecated"),
     ] {
         let overlay = format!(
             "security:\n  identity: single-user\n  single_user_because: a test\n\

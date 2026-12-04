@@ -1,5 +1,5 @@
 //! `github.com/telekom/sutura#2144`. The `dataset` entity list's server-side Lucene `query=`
-//! builder, in its own module so `just causality` can hold [`super::tests`] at HEAD without
+//! builder, in its own module so `just causality` can hold `super::tests` at HEAD without
 //! needing these symbols to exist on `main`.
 
 /// `github.com/telekom/sutura#2144`. Builds the `dataset` entity list's server-side Lucene `query=` value.
