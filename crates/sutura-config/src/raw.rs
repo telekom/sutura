@@ -317,6 +317,24 @@ where
     <RawPlatforms as serde::Deserialize>::deserialize(deserializer).map(|written| Some(written.unwrap_or_default()))
 }
 
+/// A `datahub` entry's `platform_instances` as written: each platform name to its own instance map
+/// (instance token to source alias) - `github.com/telekom/sutura#2146` keys an instance by
+/// `(platform, instance)` rather than by instance alone, so the same instance token on two
+/// different platforms can map to two different sources.
+pub(crate) type RawPlatformInstanceMap = BTreeMap<String, RawPlatformMap>;
+
+/// A `platform_instances` key, absent or as written.
+pub(crate) type RawPlatformInstances = Option<RawPlatformInstanceMap>;
+
+/// A `platform_instances` key written with no value reads as an empty map rather than as an absent
+/// key, so it is refused as the empty map is.
+fn null_platform_instances_as_empty<'de, D>(deserializer: D) -> Result<RawPlatformInstances, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <RawPlatformInstances as serde::Deserialize>::deserialize(deserializer).map(|written| Some(written.unwrap_or_default()))
+}
+
 /// A `delegation` key, absent or as read.
 type Hops = Option<Vec<RawDelegation>>;
 
@@ -678,10 +696,9 @@ pub(crate) struct RawCatalog {
     /// The declared name, which the contribution manifest keys on.
     pub(crate) name: String,
     /// Which adapter opens this catalog. Defaulted to `markdown` - the only kind every build can
-    /// open - so a deployment that has not yet chosen reads the same model it always did, and the
-    /// explicit word in `defaults.yaml` is what a reader is pointed at. `datahub` here does not
-    /// fail the PARSE; it is refused by the composition root that would have to link the adapter,
-    /// which is where `SourceKind::BigQuery` makes the same stand.
+    /// open - so a deployment that has not yet chosen reads the same model as always. `datahub`
+    /// here does not fail the parse; the composition root refuses it when the adapter is unlinked,
+    /// same stand as `SourceKind::BigQuery`.
     #[serde(default = "catalog_kind_markdown")]
     pub(crate) kind: String,
     #[serde(default)]
@@ -690,8 +707,7 @@ pub(crate) struct RawCatalog {
     pub(crate) data_dir: Option<String>,
     pub(crate) version: String,
     /// `catalog.kind: datahub`/`openmetadata`'s endpoint (`scheme://host[:port]`, no trailing
-    /// slash). Absent for every other kind; `parse_catalogs` requires it when `kind` parses as
-    /// `datahub` or `openmetadata`.
+    /// slash); `parse_catalogs` requires it for those two kinds, absent otherwise.
     #[serde(default)]
     pub(crate) endpoint: Option<String>,
     /// `catalog.kind: datahub`/`openmetadata`'s personal access token FILE - never the token itself.
@@ -702,31 +718,27 @@ pub(crate) struct RawCatalog {
     /// decision 7's *not ours to say*, so there is no default and no adapter-chosen constant.
     #[serde(default)]
     pub(crate) metric_property: Option<String>,
-    /// `catalog.kind: datahub` only: each `DataHub` platform name mapped to the declared `sources:`
-    /// alias that serves its datasets. Absent selects the single `bigquery` platform served by this
-    /// catalog's own name; written empty, null or with a null value it is refused, and
-    /// `parse_catalogs` refuses the key on any other kind.
+    /// `catalog.kind: datahub` only: platform name to `sources:` alias; absent selects `bigquery`
+    /// via this catalog's own name, empty/null/null-valued is refused, refused on any other kind.
     #[serde(default, deserialize_with = "null_platforms_as_empty")]
     pub(crate) platforms: RawPlatforms,
-    /// `catalog.kind: datahub` only - `#2141`. Instance token (leading `<instance>` segment of
-    /// `<instance>.<db>.<schema>.<table>`) mapped to its `sources:` alias; same empty/null shape.
-    #[serde(default, deserialize_with = "null_platforms_as_empty")]
-    pub(crate) platform_instances: RawPlatforms,
-    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. Absent means `false`: skip
-    /// and record a malformed aspect, an unresolvable relationship or a collision rather than
-    /// refusing the whole load. `parse_catalogs` refuses the key on any other kind.
+    /// `catalog.kind: datahub` only - `#2141`/`#2146`. Platform to its own instance-token (leading
+    /// `<instance>` of `<instance>.<db>.<schema>.<table>`) to `sources:` alias map; same shape as `platforms`.
+    #[serde(default, deserialize_with = "null_platform_instances_as_empty")]
+    pub(crate) platform_instances: RawPlatformInstances,
+    /// `catalog.kind: datahub` only - `#2138`. Absent means `false`: skip and record a malformed
+    /// aspect, unresolvable relationship or collision rather than refusing the whole load. Refused on any other kind.
     #[serde(default)]
     pub(crate) strict: Option<bool>,
-    /// `catalog.kind: datahub` only - the allow-list of urn `<env>` tokens (e.g. `PROD`) a dataset
-    /// must carry to load. Absent or empty means every environment loads. Scoped out, not dropped,
-    /// so `strict` does not apply. `parse_catalogs` refuses the key on any other kind.
+    /// `catalog.kind: datahub` only - allow-list of urn `<env>` tokens (e.g. `PROD`) a dataset must
+    /// carry to load; absent/empty means every environment loads. Scoped out, not dropped, so
+    /// `strict` does not apply. Refused on any other kind.
     #[serde(default)]
     pub(crate) environments: Option<Vec<String>>,
     /// Deny-list counterpart to [`Self::environments`], applied after the allow-list: a matching `<env>` token never loads.
     #[serde(default)]
     pub(crate) exclude_environments: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - the allow-list of urn prefixes a dataset's urn must start
-    /// with to load. Absent or empty means every urn loads.
+    /// `catalog.kind: datahub` only - allow-list of urn prefixes a dataset's urn must start with; absent/empty loads every urn.
     #[serde(default)]
     pub(crate) urn_prefixes: Option<Vec<String>>,
     /// Deny-list counterpart to [`Self::urn_prefixes`], applied after the allow-list: a matching urn prefix never loads.
@@ -745,36 +757,29 @@ pub(crate) struct RawCatalog {
     /// Deny-list counterpart to [`Self::tags`].
     #[serde(default)]
     pub(crate) exclude_tags: Option<Vec<String>>,
-    /// `catalog.kind: datahub`/`openmetadata`'s read deadline, in seconds, shared across the
-    /// requests one `read()` makes. Absent means the reader's own recommended default - the
-    /// matching adapter crate's `DEFAULT_TIMEOUT_SECONDS` - which `sutura-config` cannot name (it
-    /// does not depend on that crate), so the default lives where the composition root reads it,
-    /// and this field's absence is what selects it.
+    /// `catalog.kind: datahub`/`openmetadata`'s read deadline in seconds, shared across one
+    /// `read()`'s requests. Absent selects the matching adapter crate's own `DEFAULT_TIMEOUT_SECONDS` -
+    /// `sutura-config` cannot name it (no dependency on that crate), so the composition root reads
+    /// the default where absence selects it.
     #[serde(default)]
     pub(crate) deadline_seconds: Option<u64>,
-    /// `catalog.kind: datahub`/`openmetadata`'s response-size cap, in bytes, read before decode.
-    /// Absent means the reader's own recommended default - the matching adapter crate's
-    /// `DEFAULT_MAX_RESPONSE_BYTES` - for the same reason `deadline_seconds` above does not name it here.
+    /// `catalog.kind: datahub`/`openmetadata`'s response-size cap in bytes, read before decode.
+    /// Absent selects the adapter crate's `DEFAULT_MAX_RESPONSE_BYTES`, same reason as `deadline_seconds`.
     #[serde(default)]
     pub(crate) max_response_bytes: Option<u64>,
-    /// Every kind, not `datahub` alone - `github.com/telekom/sutura#975`. Absent means
-    /// `CatalogSettings::DEFAULT_REFRESH_SECONDS`, filled here because a deployment's `catalogs:`
-    /// list replaces the one in `defaults.yaml` rather than merging into it; a declared `0` is
-    /// refused by `CatalogSettings::with_refresh_seconds` rather than read as either "never" or
-    /// "every tick".
+    /// Every kind, not `datahub` alone - `#975`. Absent means `CatalogSettings::DEFAULT_REFRESH_SECONDS`
+    /// (filled here because `catalogs:` replaces `defaults.yaml` rather than merging); a declared
+    /// `0` is refused by `CatalogSettings::with_refresh_seconds`, never read as "never"/"every tick".
     #[serde(default = "catalog_refresh_seconds")]
     pub(crate) refresh_seconds: u64,
-    /// Every kind, not `rdbms` alone - `github.com/telekom/sutura#2071`. Absent means
-    /// `sutura_domain::catalog::DefinitionsByteBound::default()` (1 MiB); a declared `0` or a value
-    /// above `sutura_domain::catalog::DEFINITIONS_BYTES_CEILING` (16 MiB) is refused by
-    /// `CatalogSettings::with_max_definitions_bytes`.
+    /// Every kind, not `rdbms` alone - `#2071`. Absent means
+    /// `sutura_domain::catalog::DefinitionsByteBound::default()` (1 MiB); `0` or above
+    /// `DEFINITIONS_BYTES_CEILING` (16 MiB) is refused by `CatalogSettings::with_max_definitions_bytes`.
     #[serde(default)]
     pub(crate) max_definitions_bytes: Option<u64>,
-    /// Every kind, not one mixed pair alone - `github.com/telekom/sutura#2127`. Absent means
-    /// `CatalogKind::default_precedence` for the declared `kind`. Which contributor wins a
-    /// same-entity collision when this deployment's `catalogs:` mix more than one kind; two
-    /// colliding contributors resolving to one weight (declared or defaulted) is refused at
-    /// composition, never silently broken by declaration order.
+    /// Every kind, not one mixed pair alone - `#2127`. Absent means `CatalogKind::default_precedence`
+    /// for `kind`. Which contributor wins a same-entity collision when `catalogs:` mix more than one
+    /// kind; two colliding contributors at one weight (declared or defaulted) is refused at composition.
     #[serde(default)]
     pub(crate) precedence: Option<u32>,
     /// `catalog.kind: rdbms` only, and every rdbms key below it: `parse_catalogs` refuses each on
@@ -787,8 +792,7 @@ pub(crate) struct RawCatalog {
     /// The declared `sources:` alias the dictionary's described objects are served from.
     #[serde(default)]
     pub(crate) source_alias: Option<String>,
-    /// The schema holding the documentation rows - a typed identifier, never a SQL fragment. Absent
-    /// selects the reader's documented default.
+    /// The schema holding the documentation rows - a typed identifier, never a SQL fragment; absent selects the reader's documented default.
     #[serde(default)]
     pub(crate) dictionary_schema: Option<String>,
     /// The row cap on one dictionary read. Absent selects the reader's default.
@@ -797,9 +801,8 @@ pub(crate) struct RawCatalog {
     /// The byte cap on one dictionary read. Absent selects the reader's default.
     #[serde(default)]
     pub(crate) max_dictionary_bytes: Option<u64>,
-    /// Which dictionary the reader reads: `documentation_schema` (default) or
-    /// `native_dictionary` (the database's own dictionary views). Absent selects the default, the
-    /// same shape as the Postgres reader.
+    /// Which dictionary the reader reads: `documentation_schema` (default) or `native_dictionary`
+    /// (the database's own views); absent selects the default, same shape as the Postgres reader.
     #[serde(default)]
     pub(crate) dictionary_source: Option<String>,
     /// Absent leaves inferred models invisible to verified callers.
@@ -816,12 +819,10 @@ pub(crate) struct RawCatalog {
     #[serde(default)]
     pub(crate) column_rules: Option<Vec<crate::catalog::RawColumnRule>>,
     /// Native selection only: what to do with a column whose native type has no exact supported
-    /// mapping. Absent stays `refuse` - `omit` drops the column (logged) instead of refusing the
-    /// whole catalog.
+    /// mapping. Absent stays `refuse` - `omit` drops the column (logged) instead of refusing the whole catalog.
     #[serde(default)]
     pub(crate) on_unsupported_column: Option<String>,
-    /// Native selection only: what to do with a table left with no included column after exclusion
-    /// and `on_unsupported_column` have run. Absent stays `refuse` - `omit` drops the table (logged).
+    /// Native selection only: table left columnless after exclusion/`on_unsupported_column`. Absent stays `refuse` - `omit` drops the table (logged).
     #[serde(default)]
     pub(crate) on_empty_table: Option<String>,
     /// The catalog's OWN read-only connection - never borrowed from a `sources:` entry, because a
@@ -834,15 +835,13 @@ pub(crate) struct RawCatalog {
     pub(crate) relationships_view: Option<String>,
     #[serde(default)]
     pub(crate) descriptions_from: Vec<crate::catalog::rdbms::descriptions::RawDescriptionSource>,
-    /// The per-catalog default for every relationship's `on_missing_endpoint` - a configuration
-    /// declaration that writes its own key still overrides this; a `relationships_view` row has no
-    /// per-row key, so this default is the only way to opt a documentation view into `omit`. Absent
-    /// stays `refuse`, the behaviour before this key existed.
+    /// Per-catalog default for every relationship's `on_missing_endpoint` - a declaration writing
+    /// its own key still overrides this; a `relationships_view` row has no per-row key, so this is
+    /// the only way to opt a documentation view into `omit`. Absent stays `refuse` (prior behaviour).
     #[serde(default)]
     pub(crate) on_missing_endpoint: Option<String>,
     /// Native selection only: what an unusable native table or column comment does. Absent stays
-    /// `refuse` - `omit` drops the comment (logged) and serves the column or table without prose
-    /// instead of refusing the whole catalog.
+    /// `refuse` - `omit` drops the comment (logged), serving the column/table without prose.
     #[serde(default)]
     pub(crate) on_invalid_comment: Option<String>,
     /// Opt-in: replace a C1 control character (U+0080-U+009F) in a native comment with U+FFFD

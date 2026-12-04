@@ -303,8 +303,10 @@ pub enum SettingsError {
     },
     #[error("the catalog configuration is not usable")]
     Catalog {
+        // Boxed: InvalidCatalogSettings' platform-naming variants push this past
+        // clippy::result_large_err for every function returning SettingsError.
         #[source]
-        cause: InvalidCatalogSettings,
+        cause: Box<InvalidCatalogSettings>,
     },
     #[error("`prompt.catalog_prose` does not say how catalog prose reaches an agent")]
     CatalogProse {

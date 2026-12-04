@@ -45,23 +45,52 @@ pub(crate) enum PlatformResolution {
 /// lint does not flag the tuple at the call site.
 pub(crate) type ResolvedPlatform = (SourceName, String);
 
+/// Splits a `<instance>.<db>.<schema>.<table>` dataset table path into its leading instance token
+/// and the remaining three-part path - the one typed parse both [`DataHubCatalog::resolve_platform`]
+/// and [`DataHubCatalog::effective_table`] share, rather than each re-deriving "more than three
+/// dot-separated parts, then split once" on its own. `None` for an ordinary `<db>.<schema>.<table>`
+/// path, which [`QualifiedTable::parse`] accepts as written.
+fn split_instance(table: &str) -> Option<(&str, &str)> {
+    if table.split('.').count() > 3 {
+        table.split_once('.')
+    } else {
+        None
+    }
+}
+
+/// The table path a model name is built from: the resolved (instance-stripped) path, with the
+/// instance token put back in front when the dataset carries one - `github.com/telekom/sutura#2146`.
+/// Two instances of the same platform resolving the same `<db>.<schema>.<table>` would
+/// otherwise collide on model name; keeping the instance in the name they are built from keeps
+/// them distinct.
+fn naming_table(dataset: &document::DatasetAspect, resolved_table: &str) -> String {
+    match split_instance(dataset.table()) {
+        Some((instance, _)) => format!("{instance}.{resolved_table}"),
+        None => resolved_table.to_owned(),
+    }
+}
+
 impl<R: AspectReader> DataHubCatalog<R> {
     /// Resolves a dataset to the source it reads from and the table path to parse as a
-    /// [`QualifiedTable`] - `github.com/telekom/sutura#2141`.
+    /// [`QualifiedTable`] - `github.com/telekom/sutura#2141`/`#2146`.
     ///
     /// A table path with more than three dot-separated parts is `DataHub`'s own
     /// platform-instance naming (`<instance>.<db>.<schema>.<table>`): the leading segment selects
-    /// the source through `catalogs[].platform_instances` instead of `catalogs[].platforms`, and
-    /// is stripped from the path handed to [`QualifiedTable::parse`], which only ever accepts
-    /// three. A path of three parts or fewer resolves exactly as before this issue, through
-    /// `catalogs[].platforms` keyed by `dataset.platform()`.
+    /// the source through `catalogs[].platform_instances`, looked up under `dataset.platform()`
+    /// first so the same instance token on another platform never resolves here, instead of
+    /// `catalogs[].platforms`, and is stripped from the path handed to [`QualifiedTable::parse`],
+    /// which only ever accepts three. A path of three parts or fewer resolves exactly as before
+    /// this issue, through `catalogs[].platforms` keyed by `dataset.platform()`.
     pub(crate) fn resolve_platform(&self, dataset: &document::DatasetAspect) -> Result<ResolvedPlatform, PlatformResolution> {
         let table = dataset.table();
-        if table.split('.').count() > 3
-            && let Some((instance, rest)) = table.split_once('.')
-        {
+        if let Some((instance, rest)) = split_instance(table) {
             let key = crate::instance::PlatformInstanceKey::parse(instance).ok();
-            return key.and_then(|key| self.platform_instances.get(&key)).map_or_else(
+            let resolved = key.and_then(|key| {
+                self.platform_instances
+                    .get(dataset.platform())
+                    .and_then(|by_instance| by_instance.get(&key))
+            });
+            return resolved.map_or_else(
                 || {
                     Err(PlatformResolution::PlatformInstance {
                         instance: instance.to_owned(),
@@ -109,7 +138,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// name a dataset maps to, ignoring scope entirely.
     fn mapped_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
         let (_, table) = self.resolve_platform(dataset).ok()?;
-        let subject = model_name(dataset.platform(), &table);
+        let subject = model_name(dataset.platform(), &naming_table(dataset, &table));
         ModelName::parse(&subject).ok()
     }
 
@@ -124,7 +153,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
         if !self.in_scope(dataset) {
             return None;
         }
-        let subject = model_name(dataset.platform(), &self.effective_table(dataset));
+        let effective = self.effective_table(dataset);
+        let subject = model_name(dataset.platform(), &naming_table(dataset, &effective));
         ModelName::parse(&subject).ok()
     }
 
@@ -136,10 +166,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// unmapped-platform/unmapped-instance branches name a skip with.
     fn effective_table(&self, dataset: &document::DatasetAspect) -> String {
         let table = dataset.table();
-        if table.split('.').count() > 3
-            && let Some((instance, rest)) = table.split_once('.')
+        if let Some((instance, rest)) = split_instance(table)
             && let Ok(key) = crate::instance::PlatformInstanceKey::parse(instance)
-            && self.platform_instances.contains_key(&key)
+            && self
+                .platform_instances
+                .get(dataset.platform())
+                .is_some_and(|by_instance| by_instance.contains_key(&key))
         {
             return rest.to_owned();
         }

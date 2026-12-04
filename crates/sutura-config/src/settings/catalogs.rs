@@ -12,7 +12,7 @@ use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
     CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, EnvironmentToken, InvalidCatalogSettings, PlatformInstanceKey,
-    RdbmsSettings,
+    PlatformInstances, RdbmsSettings,
 };
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
@@ -48,7 +48,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
             raw_catalog.data_dir.as_deref().map(PathBuf::from),
             version,
         )
-        .map_err(|cause| SettingsError::Catalog { cause })?;
+        .map_err(|cause| SettingsError::Catalog { cause: Box::new(cause) })?;
         // `datahub`, `openmetadata` and `rdbms` add their own fields in a separate step so every
         // other kind never has to carry them, and every kind but `rdbms` refuses an rdbms key it
         // would read past. `CatalogKind::parse` already refused any other word, so this match is
@@ -58,23 +58,23 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         }
         if kind != CatalogKind::Datahub && raw_catalog.platforms.is_some() {
             return Err(SettingsError::Catalog {
-                cause: InvalidCatalogSettings::PlatformsOnOtherKind {
+                cause: Box::new(InvalidCatalogSettings::PlatformsOnOtherKind {
                     name: settings.name().clone(),
-                },
+                }),
             });
         }
         if kind != CatalogKind::Datahub && raw_catalog.platform_instances.is_some() {
             return Err(SettingsError::Catalog {
-                cause: InvalidCatalogSettings::PlatformInstancesOnOtherKind {
+                cause: Box::new(InvalidCatalogSettings::PlatformInstancesOnOtherKind {
                     name: settings.name().clone(),
-                },
+                }),
             });
         }
         if kind != CatalogKind::Datahub && raw_catalog.strict.is_some() {
             return Err(SettingsError::Catalog {
-                cause: InvalidCatalogSettings::StrictOnOtherKind {
+                cause: Box::new(InvalidCatalogSettings::StrictOnOtherKind {
                     name: settings.name().clone(),
-                },
+                }),
             });
         }
         if kind == CatalogKind::Datahub {
@@ -87,10 +87,10 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
             CatalogKind::Rdbms => {
                 let rdbms =
                     RdbmsSettings::parse(settings.name(), raw_catalog, sources).map_err(|cause| SettingsError::Catalog {
-                        cause: InvalidCatalogSettings::Rdbms {
+                        cause: Box::new(InvalidCatalogSettings::Rdbms {
                             name: settings.name().clone(),
                             cause,
-                        },
+                        }),
                     })?;
                 settings.with_rdbms(rdbms)
             }
@@ -99,17 +99,18 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
-                parse_platform_instances(settings.name(), raw_catalog, sources)?;
+                let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
                 let environments = parse_environment_tokens(raw_catalog.environments.as_deref());
                 let exclude_environments = parse_environment_tokens(raw_catalog.exclude_environments.as_deref());
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
-                    .map_err(|cause| SettingsError::Catalog { cause })?
+                    .map_err(|cause| SettingsError::Catalog { cause: Box::new(cause) })?
                     // Absent means the reader's own recommended default - neither field is
                     // refused here for being absent, only (downstream, in the composition root)
                     // for being an unusable bound if the deployment WROTE a zero.
                     .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                     .with_datahub_platforms(platforms)
+                    .with_datahub_platform_instances(platform_instances)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
                         environments,
@@ -128,7 +129,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 settings
                     .with_http_reader(endpoint, PathBuf::from(token_file))
-                    .map_err(|cause| SettingsError::Catalog { cause })?
+                    .map_err(|cause| SettingsError::Catalog { cause: Box::new(cause) })?
                     .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
             }
         };
@@ -137,17 +138,17 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         // interval is refused either way.
         let settings = settings
             .with_refresh_seconds(Some(raw_catalog.refresh_seconds))
-            .map_err(|cause| SettingsError::Catalog { cause })?;
+            .map_err(|cause| SettingsError::Catalog { cause: Box::new(cause) })?;
         // Every kind, not `rdbms` alone - `#2071`.
         let settings = settings
             .with_max_definitions_bytes(raw_catalog.max_definitions_bytes)
-            .map_err(|cause| SettingsError::Catalog { cause })?;
+            .map_err(|cause| SettingsError::Catalog { cause: Box::new(cause) })?;
         // Every kind, not one mixed pair alone - `#2127`. Infallible: every `u32` is a usable
         // weight, so there is nothing here for `SettingsError` to refuse.
         let settings = settings.with_precedence(raw_catalog.precedence);
         entries.push(settings);
     }
-    Catalogs::parse(entries).map_err(|cause| SettingsError::Catalog { cause })
+    Catalogs::parse(entries).map_err(|cause| SettingsError::Catalog { cause: Box::new(cause) })
 }
 
 /// A `datahub` entry's platform-to-source map.
@@ -156,7 +157,7 @@ type Platforms = BTreeMap<DataHubPlatform, SourceName>;
 /// Reads a `datahub` entry's `platforms` map: absent is the default, empty is refused, every key must
 /// be a platform name and every value a declared source alias.
 fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegistry) -> Result<Platforms, SettingsError> {
-    let refuse = |cause| SettingsError::Catalog { cause };
+    let refuse = |cause| SettingsError::Catalog { cause: Box::new(cause) };
     let Some(written) = raw.platforms.as_ref() else {
         return Ok(Platforms::new());
     };
@@ -202,64 +203,97 @@ fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegis
     Ok(platforms)
 }
 
-/// Validates a `datahub` entry's `platform_instances` map and refuses it - absent is the default
-/// (no dataset is expected to carry a platform-instance segment), empty is refused, every key must
-/// be a well-formed [`PlatformInstanceKey`] and every value a declared source alias - but nothing
-/// in `#2149` reads a well-formed map either: `DataHubCatalog` is not yet told about it, so a
-/// deployment that declared one and had it silently ignored would be worse off than one refused
-/// outright. `#2146` lifts this once the catalog is wired, keying the result by `(platform,
-/// instance)` as that PR's own fix requires.
-fn parse_platform_instances(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegistry) -> Result<(), SettingsError> {
-    let refuse = |cause| SettingsError::Catalog { cause };
+/// Validates and parses a `datahub` entry's `platform_instances` map, keyed by `(platform,
+/// instance)` - `#2146` - so the same instance token on two different platforms resolves on its
+/// own platform only. Absent is the default (no dataset is expected to carry a platform-instance
+/// segment); empty, at either level, is refused; every outer key must be a well-formed
+/// [`DataHubPlatform`], every inner key a well-formed [`PlatformInstanceKey`], and every value a
+/// declared source alias.
+fn parse_platform_instances(
+    catalog: &SourceName,
+    raw: &RawCatalog,
+    sources: &SourceRegistry,
+) -> Result<PlatformInstances, SettingsError> {
+    let refuse = |cause| SettingsError::Catalog { cause: Box::new(cause) };
     let Some(written) = raw.platform_instances.as_ref() else {
-        return Ok(());
+        return Ok(PlatformInstances::new());
     };
     if written.is_empty() {
         return Err(refuse(InvalidCatalogSettings::EmptyPlatformInstances {
             name: catalog.clone(),
         }));
     }
-    // The key stored here is `PlatformInstanceKey` itself - what `#2146` hands
-    // `CatalogSettings::with_datahub_platform_instances` - not the written string: a written key
-    // is parsed once and the typed value carried through the rest of this loop, including the
-    // duplicate check below, rather than re-deriving or discarding it.
-    let mut parsed: BTreeMap<PlatformInstanceKey, &str> = BTreeMap::new();
-    for (instance, value) in written {
-        let key = PlatformInstanceKey::parse(instance).map_err(|cause| {
-            refuse(InvalidCatalogSettings::InvalidPlatformInstanceKey {
+    let mut result = PlatformInstances::new();
+    let mut spelled_platforms: BTreeMap<DataHubPlatform, &str> = BTreeMap::new();
+    for (platform_key, by_instance) in written {
+        let platform = DataHubPlatform::parse(platform_key).map_err(|cause| {
+            refuse(InvalidCatalogSettings::InvalidPlatformInstancePlatform {
                 name: catalog.clone(),
-                written: instance.clone(),
+                written: platform_key.clone(),
                 cause,
             })
         })?;
-        if let Some(first) = parsed.insert(key.clone(), instance) {
-            return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstance {
+        if let Some(first) = spelled_platforms.insert(platform.clone(), platform_key) {
+            return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstancePlatform {
                 name: catalog.clone(),
-                instance: key,
+                platform,
                 first: first.to_owned(),
-                second: instance.clone(),
+                second: platform_key.clone(),
             }));
         }
-        let Some(source_alias) = value else {
-            return Err(refuse(InvalidCatalogSettings::PlatformInstanceWithoutSource {
+        if by_instance.is_empty() {
+            return Err(refuse(InvalidCatalogSettings::EmptyPlatformInstanceMap {
                 name: catalog.clone(),
-                instance: key,
-            }));
-        };
-        if SourceName::parse(source_alias)
-            .ok()
-            .is_none_or(|alias| sources.get(&alias).is_none())
-        {
-            return Err(refuse(InvalidCatalogSettings::UnknownPlatformInstanceSource {
-                name: catalog.clone(),
-                instance: key,
-                source_alias: source_alias.clone(),
+                platform,
             }));
         }
+        // The key stored here is `PlatformInstanceKey` itself - what `#2146` hands
+        // `CatalogSettings::with_datahub_platform_instances` - not the written string: a written
+        // key is parsed once and the typed value carried through the rest of this loop,
+        // including the duplicate check below, rather than re-deriving or discarding it.
+        let mut parsed: BTreeMap<PlatformInstanceKey, &str> = BTreeMap::new();
+        let mut by_source: BTreeMap<PlatformInstanceKey, SourceName> = BTreeMap::new();
+        for (instance, value) in by_instance {
+            let key = PlatformInstanceKey::parse(instance).map_err(|cause| {
+                refuse(InvalidCatalogSettings::InvalidPlatformInstanceKey {
+                    name: catalog.clone(),
+                    platform: platform.clone(),
+                    written: instance.clone(),
+                    cause,
+                })
+            })?;
+            if let Some(first) = parsed.insert(key.clone(), instance) {
+                return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstance {
+                    name: catalog.clone(),
+                    platform,
+                    instance: key,
+                    first: first.to_owned(),
+                    second: instance.clone(),
+                }));
+            }
+            let Some(source_alias) = value else {
+                return Err(refuse(InvalidCatalogSettings::PlatformInstanceWithoutSource {
+                    name: catalog.clone(),
+                    platform,
+                    instance: key,
+                }));
+            };
+            let alias = SourceName::parse(source_alias)
+                .ok()
+                .filter(|alias| sources.get(alias).is_some())
+                .ok_or_else(|| {
+                    refuse(InvalidCatalogSettings::UnknownPlatformInstanceSource {
+                        name: catalog.clone(),
+                        platform: platform.clone(),
+                        instance: key.clone(),
+                        source_alias: source_alias.clone(),
+                    })
+                })?;
+            by_source.insert(key, alias);
+        }
+        result.insert(platform, by_source);
     }
-    Err(refuse(InvalidCatalogSettings::PlatformInstancesNotYetSupported {
-        name: catalog.clone(),
-    }))
+    Ok(result)
 }
 
 /// Wraps a `catalogs[].environments`/`.exclude_environments` list as [`EnvironmentToken`]s -
@@ -294,10 +328,10 @@ fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
     ];
     match written.into_iter().find(|&(_, written)| written) {
         Some((key, _)) => Err(SettingsError::Catalog {
-            cause: InvalidCatalogSettings::ScopeFilterOnOtherKind {
+            cause: Box::new(InvalidCatalogSettings::ScopeFilterOnOtherKind {
                 name: settings.name().clone(),
                 key,
-            },
+            }),
         }),
         None => Ok(()),
     }
@@ -318,10 +352,10 @@ fn refuse_datahub_search_filter_keys(settings: &CatalogSettings, raw: &RawCatalo
     ];
     match written.into_iter().find(|&(_, written)| written) {
         Some((key, _)) => Err(SettingsError::Catalog {
-            cause: InvalidCatalogSettings::DatahubSearchFiltersNotYetSupported {
+            cause: Box::new(InvalidCatalogSettings::DatahubSearchFiltersNotYetSupported {
                 name: settings.name().clone(),
                 key,
-            },
+            }),
         }),
         None => Ok(()),
     }
@@ -356,10 +390,10 @@ fn refuse_rdbms_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(),
     ];
     match written.into_iter().find(|&(_, written)| written) {
         Some((key, _)) => Err(SettingsError::Catalog {
-            cause: InvalidCatalogSettings::RdbmsKeyOnOtherKind {
+            cause: Box::new(InvalidCatalogSettings::RdbmsKeyOnOtherKind {
                 name: settings.name().clone(),
                 key,
-            },
+            }),
         }),
         None => Ok(()),
     }

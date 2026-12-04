@@ -306,17 +306,22 @@ pub enum DataHubError {
 /// one per composition and a generic keeps the chosen reader visible. It carries the deployment's
 /// source mapping - which `dataPlatform` answers to which `SourceName` - and the declared name and
 /// version it is recorded under, the same way `sutura-catalog-local` carries its own.
+/// `catalogs[].platform_instances`, keyed by `dataset.platform()` and then by the instance token -
+/// see the field doc on [`DataHubCatalog::platform_instances`].
+pub type PlatformInstances = BTreeMap<String, BTreeMap<PlatformInstanceKey, SourceName>>;
+
 #[derive(Debug)]
 pub struct DataHubCatalog<R> {
     name: SourceName,
     version: DefinitionVersion,
     sources: BTreeMap<String, SourceName>,
-    /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`: a platform-instance
-    /// segment (`DataHub`'s `<instance>.<db>.<schema>.<table>` naming) that selects its own source,
-    /// keyed by the instance token itself rather than by platform, since one platform can carry
-    /// several instances. Empty means no dataset is expected to carry an instance segment - one
-    /// that does is [`SkipReason::UnmappedPlatformInstance`], never silently guessed.
-    platform_instances: BTreeMap<PlatformInstanceKey, SourceName>,
+    /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: a
+    /// platform-instance segment (`DataHub`'s `<instance>.<db>.<schema>.<table>` naming) that
+    /// selects its own source, keyed by `dataset.platform()` and then by the instance token - so
+    /// the same instance token on two different platforms resolves on its own platform only, never
+    /// globally. Empty means no dataset is expected to carry an instance segment - one that does is
+    /// [`SkipReason::UnmappedPlatformInstance`], never silently guessed.
+    platform_instances: PlatformInstances,
     reader: R,
     definitions_bound: DefinitionsByteBound,
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
@@ -367,14 +372,15 @@ impl<R: AspectReader> DataHubCatalog<R> {
         self
     }
 
-    /// Declares `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`: maps an
-    /// instance token (the leading segment of an `<instance>.<db>.<schema>.<table>` table path) to
-    /// the source its datasets actually read from. A dataset whose table path carries an instance
-    /// segment with no entry here is [`SkipReason::UnmappedPlatformInstance`] (strict:
+    /// Declares `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: maps
+    /// `dataset.platform()` to its own instance-token-to-source map (the leading segment of an
+    /// `<instance>.<db>.<schema>.<table>` table path), so the same instance token resolves only on
+    /// its own platform. A dataset whose table path carries an instance segment with no entry here
+    /// (for its platform) is [`SkipReason::UnmappedPlatformInstance`] (strict:
     /// [`DataHubError::UnknownPlatformInstance`]), naming the instance rather than falling through
     /// to the generic [`SkipReason::InvalidTablePath`].
     #[must_use]
-    pub fn with_platform_instances(mut self, platform_instances: BTreeMap<PlatformInstanceKey, SourceName>) -> Self {
+    pub fn with_platform_instances(mut self, platform_instances: PlatformInstances) -> Self {
         self.platform_instances = platform_instances;
         self
     }

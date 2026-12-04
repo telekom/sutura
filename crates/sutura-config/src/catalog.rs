@@ -186,6 +186,10 @@ impl CatalogKind {
 /// Each catalog carries a declared NAME, the way a `sources:` entry carries an alias: the
 /// contribution manifest keys on it, and a reviewer reads it in a settings file. It is named by
 /// code and not by index so that reordering the list does not silently rename a contributor.
+/// `catalog.platform_instances`: a `DataHub` platform mapped to its own instance-to-source map -
+/// see the field doc on [`CatalogSettings::platform_instances`].
+pub type PlatformInstances = BTreeMap<DataHubPlatform, BTreeMap<PlatformInstanceKey, SourceName>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogSettings {
     name: SourceName,
@@ -205,11 +209,12 @@ pub struct CatalogSettings {
     /// serving its datasets. Empty means the single `bigquery` platform, served by this catalog's
     /// own name.
     platforms: BTreeMap<DataHubPlatform, SourceName>,
-    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2141`. Maps an instance token
-    /// (the leading segment of `DataHub`'s `<instance>.<db>.<schema>.<table>` platform-instance
-    /// naming) to the declared source alias serving it. Empty means no dataset is expected to
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2141`/`#2146`. Maps a `DataHub`
+    /// platform to its own instance-token-to-source-alias map (the leading segment of `DataHub`'s
+    /// `<instance>.<db>.<schema>.<table>` platform-instance naming), so the same instance token on
+    /// two platforms resolves on its own platform only. Empty means no dataset is expected to
     /// carry an instance segment - one that does is a typed skip/refusal naming the instance.
-    platform_instances: BTreeMap<PlatformInstanceKey, SourceName>,
+    platform_instances: PlatformInstances,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
     /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
     /// relationship endpoint or a same-entity collision is skipped and recorded rather than
@@ -355,51 +360,80 @@ pub enum InvalidCatalogSettings {
     #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformsOnOtherKind { name: SourceName },
     /// A `catalog.kind: datahub` entry maps a platform instance to a source nobody declared under
-    /// `sources:` - `#2141`.
-    #[error("`catalogs.{name}.platform_instances.{instance}` names source `{source_alias}`, which `sources:` does not declare")]
+    /// `sources:` - `#2141`/`#2146`.
+    #[error(
+        "`catalogs.{name}.platform_instances.{platform}.{instance}` names source `{source_alias}`, which `sources:` does not declare"
+    )]
     UnknownPlatformInstanceSource {
         name: SourceName,
+        platform: DataHubPlatform,
         instance: PlatformInstanceKey,
         source_alias: String,
     },
     /// `platform_instances` was written with no entry, which would read as the default and so
     /// declares nothing.
-    #[error("`catalogs.{name}.platform_instances` is empty - remove the key for the default, or map an instance to a source")]
+    #[error(
+        "`catalogs.{name}.platform_instances` is empty - remove the key for the default, or map a platform's instance to a source"
+    )]
     EmptyPlatformInstances { name: SourceName },
-    /// A `platform_instances` key cannot be an instance token - not just blank: a `.` or an
-    /// unsafe character is refused too, and the key and the reason are both reported rather than
-    /// folded into one generic "blank" message.
-    #[error("`catalogs.{name}.platform_instances` has the key `{written}`, which is not an instance token: {cause}")]
+    /// A `platform_instances.{platform}` entry was written with no instance, which would read as
+    /// the default and so declares nothing.
+    #[error(
+        "`catalogs.{name}.platform_instances.{platform}` is empty - remove the key for the default, or map an instance to a source"
+    )]
+    EmptyPlatformInstanceMap { name: SourceName, platform: DataHubPlatform },
+    /// A `platform_instances` outer key cannot be parsed as a [`DataHubPlatform`].
+    #[error("`catalogs.{name}.platform_instances` has the key `{written}`, which is not a platform: {cause}")]
+    InvalidPlatformInstancePlatform {
+        name: SourceName,
+        written: String,
+        #[source]
+        cause: InvalidDataHubPlatform,
+    },
+    /// A `platform_instances.{platform}` key cannot be an instance token - not just blank: a `.`
+    /// or an unsafe character is refused too, and the key and the reason are both reported rather
+    /// than folded into one generic "blank" message.
+    #[error("`catalogs.{name}.platform_instances.{platform}` has the key `{written}`, which is not an instance token: {cause}")]
     InvalidPlatformInstanceKey {
         name: SourceName,
+        platform: DataHubPlatform,
         written: String,
         #[source]
         cause: InvalidPlatformInstanceKey,
     },
     /// An instance was written with no source.
-    #[error("`catalogs.{name}.platform_instances.{instance}` names no source - write a declared `sources:` alias")]
+    #[error("`catalogs.{name}.platform_instances.{platform}.{instance}` names no source - write a declared `sources:` alias")]
     PlatformInstanceWithoutSource {
         name: SourceName,
+        platform: DataHubPlatform,
         instance: PlatformInstanceKey,
     },
-    /// Two `platform_instances` keys parse to the same [`PlatformInstanceKey`] once trimmed, so
-    /// the second would silently replace the first.
+    /// Two `platform_instances.{platform}` keys parse to the same [`PlatformInstanceKey`] once
+    /// trimmed, so the second would silently replace the first.
     #[error(
-        "`catalogs.{name}.platform_instances` writes the instance `{instance}` twice, as {first:?} and {second:?} - keep one"
+        "`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {first:?} and {second:?} - keep one"
     )]
     DuplicatePlatformInstance {
         name: SourceName,
+        platform: DataHubPlatform,
         instance: PlatformInstanceKey,
+        first: String,
+        second: String,
+    },
+    /// Two `platform_instances` outer keys parse to the same [`DataHubPlatform`] once trimmed, so
+    /// the second would silently replace the first.
+    #[error(
+        "`catalogs.{name}.platform_instances` writes the platform `{platform}` twice, as {first:?} and {second:?} - keep one"
+    )]
+    DuplicatePlatformInstancePlatform {
+        name: SourceName,
+        platform: DataHubPlatform,
         first: String,
         second: String,
     },
     /// A catalog of another kind wrote `platform_instances`, a key nothing would read.
     #[error("`catalogs.{name}.platform_instances` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformInstancesOnOtherKind { name: SourceName },
-    /// A `datahub` entry wrote a non-empty `platform_instances` - `#2149` validates the shape but
-    /// nothing in this PR reads it; `#2146` lifts the refusal once the catalog is wired.
-    #[error("`catalogs.{name}.platform_instances` is not yet read - remove it until `github.com/telekom/sutura#2146` lands")]
-    PlatformInstancesNotYetSupported { name: SourceName },
     /// A catalog of another kind wrote `strict`, a key nothing would read.
     #[error("`catalogs.{name}.strict` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     StrictOnOtherKind { name: SourceName },
@@ -627,18 +661,18 @@ impl CatalogSettings {
         &self.platforms
     }
 
-    /// Adds the `catalog.kind: datahub`-only instance-token-to-source map - `#2141`.
+    /// Adds the `catalog.kind: datahub`-only platform-to-instance-to-source map - `#2141`/`#2146`.
     /// `parse_catalogs` has already checked that every value names a declared source.
     #[must_use]
-    pub fn with_datahub_platform_instances(mut self, platform_instances: BTreeMap<PlatformInstanceKey, SourceName>) -> Self {
+    pub fn with_datahub_platform_instances(mut self, platform_instances: PlatformInstances) -> Self {
         self.platform_instances = platform_instances;
         self
     }
 
-    /// The declared instance-token-to-source map; empty means no dataset is expected to carry a
-    /// platform-instance segment.
+    /// The declared platform-to-instance-to-source map; empty means no dataset is expected to
+    /// carry a platform-instance segment.
     #[inline]
-    pub const fn platform_instances(&self) -> &BTreeMap<PlatformInstanceKey, SourceName> {
+    pub const fn platform_instances(&self) -> &PlatformInstances {
         &self.platform_instances
     }
 

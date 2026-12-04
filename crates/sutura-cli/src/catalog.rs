@@ -846,11 +846,19 @@ fn open_one_datahub_catalog(
             settings
                 .platform_instances()
                 .iter()
-                .map(|(key, source)| {
+                .map(|(platform, by_instance)| {
                     (
-                        sutura_catalog_datahub::PlatformInstanceKey::parse(key.as_str())
-                            .expect("sutura-config already validated this instance token"),
-                        source.clone(),
+                        String::from(platform.as_str()),
+                        by_instance
+                            .iter()
+                            .map(|(key, source)| {
+                                (
+                                    sutura_catalog_datahub::PlatformInstanceKey::parse(key.as_str())
+                                        .expect("sutura-config already validated this instance token"),
+                                    source.clone(),
+                                )
+                            })
+                            .collect(),
                     )
                 })
                 .collect(),
