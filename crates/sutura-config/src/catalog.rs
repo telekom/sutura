@@ -14,9 +14,13 @@ use sutura_domain::catalog::{DefinitionsByteBound, InvalidDefinitionsByteBound};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
+pub mod domain_tag;
+pub mod environment;
 pub mod platform;
 pub mod platform_instance;
 pub mod rdbms;
+pub use crate::catalog::domain_tag::{DomainUrn, InvalidDomainUrn, InvalidTagUrn, TagUrn};
+pub use crate::catalog::environment::{EnvironmentToken, InvalidEnvironmentToken};
 pub use crate::catalog::platform::{DataHubPlatform, InvalidDataHubPlatform};
 pub use crate::catalog::platform_instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use crate::catalog::rdbms::{
@@ -205,7 +209,7 @@ pub struct CatalogSettings {
     /// (the leading segment of `DataHub`'s `<instance>.<db>.<schema>.<table>` platform-instance
     /// naming) to the declared source alias serving it. Empty means no dataset is expected to
     /// carry an instance segment - one that does is a typed skip/refusal naming the instance.
-    platform_instances: BTreeMap<String, SourceName>,
+    platform_instances: BTreeMap<PlatformInstanceKey, SourceName>,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
     /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
     /// relationship endpoint or a same-entity collision is skipped and recorded rather than
@@ -218,10 +222,10 @@ pub struct CatalogSettings {
     /// reader has already fetched every dataset the source has - this is a client-side filter
     /// over that snapshot, not a server-side query parameter - and an excluded dataset is counted
     /// (`out_of_scope`) rather than silently dropped.
-    environments: Vec<String>,
+    environments: Vec<EnvironmentToken>,
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::environments`].
     /// Applied after the same already-fetched snapshot.
-    exclude_environments: Vec<String>,
+    exclude_environments: Vec<EnvironmentToken>,
     /// `catalog.kind: datahub` only - an allow-list of urn prefixes; empty means every urn loads.
     /// Applied after the reader has already fetched every dataset, like [`Self::environments`].
     urn_prefixes: Vec<String>,
@@ -229,17 +233,18 @@ pub struct CatalogSettings {
     /// Applied after the same already-fetched snapshot.
     exclude_urn_prefixes: Vec<String>,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of
-    /// `urn:li:domain:...` urns, pushed into the reader's server-side search `query=` param
-    /// rather than applied to an already-fetched snapshot - unlike [`Self::environments`], a
-    /// dataset this excludes is never fetched at all.
-    domains: Vec<String>,
+    /// `urn:li:domain:...` urns. The shape exists for `#2148`, which pushes it into the reader's
+    /// server-side search `query=` param; at this head a non-empty value is refused outright
+    /// (see [`InvalidCatalogSettings::DatahubSearchFiltersNotYetSupported`]), so it is never
+    /// applied, server-side or otherwise.
+    domains: Vec<DomainUrn>,
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::domains`].
-    exclude_domains: Vec<String>,
+    exclude_domains: Vec<DomainUrn>,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of
-    /// `urn:li:tag:...` urns, the same server-side-only shape as [`Self::domains`].
-    tags: Vec<String>,
+    /// `urn:li:tag:...` urns, the same shape as [`Self::domains`].
+    tags: Vec<TagUrn>,
     /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::tags`].
-    exclude_tags: Vec<String>,
+    exclude_tags: Vec<TagUrn>,
     /// `catalog.kind: datahub` only - the read deadline in seconds, shared across every
     /// request one `read()` makes, pages included. `None` means the reader's own recommended
     /// default.
@@ -354,19 +359,40 @@ pub enum InvalidCatalogSettings {
     #[error("`catalogs.{name}.platform_instances.{instance}` names source `{source_alias}`, which `sources:` does not declare")]
     UnknownPlatformInstanceSource {
         name: SourceName,
-        instance: String,
+        instance: PlatformInstanceKey,
         source_alias: String,
     },
     /// `platform_instances` was written with no entry, which would read as the default and so
     /// declares nothing.
     #[error("`catalogs.{name}.platform_instances` is empty - remove the key for the default, or map an instance to a source")]
     EmptyPlatformInstances { name: SourceName },
-    /// A `platform_instances` key was blank once trimmed.
-    #[error("`catalogs.{name}.platform_instances` has a blank instance token - write the instance as DataHub names it")]
-    EmptyPlatformInstanceKey { name: SourceName },
+    /// A `platform_instances` key cannot be an instance token - not just blank: a `.` or an
+    /// unsafe character is refused too, and the key and the reason are both reported rather than
+    /// folded into one generic "blank" message.
+    #[error("`catalogs.{name}.platform_instances` has the key `{written}`, which is not an instance token: {cause}")]
+    InvalidPlatformInstanceKey {
+        name: SourceName,
+        written: String,
+        #[source]
+        cause: InvalidPlatformInstanceKey,
+    },
     /// An instance was written with no source.
     #[error("`catalogs.{name}.platform_instances.{instance}` names no source - write a declared `sources:` alias")]
-    PlatformInstanceWithoutSource { name: SourceName, instance: String },
+    PlatformInstanceWithoutSource {
+        name: SourceName,
+        instance: PlatformInstanceKey,
+    },
+    /// Two `platform_instances` keys parse to the same [`PlatformInstanceKey`] once trimmed, so
+    /// the second would silently replace the first.
+    #[error(
+        "`catalogs.{name}.platform_instances` writes the instance `{instance}` twice, as {first:?} and {second:?} - keep one"
+    )]
+    DuplicatePlatformInstance {
+        name: SourceName,
+        instance: PlatformInstanceKey,
+        first: String,
+        second: String,
+    },
     /// A catalog of another kind wrote `platform_instances`, a key nothing would read.
     #[error("`catalogs.{name}.platform_instances` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformInstancesOnOtherKind { name: SourceName },
@@ -381,6 +407,15 @@ pub enum InvalidCatalogSettings {
     /// `exclude_environments`, `urn_prefixes` or `exclude_urn_prefixes`) - a key nothing would read.
     #[error("`catalogs.{name}.{key}` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     ScopeFilterOnOtherKind { name: SourceName, key: &'static str },
+    /// An `environments`/`exclude_environments` entry cannot be an `<env>` token.
+    #[error("`catalogs.{name}.{key}` has the value `{written}`, which is not an `<env>` token: {cause}")]
+    InvalidEnvironmentToken {
+        name: SourceName,
+        key: &'static str,
+        written: String,
+        #[source]
+        cause: InvalidEnvironmentToken,
+    },
     /// A `datahub` entry wrote a search filter (`domains`, `exclude_domains`, `tags` or
     /// `exclude_tags`) - `#2148` builds the server-side query that would read it.
     #[error("`catalogs.{name}.{key}` is not yet read - remove it until `github.com/telekom/sutura#2148` lands")]
@@ -595,7 +630,7 @@ impl CatalogSettings {
     /// Adds the `catalog.kind: datahub`-only instance-token-to-source map - `#2141`.
     /// `parse_catalogs` has already checked that every value names a declared source.
     #[must_use]
-    pub fn with_datahub_platform_instances(mut self, platform_instances: BTreeMap<String, SourceName>) -> Self {
+    pub fn with_datahub_platform_instances(mut self, platform_instances: BTreeMap<PlatformInstanceKey, SourceName>) -> Self {
         self.platform_instances = platform_instances;
         self
     }
@@ -603,7 +638,7 @@ impl CatalogSettings {
     /// The declared instance-token-to-source map; empty means no dataset is expected to carry a
     /// platform-instance segment.
     #[inline]
-    pub const fn platform_instances(&self) -> &BTreeMap<String, SourceName> {
+    pub const fn platform_instances(&self) -> &BTreeMap<PlatformInstanceKey, SourceName> {
         &self.platform_instances
     }
 
@@ -628,8 +663,8 @@ impl CatalogSettings {
     #[must_use]
     pub fn with_datahub_scope_filters(
         mut self,
-        environments: Vec<String>,
-        exclude_environments: Vec<String>,
+        environments: Vec<EnvironmentToken>,
+        exclude_environments: Vec<EnvironmentToken>,
         urn_prefixes: Vec<String>,
         exclude_urn_prefixes: Vec<String>,
     ) -> Self {
@@ -642,13 +677,13 @@ impl CatalogSettings {
 
     /// The urn `<env>` allow-list; empty means every environment loads.
     #[inline]
-    pub fn environments(&self) -> &[String] {
+    pub fn environments(&self) -> &[EnvironmentToken] {
         &self.environments
     }
 
     /// The urn `<env>` deny-list.
     #[inline]
-    pub fn exclude_environments(&self) -> &[String] {
+    pub fn exclude_environments(&self) -> &[EnvironmentToken] {
         &self.exclude_environments
     }
 
@@ -672,10 +707,10 @@ impl CatalogSettings {
     #[must_use]
     pub fn with_datahub_search_filters(
         mut self,
-        domains: Vec<String>,
-        exclude_domains: Vec<String>,
-        tags: Vec<String>,
-        exclude_tags: Vec<String>,
+        domains: Vec<DomainUrn>,
+        exclude_domains: Vec<DomainUrn>,
+        tags: Vec<TagUrn>,
+        exclude_tags: Vec<TagUrn>,
     ) -> Self {
         self.domains = domains;
         self.exclude_domains = exclude_domains;
@@ -687,26 +722,26 @@ impl CatalogSettings {
     /// The `urn:li:domain:...` allow-list pushed into the reader's server-side search query;
     /// empty means every domain loads.
     #[inline]
-    pub fn domains(&self) -> &[String] {
+    pub fn domains(&self) -> &[DomainUrn] {
         &self.domains
     }
 
     /// The domain deny-list counterpart to [`Self::domains`].
     #[inline]
-    pub fn exclude_domains(&self) -> &[String] {
+    pub fn exclude_domains(&self) -> &[DomainUrn] {
         &self.exclude_domains
     }
 
     /// The `urn:li:tag:...` allow-list pushed into the reader's server-side search query; empty
     /// means every tag loads (and every dataset, since tags are an intersection filter).
     #[inline]
-    pub fn tags(&self) -> &[String] {
+    pub fn tags(&self) -> &[TagUrn] {
         &self.tags
     }
 
     /// The tag deny-list counterpart to [`Self::tags`].
     #[inline]
-    pub fn exclude_tags(&self) -> &[String] {
+    pub fn exclude_tags(&self) -> &[TagUrn] {
         &self.exclude_tags
     }
 

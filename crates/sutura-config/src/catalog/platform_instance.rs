@@ -6,8 +6,13 @@
 ///
 /// Refuses only shapes that cannot be one: empty, carrying a `.` (which would itself be a path
 /// separator, so a key written with one could never match a real instance segment), or any
-/// character outside the plain, URL- and YAML-safe set a `DataHub` instance name actually uses.
-/// Whether any dataset actually carries this instance is not this type's question.
+/// character outside `[A-Za-z0-9_-]`. Whether any dataset actually carries this instance is not
+/// this type's question.
+///
+/// **Stated limit**: `[A-Za-z0-9_-]` is not verified against `DataHub`'s own instance-naming
+/// rule - it is the plain, URL- and YAML-safe subset this codebase accepts. A deployment whose
+/// `DataHub` instance tokens use a wider character set would have a real instance this type
+/// refuses to name; nothing here has checked that against a live `DataHub`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PlatformInstanceKey(String);
 

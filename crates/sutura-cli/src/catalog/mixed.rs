@@ -32,7 +32,7 @@ pub(crate) enum MixedCatalog {
     Markdown(LocalCatalog),
     Okf(sutura_catalog_okf::OkfCatalog),
     DataContract(sutura_catalog_datacontract::DataContractCatalog),
-    // Boxed: `DataHubCatalog` grew a `platform_instances: BTreeMap<String, SourceName>` field
+    // Boxed: `DataHubCatalog` grew a `platform_instances: BTreeMap<PlatformInstanceKey, SourceName>` field
     // (`github.com/telekom/sutura#2141`), which otherwise makes this the largest variant by a
     // wide margin and would size every `MixedCatalog` value - including the common ones this
     // match handles far more often - to the DataHub variant's own footprint
