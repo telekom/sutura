@@ -46,7 +46,15 @@
 //! every request - opened once, and what is left after one request is what the next gets - the same
 //! shape `sutura_domain::warehouse::deadline::Deadline` holds for a job's execution, and for the
 //! same reason: a budget opened per request lets independent timeouts sum to several times what a
-//! deployment declared. **The response-size cap is per page**, and one page is read at a time.
+//! deployment declared. **The response-size cap is per page**, and one page is read at a time. A
+//! page over the cap is not an immediate refusal: the requested count is halved and the SAME page
+//! retried, repeating down to a floor of one entity, before a [`HttpReaderError::TooLarge`]
+//! refusal names that floor's page size, the cap and the deadline -
+//! `github.com/telekom/sutura#2143`. The halved size STICKS for the rest of that entity type's
+//! scroll - every later page starts at it too, rather than re-paying the oversized request on
+//! every page - which trades one smaller page size for a read that would otherwise re-transfer an
+//! oversized page repeatedly and fail the shared deadline outright on a deployment whose typical
+//! entity is large but whose single largest is still under the cap.
 //! **Stated limit: nothing bounds the bytes across pages.** What a read keeps is bounded by
 //! [`PageLimits`]' entity bound, and the bytes it transfers by the deadline.
 //!
@@ -169,9 +177,19 @@ pub enum HttpReaderError {
         status: u16,
         detail: EndpointMessage,
     },
-    /// The page was larger than the cap this reader will read.
-    #[error("the {entity} page was larger than the {cap}-byte cap this reader will read")]
-    TooLarge { entity: &'static str, cap: u64 },
+    /// The page was larger than the cap this reader will read, even after halving the requested
+    /// page size down to one entity - there is no smaller request left to retry with.
+    #[error(
+        "the {entity} page was larger than the {max_response_bytes}-byte max_response_bytes cap \
+         this reader will read, even at a page size of {page_size}, within the shared \
+         {deadline_seconds}-second deadline_seconds"
+    )]
+    TooLarge {
+        entity: &'static str,
+        max_response_bytes: u64,
+        page_size: usize,
+        deadline_seconds: u64,
+    },
     /// The page was not a JSON document.
     #[error("the {entity} page was not a JSON document")]
     NotADocument {
@@ -333,7 +351,14 @@ impl HttpAspectReader {
     ///
     /// `pager` names the page size (`count`) and the `scrollId`. The scroll id is the service's own
     /// text, so it is percent-encoded into the query rather than spliced into the URL.
-    fn fetch(&self, budget: Budget, entity: &'static str, aspects: &[&str], pager: &Pager) -> Result<Value, HttpReaderError> {
+    fn fetch(
+        &self,
+        budget: Budget,
+        entity: &'static str,
+        aspects: &[&str],
+        pager: &Pager,
+        count: usize,
+    ) -> Result<Value, HttpReaderError> {
         let left = budget.remaining().ok_or(HttpReaderError::DeadlineSpent {
             entity,
             budget_seconds: self.bounds.timeout().as_secs(),
@@ -343,11 +368,7 @@ impl HttpAspectReader {
             .map(|aspect| format!("aspects={aspect}"))
             .collect::<Vec<_>>()
             .join("&");
-        let url = format!(
-            "{}/openapi/v3/entity/{entity}?{query}&count={}",
-            self.endpoint.as_str(),
-            pager.page_size()
-        );
+        let url = format!("{}/openapi/v3/entity/{entity}?{query}&count={count}", self.endpoint.as_str());
         let mut request = self.agent.current().get(&url);
         if let Some(scroll_id) = pager.cursor() {
             request = request.query("scrollId", scroll_id);
@@ -381,7 +402,12 @@ impl HttpAspectReader {
                 cause: Box::new(cause),
             })?;
         if text.len() as u64 > cap {
-            return Err(HttpReaderError::TooLarge { entity, cap });
+            return Err(HttpReaderError::TooLarge {
+                entity,
+                max_response_bytes: cap,
+                page_size: count,
+                deadline_seconds: self.bounds.timeout().as_secs(),
+            });
         }
         if !status.is_success() {
             return Err(HttpReaderError::Refused {
@@ -428,8 +454,46 @@ impl HttpAspectReader {
             })
     }
 
+    /// Requests one page, halving `count` in place on a [`HttpReaderError::TooLarge`] refusal
+    /// until it fits the cap or reaches one entity - `github.com/telekom/sutura#2143`. `count`
+    /// is the caller's own running page size, carried in from the page before: once a page halves,
+    /// every later page in the same scroll starts AT the halved size rather than re-paying the
+    /// oversized request every time. A deployment whose single largest entity alone exceeds
+    /// `max_response_bytes` gets the typed refusal at the floor of one, naming the page size, the
+    /// cap and the deadline, rather than a silent truncation.
+    fn fetch_within_cap(
+        &self,
+        budget: Budget,
+        entity: &'static str,
+        aspects: &[&str],
+        pager: &Pager,
+        count: &mut usize,
+    ) -> Result<Value, HttpReaderError> {
+        debug_assert!(*count >= 1, "a page size of zero has nothing left to halve");
+        // A `usize` halves to 1 in at most `usize::BITS` steps, so that many attempts is a true
+        // upper bound, not a guess - the loop below still exits on the first fit or refusal and
+        // almost never spends more than a handful. `result` starts holding the first attempt so
+        // the bound is reachable without an `unreachable!` after it: at `count == 1` the match
+        // below can never take the halving arm again, so the last iteration always returns.
+        let mut result = self.fetch(budget, entity, aspects, pager, *count);
+        for _attempt in 1..usize::BITS {
+            let before = *count;
+            match result {
+                Err(HttpReaderError::TooLarge { .. }) if *count > 1 => {
+                    *count = count.div_ceil(2);
+                    debug_assert!(*count < before, "halving must strictly shrink the page size");
+                    result = self.fetch(budget, entity, aspects, pager, *count);
+                }
+                _ => return result,
+            }
+        }
+        result
+    }
+
     /// Follows one entity type's `scrollId` to the last page, handing each page's entities to
-    /// `take`. The list is whole or the read is refused - see [`Pager`].
+    /// `take`. The list is whole or the read is refused - see [`Pager`]. `count` starts at the
+    /// reader's configured page size and only ever shrinks across the scroll: a page that halves
+    /// to fit the cap makes every later page in this same read start at that smaller size too.
     fn read_pages(
         &self,
         budget: Budget,
@@ -438,8 +502,9 @@ impl HttpAspectReader {
         mut take: impl FnMut(&[Value]) -> Result<(), HttpReaderError>,
     ) -> Result<(), HttpReaderError> {
         let mut pager = Pager::new(self.limits);
+        let mut count = pager.page_size();
         loop {
-            let page = self.fetch(budget, entity, aspects, &pager)?;
+            let page = self.fetch_within_cap(budget, entity, aspects, &pager, &mut count)?;
             let entities = Self::entities(&page, entity)?;
             take(entities)?;
             let report = Self::report(&page, entities.len(), entity)?;
