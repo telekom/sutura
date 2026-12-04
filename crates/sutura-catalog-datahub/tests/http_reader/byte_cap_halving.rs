@@ -113,13 +113,13 @@ fn a_halved_page_size_carries_into_the_next_page_of_the_same_scroll() {
         "page 1 at count=2 (oversized), its retry at count=1, page 2 at count=1, then relationships and metrics read empty"
     );
     assert!(
-        requests[1].request_line().contains("count=1"),
-        "page 1's halved retry asked for count=1, got: {}",
+        requests[1].request_line().contains("count=1&") || requests[1].request_line().contains("count=1 "),
+        "page 1's halved retry asked for count=1 exactly, got: {}",
         requests[1].request_line()
     );
     assert!(
-        requests[2].request_line().contains("count=1"),
-        "page 2 started at the carried-over halved count=1 directly, got: {}",
+        requests[2].request_line().contains("count=1&") || requests[2].request_line().contains("count=1 "),
+        "page 2 started at the carried-over halved count=1 exactly, got: {}",
         requests[2].request_line()
     );
     assert_eq!(snapshot.datasets().len(), 2, "both pages' one dataset each was read");
@@ -145,4 +145,8 @@ fn halving_works_for_a_declared_cap_other_than_the_default() {
     let text = format!("{}", http_cause(&error));
     assert!(text.contains(&format!("{CAP}-byte max_response_bytes")), "got: {text}");
     assert!(text.contains("page size of 1"), "got: {text}");
+    assert!(
+        text.contains("deadline_seconds"),
+        "the refusal must name deadline_seconds literally, got: {text}"
+    );
 }

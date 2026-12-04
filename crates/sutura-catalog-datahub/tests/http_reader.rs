@@ -92,11 +92,23 @@ mod tests {
             .unwrap_or_else(|| panic!("the boxed cause is this reader's own error type: {cause}"))
     }
 
+    /// Shared assertion for the two byte-cap halving-to-refusal cells below: `TooLarge`'s `Display`
+    /// text names `max_response_bytes`, the floor page size, and `deadline_seconds`.
+    fn assert_too_large_text(error: &DataHubError, cap: u64, page_size: usize) {
+        let text = format!("{}", http_cause(error));
+        assert!(text.contains(&format!("{cap}-byte max_response_bytes")), "got: {text}");
+        assert!(text.contains(&format!("page size of {page_size}")), "got: {text}");
+        assert!(
+            text.contains("deadline_seconds"),
+            "must name deadline_seconds literally, got: {text}"
+        );
+    }
+
     /// **The bearer is sent on every one of the three requests.**
     ///
-    /// RED/GREEN mutation: delete `HttpAspectReader::bearer`'s call site (the `.header("authorization", ..)`
-    /// line in `fetch`) - the fake server still answers (it does not itself check the header), but
-    /// every captured `authorization` becomes `None` and this assertion goes red.
+    /// RED/GREEN mutation: delete `HttpAspectReader::bearer`'s call site (the `.header("authorization", ..)` line
+    /// in `fetch`) - the fake server still answers (it does not itself check the header), but every captured
+    /// `authorization` becomes `None` and this assertion goes red.
     /// **A proxy the environment names never carries the plaintext loopback read.**
     #[test]
     fn an_environment_proxy_never_carries_the_plaintext_loopback_read() {
@@ -130,9 +142,9 @@ mod tests {
 
     /// **A 401 is a typed refusal, and `DataHub`'s own response text never reaches `Display` or `Debug`.**
     ///
-    /// RED/GREEN mutation: have the `#[error(...)]` on `HttpReaderError::Refused` interpolate `detail`
-    /// (it would first need `EndpointMessage` to grow a `Display` impl, which is itself the guard this
-    /// test backs up) - this assertion catches the marker text reaching either rendering.
+    /// RED/GREEN mutation: have the `#[error(...)]` on `HttpReaderError::Refused` interpolate `detail` (it would
+    /// first need `EndpointMessage` to grow a `Display` impl, which is itself the guard this test backs up) - this
+    /// assertion catches the marker text reaching either rendering.
     #[test]
     fn a_401_is_a_typed_refusal_naming_no_endpoint_text() {
         const MARKER: &str = "do-not-leak-this-marker";
@@ -157,10 +169,16 @@ mod tests {
         );
     }
 
-    /// **A response over `max_response_bytes` is retried at half the requested page size, down to a
-    /// floor of one entity, before the cap refuses it** - `github.com/telekom/sutura#2143`.
-    /// `Weakens-Test`: the base body's single scripted answer assumed an immediate refusal, which
-    /// this reader no longer performs.
+    /// **A response over `max_response_bytes` is retried at half the requested page size, down to a floor of one
+    /// entity, before the cap refuses it** - `github.com/telekom/sutura#2143`. `Weakens-Test`: the base body's
+    /// single scripted answer assumed an immediate refusal, which this reader no longer performs; the retry is the
+    /// new behaviour under test. The oversized body is one byte past `CAP`, not JSON, deliberately: the length
+    /// check in `fetch` runs BEFORE the JSON decode, so the refusal (and the retry before it) fires on size alone -
+    /// still inside `fetch`'s own backstop limit (`cap` plus a margin): a body landing exactly ON a limit set to
+    /// `cap + 1` failed the read outright on this `ureq` version, so `fetch` never relies on that library's own
+    /// boundary behaviour; this test's explicit length check is what is under test. RED/GREEN mutation: delete the
+    /// `if text.len() as u64 > cap { return Err(TooLarge ..) }` check in `fetch` - the oversized body would then
+    /// reach `serde_json::from_str` instead of halving or refusing, and this assertion goes red.
     #[test]
     fn a_response_over_the_cap_is_refused() {
         const CAP: u64 = 16;
@@ -176,40 +194,7 @@ mod tests {
             "expected a dataset TooLarge refusal, got: {}",
             http_cause(&error)
         );
-        let text = format!("{}", http_cause(&error));
-        assert!(text.contains(&format!("{CAP}-byte max_response_bytes")), "got: {text}");
-        assert!(text.contains("page size of 1"), "got: {text}");
-    }
-
-    /// **The same halving-to-refusal cell, on a page after the first.** `Weakens-Test`: the base
-    /// body's single second-page answer assumed an immediate refusal, which this reader now
-    /// retries at a halved size before performing.
-    #[test]
-    fn a_page_after_the_first_over_the_cap_is_refused() {
-        const CAP: u64 = 512;
-        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
-        let server = FakeServer::start(vec![
-            Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)),
-            oversized(),
-            oversized(),
-        ]);
-        let error = reader(&server, 10, CAP)
-            .with_page_limits(two_per_page())
-            .read()
-            .expect_err("an oversized second page is refused even at the halved floor");
-        assert!(
-            matches!(http_cause(&error), HttpReaderError::TooLarge { entity: "dataset", .. }),
-            "expected a dataset TooLarge refusal, got: {}",
-            http_cause(&error)
-        );
-        let text = format!("{}", http_cause(&error));
-        assert!(text.contains(&format!("{CAP}-byte max_response_bytes")), "got: {text}");
-        assert!(text.contains("page size of 1"), "got: {text}");
-        assert_eq!(
-            server.finish().len(),
-            3,
-            "the first page fit the cap, and the second was retried once (count 2 then 1) before refusing"
-        );
+        assert_too_large_text(&error, CAP, 1);
     }
 
     /// **A body that is not UTF-8 is refused as unreadable, not as unreached.**
@@ -240,15 +225,15 @@ mod tests {
 
     /// **The decoded snapshot certifies the same `Measure` the recorded fixture does.**
     ///
-    /// This is issue #202's own question, answered over the wire instead of over a recorded string:
-    /// the metric page's shape is the one `tests/provisioned.rs` measured live, and the dataset/
-    /// relationship pages are this test's own (`docs/adr/0016`-schema, unmeasured - see
-    /// `crates/sutura-catalog-datahub/src/http.rs`'s module header).
+    /// This is issue #202's own question, answered over the wire instead of over a recorded string: the metric
+    /// page's shape is the one `tests/provisioned.rs` measured live, and the dataset/relationship pages are this
+    /// test's own (`docs/adr/0016`-schema, unmeasured - see `crates/sutura-catalog-datahub/src/http.rs`'s module
+    /// header).
     ///
-    /// RED/GREEN mutation: swap the JSON-pointer path `harvest_metric` reads the scalar from
-    /// (`values[0]["string"]`) for the wrong index or key - the certified `Measure` then either goes
-    /// missing (`UnknownMeasureColumn`/decode failure) or, if the fake carried a second bogus value,
-    /// decodes the wrong document - either way this equality goes red.
+    /// RED/GREEN mutation: swap the JSON-pointer path `harvest_metric` reads the scalar from (`values[0]["string"]`)
+    /// for the wrong index or key - the certified `Measure` then either goes missing (`UnknownMeasureColumn`/decode
+    /// failure) or, if the fake carried a second bogus value, decodes the wrong document - either way this equality
+    /// goes red.
     #[test]
     fn the_decoded_metric_equals_the_fixtures_certified_measure() {
         let server = FakeServer::start(happy_path_answers());
@@ -285,14 +270,14 @@ mod tests {
         );
     }
 
-    /// **A schema field's `nativeDataType`/`description`/`isPartOfKey` map into the model's own
-    /// column - over the REAL reader, not the fixture.** A review found this had no test: every
-    /// existing `dataset_page()`-based cell served fields with `fieldPath` alone, so a mutation
-    /// dropping `harvest_dataset`'s new column-metadata block entirely stayed green.
+    /// **A schema field's `nativeDataType`/`description`/`isPartOfKey` map into the model's own column - over the
+    /// REAL reader, not the fixture.** A review found this had no test: every existing `dataset_page()`-based cell
+    /// served fields with `fieldPath` alone, so a mutation dropping `harvest_dataset`'s new column-metadata block
+    /// entirely stayed green.
     ///
-    /// RED/GREEN mutation: in `harvest_dataset`, replace the `for field in fields` loop's body with
-    /// nothing (never populate `column_metadata`/`primary_key`) - this test's three assertions go
-    /// red one at a time as each is removed.
+    /// RED/GREEN mutation: in `harvest_dataset`, replace the `for field in fields` loop's body with nothing (never
+    /// populate `column_metadata`/`primary_key`) - this test's three assertions go red one at a time as each is
+    /// removed.
     #[test]
     fn a_schema_fields_type_description_and_key_flag_map_into_the_model_over_http() {
         let mut dataset = dataset_page();
@@ -410,16 +395,16 @@ mod tests {
         );
     }
 
-    /// **A dataset whose platform the composition root declares no source for is refused BY NAME at
-    /// load, not run silently.** This catalog maps only `bigquery`; the served dataset entity's URN
-    /// names `postgres`, so `DataHubCatalog::load` must refuse with `UnknownPlatform { platform:
-    /// "postgres", .. }` rather than guess where that model reads from (`docs/adr/0016` decision 5).
-    /// The reader serves every page - the refusal happens in the catalog's own source mapping, not
-    /// in the wire read, which is why all three pages stay on the happy path.
+    /// **A dataset whose platform the composition root declares no source for is refused BY NAME at load, not run
+    /// silently.** This catalog maps only `bigquery`; the served dataset entity's URN names `postgres`, so
+    /// `DataHubCatalog::load` must refuse with `UnknownPlatform { platform: "postgres", .. }` rather than guess
+    /// where that model reads from (`docs/adr/0016` decision 5). The reader serves every page - the refusal
+    /// happens in the catalog's own source mapping, not in the wire read, which is why all three pages stay on the
+    /// happy path.
     ///
-    /// RED/GREEN mutation: have `split_dataset_urn` return `"bigquery"` for any non-empty platform
-    /// segment - the `postgres` entity would then harvest as a `bigquery` dataset, the catalog would
-    /// map a source for it, and the load would SUCCEED where this cell demands a refusal.
+    /// RED/GREEN mutation: have `split_dataset_urn` return `"bigquery"` for any non-empty platform segment - the
+    /// `postgres` entity would then harvest as a `bigquery` dataset, the catalog would map a source for it, and
+    /// the load would SUCCEED where this cell demands a refusal.
     #[test]
     fn a_postgres_platform_dataset_is_refused_with_unknown_platform() {
         let mut dataset = dataset_page();
@@ -450,18 +435,16 @@ mod tests {
 
     /// **One shared deadline across every request of a read, not one per request.**
     ///
-    /// A one-second budget and a first response delayed past it: the second request
-    /// (`semanticModel`) must never be attempted at all, because nothing is left of the shared
-    /// budget - it is refused as `DeadlineSpent`, not as a slow-but-independent second timeout.
-    /// Asserted by NAME rather than by wall clock alone, so a mutation that widens each request's
-    /// own timeout back to the full budget (rather than what is left of it) is caught even though
-    /// both shapes eventually fail: a widened per-request timeout would instead reach a connection
-    /// refusal once the fake server's single scripted answer is exhausted.
+    /// A one-second budget and a first response delayed past it: the second request (`semanticModel`) must never
+    /// be attempted at all, because nothing is left of the shared budget - it is refused as `DeadlineSpent`, not as
+    /// a slow-but-independent second timeout. Asserted by NAME rather than by wall clock alone, so a mutation that
+    /// widens each request's own timeout back to the full budget (rather than what is left of it) is caught even
+    /// though both shapes eventually fail: a widened per-request timeout would instead reach a connection refusal
+    /// once the fake server's single scripted answer is exhausted.
     ///
     /// RED/GREEN mutation: in `HttpAspectReader::fetch`, replace `budget.remaining()` with
-    /// `Some(self.bounds.timeout())` - the pre-flight `DeadlineSpent` check can no longer fire, and
-    /// this test's variant assertion goes red (the second request is attempted and refused some
-    /// other way instead).
+    /// `Some(self.bounds.timeout())` - the pre-flight `DeadlineSpent` check can no longer fire, and this test's
+    /// variant assertion goes red (the second request is attempted and refused some other way instead).
     #[test]
     fn the_shared_deadline_is_honoured_across_requests() {
         let server = FakeServer::start(vec![Scripted::delayed(&dataset_page(), Duration::from_millis(1200))]);
@@ -610,15 +593,14 @@ mod tests {
 
     /// **More empty pages in a row than the reader's declared allowance is refused, not followed
     /// forever.** [`HttpAspectReader::new`] raises the allowance above `PageLimits`' zero default to
-    /// `MAX_CONSECUTIVE_EMPTY`, to ride out `DataHub`'s aspect-filtered scroll - but a raised
-    /// allowance is still a bound, not licence to follow an advancing cursor forever. This test
-    /// configures a small allowance via `with_page_limits` so it does not need a thousand fake
-    /// answers; `sutura-http-client`'s own unit test
-    /// `the_named_datahub_allowance_admits_its_full_count_and_refuses_one_more` covers the real
-    /// 1000-page default this reader actually ships.
+    /// `MAX_CONSECUTIVE_EMPTY`, to ride out `DataHub`'s aspect-filtered scroll - but a raised allowance is still a
+    /// bound, not licence to follow an advancing cursor forever. This test configures a small allowance via
+    /// `with_page_limits` so it does not need a thousand fake answers; `sutura-http-client`'s own unit test
+    /// `the_named_datahub_allowance_admits_its_full_count_and_refuses_one_more` covers the real 1000-page default
+    /// this reader actually ships.
     ///
-    /// RED/GREEN mutation: delete `Pager::advance`'s no-progress refusal - all three empty pages
-    /// would be followed and this read would not be refused.
+    /// RED/GREEN mutation: delete `Pager::advance`'s no-progress refusal - all three empty pages would be followed
+    /// and this read would not be refused.
     #[test]
     fn a_page_with_no_progress_is_refused() {
         const ALLOWANCE: usize = 2;
@@ -668,12 +650,11 @@ mod tests {
 
     /// **The shared deadline holds on a page after the first, not only between entity kinds.**
     ///
-    /// A one-second budget and a first `dataset` page that carries a scroll id and is delayed past it:
-    /// the second `dataset` page is never requested - it is refused as `DeadlineSpent` naming `dataset`.
-    ///
+    /// A one-second budget and a first `dataset` page that carries a scroll id and is delayed past it: the second
+    /// `dataset` page is never requested - it is refused as `DeadlineSpent` naming `dataset`.
     /// RED/GREEN mutation: in `HttpAspectReader::fetch`, give a request that carries a scroll id
-    /// `Some(self.bounds.timeout())` instead of `budget.remaining()` - the later page is dialled with a
-    /// fresh timeout and refused some other way, and this assertion goes red.
+    /// `Some(self.bounds.timeout())` instead of `budget.remaining()` - the later page is dialled with a fresh timeout
+    /// and refused some other way, and this assertion goes red.
     #[test]
     fn the_shared_deadline_is_honoured_on_a_later_page() {
         let server = FakeServer::start(vec![Scripted::delayed(
@@ -690,6 +671,38 @@ mod tests {
             http_cause(&error)
         );
         assert_eq!(server.finish().len(), 1, "the second page was never requested");
+    }
+
+    /// **A page after the first is held to the byte cap as the first is, now via the halving retry.** The first page
+    /// fits the declared cap; the second is one byte over it and is not JSON, deliberately: the length check runs
+    /// before the decode, so the refusal (and the retry before it) fires on size alone. `Weakens-Test`: the base
+    /// body's single second-page answer assumed an immediate refusal, which this reader now retries at a halved
+    /// size before performing. RED/GREEN mutation: in `fetch`, check the length only for a request that carries no
+    /// scroll id - the second page would reach the JSON decode and be refused as `NotADocument` instead.
+    #[test]
+    fn a_page_after_the_first_over_the_cap_is_refused() {
+        const CAP: u64 = 512;
+        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
+        let server = FakeServer::start(vec![
+            Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)),
+            oversized(),
+            oversized(),
+        ]);
+        let error = reader(&server, 10, CAP)
+            .with_page_limits(two_per_page())
+            .read()
+            .expect_err("an oversized second page is refused even at the halved floor");
+        assert!(
+            matches!(http_cause(&error), HttpReaderError::TooLarge { entity: "dataset", .. }),
+            "expected a dataset TooLarge refusal, got: {}",
+            http_cause(&error)
+        );
+        assert_too_large_text(&error, CAP, 1);
+        assert_eq!(
+            server.finish().len(),
+            3,
+            "the first page fit the cap, and the second was retried once (count 2 then 1) before refusing"
+        );
     }
 
     /// **A list above the entity bound is refused, never cut short.** One more metric than the bound
@@ -876,24 +889,22 @@ mod tests {
         );
     }
 
-    /// `security.outbound.transport_anchors` (`github.com/telekom/sutura#125`) over a REAL TLS
-    /// handshake - "ports get fakes, not mocked HTTP". The `FakeServer` above serves plaintext
-    /// loopback, which cannot exercise the anchors fold / verification at all; these three cells
-    /// dial a real `rustls` loopback server through the reader's OWN `ureq` agent built from a
-    /// declared bundle, and assert the SHAPE of a real handshake outcome (read completes, or is
-    /// refused). The leaf is a self-signed IP-SAN cert so server-name verification works against the
-    /// IP literal this file dials - see `tls_anchors::issue`.
+    /// `security.outbound.transport_anchors` (`github.com/telekom/sutura#125`) over a REAL TLS handshake - "ports
+    /// get fakes, not mocked HTTP". The `FakeServer` above serves plaintext loopback, which cannot exercise the
+    /// anchors fold / verification at all; these three cells dial a real `rustls` loopback server through the
+    /// reader's OWN `ureq` agent built from a declared bundle, and assert the SHAPE of a real handshake outcome
+    /// (read completes, or is refused). The leaf is a self-signed IP-SAN cert so server-name verification works
+    /// against the IP literal this file dials - see `tls_anchors::issue`.
     ///
-    /// **RED/GREEN.** `a_declared_bundle_is_trusted_and_the_read_completes` goes red if the
-    /// constructor drops its `.tls_config(..)` (the compiled-in roots refuse the self-signed peer);
-    /// `a_declared_bundle_still_refuses_an_issuer_it_does_not_name` goes red if the fold trusts a
-    /// foreign CA instead of the declared one; `absent_anchors_are_the_compiled_in_default_and_refuse_a_self_signed_peer`
-    /// goes red if an absent declaration is treated as "trust the leaf".
-    /// The TLS loopback harness itself (`Issued`, `server_config`, `Scratch`, `TlsFakeServer`) now
-    /// lives in `sutura_http_client::tls_test_support`, shared with
-    /// `sutura-catalog-openmetadata`'s identical `tls_anchors` module since issue #970's review
-    /// found the two byte-for-byte the same (`cargo xtask check-jscpd`). What stays here is this
-    /// crate's own reader constructor and every `#[test]`.
+    /// **RED/GREEN.** `a_declared_bundle_is_trusted_and_the_read_completes` goes red if the constructor drops its
+    /// `.tls_config(..)` (the compiled-in roots refuse the self-signed peer);
+    /// `a_declared_bundle_still_refuses_an_issuer_it_does_not_name` goes red if the fold trusts a foreign CA instead
+    /// of the declared one; `absent_anchors_are_the_compiled_in_default_and_refuse_a_self_signed_peer` goes red if
+    /// an absent declaration is treated as "trust the leaf". The TLS loopback harness itself (`Issued`,
+    /// `server_config`, `Scratch`, `TlsFakeServer`) now lives in `sutura_http_client::tls_test_support`, shared
+    /// with `sutura-catalog-openmetadata`'s identical `tls_anchors` module since issue #970's review found the two
+    /// byte-for-byte the same (`cargo xtask check-jscpd`). What stays here is this crate's own reader constructor
+    /// and every `#[test]`.
     mod tls_anchors {
         use sutura_http_client::tls_test_support::{Issued, Scratch, TlsFakeServer, declared_anchors, issue};
 

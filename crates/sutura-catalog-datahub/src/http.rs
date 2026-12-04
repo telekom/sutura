@@ -179,8 +179,8 @@ pub enum HttpReaderError {
     /// page size down to one entity - there is no smaller request left to retry with.
     #[error(
         "the {entity} page was larger than the {max_response_bytes}-byte max_response_bytes cap \
-         this reader will read, even at a page size of {page_size}, within the {deadline_seconds}-\
-         second deadline"
+         this reader will read, even at a page size of {page_size}, within the shared \
+         {deadline_seconds}-second deadline_seconds"
     )]
     TooLarge {
         entity: &'static str,
@@ -467,12 +467,25 @@ impl HttpAspectReader {
         pager: &Pager,
         count: &mut usize,
     ) -> Result<Value, HttpReaderError> {
-        loop {
-            match self.fetch(budget, entity, aspects, pager, *count) {
-                Err(HttpReaderError::TooLarge { .. }) if *count > 1 => *count = count.div_ceil(2),
-                result => return result,
+        debug_assert!(*count >= 1, "a page size of zero has nothing left to halve");
+        // A `usize` halves to 1 in at most `usize::BITS` steps, so that many attempts is a true
+        // upper bound, not a guess - the loop below still exits on the first fit or refusal and
+        // almost never spends more than a handful. `result` starts holding the first attempt so
+        // the bound is reachable without an `unreachable!` after it: at `count == 1` the match
+        // below can never take the halving arm again, so the last iteration always returns.
+        let mut result = self.fetch(budget, entity, aspects, pager, *count);
+        for _attempt in 1..usize::BITS {
+            let before = *count;
+            match result {
+                Err(HttpReaderError::TooLarge { .. }) if *count > 1 => {
+                    *count = count.div_ceil(2);
+                    debug_assert!(*count < before, "halving must strictly shrink the page size");
+                    result = self.fetch(budget, entity, aspects, pager, *count);
+                }
+                _ => return result,
             }
         }
+        result
     }
 
     /// Follows one entity type's `scrollId` to the last page, handing each page's entities to
