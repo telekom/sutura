@@ -43,7 +43,7 @@ pub(crate) fn catalog_status(args: &[String]) -> ExitCode {
 }
 
 /// The I/O half of [`catalog_status`]: opens and loads the declared catalog tree and reads back its
-/// status. Split out so [`render_catalog_status`] - the formatting half - is unit-testable against a
+/// status. Split out so [`render_catalog_status_with_per_catalog`] - the formatting half - is unit-testable against a
 /// status built by hand, with no settings or catalog to open.
 type CatalogStatusLoad = Result<
     (
@@ -70,7 +70,7 @@ fn catalog_status_load() -> CatalogStatusLoad {
 /// JSON object when `json` is set. Never includes a trailing newline; the caller's `println!` adds
 /// exactly one.
 ///
-/// `github.com/telekom/sutura#2147`: pulled out of [`render_catalog_status`] under a new name - a
+/// `github.com/telekom/sutura#2147`: pulled out of `render_catalog_status` under a new name - a
 /// `Mixed` deployment's per-catalog breakdown - rather than widening that function's own signature,
 /// so every pre-existing caller and test of `render_catalog_status` stays byte-identical to main.
 fn render_catalog_status_with_per_catalog(
