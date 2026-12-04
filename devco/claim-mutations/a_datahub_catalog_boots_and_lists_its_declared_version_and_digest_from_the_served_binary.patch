@@ -5,7 +5,7 @@
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
 +    use sutura_domain::pinned::DefinitionVersion;
- 
+
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
 @@ -888,7 +889,12 @@ fn open_one_datahub_catalog(
