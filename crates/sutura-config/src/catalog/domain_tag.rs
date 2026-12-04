@@ -1,19 +1,13 @@
 //! The `urn:li:domain:...` and `urn:li:tag:...` values `catalogs[].domains`/`.tags` (and their
 //! `exclude_*` counterparts) write - `github.com/telekom/sutura#2144`.
 
-/// Characters a Lucene query (which `#2148` builds these urns into) treats as syntax: whitespace
-/// would close a clause early, and `+ - && || ! ( ) { } [ ] ^ " ~ * ? : \ /` are Lucene's own
-/// special characters. A legitimate `DataHub` urn never contains any of them, so refusing them
-/// here is not a restriction on top of the namespace check - it is the same check applied past
-/// the prefix instead of stopping at it.
-fn contains_lucene_metacharacter(value: &str) -> bool {
-    value.chars().any(|ch| {
-        ch.is_whitespace()
-            || matches!(
-                ch,
-                '+' | '-' | '&' | '|' | '!' | '(' | ')' | '{' | '}' | '[' | ']' | '^' | '"' | '~' | '*' | '?' | ':' | '\\' | '/'
-            )
-    })
+/// Characters that cannot plausibly appear in a written `DataHub` urn segment at all: whitespace
+/// (which would close a Lucene clause early once `#2148` builds this value into a query) and
+/// ASCII control characters. `DataHub` urns routinely contain `-` (UUIDs), `:` (the urn's own
+/// separator) and other punctuation that IS legal here - escaping those for the Lucene query is
+/// `#2148`'s `escape_lucene`'s job, not a reason to refuse them at parse time.
+fn contains_unsafe_character(value: &str) -> bool {
+    value.chars().any(|ch| ch.is_whitespace() || ch.is_control())
 }
 
 /// A `urn:li:domain:...` value.
@@ -29,10 +23,10 @@ pub enum InvalidDomainUrn {
     /// `DataHub` domain urns are always `urn:li:domain:...` - anything else cannot be one.
     #[error("it does not start with `urn:li:domain:`")]
     WrongNamespace,
-    /// Whitespace or a Lucene metacharacter after the `urn:li:domain:` prefix - `#2148` builds
-    /// this value into a Lucene query, so a value a plausible urn would never contain anyway
-    /// (e.g. `urn:li:domain:a OR platform:x`) is refused rather than silently reinterpreted.
-    #[error("it contains whitespace or a character Lucene treats as query syntax")]
+    /// Whitespace or a control character after the `urn:li:domain:` prefix - `#2148` builds this
+    /// value into a Lucene query, so a value a plausible urn would never contain anyway (e.g.
+    /// `urn:li:domain:a OR platform:x`) is refused rather than silently reinterpreted.
+    #[error("it contains whitespace or a control character")]
     UnsafeCharacter,
 }
 
@@ -46,7 +40,7 @@ impl DomainUrn {
         let Some(rest) = trimmed.strip_prefix("urn:li:domain:") else {
             return Err(InvalidDomainUrn::WrongNamespace);
         };
-        if contains_lucene_metacharacter(rest) {
+        if contains_unsafe_character(rest) {
             return Err(InvalidDomainUrn::UnsafeCharacter);
         }
         Ok(Self(String::from(trimmed)))
@@ -78,9 +72,9 @@ pub enum InvalidTagUrn {
     /// `DataHub` tag urns are always `urn:li:tag:...` - anything else cannot be one.
     #[error("it does not start with `urn:li:tag:`")]
     WrongNamespace,
-    /// Whitespace or a Lucene metacharacter after the `urn:li:tag:` prefix - see
+    /// Whitespace or a control character after the `urn:li:tag:` prefix - see
     /// [`InvalidDomainUrn::UnsafeCharacter`], its exact counterpart.
-    #[error("it contains whitespace or a character Lucene treats as query syntax")]
+    #[error("it contains whitespace or a control character")]
     UnsafeCharacter,
 }
 
@@ -94,7 +88,7 @@ impl TagUrn {
         let Some(rest) = trimmed.strip_prefix("urn:li:tag:") else {
             return Err(InvalidTagUrn::WrongNamespace);
         };
-        if contains_lucene_metacharacter(rest) {
+        if contains_unsafe_character(rest) {
             return Err(InvalidTagUrn::UnsafeCharacter);
         }
         Ok(Self(String::from(trimmed)))
@@ -118,27 +112,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_domain_urn_with_a_lucene_injection_after_the_prefix_is_refused() {
-        for bad in [
-            "urn:li:domain:a OR platform:x",
-            "urn:li:domain:a\"b",
-            "urn:li:domain:a*",
-            "urn:li:domain:a b",
-        ] {
+    fn a_domain_urn_with_whitespace_or_a_control_character_after_the_prefix_is_refused() {
+        for bad in ["urn:li:domain:a OR platform:x", "urn:li:domain:a\tb", "urn:li:domain:a\nb"] {
             assert_eq!(DomainUrn::parse(bad), Err(InvalidDomainUrn::UnsafeCharacter), "{bad}");
         }
     }
 
     #[test]
-    fn a_tag_urn_with_a_lucene_injection_after_the_prefix_is_refused() {
-        for bad in [
-            "urn:li:tag:a OR platform:x",
-            "urn:li:tag:a\"b",
-            "urn:li:tag:a*",
-            "urn:li:tag:a b",
-        ] {
+    fn a_tag_urn_with_whitespace_or_a_control_character_after_the_prefix_is_refused() {
+        for bad in ["urn:li:tag:a OR platform:x", "urn:li:tag:a\tb", "urn:li:tag:a\nb"] {
             assert_eq!(TagUrn::parse(bad), Err(InvalidTagUrn::UnsafeCharacter), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_uuid_domain_urn_and_a_hyphenated_tag_are_accepted() {
+        DomainUrn::parse("urn:li:domain:3e4b6f2a-1c9d-4a3e-8f3b-2d7c6a5e9b10").unwrap();
+        TagUrn::parse("urn:li:tag:pii-sensitive").unwrap();
     }
 
     #[test]
