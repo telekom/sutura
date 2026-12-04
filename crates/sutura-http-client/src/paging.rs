@@ -68,6 +68,13 @@ impl PageLimits {
         self
     }
 
+    /// Changes only the requested page size while preserving the entity and empty-page bounds.
+    #[must_use]
+    pub const fn with_page_size(mut self, page_size: usize) -> Self {
+        self.page_size = page_size;
+        self
+    }
+
     #[inline]
     #[must_use]
     pub const fn page_size(self) -> usize {
@@ -169,6 +176,11 @@ impl Pager {
     #[must_use]
     pub const fn page_size(&self) -> usize {
         self.limits.page_size
+    }
+
+    /// Adapts the next request without resetting cursor accounting.
+    pub const fn set_page_size(&mut self, page_size: usize) {
+        self.limits.page_size = page_size;
     }
 
     /// Accounts for one page. `Ok(true)` asks for [`Self::cursor`] next, `Ok(false)` ends the list.

@@ -437,7 +437,16 @@ impl HttpAspectReader {
     ) -> Result<(), HttpReaderError> {
         let mut pager = Pager::new(self.limits);
         loop {
-            let page = self.fetch(budget, entity, aspects, &pager)?;
+            let page = match self.fetch(budget, entity, aspects, &pager) {
+                Ok(page) => page,
+                Err(HttpReaderError::TooLarge { .. })
+                    if self.bounds.max_response_bytes() == DEFAULT_MAX_RESPONSE_BYTES && pager.page_size() > 1 =>
+                {
+                    pager.set_page_size(pager.page_size().div_ceil(2));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let entities = Self::entities(&page, entity)?;
             take(entities)?;
             let report = Self::report(&page, entities.len(), entity)?;

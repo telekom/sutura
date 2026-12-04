@@ -621,12 +621,10 @@ where
     /// half is empty is the crate header's subject.
     fn capabilities() -> MetadataCapabilities {
         MetadataCapabilities::of(
-            DefinitionCapabilities::of([
+            DefinitionCapabilities::of_may_provide([
                 DefinitionKind::Structure,
                 DefinitionKind::Descriptions,
                 DefinitionKind::Relationships,
-            ])
-            .and_may_provide([
                 DefinitionKind::Cardinality,
                 DefinitionKind::Metrics,
                 DefinitionKind::Grains,
