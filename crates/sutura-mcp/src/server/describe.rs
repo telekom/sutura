@@ -269,7 +269,7 @@ pub(super) fn status<S>(service: &Arc<S>) -> CallToolResult
 where
     S: Surface,
 {
-    let content = CatalogStatusContent::of(&service.catalog_status());
+    let content = CatalogStatusContent::with_per_catalog(&service.catalog_status(), &service.per_catalog_status());
     let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
     result.structured_content = serde_json::to_value(&content).ok();
     result

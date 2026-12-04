@@ -50,7 +50,10 @@ const TAG: &str = "catalog";
 pub(crate) async fn status(State(state): State<ServiceState>) -> Response {
     (
         [(header::CACHE_CONTROL, "private, no-store")],
-        Json(CatalogStatusBody::of(&state.catalog_status())),
+        Json(CatalogStatusBody::with_per_catalog(
+            &state.catalog_status(),
+            &state.per_catalog_status(),
+        )),
     )
         .into_response()
 }

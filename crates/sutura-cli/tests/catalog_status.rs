@@ -106,7 +106,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "clean - this load dropped nothing\n",
+            "clean - this load dropped nothing (5 model(s) kept)\n",
             "stderr:\n{}",
             String::from_utf8_lossy(&output.stderr)
         );

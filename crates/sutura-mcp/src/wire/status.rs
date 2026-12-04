@@ -15,16 +15,59 @@ use std::collections::BTreeMap;
 pub struct CatalogStatusContent {
     total: usize,
     counts: BTreeMap<String, usize>,
+    /// How many models the composed bundle actually kept, as of the last load -
+    /// `github.com/telekom/sutura#2142`; zero alongside a nonzero `total` is the degraded state
+    /// the issue asked this surface show rather than leave inferable only from an empty catalog.
+    models: usize,
+    /// Each catalog's own model count and skip counts, for a `Mixed` deployment -
+    /// `github.com/telekom/sutura#2147`. Empty for a single-kind deployment.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    per_catalog: Vec<PerCatalogStatusContent>,
+}
+
+/// One named catalog's own slice of [`CatalogStatusContent::per_catalog`] -
+/// `github.com/telekom/sutura#2147`.
+#[derive(Debug, serde::Serialize)]
+pub struct PerCatalogStatusContent {
+    name: String,
+    total: usize,
+    counts: BTreeMap<String, usize>,
+    models: usize,
+    degraded: bool,
 }
 
 impl CatalogStatusContent {
+    #[cfg(test)]
     pub(crate) fn of(status: &sutura_domain::pinned::CatalogLoadStatus) -> Self {
+        Self::with_per_catalog(status, &[])
+    }
+
+    pub(crate) fn with_per_catalog(
+        status: &sutura_domain::pinned::CatalogLoadStatus,
+        per_catalog: &[sutura_domain::pinned::PerCatalogStatus],
+    ) -> Self {
         Self {
             total: status.total(),
             counts: status
                 .counts()
                 .iter()
                 .map(|(&reason, &count)| (String::from(reason), count))
+                .collect(),
+            models: status.models(),
+            per_catalog: per_catalog
+                .iter()
+                .map(|entry| PerCatalogStatusContent {
+                    name: String::from(entry.name()),
+                    total: entry.status().total(),
+                    counts: entry
+                        .status()
+                        .counts()
+                        .iter()
+                        .map(|(&reason, &count)| (String::from(reason), count))
+                        .collect(),
+                    models: entry.status().models(),
+                    degraded: entry.degraded(),
+                })
                 .collect(),
         }
     }
@@ -33,12 +76,22 @@ impl CatalogStatusContent {
     /// `OutcomeContent::as_text` gives: a client that only renders content blocks must still see
     /// something.
     pub(crate) fn as_text(&self) -> String {
-        let mut out = format!("total: {}", self.total);
+        let mut out = format!("total: {}\nmodels: {}", self.total, self.models);
         for (reason, count) in &self.counts {
             out.push('\n');
             out.push_str(reason);
             out.push_str(": ");
             out.push_str(&count.to_string());
+        }
+        for entry in &self.per_catalog {
+            out.push_str("\ncatalog ");
+            out.push_str(&entry.name);
+            out.push_str(": total ");
+            out.push_str(&entry.total.to_string());
+            out.push_str(" models ");
+            out.push_str(&entry.models.to_string());
+            out.push_str(" degraded ");
+            out.push_str(&entry.degraded.to_string());
         }
         out
     }
@@ -51,13 +104,29 @@ mod tests {
     #[test]
     fn a_clean_load_renders_a_total_of_zero_and_no_lines_of_its_own() {
         let content = CatalogStatusContent::of(&sutura_domain::pinned::CatalogLoadStatus::default());
-        assert_eq!(content.as_text(), "total: 0");
+        assert_eq!(content.as_text(), "total: 0\nmodels: 0");
     }
 
     #[test]
     fn dropped_elements_render_as_one_line_per_reason_sorted_by_reason() {
         let status = sutura_domain::pinned::CatalogLoadStatus::new(3, [("b_reason", 1usize), ("a_reason", 2usize)].into());
         let content = CatalogStatusContent::of(&status);
-        assert_eq!(content.as_text(), "total: 3\na_reason: 2\nb_reason: 1");
+        assert_eq!(content.as_text(), "total: 3\nmodels: 0\na_reason: 2\nb_reason: 1");
+    }
+
+    /// `github.com/telekom/sutura#2142`: a zero-model load is visible here, alongside the skip
+    /// counts, rather than only inferable from an empty `GET /catalog`.
+    #[test]
+    fn a_zero_model_load_names_its_own_model_count() {
+        let status = sutura_domain::pinned::CatalogLoadStatus::default().with_model_count(0);
+        let content = CatalogStatusContent::of(&status);
+        assert_eq!(content.as_text(), "total: 0\nmodels: 0");
+    }
+
+    #[test]
+    fn a_kept_model_count_renders_alongside_the_total() {
+        let status = sutura_domain::pinned::CatalogLoadStatus::default().with_model_count(7);
+        let content = CatalogStatusContent::of(&status);
+        assert_eq!(content.as_text(), "total: 0\nmodels: 7");
     }
 }

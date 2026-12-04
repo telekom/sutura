@@ -273,6 +273,17 @@ pub trait Surface: Send + Sync + 'static {
     fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
         let _: sutura_domain::pinned::CatalogLoadStatus = status;
     }
+
+    /// Each catalog's own model count and load status for a `Mixed` deployment - `#2142` follow-up.
+    /// **Default: empty.**
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        Vec::new()
+    }
+
+    /// Records what [`Self::per_catalog_status`] now returns. **Default: no-op.**
+    fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+        let _: Vec<sutura_domain::pinned::PerCatalogStatus> = status;
+    }
 }
 
 /// A typed error, owned, with its type erased and its `#[source]` chain intact.
@@ -380,19 +391,7 @@ pub enum SurfaceFailure {
     },
 }
 
-impl SurfaceFailure {
-    /// The variant's spelling, for the audit record.
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match *self {
-            Self::Compile { .. } => "compile",
-            Self::Warehouse { .. } => "warehouse",
-            Self::Broker { .. } => "broker",
-            Self::NotLinked { .. } => "not_linked",
-            Self::Miswired { .. } => "miswired",
-        }
-    }
-}
+mod failure;
 
 /// What a refresh did to the served bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,6 +526,9 @@ pub struct LocalService<W, S, B, C> {
         reason = "the read lock only clones one small value and the write lock only stores one, and neither is held across an await point - `definitions`'s own reason"
     )]
     catalog_status: std::sync::RwLock<sutura_domain::pinned::CatalogLoadStatus>,
+    /// Per-entry detail for a mixed-kind deployment - see [`Surface::per_catalog_status`].
+    #[expect(clippy::disallowed_types, reason = "mirrors `catalog_status` above")]
+    per_catalog_status: std::sync::RwLock<Vec<sutura_domain::pinned::PerCatalogStatus>>,
     warehouses: Warehouses<W>,
     /// Run over a refreshed bundle before its anchors; `None` where boot ran no pre-flight.
     adoption_gate: Option<AdoptionGate<W>>,
@@ -624,6 +626,10 @@ where
         }
         let pinned =
             crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Composition { cause })?;
+        // `github.com/telekom/sutura#2142`: attached only here, after assembly held, rather than per
+        // catalog - the model count a dropped-everything load actually kept is a property of the
+        // composed bundle, not of any one contributor's own drop bookkeeping.
+        let status = status.with_model_count(pinned.definitions().models().len());
         let service = Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)?;
         *service.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
         Ok(service)
@@ -648,9 +654,12 @@ where
         let definitions = std::sync::RwLock::new(definitions);
         #[expect(clippy::disallowed_types, reason = "see the field's own note")]
         let catalog_status = std::sync::RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default());
+        #[expect(clippy::disallowed_types, reason = "see the field's own note")]
+        let per_catalog_status = std::sync::RwLock::new(Vec::new());
         Ok(Self {
             definitions,
             catalog_status,
+            per_catalog_status,
             warehouses,
             adoption_gate: None,
             sink,
@@ -960,6 +969,14 @@ where
     fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
         *self.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
     }
+
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.per_catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+        *self.per_catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+    }
 }
 
 impl<W, S, B, C> LocalService<W, S, B, C> {
@@ -974,17 +991,7 @@ impl<W, S, B, C> LocalService<W, S, B, C> {
     }
 }
 
-impl<W, S, B, C> core::fmt::Debug for LocalService<W, S, B, C> {
-    /// Hand-written because a warehouse adapter need not be `Debug`, and because printing a bundle
-    /// into a log is a page of definitions for no benefit. The digest identifies it.
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let snapshot = self.snapshot();
-        f.debug_struct("LocalService")
-            .field("definition_version", &snapshot.get().version())
-            .field("definition_digest", &snapshot.get().digest())
-            .finish_non_exhaustive()
-    }
-}
+mod debug;
 
 #[cfg(test)]
 mod tests;

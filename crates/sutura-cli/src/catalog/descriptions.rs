@@ -89,7 +89,11 @@ pub(super) fn open(
             let mut attached = 0usize;
             let mut replacement = Vec::with_capacity(entries.len());
             for entry in std::mem::take(entries) {
-                let super::MixedEntry { precedence, catalog } = entry;
+                let super::MixedEntry {
+                    name,
+                    precedence,
+                    catalog,
+                } = entry;
                 let catalog = match catalog {
                     MixedCatalog::Rdbms(catalog) => {
                         let settings = structural
@@ -102,7 +106,11 @@ pub(super) fn open(
                     }
                     other => other,
                 };
-                replacement.push(super::MixedEntry { precedence, catalog });
+                replacement.push(super::MixedEntry {
+                    name,
+                    precedence,
+                    catalog,
+                });
             }
             *entries = replacement;
         }
