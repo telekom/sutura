@@ -13,8 +13,9 @@
 //! `Debug` and `Display`, the catalog's `Debug`, `CatalogSettings::strict` - so they build there
 //! and fail on its behaviour.
 
-use crate::catalog::InvalidCatalogSettings;
+use crate::catalog::{DataHubPlatform, DomainUrn, InvalidCatalogSettings, PlatformInstanceKey, TagUrn};
 use crate::settings::{Environment, Settings, SettingsError, SettingsLoadError, Sources};
+use sutura_domain::model::SourceName;
 
 /// A `datahub` catalog mapping the `postgres` platform to `source`, over one declared `files` source
 /// named `billing`.
@@ -192,10 +193,10 @@ fn scope_filters_absent_default_to_empty() {
     assert_eq!(catalog.exclude_environments(), Vec::<String>::new());
     assert_eq!(catalog.urn_prefixes(), Vec::<String>::new());
     assert_eq!(catalog.exclude_urn_prefixes(), Vec::<String>::new());
-    assert_eq!(catalog.domains(), Vec::<String>::new());
-    assert_eq!(catalog.exclude_domains(), Vec::<String>::new());
-    assert_eq!(catalog.tags(), Vec::<String>::new());
-    assert_eq!(catalog.exclude_tags(), Vec::<String>::new());
+    assert_eq!(catalog.domains(), []);
+    assert_eq!(catalog.exclude_domains(), []);
+    assert_eq!(catalog.tags(), []);
+    assert_eq!(catalog.exclude_tags(), []);
 }
 
 #[test]
@@ -223,10 +224,209 @@ fn scope_filters_round_trip() {
         catalog.exclude_urn_prefixes(),
         ["urn:li:dataset:(urn:li:dataPlatform:bigquery,temp".to_owned()]
     );
-    assert_eq!(catalog.domains(), ["urn:li:domain:finance".to_owned()]);
-    assert_eq!(catalog.exclude_domains(), ["urn:li:domain:scratch".to_owned()]);
-    assert_eq!(catalog.tags(), ["urn:li:tag:pii".to_owned()]);
-    assert_eq!(catalog.exclude_tags(), ["urn:li:tag:deprecated".to_owned()]);
+    assert_eq!(
+        catalog.domains().iter().map(DomainUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:domain:finance"]
+    );
+    assert_eq!(
+        catalog.exclude_domains().iter().map(DomainUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:domain:scratch"]
+    );
+    assert_eq!(
+        catalog.tags().iter().map(TagUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:tag:pii"]
+    );
+    assert_eq!(
+        catalog.exclude_tags().iter().map(TagUrn::as_str).collect::<Vec<_>>(),
+        ["urn:li:tag:deprecated"]
+    );
+}
+
+/// A `datahub` catalog, over `billing` and `ledger` sources, with `platform_instances` written as
+/// `instances_yaml`.
+fn platform_instance_overlay(instances_yaml: &str) -> String {
+    format!(
+        "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n    {instances_yaml}\n\
+         sources:\n  billing:\n    kind: files\n    data_dir: /srv/data\n    posture: shared-service-user\n  ledger:\n    kind: files\n    data_dir: /srv/ledger\n    posture: shared-service-user\n"
+    )
+}
+
+#[test]
+fn platform_instances_written_empty_or_null_are_refused_rather_than_read_as_the_default() {
+    for written in ["platform_instances: {}", "platform_instances:", "platform_instances: null"] {
+        let sources = Sources::defaults(Environment::Development).with_overlay(platform_instance_overlay(written));
+        let error = Settings::load(&sources).expect_err("an empty platform_instances is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(
+            format!("{cause:?}").starts_with("EmptyPlatformInstances"),
+            "{written}: {cause:?}"
+        );
+    }
+}
+
+#[test]
+fn a_platform_instance_key_that_is_blank_has_a_dot_or_an_unsafe_character_is_refused() {
+    for key in ["\"\"", "\"  \"", "\"us.east\"", "\"two words\""] {
+        let overlay = platform_instance_overlay(&format!("platform_instances:\n      bigquery:\n        {key}: billing"));
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a malformed platform_instances key is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        let shown = format!("{cause:?}");
+        assert!(shown.starts_with("InvalidPlatformInstanceKey"), "{key}: {shown}");
+        assert!(shown.contains(key.trim_matches('"')), "{key}: {shown}");
+    }
+}
+
+#[test]
+fn a_platform_key_that_is_blank_or_whitespace_is_refused() {
+    for key in ["\"\"", "\"  \""] {
+        let overlay = platform_instance_overlay(&format!("platform_instances:\n      {key}:\n        us-east: billing"));
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a malformed platform_instances platform key is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        let shown = format!("{cause:?}");
+        assert!(shown.starts_with("InvalidPlatformInstancePlatform"), "{key}: {shown}");
+    }
+}
+
+#[test]
+fn two_platform_instance_keys_equal_once_trimmed_are_refused_naming_both_spellings() {
+    let overlay =
+        platform_instance_overlay("platform_instances:\n      bigquery:\n        \" prod\": billing\n        prod: ghost");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("two platform_instances keys equal once trimmed are refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("DuplicatePlatformInstance"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("\" prod\"") && shown.contains("\"prod\""), "{shown}");
+}
+
+#[test]
+fn a_platform_instance_written_with_no_source_is_refused_naming_it() {
+    let overlay = platform_instance_overlay("platform_instances:\n      bigquery:\n        us-east:");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("an instance with no source is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("PlatformInstanceWithoutSource"), "{cause:?}");
+    assert!(cause.to_string().contains("us-east"), "{cause}");
+}
+
+#[test]
+fn a_platform_instance_mapped_to_an_undeclared_source_is_refused_naming_both() {
+    let overlay = platform_instance_overlay("platform_instances:\n      bigquery:\n        us-east: ghost");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("an instance naming an undeclared source is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("UnknownPlatformInstanceSource"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("us-east") && shown.contains("ghost"), "{shown}");
+}
+
+#[test]
+fn a_platform_instance_that_parses_cleanly_is_accepted_and_keyed_by_platform_then_instance() {
+    let overlay = platform_instance_overlay("platform_instances:\n      bigquery:\n        us-east: billing");
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let settings = Settings::load(&sources).expect("a well-formed platform_instances now loads - #2146");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|catalog| catalog.name().as_str() == "catalog")
+        .expect("the catalog is present");
+    let platform = DataHubPlatform::parse("bigquery").expect("bigquery is a platform name");
+    let instance = PlatformInstanceKey::parse("us-east").expect("us-east is an instance token");
+    let source = catalog
+        .platform_instances()
+        .get(&platform)
+        .and_then(|by_instance| by_instance.get(&instance))
+        .expect("bigquery.us-east resolves");
+    assert_eq!(source.as_str(), "billing");
+}
+
+#[test]
+fn the_same_instance_token_on_two_platforms_resolves_to_two_different_sources() {
+    let overlay = platform_instance_overlay(
+        "platform_instances:\n      bigquery:\n        us-east: billing\n      snowflake:\n        us-east: ledger",
+    );
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let settings = Settings::load(&sources).expect("two platforms naming the same instance token both load");
+    let catalog = settings
+        .catalogs()
+        .each()
+        .find(|catalog| catalog.name().as_str() == "catalog")
+        .expect("the catalog is present");
+    let instance = PlatformInstanceKey::parse("us-east").expect("us-east is an instance token");
+    let bigquery = DataHubPlatform::parse("bigquery").expect("bigquery is a platform name");
+    let snowflake = DataHubPlatform::parse("snowflake").expect("snowflake is a platform name");
+    assert_eq!(
+        catalog
+            .platform_instances()
+            .get(&bigquery)
+            .and_then(|m| m.get(&instance))
+            .map(SourceName::as_str),
+        Some("billing")
+    );
+    assert_eq!(
+        catalog
+            .platform_instances()
+            .get(&snowflake)
+            .and_then(|m| m.get(&instance))
+            .map(SourceName::as_str),
+        Some("ledger")
+    );
+}
+
+#[test]
+fn platform_instances_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    let overlay = "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         platform_instances:\n      bigquery:\n        us-east: billing\n\
+         sources:\n  billing:\n    kind: files\n    data_dir: /srv/data\n    posture: shared-service-user\n";
+    let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+    let error = Settings::load(&sources).expect_err("platform_instances on a markdown catalog is refused");
+    let SettingsError::Catalog { ref cause } = *error.reason() else {
+        panic!("expected a catalog refusal, got {error:?}");
+    };
+    assert!(format!("{cause:?}").starts_with("PlatformInstancesOnOtherKind"), "{cause:?}");
+    let shown = cause.to_string();
+    assert!(shown.contains("docs") && shown.contains("platform_instances"), "{shown}");
+}
+
+#[test]
+fn an_invalid_domain_or_tag_urn_written_on_a_datahub_catalog_itself_is_refused_by_name_and_cause() {
+    for (key, yaml, variant) in [
+        ("domains", "domains:\n      - \"not-a-urn\"", "InvalidDomainFilter"),
+        (
+            "exclude_domains",
+            "exclude_domains:\n      - \"not-a-urn\"",
+            "InvalidDomainFilter",
+        ),
+        ("tags", "tags:\n      - \"not-a-urn\"", "InvalidTagFilter"),
+        ("exclude_tags", "exclude_tags:\n      - \"not-a-urn\"", "InvalidTagFilter"),
+    ] {
+        let overlay = scope_filter_overlay(yaml);
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("an invalid domain/tag urn is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with(variant), "{key}: {cause:?}");
+        let shown = cause.to_string();
+        assert!(shown.contains("catalog") && shown.contains(key), "{key}: {shown}");
+    }
 }
 
 #[test]

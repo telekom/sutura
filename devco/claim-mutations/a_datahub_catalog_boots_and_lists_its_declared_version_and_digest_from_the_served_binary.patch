@@ -20,5 +20,5 @@
 +        reader,
 +    )
          .with_definitions_bound(settings.max_definitions_bytes())
-         .with_platform_instances(settings.platform_instances().clone())
+         .with_platform_instances(settings.platform_instances())
          .with_strict(settings.strict())

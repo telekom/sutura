@@ -859,7 +859,13 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
     );
     let instance_source = SourceName::parse("bq_warehouse1").expect("a test source name is a name");
     let pinned = over(snapshot)
-        .with_platform_instances(BTreeMap::from([(String::from("warehouse1"), instance_source.clone())]))
+        .with_platform_instances(&BTreeMap::from([(
+            crate::DataHubPlatform::parse("bigquery").expect("a test platform is a platform"),
+            BTreeMap::from([(
+                crate::PlatformInstanceKey::parse("warehouse1").expect("a test instance key is a key"),
+                instance_source.clone(),
+            )]),
+        )]))
         .load()
         .expect("a mapped platform instance loads");
     let model = pinned.definitions().models().values().next().expect("the dataset is a model");
@@ -875,6 +881,57 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
         &expected,
         "the instance segment never reaches QualifiedTable::parse"
     );
+    assert_eq!(
+        model.name(),
+        &ModelName::parse("bigquery__warehouse1__acme__sales__orders").expect("a test model name is a name"),
+        "the instance token is kept in the model name, not just stripped from the table path (#2146)"
+    );
+}
+
+/// `#2146`: two platform instances resolving the SAME `<db>.<schema>.<table>` get distinct model
+/// names - the instance token in the name is what tells them apart, since `QualifiedTable` itself
+/// is identical for both.
+#[test]
+fn two_platform_instances_sharing_a_table_path_get_distinct_model_names() {
+    let snapshot = Snapshot::new(
+        vec![
+            dataset("warehouse1.acme.sales.orders", &["amount_cents"], "Instance 1."),
+            dataset("warehouse2.acme.sales.orders", &["amount_cents"], "Instance 2."),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let source1 = SourceName::parse("bq_warehouse1").expect("a test source name is a name");
+    let source2 = SourceName::parse("bq_warehouse2").expect("a test source name is a name");
+    let pinned = over(snapshot)
+        .with_platform_instances(&BTreeMap::from([(
+            crate::DataHubPlatform::parse("bigquery").expect("a test platform is a platform"),
+            BTreeMap::from([
+                (
+                    crate::PlatformInstanceKey::parse("warehouse1").expect("a test instance key is a key"),
+                    source1,
+                ),
+                (
+                    crate::PlatformInstanceKey::parse("warehouse2").expect("a test instance key is a key"),
+                    source2,
+                ),
+            ]),
+        )]))
+        .load()
+        .expect("two instances of the same platform, each mapped, both load");
+    let names: std::collections::BTreeSet<_> = pinned
+        .definitions()
+        .models()
+        .values()
+        .map(sutura_domain::catalog::Model::name)
+        .collect();
+    assert_eq!(
+        names.len(),
+        2,
+        "two distinct instances must not collide on model name: {names:?}"
+    );
+    assert!(names.contains(&ModelName::parse("bigquery__warehouse1__acme__sales__orders").expect("a test model name is a name")));
+    assert!(names.contains(&ModelName::parse("bigquery__warehouse2__acme__sales__orders").expect("a test model name is a name")));
 }
 
 /// A platform-instance segment with no `platform_instances` entry is skipped and reported under

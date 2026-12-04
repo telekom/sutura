@@ -1,13 +1,13 @@
 diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
 --- a/crates/sutura-catalog-datahub/src/convert.rs
 +++ b/crates/sutura-catalog-datahub/src/convert.rs
-@@ -70,7 +70,8 @@
+@@ -132,7 +132,8 @@
              );
          }
          self.sources
 -            .get(dataset.platform())
 +            .values()
 +            .next()
-             .cloned()
-             .map(|source| (source, table.to_owned()))
+             .map(|source| (source, table))
              .ok_or(PlatformResolution::Platform)
+     }

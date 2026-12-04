@@ -7,6 +7,7 @@ umask 077
 touch .env
 add() { grep -q "^$1=" .env || printf '%s=%s\n' "$1" "$2" >> .env; }
 add DATAHUB_TOKEN_SIGNING_KEY "$(random)"
+add DATAHUB_SYSTEM_CLIENT_SECRET "$(random)"
 add DATAHUB_DB_PASSWORD "$(random)"
 add FEDERATED_PASSWORD "$(random)"
 mkdir -p .local

@@ -838,24 +838,38 @@ fn open_one_datahub_catalog(
     // own doc comment for what is verified and what is a stated limit (`urn_prefixes` stays
     // client-side-only).
     let platforms: Vec<&str> = sources.keys().map(String::as_str).collect();
+    let environments: Vec<String> = settings
+        .environments()
+        .iter()
+        .map(|token| token.as_str().to_owned())
+        .collect();
+    let exclude_environments: Vec<String> = settings
+        .exclude_environments()
+        .iter()
+        .map(|token| token.as_str().to_owned())
+        .collect();
+    let domains: Vec<String> = settings.domains().iter().map(|urn| urn.as_str().to_owned()).collect();
+    let exclude_domains: Vec<String> = settings.exclude_domains().iter().map(|urn| urn.as_str().to_owned()).collect();
+    let tags: Vec<String> = settings.tags().iter().map(|urn| urn.as_str().to_owned()).collect();
+    let exclude_tags: Vec<String> = settings.exclude_tags().iter().map(|urn| urn.as_str().to_owned()).collect();
     let dataset_query = sutura_catalog_datahub::http::build_dataset_query(
         &platforms,
-        settings.environments(),
-        settings.exclude_environments(),
-        settings.domains(),
-        settings.exclude_domains(),
-        settings.tags(),
-        settings.exclude_tags(),
+        &environments,
+        &exclude_environments,
+        &domains,
+        &exclude_domains,
+        &tags,
+        &exclude_tags,
     );
     let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
     log_definitions_bound(settings);
     let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
         .with_definitions_bound(settings.max_definitions_bytes())
-        .with_platform_instances(settings.platform_instances().clone())
+        .with_platform_instances(settings.platform_instances())
         .with_strict(settings.strict())
         .with_scope_filters(
-            settings.environments().to_vec(),
-            settings.exclude_environments().to_vec(),
+            settings.environments().iter().map(ToString::to_string).collect(),
+            settings.exclude_environments().iter().map(ToString::to_string).collect(),
             settings.urn_prefixes().to_vec(),
             settings.exclude_urn_prefixes().to_vec(),
         )
