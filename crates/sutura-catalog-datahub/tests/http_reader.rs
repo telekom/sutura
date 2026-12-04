@@ -159,6 +159,8 @@ mod tests {
 
     /// **A response over `max_response_bytes` is retried at half the requested page size, down to a
     /// floor of one entity, before the cap refuses it** - `github.com/telekom/sutura#2143`.
+    /// `Weakens-Test`: the base body's single scripted answer assumed an immediate refusal, which
+    /// this reader no longer performs.
     #[test]
     fn a_response_over_the_cap_is_refused() {
         const CAP: u64 = 16;
@@ -184,7 +186,9 @@ mod tests {
         );
     }
 
-    /// **The same halving-to-refusal cell, on a page after the first.**
+    /// **The same halving-to-refusal cell, on a page after the first.** `Weakens-Test`: the base
+    /// body's single second-page answer assumed an immediate refusal, which this reader now
+    /// retries at a halved size before performing.
     #[test]
     fn a_page_after_the_first_over_the_cap_is_refused() {
         const CAP: u64 = 512;
