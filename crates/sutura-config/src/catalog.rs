@@ -15,8 +15,10 @@ use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 pub mod platform;
+pub mod platform_instance;
 pub mod rdbms;
 pub use crate::catalog::platform::{DataHubPlatform, InvalidDataHubPlatform};
+pub use crate::catalog::platform_instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use crate::catalog::rdbms::{
     CatalogConnection, CatalogEnvironment, Dialect, DictionarySource, DocumentationSchema, InvalidConnection,
     InvalidDocumentationSchema, InvalidRdbmsCatalog, LiveRowPredicate, MissingEndpointPolicy, OracleCatalogConnection,
@@ -368,6 +370,10 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `platform_instances`, a key nothing would read.
     #[error("`catalogs.{name}.platform_instances` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformInstancesOnOtherKind { name: SourceName },
+    /// A `datahub` entry wrote a non-empty `platform_instances` - `#2149` validates the shape but
+    /// nothing in this PR reads it; `#2146` lifts the refusal once the catalog is wired.
+    #[error("`catalogs.{name}.platform_instances` is not yet read - remove it until `github.com/telekom/sutura#2146` lands")]
+    PlatformInstancesNotYetSupported { name: SourceName },
     /// A catalog of another kind wrote `strict`, a key nothing would read.
     #[error("`catalogs.{name}.strict` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     StrictOnOtherKind { name: SourceName },
@@ -375,6 +381,10 @@ pub enum InvalidCatalogSettings {
     /// `exclude_environments`, `urn_prefixes` or `exclude_urn_prefixes`) - a key nothing would read.
     #[error("`catalogs.{name}.{key}` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     ScopeFilterOnOtherKind { name: SourceName, key: &'static str },
+    /// A `datahub` entry wrote a search filter (`domains`, `exclude_domains`, `tags` or
+    /// `exclude_tags`) - `#2148` builds the server-side query that would read it.
+    #[error("`catalogs.{name}.{key}` is not yet read - remove it until `github.com/telekom/sutura#2148` lands")]
+    DatahubSearchFiltersNotYetSupported { name: SourceName, key: &'static str },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
