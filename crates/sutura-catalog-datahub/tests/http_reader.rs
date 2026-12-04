@@ -157,6 +157,65 @@ mod tests {
         );
     }
 
+    /// **A response over `max_response_bytes` is retried at half the requested page size, down to a
+    /// floor of one entity, before the cap refuses it** - `github.com/telekom/sutura#2143`.
+    #[test]
+    fn a_response_over_the_cap_is_refused() {
+        const CAP: u64 = 16;
+        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
+        let server = FakeServer::start(vec![oversized(), oversized()]);
+        let error = reader(&server, 10, CAP)
+            .with_page_limits(two_per_page())
+            .read()
+            .expect_err("an oversized page is refused even at the halved floor");
+        assert_eq!(server.finish().len(), 2, "the loop halved once before refusing at the floor");
+        assert!(
+            matches!(
+                http_cause(&error),
+                HttpReaderError::TooLarge {
+                    entity: "dataset",
+                    cap: CAP,
+                    page_size: 1
+                }
+            ),
+            "expected TooLarge{{entity: \"dataset\", cap: {CAP}, page_size: 1}}, got: {}",
+            http_cause(&error)
+        );
+    }
+
+    /// **The same halving-to-refusal cell, on a page after the first.**
+    #[test]
+    fn a_page_after_the_first_over_the_cap_is_refused() {
+        const CAP: u64 = 512;
+        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
+        let server = FakeServer::start(vec![
+            Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)),
+            oversized(),
+            oversized(),
+        ]);
+        let error = reader(&server, 10, CAP)
+            .with_page_limits(two_per_page())
+            .read()
+            .expect_err("an oversized second page is refused even at the halved floor");
+        assert!(
+            matches!(
+                http_cause(&error),
+                HttpReaderError::TooLarge {
+                    entity: "dataset",
+                    cap: CAP,
+                    page_size: 1
+                }
+            ),
+            "expected TooLarge{{entity: \"dataset\", cap: {CAP}, page_size: 1}}, got: {}",
+            http_cause(&error)
+        );
+        assert_eq!(
+            server.finish().len(),
+            3,
+            "the first page fit the cap, and the second was retried once (count 2 then 1) before refusing"
+        );
+    }
+
     /// **A body that is not UTF-8 is refused as unreadable, not as unreached.**
     #[test]
     fn a_response_that_cannot_be_read_as_text_is_refused() {
