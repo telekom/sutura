@@ -755,3 +755,14 @@ a_whitespace_only_prefix_or_environment_is_refused # crates/sutura-catalog-datah
 an_allowed_prefix_covered_by_a_shorter_excluded_prefix_is_refused # crates/sutura-catalog-datahub/src/scope.rs, new in #2138; tests a module absent on main, so the base run has no result
 a_merged_status_keeps_exact_totals_but_a_bounded_offender_list # crates/sutura-domain/src/pinned/load_status.rs, new in #2138; tests a module absent on main, so the base run has no result
 a_zero_dataset_non_strict_load_pins_a_declaration_its_own_empty_content_satisfies # names tests/zero_model_load.rs, declared by `mod zero_model_load;` in this branch's tests.rs; the base run reverts tests.rs, so the module is not compiled there
+escaping_a_colon_and_parens_matches_the_live_probe # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+escaping_whitespace_keeps_it_one_term # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+every_documented_special_character_is_escaped # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+an_unsafe_value_splices_into_the_built_query_as_a_single_escaped_term # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+no_filter_at_all_builds_no_query # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+one_platform_alone_builds_a_bare_platform_clause # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+two_platforms_are_or_joined_and_parenthesised # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+every_axis_combines_with_and_and_deny_lists_negate # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+an_injected_lucene_operator_or_field_reference_stays_one_escaped_term # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+equals_and_angle_brackets_are_escaped # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
+a_query_over_the_length_limit_is_a_typed_refusal_not_a_request # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
