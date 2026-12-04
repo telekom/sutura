@@ -824,7 +824,6 @@ fn open_one_datahub_catalog(
     let (reader, rotator) = HttpAspectReader::rotating_agent(bounds, outbound.cloned())
         .map_err(|cause| format!("`security.outbound.transport_anchors` could not be loaded: {cause}"))?;
     crate::rotation::drive_rotation("security.outbound.transport_anchors (datahub reader)", rotator);
-    let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader);
     let sources = if settings.platforms().is_empty() {
         std::collections::BTreeMap::from([(String::from("bigquery"), settings.name().clone())])
     } else {
@@ -834,6 +833,21 @@ fn open_one_datahub_catalog(
             .map(|(platform, source)| (String::from(platform.as_str()), source.clone()))
             .collect()
     };
+    // `#2144`: the server-side `query=` narrows the `dataset` entity list to exactly these
+    // platform names, plus the declared environments/domains/tags - see `build_dataset_query`'s
+    // own doc comment for what is verified and what is a stated limit (`urn_prefixes` stays
+    // client-side-only).
+    let platforms: Vec<&str> = sources.keys().map(String::as_str).collect();
+    let dataset_query = sutura_catalog_datahub::http::build_dataset_query(
+        &platforms,
+        settings.environments(),
+        settings.exclude_environments(),
+        settings.domains(),
+        settings.exclude_domains(),
+        settings.tags(),
+        settings.exclude_tags(),
+    );
+    let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
     log_definitions_bound(settings);
     let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
         .with_definitions_bound(settings.max_definitions_bytes())

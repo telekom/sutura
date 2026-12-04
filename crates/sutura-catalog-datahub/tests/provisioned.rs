@@ -108,6 +108,12 @@ mod wire_pages;
 #[cfg(feature = "http")]
 #[path = "provisioned/golden.rs"]
 mod golden;
+// `#2144`'s acceptance cell: an unmapped platform's dataset is never fetched server-side, so it is
+// never counted in `LoadReport` either. Also drives the real reader, so also `http`-gated.
+#[cfg(test)]
+#[cfg(feature = "http")]
+#[path = "provisioned/platform_filter.rs"]
+mod platform_filter;
 
 #[cfg(test)]
 mod tests {

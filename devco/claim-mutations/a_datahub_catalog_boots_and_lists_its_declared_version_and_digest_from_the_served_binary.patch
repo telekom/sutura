@@ -5,12 +5,12 @@
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
 +    use sutura_domain::pinned::DefinitionVersion;
-
+ 
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -835,7 +836,12 @@
-             .collect()
-     };
+@@ -849,7 +850,12 @@
+     );
+     let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
      log_definitions_bound(settings);
 -    let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
 +    let catalog = sutura_catalog_datahub::DataHubCatalog::new(

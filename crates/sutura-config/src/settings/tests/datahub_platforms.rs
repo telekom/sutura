@@ -3,10 +3,11 @@
 //! any other catalog kind, which would never read it, and written empty, null, with a null source or
 //! under a name that is no platform it is refused rather than read as the default.
 //!
-//! `catalogs[].strict` and the `#2138` part c scope filters (`environments`,
-//! `exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes`) live in this file too, not
-//! their own module, to stay under `xtask max-lines`' cap on `settings/tests.rs` - all are
-//! `datahub`-only and share the same refusal shape (`*OnOtherKind`).
+//! `catalogs[].strict` and the `#2138` part c / `#2144` scope and search filters (`environments`,
+//! `exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes`, `domains`, `exclude_domains`,
+//! `tags`, `exclude_tags`) live in this file too, not their own module, to stay under
+//! `xtask max-lines`' cap on `settings/tests.rs` - all are `datahub`-only and share the same
+//! refusal shape (`*OnOtherKind`).
 //!
 //! The cells read the settings only through what the base tree already exports - the refusal's
 //! `Debug` and `Display`, the catalog's `Debug`, `CatalogSettings::strict` - so they build there
@@ -191,6 +192,10 @@ fn scope_filters_absent_default_to_empty() {
     assert_eq!(catalog.exclude_environments(), Vec::<String>::new());
     assert_eq!(catalog.urn_prefixes(), Vec::<String>::new());
     assert_eq!(catalog.exclude_urn_prefixes(), Vec::<String>::new());
+    assert_eq!(catalog.domains(), Vec::<String>::new());
+    assert_eq!(catalog.exclude_domains(), Vec::<String>::new());
+    assert_eq!(catalog.tags(), Vec::<String>::new());
+    assert_eq!(catalog.exclude_tags(), Vec::<String>::new());
 }
 
 #[test]
@@ -198,7 +203,9 @@ fn scope_filters_round_trip() {
     let sources = Sources::defaults(Environment::Development).with_overlay(scope_filter_overlay(
         "environments:\n      - PROD\n    exclude_environments:\n      - DEV\n    \
          urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,\"\n    \
-         exclude_urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,temp\"",
+         exclude_urn_prefixes:\n      - \"urn:li:dataset:(urn:li:dataPlatform:bigquery,temp\"\n    \
+         domains:\n      - \"urn:li:domain:finance\"\n    exclude_domains:\n      - \"urn:li:domain:scratch\"\n    \
+         tags:\n      - \"urn:li:tag:pii\"\n    exclude_tags:\n      - \"urn:li:tag:deprecated\"",
     ));
     let settings = Settings::load(&sources).expect("datahub scope filters load");
     let catalog = settings
@@ -216,6 +223,10 @@ fn scope_filters_round_trip() {
         catalog.exclude_urn_prefixes(),
         ["urn:li:dataset:(urn:li:dataPlatform:bigquery,temp".to_owned()]
     );
+    assert_eq!(catalog.domains(), ["urn:li:domain:finance".to_owned()]);
+    assert_eq!(catalog.exclude_domains(), ["urn:li:domain:scratch".to_owned()]);
+    assert_eq!(catalog.tags(), ["urn:li:tag:pii".to_owned()]);
+    assert_eq!(catalog.exclude_tags(), ["urn:li:tag:deprecated".to_owned()]);
 }
 
 #[test]
@@ -225,6 +236,10 @@ fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and
         ("exclude_environments", "exclude_environments:\n      - DEV"),
         ("urn_prefixes", "urn_prefixes:\n      - urn:li:dataset:(x"),
         ("exclude_urn_prefixes", "exclude_urn_prefixes:\n      - urn:li:dataset:(x"),
+        ("domains", "domains:\n      - urn:li:domain:finance"),
+        ("exclude_domains", "exclude_domains:\n      - urn:li:domain:scratch"),
+        ("tags", "tags:\n      - urn:li:tag:pii"),
+        ("exclude_tags", "exclude_tags:\n      - urn:li:tag:deprecated"),
     ] {
         let overlay = format!(
             "security:\n  identity: single-user\n  single_user_because: a test\n\

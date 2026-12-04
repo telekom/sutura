@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::HttpReaderError;
 use super::harvest::{EndpointModel, harvest_dataset, one_endpoint};
+use super::{build_dataset_query, escape_lucene};
 use crate::document::DatasetAspect;
 
 fn urn(name: &str) -> String {
@@ -137,5 +138,48 @@ fn two_urns_that_differ_only_in_their_environment_are_refused_as_a_duplicate_mod
             } if model.as_str() == "bigquery__acme__sales__orders"
         ),
         "{refused:?}"
+    );
+}
+
+#[test]
+fn escaping_a_colon_and_parens_matches_the_live_probe() {
+    assert_eq!(escape_lucene("urn:li:tag:pii"), "urn\\:li\\:tag\\:pii");
+    assert_eq!(escape_lucene("urn:li:dataset:(a,b)"), "urn\\:li\\:dataset\\:\\(a,b\\)");
+}
+
+#[test]
+fn no_filter_at_all_builds_no_query() {
+    assert_eq!(build_dataset_query(&[], &[], &[], &[], &[], &[], &[]), None);
+}
+
+#[test]
+fn one_platform_alone_builds_a_bare_platform_clause() {
+    let query = build_dataset_query(&["bigquery"], &[], &[], &[], &[], &[], &[]).expect("a platform is a filter");
+    assert_eq!(query, "platform:bigquery");
+}
+
+#[test]
+fn two_platforms_are_or_joined_and_parenthesised() {
+    let query =
+        build_dataset_query(&["bigquery", "snowflake"], &[], &[], &[], &[], &[], &[]).expect("two platforms are a filter");
+    assert_eq!(query, "(platform:bigquery OR platform:snowflake)");
+}
+
+#[test]
+fn every_axis_combines_with_and_and_deny_lists_negate() {
+    let query = build_dataset_query(
+        &["bigquery"],
+        &[String::from("PROD")],
+        &[String::from("DEV")],
+        &[String::from("urn:li:domain:finance")],
+        &[],
+        &[],
+        &[String::from("urn:li:tag:deprecated")],
+    )
+    .expect("every axis together is a filter");
+    assert_eq!(
+        query,
+        "platform:bigquery AND origin:PROD AND NOT origin:DEV AND domains:urn\\:li\\:domain\\:finance \
+         AND NOT tags:urn\\:li\\:tag\\:deprecated"
     );
 }
