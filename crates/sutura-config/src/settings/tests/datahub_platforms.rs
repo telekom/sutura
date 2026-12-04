@@ -279,7 +279,7 @@ fn two_platform_instance_keys_equal_once_trimmed_are_refused_naming_both_spellin
     };
     assert!(format!("{cause:?}").starts_with("DuplicatePlatformInstance"), "{cause:?}");
     let shown = cause.to_string();
-    assert!(shown.contains("billing") && shown.contains("ghost"), "{shown}");
+    assert!(shown.contains("\" prod\"") && shown.contains("\"prod\""), "{shown}");
 }
 
 #[test]
