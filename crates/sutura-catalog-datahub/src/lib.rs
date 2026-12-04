@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 //! A [`SemanticCatalog`] over `DataHub`'s entity aspects: the canonical **declaring** source.
 //!
-//! `docs/adr/0016-what-datahub-can-carry.md` is the measurement that decides what this adapter is.
-//! `DataHub` 1.7.0 holds a measure as a raw expression string in a dialect set that does not intersect
+//! `docs/adr/0016-what-datahub-can-carry.md` is the measurement that decides what this adapter is,
+//! taken against the then-pinned `DataHub` 1.7.0 and not re-measured against the later 1.9.1 pin.
+//! `DataHub` holds a measure as a raw expression string in a dialect set that does not intersect
 //! this repository's, and its physical relationships default cardinality to many-to-many - so it
 //! supplies the physical model, the descriptions and the join columns, and supplies no measure this
 //! adapter will execute **unless the deployment defines the metric itself**, no reliable cardinality,
@@ -103,6 +104,7 @@ pub mod document;
 pub mod fixture;
 #[cfg(feature = "http")]
 pub mod http;
+pub mod instance;
 pub mod report;
 pub mod scope;
 #[cfg(feature = "fake")]
@@ -114,6 +116,7 @@ use parking_lot::Mutex;
 
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
+pub use instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 pub use scope::ScopeFilterError;
 
@@ -379,8 +382,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// [`DataHubError::UnknownPlatformInstance`]), naming the instance rather than falling through
     /// to the generic [`SkipReason::InvalidTablePath`].
     #[must_use]
-    pub fn with_platform_instances(mut self, platform_instances: PlatformInstances) -> Self {
-        self.platform_instances = platform_instances;
+    pub fn with_platform_instances(mut self, platform_instances: &PlatformInstances) -> Self {
+        self.platform_instances = platform_instances.clone();
         self
     }
 

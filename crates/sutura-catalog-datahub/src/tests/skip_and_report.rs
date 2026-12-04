@@ -859,7 +859,7 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
     );
     let instance_source = SourceName::parse("bq_warehouse1").expect("a test source name is a name");
     let pinned = over(snapshot)
-        .with_platform_instances(BTreeMap::from([(
+        .with_platform_instances(&BTreeMap::from([(
             crate::DataHubPlatform::parse("bigquery").expect("a test platform is a platform"),
             BTreeMap::from([(
                 crate::PlatformInstanceKey::parse("warehouse1").expect("a test instance key is a key"),
@@ -904,7 +904,7 @@ fn two_platform_instances_sharing_a_table_path_get_distinct_model_names() {
     let source1 = SourceName::parse("bq_warehouse1").expect("a test source name is a name");
     let source2 = SourceName::parse("bq_warehouse2").expect("a test source name is a name");
     let pinned = over(snapshot)
-        .with_platform_instances(BTreeMap::from([(
+        .with_platform_instances(&BTreeMap::from([(
             crate::DataHubPlatform::parse("bigquery").expect("a test platform is a platform"),
             BTreeMap::from([
                 (

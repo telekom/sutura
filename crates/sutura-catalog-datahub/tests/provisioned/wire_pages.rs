@@ -200,8 +200,8 @@ fn paged_until(agent: &ureq::Agent, endpoint: &str, path: &str, wanted: &[String
     }
 }
 
-/// The corpus's two models as `dataset` entities, in the FULL shape the pinned 1.7.0 tier's
-/// validator accepts - `schemaMetadata` demands `schemaName`, `platform`, `version`, `hash`, a
+/// The corpus's two models as `dataset` entities, in the FULL shape the pinned 1.7.0 and 1.9.1
+/// tiers' validator accepts - `schemaMetadata` demands `schemaName`, `platform`, `version`, `hash`, a
 /// `platformSchema` union and a per-field `type` key, the same shape `sutura-cli`'s served
 /// suite seeds - so this seed passes where a guessed minimal shape would `400`. The `order_id`
 /// field also carries `description` and `isPartOfKey`, which are the two attributes

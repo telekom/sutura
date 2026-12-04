@@ -271,7 +271,6 @@ fn parse_platform_instances(
                 return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstance {
                     name: catalog.clone(),
                     platform,
-                    instance: Box::new(key),
                     first: (*first).to_owned(),
                     second: instance.clone(),
                 }));

@@ -413,17 +413,14 @@ pub enum InvalidCatalogSettings {
     /// Two `platform_instances.{platform}` keys parse to the same [`PlatformInstanceKey`] once
     /// trimmed, so the second would silently replace the first.
     #[error(
-        "`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {first:?} and {second:?} - keep one"
+        "`catalogs.{name}.platform_instances.{platform}` writes an instance twice, as {first:?} and {second:?} - keep one"
     )]
     DuplicatePlatformInstance {
         name: SourceName,
         platform: DataHubPlatform,
-        // Boxed: this is the variant that tips `InvalidCatalogSettings` over the
-        // `clippy::result_large_err` threshold it is embedded under three levels up
-        // (`SettingsError` -> `SettingsLoadError` -> `OperatorSettingsError`) - `first`/`second`
-        // stay typed `String`s per review, so the indirection goes on the one field that is not
-        // also load-bearing for the `{first:?}`/`{second:?}` message.
-        instance: Box<PlatformInstanceKey>,
+        // `first`/`second` are the two written tokens, not `PlatformInstanceKey::parse(first)`
+        // boxed up - that parse is redundant (it always equals `first` once trimmed) and the
+        // typed key never reaches the message, so there is nothing here to box.
         first: String,
         second: String,
     },

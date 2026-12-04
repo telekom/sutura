@@ -6,8 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sutura_domain::catalog::{
-    Audience, Column, ColumnType, DataHubPlatform, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model,
-    Relationship,
+    Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model, Relationship,
 };
 use sutura_domain::model::{ColumnName, JoinType, MetricName, ModelName, QualifiedTable, RelationshipName, SourceName};
 
@@ -121,12 +120,17 @@ impl<R: AspectReader> DataHubCatalog<R> {
     ) -> Result<ResolvedPlatform<'a>, PlatformResolution<'a>> {
         let table = dataset.table();
         if let Some(path) = InstancePath::parse(table) {
-            let key = sutura_domain::catalog::PlatformInstanceKey::parse(path.instance).ok();
-            let platform = DataHubPlatform::parse(dataset.platform()).ok();
-            let resolved = (|| {
-                let by_instance = self.platform_instances.get(&platform?)?;
-                by_instance.get(&key?)
-            })();
+            // Looked up by `&str` rather than parsed into `DataHubPlatform`/`PlatformInstanceKey`
+            // - a per-dataset parse, run for every row a load walks, is work the lookup never
+            // needs: both newtypes already carry no `Borrow<str>` (the newtype-leak gate forbids
+            // one), and `platform_instances` is config-sized, so a linear scan by `as_str` costs
+            // nothing a `BTreeMap` lookup would have saved.
+            let resolved = self
+                .platform_instances
+                .iter()
+                .find(|(platform, _)| platform.as_str() == dataset.platform())
+                .and_then(|(_, by_instance)| by_instance.iter().find(|(instance, _)| instance.as_str() == path.instance))
+                .map(|(_, source)| source);
             return resolved.map_or_else(
                 || Err(PlatformResolution::PlatformInstance { instance: path.instance }),
                 |source| Ok((source, path.table)),
