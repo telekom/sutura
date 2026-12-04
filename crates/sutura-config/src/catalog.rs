@@ -412,9 +412,7 @@ pub enum InvalidCatalogSettings {
     },
     /// Two `platform_instances.{platform}` keys parse to the same [`PlatformInstanceKey`] once
     /// trimmed, so the second would silently replace the first.
-    #[error(
-        "`catalogs.{name}.platform_instances.{platform}` writes an instance twice, as {first:?} and {second:?} - keep one"
-    )]
+    #[error("`catalogs.{name}.platform_instances.{platform}` writes an instance twice, as {first:?} and {second:?} - keep one")]
     DuplicatePlatformInstance {
         name: SourceName,
         platform: DataHubPlatform,

@@ -787,11 +787,6 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
 /// `security.outbound`) hands the reader `ureq`'s compiled-in roots, the behaviour before #125;
 /// the reader itself never reads the bundle a second time.
 #[cfg(feature = "datahub")]
-#[expect(
-    clippy::expect_used,
-    reason = "platform_instances keys are sutura_config::catalog::PlatformInstanceKey already, so re-parsing \
-              the identical character set here into sutura-catalog-datahub's own mirror type cannot fail"
-)]
 fn open_one_datahub_catalog(
     settings: &sutura_config::CatalogSettings,
     outbound: Option<&sutura_tls::Declared>,

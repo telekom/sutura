@@ -104,7 +104,6 @@ pub mod document;
 pub mod fixture;
 #[cfg(feature = "http")]
 pub mod http;
-pub mod instance;
 pub mod report;
 pub mod scope;
 #[cfg(feature = "fake")]
@@ -116,7 +115,6 @@ use parking_lot::Mutex;
 
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
-pub use instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 pub use scope::ScopeFilterError;
 
