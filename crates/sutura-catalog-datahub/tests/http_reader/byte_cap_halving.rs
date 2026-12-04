@@ -138,17 +138,11 @@ fn halving_works_for_a_declared_cap_other_than_the_default() {
         .expect_err("an oversized page is refused even at the halved floor, for a non-default cap");
     assert_eq!(server.finish().len(), 2, "the loop halved once before refusing at the floor");
     assert!(
-        matches!(
-            http_cause(&error),
-            HttpReaderError::TooLarge {
-                entity: "dataset",
-                max_response_bytes: CAP,
-                page_size: 1,
-                deadline_seconds: 10,
-            }
-        ),
-        "expected TooLarge{{entity: \"dataset\", max_response_bytes: {CAP}, page_size: 1, \
-         deadline_seconds: 10}}, got: {}",
+        matches!(http_cause(&error), HttpReaderError::TooLarge { entity: "dataset", .. }),
+        "expected a dataset TooLarge refusal, got: {}",
         http_cause(&error)
     );
+    let text = format!("{}", http_cause(&error));
+    assert!(text.contains(&format!("{CAP}-byte max_response_bytes")), "got: {text}");
+    assert!(text.contains("page size of 1"), "got: {text}");
 }

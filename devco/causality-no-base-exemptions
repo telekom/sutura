@@ -754,8 +754,3 @@ a_scoped_out_dataset_is_counted_but_is_not_an_offender # crates/sutura-catalog-d
 a_whitespace_only_prefix_or_environment_is_refused # crates/sutura-catalog-datahub/src/scope.rs, new in #2138; tests a module absent on main, so the base run has no result
 an_allowed_prefix_covered_by_a_shorter_excluded_prefix_is_refused # crates/sutura-catalog-datahub/src/scope.rs, new in #2138; tests a module absent on main, so the base run has no result
 a_merged_status_keeps_exact_totals_but_a_bounded_offender_list # crates/sutura-domain/src/pinned/load_status.rs, new in #2138; tests a module absent on main, so the base run has no result
-a_response_over_the_cap_is_refused # names the halving-retry TooLarge shape (max_response_bytes/page_size/deadline_seconds) that src/http.rs only gained on this branch; the base run reverts http.rs, so the tree does not compile there
-a_page_after_the_first_over_the_cap_is_refused # names the halving-retry TooLarge shape (max_response_bytes/page_size/deadline_seconds) that src/http.rs only gained on this branch; the base run reverts http.rs, so the tree does not compile there
-a_page_too_large_at_the_configured_size_is_read_after_halving # names the halving-retry fetch_within_cap() that src/http.rs only gained on this branch; the base run reverts http.rs, so the tree does not compile there
-a_halved_page_size_carries_into_the_next_page_of_the_same_scroll # names the halving-retry fetch_within_cap() that src/http.rs only gained on this branch; the base run reverts http.rs, so the tree does not compile there
-halving_works_for_a_declared_cap_other_than_the_default # names the halving-retry fetch_within_cap() that src/http.rs only gained on this branch; the base run reverts http.rs, so the tree does not compile there
