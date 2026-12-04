@@ -1,15 +1,15 @@
 --- a/crates/sutura-cli/src/catalog.rs
 +++ b/crates/sutura-cli/src/catalog.rs
-@@ -845,6 +845,7 @@ fn open_one_datahub_catalog(
+@@ -842,6 +842,7 @@
      use sutura_catalog_datahub::http::{
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
 +    use sutura_domain::pinned::DefinitionVersion;
-
+ 
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -888,7 +889,12 @@ fn open_one_datahub_catalog(
-     let dataset_query = catalog_dataset_query(settings, &platforms);
+@@ -886,7 +887,12 @@
+         .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
      let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
      log_definitions_bound(settings);
 -    let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)

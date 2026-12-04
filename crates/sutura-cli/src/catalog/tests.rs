@@ -73,6 +73,7 @@ fn a_declaration_document_that_over_claims_does_not_compose() {
 /// must still land in the server-side `query=` allow-list - `#2148`. Before this fix,
 /// `open_one_datahub_catalog` built that list from `sources` (the `platforms:` map) alone, so
 /// such a platform's datasets were fetched with no server-side platform narrowing at all.
+#[cfg(feature = "datahub")]
 #[test]
 fn the_platform_query_allow_list_includes_platform_instances_platforms() {
     use sutura_config::catalog::{DataHubPlatform, PlatformInstanceKey, PlatformInstances};
@@ -100,6 +101,7 @@ fn the_platform_query_allow_list_includes_platform_instances_platforms() {
 /// (same overlay shape `sutura_config::settings::tests::datahub_platforms::scope_filter_overlay`
 /// uses) rather than a hand-built `CatalogSettings`, so this proves the YAML keys an operator
 /// writes reach `build_dataset_query` as the values it was already unit-tested against.
+#[cfg(feature = "datahub")]
 #[test]
 fn the_dataset_query_assembled_from_settings_names_every_written_scope_filter() {
     let overlay = "security:\n  identity: single-user\n  single_user_because: a test\n\
@@ -119,7 +121,7 @@ fn the_dataset_query_assembled_from_settings_names_every_written_scope_filter() 
         .each()
         .find(|c| c.name().as_str() == "catalog")
         .expect("the declared catalog is present");
-    let query = super::catalog_dataset_query(catalog, &["bigquery"]);
+    let query = super::catalog_dataset_query(catalog, &["bigquery"]).expect("well under the query length limit");
     assert_eq!(
         query,
         Some(String::from(

@@ -748,6 +748,74 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
     Ok(sutura_domain::identity::Secret::new(raw.trim().to_owned()))
 }
 
+/// The platform names the server-side `query=` (`#2144`/`#2148`, see `build_dataset_query`'s own
+/// doc comment for what it verifies and what stays client-side-only) must allow-list: every
+/// platform named in `sources` (the resolved `platforms:` map, or the `bigquery` default) plus
+/// every platform named only through `platform_instances:`. A platform reached only the second
+/// way must still narrow the query, or its datasets are fetched unfiltered and relied on to be
+/// excluded client-side instead. Pure and sorted, so it is testable without an `AspectReader`.
+#[cfg(feature = "datahub")]
+fn query_platform_names<'settings>(
+    sources: &'settings std::collections::BTreeMap<String, sutura_domain::model::SourceName>,
+    platform_instances: &'settings sutura_config::catalog::PlatformInstances,
+) -> Vec<&'settings str> {
+    use sutura_config::catalog::DataHubPlatform;
+
+    sources
+        .keys()
+        .map(String::as_str)
+        .chain(platform_instances.keys().map(DataHubPlatform::as_str))
+        .collect::<std::collections::BTreeSet<&str>>()
+        .into_iter()
+        .collect()
+}
+
+/// The server-side `query=` this catalog's settings assemble, pulled out of
+/// `open_one_datahub_catalog` so the wiring from a parsed `CatalogSettings` to the exact built
+/// query is testable offline - `#2148` - the same reason [`query_platform_names`] is its own
+/// function rather than inlined.
+#[cfg(feature = "datahub")]
+fn catalog_dataset_query(
+    settings: &sutura_config::CatalogSettings,
+    platforms: &[&str],
+) -> Result<Option<String>, sutura_catalog_datahub::http::DatasetQueryTooLong> {
+    let environments: Vec<&str> = settings
+        .environments()
+        .iter()
+        .map(sutura_config::catalog::EnvironmentToken::as_str)
+        .collect();
+    let exclude_environments: Vec<&str> = settings
+        .exclude_environments()
+        .iter()
+        .map(sutura_config::catalog::EnvironmentToken::as_str)
+        .collect();
+    let domains: Vec<&str> = settings
+        .domains()
+        .iter()
+        .map(sutura_config::catalog::DomainUrn::as_str)
+        .collect();
+    let exclude_domains: Vec<&str> = settings
+        .exclude_domains()
+        .iter()
+        .map(sutura_config::catalog::DomainUrn::as_str)
+        .collect();
+    let tags: Vec<&str> = settings.tags().iter().map(sutura_config::catalog::TagUrn::as_str).collect();
+    let exclude_tags: Vec<&str> = settings
+        .exclude_tags()
+        .iter()
+        .map(sutura_config::catalog::TagUrn::as_str)
+        .collect();
+    sutura_catalog_datahub::http::build_dataset_query(
+        platforms,
+        &environments,
+        &exclude_environments,
+        &domains,
+        &exclude_domains,
+        &tags,
+        &exclude_tags,
+    )
+}
+
 /// Opens one declared `datahub` catalog: the reader, bounded and authenticated, wrapped in
 /// `sutura_catalog_datahub::DataHubCatalog`.
 ///
@@ -787,57 +855,6 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
 /// `security.outbound`) hands the reader `ureq`'s compiled-in roots, the behaviour before #125;
 /// the reader itself never reads the bundle a second time.
 #[cfg(feature = "datahub")]
-/// The platform names the server-side `query=` (`#2144`/`#2148`, see `build_dataset_query`'s own
-/// doc comment for what it verifies and what stays client-side-only) must allow-list: every
-/// platform named in `sources` (the resolved `platforms:` map, or the `bigquery` default) plus
-/// every platform named only through `platform_instances:`. A platform reached only the second
-/// way must still narrow the query, or its datasets are fetched unfiltered and relied on to be
-/// excluded client-side instead. Pure and sorted, so it is testable without an `AspectReader`.
-fn query_platform_names<'settings>(
-    sources: &'settings std::collections::BTreeMap<String, sutura_domain::model::SourceName>,
-    platform_instances: &'settings sutura_config::catalog::PlatformInstances,
-) -> Vec<&'settings str> {
-    use sutura_config::catalog::DataHubPlatform;
-
-    sources
-        .keys()
-        .map(String::as_str)
-        .chain(platform_instances.keys().map(DataHubPlatform::as_str))
-        .collect::<std::collections::BTreeSet<&str>>()
-        .into_iter()
-        .collect()
-}
-
-/// The server-side `query=` this catalog's settings assemble, pulled out of
-/// `open_one_datahub_catalog` so the wiring from a parsed `CatalogSettings` to the exact built
-/// query is testable offline - `#2148` - the same reason [`query_platform_names`] is its own
-/// function rather than inlined.
-fn catalog_dataset_query(settings: &sutura_config::CatalogSettings, platforms: &[&str]) -> Option<String> {
-    let environments: Vec<String> = settings
-        .environments()
-        .iter()
-        .map(|token| token.as_str().to_owned())
-        .collect();
-    let exclude_environments: Vec<String> = settings
-        .exclude_environments()
-        .iter()
-        .map(|token| token.as_str().to_owned())
-        .collect();
-    let domains: Vec<String> = settings.domains().iter().map(|urn| urn.as_str().to_owned()).collect();
-    let exclude_domains: Vec<String> = settings.exclude_domains().iter().map(|urn| urn.as_str().to_owned()).collect();
-    let tags: Vec<String> = settings.tags().iter().map(|urn| urn.as_str().to_owned()).collect();
-    let exclude_tags: Vec<String> = settings.exclude_tags().iter().map(|urn| urn.as_str().to_owned()).collect();
-    sutura_catalog_datahub::http::build_dataset_query(
-        platforms,
-        &environments,
-        &exclude_environments,
-        &domains,
-        &exclude_domains,
-        &tags,
-        &exclude_tags,
-    )
-}
-
 fn open_one_datahub_catalog(
     settings: &sutura_config::CatalogSettings,
     outbound: Option<&sutura_tls::Declared>,
@@ -885,7 +902,8 @@ fn open_one_datahub_catalog(
             .collect()
     };
     let platforms: Vec<&str> = query_platform_names(&sources, settings.platform_instances());
-    let dataset_query = catalog_dataset_query(settings, &platforms);
+    let dataset_query = catalog_dataset_query(settings, &platforms)
+        .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
     let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
     log_definitions_bound(settings);
     let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)

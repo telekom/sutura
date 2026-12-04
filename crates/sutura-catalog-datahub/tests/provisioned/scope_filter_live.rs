@@ -155,7 +155,8 @@ fn assert_only_wanted_is_fetched(metric_property: &str, wanted: &serde_json::Val
 fn origin_excludes_a_dataset_whose_environment_does_not_match() {
     let wanted = dataset_entity("orders", "PROD", &[], &[]);
     let excluded = dataset_entity("other_env", "DEV", &[], &[]);
-    let query = build_dataset_query(&[PLATFORM], &[String::from("PROD")], &[], &[], &[], &[], &[])
+    let query = build_dataset_query(&[PLATFORM], &["PROD"], &[], &[], &[], &[], &[])
+        .expect("well under the query length limit")
         .expect("a platform and an environment are a filter");
     assert_only_wanted_is_fetched("scope_filter_live_origin_2148", &wanted, &excluded, query);
 }
@@ -167,7 +168,8 @@ fn domains_excludes_a_dataset_outside_the_allowed_domain() {
     const DOMAIN: &str = "urn:li:domain:scope_filter_live_2148";
     let wanted = dataset_entity("orders", "PROD", &[DOMAIN], &[]);
     let excluded = dataset_entity("other_domain", "PROD", &["urn:li:domain:not_scope_filter_live_2148"], &[]);
-    let query = build_dataset_query(&[PLATFORM], &[], &[], &[String::from(DOMAIN)], &[], &[], &[])
+    let query = build_dataset_query(&[PLATFORM], &[], &[], &[DOMAIN], &[], &[], &[])
+        .expect("well under the query length limit")
         .expect("a platform and a domain are a filter");
     assert_only_wanted_is_fetched("scope_filter_live_domains_2148", &wanted, &excluded, query);
 }
@@ -179,7 +181,8 @@ fn tags_excludes_a_dataset_not_carrying_the_allowed_tag() {
     const TAG: &str = "urn:li:tag:scope_filter_live_2148";
     let wanted = dataset_entity("orders", "PROD", &[], &[TAG]);
     let excluded = dataset_entity("other_tag", "PROD", &[], &["urn:li:tag:not_scope_filter_live_2148"]);
-    let query = build_dataset_query(&[PLATFORM], &[], &[], &[], &[], &[String::from(TAG)], &[])
+    let query = build_dataset_query(&[PLATFORM], &[], &[], &[], &[], &[TAG], &[])
+        .expect("well under the query length limit")
         .expect("a platform and a tag are a filter");
     assert_only_wanted_is_fetched("scope_filter_live_tags_2148", &wanted, &excluded, query);
 }

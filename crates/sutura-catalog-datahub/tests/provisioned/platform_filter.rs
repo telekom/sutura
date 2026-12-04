@@ -97,7 +97,9 @@ fn an_unmapped_platform_is_never_fetched_or_counted() {
     );
     assert_eq!(status, 200, "the platform accepts both seeded datasets: {body}");
 
-    let query = build_dataset_query(&[PLATFORM], &[], &[], &[], &[], &[], &[]).expect("one platform is a filter");
+    let query = build_dataset_query(&[PLATFORM], &[], &[], &[], &[], &[], &[])
+        .expect("well under the query length limit")
+        .expect("one platform is a filter");
     let reader = NoRelationships(
         HttpAspectReader::new(
             Endpoint::parse(&format!("http://{endpoint}")).expect("the loopback endpoint parses"),
