@@ -221,7 +221,8 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   without `SUTURA_DEV_REQUIRE_TIER=1` they report `ok` having asserted nothing, which is why the task
   sets it.
 - **Two DataHub read surfaces, and only one is read-your-writes** - measured 2026-09-04 by
-  `just datahub-acceptance` against 1.7.0, and it is the caveat the read path's COST claim needs.
+  `just datahub-acceptance` against the then-pinned 1.7.0 tier (not re-timed against the later
+  1.9.1 pin above), and it is the caveat the read path's COST claim needs.
   `GET openapi/v3/entity/metric/{urn}` answers a synchronous upsert immediately. The PAGED
   `GET openapi/v3/entity/metric?aspects=..` is search-backed - it answers `facets` and `totalCount` -
   and lagged the same write by ~2.2 s. So a page per entity type is the right cost for a bundle and

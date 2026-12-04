@@ -218,7 +218,7 @@ impl DatahubTier {
     /// The two models the certified fixture metric needs - `orders` (carrying every column the
     /// metric's measure, time column and required filter name) and `customers` (the dimension's
     /// column) - as `DataHub` `dataset` entities. The shapes were MEASURED against the pinned
-    /// 1.7.0 tier's validator, not guessed: `schemaMetadata` demands `schemaName`, `platform`,
+    /// 1.7.0 and 1.9.1 tiers' validator, not guessed: `schemaMetadata` demands `schemaName`, `platform`,
     /// `version`, `hash`, a `platformSchema` union and, per field, `nativeDataType` plus a
     /// fully-qualified `type`/type union key; `test_support::dataset_page` (which the fake
     /// serves) has neither, so this file states the full valid shape once.
@@ -266,7 +266,7 @@ impl DatahubTier {
     /// `customers` through, as a `DataHub` `semanticModel` entity. Real `DataHub` carries a
     /// joined relationship INSIDE `semanticModelInfo.value.relationships[]` - a top-level
     /// `semanticModelRelationship` aspect is accepted then silently dropped by GMS, measured
-    /// against the pinned 1.7.0 tier - so this entity states the validated shape: a
+    /// against the pinned 1.7.0 and 1.9.1 tiers - so this entity states the validated shape: a
     /// `semanticModelKey` (`platform`, `PROD`, `id`), and `semanticModelInfo` with the
     /// relationship's `from`/`fromColumns`/`to`/`toColumns`/`cardinality`. The same fields
     /// `test_support::relationship_page` (which the fake serves) carries, so the two transports
