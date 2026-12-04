@@ -1,6 +1,6 @@
 --- a/crates/sutura-cli/src/catalog.rs
 +++ b/crates/sutura-cli/src/catalog.rs
-@@ -799,6 +799,7 @@
+@@ -794,6 +794,7 @@
      use sutura_catalog_datahub::http::{
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
@@ -8,7 +8,7 @@
  
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -840,7 +841,12 @@
+@@ -835,7 +836,12 @@
              .collect()
      };
      log_definitions_bound(settings);
@@ -20,5 +20,5 @@
 +        reader,
 +    )
          .with_definitions_bound(settings.max_definitions_bytes())
-         .with_platform_instances(
-             settings
+         .with_platform_instances(settings.platform_instances().clone())
+         .with_strict(settings.strict())

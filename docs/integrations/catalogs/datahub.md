@@ -105,21 +105,19 @@ is parsed; the model is then bound to the source `platform_instances` names for 
 to `platforms`. There is no `database:` setting here - the `<db>` segment comes from the dataset's
 own urn, read as written, never from a config key. An instance segment with no `platform_instances`
 entry is dropped under its own reason (named by the instance) rather than the generic "not a usable
-table path" - `strict: true`
-refuses it by name instead.
+table path" - `strict: true` refuses it by name instead.
 
 A model is named by its platform and the whole path of its dataset, joined by `__`, with `_` for
 each character a model name refuses. The dataset `acme-prod.sales.orders` on `bigquery` is the
 model `bigquery__acme_prod__sales__orders`. A platform-instance dataset keeps its instance token in
-the name too - `warehouse1.acme.sales.orders` on `bigquery` is
-`bigquery__warehouse1__acme__sales__orders`, not the instance-stripped `bigquery__acme__sales__orders`
-
-- because two instances of the same platform can otherwise resolve the identical
-  `<db>.<schema>.<table>` and collide on name; there is no `strip_platform_instance` setting to opt
-  out of this, the instance is always kept. A metric document names its model by this name in its
-  `model` field. A name longer than 63 characters keeps its first 54 characters, then `_` and eight
-  hex digits of a hash of the whole name. Two datasets that map to one name are refused as a
-  duplicate model.
+the name too: `warehouse1.acme.sales.orders` on `bigquery` is
+`bigquery__warehouse1__acme__sales__orders`, not the instance-stripped
+`bigquery__acme__sales__orders`, because two instances of the same platform can otherwise resolve
+the identical `<db>.<schema>.<table>` and collide on name; there is no `strip_platform_instance`
+setting to opt out of this, the instance is always kept. A metric document names its model by this
+name in its `model` field. A name longer than 63 characters keeps its first 54 characters, then `_`
+and eight hex digits of a hash of the whole name. Two datasets that map to one name are refused as
+a duplicate model.
 
 A relationship endpoint (`from` or `to` of a semantic model) joins only through the exact dataset urn
 it names, and that urn must name a dataset the same read returned. An endpoint that names any other

@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sutura_domain::catalog::{
-    Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model, Relationship,
+    Audience, Column, ColumnType, DataHubPlatform, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model,
+    Relationship,
 };
 use sutura_domain::model::{ColumnName, JoinType, MetricName, ModelName, QualifiedTable, RelationshipName, SourceName};
 
@@ -120,12 +121,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
     ) -> Result<ResolvedPlatform<'a>, PlatformResolution<'a>> {
         let table = dataset.table();
         if let Some(path) = InstancePath::parse(table) {
-            let key = crate::instance::PlatformInstanceKey::parse(path.instance).ok();
-            let resolved = key.and_then(|key| {
-                self.platform_instances
-                    .get(dataset.platform())
-                    .and_then(|by_instance| by_instance.get(&key))
-            });
+            let key = sutura_domain::catalog::PlatformInstanceKey::parse(path.instance).ok();
+            let platform = DataHubPlatform::parse(dataset.platform()).ok();
+            let resolved = (|| {
+                let by_instance = self.platform_instances.get(&platform?)?;
+                by_instance.get(&key?)
+            })();
             return resolved.map_or_else(
                 || Err(PlatformResolution::PlatformInstance { instance: path.instance }),
                 |source| Ok((source, path.table)),

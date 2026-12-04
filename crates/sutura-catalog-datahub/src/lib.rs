@@ -103,7 +103,6 @@ pub mod document;
 pub mod fixture;
 #[cfg(feature = "http")]
 pub mod http;
-pub mod instance;
 pub mod report;
 pub mod scope;
 #[cfg(feature = "fake")]
@@ -115,11 +114,11 @@ use parking_lot::Mutex;
 
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
-pub use instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 pub use scope::ScopeFilterError;
 
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
 use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::KnowledgeCapabilities;
@@ -308,7 +307,7 @@ pub enum DataHubError {
 /// version it is recorded under, the same way `sutura-catalog-local` carries its own.
 /// `catalogs[].platform_instances`, keyed by `dataset.platform()` and then by the instance token -
 /// see the field doc on [`DataHubCatalog::platform_instances`].
-pub type PlatformInstances = BTreeMap<String, BTreeMap<PlatformInstanceKey, SourceName>>;
+pub type PlatformInstances = BTreeMap<DataHubPlatform, BTreeMap<PlatformInstanceKey, SourceName>>;
 
 #[derive(Debug)]
 pub struct DataHubCatalog<R> {

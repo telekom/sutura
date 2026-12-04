@@ -178,7 +178,8 @@ fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegis
             return Err(refuse(InvalidCatalogSettings::DuplicatePlatform {
                 name: catalog.clone(),
                 platform,
-                written: format!("{first:?} and {key:?}"),
+                first: first.to_owned(),
+                second: key.clone(),
             }));
         }
         let Some(source_alias) = value else {
@@ -241,7 +242,8 @@ fn parse_platform_instances(
             return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstancePlatform {
                 name: catalog.clone(),
                 platform,
-                written: format!("{first:?} and {platform_key:?}"),
+                first: first.to_owned(),
+                second: platform_key.clone(),
             }));
         }
         if by_instance.is_empty() {
@@ -269,8 +271,9 @@ fn parse_platform_instances(
                 return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstance {
                     name: catalog.clone(),
                     platform,
-                    instance: key,
-                    written: format!("{first:?} and {instance:?}"),
+                    instance: Box::new(key),
+                    first: (*first).to_owned(),
+                    second: instance.clone(),
                 }));
             }
             let Some(source_alias) = value else {

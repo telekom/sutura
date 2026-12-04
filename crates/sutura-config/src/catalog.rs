@@ -16,19 +16,21 @@ use sutura_domain::pinned::DefinitionVersion;
 
 pub mod domain_tag;
 pub mod environment;
-pub mod platform;
-pub mod platform_instance;
 pub mod rdbms;
 pub use crate::catalog::domain_tag::{DomainUrn, InvalidDomainUrn, InvalidTagUrn, TagUrn};
 pub use crate::catalog::environment::{EnvironmentToken, InvalidEnvironmentToken};
-pub use crate::catalog::platform::{DataHubPlatform, InvalidDataHubPlatform};
-pub use crate::catalog::platform_instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
+// `DataHubPlatform` and `PlatformInstanceKey` live in `sutura-domain`, not here - this crate and
+// the `sutura-catalog-datahub` adapter both read and write the same `platforms:`/
+// `platform_instances:` maps, and the type must be the SAME one on both sides of that boundary
+// (`cargo xtask check-boundaries` forbids the adapter from naming `sutura-config` itself) -
+// `github.com/telekom/sutura#2146`.
 pub use crate::catalog::rdbms::{
     CatalogConnection, CatalogEnvironment, Dialect, DictionarySource, DocumentationSchema, InvalidConnection,
     InvalidDocumentationSchema, InvalidRdbmsCatalog, LiveRowPredicate, MissingEndpointPolicy, OracleCatalogConnection,
     PostgresCatalogConnection, PredicateOperator, RdbmsSettings,
 };
 pub(crate) use rdbms::RawColumnRule;
+pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
 
 /// Which adapter the catalog configuration names, and therefore which one opens it.
 ///
@@ -343,13 +345,12 @@ pub enum InvalidCatalogSettings {
     },
     /// Two `platforms:` keys that read as one platform once trimmed, so the second would silently replace
     /// the first.
-    #[error("`catalogs.{name}.platforms` writes the platform `{platform}` twice, as {written} - keep one")]
+    #[error("`catalogs.{name}.platforms` writes the platform `{platform}` twice, as {first:?} and {second:?} - keep one")]
     DuplicatePlatform {
         name: SourceName,
         platform: DataHubPlatform,
-        // Formatted once on this already-anomalous path: `catalog.rs`'s own `Debug` quoting of
-        // the two written spellings, so the variant carries one String rather than a pair.
-        written: String,
+        first: String,
+        second: String,
     },
     /// `platforms` was written with no entry, which would read as the default and so declares nothing.
     #[error("`catalogs.{name}.platforms` is empty - remove the key for the default, or map a platform to a source")]
@@ -411,22 +412,31 @@ pub enum InvalidCatalogSettings {
     },
     /// Two `platform_instances.{platform}` keys parse to the same [`PlatformInstanceKey`] once
     /// trimmed, so the second would silently replace the first.
-    #[error("`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {written} - keep one")]
+    #[error(
+        "`catalogs.{name}.platform_instances.{platform}` writes the instance `{instance}` twice, as {first:?} and {second:?} - keep one"
+    )]
     DuplicatePlatformInstance {
         name: SourceName,
         platform: DataHubPlatform,
-        instance: PlatformInstanceKey,
-        // Formatted once on this already-anomalous path: see `DuplicatePlatform`.
-        written: String,
+        // Boxed: this is the variant that tips `InvalidCatalogSettings` over the
+        // `clippy::result_large_err` threshold it is embedded under three levels up
+        // (`SettingsError` -> `SettingsLoadError` -> `OperatorSettingsError`) - `first`/`second`
+        // stay typed `String`s per review, so the indirection goes on the one field that is not
+        // also load-bearing for the `{first:?}`/`{second:?}` message.
+        instance: Box<PlatformInstanceKey>,
+        first: String,
+        second: String,
     },
     /// Two `platform_instances` outer keys parse to the same [`DataHubPlatform`] once trimmed, so
     /// the second would silently replace the first.
-    #[error("`catalogs.{name}.platform_instances` writes the platform `{platform}` twice, as {written} - keep one")]
+    #[error(
+        "`catalogs.{name}.platform_instances` writes the platform `{platform}` twice, as {first:?} and {second:?} - keep one"
+    )]
     DuplicatePlatformInstancePlatform {
         name: SourceName,
         platform: DataHubPlatform,
-        // Formatted once on this already-anomalous path: see `DuplicatePlatform`.
-        written: String,
+        first: String,
+        second: String,
     },
     /// A catalog of another kind wrote `platform_instances`, a key nothing would read.
     #[error("`catalogs.{name}.platform_instances` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
