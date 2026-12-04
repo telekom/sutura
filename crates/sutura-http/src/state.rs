@@ -719,6 +719,14 @@ impl ServiceState {
         self.surface.catalog_status()
     }
 
+    /// Each catalog's own load status, for a `Mixed` deployment - `GET /v1/catalog/status`'s
+    /// per-catalog detail, `github.com/telekom/sutura#2147`. Delegates to
+    /// [`Surface::per_catalog_status`], empty for any deployment that never overrides it.
+    #[must_use]
+    pub fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.surface.per_catalog_status()
+    }
+
     /// The transport's metrics observer: records question outcomes, admission and rate-limit
     /// events against the shared registry.
     #[inline]

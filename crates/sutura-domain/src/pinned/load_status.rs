@@ -66,6 +66,7 @@ pub struct CatalogLoadStatus {
     total: usize,
     counts: BTreeMap<&'static str, usize>,
     offenders: Vec<SkippedElement>,
+    models: usize,
 }
 
 impl CatalogLoadStatus {
@@ -77,6 +78,7 @@ impl CatalogLoadStatus {
             total,
             counts,
             offenders: Vec::new(),
+            models: 0,
         }
     }
 
@@ -89,7 +91,27 @@ impl CatalogLoadStatus {
             total,
             counts,
             offenders,
+            models: 0,
         }
+    }
+
+    /// Attaches the count of models the composed bundle actually kept, once the whole load has
+    /// gone through - `github.com/telekom/sutura#2142`. A setter rather than a constructor
+    /// argument: only the composition root holds the merged [`super::PinnedDefinitions`] this is
+    /// read from, so it is attached once, after every catalog's own drop status has already been
+    /// merged - never re-derived per adapter, because a model count (unlike an offender) has no
+    /// per-contributor identity to lose by being counted this way.
+    #[must_use]
+    pub const fn with_model_count(mut self, models: usize) -> Self {
+        self.models = models;
+        self
+    }
+
+    /// How many models the composed bundle actually kept, as of the last load - zero for a status
+    /// nothing ever attached one to, including every adapter's own [`super::SemanticCatalog::load_status`]
+    /// override, which never calls [`Self::with_model_count`] itself.
+    pub const fn models(&self) -> usize {
+        self.models
     }
 
     /// `true` for a catalog that dropped nothing - either because it loaded cleanly, or because it
@@ -132,11 +154,50 @@ impl CatalogLoadStatus {
         }
         let room = MERGED_OFFENDER_LIMIT.saturating_sub(self.offenders.len());
         self.offenders.extend(other.offenders.iter().take(room).cloned());
+        self.models = self.models.saturating_add(other.models);
     }
 }
 
 /// The most offenders a merged [`CatalogLoadStatus`] keeps, however many catalogs it folds.
 pub const MERGED_OFFENDER_LIMIT: usize = 100;
+
+/// One named catalog's own [`CatalogLoadStatus`], kept apart from the merged aggregate.
+///
+/// `github.com/telekom/sutura#2142`'s follow-up: a deployment mixing more than one catalog *kind*
+/// (`OpenedCatalogs::Mixed`) can otherwise only see the merged total, which hides a single empty
+/// catalog behind a healthy neighbour's nonzero model count. Limited to `Mixed` deployments - a
+/// single-kind vector of the same adapter (possibly several instances) still only reports merged,
+/// since nothing upstream of this type currently names which instance is which.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PerCatalogStatus {
+    name: String,
+    status: CatalogLoadStatus,
+}
+
+impl PerCatalogStatus {
+    #[must_use]
+    pub const fn new(name: String, status: CatalogLoadStatus) -> Self {
+        Self { name, status }
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn status(&self) -> &CatalogLoadStatus {
+        &self.status
+    }
+
+    /// `true` for a catalog that kept zero models despite having something to load - the
+    /// scenario `github.com/telekom/sutura#2142` names: one empty catalog next to a healthy one,
+    /// invisible in a merged-only total.
+    #[must_use]
+    pub const fn degraded(&self) -> bool {
+        self.status.total() > 0 && self.status.models() == 0
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -157,5 +218,19 @@ mod tests {
         assert_eq!(merged.total(), 120);
         assert_eq!(merged.counts(), &BTreeMap::from([("invalid_column", 120)]));
         assert_eq!(merged.offenders().len(), MERGED_OFFENDER_LIMIT);
+    }
+
+    #[test]
+    fn a_model_count_is_attached_once_and_read_back() {
+        let status = CatalogLoadStatus::default().with_model_count(0);
+        assert_eq!(status.models(), 0);
+        assert_eq!(status.total(), 0, "a zero-model load is not a drop");
+    }
+
+    #[test]
+    fn merging_sums_the_model_count_too() {
+        let mut merged = CatalogLoadStatus::default().with_model_count(2);
+        merged.merge(&CatalogLoadStatus::default().with_model_count(3));
+        assert_eq!(merged.models(), 5);
     }
 }

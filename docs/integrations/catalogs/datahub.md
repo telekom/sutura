@@ -94,9 +94,27 @@ Every drop is counted by its reason and, for the first 20, kept as a detailed ex
 platform, element path). A fresh load logs one summary line naming the total, the per-reason
 counts and up to 20 offender lines, with a trailing `+N more` marker past that bound; a refresh
 logs only what changed since the previous load. Read the counts and examples back through
-`SemanticCatalog::load`'s `DataHubCatalog::last_report`. The bounded example list means at most 20
-offenders per reason are named exactly; which elements fall outside that bound is not
-reconstructable, only that there were more.
+`SemanticCatalog::load`'s `DataHubCatalog::last_report`, or `sutura catalog-status`. The bounded
+example list means at most 20 offenders per reason are named exactly; which elements fall outside
+that bound is not reconstructable, only that there were more.
+
+**`strict: false` and every candidate dropped loads an empty catalog, not a refusal
+(`github.com/telekom/sutura#2142`)**: `sutura serve` still starts, with this catalog contributing
+zero models, rather than refusing composition over a declaration this empty load could not keep.
+`sutura catalog-status` and the status route always report the top-level model count and the
+counts by drop reason. **Two limits on that top-level count**: several `datahub` catalogs mixed
+with other kinds (`github.com/telekom/sutura#2147`) each get their own per-catalog entry, naming
+every catalog in the mix by name with that catalog's own model count - a catalog that had elements
+to drop but kept none of them is marked degraded there; but several catalogs of the *same* kind
+(no mix) have no per-catalog split at all - their model counts are merged into one top-level
+number, so one degraded catalog's zero is invisible behind another's nonzero. A single-catalog
+deployment has no per-catalog entry either - only the top-level counts, which already are that one
+catalog's. **Startup's degraded warning (naming the catalog, its skip counts by reason and its
+model count, pointing at `sutura catalog-status` for detail) today fires only for a mixed
+deployment's per-catalog entries** - a single-kind deployment that keeps zero models across the
+board logs no such warning, only the ordinary drop-reason summary above. `strict: true` never
+reaches any of this: it already refused on the first dropped element, by name, before an empty
+load is possible.
 
 For TLS, the reader uses `security.outbound`: `transport_anchors` (a PEM file, or `system`) and an
 optional `client_certificate` and `client_key`. The BigQuery source does not use them: a PEM file or a

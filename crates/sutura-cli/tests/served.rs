@@ -38,6 +38,14 @@ mod keycloak_test;
 #[path = "served/datahub.rs"]
 mod datahub;
 
+// `github.com/telekom/sutura#2147` item 6: a `Mixed` deployment with one zero-model `datahub`
+// catalog beside a healthy `markdown` one, served for real.
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[path = "served/mixed_datahub_degraded.rs"]
+mod mixed_datahub_degraded;
+
 // `GET /catalog/status` and `/catalog/status/detail`'s two-capability split, served for real -
 // see `served/catalog_status.rs`'s module header. `datahub`, not a new feature, for the same
 // reason as above: only `sutura-catalog-datahub` can genuinely drop an element today.

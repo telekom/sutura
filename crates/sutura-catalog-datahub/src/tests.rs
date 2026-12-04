@@ -22,6 +22,7 @@ use crate::{AspectReader, DataHubCatalog, DataHubError, SkipReason};
 
 mod scope_filters;
 mod skip_and_report;
+mod zero_model_load;
 
 fn name() -> SourceName {
     SourceName::parse("local").expect("a test name is a name")
