@@ -51,7 +51,7 @@ fn a_refresh_seconds_of_zero_in_a_settings_file_is_refused_naming_the_catalog() 
         panic!("expected a catalog refusal, got {error:?}");
     };
     let name = SourceName::parse("catalog").expect("a test source is a source");
-    assert_eq!(cause, &InvalidCatalogSettings::ZeroRefresh { name });
+    assert_eq!(*cause, InvalidCatalogSettings::ZeroRefresh { name });
 }
 
 #[test]

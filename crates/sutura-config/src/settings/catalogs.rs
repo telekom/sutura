@@ -202,6 +202,11 @@ fn parse_platforms(catalog: &SourceName, raw: &RawCatalog, sources: &SourceRegis
     Ok(platforms)
 }
 
+/// One platform's instance keys, each carrying its as-written spelling (for the duplicate-key
+/// error) alongside the source it resolved to - factored out so clippy's `type_complexity` lint
+/// does not flag the tuple at [`parse_platform_instances`]'s call sites.
+type BySpelledSource<'a> = BTreeMap<PlatformInstanceKey, (&'a str, SourceName)>;
+
 /// Validates and parses a `datahub` entry's `platform_instances` map, keyed by `(platform,
 /// instance)` - `#2146` - so the same instance token on two different platforms resolves on its
 /// own platform only. Absent is the default (no dataset is expected to carry a platform-instance
@@ -247,10 +252,10 @@ fn parse_platform_instances(
         }
         // The key stored here is `PlatformInstanceKey` itself - what `#2146` hands
         // `CatalogSettings::with_datahub_platform_instances` - not the written string: a written
-        // key is parsed once and the typed value carried through the rest of this loop,
-        // including the duplicate check below, rather than re-deriving or discarding it.
-        let mut parsed: BTreeMap<PlatformInstanceKey, &str> = BTreeMap::new();
-        let mut by_source: BTreeMap<PlatformInstanceKey, SourceName> = BTreeMap::new();
+        // key is parsed once and the typed value carried through the rest of this loop in ONE
+        // map, holding both the original text (for the duplicate error) and the resolved source,
+        // rather than a second map existing only to remember the text a key was spelled with.
+        let mut by_source: BySpelledSource<'_> = BTreeMap::new();
         for (instance, value) in by_instance {
             let key = PlatformInstanceKey::parse(instance).map_err(|cause| {
                 refuse(InvalidCatalogSettings::InvalidPlatformInstanceKey {
@@ -260,7 +265,7 @@ fn parse_platform_instances(
                     cause,
                 })
             })?;
-            if let Some(first) = parsed.insert(key.clone(), instance) {
+            if let Some((first, _)) = by_source.get(&key) {
                 return Err(refuse(InvalidCatalogSettings::DuplicatePlatformInstance {
                     name: catalog.clone(),
                     platform,
@@ -286,9 +291,12 @@ fn parse_platform_instances(
                         source_alias: source_alias.clone(),
                     })
                 })?;
-            by_source.insert(key, alias);
+            by_source.insert(key, (instance, alias));
         }
-        result.insert(platform, by_source);
+        result.insert(
+            platform,
+            by_source.into_iter().map(|(key, (_, alias))| (key, alias)).collect(),
+        );
     }
     Ok(result)
 }

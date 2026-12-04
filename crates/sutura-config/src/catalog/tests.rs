@@ -16,11 +16,11 @@ pub(super) fn assert_description_error(
     expected: &InvalidDescriptionSource,
 ) {
     let error = result.expect_err("a refused description source");
-    let SettingsError::Catalog { cause } = error.reason() else {
+    let SettingsError::Catalog {
+        cause: InvalidCatalogSettings::Rdbms { cause, .. },
+    } = error.reason()
+    else {
         panic!("expected SettingsError::Catalog(InvalidCatalogSettings::Rdbms), got {error:?}");
-    };
-    let InvalidCatalogSettings::Rdbms { cause, .. } = cause else {
-        panic!("expected InvalidCatalogSettings::Rdbms, got {error:?}");
     };
     let InvalidRdbmsCatalog::Descriptions { cause } = cause else {
         panic!("expected InvalidRdbmsCatalog::Descriptions, got {cause:?}");

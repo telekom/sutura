@@ -137,8 +137,8 @@ fn a_max_definitions_bytes_of_zero_in_a_settings_file_is_refused_naming_the_cata
     };
     let name = SourceName::parse("catalog").expect("a test source is a source");
     assert_eq!(
-        cause,
-        &InvalidCatalogSettings::InvalidDefinitionsBound {
+        *cause,
+        InvalidCatalogSettings::InvalidDefinitionsBound {
             name,
             cause: InvalidDefinitionsByteBound::Zero,
         }
@@ -158,8 +158,8 @@ fn a_max_definitions_bytes_above_the_ceiling_in_a_settings_file_is_refused_namin
     };
     let name = SourceName::parse("catalog").expect("a test source is a source");
     assert_eq!(
-        cause,
-        &InvalidCatalogSettings::InvalidDefinitionsBound {
+        *cause,
+        InvalidCatalogSettings::InvalidDefinitionsBound {
             name,
             cause: InvalidDefinitionsByteBound::AboveCeiling {
                 bytes: 17_000_000,
