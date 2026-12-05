@@ -8,8 +8,11 @@ use super::*;
 /// (`github.com/telekom/sutura#2138` part a, owner's finest-grain requirement).
 #[test]
 fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
+    // `bad"col`, not `bad\"col` - `github.com/telekom/sutura#2152` part a widened `ColumnName` to
+    // admit a space, so a space-named field no longer belongs in this fixture; a quote is still
+    // refused, because it would let the quoted identifier the generator wraps it in stop being one.
     let snapshot = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -25,11 +28,11 @@ fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
     assert_eq!(report.len(), 1);
     let skip = &report.skips()[0];
     assert!(
-        matches!(skip.reason(), SkipReason::InvalidColumn { column } if column == "bad col"),
+        matches!(skip.reason(), SkipReason::InvalidColumn { column } if column == "bad\"col"),
         "{:?}",
         skip.reason()
     );
-    assert_eq!(skip.label(), "bigquery__fct_order.bad col");
+    assert_eq!(skip.label(), "bigquery__fct_order.bad\"col");
 }
 
 /// A dataset's own description is unreadable; the model loads with the good fields kept and the
@@ -202,7 +205,7 @@ fn strict_mode_on_an_unmapped_platform_names_the_urn_and_platform() {
 fn counts_tally_each_distinct_skip_reason() {
     let snapshot = Snapshot::new(
         vec![
-            dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders."),
+            dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders."),
             DatasetAspect::new(
                 String::from("odd_table"),
                 String::from("snowflake"),
@@ -229,7 +232,7 @@ fn counts_tally_each_distinct_skip_reason() {
 #[test]
 fn offenders_is_bounded_by_the_default_limit() {
     let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
@@ -241,7 +244,11 @@ fn offenders_is_bounded_by_the_default_limit() {
     let catalog = over(snapshot);
     catalog.load().expect("the one good column still loads");
     let report = catalog.last_report().expect("a load that skipped something reports it");
-    assert_eq!(report.len(), crate::DEFAULT_OFFENDER_LIMIT + 5, "every bad column is counted");
+    assert_eq!(
+        report.len(),
+        crate::DEFAULT_OFFENDER_LIMIT + 5,
+        "every bad\"column is counted"
+    );
     assert_eq!(
         report.offenders(crate::DEFAULT_OFFENDER_LIMIT).len(),
         crate::DEFAULT_OFFENDER_LIMIT,
@@ -256,7 +263,7 @@ fn offenders_is_bounded_by_the_default_limit() {
 #[test]
 fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
     let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
@@ -602,11 +609,11 @@ fn captured() -> (
 #[test]
 fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
-    catalog.load().expect("the first load skips the one bad column");
+    catalog.load().expect("the first load skips the one bad\"column");
 
     let broken = format!("Net revenue{}orders.", '\u{200F}');
     catalog.reader.0 = Snapshot::new(vec![dataset("fct_order", &["amount_cents"], &broken)], Vec::new(), Vec::new());
@@ -636,14 +643,14 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
 #[test]
 fn an_identical_refresh_stays_quiet() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
-    catalog.load().expect("the first load skips the one bad column");
+    catalog.load().expect("the first load skips the one bad\"column");
 
     catalog.reader.0 = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -668,18 +675,18 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
     let mut catalog = over(Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "first bad col"],
+            &["amount_cents", "first bad\"col"],
             "Net revenue orders.",
         )],
         Vec::new(),
         Vec::new(),
     ));
-    catalog.load().expect("the first load skips the one bad column");
+    catalog.load().expect("the first load skips the one bad\"column");
 
     catalog.reader.0 = Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "second bad col"],
+            &["amount_cents", "second bad\"col"],
             "Net revenue orders.",
         )],
         Vec::new(),
@@ -714,7 +721,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("second bad col")),
+            .any(|v| v.as_str().unwrap_or("").contains("second bad\"col")),
         "{parsed}"
     );
     let cleared_examples: serde_json::Value =
@@ -724,7 +731,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("first bad col")),
+            .any(|v| v.as_str().unwrap_or("").contains("first bad\"col")),
         "{parsed}"
     );
 }
@@ -736,7 +743,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
 #[test]
 fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() {
     let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
@@ -782,7 +789,7 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
     assert!(
         offenders[0].contains("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct_order,PROD)")
             && offenders[0].contains("(bigquery)")
-            && offenders[0].contains("bad col 0")
+            && offenders[0].contains("bad\"col 0")
             && offenders[0].contains("is not a usable identifier"),
         "each offender line names the urn (not just the derived label), platform, element path \
          and reason: {}",
@@ -797,7 +804,7 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
 #[test]
 fn a_startup_log_also_lines_one_entry_per_offender_bounded() {
     let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));

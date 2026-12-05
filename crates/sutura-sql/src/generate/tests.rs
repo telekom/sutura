@@ -15,7 +15,7 @@ use polyglot_sql::builder::Expr;
 use polyglot_sql::expressions::{Expression, Parameter, ParameterStyle, Placeholder};
 
 use super::{
-    GenerateError, assert_placeholder_count, bucket_expression, generate, generate_key_probe, ordered_nulls_last, render,
+    GenerateError, assert_placeholder_count, bucket_expression, column, generate, generate_key_probe, ordered_nulls_last, render,
 };
 use crate::dialect::{ALL, Dialect};
 
@@ -128,6 +128,45 @@ fn the_layer_quotes_with_the_character_this_crate_declares() {
         assert!(
             sql.contains(&quoted),
             "{dialect} declares {quote:?} as its identifier quote and the layer did not use it:\n{sql}"
+        );
+    }
+}
+
+#[test]
+fn every_dialect_quotes_a_column_named_the_way_a_source_system_names_it() {
+    // `github.com/telekom/sutura#2152` part a: `ColumnName` now admits a space, a digits-only
+    // name, a leading digit and a unicode letter. `always_quote_identifiers` is supposed to make
+    // this a non-event for every dialect - proven here rather than assumed, because a dialect's
+    // own quoting code could still choke on a character the newtype no longer refuses.
+    for &dialect in ALL {
+        for name in ["Zip Code", "16630", "1st_visit", "na\u{ef}ve_caf\u{e9}"] {
+            let plan_column = PlanColumn::new(
+                TableName::parse("orders").expect("a test table is a table"),
+                ColumnName::parse(name).expect("the newtype admits this shape - that is what #2152 part a widened"),
+            );
+            let sql = render(&column(&plan_column).into_inner(), dialect)
+                .unwrap_or_else(|e| panic!("{dialect} failed to render column {name:?}: {e}"));
+            let quote = dialect.identifier_quote().character();
+            let quoted = format!("{quote}{name}{quote}");
+            assert!(
+                sql.contains(&quoted),
+                "{dialect} did not quote {name:?} as {quoted:?}:\n{sql}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_column_name_this_layer_would_mis_quote_never_reaches_a_dialect() {
+    // `github.com/telekom/sutura#2152` part a's refusal lives entirely in `ColumnName::parse` -
+    // there is no dialect-specific refusal to test, because none of these ever becomes a
+    // `PlanColumn` to render. Pinned here, not just in `sutura-domain`, because this crate is the
+    // one whose quoting the refusal is protecting and it is this crate's regression to catch if
+    // that stops being true.
+    for bad in ["a\"b", "a'b", "a`b", "a.b", "a\tb"] {
+        assert!(
+            ColumnName::parse(bad).is_err(),
+            "{bad:?} would break at least one dialect's quoting and must be refused before rendering"
         );
     }
 }

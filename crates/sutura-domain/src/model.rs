@@ -166,6 +166,16 @@ pub enum InvalidIdentifier {
     /// message the parse of `my-project` contradicts.
     #[error("a name must not end in a hyphen, and this one does")]
     TrailingHyphen,
+    /// Contains `"`, `'`, `` ` ``, `.` or a control character.
+    ///
+    /// **Only [`ColumnName`] can produce this** - `github.com/telekom/sutura#2152` part a. The
+    /// first three would let a quoted identifier stop being one; `.` would be read back as a
+    /// qualified-path separator instead of part of the name. The way out is renaming the column
+    /// at the source; no alias is accepted, for the reason [`ColumnName`]'s own doc comment gives.
+    #[error(
+        "a column name must not contain a quote character, a dot, or a control character, and this one contains {offending:?}"
+    )]
+    ForbiddenQuoteCharacter { offending: char },
 }
 
 /// Whether a hyphen is a character this name may contain.
@@ -316,9 +326,91 @@ identifier_newtype! {
     TableName
 }
 
-identifier_newtype! {
-    /// The name of a column on a physical table.
-    ColumnName
+/// The name of a column on a physical table.
+///
+/// **Wider grammar than the other identifier types in this module -
+/// `github.com/telekom/sutura#2152` part a.** Every other name here is picked by a catalog author,
+/// who can pick one that fits [`parse_identifier`]'s grammar. A column name is picked by the
+/// source system, and real sources name columns `Zip Code`, `Monthly Charges`, or just `16630`.
+/// Refusing those as `invalid_column` leaves no way out short of renaming the column at the
+/// source, which was the whole bug report.
+///
+/// So `ColumnName` is declared by hand rather than through [`identifier_newtype`], over
+/// [`parse_column_name`] rather than [`parse_identifier`]: a non-empty, length-bounded run of
+/// characters, admitting a space, a leading digit or a Unicode letter, and refusing `"`, `'`
+/// and `` ` `` (as [`InvalidIdentifier::ForbiddenQuoteCharacter`]) plus any control character.
+/// Those three are refused because `sutura_sql` quotes every identifier unconditionally
+/// (`always_quote_identifiers` in `sutura_sql::generate`), so the one thing that would let a
+/// quoted column name stop being one is exactly what this parser excludes - a value that passes
+/// is safe to interpolate inside any of this workspace's quoting styles without escaping.
+///
+/// **`.` is refused too, under the same variant, for an unrelated reason: it is not unsafe, it
+/// is ambiguous.** [`crate::model::qualified`] splits a qualified path on `.`, so a bare column
+/// name containing one would read back as two segments instead of one name, and the source
+/// systems this crate targets do not use it in a column name either (`BigQuery` refuses it
+/// outright). Both groups exist for the same reason: to keep a `ColumnName` safe to place
+/// somewhere else - inside a quoted identifier, or inside a qualified path - without that
+/// something else having to parse it first.
+///
+/// **The way out for a refused column is renaming it at the source - no alias is offered.** A
+/// catalog-config rename map would be a second name to keep in step with the first, and
+/// `sutura-app`'s golden-corpus assertions strip a quoted span out of a generated statement with
+/// one toggle that is sound only because no identifier can contain a quote character; an alias
+/// that admitted one would invalidate that stripping silently rather than fail a test.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct ColumnName(String);
+
+impl ColumnName {
+    /// Parses a column name, rejecting anything that is not one. See the type's own doc comment
+    /// for the grammar and why it is wider than [`parse_identifier`]'s.
+    pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidIdentifier> {
+        parse_column_name(raw.as_ref()).map(Self)
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ColumnName {
+    type Error = InvalidIdentifier;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(raw)
+    }
+}
+
+impl core::fmt::Display for ColumnName {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Parses one column name under the wider grammar [`ColumnName`] alone admits. See its doc
+/// comment for the grammar and the reasoning.
+pub(crate) fn parse_column_name(raw: &str) -> Result<String, InvalidIdentifier> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(InvalidIdentifier::Empty);
+    }
+    if let Some(offending) = trimmed
+        .chars()
+        .find(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '.'))
+    {
+        return Err(InvalidIdentifier::ForbiddenQuoteCharacter { offending });
+    }
+    // Character count, not byte length: unlike `parse_identifier`'s output, this one is not
+    // necessarily ASCII.
+    let len = trimmed.chars().count();
+    if len > MAX_IDENTIFIER_LEN {
+        return Err(InvalidIdentifier::TooLong {
+            len,
+            limit: MAX_IDENTIFIER_LEN,
+        });
+    }
+    Ok(String::from(trimmed))
 }
 
 identifier_newtype! {
@@ -491,20 +583,74 @@ mod tests {
     #[test]
     fn a_quote_is_not_an_identifier() {
         // The injection this closes. Every name reaches SQL inside a quoted identifier, so a name
-        // that can carry a quote can end the quoting and start being syntax.
+        // that can carry a quote can end the quoting and start being syntax. `ModelName` here
+        // rather than `ColumnName`: `#2152` part a widens `ColumnName`'s grammar, but every quote
+        // character is still refused there too - see `a_column_name_still_refuses_what_would_break_its_own_quoting`.
         assert_eq!(
-            ColumnName::parse("a\"; DROP TABLE t; --").unwrap_err(),
+            ModelName::parse("a\"; DROP TABLE t; --").unwrap_err(),
             InvalidIdentifier::IllegalCharacter { offending: '"' }
         );
     }
 
     #[test]
-    fn a_dot_is_not_part_of_a_name() {
-        // `orders.amount` is two names and a relationship, not one column. Accepting it here would
-        // let a caller name a table the model never declared.
+    fn a_dot_is_not_part_of_a_catalog_authored_name() {
+        // `orders.amount` is two names and a relationship, not one model. A catalog author picks
+        // the model name, so there is no reason to admit anything a dialect could not spell as a
+        // bare identifier. `ModelName` here rather than `ColumnName`: a column name is picked by
+        // the source system, not authored here, but `.` is refused there too, for a different
+        // reason - see `a_column_name_still_refuses_what_would_break_its_own_quoting`.
+        assert_eq!(
+            ModelName::parse("orders.amount").unwrap_err(),
+            InvalidIdentifier::IllegalCharacter { offending: '.' }
+        );
+    }
+
+    #[test]
+    fn a_column_name_admits_what_a_source_system_names_a_column() {
+        // `github.com/telekom/sutura#2152` part a: real sources name columns `Zip Code`,
+        // `Monthly Charges`, or just `16630` - none of which the other identifier types admit.
+        assert_eq!(
+            ColumnName::parse("Zip Code").expect("a space is admitted").as_str(),
+            "Zip Code"
+        );
+        assert_eq!(ColumnName::parse("16630").expect("digits-only is admitted").as_str(), "16630");
+        assert_eq!(
+            ColumnName::parse("1st_visit").expect("a leading digit is admitted").as_str(),
+            "1st_visit"
+        );
+        assert_eq!(
+            ColumnName::parse("na\u{ef}ve_caf\u{e9}")
+                .expect("a unicode letter is admitted")
+                .as_str(),
+            "na\u{ef}ve_caf\u{e9}"
+        );
+    }
+
+    #[test]
+    fn a_column_name_still_refuses_what_would_break_its_own_quoting() {
+        // The quoting characters and a control character stay refused even under the wider
+        // grammar: a column name is still placed inside a quoted identifier, so a value that
+        // escapes its own quoting is still syntax, not data. `.` is refused too, but for the
+        // unrelated reason a qualified path splits on it, not because it is unsafe.
+        assert_eq!(
+            ColumnName::parse("a\"; DROP TABLE t; --").unwrap_err(),
+            InvalidIdentifier::ForbiddenQuoteCharacter { offending: '"' }
+        );
+        assert_eq!(
+            ColumnName::parse("a'b").unwrap_err(),
+            InvalidIdentifier::ForbiddenQuoteCharacter { offending: '\'' }
+        );
+        assert_eq!(
+            ColumnName::parse("a`b").unwrap_err(),
+            InvalidIdentifier::ForbiddenQuoteCharacter { offending: '`' }
+        );
+        assert_eq!(
+            ColumnName::parse("a\tb").unwrap_err(),
+            InvalidIdentifier::ForbiddenQuoteCharacter { offending: '\t' }
+        );
         assert_eq!(
             ColumnName::parse("orders.amount").unwrap_err(),
-            InvalidIdentifier::IllegalCharacter { offending: '.' }
+            InvalidIdentifier::ForbiddenQuoteCharacter { offending: '.' }
         );
     }
 
@@ -563,12 +709,14 @@ mod tests {
     #[test]
     fn every_identifier_type_shares_one_parser() {
         // The macro exists for this: the resolver treats these names interchangeably, so a parser
-        // that differed for one of them would be a bug visible only through that one.
+        // that differed for one of them would be a bug visible only through that one. `ColumnName`
+        // is deliberately NOT asserted here any more - `#2152` part a gave it its own, wider
+        // grammar and its own parser, exactly because it is not authored or resolved the same way
+        // the other six are.
         let bad = "a b";
         let expected = InvalidIdentifier::IllegalCharacter { offending: ' ' };
         assert_eq!(ModelName::parse(bad).unwrap_err(), expected);
         assert_eq!(TableName::parse(bad).unwrap_err(), expected);
-        assert_eq!(ColumnName::parse(bad).unwrap_err(), expected);
         assert_eq!(MetricName::parse(bad).unwrap_err(), expected);
         assert_eq!(DimensionName::parse(bad).unwrap_err(), expected);
         assert_eq!(RelationshipName::parse(bad).unwrap_err(), expected);
