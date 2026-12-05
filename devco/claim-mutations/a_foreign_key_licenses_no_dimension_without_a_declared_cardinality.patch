@@ -1,23 +1,19 @@
-diff --git a/crates/sutura-catalog-rdbms/src/relationships.rs b/crates/sutura-catalog-rdbms/src/relationships.rs
---- a/crates/sutura-catalog-rdbms/src/relationships.rs
-+++ b/crates/sutura-catalog-rdbms/src/relationships.rs
-@@ -192,16 +192,16 @@
-                 })
-         };
-         pairs.push(JoinKey::Equal {
--            origin: parse(origin, &origin_table)?,
--            target: parse(target, &target_table)?,
-+            origin: parse(target, &target_table)?,
-+            target: parse(origin, &origin_table)?,
-         });
+--- a/crates/sutura-catalog-rdbms/src/relationships.rs	2026-12-05 17:21:56.494396000 +0100
++++ b/crates/sutura-catalog-rdbms/src/relationships.rs	2026-12-05 17:22:10.187375483 +0100
+@@ -197,14 +197,14 @@
+         let target = parse(target, &target_table)?;
+         known_column(columns_by_table, &origin_table, &origin, catalog)?;
+         known_column(columns_by_table, &target_table, &target, catalog)?;
+-        pairs.push(JoinKey::Equal { origin, target });
++        pairs.push(JoinKey::Equal { origin: target, target: origin });
      }
      let name = relationship_name(relationship, &origin_table, &target_table)?;
      let keys = JoinKeys::of(pairs).map_err(|cause| RdbmsError::RelationshipKeys { cause })?;
      Ok(DomainRelationship::new(
          name,
-+        target_model,
-         origin_model,
--        target_model,
+-        origin_model,
+         target_model,
++        origin_model,
          JoinType::ManyToOne,
          keys,
      ))
