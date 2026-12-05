@@ -127,6 +127,19 @@ fn fixture_table(table: &impl std::fmt::Display) -> QualifiedTable {
     QualifiedTable::parse(table.to_string()).expect("a database fixture has a qualified table")
 }
 
+fn qualified_corpus_fixture_path() -> String {
+    use sutura_domain::catalog::{Description, Model};
+
+    let model = Model::new(
+        ModelName::parse("daily_usage").expect("a fixture model name parses"),
+        source(),
+        QualifiedTable::parse("analytics.sales.daily_usage").expect("a qualified fixture path parses"),
+        std::iter::empty::<sutura_domain::model::ColumnName>(),
+        Description::default(),
+    );
+    fixture_table(model.table()).to_string()
+}
+
 fn pins_source_corpus(name: &str, dialect: TypeDialect) {
     let path = QualifiedTable::parse("fct_usage_daily").expect("a fixture table");
     let tables = tables(
@@ -602,6 +615,10 @@ macro_rules! data_system {
         mod oracle {
             #[test]
             fn every_planned_shape_answers_at_the_oracle_engine() {
+                assert_eq!(
+                    super::super::qualified_corpus_fixture_path(),
+                    "analytics.sales.daily_usage"
+                );
                 super::runs_native_statement_corpus::<$warehouse>(super::super::oracle::DIALECT);
             }
 
@@ -616,6 +633,10 @@ macro_rules! data_system {
         mod cube {
             #[test]
             fn every_planned_shape_answers_at_the_cube_engine() {
+                assert_eq!(
+                    super::super::qualified_corpus_fixture_path(),
+                    "analytics.sales.daily_usage"
+                );
                 super::runs_native_statement_corpus::<$warehouse>(super::super::cube::DIALECT);
             }
 
@@ -630,6 +651,10 @@ macro_rules! data_system {
         mod bigquery {
             #[test]
             fn every_planned_shape_answers_at_the_bigquery_engine() {
+                assert_eq!(
+                    super::super::qualified_corpus_fixture_path(),
+                    "analytics.sales.daily_usage"
+                );
                 super::runs_native_statement_corpus::<$warehouse>(super::super::bigquery::DIALECT);
             }
 
@@ -644,6 +669,10 @@ macro_rules! data_system {
         mod $name {
             #[test]
             fn every_planned_shape_answers_at_the_native_engine() {
+                assert_eq!(
+                    super::super::qualified_corpus_fixture_path(),
+                    "analytics.sales.daily_usage"
+                );
                 super::runs_native_statement_corpus::<$warehouse>(super::super::$name::DIALECT);
             }
 
