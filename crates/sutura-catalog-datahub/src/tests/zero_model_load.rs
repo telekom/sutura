@@ -132,8 +132,11 @@ fn a_structure_regression_is_still_refused_even_though_models_pin_it_uncondition
     let (_, record) = entries.next().expect("one contributor pinned itself");
 
     assert!(
-        !record.capabilities().definitions().is_conditional(DefinitionKind::Structure),
-        "a model loaded, so Structure is pinned unconditional"
+        record
+            .capabilities()
+            .declares(DeclarableKind::Definition(DefinitionKind::Structure))
+            && !record.capabilities().definitions().is_conditional(DefinitionKind::Structure),
+        "a model loaded, so Structure is pinned unconditional and declared"
     );
 
     let regressed = Definitions::assemble_bounded(Vec::new(), Vec::new(), Vec::new(), DefinitionsByteBound::default())

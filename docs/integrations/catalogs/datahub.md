@@ -111,7 +111,10 @@ reused for a partial load. **The limit**: this is tolerance, not a regression ch
 stops producing `Relationships` or `Descriptions` for a reason worth a defect is demoted the same
 as a deployment that genuinely has none, and nothing here catches that. `Structure` stays the one
 kind decided independently of what the load produced (from whether any model loaded at all), so a
-regression that stops producing `Structure` is still refused. `sutura catalog-status` and the status route
+regression that stops producing `Structure` is still refused - today no real `DataHubCatalog::load`
+can produce that regression (a model loading and `Structure` not being produced for it cannot
+happen through this reader), so the check stands ready for a future desync rather than against one
+seen in practice. `sutura catalog-status` and the status route
 always report the top-level model count and the
 counts by drop reason. **Two limits on that top-level count**: several `datahub` catalogs mixed
 with other kinds (`github.com/telekom/sutura#2147`) each get their own per-catalog entry, naming
