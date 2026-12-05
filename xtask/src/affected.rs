@@ -109,6 +109,23 @@ const TOOLING_ONLY_PATHS: &[&str] = &[
     "clippy.toml",
     "dprint.json",
     "rustfmt.toml",
+    // Testing-discipline bookkeeping, two of the three paths in `areas::AREAS`'s
+    // `causality_inputs` entry: a causality exemption and the ignored-test record are plain name
+    // lists `xtask`'s own gates read at test time, not anything a data-system-specific QA suite's
+    // `categories` list should answer `needs(_)` for. Without this, a datahub-only diff's
+    // standard companion edit here matched no category, forced `core = true`, and
+    // `affected_suites`'s veto on `categories.core` ran the full matrix - every Oracle suite
+    // included (github.com/telekom/sutura#2165) - even though the AREA axis
+    // (`causality_inputs`) already keeps the `causality` job itself selected without that.
+    //
+    // `devco/claim-mutations/**` is deliberately NOT here: `claim_mutation::expand` (above, in
+    // `derive_from`) already resolves a well-formed patch to the category of the file it targets,
+    // and the mutation tests in `affected/mutation_tests.rs` prove a malformed, structural,
+    // symlinked or unreadable one must fall open to `core` - a blanket carve-out here would match
+    // the literal, unresolved `devco/claim-mutations/*.patch` path before `select()` ever sees
+    // whether `expand` could read it, silently defeating that fail-open.
+    "devco/causality-no-base-exemptions",
+    "devco/ignored-tests",
 ];
 
 /// Paths that are the identity half of the runtime: the inbound transport, the security settings

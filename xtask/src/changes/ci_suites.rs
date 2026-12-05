@@ -117,19 +117,6 @@ fn affected_crates(metadata: &Metadata, paths: &[String]) -> Option<BTreeSet<Str
 }
 
 // None means shared code changed or the affected set could not be established.
-//
-// `categories.core` fires for two different reasons that this selector must not treat alike: a
-// path that resolves to an ordinary crate with no category mapping (e.g. `sutura-domain`,
-// `sutura-cli`) - a coarser axis than the dependency graph `affected_crates` already walks below -
-// and a path the graph genuinely cannot see (`Cargo.lock`, which names no crate directory) or a
-// registry it could not read. The first case is exactly what the graph answers more precisely:
-// `sutura-domain` fans out to every crate that depends on it, oracle included, so a shared-code
-// change still selects everything without this function assuming so up front. The second case
-// still forces everything, because every suite below with a non-empty `categories` list answers
-// `categories.needs(_)` as `true` while `core` holds, and the suites with none (`always`, or an
-// `areas` match already fed by the "rust fans out to build" consumer) are unaffected by `core`
-// either way - so dropping `core` from this gate does not drop the fail-open guarantee, it only
-// stops it from overriding the graph for a case the graph already answers correctly.
 fn affected_suites<'a>(suites: &'a [Suite], paths: &[String], base: &str, metadata: &Metadata) -> Option<Vec<&'a Suite>> {
     let areas = classify(paths);
     let categories = affected::derive(paths, Some(base));
@@ -138,7 +125,7 @@ fn affected_suites<'a>(suites: &'a [Suite], paths: &[String], base: &str, metada
         .iter()
         .flat_map(|suite| suite.crates.iter())
         .all(|name| known.contains(name.as_str()));
-    if areas.needs("nix") || areas.run_all || !complete {
+    if areas.needs("nix") || areas.run_all || categories.core || !complete {
         return None;
     }
     let crates = affected_crates(metadata, paths)?;
@@ -477,8 +464,8 @@ mod tests {
         }
     }
 
-    // These three use the REAL dependency graph (`graph()`, a `cargo metadata` subprocess) and the
-    // REAL suite manifest, because the fix under test is precisely about matching
+    // The tests below use the REAL dependency graph (`graph()`, a `cargo metadata` subprocess) and
+    // the REAL suite manifest, because the fix under test is precisely about matching
     // `affected_suites` against the actual `Cargo.toml` dependency edges and `devco/ci-suites.json`
     // categories - a synthetic fixture would only prove the test author's model of the graph, not
     // this repository's. `affected::derive` (inside `affected_suites`) also does a real,
@@ -501,10 +488,11 @@ mod tests {
 
     // A datahub crate change plus its standard Claim-Cell/causality companion files
     // (`devco/causality-no-base-exemptions`, `devco/ignored-tests`) - exactly PR #2148's diff
-    // shape. Before the `devco/*` carve-out in `affected::TOOLING_ONLY_PATHS`, either companion
-    // path matched no category, forced `Categories::core = true`, and `Categories::needs` then
-    // answered `true` for every category-gated suite including every Oracle suite - this is red
-    // on base and green with the fix.
+    // shape. Before the `causality_inputs` area (`xtask/src/areas.rs`) existed, either companion
+    // path matched no area, fell open to `run_all`, and `run_all` subsuming every area
+    // (`Classification::needs`) made `affected_suites` return `None` - a datahub-only diff then
+    // ran the full matrix, every Oracle suite included - this is red on base and green with the
+    // fix.
     #[test]
     fn a_datahub_diff_with_its_causality_companions_does_not_select_oracle() {
         with_repo_cwd(|| {
@@ -525,5 +513,24 @@ mod tests {
                 assert!(!ids.contains(oracle_suite), "{oracle_suite} selected by {ids:?}");
             }
         });
+    }
+
+    // `ci.yml`'s `causality:` job gates on `needs.classify.outputs.rust == 'true'`, and
+    // `devco/causality-no-base-exemptions` is the exact file `Exemptions::read` (that job)
+    // validates. An exemptions-only or claim-mutation-only diff must still mark `rust` needed, or
+    // a malformed or stale exemption line merges with nothing having checked it. This was the
+    // bug in the `DOCS_ONLY` carve-out this test's sibling area replaces: `DOCS_ONLY` sets no
+    // area at all, so `rust` stayed `false`.
+    #[test]
+    fn an_exemptions_only_diff_still_selects_causality() {
+        for path in [
+            "devco/causality-no-base-exemptions",
+            "devco/ignored-tests",
+            "devco/claim-mutations/some_test.patch",
+        ] {
+            let areas = classify(&[String::from(path)]);
+            assert!(areas.needs("rust"), "{path} did not keep the causality job selected");
+            assert!(!areas.run_all, "{path} should narrow the QA matrix, not force run_all");
+        }
     }
 }
