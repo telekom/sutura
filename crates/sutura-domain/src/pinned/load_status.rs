@@ -142,24 +142,44 @@ impl CatalogLoadStatus {
         &self.offenders
     }
 
-    /// Folds `other` into `self`, summing `total`, merging `counts` reason by reason, and
-    /// appending `offenders` up to [`MERGED_OFFENDER_LIMIT`] - how a deployment with more than one
-    /// open catalog reduces each one's status to a single value (`OpenedCatalogs::load_status` in
-    /// `sutura-cli`). Each catalog's list is already bounded; this bounds the merged one too, so
-    /// `total` exceeding `offenders().len()` is how a reader learns the list was truncated.
+    /// Folds `other` into `self`, summing `total`, merging `counts` reason by reason, and merging
+    /// `offenders` per reason, each capped at [`MERGED_OFFENDER_LIMIT_PER_REASON`] - how a
+    /// deployment with more than one open catalog reduces each one's status to a single value
+    /// (`OpenedCatalogs::load_status` in `sutura-cli`). Appending in encounter order (the first
+    /// catalog's offenders, then the second's, up to one shared cap) let a catalog merged first
+    /// with many offenders of a common reason crowd out a reason only the catalog merged second
+    /// ever reported - merging per reason instead means the second catalog's own rare reason
+    /// always gets its own room, same as `sutura_catalog_datahub::report::LoadReport::new`'s
+    /// per-reason retention it is usually built from. Each catalog's list is already bounded;
+    /// this bounds the merged one too, so a reason's count exceeding its retained offenders is
+    /// how a reader learns that reason's list was truncated.
     pub fn merge(&mut self, other: &Self) {
         self.total += other.total;
         for (&reason, &count) in &other.counts {
             *self.counts.entry(reason).or_insert(0) += count;
         }
-        let room = MERGED_OFFENDER_LIMIT.saturating_sub(self.offenders.len());
-        self.offenders.extend(other.offenders.iter().take(room).cloned());
+        let mut kept_per_reason: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for offender in &self.offenders {
+            *kept_per_reason.entry(offender.reason()).or_insert(0) += 1;
+        }
+        for offender in &other.offenders {
+            let kept = kept_per_reason.entry(offender.reason()).or_insert(0);
+            if *kept < MERGED_OFFENDER_LIMIT_PER_REASON {
+                self.offenders.push(offender.clone());
+                *kept += 1;
+            }
+        }
         self.models = self.models.saturating_add(other.models);
     }
 }
 
-/// The most offenders a merged [`CatalogLoadStatus`] keeps, however many catalogs it folds.
-pub const MERGED_OFFENDER_LIMIT: usize = 100;
+/// The most offenders a merged [`CatalogLoadStatus`] keeps for any single reason code.
+///
+/// However many catalogs are folded - replaces a flat shared cap across every reason
+/// (`github.com/telekom/sutura#2152` part b), for the same reason a single-catalog
+/// `sutura_catalog_datahub::report::LoadReport` retains per reason rather than in one shared
+/// queue.
+pub const MERGED_OFFENDER_LIMIT_PER_REASON: usize = 20;
 
 /// One named catalog's own [`CatalogLoadStatus`], kept apart from the merged aggregate.
 ///
@@ -203,7 +223,7 @@ impl PerCatalogStatus {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{CatalogLoadStatus, MERGED_OFFENDER_LIMIT, SkippedElement};
+    use super::{CatalogLoadStatus, MERGED_OFFENDER_LIMIT_PER_REASON, SkippedElement};
 
     #[test]
     fn a_merged_status_keeps_exact_totals_but_a_bounded_offender_list() {
@@ -217,7 +237,28 @@ mod tests {
         merged.merge(&one(60));
         assert_eq!(merged.total(), 120);
         assert_eq!(merged.counts(), &BTreeMap::from([("invalid_column", 120)]));
-        assert_eq!(merged.offenders().len(), MERGED_OFFENDER_LIMIT);
+        assert_eq!(merged.offenders().len(), MERGED_OFFENDER_LIMIT_PER_REASON);
+    }
+
+    /// `github.com/telekom/sutura#2152` part b: a rare reason the SECOND catalog reports must
+    /// survive the merge even when the first catalog already filled a common reason's own slice.
+    #[test]
+    fn a_second_catalogs_rare_reason_survives_the_merge() {
+        let common = (0..60)
+            .map(|i| SkippedElement::new(format!("urn:common:{i}"), None, None, "invalid_column"))
+            .collect();
+        let first = CatalogLoadStatus::with_offenders(60, BTreeMap::from([("invalid_column", 60)]), common);
+        let rare = vec![SkippedElement::new("urn:rare:0", None, None, "duplicate_model")];
+        let second = CatalogLoadStatus::with_offenders(1, BTreeMap::from([("duplicate_model", 1)]), rare);
+
+        let mut merged = first;
+        merged.merge(&second);
+
+        assert_eq!(merged.total(), 61);
+        assert!(
+            merged.offenders().iter().any(|o| o.reason() == "duplicate_model"),
+            "the second catalog's rare reason must not be crowded out by the first catalog's common one"
+        );
     }
 
     #[test]

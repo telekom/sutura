@@ -73,15 +73,31 @@ fn catalog_status_load() -> CatalogStatusLoad {
 /// `github.com/telekom/sutura#2147`: pulled out of `render_catalog_status` under a new name - a
 /// `Mixed` deployment's per-catalog breakdown - rather than widening that function's own signature,
 /// so every pre-existing caller and test of `render_catalog_status` stays byte-identical to main.
+/// Groups `status`'s already-bounded [`CatalogLoadStatus::offenders`] by reason, in `BTreeMap`
+/// (so stable, sorted-by-code) order - `github.com/telekom/sutura#2152` part b. The offender list
+/// itself arrives interleaved across reasons in encounter order; rendering it grouped is what
+/// makes every retained reason visible to a reader scanning the output, rather than a reason that
+/// happened to be encountered late scrolling past unnoticed among a common one's many lines.
+type GroupedByReason<'a> = Vec<(&'static str, Vec<&'a sutura_domain::pinned::SkippedElement>)>;
+
+fn grouped_by_reason(status: &sutura_domain::pinned::CatalogLoadStatus) -> GroupedByReason<'_> {
+    let mut grouped: std::collections::BTreeMap<&'static str, Vec<&sutura_domain::pinned::SkippedElement>> =
+        std::collections::BTreeMap::new();
+    for offender in status.offenders() {
+        grouped.entry(offender.reason()).or_default().push(offender);
+    }
+    grouped.into_iter().collect()
+}
+
 fn render_catalog_status_with_per_catalog(
     status: &sutura_domain::pinned::CatalogLoadStatus,
     per_catalog: &[sutura_domain::pinned::PerCatalogStatus],
     json: bool,
 ) -> String {
     if json {
-        let offenders: Vec<serde_json::Value> = status
-            .offenders()
-            .iter()
+        let offenders: Vec<serde_json::Value> = grouped_by_reason(status)
+            .into_iter()
+            .flat_map(|(_, shown)| shown)
             .map(|offender| {
                 serde_json::json!({
                     "urn": offender.urn(),
@@ -120,19 +136,29 @@ fn render_catalog_status_with_per_catalog(
         for (reason, count) in status.counts() {
             write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
         }
-        let offenders = status.offenders();
-        if !offenders.is_empty() {
-            write!(out, "\n\noffenders ({} of {} shown):", offenders.len(), status.total()).unwrap_or_default();
-            for offender in offenders {
-                write!(
-                    out,
-                    "\n  urn={} platform={} element={} reason={}",
-                    offender.urn(),
-                    offender.platform().unwrap_or("-"),
-                    offender.element().unwrap_or("-"),
-                    offender.reason(),
-                )
-                .unwrap_or_default();
+        let by_reason = grouped_by_reason(status);
+        let shown_total: usize = by_reason.iter().map(|(_, shown)| shown.len()).sum();
+        if shown_total > 0 {
+            write!(
+                out,
+                "\n\noffenders ({shown_total} of {} shown, grouped by reason):",
+                status.total()
+            )
+            .unwrap_or_default();
+            for (reason, shown) in by_reason {
+                let reason_count = status.counts().get(reason).copied().unwrap_or(shown.len());
+                write!(out, "\n  {reason} ({} of {reason_count}):", shown.len()).unwrap_or_default();
+                for offender in shown {
+                    write!(
+                        out,
+                        "\n    urn={} platform={} element={} reason={}",
+                        offender.urn(),
+                        offender.platform().unwrap_or("-"),
+                        offender.element().unwrap_or("-"),
+                        offender.reason(),
+                    )
+                    .unwrap_or_default();
+                }
             }
         }
         out
@@ -264,6 +290,38 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
         assert_eq!(value["truncated"], true);
         let rendered = render_catalog_status(&status, false);
-        assert!(rendered.contains("offenders (1 of 5 shown):"), "{rendered}");
+        assert!(
+            rendered.contains("offenders (1 of 5 shown, grouped by reason):"),
+            "{rendered}"
+        );
+    }
+
+    /// `github.com/telekom/sutura#2152` part b: a rare reason with few retained offenders must
+    /// still get its own group, shown in full, even alongside a common reason whose retention was
+    /// truncated - grouping by reason is what keeps the rare one from being pushed out of the
+    /// rendered list entirely.
+    #[test]
+    fn a_rare_reasons_group_is_shown_even_after_a_common_reasons_truncated_group() {
+        let mut counts = BTreeMap::new();
+        counts.insert("invalid_column", 50);
+        counts.insert("duplicate_model", 1);
+        let mut offenders: Vec<SkippedElement> = (0..5)
+            .map(|i| SkippedElement::new(format!("urn:common:{i}"), None, None, "invalid_column"))
+            .collect();
+        offenders.push(SkippedElement::new("urn:rare:0", None, None, "duplicate_model"));
+        let status = CatalogLoadStatus::with_offenders(51, counts, offenders);
+
+        let rendered = render_catalog_status(&status, false);
+        assert!(rendered.contains("invalid_column (5 of 50):"), "{rendered}");
+        assert!(rendered.contains("duplicate_model (1 of 1):"), "{rendered}");
+        assert!(rendered.contains("urn=urn:rare:0"), "{rendered}");
+
+        let json = render_catalog_status(&status, true);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
+        let offenders = value["offenders"].as_array().expect("offenders is an array");
+        assert!(
+            offenders.iter().any(|o| o["reason"] == "duplicate_model"),
+            "the rare reason's offender must still be present in the JSON offenders list: {offenders:?}"
+        );
     }
 }

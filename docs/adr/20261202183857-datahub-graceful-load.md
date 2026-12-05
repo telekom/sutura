@@ -56,22 +56,34 @@ mode; a relationship or metric that still names that model is dropped and record
 `RelationshipDroppedModel`/`MetricDroppedModel`, so a report reader can tell "excluded on purpose"
 from "lost to a collision or an unusable field" apart.
 
-**Storage and logging are bounded, not a mirror of every skip.** `LoadReport` keeps an exact
-`total` and a per-`code` count as plain numbers, but retains the `Skip` detail itself - entity,
-platform, element path, label - for at most `DEFAULT_OFFENDER_LIMIT` (20) examples, so the report
-survives for the life of the catalog (`DataHubCatalog::last_report`) at a bounded memory cost
-regardless of how dirty the source is. A fresh load logs one `tracing::warn!` summary naming the
-total, the per-reason counts and up to 20 offender lines, with a trailing `"+N more"` marker when
-the total exceeds what was retained. A refresh logs only the exact per-reason *count deltas*
-against the previous load - what newly broke, what cleared - not a second full dump; the
-`new`/`changed`/`cleared` example lines underneath that are best-effort, drawn only from each
-load's retained examples, because retention itself is bounded.
+**Storage and logging are bounded per reason, not by one flat queue
+(`github.com/telekom/sutura#2152` part b).** `LoadReport` keeps an exact `total` and a per-`code`
+count as plain numbers, but retains the `Skip` detail itself - entity, platform, element path,
+label - for at most `OFFENDERS_PER_REASON` (5) examples *per distinct reason code*, so a reason
+with few offenders (two `duplicate_model`) is never crowded out of the retained examples by a
+reason with many (454 `invalid_column`) the way a single shared, encounter-order queue would. The
+report's total retained-example storage is therefore bounded at
+`MAX_RETAINED_OFFENDERS = OFFENDERS_PER_REASON * REPORTED_SKIP_REASON_COUNT`, still a bounded
+memory cost for the life of the catalog (`DataHubCatalog::last_report`) regardless of how dirty the
+source is. A fresh load logs one `tracing::warn!` summary with offender lines rendered GROUPED by
+reason - every reason that occurred gets its own retained examples named, with a trailing `"+N
+more <reason>"` marker per reason whose count exceeds what was retained, rather than one marker for
+the whole list. A refresh logs only the exact per-reason *count deltas* against the previous load -
+what newly broke, what cleared - not a second full dump; the `new`/`changed`/`cleared` example
+lines underneath that are best-effort, drawn only from each load's retained examples, because
+retention itself is bounded. The same per-reason bound, rather than a shared flat one, is what
+`sutura_domain::pinned::CatalogLoadStatus::merge` now applies when folding more than one catalog's
+status together (`MERGED_OFFENDER_LIMIT_PER_REASON`), and what the CLI's `catalog-status` and the
+HTTP `GET /catalog/status/detail` renderers both group their offender output by before display -
+the previous single flat bound existed at every one of these four places independently, and each
+had to be fixed on its own.
 
 Limits: `strict` is a per-catalog key, not per-element - a deployment cannot ask for one dataset to
 hard-refuse while another is graceful. The bounded example lists mean a status surface reading
-`last_report` back can name at most 20 offenders per reason set accurately described by the exact
-counts; which specific elements are outside that bound is not reconstructable from the report
-alone, only that there were more. `strict: true` and non-strict mode share one assembly path -
+`last_report` back can name at most `OFFENDERS_PER_REASON` offenders per occurred reason, set
+accurately described by the exact counts; which specific elements are outside that bound is not
+reconstructable from the report alone, only that there were more. `strict: true` and non-strict
+mode share one assembly path -
 `read_with_skips` runs either way, and `strict` decides only whether a collected skip becomes a
 report entry or an early `Err`. That shared path is what keeps the two modes from being
 independently maintained error handling that could silently diverge over time; it is not a proof
