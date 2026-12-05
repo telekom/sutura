@@ -80,8 +80,9 @@ fn render_catalog_status_with_per_catalog(
 ) -> String {
     if json {
         let offenders: Vec<serde_json::Value> = status
-            .offenders()
-            .iter()
+            .offenders_by_reason()
+            .into_values()
+            .flatten()
             .map(|offender| {
                 serde_json::json!({
                     "urn": offender.urn(),
@@ -120,19 +121,29 @@ fn render_catalog_status_with_per_catalog(
         for (reason, count) in status.counts() {
             write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
         }
-        let offenders = status.offenders();
-        if !offenders.is_empty() {
-            write!(out, "\n\noffenders ({} of {} shown):", offenders.len(), status.total()).unwrap_or_default();
-            for offender in offenders {
-                write!(
-                    out,
-                    "\n  urn={} platform={} element={} reason={}",
-                    offender.urn(),
-                    offender.platform().unwrap_or("-"),
-                    offender.element().unwrap_or("-"),
-                    offender.reason(),
-                )
-                .unwrap_or_default();
+        let by_reason = status.offenders_by_reason();
+        let shown_total: usize = by_reason.values().map(Vec::len).sum();
+        if shown_total > 0 {
+            write!(
+                out,
+                "\n\noffenders ({shown_total} of {} shown, grouped by reason):",
+                status.total()
+            )
+            .unwrap_or_default();
+            for (reason, shown) in by_reason {
+                let reason_count = status.counts().get(reason).copied().unwrap_or(shown.len());
+                write!(out, "\n  {reason} ({} of {reason_count}):", shown.len()).unwrap_or_default();
+                for offender in shown {
+                    write!(
+                        out,
+                        "\n    urn={} platform={} element={} reason={}",
+                        offender.urn(),
+                        offender.platform().unwrap_or("-"),
+                        offender.element().unwrap_or("-"),
+                        offender.reason(),
+                    )
+                    .unwrap_or_default();
+                }
             }
         }
         out
@@ -264,6 +275,38 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
         assert_eq!(value["truncated"], true);
         let rendered = render_catalog_status(&status, false);
-        assert!(rendered.contains("offenders (1 of 5 shown):"), "{rendered}");
+        assert!(
+            rendered.contains("offenders (1 of 5 shown, grouped by reason):"),
+            "{rendered}"
+        );
+    }
+
+    /// `github.com/telekom/sutura#2152` part b: a rare reason with few retained offenders must
+    /// still get its own group, shown in full, even alongside a common reason whose retention was
+    /// truncated - grouping by reason is what keeps the rare one from being pushed out of the
+    /// rendered list entirely.
+    #[test]
+    fn a_rare_reasons_group_is_shown_even_after_a_common_reasons_truncated_group() {
+        let mut counts = BTreeMap::new();
+        counts.insert("invalid_column", 50);
+        counts.insert("duplicate_model", 1);
+        let mut offenders: Vec<SkippedElement> = (0..5)
+            .map(|i| SkippedElement::new(format!("urn:common:{i}"), None, None, "invalid_column"))
+            .collect();
+        offenders.push(SkippedElement::new("urn:rare:0", None, None, "duplicate_model"));
+        let status = CatalogLoadStatus::with_offenders(51, counts, offenders);
+
+        let rendered = render_catalog_status(&status, false);
+        assert!(rendered.contains("invalid_column (5 of 50):"), "{rendered}");
+        assert!(rendered.contains("duplicate_model (1 of 1):"), "{rendered}");
+        assert!(rendered.contains("urn=urn:rare:0"), "{rendered}");
+
+        let json = render_catalog_status(&status, true);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("--json is valid JSON");
+        let offenders = value["offenders"].as_array().expect("offenders is an array");
+        assert!(
+            offenders.iter().any(|o| o["reason"] == "duplicate_model"),
+            "the rare reason's offender must still be present in the JSON offenders list: {offenders:?}"
+        );
     }
 }
