@@ -11,7 +11,7 @@ use super::*;
 fn counts_tally_each_distinct_skip_reason() {
     let snapshot = Snapshot::new(
         vec![
-            dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders."),
+            dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders."),
             DatasetAspect::new(
                 String::from("odd_table"),
                 String::from("snowflake"),
@@ -40,7 +40,7 @@ fn counts_tally_each_distinct_skip_reason() {
 /// rather than one shared, encounter-order queue.
 #[test]
 fn a_rare_reason_is_not_hidden_behind_a_common_one() {
-    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad col {i}")).collect();
+    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad\"col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let snapshot = Snapshot::new(
@@ -388,7 +388,7 @@ fn captured() -> (
 #[test]
 fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
@@ -422,14 +422,14 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
 #[test]
 fn an_identical_refresh_stays_quiet() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
     catalog.load().expect("the first load skips the one bad column");
 
     catalog.reader.0 = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -454,7 +454,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
     let mut catalog = over(Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "first bad col"],
+            &["amount_cents", "first bad\"col"],
             "Net revenue orders.",
         )],
         Vec::new(),
@@ -465,7 +465,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
     catalog.reader.0 = Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "second bad col"],
+            &["amount_cents", "second bad\"col"],
             "Net revenue orders.",
         )],
         Vec::new(),
@@ -500,7 +500,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("second bad col")),
+            .any(|v| v.as_str().unwrap_or("").contains("second bad\"col")),
         "{parsed}"
     );
     let cleared_examples: serde_json::Value =
@@ -510,7 +510,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("first bad col")),
+            .any(|v| v.as_str().unwrap_or("").contains("first bad\"col")),
         "{parsed}"
     );
 }

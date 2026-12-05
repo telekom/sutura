@@ -88,6 +88,7 @@ pub enum ErrorKind {
     NoDataFound,
     NotConnected,
     NotImplemented(String),
+    NumericConversion,
     OperationNotSupportedOnBfile,
     OperationOnlySupportedOnBfile,
     OutOfData,
@@ -184,6 +185,12 @@ impl From<std::string::FromUtf16Error> for Error {
 impl<T> From<std::sync::PoisonError<T>> for Error {
     fn from(_: std::sync::PoisonError<T>) -> Self {
         Self::new(ErrorKind::LockPoisoned, None)
+    }
+}
+
+impl From<std::num::TryFromIntError> for Error {
+    fn from(e: std::num::TryFromIntError) -> Error {
+        Self::new(ErrorKind::NumericConversion, Some(Box::new(e)))
     }
 }
 
@@ -401,6 +408,9 @@ impl fmt::Display for Error {
                 fmt.write_str("no credentials specified")?
             }
             ErrorKind::NoDataFound => fmt.write_str("no data found")?,
+            ErrorKind::NumericConversion => {
+                fmt.write_str("number conversion failed")?
+            }
             ErrorKind::NotConnected => {
                 fmt.write_str("not connected to database")?
             }

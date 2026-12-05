@@ -743,8 +743,10 @@ mod tests {
         );
         assert_eq!(
             report.counts().len(),
-            REPORTED_SKIP_REASON_COUNT,
-            "a merged load's reason count is bounded by the enum's own finite shape, not by skip volume"
+            REPORTED_SKIP_REASON_COUNT + 1,
+            "a merged load's reason count is bounded by the enum's own finite shape, not by skip \
+             volume - plus OutOfScope's own tally, which counts() keeps even though it is excluded \
+             from total and examples"
         );
     }
 }

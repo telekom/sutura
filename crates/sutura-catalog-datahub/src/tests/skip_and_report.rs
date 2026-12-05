@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
     let snapshot = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -25,11 +25,11 @@ fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
     assert_eq!(report.len(), 1);
     let skip = &report.skips()[0];
     assert!(
-        matches!(skip.reason(), SkipReason::InvalidColumn { column } if column == "bad col"),
+        matches!(skip.reason(), SkipReason::InvalidColumn { column } if column == "bad\"col"),
         "{:?}",
         skip.reason()
     );
-    assert_eq!(skip.label(), "bigquery__fct_order.bad col");
+    assert_eq!(skip.label(), "bigquery__fct_order.bad\"col");
 }
 
 /// A dataset's own description is unreadable; the model loads with the good fields kept and the
@@ -364,7 +364,7 @@ fn captured() -> (
 /// part b, each reason gets its own slice rather than one shared, encounter-order queue).
 #[test]
 fn offenders_is_bounded_by_the_default_limit() {
-    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad col {i}")).collect();
+    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad\"col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let snapshot = Snapshot::new(
@@ -389,7 +389,7 @@ fn offenders_is_bounded_by_the_default_limit() {
 /// (`github.com/telekom/sutura#2138` part b, "bounded storage").
 #[test]
 fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
-    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad col {i}")).collect();
+    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad\"col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let snapshot = Snapshot::new(
@@ -419,7 +419,7 @@ fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
 /// list itself was truncated rather than silently stopping short.
 #[test]
 fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() {
-    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad col {i}")).collect();
+    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad\"col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let catalog = over(Snapshot::new(
@@ -458,13 +458,13 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
     );
     assert_eq!(
         offenders.last().map(String::as_str),
-        Some("+20 more"),
+        Some("+25 more invalid_column"),
         "the line says how many offenders it left out: {offenders:?}"
     );
     assert!(
         offenders[0].contains("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct_order,PROD)")
             && offenders[0].contains("(bigquery)")
-            && offenders[0].contains("bad col 0")
+            && offenders[0].contains("bad\"col 0")
             && offenders[0].contains("is not a usable identifier"),
         "each offender line names the urn (not just the derived label), platform, element path \
          and reason: {}",
@@ -478,7 +478,7 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
 /// the startup log's own offender detail).
 #[test]
 fn a_startup_log_also_lines_one_entry_per_offender_bounded() {
-    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad col {i}")).collect();
+    let bad_columns: Vec<String> = (0..25usize + 5).map(|i| format!("bad\"col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let catalog = over(Snapshot::new(
