@@ -557,8 +557,17 @@ where
             }
         }
         let mut select = connection.new_statement().map_err(adbc)?;
+        // `information_schema` filters columns by the current role's access. Check relation shape
+        // independently so the mapped query below remains the authority for read privileges.
         select
-            .set_sql_query("SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2")
+            .set_sql_query(
+                "SELECT a.attname::text AS column_name \
+                 FROM pg_catalog.pg_attribute a \
+                 JOIN pg_catalog.pg_class t ON t.oid = a.attrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
+                 WHERE n.nspname = $1 AND t.relname = $2 \
+                   AND a.attnum > 0 AND NOT a.attisdropped",
+            )
             .map_err(adbc)?;
         let params = [
             ParamValue::Text(parts.schema.to_owned()),
