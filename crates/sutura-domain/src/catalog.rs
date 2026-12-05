@@ -274,7 +274,8 @@ impl Model {
     /// **`impl Into<ModelTable>` and not `ModelTable`, and that is the compatibility hinge rather
     /// than a convenience.** `From<TableName>` and `From<QualifiedTable>` both yield
     /// `ModelTable::Qualified`, so every existing caller - a catalog document naming only a table,
-    /// and every fixture in this workspace - passes a [`TableName`] or a [`QualifiedTable`] and
+    /// and every fixture in this workspace - passes a [`TableName`] or a
+    /// [`QualifiedTable`](crate::model::QualifiedTable) and
     /// compiles unchanged, meaning exactly what it used to. An object-store model is built the same
     /// way, passing a `ModelTable::ObjectStore` directly. It costs the `const` this constructor used
     /// to be, which nothing depended on.
