@@ -10,11 +10,25 @@
 //! `is_primary_key` and `is_deleted` are `NUMBER(1)`, `1` for true and `0` for false; any other
 //! value of `is_primary_key` is refused as missing evidence rather than read as either. The
 //! schema, the view and the predicate column are **folded to upper case and then quoted** when
-//! they are valid unquoted Oracle identifiers - Oracle folds such a name to upper case when the
-//! object is created, so `sutura_dictionary.columns` is found as written. A name that is not one
-//! (`Zip Code`) exists only created quoted, in its exact case, and is quoted verbatim. A schema
-//! created under a quoted lower-case name is not found. The
-//! environment and an `equals` value are bound as `:1`/`:2`, never interpolated.
+//! every character is one Oracle would also accept unquoted - a letter, digit, `_`, `$` or `#` -
+//! because Oracle folds such a name to upper case when the object is created, so
+//! `sutura_dictionary.columns` is found as written. A name holding any other character (a space,
+//! as in `Zip Code`) can only exist created quoted, in its exact case, and is quoted verbatim. A
+//! schema created under a quoted lower-case name is not found. The environment and an `equals`
+//! value are bound as `:1`/`:2`, never interpolated.
+//!
+//! **This fold is a character-class heuristic, not a read of how the name was actually created,
+//! so three cases still fold when they should not:**
+//! - A column created quoted but spelled like a valid unquoted identifier - `"ZipCode"` (mixed
+//!   case, no space) - still folds to `ZIPCODE` and is addressed as the wrong column. Only a
+//!   character this code cannot type unquoted (a space here) makes the heuristic correct; mixed
+//!   case alone does not.
+//! - A column created quoted only because its name is an Oracle reserved word - `"level"` - also
+//!   still folds, to `LEVEL`, for the same reason: nothing in the column name string distinguishes
+//!   that case from an ordinary unquoted one.
+//! - A non-ASCII letter is folded by Oracle under the database's own charset rules at `CREATE`,
+//!   but this code only calls [`str::to_ascii_uppercase`], so such a letter is kept exactly as
+//!   handed in rather than folded to match. Unhandled, not attempted.
 //!
 //! # The limits, next to the claims
 //!
@@ -383,12 +397,14 @@ fn assemble(
     Ok(assembly.finish())
 }
 
-/// Quotes `identifier` the way Oracle stored it. A name that is a valid unquoted identifier
-/// (a letter, then letters, digits, `_`, `$` or `#`) was folded to upper case at `CREATE`, so it
-/// is folded here too; any other name - `Zip Code` - can only exist created quoted, in its exact
-/// case, and is kept verbatim. An embedded `"` is doubled, so the quoting holds for any input.
+/// Quotes `identifier` the way Oracle stored it. A name made only of letters, digits, `_`, `$`
+/// or `#` is indistinguishable from a valid unquoted identifier - which was folded to upper case
+/// at `CREATE` - so it is folded here too, even where (as the module doc's limits say) it was
+/// really created quoted and the fold is wrong. Any other name - `Zip Code` - can only exist
+/// created quoted, so it is kept verbatim. An embedded `"` is doubled, so the quoting holds for
+/// any input.
 fn quoted(identifier: &str) -> String {
-    let unquoted = identifier.chars().next().is_some_and(|first| first.is_ascii_alphabetic())
+    let unquoted = !identifier.is_empty()
         && identifier
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '#'));
