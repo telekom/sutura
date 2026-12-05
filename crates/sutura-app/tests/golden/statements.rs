@@ -10,7 +10,7 @@ use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use polyglot_sql::ExpressionWalk as _;
 use polyglot_sql::builder::{self, Expr};
 use polyglot_sql::expressions::Expression;
-use sutura_domain::model::{ModelName, QualifiedTable, SourceName};
+use sutura_domain::model::{InvalidQualifiedTable, ModelName, QualifiedTable, SourceName};
 use sutura_domain::plan::{FederationCombiner as _, PolicyRead, StatementLegs, StatementQuestion, StatementTable};
 use sutura_domain::raw::RawStatement;
 use sutura_domain::warehouse::agreement::{RealTolerance, agree_on_content, agree_on_order};
@@ -124,7 +124,26 @@ fn quoted(path: &QualifiedTable) -> String {
 
 /// The committed corpus fixtures describe database tables in both the base and head model API.
 fn fixture_table(table: &impl std::fmt::Display) -> QualifiedTable {
-    QualifiedTable::parse(table.to_string()).expect("a database fixture has a qualified table")
+    fixture_table_with(table, |parsed| parsed.expect("a database fixture has a qualified table"))
+}
+
+fn fixture_table_with<T>(
+    table: &impl std::fmt::Display,
+    observe: impl FnOnce(Result<QualifiedTable, InvalidQualifiedTable>) -> T,
+) -> T {
+    observe(QualifiedTable::parse(table.to_string()))
+}
+
+fn qualified_corpus_fixture() -> sutura_domain::catalog::Model {
+    use sutura_domain::catalog::{Description, Model};
+
+    Model::new(
+        ModelName::parse("daily_usage").expect("a fixture model name parses"),
+        source(),
+        QualifiedTable::parse("analytics.sales.daily_usage").expect("a qualified fixture path parses"),
+        std::iter::empty::<sutura_domain::model::ColumnName>(),
+        Description::default(),
+    )
 }
 
 fn pins_source_corpus(name: &str, dialect: TypeDialect) {
@@ -600,10 +619,8 @@ where
 macro_rules! data_system {
     (oracle, $warehouse:ty) => {
         mod oracle {
-            #[test]
-            fn every_planned_shape_answers_at_the_oracle_engine() {
-                super::runs_native_statement_corpus::<$warehouse>(super::super::oracle::DIALECT);
-            }
+            type Warehouse = $warehouse;
+            include!("statements/oracle_engine.rs");
 
             #[test]
             fn oracle_text_policy_expressions_obey_the_existing_value_contract() {
@@ -614,10 +631,8 @@ macro_rules! data_system {
     };
     (cube, $warehouse:ty) => {
         mod cube {
-            #[test]
-            fn every_planned_shape_answers_at_the_cube_engine() {
-                super::runs_native_statement_corpus::<$warehouse>(super::super::cube::DIALECT);
-            }
+            type Warehouse = $warehouse;
+            include!("statements/cube_engine.rs");
 
             #[test]
             fn cube_text_policy_expressions_obey_the_existing_value_contract() {
@@ -628,10 +643,8 @@ macro_rules! data_system {
     };
     (bigquery, $warehouse:ty) => {
         mod bigquery {
-            #[test]
-            fn every_planned_shape_answers_at_the_bigquery_engine() {
-                super::runs_native_statement_corpus::<$warehouse>(super::super::bigquery::DIALECT);
-            }
+            type Warehouse = $warehouse;
+            include!("statements/bigquery_engine.rs");
 
             #[test]
             fn bigquery_text_policy_expressions_obey_the_existing_value_contract() {
@@ -642,10 +655,9 @@ macro_rules! data_system {
     };
     ($name:ident, $warehouse:ty) => {
         mod $name {
-            #[test]
-            fn every_planned_shape_answers_at_the_native_engine() {
-                super::runs_native_statement_corpus::<$warehouse>(super::super::$name::DIALECT);
-            }
+            type Warehouse = $warehouse;
+            const NATIVE_DIALECT: sutura_domain::warehouse::schema::TypeDialect = super::super::$name::DIALECT;
+            include!("statements/native_engine.rs");
 
             #[test]
             fn text_policy_expressions_keep_the_existing_value_contract() {
