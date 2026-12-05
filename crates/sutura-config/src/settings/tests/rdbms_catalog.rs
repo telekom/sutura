@@ -272,7 +272,7 @@ fn a_tls_connection_over_a_unix_socket_is_refused() {
 #[test]
 fn a_predicate_column_that_is_not_a_column_name_is_refused() {
     let chain = rdbms_refusal(
-        &["live_row_predicate: {column: \"deleted_at IS NULL OR 1=1\", operator: is_null}"],
+        &["live_row_predicate: {column: \"deleted_at\\\" OR 1=1\", operator: is_null}"],
         &[],
     );
     assert_names(&chain, "`live_row_predicate.column` is not a column name");
