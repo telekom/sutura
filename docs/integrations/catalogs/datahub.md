@@ -101,7 +101,14 @@ that bound is not reconstructable, only that there were more.
 **`strict: false` and every candidate dropped loads an empty catalog, not a refusal
 (`github.com/telekom/sutura#2142`)**: `sutura serve` still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.
-`sutura catalog-status` and the status route always report the top-level model count and the
+The same holds one level down: a load that keeps models but finds no relationship between any of
+them - a deployment with datasets but no cross-model link - also starts rather than refusing
+(`github.com/telekom/sutura#2151`). `Structure`, `Descriptions` and `Relationships` are each
+checked against what that load actually produced; only the kinds genuinely absent from this load
+are declared may-provide, so a deployment that keeps `Structure` and `Descriptions` but carries no
+`Relationships` stays unconditional on the two it still has - it is not the all-or-nothing
+zero-model declaration reused for a partial load. `sutura catalog-status` and the status route
+always report the top-level model count and the
 counts by drop reason. **Two limits on that top-level count**: several `datahub` catalogs mixed
 with other kinds (`github.com/telekom/sutura#2147`) each get their own per-catalog entry, naming
 every catalog in the mix by name with that catalog's own model count - a catalog that had elements

@@ -453,23 +453,40 @@ impl<R: AspectReader> DataHubCatalog<R> {
         self.last_report.lock().clone()
     }
 
-    /// The declaration pinned by a non-strict, zero-model load - see [`SemanticCatalog::load`]'s
-    /// note on `github.com/telekom/sutura#2142`. Every kind `<Self as
-    /// SemanticCatalog>::capabilities` declares, but declared-and-may-provide throughout, so an
-    /// empty bundle is a faithful (if unhelpful) contribution rather than an unfaithful one.
+    /// The declaration pinned by an actual load - `github.com/telekom/sutura#2151`, generalising
+    /// `#2142`'s zero-model special case to the three otherwise-unconditional kinds individually.
+    ///
+    /// `<Self as SemanticCatalog>::capabilities` names `Structure`, `Descriptions` and
+    /// `Relationships` unconditional because a healthy `DataHub` deployment carries all three, but
+    /// "unconditional" is that declaration's claim about the adapter, not a guarantee about any one
+    /// load - a deployment can hold models with no cross-model relationship, or (the `#2142` case)
+    /// find no loadable dataset at all. Each of the three is checked here against what THIS load's
+    /// own `definitions`/`knowledge` actually produced ([`MetadataCapabilities::produced`]): one
+    /// carried stays unconditional, one absent drops to may-provide. Pinning a kind unconditional
+    /// that the bundle does not carry is exactly the `Unprovided` refusal `#2151` reports; declaring
+    /// every kind may-provide unconditionally would hide the day this adapter stops producing
+    /// `Structure` or `Descriptions` for a reason worth a defect, which is why the demotion is
+    /// per-kind and per-load rather than a second static declaration.
     ///
     /// Shares [`REQUIRED_OR_MAY_PROVIDE`] with [`Self::capabilities`] rather than naming the eight
-    /// kinds twice - the two declarations differ only in whether the first three are required or
-    /// may-provide, and a ninth kind added to one without the other would silently narrow whichever
+    /// kinds twice - a ninth kind added to one without the other would silently narrow whichever
     /// was missed.
-    fn empty_capabilities() -> MetadataCapabilities {
+    fn pin_capabilities(definitions: &Definitions, knowledge: &Knowledge) -> MetadataCapabilities {
+        const UNCONDITIONAL_CANDIDATES: [DefinitionKind; 3] = [
+            DefinitionKind::Structure,
+            DefinitionKind::Descriptions,
+            DefinitionKind::Relationships,
+        ];
+
+        let produced = MetadataCapabilities::produced(definitions, knowledge);
+        let carried = |kind: DefinitionKind| produced.declares(sutura_domain::capabilities::DeclarableKind::Definition(kind));
+
+        let unconditional = DefinitionCapabilities::of(UNCONDITIONAL_CANDIDATES.into_iter().filter(|kind| carried(*kind)));
+        let conditional = UNCONDITIONAL_CANDIDATES.into_iter().filter(|kind| !carried(*kind));
         MetadataCapabilities::of(
-            DefinitionCapabilities::of_may_provide([
-                DefinitionKind::Structure,
-                DefinitionKind::Descriptions,
-                DefinitionKind::Relationships,
-            ])
-            .and_may_provide(REQUIRED_OR_MAY_PROVIDE),
+            unconditional
+                .and_may_provide(conditional)
+                .and_may_provide(REQUIRED_OR_MAY_PROVIDE),
             KnowledgeCapabilities::none(),
         )
     }
@@ -644,8 +661,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
     }
 }
 
-/// The eight kinds [`DataHubCatalog::capabilities`] and [`DataHubCatalog::empty_capabilities`]
-/// both declare may-provide - every kind beyond the three always-unconditional ones, shared so the
+/// The eight kinds [`DataHubCatalog::capabilities`] and [`DataHubCatalog::pin_capabilities`] both
+/// declare may-provide - every kind beyond the three otherwise-unconditional ones, shared so the
 /// two declarations cannot drift out of step with each other.
 const REQUIRED_OR_MAY_PROVIDE: [DefinitionKind; 8] = [
     DefinitionKind::Cardinality,
@@ -709,19 +726,16 @@ where
         let (snapshot, reader_skips) = self.reader.read_with_skips(self.strict)?;
         let ((definitions, knowledge), report) = self.assemble(&snapshot, reader_skips)?;
         self.report_load(report);
-        // `github.com/telekom/sutura#2142`: `strict: false` and every candidate skipped is a
-        // deployment with zero loadable datasets, not a defect `capabilities()`'s unconditional
-        // half should catch - so THIS load's pinned declaration drops to the all-conditional half
-        // (`Self::empty_capabilities`) rather than the static one, and `assemble_weighted`'s
-        // fidelity check (`sutura-app/src/assemble.rs`) agrees that an empty bundle matches an
-        // empty declaration. A load that kept even one model still pins the unconditional
-        // declaration, so a real adapter defect is still caught there. `strict: true` never
-        // reaches here empty: `read_with_skips` already refused by name on the first skip.
-        let capabilities = if !self.strict && definitions.models().is_empty() {
-            Self::empty_capabilities()
-        } else {
-            <Self as SemanticCatalog>::capabilities()
-        };
+        // `github.com/telekom/sutura#2142`/`#2151`: the static `<Self as
+        // SemanticCatalog>::capabilities` is this adapter's aspirational declaration, not a
+        // promise about any one load - a zero-model deployment (`#2142`) and a models-with-no-
+        // relationship deployment (`#2151`) both carry less than that. `Self::pin_capabilities`
+        // checks each otherwise-unconditional kind against what THIS load actually produced and
+        // demotes the ones absent to may-provide, so `assemble_weighted`'s fidelity check
+        // (`sutura-app/src/assemble.rs`) sees a declaration this bundle matches either way. A load
+        // that kept every kind still pins the fully unconditional declaration, so a real adapter
+        // defect is still caught there.
+        let capabilities = Self::pin_capabilities(&definitions, &knowledge);
         PinnedDefinitions::pin(
             self.version.clone(),
             definitions,
