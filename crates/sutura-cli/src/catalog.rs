@@ -20,7 +20,6 @@
 //! [`sutura_app::assemble::assemble_weighted_bounded`] - see
 //! `docs/adr/20261201063930-mixed-catalog-precedence.md`.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[cfg(feature = "rdbms")]
@@ -40,7 +39,6 @@ pub(crate) use mixed::MixedEntry;
 use sutura_app::assemble;
 use sutura_catalog_local::LocalCatalog;
 use sutura_domain::catalog::DefinitionsByteBound;
-use sutura_domain::model::SourceName;
 use sutura_domain::pinned::{PinnedDefinitions, SemanticCatalog};
 use sutura_http::LocalService;
 
@@ -858,12 +856,12 @@ fn catalog_dataset_query(
 /// both are empty - `github.com/telekom/sutura#2153`.
 #[cfg(feature = "datahub")]
 fn resolved_sources(
-    platforms: &BTreeMap<sutura_config::catalog::DataHubPlatform, SourceName>,
+    platforms: &std::collections::BTreeMap<sutura_config::catalog::DataHubPlatform, sutura_domain::model::SourceName>,
     platform_instances: &sutura_config::catalog::PlatformInstances,
-    catalog_name: &SourceName,
-) -> BTreeMap<String, SourceName> {
+    catalog_name: &sutura_domain::model::SourceName,
+) -> std::collections::BTreeMap<String, sutura_domain::model::SourceName> {
     if platforms.is_empty() && platform_instances.is_empty() {
-        return BTreeMap::from([(String::from("bigquery"), catalog_name.clone())]);
+        return std::collections::BTreeMap::from([(String::from("bigquery"), catalog_name.clone())]);
     }
     platforms
         .iter()

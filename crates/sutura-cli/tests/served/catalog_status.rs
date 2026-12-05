@@ -324,6 +324,7 @@ mod tests {
                  version: \"{VERSION}\"\n    \
                  endpoint: \"{endpoint}\"\n    \
                  token_file: \"{token_file}\"\n    \
+                 metric_property: \"{DEPLOYMENT_PROPERTY}\"\n    \
                  platform_instances:\n      \
                    postgres:\n        \
                      {INSTANCE}: \"pg\"\n\
@@ -346,7 +347,7 @@ mod tests {
     /// RED/GREEN: `proj.ds.orphan` is a plain 3-part `<db>.<schema>.<table>` path, so it parses as a
     /// table like any other - on base, `platforms()` is empty here, so the buggy default binds it to
     /// the catalog's own `bigquery` source instead of skipping it: `counts.unmapped_platform` reads
-    /// `0`, not `1`, and `total` counts 2 loaded models, not 1 - RED. GREEN is this test as written,
+    /// `0`, not `1`, and `total` (elements dropped) reads `0`, not `1` - RED. GREEN is this test as written,
     /// and the captured dataset-list request names `postgres` only, never `bigquery`.
     #[test]
     fn platform_instances_alone_binds_postgres_and_skips_the_unmapped_bigquery_dataset() {
@@ -368,7 +369,7 @@ mod tests {
         assert_eq!(
             body["total"],
             json!(1),
-            "the instance-qualified postgres dataset must be the one and only model bound: {body}"
+            "exactly one element is dropped - the standalone bigquery dataset: {body}"
         );
         assert_eq!(
             body["counts"]["unmapped_platform"],
