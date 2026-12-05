@@ -51,8 +51,7 @@ pub(crate) enum PlatformResolution<'a> {
 pub(crate) type ResolvedPlatform<'a> = (&'a SourceName, &'a str);
 
 /// A dataset name parsed once into its platform-instance qualifier and remaining physical path -
-/// the one typed parse [`DataHubCatalog::resolve_platform`] builds and everything downstream
-/// (naming, [`DataHubCatalog::effective_table`]) is derived from.
+/// [`DataHubCatalog::resolve_platform`] uses it to select a source and its table path.
 ///
 /// Database platforms recognize exactly four dot-separated segments
 /// (`<instance>.<db>.<schema>.<table>`). Object-store datasets use `DataHub`'s configured instance
