@@ -6367,7 +6367,17 @@ reads one already has the file: <code>PostgresError::InvalidColumnName</code>'s 
   seven ordinary identifier types.</p>
 <p>Its own variant rather than folded into <code>IllegalCharacter</code>, because the offending character
   is legal <em>elsewhere in the same name</em>: reporting <code>-</code> as illegal in <code>my-project-</code> would be a
-  message the parse of <code>my-project</code> contradicts.</p>
+  message the parse of <code>my-project</code> contradicts.
+- <code>ForbiddenColumnCharacter</code> - Contains a quote character, <code>.</code>, <code>\</code>, a control character, or a code point in the named <code>FORBIDDEN_COLUMN_RANGES</code> table plus control characters (a byte-order mark, a zero-width space, a bidi control, and similar invisible or direction-changing code points).</p>
+<p><strong>Only <code>ColumnName</code> can produce this.</strong> Every one of these would let a quoted
+  identifier stop being one, split a qualified path, or render invisibly in a way a
+  reviewer cannot see. The way out is renaming the column at the source; no alias is
+  accepted, for the reason <code>ColumnName</code>'s own doc comment gives.
+- <code>SurroundingWhitespace</code> - Starts or ends with whitespace.</p>
+<p><strong>Only <code>ColumnName</code> can produce this.</strong> Every other identifier type trims surrounding
+  whitespace before parsing; a column name does not, because silently trimming would
+  rename a column whose source system put the space there. Whitespace elsewhere in the
+  name is still admitted - <code>Zip Code</code> is a legal column name.</p>
 <h4 id="implements_60">Implements<a class="headerlink" href="#implements_60" title="Permanent link">&para;</a></h4>
 <p><code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h3 id="enum-hyphens"><code>enum Hyphens</code><a class="headerlink" href="#enum-hyphens" title="Permanent link">&para;</a></h3>
@@ -6424,15 +6434,42 @@ identifier does not exist to be passed anywhere.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-283-1"><a id="__codelineno-283-1" name="__codelineno-283-1" href="#__codelineno-283-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ColumnName</span>
 </span></code></pre></div>
 <p>The name of a column on a physical table.</p>
-<p>Construct it with <code>parse</code>. There is no other way in: the field is private and
-<code>Deserialize</code> is routed through the same constructor, so a value that is not a legal
-identifier does not exist to be passed anywhere.</p>
+<p><strong>Wider grammar than the other identifier types in this module.</strong> Every other name here is
+picked by a catalog author,
+who can pick one that fits <code>parse_identifier</code>'s grammar. A column name is picked by the
+source system, and real sources name columns <code>Zip Code</code>, <code>Monthly Charges</code>, or just <code>16630</code>.
+Refusing those as <code>invalid_column</code> leaves no way out short of renaming the column at the
+source, which was the whole bug report.</p>
+<p>So <code>ColumnName</code> is declared by hand rather than through <code>identifier_newtype</code>, over
+<code>parse_column_name</code> rather than <code>parse_identifier</code>: a non-empty, length-bounded run of
+characters, admitting a space, a leading digit or a Unicode letter, and refusing <code>"</code>, <code>'</code>,
+<code>`</code>, <code>\</code>, a control character, and the Unicode line/paragraph/format categories (as
+<code>InvalidIdentifier::ForbiddenColumnCharacter</code>). <code>sutura_sql</code> quotes every identifier
+unconditionally (<code>always_quote_identifiers</code> in <code>sutura_sql::generate</code>), so a value that
+passes this parser is safe to interpolate inside any of this workspace's quoting styles
+without escaping, and renders as something a reviewer reading the statement can actually see.</p>
+<p><strong><code>.</code> is refused too, under the same variant, for an unrelated reason: it is not unsafe, it
+is ambiguous.</strong> <code>crate::model::qualified</code> splits a qualified path on <code>.</code>, so a bare column
+name containing one would read back as two segments instead of one name, and the source
+systems this crate targets do not use it in a column name either (<code>BigQuery</code> refuses it
+outright). Both groups exist for the same reason: to keep a <code>ColumnName</code> safe to place
+somewhere else - inside a quoted identifier, or inside a qualified path - without that
+something else having to parse it first.</p>
+<p><strong>Leading or trailing whitespace is refused too, as <code>InvalidIdentifier::SurroundingWhitespace</code>,
+but not trimmed.</strong> Trimming would rename a column by removing part of the name the source
+system gave it; a space in the middle of the name, as in <code>Zip Code</code>, is unaffected.</p>
+<p><strong>The way out for a refused column is renaming it at the source - no alias is offered.</strong> A
+catalog-config rename map would be a second name to keep in step with the first, and
+<code>sutura-app</code>'s golden-corpus assertions strip a quoted span out of a generated statement with
+one toggle that is sound only because no identifier can contain a quote character; an alias
+that admitted one would invalidate that stripping silently rather than fail a test.</p>
 <h4 id="methods_42">Methods<a class="headerlink" href="#methods_42" title="Permanent link">&para;</a></h4>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-284-1"><a id="__codelineno-284-1" name="__codelineno-284-1" href="#__codelineno-284-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-285-1"><a id="__codelineno-285-1" name="__codelineno-285-1" href="#__codelineno-285-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="cp">$crate</span><span class="p">::</span><span class="n">model</span><span class="p">::</span><span class="n">InvalidIdentifier</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-285-1"><a id="__codelineno-285-1" name="__codelineno-285-1" href="#__codelineno-285-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidIdentifier</span><span class="o">&gt;</span>
 </span></code></pre></div>
-<p>Parses a name, rejecting anything that is not one.</p>
+<p>Parses a column name, rejecting anything that is not one. See the type's own doc comment
+for the grammar and why it is wider than <code>parse_identifier</code>'s.</p>
 <h4 id="implements_64">Implements<a class="headerlink" href="#implements_64" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Display</code>, <code>Eq</code>, <code>Hash</code>, <code>Ord</code>, <code>PartialEq</code>, <code>PartialOrd</code>, <code>Serialize</code></p>
 <h3 id="struct-metricname"><code>struct MetricName</code><a class="headerlink" href="#struct-metricname" title="Permanent link">&para;</a></h3>
