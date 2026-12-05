@@ -314,6 +314,8 @@ mod tests {
         let all = names(450);
         let mut seen = Vec::new();
         let mut after: Option<String> = None;
+        // Bounded by `all`: each iteration must consume a non-empty page (asserted below) and the
+        // cursor strictly advances, so this runs at most `all.len()` times.
         loop {
             let (page, cursor) = paged_names(all.clone().into_iter(), after.as_deref(), None, 200, |_| 10, String::clone);
             assert!(!page.is_empty(), "a page must never be empty while candidates remain");
