@@ -768,7 +768,3 @@ equals_and_angle_brackets_are_escaped # crates/sutura-catalog-datahub/src/http/q
 a_query_over_the_length_limit_is_a_typed_refusal_not_a_request # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
 the_platform_query_allow_list_includes_platform_instances_platforms # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
 the_dataset_query_assembled_from_settings_names_every_written_scope_filter # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
-with_neither_key_the_default_bigquery_platform_is_served_by_the_catalog_name # crates/sutura-cli/src/catalog/scope.rs, new in #2153; tests a module absent on main, so the base run has no result
-platform_instances_alone_withholds_the_bigquery_default # crates/sutura-cli/src/catalog/scope.rs, new in #2153; tests a module absent on main, so the base run has no result
-the_query_allow_list_for_an_instances_only_catalog_names_only_the_declared_platform # crates/sutura-cli/src/catalog/scope.rs, new in #2153; tests a module absent on main, so the base run has no result
-platforms_and_platform_instances_together_keep_both_and_no_default # crates/sutura-cli/src/catalog/scope.rs, new in #2153; tests a module absent on main, so the base run has no result

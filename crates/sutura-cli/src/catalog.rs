@@ -20,6 +20,7 @@
 //! [`sutura_app::assemble::assemble_weighted_bounded`] - see
 //! `docs/adr/20261201063930-mixed-catalog-precedence.md`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[cfg(feature = "rdbms")]
@@ -29,8 +30,6 @@ mod mixed;
 mod native;
 #[cfg(feature = "rdbms")]
 mod rdbms;
-#[cfg(feature = "datahub")]
-mod scope;
 #[cfg(feature = "rdbms")]
 use rdbms::open_one_rdbms_catalog;
 
@@ -41,6 +40,7 @@ pub(crate) use mixed::MixedEntry;
 use sutura_app::assemble;
 use sutura_catalog_local::LocalCatalog;
 use sutura_domain::catalog::DefinitionsByteBound;
+use sutura_domain::model::SourceName;
 use sutura_domain::pinned::{PinnedDefinitions, SemanticCatalog};
 use sutura_http::LocalService;
 
@@ -852,46 +852,63 @@ fn catalog_dataset_query(
     )
 }
 
+/// The `platform -> source` map fed to `DataHubCatalog::new` and to [`query_platform_names`].
+/// Mirrors `catalogs.<name>.platforms` exactly whenever that key, `platform_instances:`, or both
+/// are declared; falls back to the single `bigquery` platform served by `catalog_name` only when
+/// both are empty - `github.com/telekom/sutura#2153`.
+#[cfg(feature = "datahub")]
+fn resolved_sources(
+    platforms: &BTreeMap<sutura_config::catalog::DataHubPlatform, SourceName>,
+    platform_instances: &sutura_config::catalog::PlatformInstances,
+    catalog_name: &SourceName,
+) -> BTreeMap<String, SourceName> {
+    if platforms.is_empty() && platform_instances.is_empty() {
+        return BTreeMap::from([(String::from("bigquery"), catalog_name.clone())]);
+    }
+    platforms
+        .iter()
+        .map(|(platform, source)| (String::from(platform.as_str()), source.clone()))
+        .collect()
+}
+
 /// Opens one declared `datahub` catalog: the reader, bounded and authenticated, wrapped in
 /// `sutura_catalog_datahub::DataHubCatalog`.
 ///
-/// **The source mapping is `catalogs.<name>.platforms`**, each `DataHub` platform to the declared
-/// `sources:` alias serving it (`docs/adr/0016` decision 7 leaves that mapping to the deployment;
-/// `sutura-config` refuses an alias nobody declared). An entry that writes neither `platforms:` nor
-/// `platform_instances:` keeps the single `bigquery` platform served by the catalog's own name -
-/// the default most deployments want and nothing else can imply, since there is no other platform
-/// name to fall back to.
+/// **The source mapping is `catalogs.<name>.platforms` and `catalogs.<name>.platform_instances`**,
+/// each `DataHub` platform (or platform instance) to the declared `sources:` alias serving it
+/// (`docs/adr/0016` decision 7 leaves that mapping to the deployment; `sutura-config` refuses an
+/// alias nobody declared). An entry that writes neither key keeps the single `bigquery` platform
+/// served by the catalog's own name, since there is no other platform name to fall back to.
 ///
-/// **`catalogs.<name>.platform_instances` strips a `DataHub` platform-instance segment, AND implies
-/// its outer keys as platform scope** - `github.com/telekom/sutura#2141`/`#2153`. A table path
-/// named `<instance>.<db>.<schema>.<table>` has more parts than `QualifiedTable::parse` accepts;
-/// the instance token selects its own source here and is stripped before parsing. An instance with
-/// no entry is a typed skip (`SkipReason::UnmappedPlatformInstance`) naming it, never a silent
-/// guess. A catalog that declares `platform_instances:` but no `platforms:` must NOT fall back to
-/// the single-`bigquery` default below: that default would silently widen the scope to include
-/// `bigquery` datasets alongside the platforms actually named, and - because `resolve_platform`
-/// then finds a `sources` entry for `bigquery` - let them reach column conversion instead of being
-/// skipped as `unmapped_platform`. The fallback is withheld whenever either map is non-empty, so a
-/// platform named only through `platform_instances:` is the only platform this catalog serves.
+/// **`catalogs.<name>.platform_instances` strips a `DataHub` platform-instance segment and
+/// implies its outer keys as the catalog's whole platform scope** - `github.com/telekom/sutura#2141`/
+/// `#2153`. A table path named `<instance>.<db>.<schema>.<table>` has more parts than
+/// `QualifiedTable::parse` accepts; the instance token selects its own source here and is
+/// stripped before parsing. An instance with no entry is skipped `unmapped_platform_instance`
+/// (refused under `strict: true`), never a silent guess. A catalog declaring `platform_instances:`
+/// but no `platforms:` must not fall back to the single-`bigquery` default: that would silently
+/// widen the scope to include `bigquery` datasets alongside the platforms actually named, and -
+/// because `resolve_platform` then finds a `sources` entry for `bigquery` - let them reach column
+/// conversion instead of being skipped `unmapped_platform`. The fallback is withheld whenever
+/// either map is non-empty, so a platform named only through `platform_instances:` is the only
+/// platform this catalog serves.
 ///
 /// **The read bounds are `catalogs.<name>.deadline_seconds`/`max_response_bytes`, each defaulting
 /// to the reader's own recommended constant when absent.** `docs/adr/0016`'s 2026-09-14 revision
 /// asks for a deadline and a response-size cap that are settings with defaults, not constants -
 /// `sutura_catalog_datahub::http::{DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES}` stay
-/// constants IN THE READER (PR1's own decision: the adapter owns the range), and this composition
+/// constants in the reader (PR1's own decision: the adapter owns the range), and this composition
 /// step is where an absent settings key resolves to them - the same single-owner split
 /// `BytesBilledCeiling::parse` holds for `BigQuery`'s ceiling, read here rather than in
-/// `sutura-config`, which does not depend on this adapter crate and so cannot name its constants.
+/// `sutura-config`, which cannot name an adapter crate's constants.
 ///
 /// **The endpoint is parsed here too, for the same single-owner reason.** A review on PR1 found
 /// `HttpAspectReader::new` took a raw `String` and dialled a bearer over plaintext to any host;
 /// PR1's fix is `sutura_catalog_datahub::http::Endpoint::parse` - `https://` for any host, `http://`
-/// only for an IP loopback literal - and `HttpAspectReader::new` now REQUIRES one, so this
-/// composition step cannot skip the parse even by accident: there is no other way to reach the
-/// constructor. `sutura-config` still owns only "was the key written" (`CatalogSettings::endpoint`
-/// stays an unparsed `Option<&str>`, since that crate cannot depend on this adapter's `Endpoint`
-/// type); the adapter's own refusal (`InvalidEndpoint`) surfaces here as the settings-layer error a
-/// deployment sees.
+/// only for an IP loopback literal - and `HttpAspectReader::new` now requires one, so this
+/// composition step cannot skip the parse even by accident. `sutura-config` still owns only "was
+/// the key written" (`CatalogSettings::endpoint` stays an unparsed `Option<&str>`); the adapter's
+/// own refusal (`InvalidEndpoint`) surfaces here as the settings-layer error a deployment sees.
 ///
 /// **`outbound` closes the loop from `main`'s ONE boot-time resolution of
 /// `security.outbound.transport_anchors` to the reader's own `ureq` agent** - the same value, cloned,
@@ -936,7 +953,7 @@ fn open_one_datahub_catalog(
     let (reader, rotator) = HttpAspectReader::rotating_agent(bounds, outbound.cloned())
         .map_err(|cause| format!("`security.outbound.transport_anchors` could not be loaded: {cause}"))?;
     crate::rotation::drive_rotation("security.outbound.transport_anchors (datahub reader)", rotator);
-    let sources = scope::resolved_sources(settings.platforms(), settings.platform_instances(), settings.name());
+    let sources = resolved_sources(settings.platforms(), settings.platform_instances(), settings.name());
     let platforms: Vec<&str> = query_platform_names(&sources, settings.platform_instances());
     let dataset_query = catalog_dataset_query(settings, &platforms)
         .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;

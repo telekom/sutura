@@ -55,7 +55,9 @@ mod tests {
     };
     use sutura_dev::issuer::{MockIssuer, PublishedKeySet, Token};
 
-    use crate::harness::{LOOPBACK, SINGLE_USER, VERSION, an_issuer, config_path, derived_beside, start_configured, v1};
+    use crate::harness::{
+        LOOPBACK, SINGLE_USER, TOKEN, VERSION, an_issuer, config_path, derived_beside, example_root, start_configured, v1,
+    };
 
     const CATALOG: &str = "metrics";
 
@@ -264,5 +266,140 @@ mod tests {
         let detail = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG_STATUS_DETAIL), None);
         assert_eq!(status.status, 401, "{}", status.body);
         assert_eq!(detail.status, 401, "{}", detail.body);
+    }
+
+    /// This catalog's own name and instance token - `github.com/telekom/sutura#2153`'s own fixture,
+    /// deliberately distinct from [`CATALOG`] above so the two cases never share a scratch path.
+    const INSTANCES_CATALOG: &str = "instances_only";
+    const INSTANCE: &str = "prod";
+
+    /// An instance-qualified `postgres` dataset (`<instance>.<db>.<schema>.<table>`,
+    /// `github.com/telekom/sutura#2141`) - bound through `platform_instances`, never `platforms`,
+    /// which the deployment below does not declare at all.
+    fn instance_qualified_postgres_dataset() -> serde_json::Value {
+        json!({
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:postgres,prod.public.orders,PROD)",
+            "schemaMetadata": { "value": { "fields": [{"fieldPath": "id"}] } },
+            "datasetProperties": { "value": { "description": "Bound through platform_instances." } },
+        })
+    }
+
+    /// A standalone `bigquery` dataset - the platform this deployment maps nowhere, the offender
+    /// `github.com/telekom/sutura#2153`'s fix must name as `unmapped_platform`.
+    fn standalone_bigquery_dataset() -> serde_json::Value {
+        json!({
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,orphan,PROD)",
+            "schemaMetadata": { "value": { "fields": [{"fieldPath": "id"}] } },
+            "datasetProperties": { "value": { "description": "Named by neither platforms nor platform_instances." } },
+        })
+    }
+
+    fn standalone_bigquery_urn() -> &'static str {
+        "urn:li:dataset:(urn:li:dataPlatform:bigquery,orphan,PROD)"
+    }
+
+    /// `read()`'s three page requests: the dataset page carries both datasets, the relationship and
+    /// metric pages are empty - nothing here names either.
+    fn instances_only_answers() -> Vec<Scripted> {
+        let dataset_page = json!({ "entities": [instance_qualified_postgres_dataset(), standalone_bigquery_dataset()] });
+        let empty = json!({ "entities": [] });
+        vec![Scripted::ok(&dataset_page), Scripted::ok(&empty), Scripted::ok(&empty)]
+    }
+
+    /// The `catalogs:`/`sources:` block: `platform_instances: {postgres: {prod: <source>}}`, no
+    /// `platforms:` key at all.
+    fn instances_only_settings(server: &FakeServer, token_file: &Path) -> String {
+        format!(
+            "server:\n\
+             {LOOPBACK}\
+             security:\n\
+             {SINGLE_USER}  access_token: \"{TOKEN}\"\n\
+             telemetry:\n  \
+               format: \"bunyan\"\n\
+             catalogs:\n  \
+               - name: \"{INSTANCES_CATALOG}\"\n    \
+                 kind: \"datahub\"\n    \
+                 dir: \"/unused-for-datahub\"\n    \
+                 data_dir: \"/unused-for-datahub\"\n    \
+                 version: \"{VERSION}\"\n    \
+                 endpoint: \"{endpoint}\"\n    \
+                 token_file: \"{token_file}\"\n    \
+                 platform_instances:\n      \
+                   postgres:\n        \
+                     {INSTANCE}: \"pg\"\n\
+             sources:\n  \
+               pg:\n    \
+                 kind: \"files\"\n    \
+                 data_dir: \"{data}\"\n    \
+                 posture: \"shared-service-user\"\n",
+            endpoint = server.endpoint(),
+            token_file = token_file.display(),
+            data = example_root().join("data").display(),
+        )
+    }
+
+    /// `platform_instances:` alone binds the instance-qualified `postgres` dataset and, because the
+    /// single-`bigquery`-platform default is withheld whenever either map is declared, skips the
+    /// standalone `bigquery` dataset as `unmapped_platform` rather than silently binding it to the
+    /// catalog's own name - `github.com/telekom/sutura#2153`.
+    ///
+    /// RED/GREEN: on base, `platforms()` is empty here, so the buggy default binds the bigquery
+    /// dataset to the catalog's own name instead of skipping it - `counts.unmapped_platform` reads
+    /// `0`, not `1` - RED. GREEN is this test as written, and the captured dataset-list request
+    /// names `postgres` only, never `bigquery`.
+    #[test]
+    fn platform_instances_alone_binds_postgres_and_skips_the_unmapped_bigquery_dataset() {
+        let case = "catalog-status-instances-only";
+        let token_file = derived_beside(&config_path(case));
+        drop(std::fs::remove_dir_all(&token_file));
+        std::fs::create_dir_all(&token_file).expect("the data directory is creatable");
+        let token_file = token_file.join("token");
+        std::fs::write(&token_file, "pat-under-test\n").expect("the token file is writable");
+
+        let mut answers = instances_only_answers();
+        answers.extend(instances_only_answers());
+        let server = FakeServer::start(answers);
+        let deployment = start_configured(case, &instances_only_settings(&server, &token_file));
+
+        let reply = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG_STATUS_DETAIL), Some(TOKEN));
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let body = reply.json();
+        assert_eq!(
+            body["counts"]["unmapped_platform"],
+            json!(1),
+            "the standalone bigquery dataset must be the one and only unmapped_platform skip: {body}"
+        );
+        let offenders = body["offenders"].as_array().expect("the detail route carries offenders");
+        assert!(
+            offenders.iter().any(|offender| {
+                offender["reason"] == json!("unmapped_platform") && offender["urn"] == json!(standalone_bigquery_urn())
+            }),
+            "the bigquery dataset must be named as the unmapped_platform offender: {body}"
+        );
+
+        // The dataset-list request's query names only `postgres` - the server-side allow-list must
+        // not widen to include `bigquery` just because `platforms:` was never written.
+        let authorizations = server.finish();
+        let dataset_requests: Vec<_> = authorizations
+            .iter()
+            .filter(|request| request.request_line().contains("query="))
+            .collect();
+        assert!(
+            !dataset_requests.is_empty(),
+            "at least one request must carry a query=: {authorizations:?}"
+        );
+        for request in dataset_requests {
+            assert!(
+                request.request_line().contains("postgres"),
+                "the dataset query must name postgres: {}",
+                request.request_line()
+            );
+            assert!(
+                !request.request_line().contains("bigquery"),
+                "the dataset query must not name bigquery - platform_instances alone must not widen \
+                 the allow-list to the single-platform default: {}",
+                request.request_line()
+            );
+        }
     }
 }
