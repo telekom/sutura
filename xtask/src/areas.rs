@@ -150,6 +150,35 @@ pub(super) const AREAS: &[Area] = &[
         ],
         consumers: &["rust"],
     },
+    Area {
+        // Testing-discipline bookkeeping `xtask`'s own gates read at test time, not anything that
+        // moves a build: causality exemptions and the ignored-test record are plain name lists,
+        // and a Claim-Cell killing-mutation patch sits inert until `check-claim-mutations`
+        // applies it. Before this area existed, a datahub-only PR's standard companion edit to
+        // these matched no area, fell open to `run_all`, and `run_all` subsuming every area
+        // (`Classification::needs`) made `affected_suites` return `None` - a datahub-only diff
+        // then ran the full matrix, every Oracle suite included
+        // (github.com/telekom/sutura#2165).
+        //
+        // `DOCS_ONLY` looked like the fix but is wrong: it sets NO area at all, and `ci.yml`'s
+        // `causality:` job gates on `needs.classify.outputs.rust == 'true'`, not on "some area
+        // matched". `devco/causality-no-base-exemptions` is the exact file
+        // `Exemptions::read` (the causality gate) validates - marking it `DOCS_ONLY` would stop
+        // a malformed or stale exemption line from ever triggering the gate that checks it. This
+        // area's own name is never read by a suite in `devco/ci-suites.json`, so matching it
+        // narrows the QA matrix same as before; `consumers: &["rust"]` is what keeps `rust=true`
+        // and therefore the causality job selected.
+        //
+        // `devco/ci-suites.json` is deliberately NOT here: it is the suite manifest itself, so a
+        // change to it should keep running everything.
+        name: "causality_inputs",
+        patterns: &[
+            "devco/causality-no-base-exemptions",
+            "devco/ignored-tests",
+            "devco/claim-mutations/**",
+        ],
+        consumers: &["rust"],
+    },
 ];
 
 /// Paths that cannot affect a build. Deliberately short: everything else is either an area

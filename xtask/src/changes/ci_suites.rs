@@ -463,4 +463,74 @@ mod tests {
             assert_eq!(passed_suites(&root, green), expected);
         }
     }
+
+    // The tests below use the REAL dependency graph (`graph()`, a `cargo metadata` subprocess) and
+    // the REAL suite manifest, because the fix under test is precisely about matching
+    // `affected_suites` against the actual `Cargo.toml` dependency edges and `devco/ci-suites.json`
+    // categories - a synthetic fixture would only prove the test author's model of the graph, not
+    // this repository's. `affected::derive` (inside `affected_suites`) also does a real,
+    // cwd-relative registry read, so this follows the established `set_current_dir` pattern from
+    // `falsifier.rs` and friends: process-global, so it must run under nextest (one process per
+    // test), never under plain `cargo test`.
+    fn with_repo_cwd<T>(f: impl FnOnce() -> T) -> T {
+        assert!(
+            std::env::var_os("NEXTEST").is_some(),
+            "this test moves the process's current directory; run it under `just test` \
+             (cargo-nextest, one process per test), never a bare `cargo test`."
+        );
+        let root = crate::repo::root().expect("repository root");
+        let original = std::env::current_dir().expect("a current directory");
+        std::env::set_current_dir(&root).expect("point the process at the repository root");
+        let result = f();
+        std::env::set_current_dir(&original).expect("restore the current directory");
+        result
+    }
+
+    // A datahub crate change plus its standard Claim-Cell/causality companion files
+    // (`devco/causality-no-base-exemptions`, `devco/ignored-tests`) - exactly PR #2148's diff
+    // shape. Before the `causality_inputs` area (`xtask/src/areas.rs`) existed, either companion
+    // path matched no area, fell open to `run_all`, and `run_all` subsuming every area
+    // (`Classification::needs`) made `affected_suites` return `None` - a datahub-only diff then
+    // ran the full matrix, every Oracle suite included - this is red on base and green with the
+    // fix.
+    #[test]
+    fn a_datahub_diff_with_its_causality_companions_does_not_select_oracle() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            let paths = vec![
+                String::from("crates/sutura-catalog-datahub/src/lib.rs"),
+                String::from("devco/causality-no-base-exemptions"),
+                String::from("devco/ignored-tests"),
+            ];
+            let selected =
+                affected_suites(&suites, &paths, &base, &metadata).expect("a datahub-only change is a computable plan");
+            let ids: BTreeSet<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
+            assert!(ids.contains("datahub-tier"), "{ids:?}");
+            for oracle_suite in ["oracle-tier", "oracle-native", "oracle-legacy", "multi-node-oracle"] {
+                assert!(!ids.contains(oracle_suite), "{oracle_suite} selected by {ids:?}");
+            }
+        });
+    }
+
+    // `ci.yml`'s `causality:` job gates on `needs.classify.outputs.rust == 'true'`, and
+    // `devco/causality-no-base-exemptions` is the exact file `Exemptions::read` (that job)
+    // validates. An exemptions-only or claim-mutation-only diff must still mark `rust` needed, or
+    // a malformed or stale exemption line merges with nothing having checked it. This was the
+    // bug in the `DOCS_ONLY` carve-out this test's sibling area replaces: `DOCS_ONLY` sets no
+    // area at all, so `rust` stayed `false`.
+    #[test]
+    fn an_exemptions_only_diff_still_selects_causality() {
+        for path in [
+            "devco/causality-no-base-exemptions",
+            "devco/ignored-tests",
+            "devco/claim-mutations/some_test.patch",
+        ] {
+            let areas = classify(&[String::from(path)]);
+            assert!(areas.needs("rust"), "{path} did not keep the causality job selected");
+            assert!(!areas.run_all, "{path} should narrow the QA matrix, not force run_all");
+        }
+    }
 }
