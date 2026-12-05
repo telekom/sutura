@@ -53,9 +53,8 @@ pub(crate) fn checked_bounds(
 
 /// The check [`checked_bounds`] makes for a dictionary's single predicate, generalised to a mapped
 /// description source's predicate list: every predicate's column must be a safe identifier before
-/// any SQL text exists. A mapped description source names its own, separately configured table,
-/// whose columns this catalog never reads, so there is no known set to check a typo against here
-/// (`telekom/sutura#2161` is open for that gap).
+/// any SQL text exists. Membership, like every other mapped source column, is checked against the
+/// separately configured source table's metadata at first load.
 pub(crate) fn checked_mapping_bounds<'a>(
     columns: impl Iterator<Item = &'a str>,
     row_cap: Option<NonZeroU64>,

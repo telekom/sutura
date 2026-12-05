@@ -142,4 +142,11 @@ pub enum RdbmsError {
     /// vehicle for SQL, since it is already a checked identifier (`telekom/sutura#2161`).
     #[error("documentation view {schema}.{view} has no column {column} named by the live-row predicate")]
     UnknownPredicateColumn { schema: String, view: String, column: String },
+    /// A mapped description source references a physical column absent from its configured table.
+    #[error("description source table {table} has no column {column} named by its mapping")]
+    DescriptionColumnMissing { table: String, column: String },
+    /// Description-source table paths must be schema-qualified, as required by the PostgreSQL and
+    /// Oracle metadata views used to verify their columns.
+    #[error("description source table {table} must use a schema.table path")]
+    DescriptionTablePath { table: String },
 }

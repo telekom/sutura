@@ -36,11 +36,12 @@ mod provisioned {
 
     use adbc_core::{Connection as _, Statement as _};
     use sutura_adbc_postgres::{AdbcError, Channel, ConnectionTarget, Conninfo, PostgresDriver};
+    use sutura_catalog_rdbms::descriptions::{MappedDescriptions, MappedKeySource, MappedPredicate, MappedTable, MappedVia};
     use sutura_catalog_rdbms::postgres_reader::{PostgresReader, RowPredicate};
     use sutura_catalog_rdbms::{DictionaryReader as _, RdbmsCatalog, RdbmsError};
     use sutura_dev::provisioned::{self, Provisioned};
     use sutura_domain::identity::Secret;
-    use sutura_domain::model::{ColumnName, ModelName, SourceName};
+    use sutura_domain::model::{ColumnName, ModelName, QualifiedTable, SourceName};
     use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog as _};
 
     /// The service the provisioner is asked for - the same name `nix/postgres-tier.nix` publishes.
@@ -478,5 +479,156 @@ mod provisioned {
             error.to_string(),
             format!("documentation view {schema}.columns has no column retired_at_typo named by the live-row predicate"),
         );
+    }
+
+    #[test]
+    fn a_live_description_mapping_refuses_missing_source_columns_before_its_select() {
+        #[derive(Clone, Copy)]
+        enum Missing {
+            Catalog,
+            DirectSchema,
+            DirectTable,
+            KeyColumnCase,
+            KeyColumn,
+            Description,
+            MainJoin,
+            ViaJoin,
+            ViaSchema,
+            ViaTable,
+            MainPredicate,
+            ViaPredicate,
+        }
+
+        let Some(tier) = tier() else { return };
+        let schema = fresh_fixture(&tier, "description_columns");
+        tier.run_sql(&format!(
+            "CREATE TABLE {schema}.column_docs (catalog_key text, owner text, object_name text, field_name text, \
+             prose text, main_id text, main_live boolean); \
+             CREATE TABLE {schema}.object_docs (id text, schema_name text, table_name text, via_live boolean)"
+        ));
+
+        for missing in [
+            Missing::Catalog,
+            Missing::DirectSchema,
+            Missing::DirectTable,
+            Missing::KeyColumnCase,
+            Missing::KeyColumn,
+            Missing::Description,
+            Missing::MainJoin,
+            Missing::ViaJoin,
+            Missing::ViaSchema,
+            Missing::ViaTable,
+            Missing::MainPredicate,
+            Missing::ViaPredicate,
+        ] {
+            let col = |name: &str| ColumnName::parse(name).expect("fixture column name parses");
+            let table = |name: &str| QualifiedTable::parse(format!("{schema}.{name}")).expect("fixture table path parses");
+            let mut catalog = "catalog_key";
+            let mut direct_schema = "owner";
+            let mut direct_table = "object_name";
+            let mut key_column = "field_name";
+            let mut description = "prose";
+            let mut main_join = "main_id";
+            let mut via_join = "id";
+            let mut via_schema = "schema_name";
+            let mut via_table = "table_name";
+            let mut main_predicate = "main_live";
+            let mut via_predicate = "via_live";
+            let mut is_direct = false;
+            let (missing_table, missing_column) = match missing {
+                Missing::Catalog => {
+                    catalog = "missing_catalog";
+                    ("column_docs", catalog)
+                }
+                Missing::DirectSchema => {
+                    is_direct = true;
+                    direct_schema = "missing_owner";
+                    ("column_docs", direct_schema)
+                }
+                Missing::DirectTable => {
+                    is_direct = true;
+                    direct_table = "missing_object";
+                    ("column_docs", direct_table)
+                }
+                Missing::KeyColumnCase => {
+                    key_column = "Field_Name";
+                    ("column_docs", key_column)
+                }
+                Missing::KeyColumn => {
+                    key_column = "missing_field";
+                    ("column_docs", key_column)
+                }
+                Missing::Description => {
+                    description = "missing_prose";
+                    ("column_docs", description)
+                }
+                Missing::MainJoin => {
+                    main_join = "missing_main_id";
+                    ("column_docs", main_join)
+                }
+                Missing::ViaJoin => {
+                    via_join = "missing_id";
+                    ("object_docs", via_join)
+                }
+                Missing::ViaSchema => {
+                    via_schema = "missing_schema";
+                    ("object_docs", via_schema)
+                }
+                Missing::ViaTable => {
+                    via_table = "missing_table";
+                    ("object_docs", via_table)
+                }
+                Missing::MainPredicate => {
+                    main_predicate = "missing_main_live";
+                    ("column_docs", main_predicate)
+                }
+                Missing::ViaPredicate => {
+                    via_predicate = "missing_via_live";
+                    ("object_docs", via_predicate)
+                }
+            };
+            let key = if is_direct {
+                MappedKeySource::Direct {
+                    schema: col(direct_schema),
+                    table: col(direct_table),
+                }
+            } else {
+                MappedKeySource::Via(MappedVia::new(
+                    table("object_docs"),
+                    vec![(col(main_join), col(via_join))],
+                    col(via_schema),
+                    col(via_table),
+                ))
+            };
+            let mapping = MappedDescriptions::new(
+                table("column_docs"),
+                Some(col(catalog)),
+                key,
+                col(key_column),
+                col(description),
+                if is_direct {
+                    vec![MappedPredicate::new(
+                        MappedTable::Main,
+                        RowPredicate::IsNotNull(String::from(main_predicate)),
+                    )]
+                } else {
+                    vec![
+                        MappedPredicate::new(MappedTable::Main, RowPredicate::IsNotNull(String::from(main_predicate))),
+                        MappedPredicate::new(MappedTable::Via, RowPredicate::IsNotNull(String::from(via_predicate))),
+                    ]
+                },
+            );
+            let table_name = format!("{schema}.{missing_table}");
+            let error = tier
+                .reader(&schema, None, None)
+                .with_description_mapping(mapping, None, None)
+                .expect("the mapping identifiers and bounds are valid")
+                .read_dictionary()
+                .expect_err("the configured mapping names a missing physical column");
+            assert_eq!(
+                error.to_string(),
+                format!("description source table {table_name} has no column {missing_column} named by its mapping"),
+            );
+        }
     }
 }

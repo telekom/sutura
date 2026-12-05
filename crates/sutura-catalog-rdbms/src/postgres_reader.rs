@@ -71,6 +71,7 @@
 //!
 //! This module is `#[cfg(feature = "live")]`. A build without the feature links no ADBC stack, and
 //! the composition root refuses the catalog by name.
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use adbc_core::options::{OptionConnection, OptionValue};
@@ -260,7 +261,9 @@ impl PostgresReader {
     where
         C: Connection,
     {
-        if let Some((schema, column)) = self.query.predicate_column() {
+        if let ReadQuery::Descriptions(mapping) = &self.query {
+            check_description_columns(connection, mapping)?;
+        } else if let Some((schema, column)) = self.query.predicate_column() {
             check_predicate_column(connection, schema, column)?;
         }
         let params: Vec<_> = self.query.binds().into_iter().map(ParamValue::Text).collect();
@@ -535,6 +538,48 @@ where
             column: column.to_owned(),
         })
     }
+}
+
+fn check_description_columns<C>(connection: &mut C, mapping: &crate::descriptions::MappedDescriptions) -> Result<(), RdbmsError>
+where
+    C: Connection,
+{
+    for (table, required) in mapping.required_columns() {
+        let (schema, name) = crate::descriptions::schema_and_table(&table)?;
+        let mut select = connection.new_statement().map_err(adbc)?;
+        select
+            .set_sql_query("SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2")
+            .map_err(adbc)?;
+        let params = [ParamValue::Text(schema.to_owned()), ParamValue::Text(name.to_owned())];
+        if let Some(bound) = sutura_adbc::parameter_batch(&params).map_err(|cause| read_err(AdbcError::Parameters(cause)))? {
+            select.bind(bound).map_err(adbc)?;
+        }
+        let mut found = BTreeSet::new();
+        for batch in select.execute().map_err(adbc)? {
+            let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+            let names = batch
+                .column_by_name("column_name")
+                .and_then(|array| array.as_string_opt::<i32>())
+                .ok_or_else(|| {
+                    read_err(UnexpectedColumn {
+                        column: "column_name",
+                        expected: "text",
+                    })
+                })?;
+            for row in 0..batch.num_rows() {
+                if names.is_valid(row) {
+                    found.insert(names.value(row).to_owned());
+                }
+            }
+        }
+        if let Some(column) = required.iter().find(|column| !found.contains(column.as_str())) {
+            return Err(RdbmsError::DescriptionColumnMissing {
+                table: table.to_string(),
+                column: (*column).clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn adbc(cause: adbc_core::error::Error) -> RdbmsError {

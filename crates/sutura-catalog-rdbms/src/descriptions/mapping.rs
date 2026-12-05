@@ -3,7 +3,24 @@
 //! live-row predicates each naming the table it filters.
 
 use crate::postgres_reader::RowPredicate;
-use sutura_domain::model::{ColumnName, QualifiedTable};
+use std::collections::{BTreeMap, BTreeSet};
+use sutura_domain::model::{ColumnName, Qualification, QualifiedTable};
+
+type TableParts<'a> = (&'a str, &'a str);
+
+pub(crate) fn schema_and_table(table: &QualifiedTable) -> Result<TableParts<'_>, crate::RdbmsError> {
+    let Some(qualifier) = table.qualifier() else {
+        return Err(crate::RdbmsError::DescriptionTablePath {
+            table: table.to_string(),
+        });
+    };
+    if table.qualification() != Qualification::Dataset {
+        return Err(crate::RdbmsError::DescriptionTablePath {
+            table: table.to_string(),
+        });
+    }
+    Ok((qualifier.dataset().as_str(), table.name().as_str()))
+}
 
 /// Which physical table a [`MappedPredicate`] filters: the mapped table, or its `key.via` parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +113,59 @@ impl MappedDescriptions {
                 Some(column.as_str())
             }
         })
+    }
+
+    /// Every source column read by the fixed mapping projection, join and predicates, grouped by
+    /// its physical table so the readers can validate them on their live connection.
+    pub(crate) fn required_columns(&self) -> BTreeMap<QualifiedTable, BTreeSet<String>> {
+        let mut columns = BTreeMap::new();
+        let mut add = |table: &QualifiedTable, column: &str| {
+            columns
+                .entry(table.clone())
+                .or_insert_with(BTreeSet::new)
+                .insert(column.to_owned());
+        };
+
+        if let Some(catalog) = &self.catalog {
+            add(&self.table, catalog.as_str());
+        }
+        add(&self.table, self.column.as_str());
+        add(&self.table, self.description.as_str());
+
+        let via_table = match &self.key {
+            MappedKeySource::Direct { schema, table } => {
+                add(&self.table, schema.as_str());
+                add(&self.table, table.as_str());
+                None
+            }
+            MappedKeySource::Via(via) => {
+                add(&via.table, via.schema.as_str());
+                add(&via.table, via.table_name.as_str());
+                for (main, parent) in &via.on {
+                    add(&self.table, main.as_str());
+                    add(&via.table, parent.as_str());
+                }
+                Some(&via.table)
+            }
+        };
+
+        for mapped in &self.predicates {
+            let Some(column) = (match &mapped.predicate {
+                RowPredicate::None => None,
+                RowPredicate::IsNull(column) | RowPredicate::IsNotNull(column) | RowPredicate::Equals { column, .. } => {
+                    Some(column)
+                }
+            }) else {
+                continue;
+            };
+            let table = match mapped.table {
+                MappedTable::Main => &self.table,
+                MappedTable::Via => via_table.unwrap_or(&self.table),
+            };
+            add(table, column);
+        }
+
+        columns
     }
 
     /// Bound values, in the same left-to-right order their placeholders appear in [`Self::statement`].

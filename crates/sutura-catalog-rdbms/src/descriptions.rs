@@ -3,6 +3,8 @@
 #[cfg(feature = "live")]
 mod mapping;
 #[cfg(feature = "live")]
+pub(crate) use mapping::schema_and_table;
+#[cfg(feature = "live")]
 pub use mapping::{MappedDescriptions, MappedKeySource, MappedPredicate, MappedTable, MappedVia};
 
 use std::collections::{BTreeMap, BTreeSet};
