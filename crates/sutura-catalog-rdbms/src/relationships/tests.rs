@@ -43,35 +43,25 @@ fn dictionary() -> Dictionary {
     )
 }
 
-/// A [`DictionaryReader`] that just replays the dictionary it was built with - every test in this
-/// module wanting a loaded catalog over a fixed [`Dictionary`] shares this one fake instead of
-/// redeclaring it.
-struct Recorded(Dictionary);
-impl DictionaryReader for Recorded {
-    fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
-        Ok(self.0.clone())
+#[test]
+fn complete_composite_foreign_keys_keep_every_ordered_pair_and_refuse_partial_uniqueness() {
+    struct Recorded(Dictionary);
+    impl DictionaryReader for Recorded {
+        fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
+            Ok(self.0.clone())
+        }
     }
-}
-
-/// Loads `dictionary` through [`Recorded`], under a fixed catalog/definition-version name, the way
-/// every test here that exercises [`RdbmsCatalog::load`] over a hand-built dictionary needs to.
-#[expect(clippy::unwrap_in_result, reason = "both parses are over fixed, always-valid literals")]
-fn load(dictionary: Dictionary) -> Result<sutura_domain::pinned::PinnedDefinitions, RdbmsError> {
     use sutura_domain::pinned::SemanticCatalog as _;
-    RdbmsCatalog::new(
+    let relation = key(&[("app_id", "id"), ("tenant", "tenant")], &["tenant", "id"]).unwrap();
+    let mut dictionary = dictionary();
+    dictionary.relationships.push(relation);
+    let bundle = RdbmsCatalog::new(
         sutura_domain::model::SourceName::parse("dictionary").unwrap(),
         sutura_domain::pinned::DefinitionVersion::parse("test").unwrap(),
         Recorded(dictionary),
     )
     .load()
-}
-
-#[test]
-fn complete_composite_foreign_keys_keep_every_ordered_pair_and_refuse_partial_uniqueness() {
-    let relation = key(&[("app_id", "id"), ("tenant", "tenant")], &["tenant", "id"]).unwrap();
-    let mut dictionary = dictionary();
-    dictionary.relationships.push(relation);
-    let bundle = load(dictionary).unwrap();
+    .unwrap();
     let relation = bundle.definitions().relationships().values().next().unwrap();
     assert_eq!(
         relation
@@ -223,6 +213,90 @@ fn omit_policy_still_refuses_a_typo_d_column_on_a_visible_table() {
             cause: DeclarationError::ColumnMissing { .. }
         })
     ));
+}
+
+/// Pins `telekom/sutura#2161`: a relationship whose origin endpoint names a column the catalog
+/// never read from that table - a typo or a pasted expression, still a syntactically valid
+/// [`ColumnName`] - is refused at load rather than reaching the first query against the source.
+#[test]
+fn foreign_key_relationship_refuses_an_origin_column_the_catalog_never_read() {
+    struct Recorded(Dictionary);
+    impl DictionaryReader for Recorded {
+        fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
+            Ok(self.0.clone())
+        }
+    }
+    use sutura_domain::pinned::SemanticCatalog as _;
+    let mut dictionary = dictionary();
+    dictionary
+        .relationships
+        .push(key(&[("bogus_origin", "id")], &["id"]).unwrap());
+    let error = RdbmsCatalog::new(
+        sutura_domain::model::SourceName::parse("dictionary").unwrap(),
+        sutura_domain::pinned::DefinitionVersion::parse("test").unwrap(),
+        Recorded(dictionary),
+    )
+    .load()
+    .unwrap_err();
+    assert!(
+        matches!(&error, RdbmsError::ColumnNotFound { column, table, .. } if column == "bogus_origin" && table.contains("events")),
+        "{error}"
+    );
+}
+
+/// Same refusal as above, but for the target endpoint - `telekom/sutura#2161`.
+#[test]
+fn foreign_key_relationship_refuses_a_target_column_the_catalog_never_read() {
+    struct Recorded(Dictionary);
+    impl DictionaryReader for Recorded {
+        fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
+            Ok(self.0.clone())
+        }
+    }
+    use sutura_domain::pinned::SemanticCatalog as _;
+    let mut dictionary = dictionary();
+    dictionary
+        .relationships
+        .push(key(&[("app_id", "bogus_target")], &["bogus_target"]).unwrap());
+    let error = RdbmsCatalog::new(
+        sutura_domain::model::SourceName::parse("dictionary").unwrap(),
+        sutura_domain::pinned::DefinitionVersion::parse("test").unwrap(),
+        Recorded(dictionary),
+    )
+    .load()
+    .unwrap_err();
+    assert!(
+        matches!(&error, RdbmsError::ColumnNotFound { column, table, .. } if column == "bogus_target" && table.contains("apps")),
+        "{error}"
+    );
+}
+
+/// The refusal names the catalog, the table and the offending column, so an operator can act on
+/// the message alone without re-deriving which endpoint failed - `telekom/sutura#2161`.
+#[test]
+fn column_not_found_error_names_catalog_table_and_column() {
+    struct Recorded(Dictionary);
+    impl DictionaryReader for Recorded {
+        fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
+            Ok(self.0.clone())
+        }
+    }
+    use sutura_domain::pinned::SemanticCatalog as _;
+    let mut dictionary = dictionary();
+    dictionary
+        .relationships
+        .push(key(&[("bogus_origin", "id")], &["id"]).unwrap());
+    let error = RdbmsCatalog::new(
+        sutura_domain::model::SourceName::parse("dictionary").unwrap(),
+        sutura_domain::pinned::DefinitionVersion::parse("test").unwrap(),
+        Recorded(dictionary),
+    )
+    .load()
+    .unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("dictionary"), "{message}");
+    assert!(message.contains("events"), "{message}");
+    assert!(message.contains("bogus_origin"), "{message}");
 }
 
 /// A minimal capturing fake for [`tracing::Subscriber`]: records each event's fields as one
