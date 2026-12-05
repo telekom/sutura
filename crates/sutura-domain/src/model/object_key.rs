@@ -149,6 +149,14 @@ mod tests {
     }
 
     #[test]
+    fn an_object_key_round_trips_across_the_serialization_corpus() {
+        let all = crate::serialized_form_tests::candidates();
+        let checked = crate::serialized_form_tests::survives("ObjectKey", |raw| ObjectKey::parse(raw).ok(), &all);
+        assert_eq!(all.len(), 4_676, "the generated space has changed");
+        assert_eq!(checked, 3_409, "the object-key accept set has changed");
+    }
+
+    #[test]
     fn refuses_empty() {
         assert_eq!(ObjectKey::parse(""), Err(InvalidObjectKey::Empty));
     }

@@ -153,8 +153,8 @@ use crate::knowledge::{NoteBody, NoteName, Phrase};
 use crate::measure::{AggregatedColumn, Term};
 use crate::model::AudienceId;
 use crate::model::{
-    Aggregate, ColumnName, DatasetName, DimensionName, MetricName, ModelName, ObjectKey, ProjectName, QualifiedTable,
-    RelationshipName, SourceName, TableName,
+    Aggregate, ColumnName, DatasetName, DimensionName, MetricName, ModelName, ProjectName, QualifiedTable, RelationshipName,
+    SourceName, TableName,
 };
 use crate::pinned::DefinitionVersion;
 use crate::plan::remote::WireLabel;
@@ -279,7 +279,7 @@ fn straddling() -> Vec<String> {
 }
 
 /// Everything the property is asked of, once, so twenty-one types share one generation pass.
-fn candidates() -> Vec<String> {
+pub(super) fn candidates() -> Vec<String> {
     let mut all = sweep();
     all.extend(WITNESSES.iter().map(|witness| String::from(*witness)));
     all.extend(perturbed());
@@ -298,7 +298,7 @@ fn candidates() -> Vec<String> {
 ///
 /// Four assertions over an accepted value rather than one compound one, because they are four
 /// things somebody wrote down separately and a failure should name the one it broke.
-fn survives<T, P>(kind: &str, parse: P, candidates: &[String]) -> usize
+pub(super) fn survives<T, P>(kind: &str, parse: P, candidates: &[String]) -> usize
 where
     T: Serialize + DeserializeOwned + PartialEq + core::fmt::Debug,
     P: Fn(&str) -> Option<T>,
@@ -354,7 +354,7 @@ where
 
 /// **The property, asked of every parsed newtype whose serialized form the digest is taken over.**
 ///
-/// One row per type rather than a loop, because the rows are twenty-four different types and Rust has
+/// One row per type rather than a loop, because the rows are twenty-three different types and Rust has
 /// no way to put them in one collection. All **ten** `identifier_newtype!` expansions are here
 /// even though the macro's own note says one implementation cannot drift from itself: the row costs
 /// a line, and with it nothing rests on a reader knowing which types share a parser.
@@ -383,7 +383,6 @@ fn a_parsed_value_serializes_the_way_it_came_and_reparses_unchanged() {
     checked += survives("DatasetName", |raw| DatasetName::parse(raw).ok(), &all);
     checked += survives("ProjectName", |raw| ProjectName::parse(raw).ok(), &all);
     checked += survives("QualifiedTable", |raw| QualifiedTable::parse(raw).ok(), &all);
-    checked += survives("ObjectKey", |raw| ObjectKey::parse(raw).ok(), &all);
     checked += survives("DefinitionVersion", |raw| DefinitionVersion::parse(raw).ok(), &all);
     checked += survives("DefinitionDigest", |raw| DefinitionDigest::parse(raw).ok(), &all);
     checked += survives("Date", |raw| Date::parse(raw).ok(), &all);

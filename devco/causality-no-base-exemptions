@@ -771,6 +771,7 @@ the_dataset_query_assembled_from_settings_names_every_written_scope_filter # cra
 a_column_named_the_way_a_source_system_names_it_is_not_skipped # crates/sutura-catalog-datahub/src/tests/wide_column_names.rs, new in #2152; tests a module absent on main, so the base run has no result
 an_object_key_attaches_the_file_below_the_declared_root # crates/sutura-cli/src/sources/files.rs, added for #2159; base has no object-key model or attachment path
 accepts_a_path_with_dots_and_slashes # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+an_object_key_round_trips_across_the_serialization_corpus # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
 refuses_empty # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
 refuses_absolute # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
 refuses_parent_segment # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
