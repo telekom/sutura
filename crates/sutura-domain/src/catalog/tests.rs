@@ -18,11 +18,11 @@ use crate::model::{
     RelationshipName, SourceName, TableName,
 };
 
-pub(super) fn column(raw: &str) -> ColumnName {
+fn column(raw: &str) -> ColumnName {
     ColumnName::parse(raw).expect("a test column is a column")
 }
 
-pub(super) fn model_name(raw: &str) -> ModelName {
+fn model_name(raw: &str) -> ModelName {
     ModelName::parse(raw).expect("a test model is a model")
 }
 
@@ -34,7 +34,7 @@ fn dimension_name(raw: &str) -> DimensionName {
     DimensionName::parse(raw).expect("a test dimension is a dimension")
 }
 
-pub(super) fn relationship_name(raw: &str) -> RelationshipName {
+fn relationship_name(raw: &str) -> RelationshipName {
     RelationshipName::parse(raw).expect("a test relationship is a relationship")
 }
 
@@ -43,7 +43,7 @@ fn value(raw: &str) -> DimensionValue {
 }
 
 /// A model on `source` holding exactly `columns`.
-pub(super) fn model(name: &str, source: &str, columns: &[&str]) -> Model {
+fn model(name: &str, source: &str, columns: &[&str]) -> Model {
     Model::new(
         model_name(name),
         SourceName::parse(source).expect("a test source is a source"),

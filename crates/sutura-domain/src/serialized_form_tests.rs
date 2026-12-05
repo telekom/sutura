@@ -279,7 +279,7 @@ fn straddling() -> Vec<String> {
 }
 
 /// Everything the property is asked of, once, so twenty-one types share one generation pass.
-pub(super) fn candidates() -> Vec<String> {
+fn candidates() -> Vec<String> {
     let mut all = sweep();
     all.extend(WITNESSES.iter().map(|witness| String::from(*witness)));
     all.extend(perturbed());
@@ -298,7 +298,7 @@ pub(super) fn candidates() -> Vec<String> {
 ///
 /// Four assertions over an accepted value rather than one compound one, because they are four
 /// things somebody wrote down separately and a failure should name the one it broke.
-pub(super) fn survives<T, P>(kind: &str, parse: P, candidates: &[String]) -> usize
+fn survives<T, P>(kind: &str, parse: P, candidates: &[String]) -> usize
 where
     T: Serialize + DeserializeOwned + PartialEq + core::fmt::Debug,
     P: Fn(&str) -> Option<T>,
@@ -350,6 +350,14 @@ where
         "{kind}: every candidate was refused, so this row asserted nothing - give WITNESSES a value it accepts"
     );
     accepted
+}
+
+/// Keep `ObjectKey` on the same generated input corpus without exposing its generator to other tests.
+pub(super) fn object_key_survives_the_serialization_corpus() {
+    let all = candidates();
+    let checked = survives("ObjectKey", |raw| crate::model::ObjectKey::parse(raw).ok(), &all);
+    assert_eq!(all.len(), 4_676, "the generated space has changed");
+    assert_eq!(checked, 3_409, "the object-key accept set has changed");
 }
 
 /// **The property, asked of every parsed newtype whose serialized form the digest is taken over.**

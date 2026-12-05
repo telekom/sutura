@@ -1,8 +1,29 @@
 //! Catalog consistency for object-store models.
 
-use super::tests::{column, model, model_name, relationship_name};
 use super::{Definitions, Description, InconsistentDefinitions, JoinKey, JoinKeys, Model, Relationship};
-use crate::model::{JoinType, ModelTable, ObjectKey, SourceName, TableName};
+use crate::model::{ColumnName, JoinType, ModelName, ModelTable, ObjectKey, RelationshipName, SourceName, TableName};
+
+fn column(raw: &str) -> ColumnName {
+    ColumnName::parse(raw).expect("test column parses")
+}
+
+fn model_name(raw: &str) -> ModelName {
+    ModelName::parse(raw).expect("test model name parses")
+}
+
+fn relationship_name(raw: &str) -> RelationshipName {
+    RelationshipName::parse(raw).expect("test relationship name parses")
+}
+
+fn model(name: &str, source: &str, columns: &[&str]) -> Model {
+    Model::new(
+        model_name(name),
+        SourceName::parse(source).expect("test source parses"),
+        TableName::parse(name).expect("test table parses"),
+        columns.iter().map(|raw| column(raw)),
+        Description::default(),
+    )
+}
 
 #[test]
 fn a_relationship_cannot_join_a_root_relative_object_key_as_a_database_table() {
