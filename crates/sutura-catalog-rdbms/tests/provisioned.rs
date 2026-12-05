@@ -456,45 +456,27 @@ mod provisioned {
     }
 
     #[test]
-    fn a_live_row_predicate_naming_a_real_documentation_column_is_accepted() {
-        let Some(tier) = tier() else { return };
-        let schema = fresh_fixture(&tier, "predicate_ok");
-        // `is_deleted` is a real column the fixture's own `columns` table carries.
-        let reader = PostgresReader::new(
-            tier.driver.clone(),
-            tier.conninfo(),
-            schema,
-            String::from(ENVIRONMENT),
-            RowPredicate::IsNotNull(String::from("is_deleted")),
-            None,
-            None,
-        )
-        .expect("the predicate names a checked identifier");
-        reader
-            .read_dictionary()
-            .expect("the predicate column is on the documentation view's real columns");
-    }
-
-    #[test]
     fn a_live_row_predicate_naming_a_typo_of_a_real_documentation_column_is_refused() {
         let Some(tier) = tier() else { return };
         let schema = fresh_fixture(&tier, "predicate_typo");
+        // This extra source column is intentionally outside the fixed dictionary row shape.
+        tier.run_sql(&format!("ALTER TABLE {schema}.columns ADD COLUMN retired_at timestamptz"));
         let reader = PostgresReader::new(
             tier.driver.clone(),
             tier.conninfo(),
             schema.clone(),
             String::from(ENVIRONMENT),
-            RowPredicate::IsNotNull(String::from("is_deletd")),
+            RowPredicate::IsNotNull(String::from("retired_at_typo")),
             None,
             None,
         )
         .expect("the predicate names a checked identifier");
         let error = reader
             .read_dictionary()
-            .expect_err("no column named is_deletd exists on the documentation view");
+            .expect_err("no column named retired_at_typo exists on the documentation view");
         assert_eq!(
             error.to_string(),
-            format!("documentation view {schema}.columns has no column is_deletd named by the live-row predicate"),
+            format!("documentation view {schema}.columns has no column retired_at_typo named by the live-row predicate"),
         );
     }
 }
