@@ -1,5 +1,6 @@
 //! Native submissions owned by one decoded source leaf, including reads surviving stream drop.
 
+use core::time::Duration;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -23,6 +24,17 @@ struct Capture {
 }
 
 type Submission = (usize, Vec<Execution>);
+
+/// How long [`SubmissionCapture::finish`] waits for a leaf's active native work to signal, before
+/// refusing rather than waiting forever on a leaf that never completes and never drops its
+/// [`RecordingSubmission`]. The engine hands this call no deadline of its own (`receipts.rs`'s
+/// module header), so this is the only bound it has. Short under test so a stalled leaf is a fast
+/// falsifier, not a slow one.
+const STALLED: Duration = if cfg!(test) {
+    Duration::from_millis(50)
+} else {
+    Duration::from_secs(30)
+};
 
 #[derive(Default)]
 struct State {
@@ -87,6 +99,9 @@ impl SubmissionCapture {
 
     pub(super) async fn finish(&self) -> Result<Vec<Submission>, DataFusionError> {
         let mut changed = self.0.changed.subscribe();
+        // Bounded by STALLED: each iteration either returns or waits at most STALLED for the next
+        // change, so a leaf whose native work never signals is refused rather than waited on
+        // forever.
         loop {
             {
                 let mut state = self.0.state.lock();
@@ -97,9 +112,9 @@ impl SubmissionCapture {
                     return Ok(core::mem::take(&mut state.records));
                 }
             }
-            changed
-                .changed()
+            tokio::time::timeout(STALLED, changed.changed())
                 .await
+                .map_err(|elapsed| DataFusionError::Execution(format!("source capture stalled: {elapsed}")))?
                 .map_err(|cause| DataFusionError::External(Box::new(cause)))?;
         }
     }

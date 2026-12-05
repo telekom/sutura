@@ -158,6 +158,8 @@ pub(crate) fn read(
 ) -> Result<RowSet, OracleError> {
     let schema = dated(announced);
     let mut accumulating = Accumulating::announcing(Arc::clone(&schema), usize::MAX, stop.budget);
+    // Bounded by `batches`, a finite round-trip iterator over the driver's answer, and by
+    // `stop.most_rows`/`before_fetch`'s deadline check on top of it - not an open-ended spin.
     loop {
         let left = stop.most_rows.map(|most| most.saturating_sub(accumulating.delivered()));
         if left == Some(0) {

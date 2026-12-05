@@ -109,6 +109,27 @@ fn worker_capture_waits_for_native_work_after_its_async_receiver_is_dropped() {
 }
 
 #[test]
+fn worker_capture_refuses_a_stalled_leaf_rather_than_waiting_forever() {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a fixture runtime builds")
+        .block_on(async {
+            let budget = Arc::new(TaskReceiptBudget::new(1, 4096));
+            let capture = slot("stalled_source", budget);
+            let recording = capture.begin().expect("a submission starts");
+            capture.seal();
+            let failure = tokio::time::timeout(Duration::from_secs(5), capture.finish())
+                .await
+                .expect("the stall bound must fire well inside this test's own outer timeout")
+                .expect_err("a leaf whose native work never signals must not be waited on forever");
+            assert!(format!("{failure}").contains("stalled"), "{failure}");
+            drop(recording);
+        });
+}
+
+#[test]
 fn worker_capture_accepts_only_a_witnessed_local_plan_without_worker_receipts() {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
