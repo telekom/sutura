@@ -388,14 +388,20 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
 #[test]
 fn an_identical_refresh_stays_quiet() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
-    catalog.load().expect("the first load skips the one bad column");
+    catalog.load().expect("the first load skips the one quote-bearing column");
+    let first_report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        first_report.counts().get("invalid_column"),
+        Some(&1),
+        "the quote-bearing column is the one thing skipped by the first load: {first_report:?}"
+    );
 
     catalog.reader.0 = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -407,7 +413,7 @@ fn an_identical_refresh_stays_quiet() {
     let rendered = sink.contents();
     assert!(
         !rendered.contains("DataHub catalog refresh skips changed"),
-        "an identical refresh should not be logged as a change: {rendered}"
+        "an identical refresh of the same quote-bearing skip should not be logged as a change: {rendered}"
     );
 }
 
