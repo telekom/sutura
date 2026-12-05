@@ -240,7 +240,7 @@ fn foreign_key_relationship_refuses_an_origin_column_the_catalog_never_read() {
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "catalog dictionary column bogus_origin on table events is not a column this catalog read from the source"
+        "catalog dictionary column bogus_origin on table public.events is not a column this catalog read from the source"
     );
 }
 
@@ -267,7 +267,7 @@ fn foreign_key_relationship_refuses_a_target_column_the_catalog_never_read() {
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "catalog dictionary column bogus_target on table apps is not a column this catalog read from the source"
+        "catalog dictionary column bogus_target on table public.apps is not a column this catalog read from the source"
     );
 }
 
