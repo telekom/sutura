@@ -161,8 +161,8 @@ impl DictionaryReader for AnyDictionaryReader {
     }
 }
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
@@ -326,8 +326,10 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
     fn convert_relationship(
         relationship: &Relationship,
         models_by_table: &BTreeMap<QualifiedTable, ModelName>,
+        columns_by_table: &BTreeMap<QualifiedTable, BTreeSet<ColumnName>>,
+        catalog: &SourceName,
     ) -> Result<sutura_domain::catalog::Relationship, RdbmsError> {
-        relationships::convert::<R>(relationship, models_by_table)
+        relationships::convert::<R>(relationship, models_by_table, columns_by_table, catalog)
     }
 
     /// Loads once, returning the matching allowlist for composition before publication.
@@ -354,9 +356,11 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
         }
         let mut models = Vec::with_capacity(dictionary.tables.len());
         let mut models_by_table = BTreeMap::new();
+        let mut columns_by_table: BTreeMap<QualifiedTable, BTreeSet<ColumnName>> = BTreeMap::new();
         for table in &dictionary.tables {
             let (physical_table, model) = self.convert_model(table)?;
-            match models_by_table.entry(physical_table) {
+            let columns = model.columns().map(|column| column.name().clone()).collect();
+            match models_by_table.entry(physical_table.clone()) {
                 Entry::Vacant(slot) => {
                     slot.insert(model.name().clone());
                 }
@@ -366,11 +370,17 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
                     });
                 }
             }
+            columns_by_table.insert(physical_table, columns);
             models.push(model);
         }
         let mut relationships = Vec::with_capacity(dictionary.relationships.len());
         for relationship in &dictionary.relationships {
-            relationships.push(Self::convert_relationship(relationship, &models_by_table)?);
+            relationships.push(Self::convert_relationship(
+                relationship,
+                &models_by_table,
+                &columns_by_table,
+                &self.name,
+            )?);
         }
 
         let definitions = Definitions::assemble_bounded(models, relationships, Vec::new(), self.definitions_bound)
