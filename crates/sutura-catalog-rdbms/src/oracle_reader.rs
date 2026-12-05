@@ -475,6 +475,12 @@ fn check_description_columns(
             let column: String = row.map_err(read_err)?.get(0).map_err(read_err)?;
             found.insert(column);
         }
+        // Oracle filters ALL_TAB_COLUMNS by visibility. With no visible columns, let the mapped
+        // SELECT report the authoritative ORA-00942 for an absent or inaccessible table. A
+        // nonempty result permits exact missing-column checks only over the visible shape.
+        if found.is_empty() {
+            continue;
+        }
         if let Some(column) = required.iter().find(|column| !found.contains(column.as_str())) {
             return Err(RdbmsError::DescriptionColumnMissing {
                 table: table.to_string(),
