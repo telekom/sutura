@@ -9,10 +9,12 @@
 //!
 //! `is_primary_key` and `is_deleted` are `NUMBER(1)`, `1` for true and `0` for false; any other
 //! value of `is_primary_key` is refused as missing evidence rather than read as either. The
-//! schema, the view and the predicate column are validated identifiers, **folded to upper case and
-//! then quoted** - Oracle folds an unquoted name to upper case when the object is created, so
-//! `sutura_dictionary.columns` is found as written. A schema created under a quoted lower-case
-//! name is not. The environment and an `equals` value are bound as `:1`/`:2`, never interpolated.
+//! schema, the view and the predicate column are **folded to upper case and then quoted** when
+//! they are valid unquoted Oracle identifiers - Oracle folds such a name to upper case when the
+//! object is created, so `sutura_dictionary.columns` is found as written. A name that is not one
+//! (`Zip Code`) exists only created quoted, in its exact case, and is quoted verbatim. A schema
+//! created under a quoted lower-case name is not found. The
+//! environment and an `equals` value are bound as `:1`/`:2`, never interpolated.
 //!
 //! # The limits, next to the claims
 //!
@@ -381,8 +383,21 @@ fn assemble(
     Ok(assembly.finish())
 }
 
+/// Quotes `identifier` the way Oracle stored it. A name that is a valid unquoted identifier
+/// (a letter, then letters, digits, `_`, `$` or `#`) was folded to upper case at `CREATE`, so it
+/// is folded here too; any other name - `Zip Code` - can only exist created quoted, in its exact
+/// case, and is kept verbatim. An embedded `"` is doubled, so the quoting holds for any input.
 fn quoted(identifier: &str) -> String {
-    format!("\"{}\"", identifier.to_ascii_uppercase())
+    let unquoted = identifier.chars().next().is_some_and(|first| first.is_ascii_alphabetic())
+        && identifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '#'));
+    let stored = if unquoted {
+        identifier.to_ascii_uppercase()
+    } else {
+        identifier.to_owned()
+    };
+    format!("\"{}\"", stored.replace('"', "\"\""))
 }
 
 pub(crate) fn statement(documentation_schema: &str, predicate: &RowPredicate) -> String {

@@ -82,6 +82,14 @@ fn the_oracle_statement_quotes_folded_identifiers_and_binds_every_value() {
 }
 
 #[test]
+fn a_quoted_mixed_case_column_keeps_its_case() {
+    assert_eq!(super::quoted("Zip Code"), "\"Zip Code\"");
+    assert_eq!(super::quoted("1st"), "\"1st\"");
+    assert_eq!(super::quoted("a\"b"), "\"a\"\"b\"");
+    assert_eq!(super::quoted("zip_code"), "\"ZIP_CODE\"");
+}
+
+#[test]
 fn a_primary_key_flag_is_evidence_only_as_zero_or_one() {
     assert_eq!(flag(Some(1)), Some(true));
     assert_eq!(flag(Some(0)), Some(false));
