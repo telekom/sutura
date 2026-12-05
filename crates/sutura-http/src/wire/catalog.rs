@@ -547,8 +547,9 @@ pub struct CatalogStatusDetailBody {
 impl CatalogStatusDetailBody {
     pub(crate) fn of(status: &sutura_domain::pinned::CatalogLoadStatus) -> Self {
         let offenders: Vec<OffenderBody> = status
-            .offenders()
-            .iter()
+            .offenders_by_reason()
+            .into_values()
+            .flatten()
             .map(|offender| OffenderBody {
                 urn: offender.urn().to_owned(),
                 platform: offender.platform().map(ToOwned::to_owned),
@@ -790,5 +791,39 @@ mod tests {
             .map(|entry| entry["name"].as_str().expect("a name is a string"))
             .collect();
         assert_eq!(metrics, vec!["revenue"], "{json}");
+    }
+
+    /// `github.com/telekom/sutura#2152` part b: [`super::CatalogStatusDetailBody::of`] groups its
+    /// `offenders` by reason, so a rare reason's single offender survives alongside a common
+    /// reason's own, separately-bounded group rather than being crowded out by encounter order.
+    #[test]
+    fn the_status_detail_bodys_offenders_are_grouped_by_reason() {
+        let mut counts = std::collections::BTreeMap::new();
+        counts.insert("invalid_column", 3);
+        counts.insert("duplicate_model", 1);
+        // Interleaved on purpose: a pass-through of encounter order would read
+        // invalid_column, duplicate_model, invalid_column, invalid_column.
+        let offenders = vec![
+            sutura_domain::pinned::SkippedElement::new("urn:common:0", None, None, "invalid_column"),
+            sutura_domain::pinned::SkippedElement::new("urn:rare:0", None, None, "duplicate_model"),
+            sutura_domain::pinned::SkippedElement::new("urn:common:1", None, None, "invalid_column"),
+            sutura_domain::pinned::SkippedElement::new("urn:common:2", None, None, "invalid_column"),
+        ];
+        let status = sutura_domain::pinned::CatalogLoadStatus::with_offenders(4, counts, offenders);
+
+        let body = super::CatalogStatusDetailBody::of(&status);
+        let json = serde_json::to_value(&body).expect("the detail body serializes");
+        let reasons: Vec<&str> = json["offenders"]
+            .as_array()
+            .expect("offenders is a list")
+            .iter()
+            .map(|entry| entry["reason"].as_str().expect("reason is a string"))
+            .collect();
+        assert_eq!(
+            reasons,
+            vec!["duplicate_model", "invalid_column", "invalid_column", "invalid_column"],
+            "offenders are grouped by reason code, alphabetically, not left in encounter order: {reasons:?}"
+        );
+        assert!(!json["truncated"].as_bool().expect("truncated is a bool"), "{json}");
     }
 }
