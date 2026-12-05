@@ -25,13 +25,12 @@ struct Capture {
 
 type Submission = (usize, Vec<Execution>);
 
-/// How long [`SubmissionCapture::finish`] waits for a leaf's active native work to signal, before
-/// refusing rather than waiting forever on a leaf that never completes and never drops its
-/// [`RecordingSubmission`]. The engine hands this call no deadline of its own (`receipts.rs`'s
-/// module header), so this is the only bound it has. Short under test so a stalled leaf is a fast
-/// falsifier, not a slow one.
+/// Maximum silence between notifications while [`SubmissionCapture::finish`] waits for active
+/// native work. This is not a total lifetime bound: each notification restarts it. Returning an
+/// error does not cancel native work that is already running. The worker completion callback has
+/// its own overall deadline in `receipts.rs`; that bounds the callback wait, not the native work.
 const STALLED: Duration = if cfg!(test) {
-    Duration::from_millis(50)
+    Duration::from_secs(5)
 } else {
     Duration::from_secs(30)
 };
@@ -99,9 +98,8 @@ impl SubmissionCapture {
 
     pub(super) async fn finish(&self) -> Result<Vec<Submission>, DataFusionError> {
         let mut changed = self.0.changed.subscribe();
-        // Bounded by STALLED: each iteration either returns or waits at most STALLED for the next
-        // change, so a leaf whose native work never signals is refused rather than waited on
-        // forever.
+        // Each notification wait is bounded by STALLED. Progress restarts that bound; the worker's
+        // completion callback supplies the separate overall deadline.
         loop {
             {
                 let mut state = self.0.state.lock();

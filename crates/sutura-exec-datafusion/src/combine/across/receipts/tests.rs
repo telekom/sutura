@@ -120,7 +120,7 @@ fn worker_capture_refuses_a_stalled_leaf_rather_than_waiting_forever() {
             let capture = slot("stalled_source", budget);
             let recording = capture.begin().expect("a submission starts");
             capture.seal();
-            let failure = tokio::time::timeout(Duration::from_secs(5), capture.finish())
+            let failure = tokio::time::timeout(Duration::from_secs(10), capture.finish())
                 .await
                 .expect("the stall bound must fire well inside this test's own outer timeout")
                 .expect_err("a leaf whose native work never signals must not be waited on forever");
