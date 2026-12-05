@@ -2749,7 +2749,7 @@ replacement's own byte.</p>
 <p><strong>This is wider than the pre-<code>_</code> rule, including for a term with no <code>_</code> in it.</strong> The old rule refused
 a term that contained the replacement's first or last byte at all; this rule only needs each overlap
 to carry a disagreement somewhere in it. Term <code>ac</code> against replacement <code>ab</code>, or <code>MXY</code> against
-<code>MASKED</code>, or <code>PRODUCTFEEAMT</code> against <code>PASSWORD=***</code>, are refused by the old rule (each shares a
+<code>MASKED</code>, or <code>PRODUCTFEEAMT</code> against <code>PRICE:***</code>, are refused by the old rule (each shares a
 boundary byte with its replacement) but admitted here, because every alignment that overlaps still
 carries a byte that disagrees. A term that contains <code>_</code> is admitted by the identical rule, with a <code>_</code>
 position never counted as a disagreement - so a replacement that was eligible for a term is not
