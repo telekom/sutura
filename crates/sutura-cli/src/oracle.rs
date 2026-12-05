@@ -137,7 +137,7 @@ fn tables_on(
         .models()
         .values()
         .filter(|model| model.source() == source)
-        .map(|model| model.table().clone())
+        .filter_map(|model| model.table().as_qualified().cloned())
         .collect()
 }
 

@@ -74,6 +74,8 @@ fn render_refusal(columns: &[UnsupportedColumn], empty_tables: &[TableAddress]) 
 
 #[derive(Debug, thiserror::Error)]
 pub enum NativeSelectionError {
+    #[error("composed model {model} has a root-relative object key, which a database dictionary cannot select")]
+    ObjectStoreModel { model: String },
     #[error("column {column} matches conflicting text policies")]
     ConflictingTextPolicy { column: String },
     #[error("native include {index} ({schema}, {table}) matches no visible table")]
@@ -123,19 +125,22 @@ impl NativeAllowlist {
         if model.source() != &self.source {
             return Ok(());
         }
-        let allowed = self
-            .tables
-            .get(model.table())
-            .ok_or_else(|| NativeSelectionError::TableExcluded {
+        let table = model
+            .table()
+            .as_qualified()
+            .ok_or_else(|| NativeSelectionError::ObjectStoreModel {
                 model: model.name().as_str().to_owned(),
-                source_alias: self.source.clone(),
-                table: Box::new(model.table().clone()),
             })?;
+        let allowed = self.tables.get(table).ok_or_else(|| NativeSelectionError::TableExcluded {
+            model: model.name().as_str().to_owned(),
+            source_alias: self.source.clone(),
+            table: Box::new(table.clone()),
+        })?;
         for column in model.columns() {
             if allowed.get(column.name()) != Some(column.text_policy()) {
                 return Err(NativeSelectionError::ColumnExcluded {
                     model: model.name().as_str().to_owned(),
-                    table: Box::new(model.table().clone()),
+                    table: Box::new(table.clone()),
                     column: column.name().clone(),
                 });
             }
@@ -307,14 +312,15 @@ where
         tables: definitions
             .models()
             .values()
-            .map(|model| {
-                (
-                    model.table().clone(),
+            .filter_map(|model| {
+                let table = model.table().as_qualified()?;
+                Some((
+                    table.clone(),
                     model
                         .columns()
                         .map(|column| (column.name().clone(), column.text_policy().clone()))
                         .collect(),
-                )
+                ))
             })
             .collect(),
     });

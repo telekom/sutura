@@ -198,9 +198,9 @@ pub enum DataHubError {
     /// carried the unmapped platform, the same reason [`Self::NoFields`] carries one.
     #[error("model {model} (urn {urn}) lives on platform {platform}, and no source is declared for it")]
     UnknownPlatform { model: String, platform: String, urn: String },
-    /// A dataset's table path carried a platform-instance segment
-    /// (`<instance>.<db>.<schema>.<table>`, `github.com/telekom/sutura#2141`) with no matching
-    /// entry in `catalogs[].platform_instances`.
+    /// A dataset path carried an unmapped platform-instance segment, either a database path
+    /// (`<instance>.<db>.<schema>.<table>`) or an object-store path when no direct platform source
+    /// mapping can receive the full browse path.
     #[error(
         "model {model} (urn {urn}) names platform instance {instance:?} (platform {platform}), and no platform_instances entry is declared for it"
     )]
@@ -234,6 +234,14 @@ pub enum DataHubError {
         on: String,
         #[source]
         cause: sutura_domain::model::InvalidQualifiedTable,
+    },
+    /// An object-store dataset path is not a safe root-relative key.
+    #[error("object key {value} on {on} is not a usable root-relative path")]
+    ObjectKey {
+        value: String,
+        on: String,
+        #[source]
+        cause: sutura_domain::model::InvalidObjectKey,
     },
     /// The `sutura` structured property's scalar value is not the metric content it claims to be.
     #[error("the sutura content of metric {metric} is not a usable metric definition")]
@@ -319,11 +327,11 @@ pub struct DataHubCatalog<R> {
     version: DefinitionVersion,
     sources: BTreeMap<String, SourceName>,
     /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: a
-    /// platform-instance segment (`DataHub`'s `<instance>.<db>.<schema>.<table>` naming) that
-    /// selects its own source, keyed by `dataset.platform()` and then by the instance token - so
-    /// the same instance token on two different platforms resolves on its own platform only, never
-    /// globally. Empty means no dataset is expected to carry an instance segment - one that does is
-    /// [`SkipReason::UnmappedPlatformInstance`], never silently guessed.
+    /// platform-instance segment that selects its own source, keyed by `dataset.platform()` and
+    /// then by the instance token - so the same token on two platforms resolves only on its own
+    /// platform. Database paths use `<instance>.<db>.<schema>.<table>`. Object-store dataset names
+    /// use `<instance>.<bucket>/<key>`; only a prefix matching a declared instance is stripped, so
+    /// a dotted bucket remains part of the full browse path for a direct `platforms` mapping.
     platform_instances: PlatformInstances,
     reader: R,
     definitions_bound: DefinitionsByteBound,

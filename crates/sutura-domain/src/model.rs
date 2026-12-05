@@ -12,9 +12,13 @@
 //! field is an escape hatch, and an escape hatch on the query path is the thing being defended
 //! against.
 
+mod object_key;
 mod qualified;
+mod table_location;
 
+pub use object_key::{InvalidObjectKey, ObjectKey};
 pub use qualified::{DatasetName, InvalidQualifiedTable, ProjectName, Qualification, QualifiedTable, TableQualifier};
+pub use table_location::ModelTable;
 
 /// Whether a data system tells two identifiers in one statement apart by case.
 ///

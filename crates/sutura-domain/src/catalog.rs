@@ -61,7 +61,7 @@ use crate::calendar::TimeRange;
 use crate::expression::Computation;
 use crate::measure::RequiredFilter;
 use crate::model::{
-    ColumnName, DimensionName, Grain, JoinType, MetricName, ModelName, QualifiedTable, RelationshipName, SourceName, TableName,
+    ColumnName, DimensionName, Grain, JoinType, MetricName, ModelName, ModelTable, RelationshipName, SourceName, TableName,
 };
 use crate::plan::LinkKind;
 
@@ -260,7 +260,7 @@ impl From<ColumnName> for Column {
 pub struct Model {
     name: ModelName,
     source: SourceName,
-    table: QualifiedTable,
+    table: ModelTable,
     columns: BTreeMap<ColumnName, Column>,
     primary_key: BTreeSet<ColumnName>,
     description: Description,
@@ -271,11 +271,13 @@ pub struct Model {
 impl Model {
     /// A model over one physical table, wherever that table lives.
     ///
-    /// **`impl Into<QualifiedTable>` and not `QualifiedTable`, and that is the compatibility hinge
-    /// rather than a convenience.** `From<TableName>` yields an unqualified path, so every existing
-    /// caller - a catalog document naming only a table, and every fixture in this workspace - passes
-    /// a [`TableName`] and compiles unchanged, meaning exactly what it used to. It costs the `const`
-    /// this constructor used to be, which nothing depended on.
+    /// **`impl Into<ModelTable>` and not `ModelTable`, and that is the compatibility hinge rather
+    /// than a convenience.** `From<TableName>` and `From<QualifiedTable>` both yield
+    /// `ModelTable::Qualified`, so every existing caller - a catalog document naming only a table,
+    /// and every fixture in this workspace - passes a [`TableName`] or a [`QualifiedTable`] and
+    /// compiles unchanged, meaning exactly what it used to. An object-store model is built the same
+    /// way, passing a `ModelTable::ObjectStore` directly. It costs the `const` this constructor used
+    /// to be, which nothing depended on.
     ///
     /// **`columns` takes anything a [`Column`] comes from, not a `Vec<Column>`.** A
     /// `BTreeSet<ColumnName>` is still what most callers here have, and [`Column`]'s `From<ColumnName>`
@@ -286,7 +288,7 @@ impl Model {
     pub fn new<C>(
         name: ModelName,
         source: SourceName,
-        table: impl Into<QualifiedTable>,
+        table: impl Into<ModelTable>,
         columns: impl IntoIterator<Item = C>,
         description: Description,
     ) -> Self
@@ -367,13 +369,16 @@ impl Model {
         &self.source
     }
 
-    /// Where the table lives: the whole path, which is what a `FROM` clause names.
+    /// Where the table lives: a database path, or a file inside a files source's root - see
+    /// [`ModelTable`] for the two shapes and why they are not one type.
     ///
     /// Read [`Self::table_name`] instead wherever what is wanted is the name a column is qualified by
-    /// or the name a file-registering engine registers under. Two accessors rather than one that
-    /// guesses - `QualifiedTable::name` carries why both readings are real.
+    /// or the name a file-registering engine registers under - that reading is the same for both
+    /// variants. A caller that needs the database path specifically, and must refuse an
+    /// object-store model rather than render its key into a `FROM` clause, matches
+    /// [`ModelTable::as_qualified`].
     #[inline]
-    pub const fn table(&self) -> &QualifiedTable {
+    pub const fn table(&self) -> &ModelTable {
         &self.table
     }
 

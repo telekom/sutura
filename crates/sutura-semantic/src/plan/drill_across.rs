@@ -82,7 +82,7 @@ fn local_arm(resolution: &Resolution<'_>, closed: &Measure) -> Result<LocalArm, 
     // No second fact: a local arm names no remote dimension, so a cross-model ratio is refused by
     // `prechecked` before this, and `LocalArm::new` refuses a leaf that still names another model.
     let (terms, _second) = leg_terms(&federation, own_table, own_table, &mut keys);
-    let tables = StatementTables::parse(model.table().clone(), chain_joins(resolution, own_table)).map_err(|ambiguous| {
+    let tables = StatementTables::parse(model.table().plan_table(), chain_joins(resolution, own_table)).map_err(|ambiguous| {
         RefusalReason::PlanTablesShareAnIdentifier {
             table: ambiguous.alias().clone(),
         }

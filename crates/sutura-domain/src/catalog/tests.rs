@@ -14,8 +14,8 @@ use super::{
 };
 use crate::measure::{AggregatedColumn, Measure, Term};
 use crate::model::{
-    Aggregate, ColumnName, DimensionName, Grain, JoinType, MetricName, ModelName, Qualification, QualifiedTable,
-    RelationshipName, SourceName, TableName,
+    Aggregate, ColumnName, DimensionName, Grain, JoinType, MetricName, ModelName, ModelTable, ObjectKey, Qualification,
+    QualifiedTable, RelationshipName, SourceName, TableName,
 };
 
 fn column(raw: &str) -> ColumnName {
@@ -367,6 +367,38 @@ fn a_join_that_could_duplicate_rows_is_refused_rather_than_optimised() {
             hop: 1,
         }
     );
+}
+
+#[test]
+fn a_relationship_cannot_join_a_root_relative_object_key_as_a_database_table() {
+    let object_store = Model::new(
+        model_name("orders"),
+        SourceName::parse("files").expect("source name parses"),
+        ModelTable::ObjectStore {
+            name: TableName::parse("orders").expect("logical table name parses"),
+            key: ObjectKey::parse("nested/orders.csv").expect("object key parses"),
+        },
+        [column("customer_id")],
+        Description::default(),
+    );
+    let relationship = Relationship::new(
+        relationship_name("orders_customer"),
+        model_name("orders"),
+        model_name("customers"),
+        JoinType::ManyToOne,
+        JoinKeys::of(vec![JoinKey::Equal {
+            origin: column("customer_id"),
+            target: column("id"),
+        }])
+        .expect("a test relationship declares one key"),
+    );
+    let error = Definitions::assemble(
+        vec![object_store, model("customers", "db", &["id"])],
+        vec![relationship],
+        vec![],
+    )
+    .expect_err("an object-store key is not a FROM-clause table");
+    assert!(matches!(error, InconsistentDefinitions::RelationshipObjectStoreModel { .. }));
 }
 
 #[test]
@@ -735,7 +767,12 @@ fn a_model_may_name_a_table_in_another_dataset_and_the_label_check_reads_the_las
     let model = definitions.models().get(&model_name("orders")).expect("the model is there");
     assert_eq!(model.table().to_string(), "analytics-prod.sales.orders");
     assert_eq!(model.table_name().as_str(), "orders");
-    assert_eq!(model.table().qualification(), Qualification::ProjectAndDataset);
+    assert_eq!(
+        QualifiedTable::parse(model.table().to_string())
+            .ok()
+            .map(|table| table.qualification()),
+        Some(Qualification::ProjectAndDataset)
+    );
 
     // And the collision is still on the last part rather than on the dataset: a metric called
     // `sales` beside a table in a dataset called `sales` is fine, and one called `orders` is not.

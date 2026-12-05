@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sutura_domain::model::{ModelName, SourceName, TableName};
+use sutura_domain::model::{ModelName, ModelTable, ObjectKey, SourceName, TableName};
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_exec_datafusion::DataFusionWarehouse;
 
@@ -140,19 +140,23 @@ pub(super) fn open(
         .values()
         .filter(|model| model.source() == source)
     {
-        // Refused here rather than at query time, so a catalog this command cannot serve fails the
-        // command instead of failing the question. The engine registers one file per model with
-        // nothing above it, so there is nothing for a dataset or a project to name - and dropping the
-        // qualifier would read the file of that name and answer about it.
-        if model.table().qualifier().is_some() {
-            return Err(format!(
-                "model {} names the table {}, and this command registers one file per model with \
-                 nothing above it. A qualified table needs a data system that resolves one",
-                model.name(),
-                model.table()
-            ));
-        }
-        attach(&engine, model.name(), model.table_name(), data)?;
+        let key = match model.table() {
+            ModelTable::Qualified(table) if table.qualifier().is_some() => {
+                return Err(format!(
+                    "model {} names the qualified table {}, and this command registers one file per \
+                     model with nothing above it",
+                    model.name(),
+                    table
+                ));
+            }
+            ModelTable::Qualified(_) => {
+                attach(&engine, model.name(), model.table_name(), None, data)?;
+                attached.insert(model.table_name().clone());
+                continue;
+            }
+            ModelTable::ObjectStore { key, .. } => key,
+        };
+        attach(&engine, model.name(), model.table_name(), Some(key), data)?;
         // Collected AFTER the successful attach, like `crate::serve`'s `open_files`: `attach` fails
         // the command on a missing file, so this set is what the engine holds rather than what was
         // asked for.
@@ -184,7 +188,33 @@ fn single_user_acknowledgement() -> Result<sutura_domain::source::SharedIdentity
 /// than being spelled here, so a format or a codec this build reads cannot be one a deployment
 /// never looks for. The message names every name that was tried, because that is the only thing an
 /// operator can act on.
-fn attach(engine: &DataFusionWarehouse, model: &ModelName, table: &TableName, data: &Path) -> Result<(), String> {
+fn attach(
+    engine: &DataFusionWarehouse,
+    model: &ModelName,
+    table: &TableName,
+    key: Option<&ObjectKey>,
+    data: &Path,
+) -> Result<(), String> {
+    if let Some(key) = key {
+        let root = data
+            .canonicalize()
+            .map_err(|cause| format!("files root {} is not accessible: {cause}", data.display()))?;
+        let mut candidate = root.clone();
+        for segment in key.segments() {
+            candidate.push(segment);
+        }
+        if candidate.is_file() {
+            let resolved = candidate.canonicalize().map_err(|cause| render(&cause))?;
+            if !resolved.starts_with(&root) {
+                return Err(format!("object key {key} resolves outside the files root {}", root.display()));
+            }
+            return engine.attach_file(table, &resolved).map_err(|cause| render(&cause));
+        }
+        return Err(format!(
+            "model {model} needs the file {}, and it is not there",
+            candidate.display()
+        ));
+    }
     let mut tried = Vec::new();
     for name in sutura_exec_datafusion::candidates(table) {
         let candidate = data.join(name);
@@ -198,8 +228,11 @@ fn attach(engine: &DataFusionWarehouse, model: &ModelName, table: &TableName, da
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
+    use sutura_domain::model::{ModelName, ObjectKey, SourceName, TableName};
     use sutura_exec_datafusion::DataFusionWarehouse;
 
     use crate::sources::{
@@ -260,6 +293,28 @@ mod tests {
             Opened::Cube(_) => None,
         }
         .expect("this fixture declares a files source")
+    }
+
+    #[test]
+    fn an_object_key_attaches_the_file_below_the_declared_root() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("sutura-object-key-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(root.join("nested")).expect("create nested directory");
+        fs::write(root.join("nested/orders.csv"), "amount\n1\n").expect("write fixture file");
+        let source = SourceName::parse("local").expect("source name parses");
+        let posture = sutura_domain::source::SourcePosture::SharedServiceUser {
+            declared: super::single_user_acknowledgement().expect("acknowledgement parses"),
+        };
+        let engine = DataFusionWarehouse::new(source, posture, crate::sources::working_set(runtime())).expect("engine opens");
+        let model = ModelName::parse("orders").expect("model name parses");
+        let table = TableName::parse("orders").expect("table name parses");
+        let key = ObjectKey::parse("nested/orders.csv").expect("object key parses");
+        super::attach(&engine, &model, &table, Some(&key), &root).expect("file attaches below root");
+        drop(engine);
+        fs::remove_dir_all(root).expect("remove fixture directory");
     }
 
     #[test]

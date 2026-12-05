@@ -125,6 +125,18 @@ pub enum InconsistentDefinitions {
         relationship: RelationshipName,
         declared: LinkKind,
     },
+    /// A relationship names a model whose table is a files-source [`crate::model::ObjectKey`], on
+    /// either end.
+    ///
+    /// Checked here rather than left for the planner to discover, for the same reason every other
+    /// dangling reference is: `sutura_domain::plan::PlanJoin::hop` and its callers trust every
+    /// relationship's models to resolve to a `FROM`-clause path, and a model that does not have one
+    /// cannot be joined - there is nowhere upstream of a `FROM` to render its key into.
+    #[error("relationship {relationship} names model {model}, whose table is a files-source object key and cannot be joined")]
+    RelationshipObjectStoreModel {
+        relationship: RelationshipName,
+        model: ModelName,
+    },
     #[error("dimension {dimension} of metric {metric} names column {column}, which model {model} does not declare")]
     UnknownDimensionColumn {
         metric: MetricName,
@@ -469,6 +481,14 @@ impl Definitions {
                 relationship: relationship.name.clone(),
                 model: relationship.target_model.clone(),
             })?;
+        for model in [from, to] {
+            if model.table().as_qualified().is_none() {
+                return Err(InconsistentDefinitions::RelationshipObjectStoreModel {
+                    relationship: relationship.name.clone(),
+                    model: model.name.clone(),
+                });
+            }
+        }
         // Every key's origin must be a column of the origin model and every key's target a column
         // of the target model. A compound key is refused if any one of its columns is undeclared:
         // the join is an `AND` over the whole set, so a missing column is a statement that cannot

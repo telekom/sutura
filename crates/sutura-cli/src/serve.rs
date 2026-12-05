@@ -902,6 +902,7 @@ fn open_named(
     // no erasure, no `kind::AnyWarehouse` anywhere in the type - and [`kind::open_mixed`] is
     // reached only once more than one group is non-empty.
     let grouped = kind::group_by_kind(declared, registry)?;
+    files::refuse_object_store_models(pinned, &grouped)?;
     match (
         grouped.files.is_empty(),
         grouped.bigquery.is_empty(),

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use sutura_domain::model::{SourceName, TableName};
+use sutura_domain::model::{ModelTable, ObjectKey, SourceName, TableName};
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_exec_datafusion::DataFusionWarehouse;
 
@@ -27,6 +27,35 @@ use super::{configured_source, flatten};
 pub(crate) struct Opened {
     pub(super) engines: sutura_app::Warehouses<DataFusionWarehouse>,
     pub(super) attached: BTreeSet<TableName>,
+}
+
+/// A database adapter cannot interpret a root-relative object key as a table identifier.
+pub(super) fn refuse_object_store_models(pinned: &PinnedDefinitions, grouped: &super::kind::Grouped<'_>) -> Result<(), String> {
+    for source in grouped
+        .bigquery
+        .iter()
+        .chain(&grouped.postgres)
+        .chain(&grouped.clickhouse)
+        .chain(&grouped.oracle)
+        .chain(&grouped.duckdb)
+        .chain(&grouped.cube)
+        .chain(&grouped.node)
+        .copied()
+    {
+        if let Some(model) = pinned
+            .definitions()
+            .models()
+            .values()
+            .find(|model| model.source() == source && model.table().as_object_key().is_some())
+        {
+            return Err(format!(
+                "model {} has a root-relative object key, but source {source} uses a database adapter; \
+                 bind the model to a files source",
+                model.name()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Opens the in-process engine for every declared `files` source and registers one file per model.
@@ -63,16 +92,19 @@ pub(super) fn open_files(
             // schema above it. So a qualified model is a bundle this deployment cannot serve, and a
             // deployment that cannot serve its bundle should not start. `DataFusionWarehouse::scan`
             // refuses the same thing again for a model that could only arrive after this loop.
-            if model.table().qualifier().is_some() {
-                return Err(format!(
-                    "model {} names the table {}, and the in-process engine registers one file per \
-                     model with nothing above it. Refusing to serve a bundle whose questions would \
-                     fail at query time",
-                    model.name(),
-                    model.table()
-                ));
-            }
-            attach(&engine, model.table_name(), data_dir)?;
+            let key = match model.table() {
+                ModelTable::Qualified(table) if table.qualifier().is_some() => {
+                    return Err(format!(
+                        "model {} names the qualified table {}, and the in-process engine registers \
+                         one file per model with nothing above it",
+                        model.name(),
+                        table
+                    ));
+                }
+                ModelTable::Qualified(_) => None,
+                ModelTable::ObjectStore { key, .. } => Some(key),
+            };
+            attach(&engine, model.table_name(), data_dir, key)?;
             // Collected AFTER the attach, so this set is what the engines hold rather than what was
             // asked for. `attach` fails the startup on a missing file, so the two cannot diverge
             // here - and recording it from the successful call rather than from the model list is
@@ -133,7 +165,33 @@ fn build_engine(
 /// Registers one model's file: Parquet first, then CSV or NDJSON, plain or compressed.
 ///
 /// The candidate names come from the engine, for the reason `sources::files`'s twin gives.
-fn attach(engine: &DataFusionWarehouse, table: &TableName, data: &std::path::Path) -> Result<(), String> {
+fn attach(
+    engine: &DataFusionWarehouse,
+    table: &TableName,
+    data: &std::path::Path,
+    key: Option<&ObjectKey>,
+) -> Result<(), String> {
+    if let Some(key) = key {
+        let root = data
+            .canonicalize()
+            .map_err(|cause| format!("files root {} is not accessible: {cause}", data.display()))?;
+        let mut candidate = root.clone();
+        for segment in key.segments() {
+            candidate.push(segment);
+        }
+        return if candidate.is_file() {
+            let resolved = candidate.canonicalize().map_err(flatten)?;
+            if !resolved.starts_with(&root) {
+                return Err(format!("object key {key} resolves outside the files root {}", root.display()));
+            }
+            engine.attach_file(table, &resolved).map_err(flatten)
+        } else {
+            Err(format!(
+                "the model behind table {table} needs the file {}, and it is not there",
+                candidate.display()
+            ))
+        };
+    }
     let mut tried = Vec::new();
     for name in sutura_exec_datafusion::candidates(table) {
         let candidate = data.join(name);

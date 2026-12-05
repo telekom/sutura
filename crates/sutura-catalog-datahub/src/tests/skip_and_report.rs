@@ -297,8 +297,8 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
     let expected = sutura_domain::model::QualifiedTable::parse("acme.sales.orders")
         .expect("the instance segment is stripped before the table is parsed");
     assert_eq!(
-        model.table(),
-        &expected,
+        model.table().to_string(),
+        expected.to_string(),
         "the instance segment never reaches QualifiedTable::parse"
     );
     assert_eq!(

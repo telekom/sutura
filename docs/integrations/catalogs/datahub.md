@@ -171,20 +171,29 @@ source whose alias is the catalog `name`. That single-platform default applies o
 keys are empty; a catalog declaring `platform_instances:` alone withholds it, so a `bigquery`
 dataset such a catalog did not otherwise map is skipped as `unmapped_platform` rather than
 silently defaulting to the catalog `name` (`github.com/telekom/sutura#2153`). Declaring
-`platform_instances:` for a platform binds only that platform's instance-qualified (4-part) table
-paths; a deployment still declares `platforms:` for that platform to bind its non-instance-qualified
-(3-part) paths. A model on a platform that is not mapped is skipped as `unmapped_platform` (refused under
+`platform_instances:` for a platform binds only that platform's instance-qualified paths; database
+platforms use four dot-separated parts, while `s3`, `gcs` and `adls` use
+`<platform-instance>.<bucket>/<key>`. A
+deployment still declares `platforms:` for that platform to bind its non-instance-qualified paths.
+A model on a platform that is not mapped is skipped as `unmapped_platform` (refused under
 `strict: true`). The
 [federated](../../examples/federated.md) example maps `postgres` and `clickhouse`.
 
-DataHub's own platform-instance naming (`github.com/telekom/sutura#2141`) writes a dataset's table
-path as `<instance>.<db>.<schema>.<table>` - one segment more than a table path otherwise carries.
-That leading segment is looked up in `platform_instances` and stripped before the rest of the path
-is parsed; the model is then bound to the source `platform_instances` names for that instance, not
-to `platforms`. There is no `database:` setting here - the `<db>` segment comes from the dataset's
-own urn, read as written, never from a config key. An instance segment with no `platform_instances`
-entry is skipped as `unmapped_platform_instance` (refused under `strict: true`), named by the
-instance, rather than the generic "not a usable table path".
+DataHub database platform-instance paths (`github.com/telekom/sutura#2141`) use
+`<instance>.<db>.<schema>.<table>`. Their leading segment selects the source from
+`platform_instances`; the remainder stays a qualified database table. On `s3`, `gcs` and `adls`,
+the corresponding dataset name is `<platform-instance>.<bucket>/<key>`. The object-store source
+passes the configured platform instance separately from its browse path (`bucket/key`), then the
+dataset URN encodes the instance before a dot. That leading segment selects the source; the
+remaining `bucket/key` becomes a root-relative object key for a `files` source. Parent and absolute
+paths are refused by the key parser. This mapping was checked against the published SDK source,
+not a live object store. There is no
+`database:` setting here - database path segments come from the dataset's own urn, read as written,
+never from a config key. For object stores, only a prefix matching a declared instance is removed;
+otherwise a direct `platforms` mapping receives the full browse path, including a dotted bucket.
+Database instance segments with no `platform_instances` entry are skipped as
+`unmapped_platform_instance` (refused under `strict: true`), named by the instance, rather than the
+generic "not a usable table path".
 
 A model is named by its platform and the whole path of its dataset, joined by `__`, with `_` for
 each character a model name refuses. The dataset `acme-prod.sales.orders` on `bigquery` is the

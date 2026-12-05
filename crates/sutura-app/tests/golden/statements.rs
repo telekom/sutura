@@ -122,6 +122,11 @@ fn quoted(path: &QualifiedTable) -> String {
         .join(".")
 }
 
+/// The committed corpus fixtures describe database tables in both the base and head model API.
+fn fixture_table(table: &impl std::fmt::Display) -> QualifiedTable {
+    QualifiedTable::parse(table.to_string()).expect("a database fixture has a qualified table")
+}
+
 fn pins_source_corpus(name: &str, dialect: TypeDialect) {
     let path = QualifiedTable::parse("fct_usage_daily").expect("a fixture table");
     let tables = tables(
@@ -454,24 +459,25 @@ where
         .definitions()
         .model(&ModelName::parse("daily_usage").expect("a fixture model"))
         .expect("the corpus declares daily usage");
-    let path = quoted(model.table());
+    let path = quoted(&fixture_table(model.table()));
     let subscriptions = pinned
         .definitions()
         .model(&ModelName::parse("subscriptions").expect("a fixture model"))
         .expect("the corpus declares subscriptions");
-    let tables = tables(model.table().clone(), subscriptions.table().clone(), dialect);
+    let tables = tables(fixture_table(model.table()), fixture_table(subscriptions.table()), dialect);
     let admitted = tables.iter().map(|table| table.table().clone()).collect::<BTreeSet<_>>();
     let (fixture, subscription_fixture) = (fixture_rows(), subscription_rows());
     let combiner = DataFusionCombiner::new().expect("a statement combiner starts");
     let mut output = String::new();
     for case in CASES {
-        let statement = RawStatement::parse(case.sql(&path, &quoted(subscriptions.table()))).expect("a corpus query");
+        let statement =
+            RawStatement::parse(case.sql(&path, &quoted(&fixture_table(subscriptions.table())))).expect("a corpus query");
         let expected_scans = match case.expected {
             Expected::Joined(_) | Expected::BareJoined { .. } if dialect == TypeDialect::Cube => {
                 admitted.iter().cloned().map(|table| BTreeSet::from([table])).collect()
             }
             Expected::Joined(_) | Expected::BareJoined { .. } => vec![admitted.clone()],
-            _ => vec![BTreeSet::from([model.table().clone()])],
+            _ => vec![BTreeSet::from([fixture_table(model.table())])],
         };
         let mut executing = Executing {
             warehouse: &warehouse,

@@ -76,8 +76,10 @@ pub(crate) fn qualified_bundle(catalog: &Path, qualifier: &TableQualifier) -> Pi
     let pinned = local_bundle(&root);
     for model in pinned.definitions().models().values() {
         assert_eq!(
-            model.table().qualifier(),
-            Some(qualifier),
+            QualifiedTable::parse(model.table().to_string())
+                .ok()
+                .and_then(|table| table.qualifier().cloned()),
+            Some(qualifier.clone()),
             "{} names {}, not a table in the provisioned dataset",
             model.name(),
             model.table()
