@@ -28,9 +28,12 @@
 //!
 //! The reader selects `is_deleted = false` unconditionally and binds the declared `environment` and
 //! the equals-predicate value as SQL parameters - **never interpolating configuration values into
-//! the statement**. The schema and predicate column are checked at the reader's constructor,
-//! then quoted as identifiers, so neither can be the vehicle for SQL. The predicate
-//! operator comes from a closed set rendered as fixed text.
+//! the statement**. The schema and predicate column are checked as identifiers at the reader's
+//! constructor, then quoted as such, so neither can be the vehicle for SQL. A configured predicate
+//! column names an **extra** column on the view beyond the fixed row shape above (a soft-delete
+//! marker, say), so its existence is checked against the source's own column metadata on first
+//! load, not at the constructor. The predicate operator comes from a closed set rendered as fixed
+//! text.
 //!
 //! # Relationships
 //!
@@ -257,6 +260,9 @@ impl PostgresReader {
     where
         C: Connection,
     {
+        if let Some((schema, column)) = self.query.predicate_column() {
+            check_predicate_column(connection, schema, column)?;
+        }
         let params: Vec<_> = self.query.binds().into_iter().map(ParamValue::Text).collect();
         let statement = self.query.postgres_statement(self.bounds);
 
@@ -490,6 +496,44 @@ fn collation(raw: Option<&str>) -> Collation {
         None => Collation::Unknown,
         Some("default" | "pg_catalog.C" | "pg_catalog.POSIX") => Collation::Binary,
         Some(name) => Collation::named(name),
+    }
+}
+
+/// Checks a configured `live_row_predicate.column` against the documentation view's actual
+/// columns in `information_schema.columns`, bound as parameters so neither the already-validated
+/// identifier nor this query itself is a vehicle for SQL (`telekom/sutura#2161`).
+fn check_predicate_column<C>(connection: &mut C, schema: &str, column: &str) -> Result<(), RdbmsError>
+where
+    C: Connection,
+{
+    let mut select = connection.new_statement().map_err(adbc)?;
+    select
+        .set_sql_query(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = $3",
+        )
+        .map_err(adbc)?;
+    let params = [
+        ParamValue::Text(schema.to_owned()),
+        ParamValue::Text(crate::documentation::DOCUMENTATION_VIEW.to_owned()),
+        ParamValue::Text(column.to_owned()),
+    ];
+    if let Some(bound) = sutura_adbc::parameter_batch(&params).map_err(|cause| read_err(AdbcError::Parameters(cause)))? {
+        select.bind(bound).map_err(adbc)?;
+    }
+    let mut found = false;
+    for batch in select.execute().map_err(adbc)? {
+        if batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?.num_rows() > 0 {
+            found = true;
+        }
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(RdbmsError::UnknownPredicateColumn {
+            schema: schema.to_owned(),
+            view: crate::documentation::DOCUMENTATION_VIEW.to_owned(),
+            column: column.to_owned(),
+        })
     }
 }
 
