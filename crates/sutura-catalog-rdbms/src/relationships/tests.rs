@@ -238,9 +238,9 @@ fn foreign_key_relationship_refuses_an_origin_column_the_catalog_never_read() {
     )
     .load()
     .unwrap_err();
-    assert!(
-        matches!(&error, RdbmsError::ColumnNotFound { column, table, .. } if column == "bogus_origin" && table.contains("events")),
-        "{error}"
+    assert_eq!(
+        error.to_string(),
+        "catalog dictionary column bogus_origin on table events is not a column this catalog read from the source"
     );
 }
 
@@ -265,38 +265,10 @@ fn foreign_key_relationship_refuses_a_target_column_the_catalog_never_read() {
     )
     .load()
     .unwrap_err();
-    assert!(
-        matches!(&error, RdbmsError::ColumnNotFound { column, table, .. } if column == "bogus_target" && table.contains("apps")),
-        "{error}"
+    assert_eq!(
+        error.to_string(),
+        "catalog dictionary column bogus_target on table apps is not a column this catalog read from the source"
     );
-}
-
-/// The refusal names the catalog, the table and the offending column, so an operator can act on
-/// the message alone without re-deriving which endpoint failed - `telekom/sutura#2161`.
-#[test]
-fn column_not_found_error_names_catalog_table_and_column() {
-    struct Recorded(Dictionary);
-    impl DictionaryReader for Recorded {
-        fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
-            Ok(self.0.clone())
-        }
-    }
-    use sutura_domain::pinned::SemanticCatalog as _;
-    let mut dictionary = dictionary();
-    dictionary
-        .relationships
-        .push(key(&[("bogus_origin", "id")], &["id"]).unwrap());
-    let error = RdbmsCatalog::new(
-        sutura_domain::model::SourceName::parse("dictionary").unwrap(),
-        sutura_domain::pinned::DefinitionVersion::parse("test").unwrap(),
-        Recorded(dictionary),
-    )
-    .load()
-    .unwrap_err();
-    let message = error.to_string();
-    assert!(message.contains("dictionary"), "{message}");
-    assert!(message.contains("events"), "{message}");
-    assert!(message.contains("bogus_origin"), "{message}");
 }
 
 /// A minimal capturing fake for [`tracing::Subscriber`]: records each event's fields as one

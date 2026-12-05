@@ -456,7 +456,7 @@ mod provisioned {
     }
 
     #[test]
-    fn a_live_row_predicate_naming_a_typo_of_a_real_documentation_column_is_refused() {
+    fn a_live_row_predicate_naming_a_typo_of_an_extra_documentation_column_is_refused() {
         let Some(tier) = tier() else { return };
         let schema = fresh_fixture(&tier, "predicate_typo");
         // This extra source column is intentionally outside the fixed dictionary row shape.

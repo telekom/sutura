@@ -419,9 +419,11 @@ fn quoted(identifier: &str) -> String {
     format!("\"{}\"", stored.replace('"', "\"\""))
 }
 
-/// Checks a configured `live_row_predicate.column` against the documentation view's actual
-/// columns in `ALL_TAB_COLUMNS`, bound as parameters so neither the already-validated identifier
-/// nor this query itself is a vehicle for SQL (`telekom/sutura#2161`).
+/// Checks a configured `live_row_predicate.column` against the physical documentation table or
+/// view's columns in `ALL_TAB_COLUMNS`, bound as parameters so neither the already-validated
+/// identifier nor this query itself is a vehicle for SQL (`telekom/sutura#2161`). The owner and
+/// object name follow the same uppercase fold as the schema-qualified read. Synonyms are not
+/// resolved: they have no row in `ALL_TAB_COLUMNS` under the synonym name.
 fn check_predicate_column(connection: &oracledb::Connection, schema: &str, column: &str) -> Result<(), RdbmsError> {
     let owner = schema.to_ascii_uppercase();
     let table = DOCUMENTATION_VIEW.to_ascii_uppercase();
