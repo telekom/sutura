@@ -130,4 +130,10 @@ pub enum RdbmsError {
     /// a [`crate::Dictionary`] carries no byte count, so it is the reader's to hold against the response.
     #[error("the dictionary carries {rows} entries, over the declared maximum of {limit}")]
     ExceedsBounds { rows: u64, limit: NonZeroU64 },
+    /// A configured `live_row_predicate.column` names no column the documentation view actually
+    /// has, as measured against the source's own column metadata at first load
+    /// (`information_schema.columns` on Postgres, `ALL_TAB_COLUMNS` on Oracle) - a typo, not a
+    /// vehicle for SQL, since it is already a checked identifier (`telekom/sutura#2161`).
+    #[error("documentation view {schema}.{view} has no column {column} named by the live-row predicate")]
+    UnknownPredicateColumn { schema: String, view: String, column: String },
 }

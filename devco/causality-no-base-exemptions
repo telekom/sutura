@@ -769,4 +769,3 @@ a_query_over_the_length_limit_is_a_typed_refusal_not_a_request # crates/sutura-c
 the_platform_query_allow_list_includes_platform_instances_platforms # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
 the_dataset_query_assembled_from_settings_names_every_written_scope_filter # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
 a_column_named_the_way_a_source_system_names_it_is_not_skipped # crates/sutura-catalog-datahub/src/tests/wide_column_names.rs, new in #2152; tests a module absent on main, so the base run has no result
-a_predicate_naming_a_typo_of_a_real_documentation_column_is_refused # crates/sutura-catalog-rdbms/src/documentation/tests.rs, new in #2169; asserts on InvalidReaderConfig::UnknownPredicateColumn, a variant absent on main, so the base run does not compile this test

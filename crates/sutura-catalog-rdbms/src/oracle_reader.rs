@@ -284,6 +284,9 @@ impl DictionaryReader for OracleReader {
     fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
         let connection = self.connect()?;
         connection.execute("SET TRANSACTION READ ONLY", &[]).map_err(read_err)?;
+        if let Some((schema, column)) = self.query.predicate_column() {
+            check_predicate_column(&connection, schema, column)?;
+        }
         let binds = self.binds();
         let params: Vec<&dyn oracledb::ToDbValue> = binds.iter().map(|value| value as &dyn oracledb::ToDbValue).collect();
         let rows = connection
@@ -383,6 +386,36 @@ fn assemble(
 
 fn quoted(identifier: &str) -> String {
     format!("\"{}\"", identifier.to_ascii_uppercase())
+}
+
+/// Checks a configured `live_row_predicate.column` against the documentation view's actual
+/// columns in `ALL_TAB_COLUMNS`, bound as parameters so neither the already-validated identifier
+/// nor this query itself is a vehicle for SQL (`telekom/sutura#2161`).
+fn check_predicate_column(connection: &oracledb::Connection, schema: &str, column: &str) -> Result<(), RdbmsError> {
+    let owner = schema.to_ascii_uppercase();
+    let table = DOCUMENTATION_VIEW.to_ascii_uppercase();
+    let column_name = column.to_ascii_uppercase();
+    let params: [&dyn oracledb::ToDbValue; 3] = [&owner, &table, &column_name];
+    let rows = connection
+        .query(
+            "SELECT 1 FROM ALL_TAB_COLUMNS WHERE OWNER = :1 AND TABLE_NAME = :2 AND COLUMN_NAME = :3",
+            &params,
+        )
+        .map_err(read_err)?;
+    let mut found = false;
+    for row in rows {
+        row.map_err(read_err)?;
+        found = true;
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(RdbmsError::UnknownPredicateColumn {
+            schema: schema.to_owned(),
+            view: DOCUMENTATION_VIEW.to_owned(),
+            column: column.to_owned(),
+        })
+    }
 }
 
 pub(crate) fn statement(documentation_schema: &str, predicate: &RowPredicate) -> String {
