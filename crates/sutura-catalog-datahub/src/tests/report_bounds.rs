@@ -1,9 +1,3 @@
-//! Report tests split out of `skip_and_report.rs` to stay under the 1000-line cap: per-reason
-//! counts, collision cascade propagation, and the refresh log rendering. The per-reason offender
-//! and skip-storage bounds, and the startup log's own rendering of them, stay in
-//! `skip_and_report.rs` alongside the pre-existing tests they edit in place
-//! (`github.com/telekom/sutura#2152` part b).
-
 use super::*;
 
 /// `counts()` tallies each distinct [`SkipReason::code`] separately, not just a total.
@@ -11,7 +5,7 @@ use super::*;
 fn counts_tally_each_distinct_skip_reason() {
     let snapshot = Snapshot::new(
         vec![
-            dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders."),
+            dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders."),
             DatasetAspect::new(
                 String::from("odd_table"),
                 String::from("snowflake"),
@@ -40,7 +34,7 @@ fn counts_tally_each_distinct_skip_reason() {
 /// rather than one shared, encounter-order queue.
 #[test]
 fn a_rare_reason_is_not_hidden_behind_a_common_one() {
-    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad\"col {i}")).collect();
+    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let snapshot = Snapshot::new(
@@ -388,7 +382,7 @@ fn captured() -> (
 #[test]
 fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
@@ -422,14 +416,14 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
 #[test]
 fn an_identical_refresh_stays_quiet() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
     catalog.load().expect("the first load skips the one bad column");
 
     catalog.reader.0 = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -454,7 +448,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
     let mut catalog = over(Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "first bad\"col"],
+            &["amount_cents", "first bad col"],
             "Net revenue orders.",
         )],
         Vec::new(),
@@ -465,7 +459,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
     catalog.reader.0 = Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "second bad\"col"],
+            &["amount_cents", "second bad col"],
             "Net revenue orders.",
         )],
         Vec::new(),
@@ -500,7 +494,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("second bad\"col")),
+            .any(|v| v.as_str().unwrap_or("").contains("second bad col")),
         "{parsed}"
     );
     let cleared_examples: serde_json::Value =
@@ -510,7 +504,121 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("first bad\"col")),
+            .any(|v| v.as_str().unwrap_or("").contains("first bad col")),
         "{parsed}"
+    );
+}
+
+/// The first load's startup line names the exact skipped total, the per-reason counts, and lines
+/// each retained offender (urn, platform, element path, reason) - and, because this dataset skips
+/// more columns than [`crate::OFFENDERS_PER_REASON`], a trailing `"+N more"` marker saying the
+/// list itself was truncated rather than silently stopping short.
+#[test]
+fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() {
+    let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
+        .map(|i| format!("bad col {i}"))
+        .collect();
+    let mut columns: Vec<&str> = vec!["amount_cents"];
+    columns.extend(bad_columns.iter().map(String::as_str));
+    let catalog = over(Snapshot::new(
+        vec![dataset("fct_order", &columns, "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    ));
+
+    let (sink, subscriber) = captured();
+    tracing::subscriber::with_default(subscriber, || {
+        catalog.load().expect("the one good column still loads");
+    });
+    let rendered = sink.contents();
+    let line = rendered
+        .lines()
+        .find(|line| line.contains("DataHub catalog loaded with skipped elements"))
+        .expect("the first load logs a startup line");
+    let parsed: serde_json::Value = serde_json::from_str(line).expect("the captured line is one JSON object");
+
+    assert_eq!(
+        parsed["skipped"],
+        crate::OFFENDERS_PER_REASON + 25,
+        "the summary names the exact total, not the bounded retention: {parsed}"
+    );
+
+    // Bunyan renders each `?`-formatted field as a string holding `Debug`'s own `{"k": v}`
+    // syntax, which happens to be valid JSON - parsed again rather than matched as a substring.
+    let counts: serde_json::Value = serde_json::from_str(parsed["counts"].as_str().expect("a string field")).expect("valid JSON");
+    assert_eq!(counts["invalid_column"], crate::OFFENDERS_PER_REASON + 25, "{parsed}");
+
+    let offenders: Vec<String> = serde_json::from_str(parsed["offenders"].as_str().expect("a string field")).expect("valid JSON");
+    assert_eq!(
+        offenders.len(),
+        crate::OFFENDERS_PER_REASON + 1,
+        "the per-reason-bounded offender lines, plus the trailing more-marker: {offenders:?}"
+    );
+    assert_eq!(
+        offenders.last().map(String::as_str),
+        Some("+25 more invalid_column"),
+        "the line says how many offenders it left out: {offenders:?}"
+    );
+    assert!(
+        offenders[0].contains("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct_order,PROD)")
+            && offenders[0].contains("(bigquery)")
+            && offenders[0].contains("bad col 0")
+            && offenders[0].contains("is not a usable identifier"),
+        "each offender line names the urn (not just the derived label), platform, element path \
+         and reason: {}",
+        offenders[0]
+    );
+}
+
+/// The first load emits one line PER retained offender, in addition to the summary line - bounded
+/// at [`crate::OFFENDERS_PER_REASON`] rather than one line per skip, so a catalog with many bad
+/// columns still produces a bounded number of log lines (`github.com/telekom/sutura#2138` part b,
+/// the startup log's own offender detail).
+#[test]
+fn a_startup_log_also_lines_one_entry_per_offender_bounded() {
+    let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
+        .map(|i| format!("bad col {i}"))
+        .collect();
+    let mut columns: Vec<&str> = vec!["amount_cents"];
+    columns.extend(bad_columns.iter().map(String::as_str));
+    let catalog = over(Snapshot::new(
+        vec![dataset("fct_order", &columns, "Net revenue orders.")],
+        Vec::new(),
+        Vec::new(),
+    ));
+
+    let (sink, subscriber) = captured();
+    tracing::subscriber::with_default(subscriber, || {
+        catalog.load().expect("the one good column still loads");
+    });
+    let rendered = sink.contents();
+    let per_offender_lines: Vec<&str> = rendered
+        .lines()
+        .filter(|line| line.contains("DataHub catalog element skipped"))
+        .collect();
+    assert_eq!(
+        per_offender_lines.len(),
+        crate::OFFENDERS_PER_REASON,
+        "one line per retained offender, bounded by the per-reason retention limit, not the full total: {per_offender_lines:?}"
+    );
+    let first: serde_json::Value =
+        serde_json::from_str(per_offender_lines[0]).expect("each per-offender line is one JSON object");
+    assert_eq!(first["reason"], "invalid_column", "{first}");
+    assert!(
+        first["skip"]
+            .as_str()
+            .expect("a string field")
+            .contains("bigquery__fct_order"),
+        "the per-offender line names the urn too: {first}"
+    );
+
+    let summary_lines: Vec<&str> = rendered
+        .lines()
+        .filter(|line| line.contains("DataHub catalog loaded with skipped elements"))
+        .collect();
+    assert_eq!(
+        summary_lines.len(),
+        1,
+        "the per-offender lines are in ADDITION to the one summary line, not a replacement: {summary_lines:?}"
     );
 }
