@@ -196,24 +196,7 @@ fn attach(
     data: &Path,
 ) -> Result<(), String> {
     if let Some(key) = key {
-        let root = data
-            .canonicalize()
-            .map_err(|cause| format!("files root {} is not accessible: {cause}", data.display()))?;
-        let mut candidate = root.clone();
-        for segment in key.segments() {
-            candidate.push(segment);
-        }
-        if candidate.is_file() {
-            let resolved = candidate.canonicalize().map_err(|cause| render(&cause))?;
-            if !resolved.starts_with(&root) {
-                return Err(format!("object key {key} resolves outside the files root {}", root.display()));
-            }
-            return engine.attach_file(table, &resolved).map_err(|cause| render(&cause));
-        }
-        return Err(format!(
-            "model {model} needs the file {}, and it is not there",
-            candidate.display()
-        ));
+        return attach_object(engine, table, data, key);
     }
     let mut tried = Vec::new();
     for name in sutura_exec_datafusion::candidates(table) {
@@ -224,6 +207,25 @@ fn attach(
         tried.push(candidate.display().to_string());
     }
     Err(format!("model {model} needs one of {}, and none is there", tried.join(", ")))
+}
+
+/// Attach only a resolved file beneath the configured root. Checks are at attach time.
+pub(crate) fn attach_object(engine: &DataFusionWarehouse, table: &TableName, data: &Path, key: &ObjectKey) -> Result<(), String> {
+    let root = data
+        .canonicalize()
+        .map_err(|cause| format!("files root {} is not accessible: {cause}", data.display()))?;
+    let mut candidate = root.clone();
+    for segment in key.segments() {
+        candidate.push(segment);
+    }
+    let resolved = candidate.canonicalize().map_err(|cause| render(&cause))?;
+    if !resolved.starts_with(&root) || !resolved.is_file() {
+        return Err(format!(
+            "object key {key} is not a file inside the files root {}",
+            root.display()
+        ));
+    }
+    engine.attach_file(table, &resolved).map_err(|cause| render(&cause))
 }
 
 #[cfg(test)]

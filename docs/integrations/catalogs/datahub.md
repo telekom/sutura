@@ -172,7 +172,7 @@ keys are empty; a catalog declaring `platform_instances:` alone withholds it, so
 dataset such a catalog did not otherwise map is skipped as `unmapped_platform` rather than
 silently defaulting to the catalog `name` (`github.com/telekom/sutura#2153`). Declaring
 `platform_instances:` for a platform binds only that platform's instance-qualified paths; database
-platforms use four dot-separated parts, while `s3`, `gcs` and `adls` use
+platforms use four dot-separated parts, while `s3`, `gcs`, `abs` (Azure Blob) and `adls` use
 `<platform-instance>.<bucket>/<key>`. A
 deployment still declares `platforms:` for that platform to bind its non-instance-qualified paths.
 A model on a platform that is not mapped is skipped as `unmapped_platform` (refused under
@@ -181,7 +181,7 @@ A model on a platform that is not mapped is skipped as `unmapped_platform` (refu
 
 DataHub database platform-instance paths (`github.com/telekom/sutura#2141`) use
 `<instance>.<db>.<schema>.<table>`. Their leading segment selects the source from
-`platform_instances`; the remainder stays a qualified database table. On `s3`, `gcs` and `adls`,
+`platform_instances`; the remainder stays a qualified database table. On `s3`, `gcs`, `abs` (Azure Blob) and `adls`,
 the corresponding dataset name is `<platform-instance>.<bucket>/<key>`. The object-store source
 passes the configured platform instance separately from its browse path (`bucket/key`), then the
 dataset URN encodes the instance before a dot. That leading segment selects the source; the
@@ -191,6 +191,8 @@ not a live object store. There is no
 `database:` setting here - database path segments come from the dataset's own urn, read as written,
 never from a config key. For object stores, only a prefix matching a declared instance is removed;
 otherwise a direct `platforms` mapping receives the full browse path, including a dotted bucket.
+A configured prefix takes precedence over a dotted bucket with the same leading component;
+choose instance tokens that do not overlap your direct bucket names.
 Database instance segments with no `platform_instances` entry are skipped as
 `unmapped_platform_instance` (refused under `strict: true`), named by the instance, rather than the
 generic "not a usable table path".

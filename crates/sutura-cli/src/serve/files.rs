@@ -11,7 +11,9 @@
 //! the parent reads both, and a private field is visible to a module's DESCENDANTS rather than to
 //! its parent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+use sutura_domain::catalog::Definitions;
 
 use sutura_domain::model::{ModelTable, ObjectKey, SourceName, TableName};
 use sutura_domain::pinned::PinnedDefinitions;
@@ -52,6 +54,37 @@ pub(super) fn refuse_object_store_models(pinned: &PinnedDefinitions, grouped: &s
                 "model {} has a root-relative object key, but source {source} uses a database adapter; \
                  bind the model to a files source",
                 model.name()
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) type ObjectBindings = BTreeMap<SourceName, BTreeMap<TableName, ObjectKey>>;
+
+/// Remember only the source, registered table, and key of each boot attachment.
+pub(super) fn object_bindings(boot: &Definitions) -> ObjectBindings {
+    let mut attached = ObjectBindings::new();
+    for model in boot.models().values() {
+        if let Some(key) = model.table().as_object_key() {
+            attached
+                .entry(model.source().clone())
+                .or_default()
+                .insert(model.table_name().clone(), key.clone());
+        }
+    }
+    attached
+}
+
+/// A reload can remove a model but cannot change a boot-time attachment or add a new one.
+pub(super) fn refuse_changed_object_bindings(attached: &ObjectBindings, next: &Definitions) -> Result<(), String> {
+    for model in next.models().values() {
+        let expected = attached.get(model.source()).and_then(|tables| tables.get(model.table_name()));
+        if expected != model.table().as_object_key() {
+            return Err(format!(
+                "model {} changes an object file binding on source {}; restart to attach the new binding",
+                model.name(),
+                model.source()
             ));
         }
     }
@@ -172,25 +205,7 @@ fn attach(
     key: Option<&ObjectKey>,
 ) -> Result<(), String> {
     if let Some(key) = key {
-        let root = data
-            .canonicalize()
-            .map_err(|cause| format!("files root {} is not accessible: {cause}", data.display()))?;
-        let mut candidate = root.clone();
-        for segment in key.segments() {
-            candidate.push(segment);
-        }
-        return if candidate.is_file() {
-            let resolved = candidate.canonicalize().map_err(flatten)?;
-            if !resolved.starts_with(&root) {
-                return Err(format!("object key {key} resolves outside the files root {}", root.display()));
-            }
-            engine.attach_file(table, &resolved).map_err(flatten)
-        } else {
-            Err(format!(
-                "the model behind table {table} needs the file {}, and it is not there",
-                candidate.display()
-            ))
-        };
+        return crate::sources::attach_object(engine, table, data, key);
     }
     let mut tried = Vec::new();
     for name in sutura_exec_datafusion::candidates(table) {
@@ -204,4 +219,42 @@ fn attach(
         "the model behind table {table} needs one of {}, and none is there",
         tried.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod object_binding_tests {
+    use super::*;
+    use sutura_domain::catalog::{Description, Model};
+    use sutura_domain::model::{ColumnName, ModelName};
+
+    fn bundle(source: &str, key: Option<&str>) -> Definitions {
+        let table = TableName::parse("orders").expect("logical table name");
+        let table = match key {
+            Some(key) => ModelTable::ObjectStore {
+                name: table,
+                key: ObjectKey::parse(key).expect("root-relative object key"),
+            },
+            None => table.into(),
+        };
+        let model = Model::new(
+            ModelName::parse("orders").expect("model name"),
+            SourceName::parse(source).expect("source name"),
+            table,
+            [ColumnName::parse("amount").expect("column name")],
+            Description::default(),
+        );
+        Definitions::assemble(vec![model], vec![], vec![]).expect("valid definitions")
+    }
+
+    #[test]
+    fn catalog_reload_cannot_retarget_an_attached_object_key() {
+        let attached = object_bindings(&bundle("files", Some("bucket/orders.csv")));
+        refuse_changed_object_bindings(&attached, &bundle("files", Some("bucket/orders.csv")))
+            .expect("the original file binding is accepted");
+        assert!(refuse_changed_object_bindings(&attached, &bundle("files", Some("bucket/next.csv"))).is_err());
+        assert!(refuse_changed_object_bindings(&attached, &bundle("files", None)).is_err());
+        assert!(refuse_changed_object_bindings(&attached, &bundle("other", Some("bucket/orders.csv"))).is_err());
+        refuse_changed_object_bindings(&attached, &bundle("other", None))
+            .expect("an ordinary table on another source is unrelated to the attachment");
+    }
 }

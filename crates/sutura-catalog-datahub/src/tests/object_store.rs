@@ -28,12 +28,16 @@ fn catalog(platform_name: &str, table: &str) -> DataHubCatalog<Stub> {
 
 #[test]
 fn object_store_platform_instances_bind_the_remainder_as_root_relative_file_keys() {
-    for platform in ["s3", "gcs", "adls"] {
+    for platform in ["s3", "gcs", "abs", "adls"] {
         let pinned = catalog(platform, "lake-prod.bucket/quarterly/orders.parquet")
             .load()
             .expect("catalog loads");
         let model: &Model = pinned.definitions().models().values().next().expect("one model");
         assert_eq!(model.source().as_str(), "files");
+        assert_eq!(
+            model.name().as_str(),
+            crate::model_name(platform, "lake-prod.bucket/quarterly/orders.parquet")
+        );
         let ModelTable::ObjectStore { name, key } = model.table() else {
             panic!("an object-store platform carries an object key");
         };

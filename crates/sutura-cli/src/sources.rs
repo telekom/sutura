@@ -120,6 +120,7 @@ pub(crate) use bigquery::refuse_absent_tables;
 /// two-load table check both kinds' callers run is `sutura_app::preflight::refuse_unattached`,
 /// which is inward of both roots rather than in either - it was byte-identical in the two.
 mod files;
+pub(crate) use files::attach_object;
 
 /// The data system this command declares for itself, and the name it answers to.
 ///

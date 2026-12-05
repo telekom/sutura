@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sutura_app::surface::{Adopted, Surface};
-use sutura_domain::pinned::SemanticCatalog;
+use sutura_domain::pinned::{PinnedDefinitions, SemanticCatalog};
 use sutura_runtime::Gauge;
 
 use crate::catalog::{OpenedCatalogs, load_each};
@@ -53,6 +53,7 @@ pub(crate) enum Outcome {
 pub(crate) struct Refresher<K> {
     catalogs: Vec<K>,
     surface: Arc<dyn Surface>,
+    boot: super::files::ObjectBindings,
     coverage: Gauge,
     skips: Gauge,
 }
@@ -69,6 +70,7 @@ where
     pub(crate) fn new(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, skips: Gauge) -> Self {
         Self {
             catalogs,
+            boot: super::files::object_bindings(surface.definitions().definitions()),
             surface,
             coverage,
             skips,
@@ -90,7 +92,7 @@ where
             self.skips.set(status.total() as u64);
             self.surface.set_catalog_status(status);
         }
-        adopt(next, self.surface.as_ref(), &self.coverage)
+        adopt(next, self.surface.as_ref(), &self.coverage, &self.boot)
     }
 }
 
@@ -108,7 +110,12 @@ where
     status
 }
 
-fn adopt(next: Result<sutura_domain::pinned::PinnedDefinitions, String>, surface: &dyn Surface, coverage: &Gauge) -> Outcome {
+fn adopt(
+    next: Result<PinnedDefinitions, String>,
+    surface: &dyn Surface,
+    coverage: &Gauge,
+    boot: &super::files::ObjectBindings,
+) -> Outcome {
     let next = match next {
         Ok(next) => next,
         Err(cause) => {
@@ -119,6 +126,10 @@ fn adopt(next: Result<sutura_domain::pinned::PinnedDefinitions, String>, surface
             return Outcome::Rejected;
         }
     };
+    if let Err(cause) = super::files::refuse_changed_object_bindings(boot, next.definitions()) {
+        tracing::error!(error = %cause, "the refresh changes a file attachment; keeping the bundle already served");
+        return Outcome::Rejected;
+    }
     match surface.adopt(next) {
         Ok(Adopted::Unchanged) => Outcome::Unchanged,
         Ok(Adopted::Rotated { previous, digest }) => {
@@ -198,10 +209,18 @@ pub(crate) fn drive(
         OpenedCatalogs::DataContract(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
         #[cfg(feature = "rdbms")]
         catalogs @ OpenedCatalogs::Rdbms(_) => {
-            spawn_poll(move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips), interval);
+            let boot = super::files::object_bindings(surface.definitions().definitions());
+            spawn_poll(
+                move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
+                interval,
+            );
         }
         catalogs @ OpenedCatalogs::Mixed(_) => {
-            spawn_poll(move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips), interval);
+            let boot = super::files::object_bindings(surface.definitions().definitions());
+            spawn_poll(
+                move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
+                interval,
+            );
         }
     }
 }
@@ -210,14 +229,20 @@ pub(crate) fn drive(
 /// [`drive`], which hold no monomorphic `Vec<K>` to run [`Refresher::poll_once`] over) - the status
 /// push `poll_once` does, through `crate::catalog::load_status` rather than `merged_status`, since
 /// there is no single `K` here to call it over.
-fn poll_erased(catalogs: &OpenedCatalogs, surface: &dyn Surface, coverage: &Gauge, skips: &Gauge) -> Outcome {
+fn poll_erased(
+    catalogs: &OpenedCatalogs,
+    surface: &dyn Surface,
+    coverage: &Gauge,
+    skips: &Gauge,
+    boot: &super::files::ObjectBindings,
+) -> Outcome {
     let next = crate::catalog::load(catalogs);
     if next.is_ok() {
         let status = crate::catalog::load_status(catalogs);
         skips.set(status.total() as u64);
         surface.set_catalog_status(status);
     }
-    adopt(next, surface, coverage)
+    adopt(next, surface, coverage, boot)
 }
 
 /// One kind's worth of the poll loop: polls on `interval`, each poll on the blocking pool.

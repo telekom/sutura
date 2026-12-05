@@ -78,7 +78,7 @@ impl<'a> InstancePath<'a> {
 }
 
 fn is_object_store(platform: &str) -> bool {
-    matches!(platform, "s3" | "gcs" | "adls")
+    matches!(platform, "s3" | "gcs" | "abs" | "adls")
 }
 
 fn convert_table(
@@ -138,40 +138,16 @@ fn convert_table(
     }
 }
 
-/// The table path a model name is built from: the resolved (instance-stripped) path, with the
-/// instance token put back in front when `resolved_table` is actually the stripped form -
-/// `github.com/telekom/sutura#2146`. Two instances of the same platform resolving the same
-/// `<db>.<schema>.<table>` would otherwise collide on model name; keeping the instance in the name
-/// they are built from keeps them distinct (`platform__instance__db__schema__table`).
-///
-/// `resolved_table == dataset.table()` means nothing was stripped - either there was no instance
-/// segment to begin with, or (an unmapped instance) [`DataHubCatalog::effective_table`] gave up and
-/// returned the path unchanged, instance token and all - so prepending it again would double it
-/// (`warehouse1__warehouse1`, `#2146`'s own regression). Only a genuinely stripped path gets the
-/// instance put back.
-fn naming_table<'a>(dataset: &'a document::DatasetAspect, resolved_table: &'a str) -> std::borrow::Cow<'a, str> {
-    if resolved_table == dataset.table() {
-        return std::borrow::Cow::Borrowed(resolved_table);
-    }
-    InstancePath::parse(dataset.platform(), dataset.table()).map_or(std::borrow::Cow::Borrowed(resolved_table), |path| {
-        std::borrow::Cow::Owned(format!("{}.{resolved_table}", path.instance))
-    })
-}
-
-/// The single naming entry point every model-name call site in this module goes through -
-/// `convert_model` itself, the read-only mirrors (`mapped_model_name`, `dropped_candidate_name`),
-/// and the unmapped-platform/instance skip paths all name a dataset by calling this, never
-/// `model_name` directly, so the instance-qualification in [`naming_table`] can never be applied on
-/// one path and skipped on another.
-fn subject_name(dataset: &document::DatasetAspect, resolved_table: &str) -> String {
-    model_name(dataset.platform(), naming_table(dataset, resolved_table).as_ref())
+/// Keep the entire dataset path in its model name, including any instance token.
+fn subject_name(dataset: &document::DatasetAspect) -> String {
+    model_name(dataset.platform(), dataset.table())
 }
 
 impl<R: AspectReader> DataHubCatalog<R> {
     /// Resolves a dataset to its source and the remaining physical path.
     ///
     /// Database paths with four dot-separated parts use `DataHub`'s platform-instance naming
-    /// (`<instance>.<db>.<schema>.<table>`); object-store paths on `s3`, `gcs` and `adls` use
+    /// (`<instance>.<db>.<schema>.<table>`); object-store paths on `s3`, `gcs`, `abs` and `adls` use
     /// `<instance>.<bucket>/<key>`, matching `DataHub`'s dataset-name encoding of its separate
     /// `platform_instance` argument and the S3 source's `bucket/key` browse path. The leading
     /// segment selects the source through
@@ -260,8 +236,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// Shared by [`Self::candidate_model_name`] and [`Self::out_of_scope_model_name`]: the model
     /// name a dataset maps to, ignoring scope entirely.
     fn mapped_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
-        let (_, table) = self.resolve_platform(dataset).ok()?;
-        let subject = subject_name(dataset, table);
+        self.resolve_platform(dataset).ok()?;
+        let subject = subject_name(dataset);
         ModelName::parse(&subject).ok()
     }
 
@@ -276,22 +252,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
         if !self.in_scope(dataset) {
             return None;
         }
-        let effective = self.effective_table(dataset);
-        let subject = subject_name(dataset, effective);
+        let subject = subject_name(dataset);
         ModelName::parse(&subject).ok()
-    }
-
-    /// The table path `convert_model` would derive a model name from, regardless of whether
-    /// `dataset.platform()` or an instance token actually resolves to a declared source -
-    /// `github.com/telekom/sutura#2141`. Strips a platform-instance segment exactly when
-    /// `platform_instances` names it; otherwise (no instance segment, or an unmapped one) returns
-    /// the table path exactly as `DataHub` wrote it, matching what [`Self::convert_model`]'s own
-    /// unmapped-platform/unmapped-instance branches name a skip with.
-    fn effective_table<'a>(&'a self, dataset: &'a document::DatasetAspect) -> &'a str {
-        match self.resolve_platform(dataset) {
-            Ok((_, table)) => table,
-            Err(_) => dataset.table(),
-        }
     }
 
     /// Every model name two or more of `snapshot`'s datasets would map to - empty in strict mode,
@@ -364,7 +326,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let (source, effective_table) = match self.resolve_platform(dataset) {
             Ok(resolved) => resolved,
             Err(PlatformResolution::Platform) => {
-                let subject = subject_name(dataset, dataset.table());
+                let subject = subject_name(dataset);
                 if self.strict {
                     return Err(DataHubError::UnknownPlatform {
                         model: subject,
@@ -383,7 +345,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 return Ok(None);
             }
             Err(PlatformResolution::PlatformInstance { instance }) => {
-                let subject = subject_name(dataset, dataset.table());
+                let subject = subject_name(dataset);
                 if self.strict {
                     return Err(DataHubError::UnknownPlatformInstance {
                         model: subject,
@@ -404,7 +366,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 return Ok(None);
             }
         };
-        let subject = subject_name(dataset, effective_table);
+        let subject = subject_name(dataset);
 
         let name = match ModelName::parse(&subject) {
             Ok(name) => name,

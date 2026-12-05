@@ -31,6 +31,11 @@ names one exact root-relative file key; its path segments are joined below `data
 segments and absolute keys are refused. A qualified database table such as `dataset.table` is
 refused.
 
+A served catalog reload can remove an object-file model, but cannot add or retarget an
+attachment. The source, logical table and root-relative key must still match a boot-time
+attachment. Restart to open a different file. The root check is made when the file is attached;
+keep the files root under operator control.
+
 These runtime keys apply to the engine:
 
 | Key                             | Type    | Default              | Meaning                                                                     |
