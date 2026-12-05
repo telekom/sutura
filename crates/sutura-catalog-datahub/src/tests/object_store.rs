@@ -4,7 +4,6 @@ use super::*;
 use crate::PlatformInstances;
 use sutura_domain::catalog::Model;
 use sutura_domain::catalog::{DataHubPlatform, PlatformInstanceKey};
-use sutura_domain::model::ModelTable;
 
 fn catalog(platform_name: &str, table: &str) -> DataHubCatalog<Stub> {
     let source = SourceName::parse("files").expect("source name parses");
@@ -38,11 +37,10 @@ fn object_store_platform_instances_bind_the_remainder_as_root_relative_file_keys
             model.name().as_str(),
             crate::model_name(platform, "lake-prod.bucket/quarterly/orders.parquet")
         );
-        let ModelTable::ObjectStore { name, key } = model.table() else {
-            panic!("an object-store platform carries an object key");
-        };
-        assert_eq!(name.as_str(), model.name().as_str());
-        assert_eq!(key.as_str(), "bucket/quarterly/orders.parquet");
+        assert_eq!(
+            serde_json::to_value(model.table()).expect("table binding serializes"),
+            serde_json::json!({"name": model.name().as_str(), "key": "bucket/quarterly/orders.parquet"})
+        );
     }
 }
 
@@ -51,7 +49,11 @@ fn s3_platform_instance_refuses_a_parent_segment_in_the_object_key() {
     let error = catalog("s3", "lake-prod.bucket/../outside.parquet")
         .load()
         .expect_err("parent traversal is refused");
-    assert!(matches!(error, DataHubError::ObjectKey { .. }));
+    let cause = std::error::Error::source(&error).expect("the invalid key is the source of the refusal");
+    assert_eq!(
+        cause.to_string(),
+        "object key `bucket/../outside.parquet` contains a `..` segment"
+    );
 }
 
 #[test]
@@ -77,8 +79,8 @@ fn a_dotted_bucket_path_uses_the_platform_mapping_without_a_configured_instance(
     .load()
     .expect("a dotted bucket is not a platform-instance prefix");
     let model: &Model = pinned.definitions().models().values().next().expect("one model");
-    let ModelTable::ObjectStore { key, .. } = model.table() else {
-        panic!("an object-store platform carries an object key");
-    };
-    assert_eq!(key.as_str(), "my.bucket/quarterly/orders.parquet");
+    assert_eq!(
+        serde_json::to_value(model.table()).expect("table binding serializes"),
+        serde_json::json!({"name": model.name().as_str(), "key": "my.bucket/quarterly/orders.parquet"})
+    );
 }
