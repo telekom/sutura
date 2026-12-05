@@ -117,6 +117,19 @@ fn affected_crates(metadata: &Metadata, paths: &[String]) -> Option<BTreeSet<Str
 }
 
 // None means shared code changed or the affected set could not be established.
+//
+// `categories.core` fires for two different reasons that this selector must not treat alike: a
+// path that resolves to an ordinary crate with no category mapping (e.g. `sutura-domain`,
+// `sutura-cli`) - a coarser axis than the dependency graph `affected_crates` already walks below -
+// and a path the graph genuinely cannot see (`Cargo.lock`, which names no crate directory) or a
+// registry it could not read. The first case is exactly what the graph answers more precisely:
+// `sutura-domain` fans out to every crate that depends on it, oracle included, so a shared-code
+// change still selects everything without this function assuming so up front. The second case
+// still forces everything, because every suite below with a non-empty `categories` list answers
+// `categories.needs(_)` as `true` while `core` holds, and the suites with none (`always`, or an
+// `areas` match already fed by the "rust fans out to build" consumer) are unaffected by `core`
+// either way - so dropping `core` from this gate does not drop the fail-open guarantee, it only
+// stops it from overriding the graph for a case the graph already answers correctly.
 fn affected_suites<'a>(suites: &'a [Suite], paths: &[String], base: &str, metadata: &Metadata) -> Option<Vec<&'a Suite>> {
     let areas = classify(paths);
     let categories = affected::derive(paths, Some(base));
@@ -125,7 +138,7 @@ fn affected_suites<'a>(suites: &'a [Suite], paths: &[String], base: &str, metada
         .iter()
         .flat_map(|suite| suite.crates.iter())
         .all(|name| known.contains(name.as_str()));
-    if areas.needs("nix") || areas.run_all || categories.core || !complete {
+    if areas.needs("nix") || areas.run_all || !complete {
         return None;
     }
     let crates = affected_crates(metadata, paths)?;
@@ -462,5 +475,80 @@ mod tests {
         ] {
             assert_eq!(passed_suites(&root, green), expected);
         }
+    }
+
+    // These three use the REAL dependency graph (`graph()`, a `cargo metadata` subprocess) and the
+    // REAL suite manifest, because the fix under test is precisely about matching
+    // `affected_suites` against the actual `Cargo.toml` dependency edges and `devco/ci-suites.json`
+    // categories - a synthetic fixture would only prove the test author's model of the graph, not
+    // this repository's. `affected::derive` (inside `affected_suites`) also does a real,
+    // cwd-relative registry read, so this follows the established `set_current_dir` pattern from
+    // `falsifier.rs` and friends: process-global, so it must run under nextest (one process per
+    // test), never under plain `cargo test`.
+    fn with_repo_cwd<T>(f: impl FnOnce() -> T) -> T {
+        assert!(
+            std::env::var_os("NEXTEST").is_some(),
+            "this test moves the process's current directory; run it under `just test` \
+             (cargo-nextest, one process per test), never a bare `cargo test`."
+        );
+        let root = crate::repo::root().expect("repository root");
+        let original = std::env::current_dir().expect("a current directory");
+        std::env::set_current_dir(&root).expect("point the process at the repository root");
+        let result = f();
+        std::env::set_current_dir(&original).expect("restore the current directory");
+        result
+    }
+
+    #[test]
+    fn a_datahub_only_diff_does_not_select_oracle() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            let paths = vec![String::from("crates/sutura-catalog-datahub/src/lib.rs")];
+            let selected =
+                affected_suites(&suites, &paths, &base, &metadata).expect("a datahub-only change is a computable plan");
+            let ids: BTreeSet<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
+            assert!(ids.contains("datahub-tier"), "{ids:?}");
+            for oracle_suite in ["oracle-tier", "oracle-native", "oracle-legacy", "multi-node-oracle"] {
+                assert!(!ids.contains(oracle_suite), "{oracle_suite} selected by {ids:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_shared_domain_crate_diff_still_selects_everything() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            let paths = vec![String::from("crates/sutura-domain/src/lib.rs")];
+            let selected = affected_suites(&suites, &paths, &base, &metadata);
+            match selected {
+                None => {}
+                Some(selected) => {
+                    let ids: BTreeSet<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
+                    for suite in &suites {
+                        assert!(ids.contains(suite.id.as_str()), "{} missing from {ids:?}", suite.id);
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn an_unknown_path_fails_open_to_everything() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            let paths = vec![String::from("some-new-top-level-tool/src/main.rs")];
+            let selected = affected_suites(&suites, &paths, &base, &metadata);
+            let ids: Option<Vec<&str>> = selected.map(|suites| suites.iter().map(|suite| suite.id.as_str()).collect());
+            assert!(ids.is_none(), "an unmapped path must fail open, got {ids:?}");
+        });
     }
 }
