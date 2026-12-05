@@ -166,9 +166,9 @@ pub enum InvalidIdentifier {
     /// message the parse of `my-project` contradicts.
     #[error("a name must not end in a hyphen, and this one does")]
     TrailingHyphen,
-    /// Contains a quote character, `.`, `\`, a control character, or a Unicode line, paragraph
-    /// or format character (categories Zl, Zp, Cf - a byte-order mark, a zero-width space, a
-    /// bidi control).
+    /// Contains a quote character, `.`, `\`, a control character, or a code point in the named
+    /// `FORBIDDEN_COLUMN_RANGES` table plus control characters (a byte-order mark, a zero-width
+    /// space, a bidi control, and similar invisible or direction-changing code points).
     ///
     /// **Only [`ColumnName`] can produce this.** Every one of these would let a quoted
     /// identifier stop being one, split a qualified path, or render invisibly in a way a
@@ -600,8 +600,8 @@ impl JoinType {
 #[cfg(test)]
 mod tests {
     use super::{
-        Aggregate, ColumnName, DimensionName, Grain, InvalidIdentifier, JoinType, MAX_IDENTIFIER_LEN, MetricName, ModelName,
-        RelationshipName, SourceName, TableName,
+        Aggregate, ColumnName, DimensionName, FORBIDDEN_COLUMN_RANGES, Grain, InvalidIdentifier, JoinType, MAX_IDENTIFIER_LEN,
+        MetricName, ModelName, RelationshipName, SourceName, TableName,
     };
 
     #[test]
@@ -630,8 +630,6 @@ mod tests {
     // against `InvalidIdentifier::ForbiddenColumnCharacter` rather than `main`'s
     // `IllegalCharacter`: `ColumnName`'s own grammar changed, not the property under test (a
     // quote or a dot is still refused).
-    // Weakens-Test: a_quote_is_not_an_identifier
-    // Weakens-Test: a_dot_is_not_part_of_a_name
     #[test]
     fn a_quote_is_not_an_identifier() {
         // The injection this closes. Every name reaches SQL inside a quoted identifier, so a name
@@ -728,6 +726,22 @@ mod tests {
                 InvalidIdentifier::ForbiddenColumnCharacter { offending },
                 "{offending:?} is in FORBIDDEN_COLUMN_RANGES"
             );
+        }
+    }
+
+    #[test]
+    fn every_forbidden_column_range_is_refused_at_both_ends() {
+        // Table-driven over `FORBIDDEN_COLUMN_RANGES` itself, rather than a few hand-picked code
+        // points, so deleting a row - not just mistyping one - reddens this test.
+        for &(start, end) in FORBIDDEN_COLUMN_RANGES {
+            for offending in <[char; 2]>::from((start, end)) {
+                assert_eq!(
+                    ColumnName::parse(format!("a{offending}b")).unwrap_err(),
+                    InvalidIdentifier::ForbiddenColumnCharacter { offending },
+                    "{offending:?} (U+{:04X}) is the start or end of a FORBIDDEN_COLUMN_RANGES row",
+                    offending as u32
+                );
+            }
         }
     }
 

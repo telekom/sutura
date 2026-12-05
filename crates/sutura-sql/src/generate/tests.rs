@@ -235,7 +235,7 @@ fn every_dialect_quotes_a_spaced_column_in_every_clause_a_whole_statement_places
         let sql = query.sql();
         let quote = dialect.identifier_quote().character();
         let quoted = format!("{quote}Zip Code{quote}");
-        let select = sql.split("GROUP BY").next().expect("a statement has a SELECT");
+        let select = sql.split("FROM").next().expect("a statement has a SELECT");
         let (group_by, rest) = sql
             .split_once("GROUP BY")
             .map(|(_, rest)| ("GROUP BY", rest))
