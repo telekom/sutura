@@ -22,7 +22,7 @@ fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
     assert_eq!(
         model.columns().map(|column| column.name().to_string()).collect::<Vec<_>>(),
         ["amount_cents"],
-        "the unusable field is dropped, the usable one is kept"
+        "the quoted-identifier-breaking field is dropped, the usable one is kept"
     );
     let report = catalog.last_report().expect("a load that skipped something reports it");
     assert_eq!(report.len(), 1);
@@ -220,7 +220,7 @@ fn offenders_is_bounded_by_the_default_limit() {
     assert_eq!(
         report.len(),
         crate::DEFAULT_OFFENDER_LIMIT + 5,
-        "every bad\"column is counted"
+        "every quote-bearing offending column is counted, past the retained view's limit"
     );
     assert_eq!(
         report.offenders(crate::DEFAULT_OFFENDER_LIMIT).len(),
@@ -251,7 +251,7 @@ fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
     assert_eq!(
         report.len(),
         crate::DEFAULT_OFFENDER_LIMIT + 5,
-        "the exact total is still unbounded"
+        "the exact total of quote-bearing skips is still unbounded"
     );
     assert_eq!(
         report.counts(),

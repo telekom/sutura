@@ -1,13 +1,13 @@
-diff --git a/crates/sutura-catalog-okf/src/lib.rs b/crates/sutura-catalog-okf/src/lib.rs
-index ebe03c260..9c0a6e469 100644
---- a/crates/sutura-catalog-okf/src/lib.rs
-+++ b/crates/sutura-catalog-okf/src/lib.rs
-@@ -477,7 +477,7 @@ fn primary_key_columns(raw: Option<&serde_norway::Value>) -> Result<Vec<ColumnNa
-     };
-     names
-         .into_iter()
--        .map(|name| ColumnName::parse(name).map_err(|cause| InvalidPrimaryKeyShape::Column { cause }))
-+        .map(|name| ColumnName::parse(name).map_err(|_cause| InvalidPrimaryKeyShape::NotAStringOrList))
-         .collect()
- }
- 
+diff --git a/crates/sutura-domain/src/model.rs b/crates/sutura-domain/src/model.rs
+index fe3a1ae9c..0e6ab7671 100644
+--- a/crates/sutura-domain/src/model.rs
++++ b/crates/sutura-domain/src/model.rs
+@@ -453,7 +453,7 @@ const FORBIDDEN_COLUMN_RANGES: &[(char, char)] = &[
+ /// see it either.
+ fn is_forbidden_column_character(character: char) -> bool {
+     character.is_control()
+-        || matches!(character, '"' | '\'' | '`' | '.' | '\\')
++        || matches!(character, '\'' | '`' | '.' | '\\')
+         || FORBIDDEN_COLUMN_RANGES
+             .iter()
+             .any(|&(start, end)| character >= start && character <= end)

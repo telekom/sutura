@@ -79,9 +79,12 @@ mod tests {
         let outcome = refused(
             "bad-column",
             "orders.yaml",
-            b"description: A model.\nfields:\n  - name: '1bad'\n",
+            b"description: A model.\nfields:\n  - name: 'a\"bad'\n",
         );
-        assert!(matches!(outcome, Some(OkfCatalogError::InvalidColumn { .. })), "{outcome:?}");
+        assert!(
+            matches!(outcome, Some(OkfCatalogError::InvalidColumn { .. })),
+            "a quote-bearing field name is not a column name: {outcome:?}"
+        );
     }
 
     #[test]
@@ -128,7 +131,7 @@ mod tests {
         let outcome = refused(
             "bad-pk-name",
             "orders.yaml",
-            b"description: A model.\nprimaryKey: '1bad'\nfields:\n  - name: id\n",
+            b"description: A model.\nprimaryKey: 'a\"bad'\nfields:\n  - name: id\n",
         );
         assert!(
             matches!(
@@ -138,7 +141,7 @@ mod tests {
                     ..
                 })
             ),
-            "{outcome:?}"
+            "a quote-bearing primaryKey string is not a column name: {outcome:?}"
         );
     }
 
