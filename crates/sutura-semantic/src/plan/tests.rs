@@ -527,13 +527,15 @@ fn every_leg_carries_the_digest_of_the_definition_it_was_planned_from() {
 }
 
 /// A question can address a column named the way a source system names it, by its dimension
-/// name, through [`crate::compile`] end to end - `github.com/telekom/sutura#2152` part a.
+/// name, through [`crate::compile`] at the plan level.
 ///
 /// The dimension itself keeps a strict [`DimensionName`], a catalog author's own to pick; what is
-/// newly widened is the physical [`ColumnName`] underneath it, `"Zip Code"`, which the catalog
-/// above this module would have refused to load before this change.
+/// widened is the physical [`ColumnName`] underneath it, `"Zip Code"`. This stops at the
+/// `QueryPlan` this module produces - it does not render or parse SQL, so it is not the
+/// end-to-end proof; `sutura_sql::generate::tests::every_dialect_quotes_a_spaced_column_in_every_clause_a_whole_statement_places_it_in`
+/// is.
 #[test]
-fn a_question_addresses_a_widely_named_column_by_its_dimension_end_to_end() {
+fn a_question_addresses_a_widely_named_column_by_its_dimension_at_the_plan_level() {
     use sutura_domain::capabilities::MetadataCapabilities;
     use sutura_domain::catalog::Definitions;
     use sutura_domain::knowledge::Knowledge;

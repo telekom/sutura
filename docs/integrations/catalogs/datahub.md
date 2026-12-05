@@ -90,6 +90,19 @@ drops every colliding dataset, and a relationship or metric naming a model that 
 dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.
 
+**Which column names are admitted.** A column name may hold a space, be digits-only, start with a
+digit, or hold a Unicode letter - `Zip Code`, `16630` and `1st_visit` all load. A column name is
+still dropped (counted as an unusable column, or refused under `strict: true`) when it holds a
+quote character (`"`, `'`, `` ` ``), a backslash, a `.`, a control character, or one of a named
+table of separator, format and invisible code points (a line or paragraph separator, a byte-order
+mark, a zero-width space, a bidi control, a tag character) - that table, not the full Unicode `Cf`
+category, is what is refused, because none of these can be placed safely inside a quoted
+identifier, or, for `.`, would be read back as a qualified-path separator. A column name starting
+or ending in whitespace is dropped
+too, rather than trimmed, because trimming would rename the column. **The only way out is renaming
+the column at the source** - there is no alias, mapping, or configuration key that admits one of
+these names as-is.
+
 Every drop is counted by its reason and, for the first 20, kept as a detailed example (urn,
 platform, element path). A fresh load logs one summary line naming the total, the per-reason
 counts and up to 20 offender lines, with a trailing `+N more` marker past that bound; a refresh

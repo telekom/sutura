@@ -29,6 +29,16 @@ a `precedence` weight per kind then resolves a collision between two kinds' defi
 same model or metric, favouring the higher weight, and refuses a collision at equal weight.
 Several entries of one kind make one catalog of that kind.
 
+**Which physical column names are admitted, for any catalog kind that reads one.** A column name
+may hold a space, be digits-only, start with a digit, or hold a Unicode letter. It is dropped or
+refused (per that catalog's own policy for an unusable element) when it holds a quote character
+(`"`, `'`, `` ` ``), a backslash, a `.`, a control character, or one of a named table of invisible,
+separator or direction-changing code points (a line or paragraph separator, a byte-order mark, a
+zero-width space, a bidi control, a tag character) - that table, not the full Unicode `Cf`
+category, is what is refused. A column name starting or ending in whitespace is dropped too. The
+only way out is renaming the column at the source - there is no alias or setting that admits one
+of these names as written.
+
 ### Catalog settings
 
 The catalogs are a list under `catalogs:`. Every entry has these keys:

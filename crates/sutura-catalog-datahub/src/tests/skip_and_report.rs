@@ -8,9 +8,9 @@ use super::*;
 /// (`github.com/telekom/sutura#2138` part a, owner's finest-grain requirement).
 #[test]
 fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
-    // `bad"col`, not `bad\"col` - `github.com/telekom/sutura#2152` part a widened `ColumnName` to
-    // admit a space, so a space-named field no longer belongs in this fixture; a quote is still
-    // refused, because it would let the quoted identifier the generator wraps it in stop being one.
+    // `bad"col`, not `bad\"col` - `ColumnName` admits a space, so a space-named field does not
+    // belong in this fixture; a quote is still refused, because it would let the quoted identifier
+    // the generator wraps it in stop being one.
     let snapshot = Snapshot::new(
         vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),

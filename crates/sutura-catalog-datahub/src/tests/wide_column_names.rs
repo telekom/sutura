@@ -1,6 +1,6 @@
 //! A column named the way a real source names it - a space, digits-only, a leading digit - loads
-//! as a column rather than being skipped as `invalid_column` (`github.com/telekom/sutura#2152`
-//! part a). Split from `skip_and_report.rs` to keep that file under the line cap.
+//! as a column rather than being skipped as `invalid_column`. Split from `skip_and_report.rs` to
+//! keep that file under the line cap.
 
 use super::*;
 

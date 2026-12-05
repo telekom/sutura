@@ -56,10 +56,10 @@ fn an_internal_label_is_in_a_namespace_no_question_can_name() {
     // starts with a digit, which their shared identifier parser refuses as a FIRST character, so it
     // is one refusal for every spelling and length, not a list of reserved words to maintain.
     //
-    // `ColumnName` is NOT asserted here any more - `github.com/telekom/sutura#2152` part a gave it
-    // its own, wider grammar that deliberately admits a leading digit (a real source names a column
-    // `16630`), so `0_link` is no longer refused as a column name either. That is not a hole in this
-    // namespace's guarantee: an `InternalLabel` is rendered into a `ResultLabel` and looked up as a
+    // `ColumnName` is not asserted here: its own, wider grammar deliberately admits a leading digit
+    // (a real source names a column `16630`), so `0_link` is not refused as a column name either.
+    // That is not a hole in this namespace's guarantee: an `InternalLabel` is rendered into a
+    // `ResultLabel` and looked up as a
     // `DimensionName` or a `MetricName`, never constructed into a `ColumnName`, so the collision this
     // test rules out never had a `ColumnName` leg to begin with.
     let widest = InternalLabel::Leaf(usize::MAX).label();
