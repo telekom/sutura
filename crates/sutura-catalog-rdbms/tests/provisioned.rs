@@ -686,15 +686,11 @@ mod provisioned {
             .expect("the mapping identifiers and bounds are valid")
             .read_dictionary()
             .expect_err("a description mapping cannot read another database");
-        assert!(
-            matches!(
-                &error,
-                RdbmsError::DescriptionDatabaseMismatch { table, catalog, database: connected }
-                    if table == &format!("{other_database}.{schema}.column_docs")
-                        && catalog == &other_database
-                        && connected == &database
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "description source table {other_database}.{schema}.column_docs names database {other_database}, but this reader is connected to {database}"
             ),
-            "{error}"
         );
     }
 }
