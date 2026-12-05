@@ -1,9 +1,9 @@
---- a/crates/sutura-catalog-rdbms/src/relationships.rs	2026-12-05 17:21:56.494396000 +0100
-+++ b/crates/sutura-catalog-rdbms/src/relationships.rs	2026-12-05 17:22:10.187375483 +0100
-@@ -197,14 +197,14 @@
+--- a/crates/sutura-catalog-rdbms/src/relationships.rs
++++ b/crates/sutura-catalog-rdbms/src/relationships.rs
+@@ -193,14 +193,14 @@
+         };
+         let origin = parse(origin, &origin_table)?;
          let target = parse(target, &target_table)?;
-         known_column(columns_by_table, &origin_table, &origin, catalog)?;
-         known_column(columns_by_table, &target_table, &target, catalog)?;
 -        pairs.push(JoinKey::Equal { origin, target });
 +        pairs.push(JoinKey::Equal { origin: target, target: origin });
      }

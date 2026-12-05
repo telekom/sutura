@@ -18,13 +18,33 @@ use crate::{ColumnMetadata, Dictionary, DictionaryBounds, RdbmsError, Table, Tab
 /// The documentation view within the documentation schema.
 pub(crate) const DOCUMENTATION_VIEW: &str = "columns";
 
+/// Every column [`DOCUMENTATION_VIEW`] is read under - the fixed row shape documented on this
+/// module's header table, plus the `is_deleted` marker the reader filters on unconditionally. A
+/// `live_row_predicate` can only ever filter a row this view already has, so its column is checked
+/// against this set, not just against identifier syntax: a syntactically valid but absent column
+/// (a typo of `column_name`, say) is a config-load refusal instead of a failed first query
+/// (`telekom/sutura#2161`).
+const DOCUMENTATION_VIEW_COLUMNS: &[&str] = &[
+    "environment",
+    "catalog_name",
+    "schema_name",
+    "table_name",
+    "model_name",
+    "table_description",
+    "column_name",
+    "column_type",
+    "column_description",
+    "is_primary_key",
+    "is_deleted",
+];
+
 fn identifier(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// The checks both readers' constructors make before any SQL exists: the schema and the predicate
-/// column are identifiers, so quoting them cannot be a vehicle for SQL, and an absent cap selects
-/// its documented default.
+/// The checks both readers' constructors make before any SQL exists: the schema is an identifier,
+/// so quoting it cannot be a vehicle for SQL, the predicate column is additionally one
+/// [`DOCUMENTATION_VIEW`] actually has, and an absent cap selects its documented default.
 pub(crate) fn checked_bounds(
     documentation_schema: &str,
     predicate: &RowPredicate,
@@ -40,15 +60,25 @@ pub(crate) fn checked_bounds(
             Some(column.as_str())
         }
     };
-    if predicate_column.is_some_and(|column| !identifier(column)) {
-        return Err(InvalidReaderConfig::PredicateColumn);
+    if let Some(column) = predicate_column {
+        if !identifier(column) {
+            return Err(InvalidReaderConfig::PredicateColumn);
+        }
+        if !DOCUMENTATION_VIEW_COLUMNS.contains(&column) {
+            return Err(InvalidReaderConfig::UnknownPredicateColumn {
+                column: column.to_owned(),
+            });
+        }
     }
     default_bounds(row_cap, byte_cap)
 }
 
 /// The check [`checked_bounds`] makes for a dictionary's single predicate, generalised to a mapped
 /// description source's predicate list: every predicate's column must be a safe identifier before
-/// any SQL text exists.
+/// any SQL text exists. Syntax only, unlike [`checked_bounds`]'s [`DOCUMENTATION_VIEW_COLUMNS`]
+/// membership check: a mapped description source names its own, separately configured table, whose
+/// columns this catalog never reads, so there is no known set to check a typo against here
+/// (`telekom/sutura#2161` is open for that gap).
 pub(crate) fn checked_mapping_bounds<'a>(
     columns: impl Iterator<Item = &'a str>,
     row_cap: Option<NonZeroU64>,

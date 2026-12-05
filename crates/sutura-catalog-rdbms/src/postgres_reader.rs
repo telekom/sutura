@@ -102,6 +102,10 @@ pub enum InvalidReaderConfig {
     Schema,
     #[error("the live-row predicate column is not a nonempty SQL identifier")]
     PredicateColumn,
+    /// The predicate column is a safe identifier but names no column
+    /// [`crate::documentation::DOCUMENTATION_VIEW`] actually has - a typo, not a vehicle for SQL.
+    #[error("the live-row predicate column {column:?} is not a column of the documentation view")]
+    UnknownPredicateColumn { column: String },
     #[error("a default dictionary bound is zero")]
     DefaultBound,
     /// An Oracle login's anchors hold no certificate, or one the driver cannot verify a server

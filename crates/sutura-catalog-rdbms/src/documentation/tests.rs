@@ -105,3 +105,33 @@ fn a_rows_decoded_length_counts_its_text_and_is_never_zero() {
         "prod + sales + orders + id, plus one"
     );
 }
+
+use crate::postgres_reader::{InvalidReaderConfig, RowPredicate};
+
+#[test]
+fn a_predicate_naming_a_typo_of_a_real_documentation_column_is_refused() {
+    let predicate = RowPredicate::IsNull(String::from("column_nmae"));
+    assert_eq!(
+        super::checked_bounds("documentation", &predicate, None, None),
+        Err(InvalidReaderConfig::UnknownPredicateColumn {
+            column: String::from("column_nmae")
+        }),
+        "a syntactically valid but absent column is a config-load refusal, not a failed first query"
+    );
+}
+
+#[test]
+fn a_predicate_naming_a_real_documentation_column_is_accepted() {
+    let predicate = RowPredicate::IsNull(String::from("column_name"));
+    super::checked_bounds("documentation", &predicate, None, None).unwrap();
+}
+
+#[test]
+fn a_predicate_column_that_looks_like_an_expression_is_refused_on_syntax_before_membership() {
+    let predicate = RowPredicate::IsNull(String::from("deleted_at IS NULL OR 1=1"));
+    assert_eq!(
+        super::checked_bounds("documentation", &predicate, None, None),
+        Err(InvalidReaderConfig::PredicateColumn),
+        "spaces and operators are never a bare identifier, refused before any membership check"
+    );
+}
