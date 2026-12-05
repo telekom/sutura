@@ -202,12 +202,8 @@ fn parse_one(name: &SourceName, raw: &RawDescriptionSource) -> Result<Descriptio
         .description
         .as_deref()
         .ok_or_else(|| invalid(InvalidDescriptionSource::Shape))?;
-    let column = |raw: &str, field| {
-        if raw.chars().any(char::is_whitespace) {
-            return Err(invalid(InvalidDescriptionSource::Identifier { field }));
-        }
-        ColumnName::parse(raw).map_err(|_cause| invalid(InvalidDescriptionSource::Identifier { field }))
-    };
+    let column =
+        |raw: &str, field| ColumnName::parse(raw).map_err(|_cause| invalid(InvalidDescriptionSource::Identifier { field }));
     let key_source = key_source(key, &column)?;
     let via_table = match &key_source {
         DescriptionKeySource::Via(via) => Some(&via.table),
