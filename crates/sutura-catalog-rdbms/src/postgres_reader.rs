@@ -545,12 +545,25 @@ where
     C: Connection,
 {
     for (table, required) in mapping.required_columns() {
-        let (schema, name) = crate::descriptions::schema_and_table(&table)?;
+        let parts = postgres_table_parts(&table)?;
+        if let Some(catalog) = parts.catalog {
+            let database = current_database(connection)?;
+            if catalog != database {
+                return Err(RdbmsError::DescriptionDatabaseMismatch {
+                    table: table.to_string(),
+                    catalog: catalog.to_owned(),
+                    database,
+                });
+            }
+        }
         let mut select = connection.new_statement().map_err(adbc)?;
         select
             .set_sql_query("SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2")
             .map_err(adbc)?;
-        let params = [ParamValue::Text(schema.to_owned()), ParamValue::Text(name.to_owned())];
+        let params = [
+            ParamValue::Text(parts.schema.to_owned()),
+            ParamValue::Text(parts.name.to_owned()),
+        ];
         if let Some(bound) = sutura_adbc::parameter_batch(&params).map_err(|cause| read_err(AdbcError::Parameters(cause)))? {
             select.bind(bound).map_err(adbc)?;
         }
@@ -580,6 +593,55 @@ where
         }
     }
     Ok(())
+}
+
+struct PostgresTableParts<'a> {
+    catalog: Option<&'a str>,
+    schema: &'a str,
+    name: &'a str,
+}
+
+fn postgres_table_parts(table: &sutura_domain::model::QualifiedTable) -> Result<PostgresTableParts<'_>, RdbmsError> {
+    let Some(qualifier) = table.qualifier() else {
+        return Err(RdbmsError::DescriptionTablePath {
+            table: table.to_string(),
+        });
+    };
+    let catalog = qualifier.project().map(sutura_domain::model::ProjectName::as_str);
+    Ok(PostgresTableParts {
+        catalog,
+        schema: qualifier.dataset().as_str(),
+        name: table.name().as_str(),
+    })
+}
+
+fn current_database<C>(connection: &mut C) -> Result<String, RdbmsError>
+where
+    C: Connection,
+{
+    let mut select = connection.new_statement().map_err(adbc)?;
+    select
+        .set_sql_query("SELECT current_database() AS database_name")
+        .map_err(adbc)?;
+    for batch in select.execute().map_err(adbc)? {
+        let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+        let names = batch
+            .column_by_name("database_name")
+            .and_then(|array| array.as_string_opt::<i32>())
+            .ok_or_else(|| {
+                read_err(UnexpectedColumn {
+                    column: "database_name",
+                    expected: "text",
+                })
+            })?;
+        if batch.num_rows() > 0 && names.is_valid(0) {
+            return Ok(names.value(0).to_owned());
+        }
+    }
+    Err(read_err(UnexpectedColumn {
+        column: "database_name",
+        expected: "one non-null text value",
+    }))
 }
 
 fn adbc(cause: adbc_core::error::Error) -> RdbmsError {

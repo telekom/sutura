@@ -295,6 +295,7 @@ mod oracle_provisioned {
     fn a_live_oracle_description_mapping_checks_join_columns_on_their_physical_owner() {
         let tier = Tier::here();
         let setup = tier.connect();
+        let physical_owner = tier.user.to_ascii_uppercase();
         for table in ["COLUMN_DOCS", "OBJECT_DOCS"] {
             if let Err(cause) = setup.execute(&format!("DROP TABLE \"{table}\" PURGE"), &[]) {
                 assert!(cause.to_string().contains("ORA-00942"), "{cause}");
@@ -317,7 +318,7 @@ mod oracle_provisioned {
         tier.await_read_only_snapshot(&["COLUMN_DOCS", "OBJECT_DOCS"]);
 
         let col = |name: &str| ColumnName::parse(name).expect("mapping column parses");
-        let table = |name: &str| QualifiedTable::parse(format!("{}.{}", tier.user, name)).expect("mapping table path parses");
+        let table = |name: &str| QualifiedTable::parse(format!("{physical_owner}.{name}")).expect("mapping table path parses");
         let mapping = MappedDescriptions::new(
             table("COLUMN_DOCS"),
             Some(col("CATALOG_KEY")),
@@ -342,10 +343,7 @@ mod oracle_provisioned {
             .expect_err("the parent table has no case-sensitive missing_id column");
         assert_eq!(
             error.to_string(),
-            format!(
-                "description source table {}.OBJECT_DOCS has no column missing_id named by its mapping",
-                tier.user
-            ),
+            format!("description source table {physical_owner}.OBJECT_DOCS has no column missing_id named by its mapping"),
         );
     }
 

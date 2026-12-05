@@ -181,7 +181,15 @@ impl MappedDescriptions {
 
     pub(crate) fn statement(&self, oracle: bool, limit: u64) -> String {
         let quote = |value: &str| format!("\"{value}\"");
-        let qualified_table = |table: &QualifiedTable| table.to_string().split('.').map(quote).collect::<Vec<_>>().join(".");
+        let qualified_table = |table: &QualifiedTable| {
+            let parts = table.to_string();
+            let parts = if !oracle && table.qualification() == Qualification::ProjectAndDataset {
+                parts.split('.').skip(1).collect::<Vec<_>>()
+            } else {
+                parts.split('.').collect::<Vec<_>>()
+            };
+            parts.into_iter().map(quote).collect::<Vec<_>>().join(".")
+        };
         let text = |column: &str| {
             let column = quote(column);
             if oracle { column } else { format!("{column}::text") }

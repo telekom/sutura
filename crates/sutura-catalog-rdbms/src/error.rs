@@ -145,8 +145,14 @@ pub enum RdbmsError {
     /// A mapped description source references a physical column absent from its configured table.
     #[error("description source table {table} has no column {column} named by its mapping")]
     DescriptionColumnMissing { table: String, column: String },
-    /// Description-source table paths must be schema-qualified, as required by the PostgreSQL and
-    /// Oracle metadata views used to verify their columns.
-    #[error("description source table {table} must use a schema.table path")]
+    /// A PostgreSQL description source names a catalog other than this reader's connected database.
+    #[error("description source table {table} names database {catalog}, but this reader is connected to {database}")]
+    DescriptionDatabaseMismatch {
+        table: String,
+        catalog: String,
+        database: String,
+    },
+    /// Description-source table paths must match a qualification supported by that reader.
+    #[error("description source table {table} must use a supported qualified path")]
     DescriptionTablePath { table: String },
 }

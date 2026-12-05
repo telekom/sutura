@@ -35,6 +35,7 @@ mod provisioned {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use adbc_core::{Connection as _, Statement as _};
+    use arrow_array::cast::AsArray as _;
     use sutura_adbc_postgres::{AdbcError, Channel, ConnectionTarget, Conninfo, PostgresDriver};
     use sutura_catalog_rdbms::descriptions::{MappedDescriptions, MappedKeySource, MappedPredicate, MappedTable, MappedVia};
     use sutura_catalog_rdbms::postgres_reader::{PostgresReader, RowPredicate};
@@ -130,6 +131,24 @@ mod provisioned {
         let value = std::env::var(variable).expect("the provisioned tier exports its credential");
         assert!(!value.trim().is_empty(), "the provisioned tier exported an empty credential");
         value
+    }
+
+    fn current_database(tier: &Tier) -> String {
+        let mut connection = tier.driver.connect(&tier.conninfo()).expect("the tier opens");
+        let mut query = connection.new_statement().expect("a statement allocates");
+        query
+            .set_sql_query("SELECT current_database() AS database_name")
+            .expect("the query is accepted");
+        let mut batches = query.execute().expect("the database name query runs");
+        let batch = batches
+            .next()
+            .expect("the query returns one batch")
+            .expect("the batch is readable");
+        let names = batch
+            .column_by_name("database_name")
+            .and_then(|array| array.as_string_opt::<i32>())
+            .expect("the database name is text");
+        names.value(0).to_owned()
     }
     /// Creates the documentation-schema fixture: the `columns` table and its live rows.
     ///
@@ -630,5 +649,52 @@ mod provisioned {
                 format!("description source table {table_name} has no column {missing_column} named by its mapping"),
             );
         }
+    }
+
+    #[test]
+    fn a_live_description_mapping_accepts_only_the_connected_database_qualifier() {
+        let Some(tier) = tier() else { return };
+        let schema = fresh_fixture(&tier, "description_catalog");
+        tier.run_sql(&format!(
+            "CREATE TABLE {schema}.column_docs (owner text, object_name text, field_name text, prose text)"
+        ));
+        let database = current_database(&tier);
+        let col = |name: &str| ColumnName::parse(name).expect("mapping column parses");
+        let mapping_for = |catalog: &str| {
+            MappedDescriptions::new(
+                QualifiedTable::parse(format!("{catalog}.{schema}.column_docs")).expect("qualified mapping path parses"),
+                None,
+                MappedKeySource::Direct {
+                    schema: col("owner"),
+                    table: col("object_name"),
+                },
+                col("field_name"),
+                col("prose"),
+                Vec::new(),
+            )
+        };
+        tier.reader(&schema, None, None)
+            .with_description_mapping(mapping_for(&database), None, None)
+            .expect("the mapping identifiers and bounds are valid")
+            .read_dictionary()
+            .expect("the connected database is a valid catalog qualifier");
+
+        let other_database = format!("{database}_other");
+        let error = tier
+            .reader(&schema, None, None)
+            .with_description_mapping(mapping_for(&other_database), None, None)
+            .expect("the mapping identifiers and bounds are valid")
+            .read_dictionary()
+            .expect_err("a description mapping cannot read another database");
+        assert!(
+            matches!(
+                &error,
+                RdbmsError::DescriptionDatabaseMismatch { table, catalog, database: connected }
+                    if table == &format!("{other_database}.{schema}.column_docs")
+                        && catalog == &other_database
+                        && connected == &database
+            ),
+            "{error}"
+        );
     }
 }
