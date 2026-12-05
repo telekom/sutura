@@ -8,8 +8,11 @@ use super::*;
 /// (`github.com/telekom/sutura#2138` part a, owner's finest-grain requirement).
 #[test]
 fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
+    // `bad"col`, not `bad\"col` - `ColumnName` admits a space, so a space-named field does not
+    // belong in this fixture; a quote is still refused, because it would let the quoted identifier
+    // the generator wraps it in stop being one.
     let snapshot = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -19,17 +22,17 @@ fn a_dataset_with_one_bad_field_keeps_its_good_fields() {
     assert_eq!(
         model.columns().map(|column| column.name().to_string()).collect::<Vec<_>>(),
         ["amount_cents"],
-        "the unusable field is dropped, the usable one is kept"
+        "the quoted-identifier-breaking field is dropped, the usable one is kept"
     );
     let report = catalog.last_report().expect("a load that skipped something reports it");
     assert_eq!(report.len(), 1);
     let skip = &report.skips()[0];
     assert!(
-        matches!(skip.reason(), SkipReason::InvalidColumn { column } if column == "bad col"),
+        matches!(skip.reason(), SkipReason::InvalidColumn { column } if column == "bad\"col"),
         "{:?}",
         skip.reason()
     );
-    assert_eq!(skip.label(), "bigquery__fct_order.bad col");
+    assert_eq!(skip.label(), "bigquery__fct_order.bad\"col");
 }
 
 /// A dataset's own description is unreadable; the model loads with the good fields kept and the
@@ -204,7 +207,7 @@ fn strict_mode_on_an_unmapped_platform_names_the_urn_and_platform() {
 #[test]
 fn offenders_is_bounded_by_the_default_limit() {
     let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
@@ -231,7 +234,7 @@ fn offenders_is_bounded_by_the_default_limit() {
 #[test]
 fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
     let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));

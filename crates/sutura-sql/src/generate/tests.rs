@@ -15,7 +15,7 @@ use polyglot_sql::builder::Expr;
 use polyglot_sql::expressions::{Expression, Parameter, ParameterStyle, Placeholder};
 
 use super::{
-    GenerateError, assert_placeholder_count, bucket_expression, generate, generate_key_probe, ordered_nulls_last, render,
+    GenerateError, assert_placeholder_count, bucket_expression, column, generate, generate_key_probe, ordered_nulls_last, render,
 };
 use crate::dialect::{ALL, Dialect};
 
@@ -128,6 +128,135 @@ fn the_layer_quotes_with_the_character_this_crate_declares() {
         assert!(
             sql.contains(&quoted),
             "{dialect} declares {quote:?} as its identifier quote and the layer did not use it:\n{sql}"
+        );
+    }
+}
+
+#[test]
+fn every_dialect_quotes_a_column_named_the_way_a_source_system_names_it() {
+    // `ColumnName` admits a space, a digits-only name, a leading digit and a unicode letter.
+    // `always_quote_identifiers` is supposed to make this a non-event for every dialect - proven
+    // here rather than assumed, because a dialect's own quoting code could still choke on a
+    // character the newtype no longer refuses.
+    for &dialect in ALL {
+        for name in ["Zip Code", "16630", "1st_visit", "na\u{ef}ve_caf\u{e9}"] {
+            let plan_column = PlanColumn::new(
+                TableName::parse("orders").expect("a test table is a table"),
+                ColumnName::parse(name).expect("the newtype admits this shape"),
+            );
+            let sql = render(&column(&plan_column).into_inner(), dialect)
+                .unwrap_or_else(|e| panic!("{dialect} failed to render column {name:?}: {e}"));
+            let quote = dialect.identifier_quote().character();
+            let quoted = format!("{quote}{name}{quote}");
+            assert!(
+                sql.contains(&quoted),
+                "{dialect} did not quote {name:?} as {quoted:?}:\n{sql}"
+            );
+        }
+    }
+}
+
+/// A one-metric, month-grain plan bucketed, filtered and ordered entirely on one named column -
+/// so the single plan below exercises SELECT (the bucket), GROUP BY (the same bucket), ORDER BY
+/// (the tie-break ordering includes the grouping columns) and WHERE (the two range predicates
+/// every plan carries) for that one column, in one `generate()` call.
+fn plan_bucketed_and_filtered_on(column_name: &str) -> QueryPlan {
+    let col = PlanColumn::new(
+        TableName::parse("orders").expect("a test table is a table"),
+        ColumnName::parse(column_name).expect("a test column is a column"),
+    );
+    let date = |raw: &str| Date::parse(raw).expect("a test date is a date");
+    let metric = MetricName::parse("revenue").expect("a test metric is a metric");
+    let bindings = PlanBindings::parse(
+        vec![
+            PlanFilter::new(
+                PredicateOrigin::Definition,
+                PlanPredicate::AtOrAfter {
+                    column: col.clone(),
+                    param: 0,
+                },
+            ),
+            PlanFilter::new(
+                PredicateOrigin::Definition,
+                PlanPredicate::Before {
+                    column: col.clone(),
+                    param: 1,
+                },
+            ),
+        ],
+        vec![ParamValue::Date(date("2026-06-01")), ParamValue::Date(date("2026-07-01"))],
+    )
+    .expect("two range bounds bind in placeholder order");
+    QueryPlan::new(
+        SourceName::parse("local").expect("a test source is a source"),
+        metric.clone(),
+        StatementTables::parse(TableName::parse("orders").expect("a test table is a table"), Vec::new())
+            .expect("one table is unambiguous"),
+        PlanBucket::new(ResultLabel::bucket(), Grain::Month, col),
+        Vec::new(),
+        PlanMeasure::Simple {
+            term: PlanTerm::Aggregate {
+                aggregate: Aggregate::Sum,
+                column: PlanColumn::new(
+                    TableName::parse("orders").expect("a test table is a table"),
+                    ColumnName::parse("amount_cents").expect("a test column is a column"),
+                ),
+            },
+        },
+        ResultLabel::measure(&metric),
+        bindings,
+        TimeRange::new(date("2026-06-01"), date("2026-07-01")).expect("a test range is a range"),
+    )
+}
+
+/// The end-to-end proof for every dialect `generate()` targets: a spaced, digit-led column is
+/// quoted correctly in every clause a whole statement can place it in, not just the one `column`
+/// renders on its own (`every_dialect_quotes_a_column_named_the_way_a_source_system_names_it`
+/// above). `DuckDb`, `Postgres`, `ClickHouse`, `BigQuery` and `Oracle` are the whole of
+/// [`crate::dialect::ALL`] - there is no sixth `Dialect` variant to add.
+///
+/// **`DataFusion` and Cube are evidence-based exclusions, not omissions:**
+/// - `DataFusion`'s push-down combiner (`sutura_exec_datafusion`) never sees a `ColumnName` at all -
+///   it accepts a caller's own raw SQL text against a `StatementTable`'s Arrow schema, and quoting
+///   safety there is proven by that crate's own
+///   `combine::statement::tests::names::a_column_name_holding_a_quote_is_refused_where_it_would_be_written`,
+///   independent of this newtype.
+/// - Cube's query path (`sutura_exec_cube`) sends a member name as a JSON string compared against
+///   a Cube deployment's own `/meta` answer (`sutura_exec_cube::members::refuse_absent`) - there is
+///   no SQL interpolation for a character to escape, so the property this test proves does not
+///   apply there. `sutura_catalog_cube` does parse a dimension's short name through `ColumnName`,
+///   but what it is protected FROM is unchanged by this widening: a name a Cube deployment's own
+///   metadata does not know is refused before any request is sent, the same as before.
+#[test]
+fn every_dialect_quotes_a_spaced_column_in_every_clause_a_whole_statement_places_it_in() {
+    for &dialect in ALL {
+        let plan = plan_bucketed_and_filtered_on("Zip Code");
+        let query = generate(&plan, dialect).unwrap_or_else(|e| panic!("{dialect} failed to render the plan: {e}"));
+        let sql = query.sql();
+        let quote = dialect.identifier_quote().character();
+        let quoted = format!("{quote}Zip Code{quote}");
+        let select = sql.split("FROM").next().expect("a statement has a SELECT");
+        let (group_by, rest) = sql
+            .split_once("GROUP BY")
+            .map(|(_, rest)| ("GROUP BY", rest))
+            .expect("the plan groups by its bucket");
+        let order_by_and_after = rest.split_once("ORDER BY").map_or(rest, |(_, rest)| rest);
+        assert!(
+            select.matches(&quoted).count() >= 1,
+            "{dialect} did not quote {quoted:?} in SELECT:\n{sql}"
+        );
+        assert!(
+            rest.split("ORDER BY").next().unwrap_or(rest).contains(&quoted),
+            "{dialect} did not quote {quoted:?} in {group_by}:\n{sql}"
+        );
+        assert!(
+            order_by_and_after.contains(&quoted),
+            "{dialect} did not quote {quoted:?} in ORDER BY:\n{sql}"
+        );
+        let where_clause = sql.split("WHERE").nth(1).expect("the plan's two range bounds render a WHERE");
+        assert!(
+            where_clause.matches(&quoted).count() >= 2,
+            "{dialect} did not quote {quoted:?} in both range predicates of WHERE:\n{sql}"
         );
     }
 }

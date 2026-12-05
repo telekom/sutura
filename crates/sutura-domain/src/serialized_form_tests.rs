@@ -397,7 +397,11 @@ fn a_parsed_value_serializes_the_way_it_came_and_reparses_unchanged() {
         "the generated space is not the one this test was measured on"
     );
     assert_eq!(
-        checked, 23_587,
+        // `ColumnName`'s wider grammar accepts far more of the generated space than a strict
+        // identifier does, but still refuses surrounding whitespace and the explicit
+        // `FORBIDDEN_COLUMN_RANGES` table - measured, not assumed.
+        checked,
+        24_167,
         "a different number of generated values parsed than this test was measured on, so some parser's accept set moved"
     );
 }

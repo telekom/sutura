@@ -166,6 +166,24 @@ pub enum InvalidIdentifier {
     /// message the parse of `my-project` contradicts.
     #[error("a name must not end in a hyphen, and this one does")]
     TrailingHyphen,
+    /// Contains a quote character, `.`, `\`, a control character, or a code point in the named
+    /// `FORBIDDEN_COLUMN_RANGES` table plus control characters (a byte-order mark, a zero-width
+    /// space, a bidi control, and similar invisible or direction-changing code points).
+    ///
+    /// **Only [`ColumnName`] can produce this.** Every one of these would let a quoted
+    /// identifier stop being one, split a qualified path, or render invisibly in a way a
+    /// reviewer cannot see. The way out is renaming the column at the source; no alias is
+    /// accepted, for the reason [`ColumnName`]'s own doc comment gives.
+    #[error("a column name must not contain {offending:?} - rename the column at the source")]
+    ForbiddenColumnCharacter { offending: char },
+    /// Starts or ends with whitespace.
+    ///
+    /// **Only [`ColumnName`] can produce this.** Every other identifier type trims surrounding
+    /// whitespace before parsing; a column name does not, because silently trimming would
+    /// rename a column whose source system put the space there. Whitespace elsewhere in the
+    /// name is still admitted - `Zip Code` is a legal column name.
+    #[error("a column name must not start or end with whitespace, and this one does")]
+    SurroundingWhitespace,
 }
 
 /// Whether a hyphen is a character this name may contain.
@@ -316,9 +334,129 @@ identifier_newtype! {
     TableName
 }
 
-identifier_newtype! {
-    /// The name of a column on a physical table.
-    ColumnName
+/// The name of a column on a physical table.
+///
+/// **Wider grammar than the other identifier types in this module.** Every other name here is
+/// picked by a catalog author,
+/// who can pick one that fits [`parse_identifier`]'s grammar. A column name is picked by the
+/// source system, and real sources name columns `Zip Code`, `Monthly Charges`, or just `16630`.
+/// Refusing those as `invalid_column` leaves no way out short of renaming the column at the
+/// source, which was the whole bug report.
+///
+/// So `ColumnName` is declared by hand rather than through [`identifier_newtype`], over
+/// [`parse_column_name`] rather than [`parse_identifier`]: a non-empty, length-bounded run of
+/// characters, admitting a space, a leading digit or a Unicode letter, and refusing `"`, `'`,
+/// `` ` ``, `\`, a control character, and the Unicode line/paragraph/format categories (as
+/// [`InvalidIdentifier::ForbiddenColumnCharacter`]). `sutura_sql` quotes every identifier
+/// unconditionally (`always_quote_identifiers` in `sutura_sql::generate`), so a value that
+/// passes this parser is safe to interpolate inside any of this workspace's quoting styles
+/// without escaping, and renders as something a reviewer reading the statement can actually see.
+///
+/// **`.` is refused too, under the same variant, for an unrelated reason: it is not unsafe, it
+/// is ambiguous.** [`crate::model::qualified`] splits a qualified path on `.`, so a bare column
+/// name containing one would read back as two segments instead of one name, and the source
+/// systems this crate targets do not use it in a column name either (`BigQuery` refuses it
+/// outright). Both groups exist for the same reason: to keep a `ColumnName` safe to place
+/// somewhere else - inside a quoted identifier, or inside a qualified path - without that
+/// something else having to parse it first.
+///
+/// **Leading or trailing whitespace is refused too, as [`InvalidIdentifier::SurroundingWhitespace`],
+/// but not trimmed.** Trimming would rename a column by removing part of the name the source
+/// system gave it; a space in the middle of the name, as in `Zip Code`, is unaffected.
+///
+/// **The way out for a refused column is renaming it at the source - no alias is offered.** A
+/// catalog-config rename map would be a second name to keep in step with the first, and
+/// `sutura-app`'s golden-corpus assertions strip a quoted span out of a generated statement with
+/// one toggle that is sound only because no identifier can contain a quote character; an alias
+/// that admitted one would invalidate that stripping silently rather than fail a test.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct ColumnName(String);
+
+impl ColumnName {
+    /// Parses a column name, rejecting anything that is not one. See the type's own doc comment
+    /// for the grammar and why it is wider than [`parse_identifier`]'s.
+    pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidIdentifier> {
+        parse_column_name(raw.as_ref()).map(Self)
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ColumnName {
+    type Error = InvalidIdentifier;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(raw)
+    }
+}
+
+impl core::fmt::Display for ColumnName {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Parses one column name under the wider grammar [`ColumnName`] alone admits. See its doc
+/// comment for the grammar and the reasoning.
+pub(crate) fn parse_column_name(raw: &str) -> Result<String, InvalidIdentifier> {
+    // Not trimmed, unlike `parse_name`: see `SurroundingWhitespace`. A name that is empty once
+    // trimmed (including an all-whitespace one) is still reported as `Empty`, the more useful of
+    // the two for a caller who passed nothing at all.
+    if raw.trim().is_empty() {
+        return Err(InvalidIdentifier::Empty);
+    }
+    if raw.starts_with(char::is_whitespace) || raw.ends_with(char::is_whitespace) {
+        return Err(InvalidIdentifier::SurroundingWhitespace);
+    }
+    if let Some(offending) = raw.chars().find(|c| is_forbidden_column_character(*c)) {
+        return Err(InvalidIdentifier::ForbiddenColumnCharacter { offending });
+    }
+    // Character count, not byte length: unlike `parse_identifier`'s output, this one is not
+    // necessarily ASCII.
+    let len = raw.chars().count();
+    if len > MAX_IDENTIFIER_LEN {
+        return Err(InvalidIdentifier::TooLong {
+            len,
+            limit: MAX_IDENTIFIER_LEN,
+        });
+    }
+    Ok(String::from(raw))
+}
+
+/// Invisible, direction-changing or otherwise non-printable code points [`parse_column_name`]
+/// refuses, beyond what [`char::is_control`] already covers. This is **not** the full Unicode
+/// `Cf` (format) or `Zl`/`Zp` (line/paragraph separator) category - it is the specific ranges a
+/// reviewer cannot see or whose direction they cannot trust, named explicitly so the refused set
+/// is this table, not a category this crate would otherwise have to depend on a Unicode database
+/// crate to compute.
+const FORBIDDEN_COLUMN_RANGES: &[(char, char)] = &[
+    ('\u{00AD}', '\u{00AD}'),   // soft hyphen
+    ('\u{061C}', '\u{061C}'),   // Arabic letter mark (bidi)
+    ('\u{180E}', '\u{180E}'),   // Mongolian vowel separator
+    ('\u{200B}', '\u{200F}'),   // zero-width space/joiners, LTR/RTL marks
+    ('\u{2028}', '\u{202E}'),   // line/paragraph separator, bidi embedding/override controls
+    ('\u{2060}', '\u{206F}'),   // word joiner, invisible operators, deprecated format characters
+    ('\u{FEFF}', '\u{FEFF}'),   // byte-order mark / zero-width no-break space
+    ('\u{FFF9}', '\u{FFFB}'),   // interlinear annotation controls
+    ('\u{E0000}', '\u{E007F}'), // tag characters
+];
+
+/// Is this character one [`parse_column_name`] refuses?
+///
+/// A quote character, `.` and `\` would let a quoted identifier stop being one or be read back
+/// as a path separator; a control character or a code point in [`FORBIDDEN_COLUMN_RANGES`]
+/// renders invisibly or changes direction, which is unsafe for the same reason a reviewer cannot
+/// see it either.
+fn is_forbidden_column_character(character: char) -> bool {
+    character.is_control()
+        || matches!(character, '"' | '\'' | '`' | '.' | '\\')
+        || FORBIDDEN_COLUMN_RANGES
+            .iter()
+            .any(|&(start, end)| character >= start && character <= end)
 }
 
 identifier_newtype! {
@@ -462,8 +600,8 @@ impl JoinType {
 #[cfg(test)]
 mod tests {
     use super::{
-        Aggregate, ColumnName, DimensionName, Grain, InvalidIdentifier, JoinType, MAX_IDENTIFIER_LEN, MetricName, ModelName,
-        RelationshipName, SourceName, TableName,
+        Aggregate, ColumnName, DimensionName, FORBIDDEN_COLUMN_RANGES, Grain, InvalidIdentifier, JoinType, MAX_IDENTIFIER_LEN,
+        MetricName, ModelName, RelationshipName, SourceName, TableName,
     };
 
     #[test]
@@ -488,23 +626,141 @@ mod tests {
         assert_ne!(name, ColumnName::parse("orderdate").expect("also an identifier"));
     }
 
+    // `a_quote_is_not_an_identifier` and `a_dot_is_not_part_of_a_name` assert on `ColumnName`,
+    // against `InvalidIdentifier::ForbiddenColumnCharacter` rather than `main`'s
+    // `IllegalCharacter`: `ColumnName`'s own grammar changed, not the property under test (a
+    // quote or a dot is still refused).
     #[test]
     fn a_quote_is_not_an_identifier() {
         // The injection this closes. Every name reaches SQL inside a quoted identifier, so a name
         // that can carry a quote can end the quoting and start being syntax.
         assert_eq!(
             ColumnName::parse("a\"; DROP TABLE t; --").unwrap_err(),
-            InvalidIdentifier::IllegalCharacter { offending: '"' }
+            InvalidIdentifier::ForbiddenColumnCharacter { offending: '"' }
         );
     }
 
     #[test]
     fn a_dot_is_not_part_of_a_name() {
-        // `orders.amount` is two names and a relationship, not one column. Accepting it here would
-        // let a caller name a table the model never declared.
+        // `orders.amount` is two names and a relationship, not one column. Accepting it here
+        // would let a caller name a table the model never declared.
         assert_eq!(
             ColumnName::parse("orders.amount").unwrap_err(),
-            InvalidIdentifier::IllegalCharacter { offending: '.' }
+            InvalidIdentifier::ForbiddenColumnCharacter { offending: '.' }
+        );
+    }
+
+    #[test]
+    fn a_column_name_admits_what_a_source_system_names_a_column() {
+        // Real sources name columns `Zip Code`, `Monthly Charges`, or just `16630` - none of
+        // which the other identifier types admit.
+        assert_eq!(
+            ColumnName::parse("Zip Code").expect("a space is admitted").as_str(),
+            "Zip Code"
+        );
+        assert_eq!(ColumnName::parse("16630").expect("digits-only is admitted").as_str(), "16630");
+        assert_eq!(
+            ColumnName::parse("1st_visit").expect("a leading digit is admitted").as_str(),
+            "1st_visit"
+        );
+        assert_eq!(
+            ColumnName::parse("na\u{ef}ve_caf\u{e9}")
+                .expect("a unicode letter is admitted")
+                .as_str(),
+            "na\u{ef}ve_caf\u{e9}"
+        );
+    }
+
+    #[test]
+    fn a_column_name_still_refuses_what_would_break_its_own_quoting() {
+        // The quoting characters, a backslash and a control character stay refused even under
+        // the wider grammar: a column name is still placed inside a quoted identifier, so a
+        // value that escapes its own quoting is still syntax, not data. `.` is refused too, but
+        // for the unrelated reason a qualified path splits on it, not because it is unsafe.
+        for (raw, offending) in [
+            ("a\"; DROP TABLE t; --", '"'),
+            ("a'b", '\''),
+            ("a`b", '`'),
+            ("a\\b", '\\'),
+            ("a\tb", '\t'),
+            ("orders.amount", '.'),
+        ] {
+            assert_eq!(
+                ColumnName::parse(raw).unwrap_err(),
+                InvalidIdentifier::ForbiddenColumnCharacter { offending },
+                "{raw:?} should have been refused for {offending:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_column_name_refuses_a_unicode_line_or_paragraph_separator() {
+        // Neither is `char::is_control`, so without `FORBIDDEN_COLUMN_RANGES` both would pass
+        // through as an ordinary letter would.
+        assert_eq!(
+            ColumnName::parse("a\u{2028}b").unwrap_err(),
+            InvalidIdentifier::ForbiddenColumnCharacter { offending: '\u{2028}' },
+            "U+2028 LINE SEPARATOR is in FORBIDDEN_COLUMN_RANGES"
+        );
+        assert_eq!(
+            ColumnName::parse("a\u{2029}b").unwrap_err(),
+            InvalidIdentifier::ForbiddenColumnCharacter { offending: '\u{2029}' },
+            "U+2029 PARAGRAPH SEPARATOR is in FORBIDDEN_COLUMN_RANGES"
+        );
+    }
+
+    #[test]
+    fn a_column_name_refuses_a_unicode_format_character() {
+        // Each of these renders invisibly or changes direction, so a reviewer reading a generated
+        // statement cannot see what is actually there.
+        for offending in [
+            '\u{200B}', // zero-width space
+            '\u{FEFF}', // byte-order mark / zero-width no-break space
+            '\u{202A}', // left-to-right embedding (bidi control)
+            '\u{202E}', // right-to-left override (bidi control)
+            '\u{2066}', // left-to-right isolate (bidi control)
+            '\u{2069}', // pop directional isolate (bidi control)
+        ] {
+            assert_eq!(
+                ColumnName::parse(format!("a{offending}b")).unwrap_err(),
+                InvalidIdentifier::ForbiddenColumnCharacter { offending },
+                "{offending:?} is in FORBIDDEN_COLUMN_RANGES"
+            );
+        }
+    }
+
+    #[test]
+    fn every_forbidden_column_range_is_refused_at_both_ends() {
+        // Table-driven over `FORBIDDEN_COLUMN_RANGES` itself, rather than a few hand-picked code
+        // points, so deleting a row - not just mistyping one - reddens this test.
+        for &(start, end) in FORBIDDEN_COLUMN_RANGES {
+            for offending in <[char; 2]>::from((start, end)) {
+                assert_eq!(
+                    ColumnName::parse(format!("a{offending}b")).unwrap_err(),
+                    InvalidIdentifier::ForbiddenColumnCharacter { offending },
+                    "{offending:?} (U+{:04X}) is the start or end of a FORBIDDEN_COLUMN_RANGES row",
+                    offending as u32
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_column_name_refuses_surrounding_whitespace_without_trimming_it() {
+        // Unlike `parse_name`, trimming would silently rename a column by dropping part of what
+        // the source system actually calls it. A space in the middle is unaffected - see
+        // `a_column_name_admits_what_a_source_system_names_a_column`.
+        assert_eq!(
+            ColumnName::parse(" Zip Code").unwrap_err(),
+            InvalidIdentifier::SurroundingWhitespace
+        );
+        assert_eq!(
+            ColumnName::parse("Zip Code ").unwrap_err(),
+            InvalidIdentifier::SurroundingWhitespace
+        );
+        assert_eq!(
+            ColumnName::parse("\tZip Code\n").unwrap_err(),
+            InvalidIdentifier::SurroundingWhitespace
         );
     }
 
@@ -563,12 +819,13 @@ mod tests {
     #[test]
     fn every_identifier_type_shares_one_parser() {
         // The macro exists for this: the resolver treats these names interchangeably, so a parser
-        // that differed for one of them would be a bug visible only through that one.
+        // that differed for one of them would be a bug visible only through that one. `ColumnName`
+        // is deliberately not asserted here: it has its own, wider grammar and its own parser,
+        // because it is not authored or resolved the same way the other six are.
         let bad = "a b";
         let expected = InvalidIdentifier::IllegalCharacter { offending: ' ' };
         assert_eq!(ModelName::parse(bad).unwrap_err(), expected);
         assert_eq!(TableName::parse(bad).unwrap_err(), expected);
-        assert_eq!(ColumnName::parse(bad).unwrap_err(), expected);
         assert_eq!(MetricName::parse(bad).unwrap_err(), expected);
         assert_eq!(DimensionName::parse(bad).unwrap_err(), expected);
         assert_eq!(RelationshipName::parse(bad).unwrap_err(), expected);

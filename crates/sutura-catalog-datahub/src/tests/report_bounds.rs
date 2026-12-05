@@ -5,7 +5,7 @@ use super::*;
 fn counts_tally_each_distinct_skip_reason() {
     let snapshot = Snapshot::new(
         vec![
-            dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders."),
+            dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders."),
             DatasetAspect::new(
                 String::from("odd_table"),
                 String::from("snowflake"),
@@ -19,7 +19,11 @@ fn counts_tally_each_distinct_skip_reason() {
     let catalog = over(snapshot);
     catalog.load().expect("the mapped dataset's good column still loads");
     let report = catalog.last_report().expect("a load that skipped something reports it");
-    assert_eq!(report.len(), 2, "one skip per distinct cause");
+    assert_eq!(
+        report.len(),
+        2,
+        "one skip per distinct cause (an invalid column, an unmapped platform)"
+    );
     assert_eq!(
         report.counts(),
         std::collections::BTreeMap::from([("invalid_column", 1), ("unmapped_platform", 1)]),
@@ -34,7 +38,7 @@ fn counts_tally_each_distinct_skip_reason() {
 /// rather than one shared, encounter-order queue.
 #[test]
 fn a_rare_reason_is_not_hidden_behind_a_common_one() {
-    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad col {i}")).collect();
+    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad\"col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let snapshot = Snapshot::new(
@@ -61,7 +65,7 @@ fn a_rare_reason_is_not_hidden_behind_a_common_one() {
         .count();
     assert_eq!(
         duplicate_model_offenders, 2,
-        "the rare reason's offenders are both retained, not pushed out by the common one"
+        "both duplicate_model offenders survive the 454 invalid_column skips, not pushed out by the common reason"
     );
 }
 
@@ -382,7 +386,7 @@ fn captured() -> (
 #[test]
 fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
@@ -407,8 +411,14 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
         serde_json::from_str(parsed["newly_broken"].as_str().expect("a string field")).expect("valid JSON");
     let cleared: serde_json::Value =
         serde_json::from_str(parsed["cleared"].as_str().expect("a string field")).expect("valid JSON");
-    assert_eq!(newly_broken["invalid_description"], 1, "{parsed}");
-    assert_eq!(cleared["invalid_column"], 1, "{parsed}");
+    assert_eq!(
+        newly_broken["invalid_description"], 1,
+        "a bidi control in the description is newly broken: {parsed}"
+    );
+    assert_eq!(
+        cleared["invalid_column"], 1,
+        "the quote-bearing column is cleared on refresh: {parsed}"
+    );
 }
 
 /// A refresh whose snapshot is byte-for-byte identical to the first load's stays quiet: nothing
@@ -416,14 +426,20 @@ fn a_refresh_logs_exact_newly_broken_and_cleared_counts() {
 #[test]
 fn an_identical_refresh_stays_quiet() {
     let mut catalog = over(Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     ));
-    catalog.load().expect("the first load skips the one bad column");
+    catalog.load().expect("the first load skips the one quote-bearing column");
+    let first_report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(
+        first_report.counts().get("invalid_column"),
+        Some(&1),
+        "the quote-bearing column is the one thing skipped by the first load: {first_report:?}"
+    );
 
     catalog.reader.0 = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "bad col"], "Net revenue orders.")],
+        vec![dataset("fct_order", &["amount_cents", "bad\"col"], "Net revenue orders.")],
         Vec::new(),
         Vec::new(),
     );
@@ -435,7 +451,7 @@ fn an_identical_refresh_stays_quiet() {
     let rendered = sink.contents();
     assert!(
         !rendered.contains("DataHub catalog refresh skips changed"),
-        "an identical refresh should not be logged as a change: {rendered}"
+        "an identical refresh of the same quote-bearing skip should not be logged as a change: {rendered}"
     );
 }
 
@@ -448,7 +464,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
     let mut catalog = over(Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "first bad col"],
+            &["amount_cents", "first bad\"col"],
             "Net revenue orders.",
         )],
         Vec::new(),
@@ -459,7 +475,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
     catalog.reader.0 = Snapshot::new(
         vec![dataset(
             "fct_order",
-            &["amount_cents", "second bad col"],
+            &["amount_cents", "second bad\"col"],
             "Net revenue orders.",
         )],
         Vec::new(),
@@ -494,8 +510,8 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("second bad col")),
-        "{parsed}"
+            .any(|v| v.as_str().unwrap_or("").contains("second bad\"col")),
+        "the newly offending quoted column is named among the new examples: {parsed}"
     );
     let cleared_examples: serde_json::Value =
         serde_json::from_str(parsed["cleared_examples"].as_str().expect("a string field")).expect("valid JSON");
@@ -504,8 +520,8 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
             .as_array()
             .expect("an array field")
             .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("first bad col")),
-        "{parsed}"
+            .any(|v| v.as_str().unwrap_or("").contains("first bad\"col")),
+        "the cleared quoted column from the first load is named among the cleared examples: {parsed}"
     );
 }
 
@@ -516,7 +532,7 @@ fn a_refresh_that_swaps_the_offending_column_under_an_unchanged_count_is_logged(
 #[test]
 fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() {
     let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
@@ -562,7 +578,7 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
     assert!(
         offenders[0].contains("urn:li:dataset:(urn:li:dataPlatform:bigquery,fct_order,PROD)")
             && offenders[0].contains("(bigquery)")
-            && offenders[0].contains("bad col 0")
+            && offenders[0].contains("bad\"col 0")
             && offenders[0].contains("is not a usable identifier"),
         "each offender line names the urn (not just the derived label), platform, element path \
          and reason: {}",
@@ -577,7 +593,7 @@ fn a_startup_log_lists_counts_offenders_and_a_more_marker_when_over_the_bound() 
 #[test]
 fn a_startup_log_also_lines_one_entry_per_offender_bounded() {
     let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
-        .map(|i| format!("bad col {i}"))
+        .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
@@ -603,7 +619,10 @@ fn a_startup_log_also_lines_one_entry_per_offender_bounded() {
     );
     let first: serde_json::Value =
         serde_json::from_str(per_offender_lines[0]).expect("each per-offender line is one JSON object");
-    assert_eq!(first["reason"], "invalid_column", "{first}");
+    assert_eq!(
+        first["reason"], "invalid_column",
+        "a quote-bearing column name's offender line names its reason: {first}"
+    );
     assert!(
         first["skip"]
             .as_str()
