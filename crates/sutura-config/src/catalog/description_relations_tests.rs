@@ -256,3 +256,22 @@ fn on_invalid_description_on_a_catalog_reference_is_refused_as_shape() {
     let text = format!("{text}    descriptions_from:\n      - catalog: documentation\n        on_invalid_description: omit\n");
     assert_description_error(load(&text), &InvalidDescriptionSource::Shape);
 }
+
+/// A description key column follows `ColumnName` exactly, same as the rdbms predicate column -
+/// `telekom/sutura#2162`. A space in the middle of the name, as a real source gives a column
+/// called `Zip Code`, is admitted rather than refused by an extra whitespace check this source
+/// alone used to run before `ColumnName::parse`.
+#[test]
+fn a_description_key_column_with_a_space_is_accepted() {
+    let text = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let text = format!(
+        "{text}    descriptions_from:\n      - connection: {{host: 127.0.0.1, port: 5432, database: docs, user: reader, password_file: /run/secrets/docs, transport_mode: plaintext}}\n        table: inventory.column_docs\n        key: {{schema: owner, table: object_name, column: \"Zip Code\"}}\n        description: prose\n"
+    );
+    let settings = load(&text).expect("a key.column containing a space loads");
+    let entry = settings.catalogs().each().next().unwrap();
+    let crate::catalog::rdbms::DescriptionSource::Table(mapping) = entry.rdbms().unwrap().descriptions_from().first().unwrap()
+    else {
+        panic!("a mapping")
+    };
+    assert_eq!(mapping.column_key().as_str(), "Zip Code");
+}
