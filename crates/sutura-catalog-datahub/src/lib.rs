@@ -118,7 +118,7 @@ pub use convert::{MODEL_NAME_LIMIT, model_name};
 pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 pub use scope::ScopeFilterError;
 
-use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+use sutura_domain::capabilities::{DeclarableKind, DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
 use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
 use sutura_domain::definitions::NotDigestible;
@@ -454,35 +454,49 @@ impl<R: AspectReader> DataHubCatalog<R> {
     }
 
     /// The declaration pinned by an actual load - `github.com/telekom/sutura#2151`, generalising
-    /// `#2142`'s zero-model special case to the three otherwise-unconditional kinds individually.
+    /// `#2142`'s zero-model special case to `Descriptions` and `Relationships` individually.
     ///
     /// `<Self as SemanticCatalog>::capabilities` names `Structure`, `Descriptions` and
     /// `Relationships` unconditional because a healthy `DataHub` deployment carries all three, but
     /// "unconditional" is that declaration's claim about the adapter, not a guarantee about any one
-    /// load - a deployment can hold models with no cross-model relationship, or (the `#2142` case)
-    /// find no loadable dataset at all. Each of the three is checked here against what THIS load's
-    /// own `definitions`/`knowledge` actually produced ([`MetadataCapabilities::produced`]): one
-    /// carried stays unconditional, one absent drops to may-provide. Pinning a kind unconditional
-    /// that the bundle does not carry is exactly the `Unprovided` refusal `#2151` reports; declaring
-    /// every kind may-provide unconditionally would hide the day this adapter stops producing
-    /// `Structure` or `Descriptions` for a reason worth a defect, which is why the demotion is
-    /// per-kind and per-load rather than a second static declaration.
+    /// load - a deployment can hold models with every description empty, or no cross-model
+    /// relationship at all, or (the `#2142` case) find no loadable dataset at all. `Descriptions`
+    /// and `Relationships` are each checked here against what THIS load's own
+    /// `definitions`/`knowledge` actually produced ([`MetadataCapabilities::produced`]): one
+    /// carried stays unconditional, one absent drops to may-provide. **That demotion is the limit of
+    /// this function**: a load that stops producing descriptions or relationships for a reason
+    /// worth a defect is no longer caught here - only a regression in `Structure` still is.
+    ///
+    /// `Structure` is pinned unconditional whenever `definitions` holds at least one model,
+    /// decided from `definitions.models()` directly rather than through the same `produced`/
+    /// `carried` check used for the other two: `Structure` is carried precisely when a model
+    /// loaded ([`sutura_domain::capabilities`]'s private `carried` function defines it that way),
+    /// so routing it through that check too would make its unconditional-ness track whatever that
+    /// function already agrees with - a future change that decouples the two (a model loaded but
+    /// `produced` stops reporting `Structure` for it) would then silently demote `Structure`
+    /// alongside the kind that broke, rather than tripping `checked_against`'s `Unprovided`
+    /// refusal. Deciding it independently keeps that refusal live.
     ///
     /// Shares [`REQUIRED_OR_MAY_PROVIDE`] with [`Self::capabilities`] rather than naming the eight
     /// kinds twice - a ninth kind added to one without the other would silently narrow whichever
     /// was missed.
     fn pin_capabilities(definitions: &Definitions, knowledge: &Knowledge) -> MetadataCapabilities {
-        const UNCONDITIONAL_CANDIDATES: [DefinitionKind; 3] = [
-            DefinitionKind::Structure,
-            DefinitionKind::Descriptions,
-            DefinitionKind::Relationships,
-        ];
+        const DEMOTABLE_CANDIDATES: [DefinitionKind; 2] = [DefinitionKind::Descriptions, DefinitionKind::Relationships];
 
         let produced = MetadataCapabilities::produced(definitions, knowledge);
-        let carried = |kind: DefinitionKind| produced.declares(sutura_domain::capabilities::DeclarableKind::Definition(kind));
+        let carried = |kind: DefinitionKind| produced.declares(DeclarableKind::Definition(kind));
+        let has_structure = !definitions.models().is_empty();
 
-        let unconditional = DefinitionCapabilities::of(UNCONDITIONAL_CANDIDATES.into_iter().filter(|kind| carried(*kind)));
-        let conditional = UNCONDITIONAL_CANDIDATES.into_iter().filter(|kind| !carried(*kind));
+        let unconditional = DefinitionCapabilities::of(
+            DEMOTABLE_CANDIDATES
+                .into_iter()
+                .filter(|kind| carried(*kind))
+                .chain(has_structure.then_some(DefinitionKind::Structure)),
+        );
+        let conditional = DEMOTABLE_CANDIDATES
+            .into_iter()
+            .filter(|kind| !carried(*kind))
+            .chain((!has_structure).then_some(DefinitionKind::Structure));
         MetadataCapabilities::of(
             unconditional
                 .and_may_provide(conditional)
@@ -730,11 +744,13 @@ where
         // SemanticCatalog>::capabilities` is this adapter's aspirational declaration, not a
         // promise about any one load - a zero-model deployment (`#2142`) and a models-with-no-
         // relationship deployment (`#2151`) both carry less than that. `Self::pin_capabilities`
-        // checks each otherwise-unconditional kind against what THIS load actually produced and
+        // checks `Descriptions` and `Relationships` against what THIS load actually produced and
         // demotes the ones absent to may-provide, so `assemble_weighted`'s fidelity check
-        // (`sutura-app/src/assemble.rs`) sees a declaration this bundle matches either way. A load
-        // that kept every kind still pins the fully unconditional declaration, so a real adapter
-        // defect is still caught there.
+        // (`sutura-app/src/assemble.rs`) sees a declaration this bundle matches either way; a
+        // regression in either of those two kinds alone is not caught here, only its absence is
+        // tolerated. `Structure` is decided from whether a model loaded at all, not from what was
+        // produced for it, so a load that kept its models still pins `Structure` unconditional and
+        // a genuine `Structure` regression is still an `Unprovided` refusal.
         let capabilities = Self::pin_capabilities(&definitions, &knowledge);
         PinnedDefinitions::pin(
             self.version.clone(),

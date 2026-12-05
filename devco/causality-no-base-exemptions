@@ -768,4 +768,3 @@ equals_and_angle_brackets_are_escaped # crates/sutura-catalog-datahub/src/http/q
 a_query_over_the_length_limit_is_a_typed_refusal_not_a_request # crates/sutura-catalog-datahub/src/http/query/tests.rs, new in #2144; tests a module absent on main, so the base run has no result
 the_platform_query_allow_list_includes_platform_instances_platforms # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
 the_dataset_query_assembled_from_settings_names_every_written_scope_filter # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
-models_with_zero_relationships_pin_a_declaration_their_own_content_satisfies # names tests/models_no_relationships.rs, declared by `mod models_no_relationships;` in this branch's tests.rs; the base run reverts tests.rs, so the module is not compiled there

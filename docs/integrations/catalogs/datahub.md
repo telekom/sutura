@@ -103,11 +103,15 @@ that bound is not reconstructable, only that there were more.
 zero models, rather than refusing composition over a declaration this empty load could not keep.
 The same holds one level down: a load that keeps models but finds no relationship between any of
 them - a deployment with datasets but no cross-model link - also starts rather than refusing
-(`github.com/telekom/sutura#2151`). `Structure`, `Descriptions` and `Relationships` are each
-checked against what that load actually produced; only the kinds genuinely absent from this load
-are declared may-provide, so a deployment that keeps `Structure` and `Descriptions` but carries no
-`Relationships` stays unconditional on the two it still has - it is not the all-or-nothing
-zero-model declaration reused for a partial load. `sutura catalog-status` and the status route
+(`github.com/telekom/sutura#2151`). `Relationships` (and `Descriptions`, if a load legitimately
+carries none) are taken from what that load actually produced and declared may-provide when
+absent, so a deployment that keeps `Structure` and `Descriptions` but carries no `Relationships`
+stays unconditional on the two it still has - it is not the all-or-nothing zero-model declaration
+reused for a partial load. **The limit**: this is tolerance, not a regression check - a load that
+stops producing `Relationships` or `Descriptions` for a reason worth a defect is demoted the same
+as a deployment that genuinely has none, and nothing here catches that. `Structure` stays the one
+kind decided independently of what the load produced (from whether any model loaded at all), so a
+regression that stops producing `Structure` is still refused. `sutura catalog-status` and the status route
 always report the top-level model count and the
 counts by drop reason. **Two limits on that top-level count**: several `datahub` catalogs mixed
 with other kinds (`github.com/telekom/sutura#2147`) each get their own per-catalog entry, naming
