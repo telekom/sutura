@@ -7197,8 +7197,12 @@ its own, narrower capability - see the architecture decision.
 <code>SkippedElement</code> is a plain-string type rather than any adapter's own newtype, which is what lets
 a status route or <code>describe_catalog</code> sum across catalog kinds without depending on
 <code>sutura-catalog-datahub</code> from here - the domain depends on nothing outside it.</p>
-<h3 id="use-merged_offender_limit"><code>use MERGED_OFFENDER_LIMIT</code><a class="headerlink" href="#use-merged_offender_limit" title="Permanent link">&para;</a></h3>
-<p>The most offenders a merged <code>CatalogLoadStatus</code> keeps, however many catalogs it folds.</p>
+<h3 id="use-merged_offender_limit_per_reason"><code>use MERGED_OFFENDER_LIMIT_PER_REASON</code><a class="headerlink" href="#use-merged_offender_limit_per_reason" title="Permanent link">&para;</a></h3>
+<p>The most offenders a merged <code>CatalogLoadStatus</code> keeps for any single reason code.</p>
+<p>However many catalogs are folded - replaces a flat shared cap across every reason
+(<code>github.com/telekom/sutura#2152</code> part b), for the same reason a single-catalog
+<code>sutura_catalog_datahub::report::LoadReport</code> retains per reason rather than in one shared
+queue.</p>
 <h3 id="use-percatalogstatus"><code>use PerCatalogStatus</code><a class="headerlink" href="#use-percatalogstatus" title="Permanent link">&para;</a></h3>
 <p>One named catalog's own <code>CatalogLoadStatus</code>, kept apart from the merged aggregate.</p>
 <p><code>github.com/telekom/sutura#2142</code>'s follow-up: a deployment mixing more than one catalog <em>kind</em>
