@@ -20,6 +20,7 @@ use crate::document::{
 };
 use crate::{AspectReader, DataHubCatalog, DataHubError, SkipReason};
 
+mod report_bounds;
 mod scope_filters;
 mod skip_and_report;
 mod zero_model_load;

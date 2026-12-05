@@ -115,7 +115,9 @@ use parking_lot::Mutex;
 
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
-pub use report::{DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
+pub use report::{
+    DEFAULT_OFFENDER_LIMIT, ElementPath, LoadReport, OFFENDERS_PER_REASON, Platform, RawUrn, Skip, SkipReason, SkippedEntity,
+};
 pub use scope::ScopeFilterError;
 
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};

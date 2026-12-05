@@ -368,15 +368,24 @@ impl core::fmt::Display for Skip {
 /// "bounded offender list", not a configurable one.
 pub const DEFAULT_OFFENDER_LIMIT: usize = 20;
 
+/// The most retained examples kept for any single [`SkipReason::code`].
+///
+/// `github.com/telekom/sutura#2152` part b. Grouping by reason before truncating is what keeps a
+/// rare reason (two `duplicate_model`) from being pushed out of the retained examples by a common
+/// one (454 `invalid_column`): each reason gets its own slice of the bound rather than one shared,
+/// encounter-order queue.
+pub const OFFENDERS_PER_REASON: usize = 5;
+
 /// Every element [`DataHubCatalog::assemble`](crate::DataHubCatalog) dropped while keeping the
 /// rest of the bundle, in non-strict mode.
 ///
 /// Storage is bounded, not a mirror of every skip ever seen: `total` and `counts` are exact
 /// tallies kept as plain numbers, so a catalog with a thousand bad columns still reports 1000
 /// against `invalid_column` precisely. The `Skip` detail itself - entity, platform, element, the full
-/// label - is retained for at most [`DEFAULT_OFFENDER_LIMIT`] examples, so holding the report for
-/// the life of the catalog (`last_report`) costs a bounded amount of memory regardless of how
-/// dirty the source catalog is.
+/// label - is retained for at most [`OFFENDERS_PER_REASON`] examples *per distinct reason code*, so
+/// holding the report for the life of the catalog (`last_report`) costs a bounded amount of memory
+/// regardless of how dirty the source catalog is, and a reason with few offenders is never crowded
+/// out by one with many.
 ///
 /// Read back after `SemanticCatalog::load` via
 /// [`DataHubCatalog::last_report`](crate::DataHubCatalog::last_report) - a status route or an MCP
@@ -390,8 +399,10 @@ pub struct LoadReport {
 
 impl LoadReport {
     /// Wraps the skips an [`crate::DataHubCatalog::assemble`] run collected. `skips` itself is
-    /// transient - `counts` is tallied from all of it, but only the first
-    /// [`DEFAULT_OFFENDER_LIMIT`] defects survive as `examples` into the stored report.
+    /// transient - `counts` is tallied from all of it, but `examples` keeps at most
+    /// [`OFFENDERS_PER_REASON`] skips per distinct [`SkipReason::code`], in encounter order within
+    /// each reason, so every reason that occurred is represented rather than only the first one
+    /// encountered overall.
     ///
     /// A dataset a declared scope filter excluded ([`SkipReason::OutOfScope`]) is counted under
     /// its own reason but is not a defect: it is left out of `total` and of `examples`, so an
@@ -402,12 +413,20 @@ impl LoadReport {
         for skip in &skips {
             *counts.entry(skip.reason.code()).or_insert(0) += 1;
         }
-        let mut examples: Vec<Skip> = skips
-            .into_iter()
-            .filter(|skip| !matches!(skip.reason, SkipReason::OutOfScope))
-            .collect();
-        let total = examples.len();
-        examples.truncate(DEFAULT_OFFENDER_LIMIT);
+        let mut kept_per_reason: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut examples: Vec<Skip> = Vec::new();
+        let mut total = 0_usize;
+        for skip in skips {
+            if matches!(skip.reason, SkipReason::OutOfScope) {
+                continue;
+            }
+            total += 1;
+            let kept = kept_per_reason.entry(skip.reason.code()).or_insert(0);
+            if *kept < OFFENDERS_PER_REASON {
+                examples.push(skip);
+                *kept += 1;
+            }
+        }
         Self { total, counts, examples }
     }
 
@@ -422,7 +441,8 @@ impl LoadReport {
         self.total
     }
 
-    /// The retained example skips: at most [`DEFAULT_OFFENDER_LIMIT`], regardless of [`Self::len`].
+    /// The retained example skips: at most [`OFFENDERS_PER_REASON`] per distinct reason code,
+    /// regardless of [`Self::len`].
     #[must_use]
     pub fn skips(&self) -> &[Skip] {
         &self.examples
@@ -436,7 +456,7 @@ impl LoadReport {
     }
 
     /// The first `limit` retained examples, for a bounded offender list. `limit` can narrow the
-    /// retention further for display but never widen it past [`DEFAULT_OFFENDER_LIMIT`] - skips
+    /// retention further for display but never widen it past what [`Self::new`] retained - skips
     /// beyond that were never kept in the first place.
     #[must_use]
     pub fn offenders(&self, limit: usize) -> &[Skip] {
@@ -487,7 +507,8 @@ impl LoadReport {
     /// out, or changed reason.
     ///
     /// The per-reason deltas are always exact. The `new`/`changed`/`cleared` example lines are
-    /// best-effort, drawn only from each report's retained [`DEFAULT_OFFENDER_LIMIT`] examples: a
+    /// best-effort, drawn only from each report's retained examples (at most [`OFFENDERS_PER_REASON`]
+    /// per reason code): a
     /// skip that persists outside both reports' retained examples contributes to the counts above
     /// but is named in none of the three lists - and so cannot by itself trigger a log line here,
     /// since its own swap (if any) is invisible past the retention bound.
@@ -557,7 +578,7 @@ impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
     /// `total`, `counts` and `offenders` are read off this report into that shape, so
     /// `DataHubCatalog::load_status` and any future caller of this conversion cannot disagree about
     /// the reduction. `offenders` comes from [`LoadReport::skips`], which is already bounded at
-    /// [`DEFAULT_OFFENDER_LIMIT`] - this reduction widens nothing, it only renders each retained
+    /// [`OFFENDERS_PER_REASON`] per reason code - this reduction widens nothing, it only renders each retained
     /// [`Skip`] as the adapter-agnostic [`sutura_domain::pinned::SkippedElement`] shape.
     fn from(report: &LoadReport) -> Self {
         let offenders = report
