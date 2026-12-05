@@ -2851,7 +2851,7 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td><code>platform_instances</code></td>
 <td>map</td>
 <td>none</td>
-<td>Each DataHub platform name, mapped to its own instance-token-to-<code>sources:</code>-alias map - <code>github.com/telekom/sutura#2141</code>/<code>#2146</code>. Keyed by <code>(platform, instance)</code> so the same instance token resolves on its own platform only. An alias that <code>sources:</code> does not declare, an empty map at either level, an instance with no source, and a blank platform or instance token all stop startup.</td>
+<td>Each DataHub platform name, mapped to its own instance-token-to-<code>sources:</code>-alias map - <code>github.com/telekom/sutura#2141</code>/<code>#2146</code>. Keyed by <code>(platform, instance)</code> so the same instance token resolves on its own platform only. An alias that <code>sources:</code> does not declare, an empty map at either level, an instance with no source, and a blank platform or instance token all stop startup. Its outer keys widen the server-side query and the bindable platform set the same way <code>platforms</code> does - <code>github.com/telekom/sutura#2153</code>: a catalog writing <code>platform_instances:</code> alone, with no <code>platforms:</code> key at all, does not fall back to the single-platform default described below. A 3-part (non-instance-qualified) table path on one of those platforms still has no binding and is skipped as <code>unmapped_platform</code>; a deployment names <code>platforms:</code> for that platform too when it has non-instance-qualified tables to bind.</td>
 </tr>
 <tr>
 <td><code>deadline_seconds</code></td>
@@ -3058,18 +3058,25 @@ catalog <code>name</code> is also the name of the BigQuery source that the model
 </tr>
 </tbody>
 </table>
-<p>A model is bound to the source that <code>platforms</code> maps its platform to. Without <code>platforms</code>, every
-model must be on the <code>bigquery</code> platform, and sutura binds it to the source whose alias is the
-catalog <code>name</code>. A model on a platform that is not mapped is refused at load, by name.
-The <a href="../../../examples/federated/">federated</a> example maps <code>postgres</code> and <code>clickhouse</code>.</p>
+<p>A model is bound to the source that <code>platforms</code> or <code>platform_instances</code> maps its platform to.
+Without either key, every model must be on the <code>bigquery</code> platform, and sutura binds it to the
+source whose alias is the catalog <code>name</code>. That single-platform default applies only when both
+keys are empty; a catalog declaring <code>platform_instances:</code> alone withholds it, so a <code>bigquery</code>
+dataset such a catalog did not otherwise map is skipped as <code>unmapped_platform</code> rather than
+silently defaulting to the catalog <code>name</code> (<code>github.com/telekom/sutura#2153</code>). Declaring
+<code>platform_instances:</code> for a platform binds only that platform's instance-qualified (4-part) table
+paths; a deployment still declares <code>platforms:</code> for that platform to bind its non-instance-qualified
+(3-part) paths. A model on a platform that is not mapped is skipped as <code>unmapped_platform</code> (refused under
+<code>strict: true</code>). The
+<a href="../../../examples/federated/">federated</a> example maps <code>postgres</code> and <code>clickhouse</code>.</p>
 <p>DataHub's own platform-instance naming (<code>github.com/telekom/sutura#2141</code>) writes a dataset's table
 path as <code>&lt;instance&gt;.&lt;db&gt;.&lt;schema&gt;.&lt;table&gt;</code> - one segment more than a table path otherwise carries.
 That leading segment is looked up in <code>platform_instances</code> and stripped before the rest of the path
 is parsed; the model is then bound to the source <code>platform_instances</code> names for that instance, not
 to <code>platforms</code>. There is no <code>database:</code> setting here - the <code>&lt;db&gt;</code> segment comes from the dataset's
 own urn, read as written, never from a config key. An instance segment with no <code>platform_instances</code>
-entry is dropped under its own reason (named by the instance) rather than the generic "not a usable
-table path" - <code>strict: true</code> refuses it by name instead.</p>
+entry is skipped as <code>unmapped_platform_instance</code> (refused under <code>strict: true</code>), named by the
+instance, rather than the generic "not a usable table path".</p>
 <p>A model is named by its platform and the whole path of its dataset, joined by <code>__</code>, with <code>_</code> for
 each character a model name refuses. The dataset <code>acme-prod.sales.orders</code> on <code>bigquery</code> is the
 model <code>bigquery__acme_prod__sales__orders</code>. A platform-instance dataset keeps its instance token in
