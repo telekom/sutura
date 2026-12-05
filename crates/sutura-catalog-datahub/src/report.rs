@@ -676,7 +676,7 @@ mod tests {
     /// silently under-counting, the same guard `skip_reason_variant_count_matches_the_named_constant`
     /// gives the enum itself.
     #[test]
-    fn a_merged_totals_reason_count_is_bounded_by_the_enums_own_shape() {
+    fn a_reports_reason_count_is_bounded_by_the_enums_own_shape() {
         use super::{LoadReport, Skip, SkippedEntity};
         use sutura_domain::model::{ColumnName, DimensionName, ModelName};
 
