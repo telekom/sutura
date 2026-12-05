@@ -95,6 +95,9 @@ fn a_quoted_mixed_case_column_keeps_its_case() {
 #[test]
 fn a_leading_underscore_still_folds() {
     assert_eq!(super::quoted("_env"), "\"_ENV\"");
+    // Two leading underscores are no different: the fold condition reads every character,
+    // not just the first, so it must not stop folding here either.
+    assert_eq!(super::quoted("__pkg_version"), "\"__PKG_VERSION\"");
 }
 
 #[test]
