@@ -146,7 +146,8 @@ dataset such a catalog did not otherwise map is skipped as `unmapped_platform` r
 silently defaulting to the catalog `name` (`github.com/telekom/sutura#2153`). Declaring
 `platform_instances:` for a platform binds only that platform's instance-qualified (4-part) table
 paths; a deployment still declares `platforms:` for that platform to bind its non-instance-qualified
-(3-part) paths. A model on a platform that is not mapped is refused at load, by name. The
+(3-part) paths. A model on a platform that is not mapped is skipped as `unmapped_platform` (refused under
+`strict: true`). The
 [federated](../../examples/federated.md) example maps `postgres` and `clickhouse`.
 
 DataHub's own platform-instance naming (`github.com/telekom/sutura#2141`) writes a dataset's table

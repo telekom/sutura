@@ -288,14 +288,14 @@ mod tests {
     /// `github.com/telekom/sutura#2153`'s fix must name as `unmapped_platform`.
     fn standalone_bigquery_dataset() -> serde_json::Value {
         json!({
-            "urn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,orphan,PROD)",
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,proj.ds.orphan,PROD)",
             "schemaMetadata": { "value": { "fields": [{"fieldPath": "id"}] } },
             "datasetProperties": { "value": { "description": "Named by neither platforms nor platform_instances." } },
         })
     }
 
     fn standalone_bigquery_urn() -> &'static str {
-        "urn:li:dataset:(urn:li:dataPlatform:bigquery,orphan,PROD)"
+        "urn:li:dataset:(urn:li:dataPlatform:bigquery,proj.ds.orphan,PROD)"
     }
 
     /// `read()`'s three page requests: the dataset page carries both datasets, the relationship and
@@ -343,10 +343,11 @@ mod tests {
     /// standalone `bigquery` dataset as `unmapped_platform` rather than silently binding it to the
     /// catalog's own name - `github.com/telekom/sutura#2153`.
     ///
-    /// RED/GREEN: on base, `platforms()` is empty here, so the buggy default binds the bigquery
-    /// dataset to the catalog's own name instead of skipping it - `counts.unmapped_platform` reads
-    /// `0`, not `1` - RED. GREEN is this test as written, and the captured dataset-list request
-    /// names `postgres` only, never `bigquery`.
+    /// RED/GREEN: `proj.ds.orphan` is a plain 3-part `<db>.<schema>.<table>` path, so it parses as a
+    /// table like any other - on base, `platforms()` is empty here, so the buggy default binds it to
+    /// the catalog's own `bigquery` source instead of skipping it: `counts.unmapped_platform` reads
+    /// `0`, not `1`, and `total` counts 2 loaded models, not 1 - RED. GREEN is this test as written,
+    /// and the captured dataset-list request names `postgres` only, never `bigquery`.
     #[test]
     fn platform_instances_alone_binds_postgres_and_skips_the_unmapped_bigquery_dataset() {
         let case = "catalog-status-instances-only";
@@ -365,11 +366,27 @@ mod tests {
         assert_eq!(reply.status, 200, "{}", reply.body);
         let body = reply.json();
         assert_eq!(
+            body["total"],
+            json!(1),
+            "the instance-qualified postgres dataset must be the one and only model bound: {body}"
+        );
+        assert_eq!(
             body["counts"]["unmapped_platform"],
             json!(1),
             "the standalone bigquery dataset must be the one and only unmapped_platform skip: {body}"
         );
+        assert!(
+            body["counts"]
+                .get("unmapped_platform_instance")
+                .is_none_or(|count| count == &json!(0)),
+            "no instance-qualified path here lacks an entry, so nothing is unmapped_platform_instance: {body}"
+        );
         let offenders = body["offenders"].as_array().expect("the detail route carries offenders");
+        assert_eq!(
+            offenders.len(),
+            1,
+            "the bigquery dataset must be the only offender - the postgres dataset bound, it did not skip: {body}"
+        );
         assert!(
             offenders.iter().any(|offender| {
                 offender["reason"] == json!("unmapped_platform") && offender["urn"] == json!(standalone_bigquery_urn())
