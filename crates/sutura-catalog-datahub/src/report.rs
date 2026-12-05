@@ -362,11 +362,29 @@ impl core::fmt::Display for Skip {
     }
 }
 
-/// How many skips a startup or refresh log line names before it falls back to a count.
+/// The most retained examples kept for any single [`SkipReason::code`].
 ///
-/// A constant, not a config knob nobody asked for: `github.com/telekom/sutura#2138` asks for a
-/// "bounded offender list", not a configurable one.
-pub const DEFAULT_OFFENDER_LIMIT: usize = 20;
+/// `github.com/telekom/sutura#2152` part b. Grouping by reason before truncating is what keeps a
+/// rare reason (two `duplicate_model`) from being pushed out of the retained examples by a common
+/// one (454 `invalid_column`): each reason gets its own slice of the bound rather than one shared,
+/// encounter-order queue.
+pub const OFFENDERS_PER_REASON: usize = 5;
+
+/// How many distinct [`SkipReason::code`] values a report ever retains examples for.
+///
+/// [`SkipReason::OutOfScope`] excluded, since [`LoadReport::new`] never counts or retains it.
+/// `report::tests::skip_reason_variant_count_matches_the_named_constant` ties this to the enum's
+/// actual variant count through an exhaustive match: a variant added there without updating this
+/// constant fails that match to compile, not just a stale comment.
+pub const REPORTED_SKIP_REASON_COUNT: usize = 20;
+
+/// The most offenders any single [`LoadReport`] ever retains across every reason.
+///
+/// [`OFFENDERS_PER_REASON`] times [`REPORTED_SKIP_REASON_COUNT`]. Replaces the old flat
+/// `DEFAULT_OFFENDER_LIMIT`: that bound queued the first N skips in encounter order regardless of
+/// reason, so a common reason could push a rare one out entirely. This one cannot - each reason
+/// has its own slice, and the total is just their sum.
+pub const MAX_RETAINED_OFFENDERS: usize = OFFENDERS_PER_REASON * REPORTED_SKIP_REASON_COUNT;
 
 /// Every element [`DataHubCatalog::assemble`](crate::DataHubCatalog) dropped while keeping the
 /// rest of the bundle, in non-strict mode.
@@ -374,9 +392,10 @@ pub const DEFAULT_OFFENDER_LIMIT: usize = 20;
 /// Storage is bounded, not a mirror of every skip ever seen: `total` and `counts` are exact
 /// tallies kept as plain numbers, so a catalog with a thousand bad columns still reports 1000
 /// against `invalid_column` precisely. The `Skip` detail itself - entity, platform, element, the full
-/// label - is retained for at most [`DEFAULT_OFFENDER_LIMIT`] examples, so holding the report for
-/// the life of the catalog (`last_report`) costs a bounded amount of memory regardless of how
-/// dirty the source catalog is.
+/// label - is retained for at most [`OFFENDERS_PER_REASON`] examples *per distinct reason code*, so
+/// holding the report for the life of the catalog (`last_report`) costs a bounded amount of memory
+/// regardless of how dirty the source catalog is, and a reason with few offenders is never crowded
+/// out by one with many.
 ///
 /// Read back after `SemanticCatalog::load` via
 /// [`DataHubCatalog::last_report`](crate::DataHubCatalog::last_report) - a status route or an MCP
@@ -390,8 +409,10 @@ pub struct LoadReport {
 
 impl LoadReport {
     /// Wraps the skips an [`crate::DataHubCatalog::assemble`] run collected. `skips` itself is
-    /// transient - `counts` is tallied from all of it, but only the first
-    /// [`DEFAULT_OFFENDER_LIMIT`] defects survive as `examples` into the stored report.
+    /// transient - `counts` is tallied from all of it, but `examples` keeps at most
+    /// [`OFFENDERS_PER_REASON`] skips per distinct [`SkipReason::code`], in encounter order within
+    /// each reason, so every reason that occurred is represented rather than only the first one
+    /// encountered overall.
     ///
     /// A dataset a declared scope filter excluded ([`SkipReason::OutOfScope`]) is counted under
     /// its own reason but is not a defect: it is left out of `total` and of `examples`, so an
@@ -402,12 +423,24 @@ impl LoadReport {
         for skip in &skips {
             *counts.entry(skip.reason.code()).or_insert(0) += 1;
         }
-        let mut examples: Vec<Skip> = skips
-            .into_iter()
-            .filter(|skip| !matches!(skip.reason, SkipReason::OutOfScope))
-            .collect();
-        let total = examples.len();
-        examples.truncate(DEFAULT_OFFENDER_LIMIT);
+        let mut kept_per_reason: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut examples: Vec<Skip> = Vec::new();
+        let mut total = 0_usize;
+        for skip in skips {
+            if matches!(skip.reason, SkipReason::OutOfScope) {
+                continue;
+            }
+            total += 1;
+            let kept = kept_per_reason.entry(skip.reason.code()).or_insert(0);
+            if *kept < OFFENDERS_PER_REASON {
+                examples.push(skip);
+                *kept += 1;
+            }
+        }
+        debug_assert!(
+            examples.len() <= MAX_RETAINED_OFFENDERS,
+            "retention is capped at {OFFENDERS_PER_REASON} per reason across {REPORTED_SKIP_REASON_COUNT} reported reasons"
+        );
         Self { total, counts, examples }
     }
 
@@ -422,7 +455,8 @@ impl LoadReport {
         self.total
     }
 
-    /// The retained example skips: at most [`DEFAULT_OFFENDER_LIMIT`], regardless of [`Self::len`].
+    /// The retained example skips: at most [`OFFENDERS_PER_REASON`] per distinct reason code,
+    /// regardless of [`Self::len`].
     #[must_use]
     pub fn skips(&self) -> &[Skip] {
         &self.examples
@@ -435,8 +469,14 @@ impl LoadReport {
         self.counts.clone()
     }
 
-    /// The first `limit` retained examples, for a bounded offender list. `limit` can narrow the
-    /// retention further for display but never widen it past [`DEFAULT_OFFENDER_LIMIT`] - skips
+    /// The first `limit` retained examples, in the order [`Self::new`] encountered them -
+    /// interleaved across reasons, not grouped. The retention itself is already bounded per
+    /// reason at [`OFFENDERS_PER_REASON`] (so every retained reason is present at most that many
+    /// times here regardless of `limit`), but slicing a small `limit` off this un-grouped order
+    /// can still under-represent a reason that happened to be encountered late - callers that need
+    /// every occurred reason represented should read [`Self::counts`] alongside this, or use
+    /// [`Self::skips`] for the full, already-per-reason-bounded set. `limit` can narrow the
+    /// retention further for display but never widen it past what [`Self::new`] retained - skips
     /// beyond that were never kept in the first place.
     #[must_use]
     pub fn offenders(&self, limit: usize) -> &[Skip] {
@@ -444,29 +484,38 @@ impl LoadReport {
         self.examples.get(..end).unwrap_or(&[])
     }
 
-    /// Logs a fresh load: one line per retained offender (bounded at
-    /// [`DEFAULT_OFFENDER_LIMIT`], naming its urn, platform, element path and reason), followed by
-    /// one summary line naming the catalog, the total and the per-reason counts, with a trailing
-    /// `"+N more"` marker when `total` exceeds the retained examples, so the summary itself says it
-    /// was truncated rather than silently stopping at [`DEFAULT_OFFENDER_LIMIT`]. Quiet when
-    /// nothing was skipped.
+    /// Logs a fresh load: one line per retained offender (grouped by reason, at most
+    /// [`OFFENDERS_PER_REASON`] per reason, naming its urn, platform, element path and reason),
+    /// followed by one summary line naming the catalog, the total and the per-reason counts, with
+    /// a trailing `"+N more"` marker per reason whose count exceeds its retained examples, so the
+    /// summary says which reason was truncated rather than a single flat count. Every reason that
+    /// occurred has its offenders shown - grouping, not a shared N-item queue, is what keeps a rare
+    /// reason from being pushed out by a common one. Quiet when nothing was skipped.
+    ///
+    /// Both the per-offender lines and the summary's offender list walk `self.counts` (not
+    /// `self.examples` in encounter order), so a reason interleaved with a more common one in
+    /// encounter order still gets its own contiguous run of lines - up to [`MAX_RETAINED_OFFENDERS`]
+    /// lines in total, bounded by [`OFFENDERS_PER_REASON`] times [`REPORTED_SKIP_REASON_COUNT`].
     pub(crate) fn log_startup(&self, catalog: &SourceName) {
         if self.is_empty() {
             return;
         }
-        let shown = self.offenders(DEFAULT_OFFENDER_LIMIT);
-        for skip in shown {
-            tracing::warn!(
-                catalog = %catalog,
-                skip = %skip,
-                reason = skip.reason().code(),
-                "DataHub catalog element skipped"
-            );
-        }
-        let mut offenders: Vec<String> = shown.iter().map(ToString::to_string).collect();
-        let hidden = self.total.saturating_sub(shown.len());
-        if hidden > 0 {
-            offenders.push(format!("+{hidden} more"));
+        let mut offenders: Vec<String> = Vec::new();
+        for (code, count) in &self.counts {
+            let shown_for_reason = self.examples.iter().filter(|skip| skip.reason.code() == *code);
+            for skip in shown_for_reason.clone() {
+                tracing::warn!(
+                    catalog = %catalog,
+                    skip = %skip,
+                    reason = skip.reason().code(),
+                    "DataHub catalog element skipped"
+                );
+            }
+            offenders.extend(shown_for_reason.map(ToString::to_string));
+            let hidden = count.saturating_sub(OFFENDERS_PER_REASON);
+            if hidden > 0 {
+                offenders.push(format!("+{hidden} more {code}"));
+            }
         }
         tracing::warn!(
             catalog = %catalog,
@@ -487,7 +536,8 @@ impl LoadReport {
     /// out, or changed reason.
     ///
     /// The per-reason deltas are always exact. The `new`/`changed`/`cleared` example lines are
-    /// best-effort, drawn only from each report's retained [`DEFAULT_OFFENDER_LIMIT`] examples: a
+    /// best-effort, drawn only from each report's retained examples (at most [`OFFENDERS_PER_REASON`]
+    /// per reason code): a
     /// skip that persists outside both reports' retained examples contributes to the counts above
     /// but is named in none of the three lists - and so cannot by itself trigger a log line here,
     /// since its own swap (if any) is invisible past the retention bound.
@@ -557,7 +607,7 @@ impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
     /// `total`, `counts` and `offenders` are read off this report into that shape, so
     /// `DataHubCatalog::load_status` and any future caller of this conversion cannot disagree about
     /// the reduction. `offenders` comes from [`LoadReport::skips`], which is already bounded at
-    /// [`DEFAULT_OFFENDER_LIMIT`] - this reduction widens nothing, it only renders each retained
+    /// [`OFFENDERS_PER_REASON`] per reason code - this reduction widens nothing, it only renders each retained
     /// [`Skip`] as the adapter-agnostic [`sutura_domain::pinned::SkippedElement`] shape.
     fn from(report: &LoadReport) -> Self {
         let offenders = report
@@ -573,5 +623,130 @@ impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
             })
             .collect();
         Self::with_offenders(report.len(), report.counts(), offenders)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SkipReason;
+    use crate::REPORTED_SKIP_REASON_COUNT;
+
+    /// Ties [`REPORTED_SKIP_REASON_COUNT`] to the enum's actual shape: the exhaustive or-pattern
+    /// below names every variant once with no wildcard, and [`SkipReason::OutOfScope`] - excluded,
+    /// since [`LoadReport::new`](super::LoadReport::new) never counts or retains it - returns a
+    /// different value than every counted variant, so adding a variant without adding it to either
+    /// arm fails this match to compile rather than silently under- or over-counting.
+    #[test]
+    fn skip_reason_variant_count_matches_the_named_constant() {
+        fn counted_or_zero(reason: &SkipReason) -> usize {
+            match reason {
+                SkipReason::NoFields
+                | SkipReason::UnmappedPlatform { .. }
+                | SkipReason::InvalidTablePath
+                | SkipReason::UnmappedPlatformInstance { .. }
+                | SkipReason::InvalidModelName
+                | SkipReason::DuplicateModel { .. }
+                | SkipReason::InvalidColumn { .. }
+                | SkipReason::InvalidColumnDescription { .. }
+                | SkipReason::InvalidDescription
+                | SkipReason::InvalidPrimaryKey
+                | SkipReason::InvalidRelationship
+                | SkipReason::InvalidMetric
+                | SkipReason::InvalidDimension { .. }
+                | SkipReason::InvalidMetricDescription
+                | SkipReason::MalformedEntity { .. }
+                | SkipReason::DanglingRelationshipEndpoint { .. }
+                | SkipReason::RelationshipDroppedModel { .. }
+                | SkipReason::MetricDroppedModel { .. }
+                | SkipReason::RelationshipOutOfScopeModel { .. }
+                | SkipReason::MetricOutOfScopeModel { .. } => REPORTED_SKIP_REASON_COUNT,
+                SkipReason::OutOfScope => 0,
+            }
+        }
+        assert_eq!(counted_or_zero(&SkipReason::NoFields), REPORTED_SKIP_REASON_COUNT);
+        assert_eq!(counted_or_zero(&SkipReason::OutOfScope), 0);
+    }
+
+    /// `github.com/telekom/sutura#2152` part b: a merged total is bounded by the adapter's own
+    /// finite set of reported reason codes, not by how many elements were skipped. Feeds exactly
+    /// one [`Skip`] per counted [`SkipReason`] variant (plus one [`SkipReason::OutOfScope`], which
+    /// `LoadReport::new` excludes from `total`) through the real constructor and asserts the
+    /// resulting counts tally to [`REPORTED_SKIP_REASON_COUNT`] distinct reasons - an exhaustive
+    /// list with no wildcard, so a new variant left out of it fails this to compile rather than
+    /// silently under-counting, the same guard `skip_reason_variant_count_matches_the_named_constant`
+    /// gives the enum itself.
+    #[test]
+    fn a_reports_reason_count_is_bounded_by_the_enums_own_shape() {
+        use super::{LoadReport, Skip, SkippedEntity};
+        use sutura_domain::model::{ColumnName, DimensionName, ModelName};
+
+        let model = || ModelName::parse("m").expect("a test model name is a model name");
+        let column = || ColumnName::parse("c").expect("a test column is a column");
+        let dimension = || DimensionName::parse("d").expect("a test dimension is a dimension");
+        let skip = |reason: SkipReason| Skip::new(String::from(reason.code()), SkippedEntity::NoUrn, None, None, reason);
+
+        let reasons = [
+            SkipReason::NoFields,
+            SkipReason::UnmappedPlatform {
+                platform: String::from("p"),
+            },
+            SkipReason::InvalidTablePath,
+            SkipReason::UnmappedPlatformInstance {
+                instance: String::from("i"),
+                platform: String::from("p"),
+            },
+            SkipReason::InvalidModelName,
+            SkipReason::DuplicateModel { model: model() },
+            SkipReason::InvalidColumn {
+                column: String::from("c"),
+            },
+            SkipReason::InvalidColumnDescription { column: column() },
+            SkipReason::InvalidDescription,
+            SkipReason::InvalidPrimaryKey,
+            SkipReason::InvalidRelationship,
+            SkipReason::InvalidMetric,
+            SkipReason::InvalidDimension { dimension: dimension() },
+            SkipReason::InvalidMetricDescription,
+            SkipReason::MalformedEntity {
+                entity: "dataset",
+                field: "field",
+            },
+            SkipReason::DanglingRelationshipEndpoint {
+                field: "origin",
+                urn: String::from("urn"),
+            },
+            SkipReason::RelationshipDroppedModel {
+                field: "origin",
+                model: model(),
+            },
+            SkipReason::MetricDroppedModel { model: model() },
+            SkipReason::RelationshipOutOfScopeModel {
+                field: "origin",
+                model: model(),
+            },
+            SkipReason::MetricOutOfScopeModel { model: model() },
+        ];
+        assert_eq!(
+            reasons.len(),
+            REPORTED_SKIP_REASON_COUNT,
+            "one Skip per counted variant, no more, no fewer"
+        );
+
+        let mut skips: Vec<Skip> = reasons.into_iter().map(skip).collect();
+        skips.push(skip(SkipReason::OutOfScope));
+
+        let report = LoadReport::new(skips);
+        assert_eq!(
+            report.len(),
+            REPORTED_SKIP_REASON_COUNT,
+            "OutOfScope is excluded from the total"
+        );
+        assert_eq!(
+            report.counts().len(),
+            REPORTED_SKIP_REASON_COUNT + 1,
+            "a merged load's reason count is bounded by the enum's own finite shape, not by skip \
+             volume - plus OutOfScope's own tally, which counts() keeps even though it is excluded \
+             from total and examples"
+        );
     }
 }

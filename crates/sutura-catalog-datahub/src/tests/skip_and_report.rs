@@ -200,11 +200,13 @@ fn strict_mode_on_an_unmapped_platform_names_the_urn_and_platform() {
     );
 }
 
-/// `offenders(DEFAULT_OFFENDER_LIMIT)` truncates rather than naming every skip - the "bounded
-/// offender list" `github.com/telekom/sutura#2138` part b asks for.
+/// `offenders(limit)` truncates rather than naming every skip - the "bounded offender list"
+/// `github.com/telekom/sutura#2138` part b asks for. With every skip sharing one reason, the
+/// retention bound is [`crate::OFFENDERS_PER_REASON`] (per `github.com/telekom/sutura#2152`
+/// part b, each reason gets its own slice rather than one shared, encounter-order queue).
 #[test]
 fn offenders_is_bounded_by_the_default_limit() {
-    let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
+    let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
         .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
@@ -217,15 +219,11 @@ fn offenders_is_bounded_by_the_default_limit() {
     let catalog = over(snapshot);
     catalog.load().expect("the one good column still loads");
     let report = catalog.last_report().expect("a load that skipped something reports it");
+    assert_eq!(report.len(), crate::OFFENDERS_PER_REASON + 25, "every bad column is counted");
     assert_eq!(
-        report.len(),
-        crate::DEFAULT_OFFENDER_LIMIT + 5,
-        "every quote-bearing offending column is counted, past the retained view's limit"
-    );
-    assert_eq!(
-        report.offenders(crate::DEFAULT_OFFENDER_LIMIT).len(),
-        crate::DEFAULT_OFFENDER_LIMIT,
-        "the offender list itself is bounded, unlike the count"
+        report.offenders(crate::OFFENDERS_PER_REASON + 25).len(),
+        crate::OFFENDERS_PER_REASON,
+        "one reason's retained examples are bounded by its own per-reason slice"
     );
 }
 
@@ -235,7 +233,7 @@ fn offenders_is_bounded_by_the_default_limit() {
 /// (`github.com/telekom/sutura#2138` part b, "bounded storage").
 #[test]
 fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
-    let bad_columns: Vec<String> = (0..crate::DEFAULT_OFFENDER_LIMIT + 5)
+    let bad_columns: Vec<String> = (0..crate::OFFENDERS_PER_REASON + 25)
         .map(|i| format!("bad\"col {i}"))
         .collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
@@ -250,18 +248,18 @@ fn skips_storage_itself_is_capped_not_just_the_offenders_view() {
     let report = catalog.last_report().expect("a load that skipped something reports it");
     assert_eq!(
         report.len(),
-        crate::DEFAULT_OFFENDER_LIMIT + 5,
-        "the exact total of quote-bearing skips is still unbounded"
+        crate::OFFENDERS_PER_REASON + 25,
+        "the exact total is still unbounded"
     );
     assert_eq!(
         report.counts(),
-        std::collections::BTreeMap::from([("invalid_column", crate::DEFAULT_OFFENDER_LIMIT + 5)]),
+        std::collections::BTreeMap::from([("invalid_column", crate::OFFENDERS_PER_REASON + 25)]),
         "the per-reason tally stays exact too"
     );
     assert_eq!(
         report.skips().len(),
-        crate::DEFAULT_OFFENDER_LIMIT,
-        "skips() exposes only the retained examples - storage is bounded, not just the offenders() view of it"
+        crate::OFFENDERS_PER_REASON,
+        "skips() exposes only the retained examples, bounded per reason - storage is bounded, not just the offenders() view of it"
     );
 }
 

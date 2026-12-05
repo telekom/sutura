@@ -118,3 +118,11 @@ offered to an agent as something to attempt, scope held or not.
   here stops a future surface from reading `CatalogLoadStatus::offenders()` under the counts-only
   capability's handler; that boundary is enforced by which handler is wired to which scope, not by
   the domain type refusing to hand the list back.
+- **`offenders` arrives in merge/encounter order, not reason order - `#2152` part b.**
+  `CatalogLoadStatus::offenders_by_reason()` is the one place that groups it (`BTreeMap`, sorted by
+  reason code), so the CLI's `catalog-status` and the HTTP detail route render identically instead
+  of each carrying its own grouping loop. `merge` itself caps retention at
+  `MERGED_OFFENDER_LIMIT_PER_REASON` per reason, not a flat cap across all reasons, so a rare
+  reason's offenders survive a merge against a common one rather than being crowded out by it; the
+  total a merge produces is still bounded by `sutura-catalog-datahub`'s own finite
+  `SkipReason` set (`REPORTED_SKIP_REASON_COUNT`), never by how many elements it actually skipped.
