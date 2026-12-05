@@ -860,6 +860,8 @@ pub struct Metric {
 }
 
 #[cfg(test)]
+mod object_store_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

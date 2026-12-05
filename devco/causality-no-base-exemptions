@@ -778,7 +778,7 @@ refuses_parent_segment # crates/sutura-domain/src/model/object_key.rs, added for
 refuses_empty_segment # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
 refuses_control_character # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
 refuses_platform_specific_path_syntax # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
-a_relationship_cannot_join_a_root_relative_object_key_as_a_database_table # crates/sutura-domain/src/catalog/tests.rs, added for #2159; base has no ModelTable object-store variant
+a_relationship_cannot_join_a_root_relative_object_key_as_a_database_table # crates/sutura-domain/src/catalog/object_store_tests.rs, added for #2159; base has no ModelTable object-store variant
 qualified_round_trips_as_qualified # crates/sutura-domain/src/model/table_location.rs, added for #2159; base has no ModelTable type
 object_store_round_trips_as_object_key # crates/sutura-domain/src/model/table_location.rs, added for #2159; base has no ModelTable type
 object_store_platform_instances_bind_the_remainder_as_root_relative_file_keys # crates/sutura-catalog-datahub/src/tests/object_store.rs, new module in #2159; base has no ObjectStore model location
