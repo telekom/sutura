@@ -167,6 +167,18 @@ pub(super) const DOCS_ONLY: &[&str] = &[
     "NOTICE",
     ".gitattributes",
     ".gitignore",
+    // Testing-discipline bookkeeping `xtask`'s own gates read at test time, not anything that
+    // moves a build: causality exemptions and the ignored-test record are plain name lists, and
+    // a Claim-Cell killing-mutation patch sits inert until `check-claim-mutations` applies it.
+    // Before this, a datahub-only PR's standard companion edit to these matched no area, fell
+    // open to `run_all`, and `run_all` subsuming every area (`Classification::needs`) made
+    // `affected_suites` return `None` - a datahub-only diff then ran the full matrix, every
+    // Oracle suite included (github.com/telekom/sutura#2165). `devco/ci-suites.json` is
+    // deliberately NOT here: it is the suite manifest itself, so a change to it should keep
+    // running everything.
+    "devco/causality-no-base-exemptions",
+    "devco/ignored-tests",
+    "devco/claim-mutations/**",
 ];
 
 /// CI configuration changes the pipeline itself, so nothing may be skipped on the strength

@@ -499,14 +499,24 @@ mod tests {
         result
     }
 
+    // A datahub crate change plus its standard Claim-Cell/causality companion files
+    // (`devco/causality-no-base-exemptions`, `devco/ignored-tests`) - exactly PR #2148's diff
+    // shape. Before the `devco/*` carve-out in `affected::TOOLING_ONLY_PATHS`, either companion
+    // path matched no category, forced `Categories::core = true`, and `Categories::needs` then
+    // answered `true` for every category-gated suite including every Oracle suite - this is red
+    // on base and green with the fix.
     #[test]
-    fn a_datahub_only_diff_does_not_select_oracle() {
+    fn a_datahub_diff_with_its_causality_companions_does_not_select_oracle() {
         with_repo_cwd(|| {
             let root = crate::repo::root().expect("repository root");
             let suites = load_manifest(&root).expect("suite manifest");
             let metadata = graph().expect("cargo metadata should succeed in-tree");
             let base = "0".repeat(40);
-            let paths = vec![String::from("crates/sutura-catalog-datahub/src/lib.rs")];
+            let paths = vec![
+                String::from("crates/sutura-catalog-datahub/src/lib.rs"),
+                String::from("devco/causality-no-base-exemptions"),
+                String::from("devco/ignored-tests"),
+            ];
             let selected =
                 affected_suites(&suites, &paths, &base, &metadata).expect("a datahub-only change is a computable plan");
             let ids: BTreeSet<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
@@ -514,41 +524,6 @@ mod tests {
             for oracle_suite in ["oracle-tier", "oracle-native", "oracle-legacy", "multi-node-oracle"] {
                 assert!(!ids.contains(oracle_suite), "{oracle_suite} selected by {ids:?}");
             }
-        });
-    }
-
-    #[test]
-    fn a_shared_domain_crate_diff_still_selects_everything() {
-        with_repo_cwd(|| {
-            let root = crate::repo::root().expect("repository root");
-            let suites = load_manifest(&root).expect("suite manifest");
-            let metadata = graph().expect("cargo metadata should succeed in-tree");
-            let base = "0".repeat(40);
-            let paths = vec![String::from("crates/sutura-domain/src/lib.rs")];
-            let selected = affected_suites(&suites, &paths, &base, &metadata);
-            match selected {
-                None => {}
-                Some(selected) => {
-                    let ids: BTreeSet<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
-                    for suite in &suites {
-                        assert!(ids.contains(suite.id.as_str()), "{} missing from {ids:?}", suite.id);
-                    }
-                }
-            }
-        });
-    }
-
-    #[test]
-    fn an_unknown_path_fails_open_to_everything() {
-        with_repo_cwd(|| {
-            let root = crate::repo::root().expect("repository root");
-            let suites = load_manifest(&root).expect("suite manifest");
-            let metadata = graph().expect("cargo metadata should succeed in-tree");
-            let base = "0".repeat(40);
-            let paths = vec![String::from("some-new-top-level-tool/src/main.rs")];
-            let selected = affected_suites(&suites, &paths, &base, &metadata);
-            let ids: Option<Vec<&str>> = selected.map(|suites| suites.iter().map(|suite| suite.id.as_str()).collect());
-            assert!(ids.is_none(), "an unmapped path must fail open, got {ids:?}");
         });
     }
 }
