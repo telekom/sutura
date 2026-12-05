@@ -148,6 +148,7 @@ impl Keys {
     /// [`Self::used`], waiting up to [`AWAITED`] for `question` to be installed.
     async fn verified(&self, question: [u8; 16], grant: &[u8]) -> bool {
         let deadline = Instant::now().checked_add(AWAITED);
+        // Bounded by `deadline`: at most AWAITED / POLLED iterations, checked every pass below.
         loop {
             if let Some(verified) = self.used(question, grant).await {
                 return verified;
