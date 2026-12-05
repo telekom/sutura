@@ -79,6 +79,12 @@ pub enum RdbmsError {
     /// A foreign key named a physical table absent from the dictionary.
     #[error("foreign key endpoint {table} is not a table in the dictionary")]
     UnknownRelationshipTable { table: String },
+    /// A relationship endpoint named a column the catalog did not read from that table -
+    /// `telekom/sutura#2161`. Caught here rather than at the first query against the source,
+    /// which a syntactically valid but nonexistent (or pasted-expression) column name would
+    /// otherwise reach.
+    #[error("catalog {catalog} column {column} on table {table} is not a column this catalog read from the source")]
+    ColumnNotFound { catalog: String, table: String, column: String },
     /// A column's name did not parse.
     #[error("column {column} on table {table} is not a usable column name: {cause}")]
     ColumnName {
@@ -130,4 +136,10 @@ pub enum RdbmsError {
     /// a [`crate::Dictionary`] carries no byte count, so it is the reader's to hold against the response.
     #[error("the dictionary carries {rows} entries, over the declared maximum of {limit}")]
     ExceedsBounds { rows: u64, limit: NonZeroU64 },
+    /// A configured `live_row_predicate.column` names no column the documentation view actually
+    /// has, as measured against the source's own column metadata at first load
+    /// (`information_schema.columns` on Postgres, `ALL_TAB_COLUMNS` on Oracle) - a typo, not a
+    /// vehicle for SQL, since it is already a checked identifier (`telekom/sutura#2161`).
+    #[error("documentation view {schema}.{view} has no column {column} named by the live-row predicate")]
+    UnknownPredicateColumn { schema: String, view: String, column: String },
 }

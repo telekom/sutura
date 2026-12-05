@@ -9,7 +9,7 @@ pub use declared::{DeclarationError, DeclaredRelationship, MissingEndpointPolicy
 use crate::{DictionaryReader, RdbmsCatalog, RdbmsError, TableAddress, exact_physical_identifier};
 use std::collections::{BTreeMap, BTreeSet};
 use sutura_domain::catalog::{JoinKey, JoinKeys, Relationship as DomainRelationship};
-use sutura_domain::model::{ColumnName, JoinType, ModelName, QualifiedTable, RelationshipName};
+use sutura_domain::model::{ColumnName, JoinType, ModelName, QualifiedTable, RelationshipName, SourceName};
 
 const MAX_RELATIONSHIP_PREFIX_LEN: usize = 45;
 
@@ -156,6 +156,8 @@ impl Relationship {
 pub(crate) fn convert<R>(
     relationship: &Relationship,
     models_by_table: &BTreeMap<QualifiedTable, ModelName>,
+    columns_by_table: &BTreeMap<QualifiedTable, BTreeSet<ColumnName>>,
+    catalog: &SourceName,
 ) -> Result<DomainRelationship, RdbmsError>
 where
     R: DictionaryReader,
@@ -191,10 +193,11 @@ where
                     cause,
                 })
         };
-        pairs.push(JoinKey::Equal {
-            origin: parse(origin, &origin_table)?,
-            target: parse(target, &target_table)?,
-        });
+        let origin = parse(origin, &origin_table)?;
+        let target = parse(target, &target_table)?;
+        known_column(columns_by_table, &origin_table, &origin, catalog)?;
+        known_column(columns_by_table, &target_table, &target, catalog)?;
+        pairs.push(JoinKey::Equal { origin, target });
     }
     let name = relationship_name(relationship, &origin_table, &target_table)?;
     let keys = JoinKeys::of(pairs).map_err(|cause| RdbmsError::RelationshipKeys { cause })?;
@@ -205,6 +208,27 @@ where
         JoinType::ManyToOne,
         keys,
     ))
+}
+
+/// Refuses a relationship endpoint naming a column the catalog did not read from `table` -
+/// `telekom/sutura#2161`. A syntactically valid [`ColumnName`] (space, leading digit, even a
+/// quoted-looking expression) is admitted by parsing alone, so a typo or a pasted expression would
+/// otherwise reach the first query against the source rather than being refused here, at load.
+fn known_column(
+    columns_by_table: &BTreeMap<QualifiedTable, BTreeSet<ColumnName>>,
+    table: &QualifiedTable,
+    column: &ColumnName,
+    catalog: &SourceName,
+) -> Result<(), RdbmsError> {
+    let known = columns_by_table.get(table).is_some_and(|columns| columns.contains(column));
+    if known {
+        return Ok(());
+    }
+    Err(RdbmsError::ColumnNotFound {
+        catalog: catalog.as_str().to_owned(),
+        table: table.to_string(),
+        column: column.to_string(),
+    })
 }
 
 fn relationship_name(

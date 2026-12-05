@@ -22,9 +22,12 @@ fn identifier(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// The checks both readers' constructors make before any SQL exists: the schema and the predicate
-/// column are identifiers, so quoting them cannot be a vehicle for SQL, and an absent cap selects
-/// its documented default.
+/// The checks both readers' constructors make before any SQL exists: the schema is an identifier,
+/// so quoting it cannot be a vehicle for SQL, the predicate column is syntax-checked the same way,
+/// and an absent cap selects its documented default. The predicate column names an **extra**
+/// column on [`DOCUMENTATION_VIEW`] beyond its fixed row shape (a soft-delete marker, say) - there
+/// is no fixed set to check it against here, so whether it actually exists on the view is checked
+/// against the source's own column metadata at first load (`telekom/sutura#2161`).
 pub(crate) fn checked_bounds(
     documentation_schema: &str,
     predicate: &RowPredicate,
@@ -40,7 +43,9 @@ pub(crate) fn checked_bounds(
             Some(column.as_str())
         }
     };
-    if predicate_column.is_some_and(|column| !identifier(column)) {
+    if let Some(column) = predicate_column
+        && !identifier(column)
+    {
         return Err(InvalidReaderConfig::PredicateColumn);
     }
     default_bounds(row_cap, byte_cap)
@@ -48,7 +53,9 @@ pub(crate) fn checked_bounds(
 
 /// The check [`checked_bounds`] makes for a dictionary's single predicate, generalised to a mapped
 /// description source's predicate list: every predicate's column must be a safe identifier before
-/// any SQL text exists.
+/// any SQL text exists. A mapped description source names its own, separately configured table,
+/// whose columns this catalog never reads, so there is no known set to check a typo against here
+/// (`telekom/sutura#2161` is open for that gap).
 pub(crate) fn checked_mapping_bounds<'a>(
     columns: impl Iterator<Item = &'a str>,
     row_cap: Option<NonZeroU64>,
@@ -171,6 +178,21 @@ impl ReadQuery {
             return None;
         }
         Some(crate::native::sql::postgres_constraints(count, limit))
+    }
+
+    /// The schema and live-row predicate column a view read names, if any - what
+    /// [`crate::postgres_reader::PostgresReader::select`] and its Oracle equivalent check against
+    /// the documentation view's actual source columns at first load.
+    pub(crate) const fn predicate_column(&self) -> Option<(&str, &str)> {
+        let Self::View { schema, predicate, .. } = self else {
+            return None;
+        };
+        match predicate {
+            RowPredicate::None => None,
+            RowPredicate::IsNull(column) | RowPredicate::IsNotNull(column) | RowPredicate::Equals { column, .. } => {
+                Some((schema.as_str(), column.as_str()))
+            }
+        }
     }
 
     pub(crate) fn environment(&self) -> &str {

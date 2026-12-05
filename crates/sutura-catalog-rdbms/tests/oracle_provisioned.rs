@@ -117,6 +117,19 @@ mod oracle_provisioned {
             .expect("the fixture reader settings parse")
         }
 
+        fn reader_with_predicate(&self, schema: &str, predicate: RowPredicate) -> OracleReader {
+            let login = OracleLogin::new(
+                self.host.clone(),
+                self.port,
+                String::from(SERVICE_NAME),
+                self.user.clone(),
+                Secret::new(self.password.clone()),
+            )
+            .verified(self.anchors.clone());
+            OracleReader::new(login, schema, String::from(ENVIRONMENT), predicate, None, None)
+                .expect("the fixture reader settings parse")
+        }
+
         /// Waits, bounded, until a read-only transaction can read every one of `tables`: for a short
         /// window after each is created, dropped and recreated, or altered, Oracle refuses that
         /// snapshot with `ORA-01466`, as it would the reader's own - and `read_dictionary` opens one
@@ -244,6 +257,35 @@ mod oracle_provisioned {
         assert_eq!(
             catalog.load().expect_err("a NULL flag is no evidence").to_string(),
             "reading the dictionary failed: a documentation row carried no primary-key evidence",
+        );
+    }
+
+    #[test]
+    #[ignore = "requires just oracle-acceptance"]
+    fn a_live_oracle_reader_refuses_a_typo_of_an_extra_documentation_column() {
+        let tier = Tier::here();
+        let setup = tier.connect();
+        install_fixture(&setup);
+        setup
+            .execute("ALTER TABLE \"COLUMNS\" ADD (retired_at TIMESTAMP)", &[])
+            .expect("the fixture adds a source column outside the dictionary row shape");
+        setup.commit().expect("the fixture alteration commits");
+        tier.await_read_only_snapshot(&["COLUMNS"]);
+
+        let error = tier
+            // Oracle folds this unquoted owner name back to the physical ALL_TAB_COLUMNS owner.
+            .reader_with_predicate(
+                &tier.user.to_ascii_lowercase(),
+                RowPredicate::IsNotNull(String::from("retired_at_typo")),
+            )
+            .read_dictionary()
+            .expect_err("the configured predicate column is absent from the physical COLUMNS table");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "documentation view {}.columns has no column retired_at_typo named by the live-row predicate",
+                tier.user.to_ascii_lowercase()
+            ),
         );
     }
 
