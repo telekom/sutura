@@ -546,16 +546,8 @@ pub struct CatalogStatusDetailBody {
 
 impl CatalogStatusDetailBody {
     pub(crate) fn of(status: &sutura_domain::pinned::CatalogLoadStatus) -> Self {
-        // Grouped by reason (`BTreeMap` order, so stable and sorted by code) rather than the
-        // underlying encounter order - `github.com/telekom/sutura#2152` part b. The retention is
-        // already bounded per reason upstream; grouping the rendering too is what keeps a reader
-        // of this response from missing a reason that happened to sort late in encounter order.
-        let mut grouped: std::collections::BTreeMap<&str, Vec<&sutura_domain::pinned::SkippedElement>> =
-            std::collections::BTreeMap::new();
-        for offender in status.offenders() {
-            grouped.entry(offender.reason()).or_default().push(offender);
-        }
-        let offenders: Vec<OffenderBody> = grouped
+        let offenders: Vec<OffenderBody> = status
+            .offenders_by_reason()
             .into_values()
             .flatten()
             .map(|offender| OffenderBody {
@@ -809,15 +801,14 @@ mod tests {
         let mut counts = std::collections::BTreeMap::new();
         counts.insert("invalid_column", 3);
         counts.insert("duplicate_model", 1);
-        let mut offenders: Vec<sutura_domain::pinned::SkippedElement> = (0..3)
-            .map(|i| sutura_domain::pinned::SkippedElement::new(format!("urn:common:{i}"), None, None, "invalid_column"))
-            .collect();
-        offenders.push(sutura_domain::pinned::SkippedElement::new(
-            "urn:rare:0",
-            None,
-            None,
-            "duplicate_model",
-        ));
+        // Interleaved on purpose: a pass-through of encounter order would read
+        // invalid_column, duplicate_model, invalid_column, invalid_column.
+        let offenders = vec![
+            sutura_domain::pinned::SkippedElement::new("urn:common:0", None, None, "invalid_column"),
+            sutura_domain::pinned::SkippedElement::new("urn:rare:0", None, None, "duplicate_model"),
+            sutura_domain::pinned::SkippedElement::new("urn:common:1", None, None, "invalid_column"),
+            sutura_domain::pinned::SkippedElement::new("urn:common:2", None, None, "invalid_column"),
+        ];
         let status = sutura_domain::pinned::CatalogLoadStatus::with_offenders(4, counts, offenders);
 
         let body = super::CatalogStatusDetailBody::of(&status);
@@ -828,9 +819,10 @@ mod tests {
             .iter()
             .map(|entry| entry["reason"].as_str().expect("reason is a string"))
             .collect();
-        assert!(
-            reasons.contains(&"duplicate_model"),
-            "the rare reason's offender must not be crowded out: {reasons:?}"
+        assert_eq!(
+            reasons,
+            vec!["duplicate_model", "invalid_column", "invalid_column", "invalid_column"],
+            "offenders are grouped by reason code, alphabetically, not left in encounter order: {reasons:?}"
         );
         assert!(!json["truncated"].as_bool().expect("truncated is a bool"), "{json}");
     }

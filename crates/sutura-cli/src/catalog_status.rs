@@ -73,31 +73,16 @@ fn catalog_status_load() -> CatalogStatusLoad {
 /// `github.com/telekom/sutura#2147`: pulled out of `render_catalog_status` under a new name - a
 /// `Mixed` deployment's per-catalog breakdown - rather than widening that function's own signature,
 /// so every pre-existing caller and test of `render_catalog_status` stays byte-identical to main.
-/// Groups `status`'s already-bounded [`CatalogLoadStatus::offenders`] by reason, in `BTreeMap`
-/// (so stable, sorted-by-code) order - `github.com/telekom/sutura#2152` part b. The offender list
-/// itself arrives interleaved across reasons in encounter order; rendering it grouped is what
-/// makes every retained reason visible to a reader scanning the output, rather than a reason that
-/// happened to be encountered late scrolling past unnoticed among a common one's many lines.
-type GroupedByReason<'a> = Vec<(&'static str, Vec<&'a sutura_domain::pinned::SkippedElement>)>;
-
-fn grouped_by_reason(status: &sutura_domain::pinned::CatalogLoadStatus) -> GroupedByReason<'_> {
-    let mut grouped: std::collections::BTreeMap<&'static str, Vec<&sutura_domain::pinned::SkippedElement>> =
-        std::collections::BTreeMap::new();
-    for offender in status.offenders() {
-        grouped.entry(offender.reason()).or_default().push(offender);
-    }
-    grouped.into_iter().collect()
-}
-
 fn render_catalog_status_with_per_catalog(
     status: &sutura_domain::pinned::CatalogLoadStatus,
     per_catalog: &[sutura_domain::pinned::PerCatalogStatus],
     json: bool,
 ) -> String {
     if json {
-        let offenders: Vec<serde_json::Value> = grouped_by_reason(status)
-            .into_iter()
-            .flat_map(|(_, shown)| shown)
+        let offenders: Vec<serde_json::Value> = status
+            .offenders_by_reason()
+            .into_values()
+            .flatten()
             .map(|offender| {
                 serde_json::json!({
                     "urn": offender.urn(),
@@ -136,8 +121,8 @@ fn render_catalog_status_with_per_catalog(
         for (reason, count) in status.counts() {
             write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
         }
-        let by_reason = grouped_by_reason(status);
-        let shown_total: usize = by_reason.iter().map(|(_, shown)| shown.len()).sum();
+        let by_reason = status.offenders_by_reason();
+        let shown_total: usize = by_reason.values().map(Vec::len).sum();
         if shown_total > 0 {
             write!(
                 out,

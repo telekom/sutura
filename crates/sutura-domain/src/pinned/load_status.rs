@@ -142,6 +142,22 @@ impl CatalogLoadStatus {
         &self.offenders
     }
 
+    /// [`Self::offenders`], grouped by [`SkippedElement::reason`] and ordered by reason code
+    /// (`BTreeMap` order) rather than left in encounter order - `github.com/telekom/sutura#2152`
+    /// part b. [`Self::offenders`] itself arrives interleaved across reasons, since nothing
+    /// upstream of this type groups while merging; every reader that renders the list - the CLI's
+    /// `catalog-status` and the HTTP/MCP status-detail route - groups it the same way, so this is
+    /// the one place that grouping is done rather than three. **Still strictly as sensitive as
+    /// [`Self::offenders`]** - this is a view over the same data, not a narrower one.
+    #[must_use]
+    pub fn offenders_by_reason(&self) -> BTreeMap<&'static str, Vec<&SkippedElement>> {
+        let mut grouped: BTreeMap<&'static str, Vec<&SkippedElement>> = BTreeMap::new();
+        for offender in &self.offenders {
+            grouped.entry(offender.reason()).or_default().push(offender);
+        }
+        grouped
+    }
+
     /// Folds `other` into `self`, summing `total`, merging `counts` reason by reason, and merging
     /// `offenders` per reason, each capped at [`MERGED_OFFENDER_LIMIT_PER_REASON`] - how a
     /// deployment with more than one open catalog reduces each one's status to a single value
@@ -244,17 +260,17 @@ mod tests {
     /// survive the merge even when the first catalog already filled a common reason's own slice.
     #[test]
     fn a_second_catalogs_rare_reason_survives_the_merge() {
-        let common = (0..60)
+        let common = (0..150)
             .map(|i| SkippedElement::new(format!("urn:common:{i}"), None, None, "invalid_column"))
             .collect();
-        let first = CatalogLoadStatus::with_offenders(60, BTreeMap::from([("invalid_column", 60)]), common);
+        let first = CatalogLoadStatus::with_offenders(150, BTreeMap::from([("invalid_column", 150)]), common);
         let rare = vec![SkippedElement::new("urn:rare:0", None, None, "duplicate_model")];
         let second = CatalogLoadStatus::with_offenders(1, BTreeMap::from([("duplicate_model", 1)]), rare);
 
         let mut merged = first;
         merged.merge(&second);
 
-        assert_eq!(merged.total(), 61);
+        assert_eq!(merged.total(), 151);
         assert!(
             merged.offenders().iter().any(|o| o.reason() == "duplicate_model"),
             "the second catalog's rare reason must not be crowded out by the first catalog's common one"

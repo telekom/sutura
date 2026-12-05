@@ -437,6 +437,10 @@ impl LoadReport {
                 *kept += 1;
             }
         }
+        debug_assert!(
+            examples.len() <= MAX_RETAINED_OFFENDERS,
+            "retention is capped at {OFFENDERS_PER_REASON} per reason across {REPORTED_SKIP_REASON_COUNT} reported reasons"
+        );
         Self { total, counts, examples }
     }
 
@@ -487,21 +491,26 @@ impl LoadReport {
     /// summary says which reason was truncated rather than a single flat count. Every reason that
     /// occurred has its offenders shown - grouping, not a shared N-item queue, is what keeps a rare
     /// reason from being pushed out by a common one. Quiet when nothing was skipped.
+    ///
+    /// Both the per-offender lines and the summary's offender list walk `self.counts` (not
+    /// `self.examples` in encounter order), so a reason interleaved with a more common one in
+    /// encounter order still gets its own contiguous run of lines - up to [`MAX_RETAINED_OFFENDERS`]
+    /// lines in total, bounded by [`OFFENDERS_PER_REASON`] times [`REPORTED_SKIP_REASON_COUNT`].
     pub(crate) fn log_startup(&self, catalog: &SourceName) {
         if self.is_empty() {
             return;
         }
-        for skip in &self.examples {
-            tracing::warn!(
-                catalog = %catalog,
-                skip = %skip,
-                reason = skip.reason().code(),
-                "DataHub catalog element skipped"
-            );
-        }
         let mut offenders: Vec<String> = Vec::new();
         for (code, count) in &self.counts {
             let shown_for_reason = self.examples.iter().filter(|skip| skip.reason.code() == *code);
+            for skip in shown_for_reason.clone() {
+                tracing::warn!(
+                    catalog = %catalog,
+                    skip = %skip,
+                    reason = skip.reason().code(),
+                    "DataHub catalog element skipped"
+                );
+            }
             offenders.extend(shown_for_reason.map(ToString::to_string));
             let hidden = count.saturating_sub(OFFENDERS_PER_REASON);
             if hidden > 0 {
@@ -656,5 +665,86 @@ mod tests {
         }
         assert_eq!(counted_or_zero(&SkipReason::NoFields), REPORTED_SKIP_REASON_COUNT);
         assert_eq!(counted_or_zero(&SkipReason::OutOfScope), 0);
+    }
+
+    /// `github.com/telekom/sutura#2152` part b: a merged total is bounded by the adapter's own
+    /// finite set of reported reason codes, not by how many elements were skipped. Feeds exactly
+    /// one [`Skip`] per counted [`SkipReason`] variant (plus one [`SkipReason::OutOfScope`], which
+    /// `LoadReport::new` excludes from `total`) through the real constructor and asserts the
+    /// resulting counts tally to [`REPORTED_SKIP_REASON_COUNT`] distinct reasons - an exhaustive
+    /// list with no wildcard, so a new variant left out of it fails this to compile rather than
+    /// silently under-counting, the same guard `skip_reason_variant_count_matches_the_named_constant`
+    /// gives the enum itself.
+    #[test]
+    fn a_merged_totals_reason_count_is_bounded_by_the_enums_own_shape() {
+        use super::{LoadReport, Skip, SkippedEntity};
+        use sutura_domain::model::{ColumnName, DimensionName, ModelName};
+
+        let model = || ModelName::parse("m").expect("a test model name is a model name");
+        let column = || ColumnName::parse("c").expect("a test column is a column");
+        let dimension = || DimensionName::parse("d").expect("a test dimension is a dimension");
+        let skip = |reason: SkipReason| Skip::new(String::from(reason.code()), SkippedEntity::NoUrn, None, None, reason);
+
+        let reasons = [
+            SkipReason::NoFields,
+            SkipReason::UnmappedPlatform {
+                platform: String::from("p"),
+            },
+            SkipReason::InvalidTablePath,
+            SkipReason::UnmappedPlatformInstance {
+                instance: String::from("i"),
+                platform: String::from("p"),
+            },
+            SkipReason::InvalidModelName,
+            SkipReason::DuplicateModel { model: model() },
+            SkipReason::InvalidColumn {
+                column: String::from("c"),
+            },
+            SkipReason::InvalidColumnDescription { column: column() },
+            SkipReason::InvalidDescription,
+            SkipReason::InvalidPrimaryKey,
+            SkipReason::InvalidRelationship,
+            SkipReason::InvalidMetric,
+            SkipReason::InvalidDimension { dimension: dimension() },
+            SkipReason::InvalidMetricDescription,
+            SkipReason::MalformedEntity {
+                entity: "dataset",
+                field: "field",
+            },
+            SkipReason::DanglingRelationshipEndpoint {
+                field: "origin",
+                urn: String::from("urn"),
+            },
+            SkipReason::RelationshipDroppedModel {
+                field: "origin",
+                model: model(),
+            },
+            SkipReason::MetricDroppedModel { model: model() },
+            SkipReason::RelationshipOutOfScopeModel {
+                field: "origin",
+                model: model(),
+            },
+            SkipReason::MetricOutOfScopeModel { model: model() },
+        ];
+        assert_eq!(
+            reasons.len(),
+            REPORTED_SKIP_REASON_COUNT,
+            "one Skip per counted variant, no more, no fewer"
+        );
+
+        let mut skips: Vec<Skip> = reasons.into_iter().map(skip).collect();
+        skips.push(skip(SkipReason::OutOfScope));
+
+        let report = LoadReport::new(skips);
+        assert_eq!(
+            report.len(),
+            REPORTED_SKIP_REASON_COUNT,
+            "OutOfScope is excluded from the total"
+        );
+        assert_eq!(
+            report.counts().len(),
+            REPORTED_SKIP_REASON_COUNT,
+            "a merged load's reason count is bounded by the enum's own finite shape, not by skip volume"
+        );
     }
 }
