@@ -175,8 +175,13 @@ impl CatalogLoadStatus {
             *self.counts.entry(reason).or_insert(0) += count;
         }
         let mut kept_per_reason: BTreeMap<&'static str, usize> = BTreeMap::new();
-        for offender in &self.offenders {
-            *kept_per_reason.entry(offender.reason()).or_insert(0) += 1;
+        self.offenders.retain(|offender| {
+            let kept = kept_per_reason.entry(offender.reason()).or_insert(0);
+            *kept += 1;
+            *kept <= MERGED_OFFENDER_LIMIT_PER_REASON
+        });
+        for kept in kept_per_reason.values_mut() {
+            *kept = (*kept).min(MERGED_OFFENDER_LIMIT_PER_REASON);
         }
         for offender in &other.offenders {
             let kept = kept_per_reason.entry(offender.reason()).or_insert(0);
