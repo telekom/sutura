@@ -62,7 +62,7 @@ replacement's own byte.
 **This is wider than the pre-`_` rule, including for a term with no `_` in it.** The old rule refused
 a term that contained the replacement's first or last byte at all; this rule only needs each overlap
 to carry a disagreement somewhere in it. Term `ac` against replacement `ab`, or `MXY` against
-`MASKED`, or `PRODUCTFEEAMT` against `PASSWORD=***`, are refused by the old rule (each shares a
+`MASKED`, or `PRODUCTFEEAMT` against `PRICE:***`, are refused by the old rule (each shares a
 boundary byte with its replacement) but admitted here, because every alignment that overlaps still
 carries a byte that disagrees. A term that contains `_` is admitted by the identical rule, with a `_`
 position never counted as a disagreement - so a replacement that was eligible for a term is not
