@@ -38,7 +38,7 @@ fn counts_tally_each_distinct_skip_reason() {
 /// rather than one shared, encounter-order queue.
 #[test]
 fn a_rare_reason_is_not_hidden_behind_a_common_one() {
-    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad col {i}")).collect();
+    let bad_columns: Vec<String> = (0..454).map(|i| format!("bad\"col {i}")).collect();
     let mut columns: Vec<&str> = vec!["amount_cents"];
     columns.extend(bad_columns.iter().map(String::as_str));
     let snapshot = Snapshot::new(
@@ -65,7 +65,7 @@ fn a_rare_reason_is_not_hidden_behind_a_common_one() {
         .count();
     assert_eq!(
         duplicate_model_offenders, 2,
-        "the rare reason's offenders are both retained, not pushed out by the common one"
+        "both duplicate_model offenders survive the 454 invalid_column skips, not pushed out by the common reason"
     );
 }
 
