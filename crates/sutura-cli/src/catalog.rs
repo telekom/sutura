@@ -29,6 +29,8 @@ mod mixed;
 mod native;
 #[cfg(feature = "rdbms")]
 mod rdbms;
+#[cfg(feature = "datahub")]
+mod scope;
 #[cfg(feature = "rdbms")]
 use rdbms::open_one_rdbms_catalog;
 
@@ -855,14 +857,22 @@ fn catalog_dataset_query(
 ///
 /// **The source mapping is `catalogs.<name>.platforms`**, each `DataHub` platform to the declared
 /// `sources:` alias serving it (`docs/adr/0016` decision 7 leaves that mapping to the deployment;
-/// `sutura-config` refuses an alias nobody declared). An entry that writes none keeps the single
-/// `bigquery` platform served by the catalog's own name.
+/// `sutura-config` refuses an alias nobody declared). An entry that writes neither `platforms:` nor
+/// `platform_instances:` keeps the single `bigquery` platform served by the catalog's own name -
+/// the default most deployments want and nothing else can imply, since there is no other platform
+/// name to fall back to.
 ///
-/// **`catalogs.<name>.platform_instances` strips a `DataHub` platform-instance segment** -
-/// `github.com/telekom/sutura#2141`. A table path named `<instance>.<db>.<schema>.<table>` has
-/// more parts than `QualifiedTable::parse` accepts; the instance token selects its own source
-/// here and is stripped before parsing. An instance with no entry is a typed skip
-/// (`SkipReason::UnmappedPlatformInstance`) naming it, never a silent guess.
+/// **`catalogs.<name>.platform_instances` strips a `DataHub` platform-instance segment, AND implies
+/// its outer keys as platform scope** - `github.com/telekom/sutura#2141`/`#2153`. A table path
+/// named `<instance>.<db>.<schema>.<table>` has more parts than `QualifiedTable::parse` accepts;
+/// the instance token selects its own source here and is stripped before parsing. An instance with
+/// no entry is a typed skip (`SkipReason::UnmappedPlatformInstance`) naming it, never a silent
+/// guess. A catalog that declares `platform_instances:` but no `platforms:` must NOT fall back to
+/// the single-`bigquery` default below: that default would silently widen the scope to include
+/// `bigquery` datasets alongside the platforms actually named, and - because `resolve_platform`
+/// then finds a `sources` entry for `bigquery` - let them reach column conversion instead of being
+/// skipped as `unmapped_platform`. The fallback is withheld whenever either map is non-empty, so a
+/// platform named only through `platform_instances:` is the only platform this catalog serves.
 ///
 /// **The read bounds are `catalogs.<name>.deadline_seconds`/`max_response_bytes`, each defaulting
 /// to the reader's own recommended constant when absent.** `docs/adr/0016`'s 2026-09-14 revision
@@ -926,15 +936,7 @@ fn open_one_datahub_catalog(
     let (reader, rotator) = HttpAspectReader::rotating_agent(bounds, outbound.cloned())
         .map_err(|cause| format!("`security.outbound.transport_anchors` could not be loaded: {cause}"))?;
     crate::rotation::drive_rotation("security.outbound.transport_anchors (datahub reader)", rotator);
-    let sources = if settings.platforms().is_empty() {
-        std::collections::BTreeMap::from([(String::from("bigquery"), settings.name().clone())])
-    } else {
-        settings
-            .platforms()
-            .iter()
-            .map(|(platform, source)| (String::from(platform.as_str()), source.clone()))
-            .collect()
-    };
+    let sources = scope::resolved_sources(settings.platforms(), settings.platform_instances(), settings.name());
     let platforms: Vec<&str> = query_platform_names(&sources, settings.platform_instances());
     let dataset_query = catalog_dataset_query(settings, &platforms)
         .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
