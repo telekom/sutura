@@ -3038,10 +3038,25 @@ cannot tell the two apart. What differs is the SQL dialect and the driver.</p>
 <h1 id="the-contracts-oracle-spelling">The contract's Oracle spelling<a class="headerlink" href="#the-contracts-oracle-spelling" title="Permanent link">&para;</a></h1>
 <p><code>is_primary_key</code> and <code>is_deleted</code> are <code>NUMBER(1)</code>, <code>1</code> for true and <code>0</code> for false; any other
 value of <code>is_primary_key</code> is refused as missing evidence rather than read as either. The
-schema, the view and the predicate column are validated identifiers, <strong>folded to upper case and
-then quoted</strong> - Oracle folds an unquoted name to upper case when the object is created, so
-<code>sutura_dictionary.columns</code> is found as written. A schema created under a quoted lower-case
-name is not. The environment and an <code>equals</code> value are bound as <code>:1</code>/<code>:2</code>, never interpolated.</p>
+schema, the view and the predicate column are <strong>folded to upper case and then quoted</strong> when
+every character is one Oracle would also accept unquoted - a letter, digit, <code>_</code>, <code>$</code> or <code>#</code> -
+because Oracle folds such a name to upper case when the object is created, so
+<code>sutura_dictionary.columns</code> is found as written. A name holding any other character (a space,
+as in <code>Zip Code</code>) can only exist created quoted, in its exact case, and is quoted verbatim. A
+schema created under a quoted lower-case name is not found. The environment and an <code>equals</code>
+value are bound as <code>:1</code>/<code>:2</code>, never interpolated.</p>
+<p><strong>This fold is a character-class heuristic, not a read of how the name was actually created,
+so three cases still fold when they should not:</strong>
+- A column created quoted but spelled like a valid unquoted identifier - <code>"ZipCode"</code> (mixed
+  case, no space) - still folds to <code>ZIPCODE</code> and is addressed as the wrong column. Only a
+  character this code cannot type unquoted (a space here) makes the heuristic correct; mixed
+  case alone does not.
+- A column created quoted only because its name is an Oracle reserved word - <code>"level"</code> - also
+  still folds, to <code>LEVEL</code>, for the same reason: nothing in the column name string distinguishes
+  that case from an ordinary unquoted one.
+- A non-ASCII letter is folded by Oracle under the database's own charset rules at <code>CREATE</code>,
+  but this code only calls <code>str::to_ascii_uppercase</code>, so such a letter is kept exactly as
+  handed in rather than folded to match. Unhandled, not attempted.</p>
 <h1 id="the-limits-next-to-the-claims">The limits, next to the claims<a class="headerlink" href="#the-limits-next-to-the-claims" title="Permanent link">&para;</a></h1>
 <ul>
 <li><strong>One live Oracle run is cited, and no <code>just validate</code> venue reaches a server.</strong>
