@@ -3021,7 +3021,7 @@ are optional here. The other keys are for this kind only, and sutura refuses the
 <td><code>live_row_predicate.column</code></td>
 <td>string</td>
 <td>none</td>
-<td>An extra column that selects live rows</td>
+<td>An extra column that selects live rows. Checked at first load against the documentation view's actual source columns, not just checked for identifier syntax. Oracle checks the physical owner and object; synonyms are not resolved</td>
 </tr>
 <tr>
 <td><code>live_row_predicate.operator</code></td>
@@ -3360,7 +3360,9 @@ conjunction of several predicates, each naming the exact physical table it filte
 own <code>table</code> or, only when <code>key.via</code> is set, <code>via.table</code> - never a literal <code>main</code>/<code>via</code> token; it is
 mutually exclusive with the single-predicate <code>live_row_predicate</code>. A <code>key.via</code> join that resolves to
 more than one parent row for the same key is refused as a duplicate physical column
-(<code>DescriptionError::Duplicate</code>), the same way a flat mapping refuses two rows for one key.</p>
+(<code>DescriptionError::Duplicate</code>), the same way a flat mapping refuses two rows for one key.
+Column existence for description mappings, including their join keys, endpoints, description
+columns and predicates, is not checked against those mapped tables at load time.</p>
 <p><code>key.match</code> is <code>exact</code> (the default, including when omitted) or <code>case_insensitive</code>. It only
 changes how a mapped row's own <code>schema_name</code>/<code>table_name</code>/<code>column_name</code> values are compared
 against the main dictionary's physical identity after they are read back - never how this

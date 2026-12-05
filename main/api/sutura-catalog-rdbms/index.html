@@ -3220,9 +3220,12 @@ guesses at structure, named <code>columns</code> inside the declared documentati
 </table>
 <p>The reader selects <code>is_deleted = false</code> unconditionally and binds the declared <code>environment</code> and
 the equals-predicate value as SQL parameters - <strong>never interpolating configuration values into
-the statement</strong>. The schema and predicate column are checked at the reader's constructor,
-then quoted as identifiers, so neither can be the vehicle for SQL. The predicate
-operator comes from a closed set rendered as fixed text.</p>
+the statement</strong>. The schema and predicate column are checked as identifiers at the reader's
+constructor, then quoted as such, so neither can be the vehicle for SQL. A configured predicate
+column names an <strong>extra</strong> column on the view beyond the fixed row shape above (a soft-delete
+marker, say), so its existence is checked against the source's own column metadata on first
+load, not at the constructor. The predicate operator comes from a closed set rendered as fixed
+text.</p>
 <h1 id="relationships">Relationships<a class="headerlink" href="#relationships" title="Permanent link">&para;</a></h1>
 <p>Native mode reads complete enforced primary/unique-key evidence in the same transaction.
 Documentation mode reads authored relationships only from an explicitly selected second view.
