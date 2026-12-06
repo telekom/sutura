@@ -118,29 +118,6 @@ mod types {
     }
 
     #[test]
-    fn planned_run_sql_keeps_opted_in_integral_numeric_as_exact_text() {
-        use std::collections::BTreeSet;
-
-        let Some(warehouse) = open()
-            .map(|warehouse| warehouse.with_unbounded_number(Some(sutura_domain::warehouse::schema::UnboundedNumber::Utf8)))
-        else {
-            return;
-        };
-        let statement = RawStatement::parse("SELECT 1::numeric AS v").expect("planned statement is valid SQL");
-        let rows = warehouse
-            .execute_planned_statement(&statement, &BTreeSet::new(), &corpus::presented(), corpus::deadline())
-            .expect("Postgres supports planned run_sql")
-            .unwrap_or_else(|cause| panic!("planned numeric read failed: {cause:?}"));
-        let [row] = rows.rows() else {
-            panic!("expected one planned row, got {:?}", rows.rows())
-        };
-        let [cell] = row.as_slice() else {
-            panic!("expected one planned cell, got {row:?}")
-        };
-        assert_eq!(cell, &text("1"));
-    }
-
-    #[test]
     fn a_value_with_no_exact_domain_reading_is_refused_by_its_variant() {
         let Some(warehouse) = open() else { return };
         for sql in [

@@ -216,6 +216,7 @@ impl AdbcPostgres {
         raw_rows(
             &self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?,
             false,
+            false,
         )
     }
 
@@ -351,8 +352,12 @@ fn render(executable: Executable<'_>) -> Result<GeneratedQuery, PostgresError> {
 
 /// A raw statement's rows, `NUMERIC` read exactly and cut to one past the cap, which the stream
 /// already stopped near.
-fn raw_rows(batches: &ResultBatches, preserve_unbounded_text: bool) -> Result<RawRows, PostgresError> {
-    let batches = uuid::batches(batches.clone())?;
+fn raw_rows(batches: &ResultBatches, preserve_unbounded_text: bool, planned: bool) -> Result<RawRows, PostgresError> {
+    let batches = if planned {
+        uuid::batches(batches.clone())?
+    } else {
+        batches.clone()
+    };
     let (columns, mut rows) = numeric::planned_rows(&batches, preserve_unbounded_text)?.into_parts();
     rows.truncate(session::RAW_ROWS);
     Ok(RawRows::of(columns, rows))
@@ -414,7 +419,7 @@ impl Warehouse for AdbcPostgres {
         let bound = parameter_batch(query.params()).map_err(AdbcError::Parameters)?;
         let ceiling = self.statement_timeout_ceiling_ms;
         let batches = self.connected(|connection| session::answer(connection, query.sql(), bound, ceiling, deadline))?;
-        uuid::batches(batches).and_then(numeric::batches).map(|rows| {
+        numeric::batches(batches).map(|rows| {
             rows.with_execution(sutura_domain::warehouse::execution::Execution::sql(
                 self.source.clone(),
                 TypeDialect::Postgres,
@@ -454,7 +459,7 @@ impl Warehouse for AdbcPostgres {
             refuse_if_spent(deadline)?;
             let ceiling = self.statement_timeout_ceiling_ms;
             let batches = self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?;
-            raw_rows(&batches, self.unbounded_number.is_some())
+            raw_rows(&batches, self.unbounded_number.is_some(), true)
         })())
     }
 

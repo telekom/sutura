@@ -55,6 +55,10 @@
 //! shape rather than this file's. GREEN is this file as written. Verified by this branch's lane and
 //! independently by the PR review's mutations (M1/M4/M6 red, base green).
 
+#[cfg(all(feature = "postgres", feature = "sql"))]
+#[path = "postgres_datahub_run_sql.rs"]
+mod postgres_datahub_run_sql;
+
 // A served question over two kinds of source, models and metric read from the same `DataHub` fake.
 #[cfg(all(feature = "postgres", feature = "clickhouse"))]
 #[path = "federated.rs"]

@@ -16,8 +16,8 @@ fn startup_summarises_models_and_columns_omitted_from_planned_sql() {
     assert_eq!(warnings.len(), 1, "one startup summary covers all exclusions: {warnings:?}");
     let warning = warnings.first().expect("fallbacks produce a startup summary");
     assert_eq!(warning["level"], 40, "{warning}");
-    assert!(warning["excluded_models"].as_u64().unwrap_or_default() > 0, "{warning}");
-    assert!(warning["unsupported_columns"].as_u64().unwrap_or_default() > 0, "{warning}");
+    assert_eq!(warning["excluded_models"], 1, "{warning}");
+    assert_eq!(warning["unsupported_columns"], 1, "{warning}");
     assert_eq!(warning["undeclared_columns"], 0, "{warning}");
     assert!(!warning.to_string().contains(TOKEN));
     let reply = served.post(

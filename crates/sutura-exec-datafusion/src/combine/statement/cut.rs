@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 use datafusion::arrow::array::RecordBatch;
-use datafusion::arrow::datatypes::{Schema, SchemaRef};
+use datafusion::arrow::datatypes::{Field, Schema, SchemaRef};
 use datafusion::catalog::Session;
 use datafusion::common::tree_node::{Transformed, TreeNode as _, TreeNodeRecursion};
 use datafusion::common::{ExprSchema as _, plan_datafusion_err, plan_err};
@@ -130,11 +130,21 @@ pub(super) fn number_text(schema: &SchemaRef) -> bool {
         .any(|field| field.metadata().get("sutura:unbounded_number").map(String::as_str) == Some("utf8"))
 }
 
+fn locally_uninterpretable_text(field: &Field) -> bool {
+    field.metadata().get("sutura:unbounded_number").map(String::as_str) == Some("utf8")
+        || field.metadata().get("sutura:uuid_text").map(String::as_str) == Some("true")
+}
+
 /// Passthrough projections preserve the mapped representation. Value-dependent uses cannot run
 /// locally as text; inspect inputs because their column can be absent from the output.
 pub(super) fn number_text_safe(plan: &LogicalPlan) -> Planned<bool> {
     if let LogicalPlan::Distinct(datafusion::logical_expr::Distinct::All(input)) = plan {
-        return Ok(!number_text(input.schema().inner()));
+        return Ok(!input
+            .schema()
+            .inner()
+            .fields()
+            .iter()
+            .any(|field| locally_uninterpretable_text(field)));
     }
     let mut safe = true;
     plan.apply_expressions(|expression| {
@@ -152,8 +162,15 @@ pub(super) fn number_text_safe(plan: &LogicalPlan) -> Planned<bool> {
                         .field_from_column(column)
                         .or_else(|_| input.schema().field_with_unqualified_name(&column.name))
                         .map_or_else(
-                            |_| !number_text(input.schema().inner()),
-                            |field| field.metadata().get("sutura:unbounded_number").map(String::as_str) != Some("utf8"),
+                            |_| {
+                                !input
+                                    .schema()
+                                    .inner()
+                                    .fields()
+                                    .iter()
+                                    .any(|field| locally_uninterpretable_text(field))
+                            },
+                            |field| !locally_uninterpretable_text(field),
                         );
                 }
             }
