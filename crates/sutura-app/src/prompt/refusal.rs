@@ -351,6 +351,7 @@ const REMOTE_LEG_NOT_CERTIFIED: Guide = Guide {
 /// `prompt::tests` asserts against it is a second net rather than the first.*
 pub(super) const GUIDES: &[&Guide] = &[
     &METRIC_UNKNOWN,
+    &METADATA_ONLY_MODEL,
     &TOO_MANY_METRICS,
     &DIMENSION_NOT_CONFORMED,
     &DUPLICATE_METRIC_NAME,

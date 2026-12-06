@@ -27,6 +27,7 @@ mod descriptions;
 mod mixed;
 mod raw_sql;
 
+#[cfg(test)]
 use raw_sql::raw_capable;
 #[cfg(feature = "rdbms")]
 mod native;
@@ -334,9 +335,7 @@ where
     B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
     B::Error: Send + Sync,
 {
-    if settings.tools().run_sql_enabled() && !settings.run_sql_refusal_only() {
-        raw_capable(&engines, settings.tools().run_sql_sources())?;
-    }
+    raw_sql::check_deployment(&engines, settings)?;
     let working_set_bytes = settings.runtime().working_set().bytes().get() as u64;
     let spend_ledger = sutura_app::SpendLedger::new(
         settings
@@ -417,15 +416,8 @@ where
             mixed::warn_degraded_and_attach_status(&service, mixed_per_catalog);
         }
         let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
-        let tools = settings.tools();
-        if settings.run_sql_refusal_only() {
-            service = service.with_run_sql(sutura_app::RunSqlScope::REFUSAL_ONLY);
-        } else if let Some(sources) = tools.run_sql_listed() {
-            // Cloned once at startup: the transport goes on to read these settings whole.
-            service = service.with_run_sql(sutura_app::RunSqlScope::new(
-                sources.clone(),
-                tools.run_sql_federation_allowed(),
-            ));
+        if let Some(scope) = raw_sql::scope(settings) {
+            service = service.with_run_sql(scope);
         }
         service
     });

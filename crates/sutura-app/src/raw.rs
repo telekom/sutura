@@ -159,6 +159,7 @@ pub struct RunSqlScope {
     /// `None` is every open source, the scope a surface runs until a composition root lists one.
     sources: Option<RunSqlSources>,
     refusal_only: bool,
+    allow_passthrough: bool,
     federation_allowed: bool,
 }
 
@@ -167,6 +168,7 @@ impl RunSqlScope {
     pub(crate) const EVERY_OPEN_SOURCE: Self = Self {
         sources: None,
         refusal_only: false,
+        allow_passthrough: true,
         federation_allowed: false,
     };
 
@@ -174,6 +176,7 @@ impl RunSqlScope {
     pub const REFUSAL_ONLY: Self = Self {
         sources: None,
         refusal_only: true,
+        allow_passthrough: false,
         federation_allowed: false,
     };
 
@@ -183,8 +186,16 @@ impl RunSqlScope {
         Self {
             sources: Some(sources),
             refusal_only: false,
+            allow_passthrough: true,
             federation_allowed,
         }
+    }
+
+    /// Requires catalog admission even when only one source is listed.
+    #[must_use]
+    pub const fn planned_only(mut self) -> Self {
+        self.allow_passthrough = false;
+        self
     }
 }
 
@@ -276,12 +287,13 @@ where
     let question = StatementQuestion::new(statement, &tables, scope.federation_allowed, working_set_bytes, deadline)
         .with_metadata_only(&metadata_only);
     let mut legs = RawLegs::new(context, broker, warehouses, listed, deadline);
-    let protected = pinned
-        .get()
-        .definitions()
-        .models()
-        .values()
-        .any(|model| model.columns().any(|column| !column.text_policy().is_empty()));
+    let protected = !scope.allow_passthrough
+        || pinned
+            .get()
+            .definitions()
+            .models()
+            .values()
+            .any(|model| model.columns().any(|column| !column.text_policy().is_empty()));
     let outcome = match combiner.answer_statement(question, &mut legs) {
         Some(Err(StatementStopped::NotPlanned)) | None if protected => Ok(refusal(RawRefusalReason::StatementFailed)),
         Some(Ok(rows)) => Ok(answer(

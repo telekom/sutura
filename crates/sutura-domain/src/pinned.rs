@@ -661,7 +661,10 @@ impl AnchorReport {
         &self.checks
     }
 
-    /// Whether this report shows every anchor `pinned` declares having matched.
+    /// Whether every executable anchor in `pinned` matched.
+    ///
+    /// The compiler can refuse a discovery-only metric before any source is reached. The report
+    /// keeps that refusal as an unchecked anchor, but it does not prevent serving discovery.
     ///
     /// The rule, with no proof attached. It returns `Result<(), NotValidated>` rather than a
     /// validated bundle on purpose: this crate cannot tell whether the checks in the report ever
@@ -691,6 +694,12 @@ impl AnchorReport {
                         actual: actual.clone(),
                     });
                 }
+                Some(AnchorCheck::NotExecuted {
+                    reason:
+                        NotExecutedReason::Refused {
+                            reason: crate::query::RefusalReason::MetadataOnlyModel { metric: refused },
+                        },
+                }) if refused == metric => {}
                 Some(AnchorCheck::NotExecuted { reason }) => {
                     return Err(NotValidated::AnchorNotExecuted {
                         metric: metric.clone(),

@@ -638,17 +638,24 @@ impl Settings {
     /// `DataHub` discovery deployment.
     #[must_use]
     pub fn run_sql_refusal_only(&self) -> bool {
-        self.tools.run_sql_enabled() && self.tools.run_sql_sources().is_empty() && self.metadata_only_deployment()
+        self.tools.run_sql_enabled()
+            && self.tools.run_sql_sources().is_empty()
+            && self.sources.each().next().is_none()
+            && self.metadata_only_deployment()
     }
 
-    /// Whether all catalogs are explicitly discovery-only and no data source is declared.
+    /// Whether all catalogs use discovery mode, with or without explicit database opt-ins.
     #[must_use]
     pub fn metadata_only_deployment(&self) -> bool {
-        self.sources.each().next().is_none()
-            && self
-                .catalogs
-                .each()
-                .all(|catalog| catalog.kind() == crate::catalog::CatalogKind::Datahub && catalog.metadata_only())
+        self.catalogs
+            .each()
+            .all(|catalog| catalog.kind() == crate::catalog::CatalogKind::Datahub && catalog.metadata_only())
+    }
+
+    /// Whether any catalog admits database reads only through explicit bindings.
+    #[must_use]
+    pub fn uses_database_sources(&self) -> bool {
+        self.catalogs.each().any(|catalog| !catalog.database_sources().is_empty())
     }
 
     /// How much runs at once, how wide the engine is, and how long stopping may take.
