@@ -213,10 +213,7 @@ impl AdbcPostgres {
         crate::deliverable(&self.source, &self.posture, presented)?;
         refuse_if_spent(deadline)?;
         let ceiling = self.statement_timeout_ceiling_ms;
-        raw_rows(
-            &self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?,
-            None,
-        )
+        raw_rows(&self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?)
     }
 
     /// A boot-path statement's rows: no deadline, the connect-time ceiling alone.
@@ -351,15 +348,19 @@ fn render(executable: Executable<'_>) -> Result<GeneratedQuery, PostgresError> {
 
 /// A raw statement's rows, `NUMERIC` read exactly and cut to one past the cap, which the stream
 /// already stopped near.
-fn raw_rows(batches: &ResultBatches, planned: Option<&[usize]>) -> Result<RawRows, PostgresError> {
-    let batches = if planned.is_some() {
-        uuid::batches(batches.clone())?
-    } else {
-        batches.clone()
-    };
-    let (columns, mut rows) = numeric::planned_rows(&batches, planned.unwrap_or_default())?.into_parts();
+fn raw_rows(batches: &ResultBatches) -> Result<RawRows, PostgresError> {
+    Ok(cap_raw_rows(numeric::rows(batches)?))
+}
+
+fn planned_raw_rows(batches: ResultBatches, exact_numeric: &[usize]) -> Result<RawRows, PostgresError> {
+    let batches = uuid::batches(batches)?;
+    Ok(cap_raw_rows(numeric::planned_rows(&batches, exact_numeric)?))
+}
+
+fn cap_raw_rows(rows: RowSet) -> RawRows {
+    let (columns, mut rows) = rows.into_parts();
     rows.truncate(session::RAW_ROWS);
-    Ok(RawRows::of(columns, rows))
+    RawRows::of(columns, rows)
 }
 
 impl Warehouse for AdbcPostgres {
@@ -458,14 +459,12 @@ impl Warehouse for AdbcPostgres {
             refuse_if_spent(deadline)?;
             let ceiling = self.statement_timeout_ceiling_ms;
             let batches = self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?;
-            raw_rows(
-                &batches,
-                Some(if self.unbounded_number.is_some() {
-                    statement.exact_numeric()
-                } else {
-                    &[]
-                }),
-            )
+            let exact = if self.unbounded_number.is_some() {
+                statement.exact_numeric()
+            } else {
+                &[]
+            };
+            planned_raw_rows(batches, exact)
         })())
     }
 
