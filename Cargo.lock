@@ -4465,7 +4465,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sutura-adbc"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "adbc_core",
  "adbc_driver_manager",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-adbc-postgres"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "adbc_core",
  "adbc_driver_manager",
@@ -4494,7 +4494,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-app"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -4531,7 +4531,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-bounded-read"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "rustix",
  "thiserror 2.0.21",
@@ -4539,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-cube"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "jsonwebtoken",
  "serde",
@@ -4554,7 +4554,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-datacontract"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "rustix",
  "serde",
@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-datahub"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "parking_lot 0.13.0",
  "serde",
@@ -4586,7 +4586,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-local"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "rustix",
  "serde",
@@ -4598,7 +4598,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-okf"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "rustix",
  "serde",
@@ -4610,7 +4610,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-openapi"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4625,7 +4625,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-openmetadata"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4640,7 +4640,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-rdbms"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "adbc_core",
  "arrow-array",
@@ -4660,7 +4660,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-wren"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4670,7 +4670,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-cli"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -4726,7 +4726,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-config"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "config",
  "rustls-pki-types",
@@ -4741,7 +4741,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-conformance"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -4756,7 +4756,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-dev"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.23.1",
  "jsonwebtoken",
@@ -4769,7 +4769,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-domain"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -4785,7 +4785,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-bigquery"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "adbc_core",
  "adbc_driver_manager",
@@ -4803,7 +4803,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-clickhouse"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "adbc_core",
  "adbc_driver_manager",
@@ -4823,7 +4823,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-cube"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "jsonwebtoken",
  "serde",
@@ -4838,7 +4838,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-datafusion"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "async-trait",
  "bzip2",
@@ -4875,7 +4875,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-duckdb"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "adbc_core",
  "adbc_driver_manager",
@@ -4891,7 +4891,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-node"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-array",
  "arrow-flight",
@@ -4913,7 +4913,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-oracle"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -4932,7 +4932,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-postgres"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "adbc_core",
  "adbc_driver_manager",
@@ -4952,7 +4952,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-flight"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -4975,7 +4975,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-http"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-flight",
  "axum",
@@ -5016,7 +5016,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-http-client"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.23.1",
  "rcgen",
@@ -5032,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-mcp"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "axum",
  "http",
@@ -5054,7 +5054,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-operator"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "k8s-openapi",
  "schemars",
@@ -5071,7 +5071,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-oracle-connect"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "oracledb",
  "thiserror 2.0.21",
@@ -5079,7 +5079,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-runtime"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde_json",
  "sutura-config",
@@ -5094,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-semantic"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "sutura-domain",
  "thiserror 2.0.21",
@@ -5102,7 +5102,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-sql"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arrow-schema",
  "polyglot-sql",
@@ -5114,7 +5114,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-tls"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.23.1",
  "rcgen",
@@ -6217,7 +6217,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "proc-macro2",
  "regex",
