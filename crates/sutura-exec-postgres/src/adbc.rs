@@ -55,6 +55,9 @@
 mod numeric;
 mod session;
 mod split;
+mod uuid;
+
+use std::collections::BTreeSet;
 
 use adbc_driver_manager::ManagedConnection;
 pub use session::MOST_RESULT_ROWS;
@@ -87,6 +90,7 @@ pub struct AdbcPostgres {
     driver: PostgresDriver,
     conninfo: Conninfo,
     statement_timeout_ceiling_ms: u32,
+    unbounded_number: Option<sutura_domain::warehouse::schema::UnboundedNumber>,
 }
 
 impl AdbcPostgres {
@@ -110,7 +114,15 @@ impl AdbcPostgres {
             driver,
             conninfo,
             statement_timeout_ceiling_ms: crate::statement_timeout_ms()?,
+            unbounded_number: None,
         })
+    }
+
+    /// Selects exact text for unbounded PostgreSQL NUMERIC columns in planned schemas.
+    #[must_use]
+    pub const fn with_unbounded_number(mut self, policy: Option<sutura_domain::warehouse::schema::UnboundedNumber>) -> Self {
+        self.unbounded_number = policy;
+        self
     }
 
     /// `leg` as at most `partitions` ranges of its root table, under one exported snapshot -
@@ -201,7 +213,10 @@ impl AdbcPostgres {
         crate::deliverable(&self.source, &self.posture, presented)?;
         refuse_if_spent(deadline)?;
         let ceiling = self.statement_timeout_ceiling_ms;
-        raw_rows(&self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?)
+        raw_rows(
+            &self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?,
+            false,
+        )
     }
 
     /// A boot-path statement's rows: no deadline, the connect-time ceiling alone.
@@ -336,8 +351,9 @@ fn render(executable: Executable<'_>) -> Result<GeneratedQuery, PostgresError> {
 
 /// A raw statement's rows, `NUMERIC` read exactly and cut to one past the cap, which the stream
 /// already stopped near.
-fn raw_rows(batches: &ResultBatches) -> Result<RawRows, PostgresError> {
-    let (columns, mut rows) = numeric::rows(batches)?.into_parts();
+fn raw_rows(batches: &ResultBatches, preserve_unbounded_text: bool) -> Result<RawRows, PostgresError> {
+    let batches = uuid::batches(batches.clone())?;
+    let (columns, mut rows) = numeric::planned_rows(&batches, preserve_unbounded_text)?.into_parts();
     rows.truncate(session::RAW_ROWS);
     Ok(RawRows::of(columns, rows))
 }
@@ -368,6 +384,10 @@ impl Warehouse for AdbcPostgres {
         &self.posture
     }
 
+    fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
+        self.unbounded_number
+    }
+
     /// Parsed and described by the server inside the deadline, never run - `session::described`.
     ///
     /// `estimated_bytes` is `None`: Postgres plans in rows and a cost unit, not bytes, and folding
@@ -394,7 +414,7 @@ impl Warehouse for AdbcPostgres {
         let bound = parameter_batch(query.params()).map_err(AdbcError::Parameters)?;
         let ceiling = self.statement_timeout_ceiling_ms;
         let batches = self.connected(|connection| session::answer(connection, query.sql(), bound, ceiling, deadline))?;
-        numeric::batches(batches).map(|rows| {
+        uuid::batches(batches).and_then(numeric::batches).map(|rows| {
             rows.with_execution(sutura_domain::warehouse::execution::Execution::sql(
                 self.source.clone(),
                 TypeDialect::Postgres,
@@ -420,6 +440,22 @@ impl Warehouse for AdbcPostgres {
 
     fn execute_raw(&self, statement: &RawStatement, presented: &Presented, deadline: Deadline) -> RawExecution<Self::Error> {
         Some(self.raw(statement, presented, deadline))
+    }
+
+    fn execute_planned_statement(
+        &self,
+        statement: &RawStatement,
+        _tables: &BTreeSet<sutura_domain::model::QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> RawExecution<Self::Error> {
+        Some((|| {
+            crate::deliverable(&self.source, &self.posture, presented)?;
+            refuse_if_spent(deadline)?;
+            let ceiling = self.statement_timeout_ceiling_ms;
+            let batches = self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?;
+            raw_rows(&batches, self.unbounded_number.is_some())
+        })())
     }
 
     fn source_refused(&self, error: &Self::Error) -> bool {

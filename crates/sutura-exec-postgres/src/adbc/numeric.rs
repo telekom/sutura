@@ -104,6 +104,17 @@ pub(super) fn rows(batches: &ResultBatches) -> Result<RowSet, PostgresError> {
     RowSet::new(columns, rows).map_err(|cause| PostgresError::Shape { cause })
 }
 
+/// Planned `run_sql` follows its UTF-8 pinned schema. Validate numeric specials through the existing
+/// exact reader, then retain the driver's source text so an integral NUMERIC remains text too.
+pub(super) fn planned_rows(batches: &ResultBatches, preserve_text: bool) -> Result<RowSet, PostgresError> {
+    if preserve_text && !numeric_columns(batches).is_empty() {
+        rows(batches)?;
+        batches.to_rows().map_err(refusal)
+    } else {
+        rows(batches)
+    }
+}
+
 /// A cell the domain's reader refused, under this adapter's own variant for the value. A
 /// column that does not downcast to its own schema's type is the driver's defect, and stays one.
 fn refusal(cause: UnreadableCell) -> PostgresError {

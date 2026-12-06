@@ -467,6 +467,29 @@ fn oracle_unbounded_number_policy_is_explicit_and_refuses_other_representations_
 }
 
 #[test]
+fn postgres_unbounded_numeric_policy_is_carried_into_rdbms_catalog_settings() {
+    let files = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let postgres = files.replace(
+        "kind: files\n    data_dir: /srv/data",
+        "kind: postgres\n    host: 127.0.0.1\n    port: 5432\n    database: analytics\n    user: reader\n    password_file: /run/secrets/source\n    transport_mode: plaintext",
+    );
+    let configured = postgres.replace(
+        "    posture: shared-service-user\ncatalogs:",
+        "    unbounded_number: utf8\n    posture: shared-service-user\ncatalogs:",
+    );
+    let settings = load(&configured).expect("Postgres accepts the explicit exact text representation");
+    let source = settings
+        .sources()
+        .get(&sutura_domain::model::SourceName::parse("warehouse").expect("a test source is valid"))
+        .expect("the source is configured");
+    assert_eq!(
+        source.unbounded_number(),
+        Some(sutura_domain::warehouse::schema::UnboundedNumber::Utf8)
+    );
+    assert_eq!(rdbms(&settings).unbounded_number(), source.unbounded_number());
+}
+
+#[test]
 fn description_references_refuse_unknown_self_and_cyclic_sources() {
     let base = overlay("rdbms", ENTRY, Some(CONNECTION));
     for catalog in ["missing", "dict"] {

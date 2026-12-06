@@ -192,21 +192,27 @@ where
     super::declared_keys::hold(&pinned, warehouses)?;
     let report = super::verify_anchors(&pinned, warehouses);
     report.verdict(&pinned)?;
+    let mut unsupported_columns = 0;
+    let mut undeclared_columns = 0;
+    let mut excluded_models = 0;
     for model in pinned.definitions().models().values() {
-        let columns: Vec<_> = schemas
-            .fell_back(model.name())
-            .filter_map(|name| model.column(name))
-            .map(|column| {
-                (
-                    column.name().as_str(),
-                    column.data_type().map_or("<undeclared>", |kind| kind.as_str()),
-                )
-            })
-            .collect();
-        if !columns.is_empty() {
-            tracing::warn!(model = %model.name(), source = %model.source(), columns = ?columns,
-                "model excluded from planned run_sql because column types are unsupported or undeclared");
+        let mut excluded = false;
+        for name in schemas.fell_back(model.name()) {
+            excluded = true;
+            match model.column(name).and_then(|column| column.data_type()) {
+                Some(_) => unsupported_columns += 1,
+                None => undeclared_columns += 1,
+            }
         }
+        excluded_models += usize::from(excluded);
+    }
+    if excluded_models > 0 {
+        tracing::warn!(
+            excluded_models,
+            unsupported_columns,
+            undeclared_columns,
+            "models excluded from planned run_sql because column types are unsupported or undeclared"
+        );
     }
     Ok(Validated(Arc::new(pinned), Arc::new(schemas)))
 }

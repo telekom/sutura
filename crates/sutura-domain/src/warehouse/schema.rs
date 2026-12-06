@@ -138,6 +138,15 @@ impl PinnedSchemas {
                         declared.split_once('(').map_or(declared, |(name, _)| name).trim_end()
                     })
                     .filter(|name| name.eq_ignore_ascii_case("clob") || name.eq_ignore_ascii_case("nclob"));
+                let postgres_uuid = *dialect == TypeDialect::Postgres
+                    && column
+                        .data_type()
+                        .is_some_and(|declared| declared.as_str().eq_ignore_ascii_case("uuid"));
+                let postgres_numeric = *dialect == TypeDialect::Postgres
+                    && numbers.contains(model.source())
+                    && column
+                        .data_type()
+                        .is_some_and(|declared| declared.as_str().eq_ignore_ascii_case("numeric"));
                 let mut field = Field::new(
                     column.name().as_str(),
                     mapped.unwrap_or(DataType::Utf8),
@@ -154,13 +163,26 @@ impl PinnedSchemas {
                         String::from("utf8"),
                     )]));
                 }
-                if mapped_text && oracle_lob.is_none() && !field.metadata().contains_key("sutura:unbounded_number") {
+                if postgres_numeric {
+                    field = field.with_metadata(HashMap::from([(
+                        String::from("sutura:unbounded_number"),
+                        String::from("utf8"),
+                    )]));
+                }
+                if postgres_uuid {
+                    field = field.with_metadata(HashMap::from([(String::from("sutura:uuid_text"), String::from("true"))]));
+                }
+                if mapped_text
+                    && oracle_lob.is_none()
+                    && !postgres_uuid
+                    && !field.metadata().contains_key("sutura:unbounded_number")
+                {
                     field
                         .metadata_mut()
                         .insert(String::from("sutura:scalar_text"), String::from("true"));
                 }
                 if !column.text_policy().is_empty() {
-                    if !mapped_text || field.metadata().contains_key("sutura:unbounded_number") {
+                    if !mapped_text || field.metadata().contains_key("sutura:unbounded_number") || postgres_uuid {
                         return Err(NotValidated::TextPolicy {
                             model: model.name().clone(),
                         });
@@ -175,7 +197,7 @@ impl PinnedSchemas {
                             .insert(String::from("sutura:oracle_lob"), kind.to_ascii_lowercase());
                     }
                 }
-                if mapped_text && !field.metadata().contains_key("sutura:unbounded_number") {
+                if mapped_text && !field.metadata().contains_key("sutura:unbounded_number") && !postgres_uuid {
                     let collation = dialect.engine_collation().unwrap_or_else(|| column.collation());
                     if !collation.is_unknown() {
                         let key = (

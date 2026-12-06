@@ -94,9 +94,14 @@ mod types {
             ("SELECT 'north'::varchar AS v", text("north")),
             ("SELECT 'north'::bpchar AS v", text("north")),
             ("SELECT 'north'::name AS v", text("north")),
+            (
+                "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v",
+                text("00112233-4455-6677-8899-aabbccddeeff"),
+            ),
             ("SELECT DATE '2026-06-01' AS v", text("2026-06-01")),
             // NUMERIC: scale zero that fits an i64 is the integer; anything else stays exact text.
             ("SELECT 1::numeric AS v", Value::Integer(1)),
+            // The explicit planned-schema policy retains source text, including scale zero.
             ("SELECT -42::numeric AS v", Value::Integer(-42)),
             (
                 "SELECT sum(x) AS v FROM (VALUES (1::int8), (2::int8)) AS t(x)",
@@ -110,6 +115,29 @@ mod types {
         ] {
             assert_eq!(read(&warehouse, sql), expected, "{sql}");
         }
+    }
+
+    #[test]
+    fn planned_run_sql_keeps_opted_in_integral_numeric_as_exact_text() {
+        use std::collections::BTreeSet;
+
+        let Some(warehouse) = open()
+            .map(|warehouse| warehouse.with_unbounded_number(Some(sutura_domain::warehouse::schema::UnboundedNumber::Utf8)))
+        else {
+            return;
+        };
+        let statement = RawStatement::parse("SELECT 1::numeric AS v").expect("planned statement is valid SQL");
+        let rows = warehouse
+            .execute_planned_statement(&statement, &BTreeSet::new(), &corpus::presented(), corpus::deadline())
+            .expect("Postgres supports planned run_sql")
+            .unwrap_or_else(|cause| panic!("planned numeric read failed: {cause:?}"));
+        let [row] = rows.rows() else {
+            panic!("expected one planned row, got {:?}", rows.rows())
+        };
+        let [cell] = row.as_slice() else {
+            panic!("expected one planned cell, got {row:?}")
+        };
+        assert_eq!(cell, &text("1"));
     }
 
     #[test]
