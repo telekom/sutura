@@ -162,6 +162,7 @@ const fn refused_status(reason: &RawRefusalReason) -> StatusCode {
         // deployment stopped, not a data system that failed to answer, so a caller must narrow the
         // statement rather than retry it as is.
         RawRefusalReason::StatementFailed
+        | RawRefusalReason::MetadataOnlyModel { .. }
         | RawRefusalReason::UnknownTable
         | RawRefusalReason::UnknownColumn
         | RawRefusalReason::UnsupportedSyntax { .. }
@@ -214,6 +215,12 @@ mod tests {
             (RawRefusalReason::ResultTooLarge, axum::http::StatusCode::PAYLOAD_TOO_LARGE),
             (
                 RawRefusalReason::StatementFailed,
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                RawRefusalReason::MetadataOnlyModel {
+                    model: sutura_domain::model::ModelName::parse("orders").expect("a model name"),
+                },
                 axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (RawRefusalReason::UnknownTable, axum::http::StatusCode::UNPROCESSABLE_ENTITY),

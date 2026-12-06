@@ -138,7 +138,7 @@ pub(super) fn open(
         .definitions()
         .models()
         .values()
-        .filter(|model| model.source() == source)
+        .filter(|model| model.source() == Some(source))
     {
         let key = match model.table() {
             ModelTable::Qualified(table) if table.qualifier().is_some() => {

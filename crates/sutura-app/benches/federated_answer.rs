@@ -203,7 +203,7 @@ fn engine_on(
     let ceiling = WorkingSetCeiling::parse(WorkingSetCeiling::DEFAULT_BYTES, available_memory_bytes())?;
     let engine = DataFusionWarehouse::new(name.clone(), posture.clone(), WorkingSet::of_bytes(ceiling.bytes()))?;
     for model in pinned.definitions().models().values() {
-        if model.source() == name {
+        if model.source() == Some(name) {
             let table = model.table_name().clone();
             let csv = data.join(format!("{table}.csv"));
             engine.attach_csv(&table, &csv)?;

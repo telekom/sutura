@@ -303,7 +303,7 @@ impl Settings {
             self.security.identity(),
             &self.sources,
         ));
-        refusals.extend(posture::run_sql_source_refusals(&self.tools));
+        refusals.extend(posture::run_sql_source_refusals(&self.tools, self.run_sql_refusal_only()));
         refusals.extend(self.spend_refusals());
         refusals.extend(self.credential_refusals(off_host));
         if self.server.agent_surface_enabled() {
@@ -632,6 +632,30 @@ impl Settings {
     #[inline]
     pub const fn catalogs(&self) -> &Catalogs {
         &self.catalogs
+    }
+
+    /// Whether `run_sql` is present only to return catalog-derived refusals in a no-source
+    /// `DataHub` discovery deployment.
+    #[must_use]
+    pub fn run_sql_refusal_only(&self) -> bool {
+        self.tools.run_sql_enabled()
+            && self.tools.run_sql_sources().is_empty()
+            && self.sources.each().next().is_none()
+            && self.metadata_only_deployment()
+    }
+
+    /// Whether all catalogs use discovery mode, with or without explicit database opt-ins.
+    #[must_use]
+    pub fn metadata_only_deployment(&self) -> bool {
+        self.catalogs
+            .each()
+            .all(|catalog| catalog.kind() == crate::catalog::CatalogKind::Datahub && catalog.metadata_only())
+    }
+
+    /// Whether any catalog admits database reads only through explicit bindings.
+    #[must_use]
+    pub fn uses_database_sources(&self) -> bool {
+        self.catalogs.each().any(|catalog| !catalog.database_sources().is_empty())
     }
 
     /// How much runs at once, how wide the engine is, and how long stopping may take.

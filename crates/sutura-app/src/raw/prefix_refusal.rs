@@ -116,3 +116,32 @@ fn a_statement_resolved_only_by_naming_its_source_refuses_without_falling_throug
         "a source-prefixed reference must never fall through to the pass-through mint"
     );
 }
+
+#[test]
+fn a_planned_only_scope_cannot_fall_back_to_the_single_open_source() {
+    let warehouses = Warehouses::of(RawCapableWarehouse::answering_rows(source(), shared(), 1));
+    let pinned = verify_and_validate(bundle(), &warehouses).expect("the declared schemas validate");
+    let broker = CountingBroker::default();
+    let statement = RawStatement::parse("select id from visible_table").expect("a bounded query");
+    let scope = RunSqlScope::new(run_sql_sources(vec![source()]), false).planned_only();
+    let outcome = answer_sql(
+        &pinned,
+        &asked_by_a_person(),
+        &statement,
+        &broker,
+        &warehouses,
+        &sutura_domain::plan::RefusingCombiner,
+        &scope,
+        1 << 30,
+        test_deadline(),
+    )
+    .expect("an unplanned statement is refused")
+    .into_outcome();
+    assert!(matches!(
+        outcome,
+        RawOutcome::Refusal {
+            reason: RawRefusalReason::StatementFailed
+        }
+    ));
+    assert_eq!(broker.asked(), 0, "no credential is minted without a plan");
+}

@@ -89,12 +89,19 @@ impl<W> Warehouses<W>
 where
     W: Warehouse,
 {
+    /// No executable sources. A composition root uses this for discovery-only catalogs; query
+    /// compilation sees their definitions and refuses source-less models before execution.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            by_source: BTreeMap::new(),
+            splits: BTreeMap::new(),
+        }
+    }
+
     /// One data system. The canonical constructor, and the only way a registry comes into existence.
     ///
-    /// Infallible, because one adapter cannot collide with itself. Every deployment that answers
-    /// anything has at least one, so there is deliberately no empty form: a registry with nothing in
-    /// it would refuse every question with `SourceUnavailable`, which is a running service that
-    /// cannot work - and the composition root refuses that before a listener is bound instead.
+    /// Infallible, because one adapter cannot collide with itself.
     #[must_use]
     pub fn of(one: W) -> Self {
         let mut by_source = BTreeMap::new();

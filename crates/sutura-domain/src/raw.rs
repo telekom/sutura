@@ -166,6 +166,8 @@ pub enum InvalidRunSqlSources {
 /// those. It names deployment bounds, caller-scoped planning categories and safe source outcomes.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum RawRefusalReason {
+    /// The caller-visible table exists only for discovery and has no executable source.
+    MetadataOnlyModel { model: crate::model::ModelName },
     /// No caller-visible table resolves the statement's path. Hidden and absent are identical.
     UnknownTable,
     /// No admitted column resolves the statement's name. Excluded and absent are identical.
@@ -286,6 +288,7 @@ impl RawRefusalReason {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::MetadataOnlyModel { .. } => "metadata_only_model",
             Self::TooManyRows { .. } => "too_many_rows",
             Self::UnknownTable => "unknown_table",
             Self::UnknownColumn => "unknown_column",
@@ -307,6 +310,10 @@ impl fmt::Display for RawRefusalReason {
     /// statement's author wrote.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MetadataOnlyModel { model } => write!(
+                f,
+                "metadata_only_model: `{model}` is discoverable but has no executable data source"
+            ),
             Self::UnknownTable => write!(f, "unknown_table: no admitted table resolves this name; {SQL_DISCOVERY}"),
             Self::UnknownColumn => write!(f, "unknown_column: no admitted column resolves this name; {SQL_DISCOVERY}"),
             Self::UnsupportedSyntax { construct } => write!(f, "unsupported_syntax: {construct}; {SQL_DISCOVERY}"),
@@ -533,6 +540,9 @@ mod tests {
     #[test]
     fn every_refusal_reason_has_a_stable_code_and_a_sentence_with_no_caller_text() {
         for reason in [
+            RawRefusalReason::MetadataOnlyModel {
+                model: crate::model::ModelName::parse("orders").expect("a model name"),
+            },
             RawRefusalReason::UnknownTable,
             RawRefusalReason::UnknownColumn,
             RawRefusalReason::UnsupportedSyntax {
@@ -553,6 +563,13 @@ mod tests {
         assert_eq!(RawRefusalReason::TooManyRows { limit: 1 }.code(), "too_many_rows");
         assert_eq!(RawRefusalReason::ResultTooLarge.code(), "result_too_large");
         assert_eq!(RawRefusalReason::StatementFailed.code(), "statement_failed");
+        assert_eq!(
+            RawRefusalReason::MetadataOnlyModel {
+                model: crate::model::ModelName::parse("orders").expect("a model name"),
+            }
+            .code(),
+            "metadata_only_model"
+        );
         assert_eq!(RawRefusalReason::UnknownTable.code(), "unknown_table");
         assert_eq!(RawRefusalReason::UnknownColumn.code(), "unknown_column");
         assert_eq!(

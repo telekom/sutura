@@ -515,7 +515,7 @@ fn refuse_object_store_tables(pinned: &PinnedDefinitions, source: &SourceName) -
         .definitions()
         .models()
         .values()
-        .find(|model| model.source() == source && matches!(model.table(), ModelTable::ObjectStore { .. }))
+        .find(|model| model.source() == Some(source) && matches!(model.table(), ModelTable::ObjectStore { .. }))
     {
         return Err(format!(
             "model {} has a root-relative object key, but source {source} uses a database adapter; \

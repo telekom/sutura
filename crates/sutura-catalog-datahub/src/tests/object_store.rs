@@ -32,7 +32,7 @@ fn object_store_platform_instances_bind_the_remainder_as_root_relative_file_keys
             .load()
             .expect("catalog loads");
         let model: &Model = pinned.definitions().models().values().next().expect("one model");
-        assert_eq!(model.source().as_str(), "files");
+        assert_eq!(model.source().map(sutura_domain::model::SourceName::as_str), Some("files"));
         assert_eq!(
             model.name().as_str(),
             crate::model_name(platform, "lake-prod.bucket/quarterly/orders.parquet")

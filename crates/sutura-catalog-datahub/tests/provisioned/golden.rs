@@ -179,7 +179,7 @@ fn carried(golden: &Definitions, rows: &[NotCarried]) -> Result<Definitions, Inc
             };
             Model::new(
                 renamed(model.name()),
-                model.source().clone(),
+                model.source().cloned().expect("the provisioned model is source-bound"),
                 table,
                 columns,
                 Description::parse(model.description()).expect("the golden model prose parses"),

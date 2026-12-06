@@ -1,5 +1,6 @@
 //! Sentences of `refusal.rs`, in a file of their own for its line cap and for `clippy::too_many_lines` on `refused`.
 
+use axum::http::StatusCode;
 use sutura_domain::model::{DimensionName, MetricName, SourceName};
 
 pub(super) fn dimension_not_conformed(dimension: &DimensionName, first: &MetricName, other: &MetricName) -> String {
@@ -44,5 +45,12 @@ pub(super) fn credential_unavailable(source: &SourceName) -> String {
          read it on your behalf - and it will not read it as itself instead. This is not \
          about the token you presented to this service: the missing grant is at that data \
          system. Asking the same question again returns this same refusal"
+    )
+}
+
+pub(super) fn metadata_only_model(metric: &sutura_domain::model::MetricName) -> (StatusCode, String) {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        format!("`{metric}` reaches a discovery-only model with no executable data source"),
     )
 }

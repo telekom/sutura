@@ -326,6 +326,8 @@ pub struct DataHubCatalog<R> {
     name: SourceName,
     version: DefinitionVersion,
     sources: BTreeMap<String, SourceName>,
+    metadata_only: bool,
+    database_sources: BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>,
     /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: a
     /// platform-instance segment that selects its own source, keyed by `dataset.platform()` and
     /// then by the instance token - so the same token on two platforms resolves only on its own
@@ -366,6 +368,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
             name,
             version,
             sources,
+            metadata_only: false,
+            database_sources: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
             reader,
             definitions_bound: DefinitionsByteBound::DEFAULT,
@@ -373,6 +377,23 @@ impl<R: AspectReader> DataHubCatalog<R> {
             scope_filters: scope::ScopeFilters::empty(),
             last_report: Mutex::new(None),
         }
+    }
+
+    /// Marks discovered models as metadata-only, leaving them without an executable source.
+    #[must_use]
+    pub const fn with_metadata_only(mut self, metadata_only: bool) -> Self {
+        self.metadata_only = metadata_only;
+        self
+    }
+
+    /// Opts a metadata-only catalog into exact `BigQuery` project/dataset bindings.
+    #[must_use]
+    pub fn with_database_sources(
+        mut self,
+        database_sources: &BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>,
+    ) -> Self {
+        self.database_sources = database_sources.clone();
+        self
     }
 
     /// Declares `catalogs[].max_definitions_bytes` - `github.com/telekom/sutura#2071` - rather than

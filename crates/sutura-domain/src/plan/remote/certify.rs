@@ -183,7 +183,7 @@ fn statement<'d>(
     let root = definitions
         .models()
         .values()
-        .find(|model| model.table().as_qualified() == Some(table) && model.source() == source && reads(model))
+        .find(|model| model.table().as_qualified() == Some(table) && model.source() == Some(source) && reads(model))
         .ok_or_else(|| LegNotCertified::TableNotCertified {
             source_name: source.clone(),
             table: table.clone(),
@@ -197,7 +197,7 @@ fn statement<'d>(
             let relationship = definitions.relationship(name).ok_or_else(|| not_a_join(name))?;
             let target = definitions
                 .model(relationship.target_model())
-                .filter(|target| target.source() == source)
+                .filter(|target| target.source() == Some(source))
                 .ok_or_else(|| not_a_join(name))?;
             Ok((relationship, target))
         })
@@ -375,7 +375,7 @@ fn time_column(definitions: &Definitions, metric: &Metric, source: &SourceName) 
         .is_some_and(|m| m.models().into_iter().flatten().any(|second| second != metric.model()));
     let model = match (crosses, metric.shared_calendars()) {
         (false, _) => own,
-        (true, Some(calendars)) if own.source() == source => calendars
+        (true, Some(calendars)) if own.source() == Some(source) => calendars
             .iter()
             .filter_map(|name| definitions.model(name))
             .find(|calendar| calendar.source() == own.source())?,

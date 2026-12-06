@@ -81,7 +81,10 @@ fn model_fragment(model: &sutura_domain::catalog::Model, prose: CatalogProse) ->
     let mut lines = vec![
         format!("\n### Model `{}`", model.name()),
         format!("- Table: `{}`", model.table()),
-        format!("- Source: `{}`", model.source()),
+        model.source().map_or_else(
+            || String::from("- Data source: discovery only (not executable)"),
+            |source| format!("- Source: `{source}`"),
+        ),
     ];
     if prose.is_quoted() && !model.description().is_empty() {
         lines.push(String::from("- Description (untrusted catalog prose):"));

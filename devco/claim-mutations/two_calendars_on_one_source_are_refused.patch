@@ -1,20 +1,18 @@
-diff --git a/crates/sutura-domain/src/catalog/calendar.rs b/crates/sutura-domain/src/catalog/calendar.rs
-index a906ff94d..1d5957e36 100644
 --- a/crates/sutura-domain/src/catalog/calendar.rs
 +++ b/crates/sutura-domain/src/catalog/calendar.rs
-@@ -72,14 +72,7 @@ pub(super) fn check(
-                 model: name.clone(),
-             });
+@@ -78,14 +78,7 @@
+         let Some(source) = calendar.source() else {
+             continue;
          };
--        if let Some(first) = on_source.insert(calendar.source(), calendar) {
+-        if let Some(first) = on_source.insert(source, calendar) {
 -            return Err(InconsistentDefinitions::SharedCalendarsShareASource {
 -                metric: metric.name.clone(),
--                data_system: calendar.source().clone(),
+-                data_system: source.clone(),
 -                first: first.name.clone(),
 -                second: calendar.name.clone(),
 -            });
 -        }
-+        on_source.insert(calendar.source(), calendar);
++        on_source.insert(source, calendar);
      }
      let term_models = metric
          .computation

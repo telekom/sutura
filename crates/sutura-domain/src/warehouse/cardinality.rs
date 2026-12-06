@@ -101,6 +101,9 @@ pub enum NoDeclaredKey {
     /// domain is: the input is a catalog document, and a panic reachable from one is a defect.
     #[error("the target model `{model}` is not defined")]
     ModelUndefined { model: ModelName },
+    /// A target model exists only for discovery and has no executable data source.
+    #[error("the target model `{model}` is discovery-only and has no source for a key probe")]
+    MetadataOnlyModel { model: ModelName },
     /// An object-store model has no qualified database table to probe.
     #[error("the target model `{model}` has a root-relative object key, not a database table")]
     ObjectStoreModel { model: ModelName },
@@ -133,6 +136,9 @@ impl<'a> DeclaredKey<'a> {
             .table()
             .as_qualified()
             .ok_or_else(|| NoDeclaredKey::ObjectStoreModel { model: model.clone() })?;
+        let source = target
+            .source()
+            .ok_or_else(|| NoDeclaredKey::MetadataOnlyModel { model: model.clone() })?;
         let keys = relationship.keys();
         for key in keys.iter() {
             let column = key.target();
@@ -146,7 +152,7 @@ impl<'a> DeclaredKey<'a> {
         Ok(Self {
             relationship: relationship.name(),
             model,
-            source: target.source(),
+            source,
             table,
             keys,
         })

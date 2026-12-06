@@ -286,7 +286,8 @@ pub(super) fn physical_schema_candidates(
         ModelContent {
             name: String::from(model.name().as_str()),
             table: model.table().to_string(),
-            source: String::from(model.source().as_str()),
+            source: model.source().map(|source| String::from(source.as_str())),
+            tags: model.tags().map(str::to_owned).collect(),
             relationships: relationships.remove(model.name()).unwrap_or_default(),
             description: Carried::under(prose, model.description()),
             columns: model

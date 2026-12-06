@@ -766,7 +766,7 @@ fn without_descriptions(definitions: &Definitions) -> Definitions {
         .map(|model| {
             Model::new(
                 model.name().clone(),
-                model.source().clone(),
+                model.source().cloned().expect("fixture model is bound"),
                 model.table().clone(),
                 model.columns().map(|column| column.name().clone()),
                 Description::default(),

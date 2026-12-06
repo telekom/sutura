@@ -263,7 +263,8 @@ pub(crate) fn run() -> Result<(), String> {
         settings.runtime(),
         settings.server().request_timeout(),
         outbound.as_ref(),
-    )?;
+    )
+    .or_else(|cause| kind::discovery_engine(&pinned, &settings).ok_or(cause))?;
     // `LocalService::start_composed` loads the declared catalogs a SECOND time - and composes them -
     // rather than being handed the bundle above, and that is deliberate: the bundle it validates has
     // to be the bundle it serves, and the only way to guarantee that is for the same call to do

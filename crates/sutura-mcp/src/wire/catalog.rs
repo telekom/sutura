@@ -242,8 +242,11 @@ pub struct ModelContent {
     table: String,
     /// The listed sutura source this table lives at - what `run_sql` takes as the prefix in
     /// `source.table` or `source.schema.table` to say which source a path two of them share
-    /// should resolve against.
-    source: String,
+    /// should resolve against. Discovery-only models have no source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
     columns: Vec<ColumnContent>,
@@ -655,7 +658,11 @@ fn model_text(model: &ModelContent) -> String {
     out.push_str(" (table ");
     out.push_str(&model.table);
     out.push_str(", source ");
-    out.push_str(&model.source);
+    out.push_str(model.source.as_deref().unwrap_or("discovery only"));
+    if !model.tags.is_empty() {
+        out.push_str(", tags ");
+        out.push_str(&model.tags.join(", "));
+    }
     out.push(')');
     if let Some(description) = model.description.words() {
         push_prose(&mut out, description, "  description:");

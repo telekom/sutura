@@ -18,7 +18,8 @@ use sutura_domain::identity::{
 use sutura_domain::model::{QualifiedTable, SourceName};
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_domain::plan::{
-    FederationCombiner, MAX_ROWS, PolicyRead, StatementLegs, StatementQuestion, StatementStopped, StatementTable,
+    FederationCombiner, MAX_ROWS, MetadataOnlyTable, PolicyRead, StatementLegs, StatementQuestion, StatementStopped,
+    StatementTable,
 };
 use sutura_domain::raw::{RawOutcome, RawRefusalReason, RawStatement, RunSqlSources};
 use sutura_domain::source::ExecutedAs;
@@ -157,6 +158,8 @@ impl AnsweredRaw {
 pub struct RunSqlScope {
     /// `None` is every open source, the scope a surface runs until a composition root lists one.
     sources: Option<RunSqlSources>,
+    refusal_only: bool,
+    allow_passthrough: bool,
     federation_allowed: bool,
 }
 
@@ -164,6 +167,16 @@ impl RunSqlScope {
     /// Every open source, federating none.
     pub(crate) const EVERY_OPEN_SOURCE: Self = Self {
         sources: None,
+        refusal_only: false,
+        allow_passthrough: true,
+        federation_allowed: false,
+    };
+
+    /// Raw SQL is mounted only to return catalog-derived refusals in a no-source discovery mode.
+    pub const REFUSAL_ONLY: Self = Self {
+        sources: None,
+        refusal_only: true,
+        allow_passthrough: false,
         federation_allowed: false,
     };
 
@@ -172,8 +185,17 @@ impl RunSqlScope {
     pub const fn new(sources: RunSqlSources, federation_allowed: bool) -> Self {
         Self {
             sources: Some(sources),
+            refusal_only: false,
+            allow_passthrough: true,
             federation_allowed,
         }
+    }
+
+    /// Requires catalog admission even when only one source is listed.
+    #[must_use]
+    pub const fn planned_only(mut self) -> Self {
+        self.allow_passthrough = false;
+        self
     }
 }
 
@@ -246,16 +268,32 @@ where
     B: CredentialBroker,
     C: FederationCombiner,
 {
-    let listed = scope.sources.as_ref().map(RunSqlSources::as_slice);
+    let listed = if scope.refusal_only {
+        Some(&[][..])
+    } else {
+        scope.sources.as_ref().map(RunSqlSources::as_slice)
+    };
     let tables = tables(pinned, context, warehouses, listed);
-    let question = StatementQuestion::new(statement, &tables, scope.federation_allowed, working_set_bytes, deadline);
-    let mut legs = RawLegs::new(context, broker, warehouses, listed, deadline);
-    let protected = pinned
-        .get()
-        .definitions()
+    let metadata_only: Vec<_> = scoped_for(pinned.get(), context)
         .models()
-        .values()
-        .any(|model| model.columns().any(|column| !column.text_policy().is_empty()));
+        .filter(|model| model.source().is_none())
+        .filter_map(|model| {
+            model
+                .table()
+                .as_qualified()
+                .map(|table| MetadataOnlyTable::new(model.name().clone(), table.clone()))
+        })
+        .collect();
+    let question = StatementQuestion::new(statement, &tables, scope.federation_allowed, working_set_bytes, deadline)
+        .with_metadata_only(&metadata_only);
+    let mut legs = RawLegs::new(context, broker, warehouses, listed, deadline);
+    let protected = !scope.allow_passthrough
+        || pinned
+            .get()
+            .definitions()
+            .models()
+            .values()
+            .any(|model| model.columns().any(|column| !column.text_policy().is_empty()));
     let outcome = match combiner.answer_statement(question, &mut legs) {
         Some(Err(StatementStopped::NotPlanned)) | None if protected => Ok(refusal(RawRefusalReason::StatementFailed)),
         Some(Ok(rows)) => Ok(answer(
@@ -266,6 +304,7 @@ where
             Ok(refusal(RawRefusalReason::SourceFailed))
         }
         Some(Err(StatementStopped::Leg(stop))) => settled(Err(stop)),
+        Some(Err(StatementStopped::MetadataOnlyModel { model })) => Ok(refusal(RawRefusalReason::MetadataOnlyModel { model })),
         Some(Err(StatementStopped::UnknownTable)) => Ok(refusal(RawRefusalReason::UnknownTable)),
         Some(Err(StatementStopped::UnknownColumn)) => Ok(refusal(RawRefusalReason::UnknownColumn)),
         Some(Err(StatementStopped::UnsupportedSyntax(construct))) => {
@@ -329,14 +368,15 @@ where
     let schemas = pinned.schemas();
     scoped_for(pinned.get(), context)
         .models()
-        .filter(|model| {
-            listed.is_none_or(|listed| listed.contains(model.source())) && schemas.fell_back(model.name()).next().is_none()
-        })
         .filter_map(|model| {
-            let dialect = warehouses.get(model.source())?.type_dialect()?;
+            let source = model.source()?;
+            if listed.is_some_and(|listed| !listed.contains(source)) || schemas.fell_back(model.name()).next().is_some() {
+                return None;
+            }
+            let dialect = warehouses.get(source)?.type_dialect()?;
             let schema = schemas.of(model.name())?;
             Some(StatementTable::new(
-                model.source().clone(),
+                source.clone(),
                 model.table().plan_table(),
                 dialect,
                 Arc::clone(schema),
