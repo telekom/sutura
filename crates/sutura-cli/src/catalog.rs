@@ -184,7 +184,9 @@ fn open_catalog_without_descriptions(
 /// same opened catalogs to `LocalService::start_composed`, which loads them itself - the two
 /// bundles are the same values, which is what "validate what you serve" needs.
 pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, String> {
-    match catalogs {
+    let started = std::time::Instant::now();
+    tracing::info!(phase = "catalog_load", "catalog startup phase started");
+    let result = match catalogs {
         OpenedCatalogs::Markdown(catalogs) => load_each(catalogs),
         #[cfg(feature = "datahub")]
         OpenedCatalogs::Datahub(catalogs) => load_each(catalogs),
@@ -199,7 +201,14 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
         #[cfg(feature = "rdbms")]
         OpenedCatalogs::Rdbms(catalogs) => load_rdbms_only(catalogs),
         OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries).map(|(bundle, _per_catalog)| bundle),
-    }
+    };
+    tracing::info!(
+        phase = "catalog_load",
+        elapsed_ms = started.elapsed().as_millis(),
+        succeeded = result.is_ok(),
+        "catalog startup phase completed"
+    );
+    result
 }
 
 /// Like [`load`], but for an [`OpenedCatalogs::Mixed`] deployment also returns each entry's own
@@ -364,6 +373,8 @@ where
     // `github.com/telekom/sutura#2142`); overwriting it from `load_status` uniformly, as this used
     // to, zeroed every one of those arms' model count back out.
     let mut manual_status: Option<sutura_domain::pinned::CatalogLoadStatus> = None;
+    let started = std::time::Instant::now();
+    tracing::info!(phase = "catalog_load_and_validation", "catalog startup phase started");
     let service = match catalogs {
         OpenedCatalogs::Markdown(catalogs) => start!(catalogs),
         #[cfg(feature = "datahub")]
@@ -421,6 +432,12 @@ where
         }
         service
     });
+    tracing::info!(
+        phase = "catalog_load_and_validation",
+        elapsed_ms = started.elapsed().as_millis(),
+        succeeded = service.is_ok(),
+        "catalog startup phase completed"
+    );
     service.map_err(|cause| flatten(&cause))
 }
 
@@ -805,7 +822,7 @@ fn catalog_dataset_query(
         .iter()
         .map(sutura_config::catalog::TagUrn::as_str)
         .collect();
-    sutura_catalog_datahub::http::build_dataset_query(
+    let query = sutura_catalog_datahub::http::build_dataset_query(
         platforms,
         &environments,
         &exclude_environments,
@@ -813,7 +830,8 @@ fn catalog_dataset_query(
         &exclude_domains,
         &tags,
         &exclude_tags,
-    )
+    )?;
+    sutura_catalog_datahub::http::restrict_dataset_query(query, settings.platform_scope())
 }
 
 /// The `platform -> source` map fed to `DataHubCatalog::new` and to [`query_platform_names`].
@@ -930,26 +948,25 @@ fn open_one_datahub_catalog(
     let platforms: Vec<&str> = query_platform_names(&sources, settings.platform_instances());
     let dataset_query = catalog_dataset_query(settings, &platforms)
         .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
-    let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
+    let filters = sutura_catalog_datahub::scope::ScopeFilters::parse(
+        settings.environments().iter().map(ToString::to_string).collect(),
+        settings.exclude_environments().iter().map(ToString::to_string).collect(),
+        settings.urn_prefixes().to_vec(),
+        settings.exclude_urn_prefixes().to_vec(),
+    )
+    .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
+    let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader)
+        .with_dataset_query(dataset_query)
+        .with_dataset_scope(filters.clone(), settings.platform_scope().clone());
     log_definitions_bound(settings);
-    let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
-        .with_definitions_bound(settings.max_definitions_bytes())
-        .with_platform_instances(settings.platform_instances())
-        .with_metadata_only(settings.metadata_only())
-        .with_database_sources(settings.database_sources())
-        .with_strict(settings.strict())
-        .with_scope_filters(
-            settings.environments().iter().map(ToString::to_string).collect(),
-            settings.exclude_environments().iter().map(ToString::to_string).collect(),
-            settings.urn_prefixes().to_vec(),
-            settings.exclude_urn_prefixes().to_vec(),
-        )
-        .map_err(|cause| {
-            format!(
-                "`catalogs.{}.environments`/`exclude_environments`/`urn_prefixes`/`exclude_urn_prefixes` are not usable scope filters: {cause}",
-                settings.name()
-            )
-        })?;
+    let catalog =
+        sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
+            .with_definitions_bound(settings.max_definitions_bytes())
+            .with_platform_instances(settings.platform_instances())
+            .with_metadata_only(settings.metadata_only())
+            .with_database_sources(settings.database_sources())
+            .with_strict(settings.strict())
+            .with_parsed_scope(filters, !settings.platform_scope().is_empty());
     Ok(catalog)
 }
 
@@ -973,3 +990,7 @@ mod planned_tests;
 
 #[cfg(test)]
 mod bound_tests;
+
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+mod datahub_scope_tests;

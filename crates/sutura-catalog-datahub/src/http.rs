@@ -269,6 +269,10 @@ pub struct HttpAspectReader {
     /// before this field existed. Never applied to the `semanticModel`/`metric` reads, which are
     /// unrelated entity types.
     dataset_query: Option<String>,
+    /// Client-side URN scope applied to dataset entities before aspect validation. These are not
+    /// pushed into Lucene because its prefix semantics were not verified.
+    dataset_filters: crate::scope::ScopeFilters,
+    dataset_platform_scope: DatasetPlatformScope,
 }
 
 impl HttpAspectReader {
@@ -313,6 +317,8 @@ impl HttpAspectReader {
             limits: PageLimits::DEFAULT.with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY),
             agent,
             dataset_query: None,
+            dataset_filters: crate::scope::ScopeFilters::empty(),
+            dataset_platform_scope: DatasetPlatformScope::new(),
         }
     }
 
@@ -330,6 +336,14 @@ impl HttpAspectReader {
     #[must_use]
     pub fn with_dataset_query(mut self, query: Option<String>) -> Self {
         self.dataset_query = query;
+        self
+    }
+
+    /// Checks discovery filters on returned entities before reading their schema aspects.
+    #[must_use]
+    pub fn with_dataset_scope(mut self, filters: crate::scope::ScopeFilters, platforms: DatasetPlatformScope) -> Self {
+        self.dataset_filters = filters;
+        self.dataset_platform_scope = platforms;
         self
     }
 
@@ -556,19 +570,27 @@ impl HttpAspectReader {
     ) -> Result<Vec<DatasetAspect>, HttpReaderError> {
         const ENTITY: &str = "dataset";
         let mut datasets = Vec::new();
-        self.read_pages(
-            budget,
-            ENTITY,
-            &["schemaMetadata", "datasetProperties", "globalTags"],
-            |entities| {
-                for entity in entities {
-                    if let Some(dataset) = harvest_dataset(entity, read, strict, skips)? {
-                        datasets.push(dataset);
+        let mut aspects = vec!["schemaMetadata", "datasetProperties", "globalTags"];
+        if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
+            aspects.push("dataPlatformInstance");
+        }
+        let scoped = self.dataset_filters != crate::scope::ScopeFilters::empty() || !self.dataset_platform_scope.is_empty();
+        self.read_pages(budget, ENTITY, &aspects, |entities| {
+            for entity in entities {
+                if scoped && let Some(skip) = harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope) {
+                    if let crate::SkippedEntity::Dataset(urn) = skip.entity() {
+                        // Keep the relationship join; the assembler already cascades scope exclusions.
+                        read.insert(urn.as_str().to_owned());
                     }
+                    skips.push(skip);
+                    continue;
                 }
-                Ok(())
-            },
-        )?;
+                if let Some(dataset) = harvest_dataset(entity, read, strict, skips)? {
+                    datasets.push(dataset);
+                }
+            }
+            Ok(())
+        })?;
         Ok(datasets)
     }
 
@@ -676,7 +698,7 @@ impl HttpAspectReader {
     }
 }
 
-pub use query::{DatasetQueryTooLong, build_dataset_query};
+pub use query::{DatasetPlatformScope, DatasetQueryTooLong, build_dataset_query, restrict_dataset_query};
 
 mod query;
 

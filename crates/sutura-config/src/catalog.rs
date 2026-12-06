@@ -15,7 +15,9 @@ use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 mod collection;
+mod platform_scope;
 pub use collection::Catalogs;
+pub use platform_scope::{InvalidPlatformScope, PlatformScope};
 pub mod domain_tag;
 pub mod environment;
 pub mod rdbms;
@@ -223,6 +225,8 @@ pub struct CatalogSettings {
     /// two platforms resolves on its own platform only. Empty means no dataset is expected to
     /// carry an instance segment - one that does is a typed skip/refusal naming the instance.
     platform_instances: PlatformInstances,
+    /// Source-less metadata search scope; empty means no explicit scope was declared.
+    platform_scope: PlatformScope,
     /// Exact `BigQuery` database ids mapped to source aliases. A non-empty map opts out of
     /// platform-wide fallback so every other discovered database stays metadata-only.
     database_sources: DatabaseSources,
@@ -342,6 +346,12 @@ pub enum InvalidCatalogSettings {
     /// A discovery-only `DataHub` catalog also declared a source binding.
     #[error("`catalogs.{name}` is metadata_only and cannot declare platforms or platform_instances")]
     MetadataOnlyWithBindings { name: SourceName },
+    #[error("`catalogs.{name}.platform_scope` {cause}")]
+    InvalidPlatformScope {
+        name: SourceName,
+        #[source]
+        cause: InvalidPlatformScope,
+    },
     #[error("`catalogs.{name}.database_sources` is empty, malformed, or names an undeclared source: {written}")]
     InvalidDatabaseSource { name: SourceName, written: String },
     #[error("`catalogs.{name}.database_sources` is read only when `kind` is `datahub`")]
@@ -549,6 +559,7 @@ impl CatalogSettings {
             metadata_only: false,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
+            platform_scope: BTreeMap::new(),
             database_sources: BTreeMap::new(),
             strict: false,
             environments: Vec::new(),
@@ -718,6 +729,19 @@ impl CatalogSettings {
     #[inline]
     pub const fn platform_instances(&self) -> &PlatformInstances {
         &self.platform_instances
+    }
+
+    /// Adds the source-less metadata platform/instance selection.
+    #[must_use]
+    pub fn with_datahub_platform_scope(mut self, platform_scope: PlatformScope) -> Self {
+        self.platform_scope = platform_scope;
+        self
+    }
+
+    /// The metadata-only platform/instance selection; empty means no explicit selection.
+    #[inline]
+    pub const fn platform_scope(&self) -> &PlatformScope {
+        &self.platform_scope
     }
 
     #[must_use]

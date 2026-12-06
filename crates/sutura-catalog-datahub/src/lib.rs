@@ -343,6 +343,7 @@ pub struct DataHubCatalog<R> {
     /// The four `catalogs[].*` scope filters, parsed - `#2138` part c. Empty on every axis means
     /// every dataset loads.
     scope_filters: scope::ScopeFilters,
+    scoped_dataset_search: bool,
     /// The [`LoadReport`] from the most recent [`SemanticCatalog::load`], read back by
     /// [`Self::last_report`].
     last_report: Mutex<Option<LoadReport>>,
@@ -375,6 +376,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             definitions_bound: DefinitionsByteBound::DEFAULT,
             strict: false,
             scope_filters: scope::ScopeFilters::empty(),
+            scoped_dataset_search: false,
             last_report: Mutex::new(None),
         }
     }
@@ -431,9 +433,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
 
     /// Declares the four `catalogs[].*` scope filters (`environments`, `exclude_environments`,
     /// `urn_prefixes`, `exclude_urn_prefixes`) - `github.com/telekom/sutura#2138` part c.
-    /// Filtering happens after [`AspectReader::read`] (or [`AspectReader::read_with_skips`])
-    /// returns every dataset the source has - these filters are applied client-side to that
-    /// already-fetched snapshot, never pushed down into the read itself. A dataset a filter
+    /// This catalog applies these checks to the snapshot even if its reader already narrowed
+    /// the request or filtered entities before reading their aspects. A dataset a filter
     /// excludes is never offered as a model candidate, the same whether `strict` is set or not,
     /// but - unlike a dropped or skipped element - it is counted in the returned
     /// [`LoadReport`] under [`SkipReason::OutOfScope`] rather than silently absent.
@@ -443,40 +444,28 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// allowed and excluded (`environments` matches case-insensitively, so `PROD` and `prod`
     /// count as the same environment for this check) - see [`scope::ScopeFilters::parse`].
     pub fn with_scope_filters(
-        mut self,
+        self,
         environments: Vec<String>,
         exclude_environments: Vec<String>,
         urn_prefixes: Vec<String>,
         exclude_urn_prefixes: Vec<String>,
     ) -> Result<Self, ScopeFilterError> {
-        self.scope_filters = scope::ScopeFilters::parse(environments, exclude_environments, urn_prefixes, exclude_urn_prefixes)?;
-        Ok(self)
+        let filters = scope::ScopeFilters::parse(environments, exclude_environments, urn_prefixes, exclude_urn_prefixes)?;
+        Ok(self.with_parsed_scope(filters, false))
     }
 
-    /// Whether `dataset` passes every declared scope filter - `#2138` part c. `true` when no
-    /// filter was declared on that axis. Environment matching is case-insensitive
-    /// ([`scope::Environment::matches`]); urn-prefix matching is exact `str::starts_with`.
+    /// Attaches validated filters. An explicit scoped search returns only a subset of datasets,
+    /// so in non-strict mode a metric anchored outside that result is recorded and dropped.
+    #[must_use]
+    pub fn with_parsed_scope(mut self, filters: scope::ScopeFilters, scoped_dataset_search: bool) -> Self {
+        self.scope_filters = filters;
+        self.scoped_dataset_search = scoped_dataset_search;
+        self
+    }
+
+    /// Whether a dataset passes the configured environment and URN filters.
     pub(crate) fn in_scope(&self, dataset: &document::DatasetAspect) -> bool {
-        let urn = dataset.urn().as_str();
-        let env = dataset.urn().environment();
-        let filters = &self.scope_filters;
-        if !filters.environments().is_empty() && !filters.environments().iter().any(|allowed| allowed.matches(env)) {
-            return false;
-        }
-        if filters.exclude_environments().iter().any(|denied| denied.matches(env)) {
-            return false;
-        }
-        if !filters.urn_prefixes().is_empty() && !filters.urn_prefixes().iter().any(|prefix| urn.starts_with(prefix.as_str())) {
-            return false;
-        }
-        if filters
-            .exclude_urn_prefixes()
-            .iter()
-            .any(|prefix| urn.starts_with(prefix.as_str()))
-        {
-            return false;
-        }
-        true
+        self.scope_filters.matches_urn(dataset.urn())
     }
 
     /// The [`LoadReport`] from the most recent [`SemanticCatalog::load`], if one has completed.
@@ -619,6 +608,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 .datasets()
                 .iter()
                 .filter_map(|dataset| self.out_of_scope_model_name(dataset))
+                .chain(skips.iter().filter_map(|skip| self.scoped_skip_model_name(skip)))
                 .filter(|name| !kept_models.contains(name))
                 .collect()
         };
@@ -675,7 +665,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 ));
                 continue;
             }
-            if !self.strict && out_of_scope_models.contains(converted.model()) {
+            if !self.strict
+                && (out_of_scope_models.contains(converted.model())
+                    || (self.scoped_dataset_search && !kept_models.contains(converted.model())))
+            {
                 skips.push(Skip::metric(
                     metric.name().to_owned(),
                     metric,

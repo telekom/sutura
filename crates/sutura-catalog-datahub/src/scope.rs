@@ -3,10 +3,8 @@
 //! `environments`, `exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes` -
 //! `github.com/telekom/sutura#2138` part c - are parsed into newtypes rather than carried as bare
 //! `String`s. An empty prefix or a contradictory allow/deny pair is a deployment mistake refused
-//! here, by a type, rather than a silently-permissive filter reached at load time. Filtering
-//! itself still happens after [`AspectReader::read`](crate::AspectReader::read) returns every
-//! dataset the source has - these newtypes only validate what the deployment declared, not what
-//! gets fetched.
+//! here rather than interpreted as a permissive filter. The HTTP reader can use these checks
+//! before inspecting dataset aspects, and the catalog also applies them to any reader's snapshot.
 
 use std::fmt;
 
@@ -78,6 +76,23 @@ impl ScopeFilters {
             urn_prefixes: Vec::new(),
             exclude_urn_prefixes: Vec::new(),
         }
+    }
+
+    pub(crate) fn matches_urn(&self, urn: &crate::document::DatasetUrn) -> bool {
+        (self.environments.is_empty() || self.environments.iter().any(|allowed| allowed.matches(urn.environment())))
+            && !self
+                .exclude_environments
+                .iter()
+                .any(|denied| denied.matches(urn.environment()))
+            && self.matches_prefix(urn.as_str())
+    }
+
+    fn matches_prefix(&self, urn: &str) -> bool {
+        (self.urn_prefixes.is_empty() || self.urn_prefixes.iter().any(|prefix| urn.starts_with(prefix.as_str())))
+            && !self
+                .exclude_urn_prefixes
+                .iter()
+                .any(|prefix| urn.starts_with(prefix.as_str()))
     }
 
     /// Parses the four raw `catalogs[].*` lists, refusing an empty prefix/environment

@@ -187,3 +187,65 @@ fn tags_excludes_a_dataset_not_carrying_the_allowed_tag() {
         .expect("a platform and a tag are a filter");
     assert_only_wanted_is_fetched("scope_filter_live_tags_2148", &wanted, &excluded, query);
 }
+
+#[test]
+#[ignore = "requires the DataHub tier; run `just datahub-acceptance`"]
+fn platform_instance_keeps_only_the_indexed_instance_on_the_wire() {
+    let Some(endpoint) = endpoint() else {
+        return;
+    };
+    let platform = format!("urn:li:dataPlatform:{PLATFORM}");
+    let seeded = |name, instance| {
+        let mut entity = dataset_entity(name, "PROD", &[], &[]);
+        entity["dataPlatformInstance"] = serde_json::json!({"value": {
+            "platform": platform,
+            "instance": format!("urn:li:dataPlatformInstance:({platform},{instance})"),
+        }});
+        entity
+    };
+    let (wanted, excluded) = ("instance_probe_wanted", "instance_probe_excluded");
+    let (status, body) = send(
+        &agent(false),
+        &format!("http://{endpoint}/openapi/v3/entity/dataset?async=false&createIfNotExists=false"),
+        Some(&serde_json::json!([seeded(wanted, "fixture"), seeded(excluded, "other")])),
+    );
+    assert_eq!(status, 200, "both instance fixtures are accepted: {body}");
+
+    let reader = |query| {
+        HttpAspectReader::new(
+            Endpoint::parse(&format!("http://{endpoint}")).expect("the loopback endpoint parses"),
+            String::from("scope_filter_live_instance_2180"),
+            Secret::new(pat()),
+            ReadBounds::parse(DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES).expect("the default bounds are valid"),
+            None,
+        )
+        .with_dataset_query(Some(query))
+    };
+    let control = reader(format!("platform:{PLATFORM}"));
+    let query = format!(
+        r"(platform:{PLATFORM} AND platformInstance:urn\:li\:dataPlatformInstance\:\(urn\:li\:dataPlatform\:{PLATFORM},fixture\))"
+    );
+    let scoped = reader(query);
+    let deadline = std::time::Instant::now() + INDEX_LAG_BUDGET;
+    loop {
+        let (control, _) = control.read_with_skips(false).expect("the platform query answers");
+        let (scoped, _) = scoped.read_with_skips(false).expect("the instance query answers");
+        if [wanted, excluded]
+            .iter()
+            .all(|name| control.datasets().iter().any(|dataset| dataset.table() == *name))
+            && scoped.datasets().iter().any(|dataset| dataset.table() == wanted)
+        {
+            assert_eq!(
+                scoped.datasets().len(),
+                1,
+                "the excluded instance must never reach the reader"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the indexed instance query never selected the wanted fixture"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
