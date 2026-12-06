@@ -10,6 +10,7 @@
 
 #[cfg(test)]
 mod types {
+    use std::collections::BTreeSet;
     use std::path::Path;
 
     use sutura_conformance::corpus;
@@ -54,6 +55,22 @@ mod types {
     fn read(warehouse: &AdbcPostgres, sql: &str) -> Value {
         let rows = answered(warehouse, sql)
             .expect("this adapter accepts raw statements")
+            .unwrap_or_else(|refused| panic!("{sql}: {refused:?}"));
+        let [row] = rows.rows() else {
+            panic!("{sql}: one row, got {:?}", rows.rows());
+        };
+        let [cell] = row.as_slice() else {
+            panic!("{sql}: one column, got {row:?}");
+        };
+        cell.clone()
+    }
+
+    fn planned_read(warehouse: &AdbcPostgres, sql: &str) -> Value {
+        let statement = RawStatement::parse(sql).expect("a planned test statement is bounded");
+        let tables = BTreeSet::new();
+        let rows = warehouse
+            .execute_planned_statement(&statement, &tables, &corpus::presented(), corpus::deadline())
+            .expect("this adapter accepts planned statements")
             .unwrap_or_else(|refused| panic!("{sql}: {refused:?}"));
         let [row] = rows.rows() else {
             panic!("{sql}: one row, got {:?}", rows.rows());
@@ -110,6 +127,20 @@ mod types {
         ] {
             assert_eq!(read(&warehouse, sql), expected, "{sql}");
         }
+    }
+
+    #[test]
+    fn planned_uuid_projection_is_canonical_text() {
+        let Some(warehouse) = open() else { return };
+        assert_eq!(
+            planned_read(&warehouse, "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v"),
+            text("00112233-4455-6677-8899-aabbccddeeff")
+        );
+        let refused = refusal(&warehouse, "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v");
+        assert!(
+            matches!(refused, PostgresError::UnsupportedType { ref column, .. } if column == "v"),
+            "{refused:?}"
+        );
     }
 
     #[test]

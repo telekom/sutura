@@ -8,7 +8,7 @@
 
 mod types;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
@@ -79,24 +79,7 @@ impl PinnedSchemas {
         dialects: &BTreeMap<SourceName, TypeDialect>,
         numbers: &BTreeSet<SourceName>,
     ) -> Result<Self, NotValidated> {
-        let mut policies = BTreeMap::new();
-        for model in definitions.models().values() {
-            let Some(source) = model.source() else {
-                continue;
-            };
-            for column in model.columns() {
-                let key = (source, model.table(), column.name());
-                if policies
-                    .insert(key, column.text_policy())
-                    .is_some_and(|previous| previous != column.text_policy())
-                    || (!column.text_policy().is_empty() && !dialects.contains_key(source))
-                {
-                    return Err(NotValidated::TextPolicy {
-                        model: model.name().clone(),
-                    });
-                }
-            }
-        }
+        check_column_text_policies(definitions, dialects)?;
         check_metric_text_policies(definitions)?;
         let federated: BTreeSet<&ModelName> = definitions
             .relationships()
@@ -151,24 +134,18 @@ impl PinnedSchemas {
                     mapped.unwrap_or(DataType::Utf8),
                     column.nullable().unwrap_or(true),
                 );
-                if *dialect == TypeDialect::Oracle
-                    && numbers.contains(source)
-                    && column
-                        .data_type()
-                        .is_some_and(|declared| declared.as_str().eq_ignore_ascii_case("NUMBER"))
+                let postgres_uuid = pin_exact_type(&mut field, *dialect, column.data_type(), numbers.contains(source));
+                if mapped_text
+                    && oracle_lob.is_none()
+                    && !postgres_uuid
+                    && !field.metadata().contains_key("sutura:unbounded_number")
                 {
-                    field = field.with_metadata(HashMap::from([(
-                        String::from("sutura:unbounded_number"),
-                        String::from("utf8"),
-                    )]));
-                }
-                if mapped_text && oracle_lob.is_none() && !field.metadata().contains_key("sutura:unbounded_number") {
                     field
                         .metadata_mut()
                         .insert(String::from("sutura:scalar_text"), String::from("true"));
                 }
                 if !column.text_policy().is_empty() {
-                    if !mapped_text || field.metadata().contains_key("sutura:unbounded_number") {
+                    if !mapped_text || field.metadata().contains_key("sutura:unbounded_number") || postgres_uuid {
                         return Err(NotValidated::TextPolicy {
                             model: model.name().clone(),
                         });
@@ -183,7 +160,7 @@ impl PinnedSchemas {
                             .insert(String::from("sutura:oracle_lob"), kind.to_ascii_lowercase());
                     }
                 }
-                if mapped_text && !field.metadata().contains_key("sutura:unbounded_number") {
+                if mapped_text && !field.metadata().contains_key("sutura:unbounded_number") && !postgres_uuid {
                     let collation = dialect.engine_collation().unwrap_or_else(|| column.collation());
                     if !collation.is_unknown() {
                         let key = (
@@ -233,6 +210,57 @@ impl PinnedSchemas {
     pub const fn digest(&self) -> &SchemaDigest {
         &self.digest
     }
+}
+
+fn pin_exact_type(
+    field: &mut Field,
+    dialect: TypeDialect,
+    declared: Option<&crate::catalog::ColumnType>,
+    opted_in: bool,
+) -> bool {
+    let postgres_uuid =
+        dialect == TypeDialect::Postgres && declared.is_some_and(|kind| kind.as_str().eq_ignore_ascii_case("uuid"));
+    if postgres_uuid {
+        field
+            .metadata_mut()
+            .insert(String::from("sutura:uuid_text"), String::from("true"));
+    } else if opted_in
+        && declared.is_some_and(|kind| match dialect {
+            TypeDialect::Oracle => kind.as_str().eq_ignore_ascii_case("number"),
+            TypeDialect::Postgres => kind.as_str().eq_ignore_ascii_case("numeric"),
+            _ => false,
+        })
+    {
+        field
+            .metadata_mut()
+            .insert(String::from("sutura:unbounded_number"), String::from("utf8"));
+    }
+    postgres_uuid
+}
+
+fn check_column_text_policies(
+    definitions: &Definitions,
+    dialects: &BTreeMap<SourceName, TypeDialect>,
+) -> Result<(), NotValidated> {
+    let mut policies = BTreeMap::new();
+    for model in definitions.models().values() {
+        let Some(source) = model.source() else {
+            continue;
+        };
+        for column in model.columns() {
+            let key = (source, model.table(), column.name());
+            if policies
+                .insert(key, column.text_policy())
+                .is_some_and(|previous| previous != column.text_policy())
+                || (!column.text_policy().is_empty() && !dialects.contains_key(source))
+            {
+                return Err(NotValidated::TextPolicy {
+                    model: model.name().clone(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The set of a deployment with no model on a source that declares a dialect.
