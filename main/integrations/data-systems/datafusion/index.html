@@ -2787,8 +2787,14 @@ and this key:</p>
 </tbody>
 </table>
 <p>For a model with the table <code>T</code>, sutura looks for <code>T.parquet</code>, then <code>T.csv</code>, then <code>T.ndjson</code>. For
-each name it also tries the endings <code>.gz</code>, <code>.bz2</code>, <code>.xz</code> and <code>.zst</code>. The first file that it finds
-is the table. A table name with a qualifier, such as <code>dataset.table</code>, is refused.</p>
+each name it also tries the endings <code>.gz</code>, <code>.bz2</code>, <code>.xz</code> and <code>.zst</code>. An object-store model instead
+names one exact root-relative file key; its path segments are joined below <code>data_dir</code>, and parent
+segments and absolute keys are refused. A qualified database table such as <code>dataset.table</code> is
+refused.</p>
+<p>A served catalog reload can remove an object-file model, but cannot add or retarget an
+attachment. The source, logical table and root-relative key must still match a boot-time
+attachment. Restart to open a different file. The root check is made when the file is attached;
+keep the files root under operator control.</p>
 <p>These runtime keys apply to the engine:</p>
 <table>
 <thead>

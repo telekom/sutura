@@ -3431,14 +3431,17 @@ type is inferred from it, and <code>Relationship</code>'s own <code>JoinType</co
 </span></code></pre></div>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ModelName</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="o">&lt;</span><span class="n">C</span><span class="o">&gt;</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">ModelName</span><span class="p">,</span><span class="w"> </span><span class="n">source</span><span class="p">:</span><span class="w"> </span><span class="nc">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">table</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">QualifiedTable</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">columns</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">IntoIterator</span><span class="o">&lt;</span><span class="n">Item</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nc">Description</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="o">&lt;</span><span class="n">C</span><span class="o">&gt;</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nc">ModelName</span><span class="p">,</span><span class="w"> </span><span class="n">source</span><span class="p">:</span><span class="w"> </span><span class="nc">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">table</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">ModelTable</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">columns</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">IntoIterator</span><span class="o">&lt;</span><span class="n">Item</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">description</span><span class="p">:</span><span class="w"> </span><span class="nc">Description</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>A model over one physical table, wherever that table lives.</p>
-<p><strong><code>impl Into&lt;QualifiedTable&gt;</code> and not <code>QualifiedTable</code>, and that is the compatibility hinge
-rather than a convenience.</strong> <code>From&lt;TableName&gt;</code> yields an unqualified path, so every existing
-caller - a catalog document naming only a table, and every fixture in this workspace - passes
-a <code>TableName</code> and compiles unchanged, meaning exactly what it used to. It costs the <code>const</code>
-this constructor used to be, which nothing depended on.</p>
+<p><strong><code>impl Into&lt;ModelTable&gt;</code> and not <code>ModelTable</code>, and that is the compatibility hinge rather
+than a convenience.</strong> <code>From&lt;TableName&gt;</code> and <code>From&lt;QualifiedTable&gt;</code> both yield
+<code>ModelTable::Qualified</code>, so every existing caller - a catalog document naming only a table,
+and every fixture in this workspace - passes a <code>TableName</code> or a
+<code>QualifiedTable</code> and
+compiles unchanged, meaning exactly what it used to. An object-store model is built the same
+way, passing a <code>ModelTable::ObjectStore</code> directly. It costs the <code>const</code> this constructor used
+to be, which nothing depended on.</p>
 <p><strong><code>columns</code> takes anything a <code>Column</code> comes from, not a <code>Vec&lt;Column&gt;</code>.</strong> A
 <code>BTreeSet&lt;ColumnName&gt;</code> is still what most callers here have, and <code>Column</code>'s <code>From&lt;ColumnName&gt;</code>
 is what lets it keep compiling unchanged. A duplicate column name silently keeps the last
@@ -3451,12 +3454,15 @@ columns with one name.</p>
 only - see <code>Self::with_primary_key</code>.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-85-1"><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">source</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SourceName</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-86-1"><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">table</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">QualifiedTable</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-86-1"><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">table</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ModelTable</span>
 </span></code></pre></div>
-<p>Where the table lives: the whole path, which is what a <code>FROM</code> clause names.</p>
+<p>Where the table lives: a database path, or a file inside a files source's root - see
+<code>ModelTable</code> for the two shapes and why they are not one type.</p>
 <p>Read <code>Self::table_name</code> instead wherever what is wanted is the name a column is qualified by
-or the name a file-registering engine registers under. Two accessors rather than one that
-guesses - <code>QualifiedTable::name</code> carries why both readings are real.</p>
+or the name a file-registering engine registers under - that reading is the same for both
+variants. A caller that needs the database path specifically, and must refuse an
+object-store model rather than render its key into a <code>FROM</code> clause, matches
+<code>ModelTable::as_qualified</code>.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-87-1"><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">table_name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">TableName</span>
 </span></code></pre></div>
 <p>The table's own name, without whatever sits above it.</p>
@@ -6619,6 +6625,11 @@ rather than to optimise.</p>
 decides a refusal rather than a plan detail.</p>
 <h4 id="implements_72">Implements<a class="headerlink" href="#implements_72" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>Hash</code>, <code>PartialEq</code>, <code>Serialize</code></p>
+<h3 id="use-invalidobjectkey"><code>use InvalidObjectKey</code><a class="headerlink" href="#use-invalidobjectkey" title="Permanent link">&para;</a></h3>
+<p>Why a candidate object key was refused.</p>
+<h3 id="use-objectkey"><code>use ObjectKey</code><a class="headerlink" href="#use-objectkey" title="Permanent link">&para;</a></h3>
+<p>A root-relative path inside an object-store-backed files source - see the module doc for why
+this is not <code>TableName</code>/<code>QualifiedTable</code>.</p>
 <h3 id="use-datasetname"><code>use DatasetName</code><a class="headerlink" href="#use-datasetname" title="Permanent link">&para;</a></h3>
 <p>The name of a dataset, or of a schema - the qualifier immediately above a table.</p>
 <p>One type for both words because it is one position in a path. <code>dataset</code> is what <code>BigQuery</code>
@@ -6677,6 +6688,12 @@ model are unchanged by this type existing.</p>
 thing any data system names, so a project without a dataset is <em>unrepresentable</em> here rather than
 refused by a check somebody has to remember to run. There is no constructor that takes a project
 alone and no field a caller could leave out.</p>
+<h3 id="use-modeltable"><code>use ModelTable</code><a class="headerlink" href="#use-modeltable" title="Permanent link">&para;</a></h3>
+<p>A model's table, as one of the two shapes a source can bind it to.</p>
+<p><strong>An enum rather than two optional fields.</strong> <code>Model</code> cannot ever carry a <code>QualifiedTable</code> and an
+<code>ObjectKey</code> at once, and a sum type makes that unrepresentable instead of relying on whichever
+adapter reads the fields to agree which one wins. A database adapter refuses <code>ObjectStore</code>
+rather than reaching for <code>.to_string()</code> on a path that was never meant to become a <code>FROM</code> clause.</p>
 <h3 id="constant-max_identifier_len"><code>constant MAX_IDENTIFIER_LEN</code><a class="headerlink" href="#constant-max_identifier_len" title="Permanent link">&para;</a></h3>
 <p>The longest identifier we accept.</p>
 <p>63 is the tightest limit among the data systems we target, and it is a <em>silent</em> limit there:
@@ -13920,6 +13937,7 @@ as an unchecked one.</p>
 <p>Unreachable through a loaded bundle - <code>Definitions</code> refuses a relationship naming a model it
   does not carry - and reported rather than panicked for the reason every self-check in this
   domain is: the input is a catalog document, and a panic reachable from one is a defect.
+- <code>ObjectStoreModel</code> - An object-store model has no qualified database table to probe.
 - <code>ColumnNotOnModel</code> - A target model does not declare one of the columns a key joins on. Unreachable for <code>ModelUndefined</code>'s reason, and reported for it.</p>
 <h5 id="implements_206">Implements<a class="headerlink" href="#implements_206" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>

@@ -2704,7 +2704,7 @@ reader back to all of them.</p>
   the architecture decision - and the mapping is the deployment's, not this adapter's. A model
   on an unmapped platform is refused rather than guessed. <code>urn</code> names the specific entity that
   carried the unmapped platform, the same reason <code>Self::NoFields</code> carries one.
-- <code>UnknownPlatformInstance</code> - A dataset's table path carried a platform-instance segment (<code>&lt;instance&gt;.&lt;db&gt;.&lt;schema&gt;.&lt;table&gt;</code>, <code>github.com/telekom/sutura#2141</code>) with no matching entry in <code>catalogs[].platform_instances</code>.
+- <code>UnknownPlatformInstance</code> - A dataset path carried an unmapped platform-instance segment, either a database path (<code>&lt;instance&gt;.&lt;db&gt;.&lt;schema&gt;.&lt;table&gt;</code>) or an object-store path when no direct platform source mapping can receive the full browse path.
 - <code>CardinalityUnrepresentable</code> - A relationship carries no cardinality, or one this adapter cannot represent.</p>
 <p>The architecture decision: a relationship reaches a dimension only where cardinality is
   declared and representable, and absent or many-to-many is refused naming the relationship
@@ -2712,6 +2712,7 @@ reader back to all of them.</p>
   and <code>OneToMany</code> refuses every dimension.
 - <code>Identifier</code> - A name on a snapshot did not parse as the identifier kind it claims to be.
 - <code>Table</code> - A dataset's name is not a table path: a table, <code>dataset.table</code> or <code>project.dataset.table</code>.
+- <code>ObjectKey</code> - An object-store dataset path is not a safe root-relative key.
 - <code>Sutura</code> - The <code>sutura</code> structured property's scalar value is not the metric content it claims to be.
 - <code>EmptyViaChain</code> - A dimension's <code>via</code> chain is empty, which <code>DataHub</code> can carry but no <code>ViaChain</code> can hold.</p>
 <p><code>SuturaDimension</code> deserializes <code>via</code> as a <code>ViaDoc</code>, whose untagged <code>Chain</code> arm accepts an

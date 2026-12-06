@@ -3076,19 +3076,30 @@ source whose alias is the catalog <code>name</code>. That single-platform defaul
 keys are empty; a catalog declaring <code>platform_instances:</code> alone withholds it, so a <code>bigquery</code>
 dataset such a catalog did not otherwise map is skipped as <code>unmapped_platform</code> rather than
 silently defaulting to the catalog <code>name</code> (<code>github.com/telekom/sutura#2153</code>). Declaring
-<code>platform_instances:</code> for a platform binds only that platform's instance-qualified (4-part) table
-paths; a deployment still declares <code>platforms:</code> for that platform to bind its non-instance-qualified
-(3-part) paths. A model on a platform that is not mapped is skipped as <code>unmapped_platform</code> (refused under
+<code>platform_instances:</code> for a platform binds only that platform's instance-qualified paths; database
+platforms use four dot-separated parts, while <code>s3</code>, <code>gcs</code>, <code>abs</code> (Azure Blob) and <code>adls</code> use
+<code>&lt;platform-instance&gt;.&lt;bucket&gt;/&lt;key&gt;</code>. A
+deployment still declares <code>platforms:</code> for that platform to bind its non-instance-qualified paths.
+A model on a platform that is not mapped is skipped as <code>unmapped_platform</code> (refused under
 <code>strict: true</code>). The
 <a href="../../../examples/federated/">federated</a> example maps <code>postgres</code> and <code>clickhouse</code>.</p>
-<p>DataHub's own platform-instance naming (<code>github.com/telekom/sutura#2141</code>) writes a dataset's table
-path as <code>&lt;instance&gt;.&lt;db&gt;.&lt;schema&gt;.&lt;table&gt;</code> - one segment more than a table path otherwise carries.
-That leading segment is looked up in <code>platform_instances</code> and stripped before the rest of the path
-is parsed; the model is then bound to the source <code>platform_instances</code> names for that instance, not
-to <code>platforms</code>. There is no <code>database:</code> setting here - the <code>&lt;db&gt;</code> segment comes from the dataset's
-own urn, read as written, never from a config key. An instance segment with no <code>platform_instances</code>
-entry is skipped as <code>unmapped_platform_instance</code> (refused under <code>strict: true</code>), named by the
-instance, rather than the generic "not a usable table path".</p>
+<p>DataHub database platform-instance paths (<code>github.com/telekom/sutura#2141</code>) use
+<code>&lt;instance&gt;.&lt;db&gt;.&lt;schema&gt;.&lt;table&gt;</code>. Their leading segment selects the source from
+<code>platform_instances</code>; the remainder stays a qualified database table. On <code>s3</code>, <code>gcs</code>, <code>abs</code> (Azure Blob) and <code>adls</code>,
+the corresponding dataset name is <code>&lt;platform-instance&gt;.&lt;bucket&gt;/&lt;key&gt;</code>. The object-store source
+passes the configured platform instance separately from its browse path (<code>bucket/key</code>), then the
+dataset URN encodes the instance before a dot. That leading segment selects the source; the
+remaining <code>bucket/key</code> becomes a root-relative object key for a <code>files</code> source. Parent and absolute
+paths are refused by the key parser. This mapping was checked against the published SDK source,
+not a live object store. There is no
+<code>database:</code> setting here - database path segments come from the dataset's own urn, read as written,
+never from a config key. For object stores, only a prefix matching a declared instance is removed;
+otherwise a direct <code>platforms</code> mapping receives the full browse path, including a dotted bucket.
+A configured prefix takes precedence over a dotted bucket with the same leading component;
+choose instance tokens that do not overlap your direct bucket names.
+Database instance segments with no <code>platform_instances</code> entry are skipped as
+<code>unmapped_platform_instance</code> (refused under <code>strict: true</code>), named by the instance, rather than the
+generic "not a usable table path".</p>
 <p>A model is named by its platform and the whole path of its dataset, joined by <code>__</code>, with <code>_</code> for
 each character a model name refuses. The dataset <code>acme-prod.sales.orders</code> on <code>bigquery</code> is the
 model <code>bigquery__acme_prod__sales__orders</code>. A platform-instance dataset keeps its instance token in
