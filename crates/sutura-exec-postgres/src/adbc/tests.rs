@@ -534,7 +534,7 @@ fn a_raw_result_is_cut_to_one_row_past_the_cap() {
     let mut connection = FakeConnection::replying(one_column("n", Arc::new(Int8Array::from(vec![0_i8; 10_005]))));
     let batches = super::session::raw(&mut connection, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60)))
         .expect("a stream past the raw cap is still read");
-    let rows = super::raw_rows(&batches, false, false).expect("the raw rows are read");
+    let rows = super::raw_rows(&batches, false).expect("the raw rows are read");
     assert_eq!(rows.rows().len(), 10_001);
 }
 

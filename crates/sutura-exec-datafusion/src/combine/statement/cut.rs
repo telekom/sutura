@@ -7,14 +7,14 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 use datafusion::arrow::array::RecordBatch;
-use datafusion::arrow::datatypes::{Field, Schema, SchemaRef};
+use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use datafusion::catalog::Session;
 use datafusion::common::tree_node::{Transformed, TreeNode as _, TreeNodeRecursion};
 use datafusion::common::{ExprSchema as _, plan_datafusion_err, plan_err};
 use datafusion::config::ConfigOptions;
 use datafusion::datasource::memory::MemorySourceConfig;
 use datafusion::error::Result as Planned;
-use datafusion::logical_expr::{Expr, Extension, Filter, LogicalPlan, Projection, TableSource};
+use datafusion::logical_expr::{Cast, Expr, Extension, Filter, LogicalPlan, Projection, TableSource};
 use datafusion::optimizer::{Optimizer, OptimizerConfig, OptimizerRule};
 use datafusion::physical_optimizer::PhysicalOptimizerRule;
 use datafusion::physical_plan::ExecutionPlan;
@@ -312,6 +312,11 @@ impl Part {
         // `self.plan`'s scan and column names may still carry a collision's mangled registration
         // leaf (`resolve::registered_leaf`); the source has no notion of that sutura-internal name.
         let physical = rewrite::physically_qualified(&self.plan, tables)?;
+        let physical = if self.dialect == TypeDialect::Postgres {
+            preserve_unbounded_projection(physical)?
+        } else {
+            physical
+        };
         let (text, ineligible) = if whole && !full_lobs && !projection::duplicate_names(physical.schema().inner()) {
             written(&physical, self.dialect, &read)?
         } else {
@@ -326,6 +331,51 @@ impl Part {
             .map_err(|cause| plan_datafusion_err!("{cause}"))
             .map(|statement| (statement, ineligible))
     }
+}
+
+/// PostgreSQL's ADBC driver tags every NUMERIC result alike, including SUM(bigint). Cast only
+/// direct projections of explicitly admitted bare NUMERIC fields at the source, so their exact
+/// decimal text is distinguishable from numeric aggregates before the adapter reads the result.
+fn preserve_unbounded_projection(plan: LogicalPlan) -> Planned<LogicalPlan> {
+    plan.transform_up(|node| {
+        let LogicalPlan::Projection(projection) = node else {
+            return Ok(Transformed::no(node));
+        };
+        let input = Arc::clone(&projection.input);
+        let expr = projection
+            .expr
+            .into_iter()
+            .map(|expression| {
+                let (column, alias) = match &expression {
+                    Expr::Column(column) => (Some(column.clone()), None),
+                    Expr::Alias(alias) => match alias.expr.as_ref() {
+                        Expr::Column(column) => (Some(column.clone()), Some(alias.name.clone())),
+                        _ => (None, None),
+                    },
+                    _ => (None, None),
+                };
+                let Some(column) = column else { return expression };
+                let admitted = input.schema().field_from_column(&column).is_ok_and(|field| {
+                    field
+                        .metadata()
+                        .get("sutura:unbounded_number")
+                        .is_some_and(|value| value == "utf8")
+                });
+                if !admitted {
+                    return expression;
+                }
+                let cast = Expr::Cast(Cast::new(Box::new(Expr::Column(column)), DataType::Utf8));
+                match alias {
+                    Some(name) => cast.alias(name),
+                    None => cast,
+                }
+            })
+            .collect();
+        Projection::try_new(expr, input)
+            .map(LogicalPlan::Projection)
+            .map(Transformed::yes)
+    })
+    .map(|transformed| transformed.data)
 }
 
 /// The first part that reads a column under a text policy, or `Unread` when none does.

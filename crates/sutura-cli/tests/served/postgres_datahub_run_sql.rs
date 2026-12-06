@@ -18,6 +18,7 @@ fn answers(table: &str) -> Vec<Scripted> {
             "schemaMetadata": {"value": {"fields": [
                 {"fieldPath": "whole", "nativeDataType": "NUMERIC"},
                 {"fieldPath": "precise", "nativeDataType": "NUMERIC"},
+                {"fieldPath": "integer_value", "nativeDataType": "BIGINT"},
                 {"fieldPath": "identifier", "nativeDataType": "UUID"}
             ]}},
             "datasetProperties": {"value": {"description": "Exact PostgreSQL type fixture."}}
@@ -50,9 +51,9 @@ fn served_datahub_run_sql_reads_integral_and_high_precision_numeric_and_uuid_exa
     let mut admin = FixtureAdmin::open(&driver, &conninfo).expect("the fixture tier accepts an admin connection");
     admin
         .run(&format!(
-            "DROP TABLE IF EXISTS public.{table}; CREATE TABLE public.{table} (whole NUMERIC, precise NUMERIC, identifier UUID); \
+            "DROP TABLE IF EXISTS public.{table}; CREATE TABLE public.{table} (whole NUMERIC, precise NUMERIC, integer_value BIGINT, identifier UUID); \
              INSERT INTO public.{table} VALUES (1::NUMERIC, '12345678901234567890123456789012345678901234567890.0000000001'::NUMERIC, \
-             '00112233-4455-6677-8899-aabbccddeeff'::UUID)"
+             1, '00112233-4455-6677-8899-aabbccddeeff'::UUID)"
         ))
         .expect("the exact-value table is created and populated");
 
@@ -88,17 +89,21 @@ fn served_datahub_run_sql_reads_integral_and_high_precision_numeric_and_uuid_exa
     let reply = served.post(
         &v1(sutura_http::constants::base_paths::RUN_SQL),
         Some(TOKEN),
-        &serde_json::json!({"statement": format!("select whole, precise, identifier from public.{table}")}).to_string(),
+        &serde_json::json!({"statement": format!("select whole, precise, sum(integer_value) as integer_sum, identifier from public.{table} group by whole, precise, identifier")}).to_string(),
     );
     assert_eq!(reply.status, 200, "{}", reply.body);
     let body = reply.json();
     assert_eq!(body["outcome"], "raw_rows", "{}", reply.body);
-    assert_eq!(body["columns"], serde_json::json!(["whole", "precise", "identifier"]));
+    assert_eq!(
+        body["columns"],
+        serde_json::json!(["whole", "precise", "integer_sum", "identifier"])
+    );
     assert_eq!(
         body["rows"],
         serde_json::json!([[
             "1",
             "12345678901234567890123456789012345678901234567890.0000000001",
+            1,
             "00112233-4455-6677-8899-aabbccddeeff"
         ]]),
         "{}",
