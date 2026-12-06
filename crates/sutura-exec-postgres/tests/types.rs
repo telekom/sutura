@@ -114,7 +114,6 @@ mod types {
             ("SELECT DATE '2026-06-01' AS v", text("2026-06-01")),
             // NUMERIC: scale zero that fits an i64 is the integer; anything else stays exact text.
             ("SELECT 1::numeric AS v", Value::Integer(1)),
-            // Scale-zero NUMERIC stays integral across signs.
             ("SELECT -42::numeric AS v", Value::Integer(-42)),
             (
                 "SELECT sum(x) AS v FROM (VALUES (1::int8), (2::int8)) AS t(x)",
@@ -137,6 +136,11 @@ mod types {
             planned_read(&warehouse, "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v"),
             text("00112233-4455-6677-8899-aabbccddeeff")
         );
+        let refused = refusal(&warehouse, "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v");
+        assert!(
+            matches!(refused, PostgresError::UnsupportedType { ref column, .. } if column == "v"),
+            "{refused:?}"
+        );
     }
 
     #[test]
@@ -155,11 +159,6 @@ mod types {
             );
         }
         let refused = refusal(&warehouse, "SELECT 1.5::float4 AS v");
-        assert!(
-            matches!(refused, PostgresError::UnsupportedType { ref column, .. } if column == "v"),
-            "{refused:?}"
-        );
-        let refused = refusal(&warehouse, "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v");
         assert!(
             matches!(refused, PostgresError::UnsupportedType { ref column, .. } if column == "v"),
             "{refused:?}"

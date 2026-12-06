@@ -79,21 +79,7 @@ impl PinnedSchemas {
         dialects: &BTreeMap<SourceName, TypeDialect>,
         numbers: &BTreeSet<SourceName>,
     ) -> Result<Self, NotValidated> {
-        let mut policies = BTreeMap::new();
-        for model in definitions.models().values() {
-            for column in model.columns() {
-                let key = (model.source(), model.table(), column.name());
-                if policies
-                    .insert(key, column.text_policy())
-                    .is_some_and(|previous| previous != column.text_policy())
-                    || (!column.text_policy().is_empty() && !dialects.contains_key(model.source()))
-                {
-                    return Err(NotValidated::TextPolicy {
-                        model: model.name().clone(),
-                    });
-                }
-            }
-        }
+        check_column_text_policies(definitions, dialects)?;
         check_metric_text_policies(definitions)?;
         let federated: BTreeSet<&ModelName> = definitions
             .relationships()
@@ -247,6 +233,28 @@ impl PinnedSchemas {
     pub const fn digest(&self) -> &SchemaDigest {
         &self.digest
     }
+}
+
+fn check_column_text_policies(
+    definitions: &Definitions,
+    dialects: &BTreeMap<SourceName, TypeDialect>,
+) -> Result<(), NotValidated> {
+    let mut policies = BTreeMap::new();
+    for model in definitions.models().values() {
+        for column in model.columns() {
+            let key = (model.source(), model.table(), column.name());
+            if policies
+                .insert(key, column.text_policy())
+                .is_some_and(|previous| previous != column.text_policy())
+                || (!column.text_policy().is_empty() && !dialects.contains_key(model.source()))
+            {
+                return Err(NotValidated::TextPolicy {
+                    model: model.name().clone(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The set of a deployment with no model on a source that declares a dialect.
