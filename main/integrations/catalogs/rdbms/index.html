@@ -3335,6 +3335,10 @@ catalog's connection. Identifiers are quoted exactly as written; an Oracle mappi
 uppercase names for unquoted database columns. <code>key.catalog</code> is optional and required when the
 served dictionary carries that physical component. A mapping without it matches only addresses
 without a catalog component. Table comments can also come from referenced catalogs.</p>
+<p>Before a mapping runs, the reader checks every column it selects or uses for its key, join, or
+predicates against the mapped physical tables' metadata on that same connection. It compares the
+configured names exactly as the quoted SQL does, so PostgreSQL quoted names and Oracle's usual
+uppercase spelling keep their case.</p>
 <p>A normalised documentation system often stores a row's schema and table name on a separate parent
 table rather than inline on the description row itself. <code>key.via</code> resolves the key through that
 parent table instead:</p>
