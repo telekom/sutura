@@ -33,12 +33,13 @@ mod oracle_provisioned {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
+    use sutura_catalog_rdbms::descriptions::{MappedDescriptions, MappedKeySource, MappedPredicate, MappedTable, MappedVia};
     use sutura_catalog_rdbms::oracle_reader::{OracleLogin, OracleReader};
     use sutura_catalog_rdbms::postgres_reader::RowPredicate;
     use sutura_catalog_rdbms::{DictionaryReader as _, RdbmsCatalog, RdbmsError};
     use sutura_dev::provisioned;
     use sutura_domain::identity::Secret;
-    use sutura_domain::model::{ColumnName, ModelName, SourceName};
+    use sutura_domain::model::{ColumnName, ModelName, QualifiedTable, SourceName};
     use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog as _};
 
     /// The tier's pluggable database, the one `sutura-exec-oracle`'s acceptance cell dials.
@@ -286,6 +287,63 @@ mod oracle_provisioned {
                 "documentation view {}.columns has no column retired_at_typo named by the live-row predicate",
                 tier.user.to_ascii_lowercase()
             ),
+        );
+    }
+
+    #[test]
+    #[ignore = "requires just oracle-acceptance"]
+    fn a_live_oracle_description_mapping_checks_join_columns_on_their_physical_owner() {
+        let tier = Tier::here();
+        let setup = tier.connect();
+        let physical_owner = tier.user.to_ascii_uppercase();
+        for table in ["COLUMN_DOCS", "OBJECT_DOCS"] {
+            if let Err(cause) = setup.execute(&format!("DROP TABLE \"{table}\" PURGE"), &[]) {
+                assert!(cause.to_string().contains("ORA-00942"), "{cause}");
+            }
+        }
+        setup
+            .execute(
+                "CREATE TABLE \"COLUMN_DOCS\" (catalog_key VARCHAR2(64), field_name VARCHAR2(64), \
+                 prose VARCHAR2(256), object_id VARCHAR2(64), main_live NUMBER(1))",
+                &[],
+            )
+            .expect("the mapped main table creates");
+        setup
+            .execute(
+                "CREATE TABLE \"OBJECT_DOCS\" (id VARCHAR2(64), schema_name VARCHAR2(64), \
+                 table_name VARCHAR2(64), via_live NUMBER(1))",
+                &[],
+            )
+            .expect("the mapped parent table creates");
+        tier.await_read_only_snapshot(&["COLUMN_DOCS", "OBJECT_DOCS"]);
+
+        let col = |name: &str| ColumnName::parse(name).expect("mapping column parses");
+        let table = |name: &str| QualifiedTable::parse(format!("{physical_owner}.{name}")).expect("mapping table path parses");
+        let mapping = MappedDescriptions::new(
+            table("COLUMN_DOCS"),
+            Some(col("CATALOG_KEY")),
+            MappedKeySource::Via(MappedVia::new(
+                table("OBJECT_DOCS"),
+                vec![(col("OBJECT_ID"), col("missing_id"))],
+                col("SCHEMA_NAME"),
+                col("TABLE_NAME"),
+            )),
+            col("FIELD_NAME"),
+            col("PROSE"),
+            vec![
+                MappedPredicate::new(MappedTable::Main, RowPredicate::IsNotNull(String::from("MAIN_LIVE"))),
+                MappedPredicate::new(MappedTable::Via, RowPredicate::IsNotNull(String::from("VIA_LIVE"))),
+            ],
+        );
+        let error = tier
+            .reader(&tier.user, None, None)
+            .with_description_mapping(mapping, None, None)
+            .expect("the mapping identifiers and bounds are valid")
+            .read_dictionary()
+            .expect_err("the parent table has no case-sensitive missing_id column");
+        assert_eq!(
+            error.to_string(),
+            format!("description source table {physical_owner}.OBJECT_DOCS has no column missing_id named by its mapping"),
         );
     }
 

@@ -302,6 +302,11 @@ uppercase names for unquoted database columns. `key.catalog` is optional and req
 served dictionary carries that physical component. A mapping without it matches only addresses
 without a catalog component. Table comments can also come from referenced catalogs.
 
+Before a mapping runs, the reader checks every column it selects or uses for its key, join, or
+predicates against the mapped physical tables' metadata on that same connection. It compares the
+configured names exactly as the quoted SQL does, so PostgreSQL quoted names and Oracle's usual
+uppercase spelling keep their case.
+
 A normalised documentation system often stores a row's schema and table name on a separate parent
 table rather than inline on the description row itself. `key.via` resolves the key through that
 parent table instead:

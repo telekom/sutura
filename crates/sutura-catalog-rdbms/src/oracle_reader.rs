@@ -63,6 +63,7 @@
 //! - **`SharedServiceUser`, not leg 2.** A catalog read has no caller to run as; it is one login
 //!   under the user the deployment declared.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use sutura_domain::identity::Secret;
@@ -303,6 +304,9 @@ impl DictionaryReader for OracleReader {
         if let Some((schema, column)) = self.query.predicate_column() {
             check_predicate_column(&connection, schema, column)?;
         }
+        if let ReadQuery::Descriptions(mapping) = &self.query {
+            check_description_columns(&connection, mapping)?;
+        }
         let binds = self.binds();
         let params: Vec<&dyn oracledb::ToDbValue> = binds.iter().map(|value| value as &dyn oracledb::ToDbValue).collect();
         let rows = connection
@@ -449,6 +453,42 @@ fn check_predicate_column(connection: &oracledb::Connection, schema: &str, colum
             column: column.to_owned(),
         })
     }
+}
+
+fn check_description_columns(
+    connection: &oracledb::Connection,
+    mapping: &crate::descriptions::MappedDescriptions,
+) -> Result<(), RdbmsError> {
+    for (table, required) in mapping.required_columns() {
+        let (owner, name) = crate::descriptions::schema_and_table(&table)?;
+        let owner = String::from(owner);
+        let name = String::from(name);
+        let params: [&dyn oracledb::ToDbValue; 2] = [&owner, &name];
+        let mut found = BTreeSet::new();
+        for row in connection
+            .query(
+                "SELECT COLUMN_NAME FROM ALL_TAB_COLUMNS WHERE OWNER = :1 AND TABLE_NAME = :2",
+                &params,
+            )
+            .map_err(read_err)?
+        {
+            let column: String = row.map_err(read_err)?.get(0).map_err(read_err)?;
+            found.insert(column);
+        }
+        // Oracle filters ALL_TAB_COLUMNS by visibility. With no visible columns, let the mapped
+        // SELECT report the authoritative ORA-00942 for an absent or inaccessible table. A
+        // nonempty result permits exact missing-column checks only over the visible shape.
+        if found.is_empty() {
+            continue;
+        }
+        if let Some(column) = required.iter().find(|column| !found.contains(column.as_str())) {
+            return Err(RdbmsError::DescriptionColumnMissing {
+                table: table.to_string(),
+                column: (*column).clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn statement(documentation_schema: &str, predicate: &RowPredicate) -> String {

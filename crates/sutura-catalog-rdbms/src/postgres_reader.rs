@@ -71,6 +71,7 @@
 //!
 //! This module is `#[cfg(feature = "live")]`. A build without the feature links no ADBC stack, and
 //! the composition root refuses the catalog by name.
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use adbc_core::options::{OptionConnection, OptionValue};
@@ -260,7 +261,9 @@ impl PostgresReader {
     where
         C: Connection,
     {
-        if let Some((schema, column)) = self.query.predicate_column() {
+        if let ReadQuery::Descriptions(mapping) = &self.query {
+            check_description_columns(connection, mapping)?;
+        } else if let Some((schema, column)) = self.query.predicate_column() {
             check_predicate_column(connection, schema, column)?;
         }
         let params: Vec<_> = self.query.binds().into_iter().map(ParamValue::Text).collect();
@@ -535,6 +538,119 @@ where
             column: column.to_owned(),
         })
     }
+}
+
+fn check_description_columns<C>(connection: &mut C, mapping: &crate::descriptions::MappedDescriptions) -> Result<(), RdbmsError>
+where
+    C: Connection,
+{
+    for (table, required) in mapping.required_columns() {
+        let parts = postgres_table_parts(&table)?;
+        if let Some(catalog) = parts.catalog {
+            let database = current_database(connection)?;
+            if catalog != database {
+                return Err(RdbmsError::DescriptionDatabaseMismatch {
+                    table: table.to_string(),
+                    catalog: catalog.to_owned(),
+                    database,
+                });
+            }
+        }
+        let mut select = connection.new_statement().map_err(adbc)?;
+        // `information_schema` filters columns by the current role's access. Check relation shape
+        // independently so the mapped query below remains the authority for read privileges.
+        select
+            .set_sql_query(
+                "SELECT a.attname::text AS column_name \
+                 FROM pg_catalog.pg_attribute a \
+                 JOIN pg_catalog.pg_class t ON t.oid = a.attrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
+                 WHERE n.nspname = $1 AND t.relname = $2 \
+                   AND a.attnum > 0 AND NOT a.attisdropped",
+            )
+            .map_err(adbc)?;
+        let params = [
+            ParamValue::Text(parts.schema.to_owned()),
+            ParamValue::Text(parts.name.to_owned()),
+        ];
+        if let Some(bound) = sutura_adbc::parameter_batch(&params).map_err(|cause| read_err(AdbcError::Parameters(cause)))? {
+            select.bind(bound).map_err(adbc)?;
+        }
+        let mut found = BTreeSet::new();
+        for batch in select.execute().map_err(adbc)? {
+            let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+            let names = batch
+                .column_by_name("column_name")
+                .and_then(|array| array.as_string_opt::<i32>())
+                .ok_or_else(|| {
+                    read_err(UnexpectedColumn {
+                        column: "column_name",
+                        expected: "text",
+                    })
+                })?;
+            for row in 0..batch.num_rows() {
+                if names.is_valid(row) {
+                    found.insert(names.value(row).to_owned());
+                }
+            }
+        }
+        if let Some(column) = required.iter().find(|column| !found.contains(column.as_str())) {
+            return Err(RdbmsError::DescriptionColumnMissing {
+                table: table.to_string(),
+                column: (*column).clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+struct PostgresTableParts<'a> {
+    catalog: Option<&'a str>,
+    schema: &'a str,
+    name: &'a str,
+}
+
+fn postgres_table_parts(table: &sutura_domain::model::QualifiedTable) -> Result<PostgresTableParts<'_>, RdbmsError> {
+    let Some(qualifier) = table.qualifier() else {
+        return Err(RdbmsError::DescriptionTablePath {
+            table: table.to_string(),
+        });
+    };
+    let catalog = qualifier.project().map(sutura_domain::model::ProjectName::as_str);
+    Ok(PostgresTableParts {
+        catalog,
+        schema: qualifier.dataset().as_str(),
+        name: table.name().as_str(),
+    })
+}
+
+fn current_database<C>(connection: &mut C) -> Result<String, RdbmsError>
+where
+    C: Connection,
+{
+    let mut select = connection.new_statement().map_err(adbc)?;
+    select
+        .set_sql_query("SELECT current_database() AS database_name")
+        .map_err(adbc)?;
+    for batch in select.execute().map_err(adbc)? {
+        let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+        let names = batch
+            .column_by_name("database_name")
+            .and_then(|array| array.as_string_opt::<i32>())
+            .ok_or_else(|| {
+                read_err(UnexpectedColumn {
+                    column: "database_name",
+                    expected: "text",
+                })
+            })?;
+        if batch.num_rows() > 0 && names.is_valid(0) {
+            return Ok(names.value(0).to_owned());
+        }
+    }
+    Err(read_err(UnexpectedColumn {
+        column: "database_name",
+        expected: "one non-null text value",
+    }))
 }
 
 fn adbc(cause: adbc_core::error::Error) -> RdbmsError {
