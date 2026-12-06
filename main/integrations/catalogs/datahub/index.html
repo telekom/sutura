@@ -3086,6 +3086,23 @@ and token file.</p>
 queries that reach a discovery-only model refuse with <code>metadata_only_model</code>. In a deployment
 with no data sources, enabling <code>tools.run_sql.enabled</code> without a source list exposes the tool
 only to return catalog-derived refusals. It cannot execute a statement.</p>
+<p>To narrow discovery without binding a source, set <code>platform_scope</code> on a metadata-only catalog:</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nt">metadata_only</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nt">platform_scope</span><span class="p">:</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">postgres</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">fixture</span><span class="p p-Indicator">]</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">bigquery</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span>
+</span></code></pre></div>
+<p>This searches for the indexed PostgreSQL instance named <code>fixture</code> or any BigQuery dataset.
+An empty <strong>instance list</strong> selects an entire platform. Omit the key for an unscoped catalog.
+An instance selection uses the indexed <code>dataPlatformInstance</code> aspect, so it does not match
+datasets that lack that aspect, even if their names carry an instance prefix. Use a platform-wide
+entry with <code>urn_prefixes</code> if your connector only writes the prefix. Arbitrary URN includes and
+excludes remain client-side. The HTTP reader applies them before validating schema fields
+when the returned entity has a readable URN, and reports filtered rows as <code>out_of_scope</code>.
+The scope does not grant query access and is independent of <code>database_sources</code>.</p>
+<p>Startup logs distinguish the first catalog load, which informs source attachment, from the
+composed load and validation of the catalog that will be served. Each completed phase logs
+its elapsed time.</p>
 <p>To enable query planning for a catalog, remove <code>metadata_only</code>, declare the normal source and
 binding, and restart the deployment with that configuration.</p>
 <h2 id="how-the-model-maps">How the model maps<a class="headerlink" href="#how-the-model-maps" title="Permanent link">&para;</a></h2>
