@@ -37,6 +37,9 @@ pub(crate) struct RawCatalog {
     /// decision 7's *not ours to say*, so there is no default and no adapter-chosen constant.
     #[serde(default)]
     pub(crate) metric_property: Option<String>,
+    /// Keep `DataHub` datasets available for discovery without creating executable model bindings.
+    #[serde(default)]
+    pub(crate) metadata_only: bool,
     /// `catalog.kind: datahub` only: each `DataHub` platform name mapped to the declared `sources:`
     /// alias that serves its datasets. Absent selects the single `bigquery` platform served by this
     /// catalog's own name; written empty, null or with a null value it is refused, and

@@ -81,12 +81,15 @@ impl PinnedSchemas {
     ) -> Result<Self, NotValidated> {
         let mut policies = BTreeMap::new();
         for model in definitions.models().values() {
+            let Some(source) = model.source() else {
+                continue;
+            };
             for column in model.columns() {
-                let key = (model.source(), model.table(), column.name());
+                let key = (source, model.table(), column.name());
                 if policies
                     .insert(key, column.text_policy())
                     .is_some_and(|previous| previous != column.text_policy())
-                    || (!column.text_policy().is_empty() && !dialects.contains_key(model.source()))
+                    || (!column.text_policy().is_empty() && !dialects.contains_key(source))
                 {
                     return Err(NotValidated::TextPolicy {
                         model: model.name().clone(),
@@ -99,9 +102,12 @@ impl PinnedSchemas {
             .relationships()
             .values()
             .filter_map(|relationship| {
-                let origin = definitions.model(relationship.origin_model())?;
-                let target = definitions.model(relationship.target_model())?;
-                (origin.source() != target.source()).then_some([origin.name(), target.name()])
+                let origin_model = definitions.model(relationship.origin_model())?;
+                let target_model = definitions.model(relationship.target_model())?;
+                let (Some(origin), Some(target)) = (origin_model.source(), target_model.source()) else {
+                    return None;
+                };
+                (origin != target).then_some([origin_model.name(), target_model.name()])
             })
             .flatten()
             .collect();
@@ -109,7 +115,10 @@ impl PinnedSchemas {
         let mut fell_back = BTreeMap::new();
         let mut collations = PinnedCollations::new();
         for model in definitions.models().values() {
-            let Some(dialect) = dialects.get(model.source()) else {
+            let Some(source) = model.source() else {
+                continue;
+            };
+            let Some(dialect) = dialects.get(source) else {
                 continue;
             };
             if federated.contains(model.name()) && model.columns().all(|column| column.data_type().is_none()) {
@@ -120,8 +129,7 @@ impl PinnedSchemas {
             let mut fields = Vec::with_capacity(model.columns().len());
             for column in model.columns() {
                 let mapped = column.data_type().and_then(|declared| {
-                    dialect
-                        .arrow_with_unbounded_number(declared, numbers.contains(model.source()).then_some(UnboundedNumber::Utf8))
+                    dialect.arrow_with_unbounded_number(declared, numbers.contains(source).then_some(UnboundedNumber::Utf8))
                 });
                 if mapped.is_none() {
                     fell_back
@@ -144,7 +152,7 @@ impl PinnedSchemas {
                     column.nullable().unwrap_or(true),
                 );
                 if *dialect == TypeDialect::Oracle
-                    && numbers.contains(model.source())
+                    && numbers.contains(source)
                     && column
                         .data_type()
                         .is_some_and(|declared| declared.as_str().eq_ignore_ascii_case("NUMBER"))
@@ -179,7 +187,7 @@ impl PinnedSchemas {
                     let collation = dialect.engine_collation().unwrap_or_else(|| column.collation());
                     if !collation.is_unknown() {
                         let key = (
-                            model.source(),
+                            source,
                             model.table_name().as_str().to_ascii_lowercase(),
                             column.name().as_str().to_ascii_lowercase(),
                         );

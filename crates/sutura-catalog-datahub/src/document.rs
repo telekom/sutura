@@ -225,6 +225,7 @@ pub struct DatasetAspect {
     description: String,
     column_metadata: BTreeMap<String, ColumnMetadata>,
     primary_key: Vec<String>,
+    tags: Vec<String>,
 }
 
 impl DatasetAspect {
@@ -242,6 +243,7 @@ impl DatasetAspect {
             description,
             column_metadata: BTreeMap::new(),
             primary_key: Vec::new(),
+            tags: Vec::new(),
         }
     }
 
@@ -258,6 +260,13 @@ impl DatasetAspect {
     #[must_use]
     pub fn with_primary_key(mut self, primary_key: Vec<String>) -> Self {
         self.primary_key = primary_key;
+        self
+    }
+
+    /// Attaches the tag URNs in `DataHub`'s `globalTags` aspect.
+    #[must_use]
+    pub fn with_tags(mut self, tags: Vec<String>) -> Self {
+        self.tags = tags;
         self
     }
 
@@ -310,6 +319,11 @@ impl DatasetAspect {
     pub fn primary_key(&self) -> &[String] {
         &self.primary_key
     }
+
+    #[inline]
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
 }
 
 impl<'de> Deserialize<'de> for DatasetAspect {
@@ -330,6 +344,8 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             column_metadata: BTreeMap<String, ColumnMetadata>,
             #[serde(default)]
             primary_key: Vec<String>,
+            #[serde(default)]
+            tags: Vec<String>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let urn = match raw.urn {
@@ -344,6 +360,7 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             description: raw.description,
             column_metadata: raw.column_metadata,
             primary_key: raw.primary_key,
+            tags: raw.tags,
         })
     }
 }
@@ -868,6 +885,7 @@ mod security_carve_out {
             description: _description,         // prose, not security-relevant
             column_metadata: _column_metadata, // physical shape evidence, not security-relevant
             primary_key: _primary_key,         // physical shape evidence, not security-relevant
+            tags: _tags,                       // catalog tags, not security-relevant
         } = aspect;
     }
 

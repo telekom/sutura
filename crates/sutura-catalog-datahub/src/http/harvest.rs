@@ -169,6 +169,24 @@ pub(super) fn harvest_dataset(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    let tags: Vec<String> = entity
+        .get("globalTags")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("tags"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("tag").and_then(Value::as_str))
+        .filter(|tag| {
+            tag.strip_prefix("urn:li:tag:").is_some_and(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            })
+        })
+        .map(str::to_owned)
+        .collect();
     read.insert(urn.to_owned());
     let mut document = serde_json::Map::new();
     drop(document.insert(String::from("urn"), Value::String(urn.to_owned())));
@@ -178,6 +196,7 @@ pub(super) fn harvest_dataset(
     drop(document.insert(String::from("description"), Value::String(description)));
     drop(document.insert(String::from("column_metadata"), Value::Object(column_metadata)));
     drop(document.insert(String::from("primary_key"), Value::Array(primary_key)));
+    drop(document.insert(String::from("tags"), Value::from(tags)));
     serde_json::from_value(Value::Object(document))
         .map(Some)
         .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })

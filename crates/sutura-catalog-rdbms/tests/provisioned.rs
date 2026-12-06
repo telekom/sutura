@@ -220,7 +220,7 @@ mod provisioned {
         let orders = ModelName::parse("orders").expect("model name parses");
         assert_eq!(
             pinned.definitions().model(&orders).expect("the fixture has orders").source(),
-            &source_alias,
+            Some(&source_alias),
             "models bind to the declared source alias, not to the catalog name"
         );
         let archived = ColumnName::parse("archived").expect("fixture column name parses");

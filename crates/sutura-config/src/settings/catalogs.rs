@@ -70,6 +70,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Datahub && raw_catalog.metadata_only {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::MetadataOnlyOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
         if kind != CatalogKind::Datahub && raw_catalog.strict.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::StrictOnOtherKind {
@@ -93,6 +100,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 settings.with_rdbms(rdbms)
             }
             CatalogKind::Datahub => {
+                if raw_catalog.metadata_only && (raw_catalog.platforms.is_some() || raw_catalog.platform_instances.is_some()) {
+                    return Err(SettingsError::Catalog {
+                        cause: InvalidCatalogSettings::MetadataOnlyWithBindings {
+                            name: settings.name().clone(),
+                        },
+                    });
+                }
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
@@ -119,6 +133,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                     .with_datahub_platforms(platforms)
                     .with_datahub_platform_instances(platform_instances)
+                    .with_datahub_metadata_only(raw_catalog.metadata_only)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
                         environments,

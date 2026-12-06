@@ -1,8 +1,8 @@
---- a/crates/sutura-app/src/prompt/physical.rs	2026-11-28 00:04:05.091279000 +0100
-+++ b/crates/sutura-app/src/prompt/physical.rs	2026-11-28 00:04:05.099047465 +0100
-@@ -83,7 +83,7 @@
-         format!("- Table: `{}`", model.table()),
-         format!("- Source: `{}`", model.source()),
+--- a/crates/sutura-app/src/prompt/physical.rs
++++ b/crates/sutura-app/src/prompt/physical.rs
+@@ -86,7 +86,7 @@
+             |source| format!("- Source: `{source}`"),
+         ),
      ];
 -    if prose.is_quoted() && !model.description().is_empty() {
 +    if !model.description().is_empty() {

@@ -230,12 +230,12 @@ where
         .definitions()
         .models()
         .values()
-        .map(|model| (model.source().clone(), dialect))
+        .map(|model| (model.source().cloned().expect("fixture model is bound"), dialect))
         .collect();
     let schemas = sutura_domain::warehouse::schema::PinnedSchemas::pin(pinned.definitions(), &dialects)
         .expect("disjoint policies pin beside certified metrics");
     let tables = [StatementTable::new(
-        customer.source().clone(),
+        customer.source().cloned().expect("customer model is bound"),
         fixture_table(customer.table()),
         dialect,
         Arc::clone(schemas.of(customer.name()).expect("the customer schema")),
@@ -570,7 +570,7 @@ pub(super) fn with_disjoint_policy(
                 if other_source && model.name().as_str() == "customers" {
                     SourceName::parse("notes").expect("a fixture source")
                 } else {
-                    model.source().clone()
+                    model.source().cloned().expect("fixture model is bound")
                 },
                 model.table().clone(),
                 columns,
@@ -593,7 +593,7 @@ pub(super) fn with_disjoint_policy(
     let dialects = definitions
         .models()
         .values()
-        .map(|model| (model.source().clone(), dialect))
+        .map(|model| (model.source().cloned().expect("fixture model is bound"), dialect))
         .collect();
     let schemas = PinnedSchemas::pin(&definitions, &dialects);
     assert!(
@@ -640,7 +640,10 @@ where
             let table = customer.table_name().clone();
             let csv = data_root().join(format!("{table}.csv"));
             warehouses = warehouses
-                .and(W::open_on(customer.source().clone(), vec![(table, csv)]))
+                .and(W::open_on(
+                    customer.source().cloned().expect("customer model is bound"),
+                    vec![(table, csv)],
+                ))
                 .expect("the sources have different names");
         }
         let started = LocalService::start_pinned(

@@ -473,7 +473,7 @@ fn models_by_table<'bundle>(
 ) -> BTreeMap<&'bundle QualifiedTable, BTreeSet<&'bundle ModelName>> {
     let mut behind: BTreeMap<&QualifiedTable, BTreeSet<&ModelName>> = BTreeMap::new();
     for model in pinned.definitions().models().values() {
-        if model.source() == source
+        if model.source() == Some(source)
             && let Some(table) = model.table().as_qualified()
         {
             behind.entry(table).or_default().insert(model.name());

@@ -19,7 +19,9 @@ use sutura_domain::query::RefusalReason;
 
 use super::chain::{chain_joins, column_of};
 use super::federated::{federated_plan, leg_terms};
-use super::{Plan, PlanError, bounded_legs, bounded_sources, prechecked, predicates_and_params, too_many_lookup_legs};
+use super::{
+    Plan, PlanError, bounded_legs, bounded_sources, executable_source, prechecked, predicates_and_params, too_many_lookup_legs,
+};
 use crate::resolve::{Resolution, ResolvedFilter};
 
 /// An arm for `first`, `second` and each of `rest`, joined above.
@@ -90,7 +92,7 @@ fn local_arm(resolution: &Resolution<'_>, closed: &Measure) -> Result<LocalArm, 
     let time_column = PlanColumn::new(own_table.clone(), resolution.metric.time_column().clone());
     let requested: Vec<&ResolvedFilter> = resolution.filters.iter().collect();
     let fact = LegPlan::Fact {
-        source: model.source().clone(),
+        source: executable_source(model, resolution.metric.name())?,
         metric: resolution.metric.digest()?,
         tables,
         bucket: PlanBucket::new(ResultLabel::bucket(), resolution.grain, time_column.clone()),

@@ -156,6 +156,21 @@ catalog `name` is also the name of the BigQuery source that the models bind to.
 --8<-- "examples/multi-player/conf/base.yaml"
 ```
 
+## Discovery without a data source
+
+Set `metadata_only: true` on a `kind: datahub` catalog and omit both `platforms` and
+`platform_instances`. A deployment serving only these catalogs needs no `sources:` entries,
+database drivers, or database credentials. The catalog still needs its DataHub REST endpoint
+and token file.
+
+`describe_catalog` exposes the visible models, their descriptions, columns, and tags. Metric
+queries that reach a discovery-only model refuse with `metadata_only_model`. In a deployment
+with no data sources, enabling `tools.run_sql.enabled` without a source list exposes the tool
+only to return catalog-derived refusals. It cannot execute a statement.
+
+To enable query planning for a catalog, remove `metadata_only`, declare the normal source and
+binding, and restart the deployment with that configuration.
+
 ## How the model maps
 
 | DataHub entity                        | In sutura                                                      |
@@ -165,7 +180,7 @@ catalog `name` is also the name of the BigQuery source that the models bind to.
 | `metric` with the structured property | A certified metric                                             |
 | `metric` without the property         | Read and not used                                              |
 
-A model is bound to the source that `platforms` or `platform_instances` maps its platform to.
+Outside discovery-only mode, a model is bound to the source that `platforms` or `platform_instances` maps its platform to.
 Without either key, every model must be on the `bigquery` platform, and sutura binds it to the
 source whose alias is the catalog `name`. That single-platform default applies only when both
 keys are empty; a catalog declaring `platform_instances:` alone withholds it, so a `bigquery`

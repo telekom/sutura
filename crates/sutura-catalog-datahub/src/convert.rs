@@ -48,7 +48,7 @@ pub(crate) enum PlatformResolution<'a> {
 /// `self.sources`/`self.platform_instances` already, and the table path is either `dataset.table()`
 /// itself or a sub-slice of it, so nothing here needs to be owned - only [`Model::new`], at the one
 /// site that actually builds a [`Model`], clones the source it needs to keep.
-pub(crate) type ResolvedPlatform<'a> = (&'a SourceName, &'a str);
+pub(crate) type ResolvedPlatform<'a> = (Option<&'a SourceName>, &'a str);
 
 /// A dataset name parsed once into its platform-instance qualifier and remaining physical path -
 /// [`DataHubCatalog::resolve_platform`] uses it to select a source and its table path.
@@ -160,6 +160,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
         dataset: &'a document::DatasetAspect,
     ) -> Result<ResolvedPlatform<'a>, PlatformResolution<'a>> {
         let table = dataset.table();
+        if self.metadata_only {
+            let table = InstancePath::parse(dataset.platform(), table).map_or(table, |path| path.table);
+            return Ok((None, table));
+        }
         if is_object_store(dataset.platform()) {
             let mapped_instance = self
                 .platform_instances
@@ -172,10 +176,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     })
                 });
             if let Some((_, source, table)) = mapped_instance {
-                return Ok((source, table));
+                return Ok((Some(source), table));
             }
             if let Some(source) = self.sources.get(dataset.platform()) {
-                return Ok((source, table));
+                return Ok((Some(source), table));
             }
             return InstancePath::parse(dataset.platform(), table).map_or(Err(PlatformResolution::Platform), |path| {
                 Err(PlatformResolution::PlatformInstance { instance: path.instance })
@@ -195,12 +199,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 .map(|(_, source)| source);
             return resolved.map_or_else(
                 || Err(PlatformResolution::PlatformInstance { instance: path.instance }),
-                |source| Ok((source, path.table)),
+                |source| Ok((Some(source), path.table)),
             );
         }
         self.sources
             .get(dataset.platform())
-            .map(|source| (source, table))
+            .map(|source| (Some(source), table))
             .ok_or(PlatformResolution::Platform)
     }
 
@@ -470,7 +474,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
             })
         };
 
-        let built = Model::new(name, source.clone(), table, columns, description);
+        let built = match source {
+            Some(source) => Model::new(name, source.clone(), table, columns, description),
+            None => Model::discovery_only(name, table, columns, description),
+        }
+        .with_tags(dataset.tags().iter().cloned());
         if primary_key.is_empty() {
             return Ok(Some(built));
         }

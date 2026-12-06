@@ -154,7 +154,7 @@ where
     let (plan, numeric_operations, native_schema) = within(
         runtime,
         question.deadline(),
-        planned(&context, question.statement(), &tables, prefixed),
+        planned(&context, question.statement(), &tables, question.metadata_only(), prefixed),
     )
     .ok_or(StatementStopped::DeadlineExceeded)?
     .map_err(|cause| match cause {
@@ -452,6 +452,7 @@ async fn planned(
     context: &SessionContext,
     statement: &RawStatement,
     tables: &[StatementTable],
+    metadata_only: &[sutura_domain::plan::MetadataOnlyTable],
     prefixed: &mut bool,
 ) -> Result<(LogicalPlan, bool, SchemaRef), PlanningStopped> {
     let tokens = Tokenizer::new(&GenericDialect {}, statement.as_str())
@@ -498,7 +499,8 @@ async fn planned(
     let [statement] = statements.as_mut_slice() else {
         return Err(PlanningStopped::Refused(resolve::Refused::Unsupported(SqlConstruct::Query)));
     };
-    let (_, statement_prefixed) = resolve::statement(statement, tables).map_err(PlanningStopped::Refused)?;
+    let (_, statement_prefixed) =
+        resolve::statement_with_metadata(statement, tables, metadata_only).map_err(PlanningStopped::Refused)?;
     *prefixed = statement_prefixed;
     let Some(statement) = statements.pop() else {
         return Err(PlanningStopped::Refused(resolve::Refused::Unsupported(SqlConstruct::Query)));
@@ -556,9 +558,10 @@ async fn planned(
 }
 
 /// What the caller reads for a statement refused before planning.
-const fn stopped<S>(refused: resolve::Refused) -> StatementStopped<S> {
+fn stopped<S>(refused: resolve::Refused) -> StatementStopped<S> {
     match refused {
         resolve::Refused::UnknownTable => StatementStopped::UnknownTable,
+        resolve::Refused::MetadataOnlyModel(model) => StatementStopped::MetadataOnlyModel { model },
         resolve::Refused::UnknownColumn => StatementStopped::UnknownColumn,
         resolve::Refused::Unsupported(construct) => StatementStopped::UnsupportedSyntax(construct),
         resolve::Refused::UnquotableName => StatementStopped::UnsupportedSyntax(SqlConstruct::Query),

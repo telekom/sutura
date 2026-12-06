@@ -204,7 +204,7 @@ where
             })
             .collect();
         if !columns.is_empty() {
-            tracing::warn!(model = %model.name(), source = %model.source(), columns = ?columns,
+            tracing::warn!(model = %model.name(), source = ?model.source(), columns = ?columns,
                 "model excluded from planned run_sql because column types are unsupported or undeclared");
         }
     }

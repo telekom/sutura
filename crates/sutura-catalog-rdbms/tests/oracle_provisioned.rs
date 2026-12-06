@@ -221,7 +221,7 @@ mod oracle_provisioned {
             .definitions()
             .model(&ModelName::parse("orders").expect("model name parses"))
             .expect("the fixture has orders");
-        assert_eq!(orders.source(), &source_alias, "models bind to the declared alias");
+        assert_eq!(orders.source(), Some(&source_alias), "models bind to the declared alias");
         let column = |name: &str| ColumnName::parse(name).expect("fixture column name parses");
         assert!(orders.column(&column("amount")).is_some(), "a live row becomes a column");
         assert!(orders.column(&column("archived")).is_none(), "`is_deleted = 1` is not read");

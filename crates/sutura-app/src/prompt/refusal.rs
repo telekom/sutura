@@ -43,6 +43,12 @@ const METRIC_UNKNOWN: Guide = Guide {
              whole of what exists.",
 };
 
+const METADATA_ONLY_MODEL: Guide = Guide {
+    reason: "metadata_only_model",
+    meaning: "the model is available for discovery but has no executable data source",
+    remedy: "Choose a metric whose models have a declared data source, or bind this model to one.",
+};
+
 const TOO_MANY_METRICS: Guide = Guide {
     reason: "too_many_metrics",
     meaning: "more metrics than one question may carry",
@@ -415,6 +421,7 @@ pub(super) const GUIDES: &[&Guide] = &[
 /// surface. Moved rather than copied, so there is still exactly one match.
 pub(super) const fn guide_for(reason: &RefusalReason) -> &'static Guide {
     match *reason {
+        RefusalReason::MetadataOnlyModel { .. } => &METADATA_ONLY_MODEL,
         RefusalReason::MetricUnknown { .. } => &METRIC_UNKNOWN,
         RefusalReason::TooManyMetrics { .. } => &TOO_MANY_METRICS,
         RefusalReason::DuplicateMetricName { .. } => &DUPLICATE_METRIC_NAME,

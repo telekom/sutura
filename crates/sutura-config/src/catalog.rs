@@ -14,6 +14,8 @@ use sutura_domain::catalog::{DefinitionsByteBound, InvalidDefinitionsByteBound};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
+mod collection;
+pub use collection::Catalogs;
 pub mod domain_tag;
 pub mod environment;
 pub mod rdbms;
@@ -207,6 +209,8 @@ pub struct CatalogSettings {
     token_file: Option<PathBuf>,
     /// `catalog.kind: datahub` only - the deployment-chosen structured property name.
     metric_property: Option<String>,
+    /// `DataHub` models are discoverable but cannot be planned for execution.
+    metadata_only: bool,
     /// `catalog.kind: datahub` only - each `DataHub` platform mapped to the declared source alias
     /// serving its datasets. Empty means the single `bigquery` platform, served by this catalog's
     /// own name.
@@ -330,6 +334,12 @@ pub enum InvalidCatalogSettings {
         platform: DataHubPlatform,
         source_alias: String,
     },
+    /// A discovery-only `DataHub` catalog also declared a source binding.
+    #[error("`catalogs.{name}` is metadata_only and cannot declare platforms or platform_instances")]
+    MetadataOnlyWithBindings { name: SourceName },
+    /// A catalog of another kind wrote the DataHub-only `metadata_only` key.
+    #[error("`catalogs.{name}.metadata_only` is read only when `kind` is `datahub`")]
+    MetadataOnlyOnOtherKind { name: SourceName },
     /// A `platforms:` key that is no platform name.
     #[error("`catalogs.{name}.platforms` has the key `{platform}`, which is not a platform name: {cause}")]
     InvalidPlatform {
@@ -527,6 +537,7 @@ impl CatalogSettings {
             endpoint: None,
             token_file: None,
             metric_property: None,
+            metadata_only: false,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
             strict: false,
@@ -678,6 +689,18 @@ impl CatalogSettings {
     pub fn with_datahub_platform_instances(mut self, platform_instances: PlatformInstances) -> Self {
         self.platform_instances = platform_instances;
         self
+    }
+
+    /// Marks `DataHub` models as discovery-only, with no executable source binding.
+    #[must_use]
+    pub const fn with_datahub_metadata_only(mut self, metadata_only: bool) -> Self {
+        self.metadata_only = metadata_only;
+        self
+    }
+
+    #[inline]
+    pub const fn metadata_only(&self) -> bool {
+        self.metadata_only
     }
 
     /// The declared platform-to-instance-to-source map; empty means no dataset is expected to
@@ -901,89 +924,6 @@ impl CatalogSettings {
     #[inline]
     pub const fn max_response_bytes(&self) -> Option<u64> {
         self.max_response_bytes
-    }
-}
-
-/// The catalogs a deployment declares, in declaration order.
-///
-/// **A non-empty, ordered collection, and the empty member is unrepresentable.** Composition -
-/// the point of having N - is the metadata assembler in `sutura-app`; this type is the declared
-/// configuration it is handed. Order is declaration order, which is content order: the contribution
-/// manifest is a `BTreeMap` keyed on each entry's [`CatalogSettings::name`], so this ordering is
-/// what a reviewer reads and manifest determinism does not depend on it surviving a rename.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Catalogs {
-    entries: Vec<CatalogSettings>,
-}
-
-impl Catalogs {
-    /// Reads the declared catalogs, refusing an empty list and any duplicated name.
-    pub fn parse(entries: Vec<CatalogSettings>) -> Result<Self, InvalidCatalogSettings> {
-        if entries.is_empty() {
-            return Err(InvalidCatalogSettings::EmptyCatalog);
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for entry in &entries {
-            if !seen.insert(&entry.name) {
-                return Err(InvalidCatalogSettings::DuplicateName {
-                    name: entry.name.clone(),
-                });
-            }
-        }
-        if let Some(first) = entries.first() {
-            rdbms::descriptions::check_references(&entries).map_err(|cause| InvalidCatalogSettings::Rdbms {
-                name: first.name().clone(),
-                cause,
-            })?;
-            let first_kind = first.kind();
-            if entries.iter().all(|entry| entry.kind() == first_kind)
-                && let Some(overridden) = entries
-                    .iter()
-                    .find(|entry| entry.precedence() != first_kind.default_precedence())
-            {
-                return Err(InvalidCatalogSettings::PrecedenceOnSingleKind {
-                    name: overridden.name().clone(),
-                    kind: first_kind.as_str(),
-                });
-            }
-        }
-        Ok(Self { entries })
-    }
-
-    /// The serving contributors, excluding only names explicitly referenced for prose.
-    /// References stay resolved against the original registry when readers are opened.
-    pub fn structural_catalogs(&self) -> Result<Self, InvalidCatalogSettings> {
-        let referenced: std::collections::BTreeSet<_> = self
-            .entries
-            .iter()
-            .filter_map(CatalogSettings::rdbms)
-            .flat_map(rdbms::RdbmsSettings::descriptions_from)
-            .filter_map(|source| match source {
-                rdbms::DescriptionSource::Catalog(name) => Some(name),
-                rdbms::DescriptionSource::Table(_) => None,
-            })
-            .collect();
-        let entries: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|entry| !referenced.contains(entry.name()))
-            .cloned()
-            .collect();
-        if entries.is_empty() {
-            return Err(InvalidCatalogSettings::EmptyCatalog);
-        }
-        Ok(Self { entries })
-    }
-
-    /// Every catalog, in declaration order.
-    pub fn each(&self) -> impl Iterator<Item = &CatalogSettings> {
-        self.entries.iter()
-    }
-
-    /// How many catalogs are declared.
-    #[must_use]
-    pub const fn count(&self) -> usize {
-        self.entries.len()
     }
 }
 

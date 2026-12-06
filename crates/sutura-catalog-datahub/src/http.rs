@@ -540,7 +540,8 @@ impl HttpAspectReader {
         }
     }
 
-    /// The `dataset` entity type: `schemaMetadata` for columns, `datasetProperties` for prose.
+    /// The `dataset` entity type: `schemaMetadata` for columns, `datasetProperties` for prose,
+    /// and `globalTags` for the dataset's discoverable tags.
     ///
     /// **Unmeasured against a live instance** - see the module header. `Model.table` is the
     /// entity's whole URN name segment ([`harvest::split_dataset_urn`]), and the catalog names the
@@ -555,14 +556,19 @@ impl HttpAspectReader {
     ) -> Result<Vec<DatasetAspect>, HttpReaderError> {
         const ENTITY: &str = "dataset";
         let mut datasets = Vec::new();
-        self.read_pages(budget, ENTITY, &["schemaMetadata", "datasetProperties"], |entities| {
-            for entity in entities {
-                if let Some(dataset) = harvest_dataset(entity, read, strict, skips)? {
-                    datasets.push(dataset);
+        self.read_pages(
+            budget,
+            ENTITY,
+            &["schemaMetadata", "datasetProperties", "globalTags"],
+            |entities| {
+                for entity in entities {
+                    if let Some(dataset) = harvest_dataset(entity, read, strict, skips)? {
+                        datasets.push(dataset);
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         Ok(datasets)
     }
 

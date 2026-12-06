@@ -33,6 +33,20 @@ fn a_qualified_urn_is_read_as_its_platform_and_its_whole_table() {
 }
 
 #[test]
+fn global_tag_urns_are_read_from_the_dataset_aspect() {
+    let value = json!({
+        "urn": urn("acme.sales.orders"),
+        "schemaMetadata": { "value": { "fields": [{ "fieldPath": "order_id" }] } },
+        "globalTags": { "value": { "tags": [
+            { "tag": "urn:li:tag:finance" },
+            { "tag": "urn:li:tag:restricted" }
+        ] } }
+    });
+    let dataset = harvest(&value, &mut BTreeSet::new()).expect("dataset tags are harvested");
+    assert_eq!(dataset.tags(), ["urn:li:tag:finance", "urn:li:tag:restricted"]);
+}
+
+#[test]
 fn two_datasets_with_one_last_segment_are_both_read() {
     let mut read = BTreeSet::new();
     let sales = harvest(&entity("acme.sales.orders"), &mut read).expect("the first dataset is read");

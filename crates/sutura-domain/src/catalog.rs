@@ -259,10 +259,13 @@ impl From<ColumnName> for Column {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Model {
     name: ModelName,
-    source: SourceName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<SourceName>,
     table: ModelTable,
     columns: BTreeMap<ColumnName, Column>,
     primary_key: BTreeSet<ColumnName>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    tags: BTreeSet<String>,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]
     audience: Option<Audience>,
@@ -298,7 +301,7 @@ impl Model {
     {
         Self {
             name,
-            source,
+            source: Some(source),
             table: table.into(),
             columns: columns
                 .into_iter()
@@ -306,6 +309,34 @@ impl Model {
                 .map(|column: Column| (column.name.clone(), column))
                 .collect(),
             primary_key: BTreeSet::new(),
+            tags: BTreeSet::new(),
+            description,
+            audience: None,
+        }
+    }
+
+    /// A physical model discovered for catalog browsing, with no executable data source.
+    #[must_use]
+    pub fn discovery_only<C>(
+        name: ModelName,
+        table: impl Into<ModelTable>,
+        columns: impl IntoIterator<Item = C>,
+        description: Description,
+    ) -> Self
+    where
+        C: Into<Column>,
+    {
+        Self {
+            name,
+            source: None,
+            table: table.into(),
+            columns: columns
+                .into_iter()
+                .map(Into::into)
+                .map(|column: Column| (column.name.clone(), column))
+                .collect(),
+            primary_key: BTreeSet::new(),
+            tags: BTreeSet::new(),
             description,
             audience: None,
         }
@@ -360,14 +391,26 @@ impl Model {
         Ok(self)
     }
 
+    /// Declares the catalog tags attached to this model.
+    #[must_use]
+    pub fn with_tags(mut self, tags: impl IntoIterator<Item = String>) -> Self {
+        self.tags = tags.into_iter().collect();
+        self
+    }
+
+    #[inline]
+    pub fn tags(&self) -> impl Iterator<Item = &str> {
+        self.tags.iter().map(String::as_str)
+    }
+
     #[inline]
     pub const fn name(&self) -> &ModelName {
         &self.name
     }
 
     #[inline]
-    pub const fn source(&self) -> &SourceName {
-        &self.source
+    pub const fn source(&self) -> Option<&SourceName> {
+        self.source.as_ref()
     }
 
     /// Where the table lives: a database path, or a file inside a files source's root - see

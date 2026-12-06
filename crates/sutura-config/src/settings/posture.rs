@@ -757,9 +757,9 @@ pub(super) fn run_sql_multi_user_refusal(
 
 /// Reads this crate's own `sql` feature, which `sutura-cli`'s `sql` turns on with the frontend, so
 /// it holds only for a binary composed through that crate.
-pub(super) fn run_sql_source_refusals(tools: &ToolsSettings) -> impl Iterator<Item = NotFitToServe> {
+pub(super) fn run_sql_source_refusals(tools: &ToolsSettings, refusal_only: bool) -> impl Iterator<Item = NotFitToServe> {
     let federates = tools.run_sql_federation_allowed() || tools.run_sql_sources().len() > 1;
-    let unlisted = tools.run_sql_enabled() && tools.run_sql_sources().is_empty();
+    let unlisted = tools.run_sql_enabled() && tools.run_sql_sources().is_empty() && !refusal_only;
     [
         (federates && !cfg!(feature = "sql")).then_some(NotFitToServe::RunSqlFederationNotCompiledIn),
         unlisted.then_some(NotFitToServe::RunSqlListsNoSource),

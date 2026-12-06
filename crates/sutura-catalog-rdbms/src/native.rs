@@ -122,7 +122,7 @@ impl NativeAllowlist {
     }
 
     pub fn check_model(&self, model: &Model) -> Result<(), NativeSelectionError> {
-        if model.source() != &self.source {
+        if model.source() != Some(&self.source) {
             return Ok(());
         }
         let table = model
@@ -405,7 +405,10 @@ mod tests {
         let pinned = catalog.load().expect("the selected dictionary loads through its port");
         assert_eq!(pinned.definitions().models().len(), 1);
         let model = pinned.definitions().model(&ModelName::parse("events").unwrap()).unwrap();
-        assert_eq!(model.source().as_str(), "warehouse");
+        assert_eq!(
+            model.source().map(sutura_domain::model::SourceName::as_str),
+            Some("warehouse")
+        );
         assert_eq!(model.description(), "Visible metadata.");
         assert_eq!(
             model.columns().map(|column| column.name().as_str()).collect::<Vec<_>>(),

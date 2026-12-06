@@ -171,6 +171,23 @@ mod tests {
         )
     }
 
+    fn pages_with_finance_tag() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = happy_path_answers();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["globalTags"] = serde_json::json!({"value":{"tags":[{"tag":"urn:li:tag:finance"}]}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
     /// The one question this file asks: `revenue`, over exactly the certified anchor's own range -
     /// see the module header for why that range is not incidental.
     const QUESTION: &str = r#"{"metrics":["revenue"],"grain":"month","range":{"start":"2026-06-01","end":"2026-07-01"}}"#;
@@ -535,6 +552,103 @@ mod tests {
             declared_digest().as_str(),
             "the served digest must be the declared definition's own: {body}"
         );
+    }
+
+    /// Metadata-only `DataHub` discovery serves the descriptive model inventory without opening a
+    /// warehouse. The metric remains visible and refuses by metric name; raw SQL has no admitted
+    /// table for the source-less models and refuses without starting a driver.
+    #[test]
+    fn a_metadata_only_datahub_catalog_discovers_models_and_refuses_queries_without_a_source() {
+        let case = "datahub-metadata-only";
+        let data = DataDir::prepared(case);
+        let mut answers = pages_with_finance_tag();
+        answers.extend(pages_with_finance_tag());
+        let server = FakeServer::start(answers);
+        let yaml = settings(&server, &data).replace("    metric_property:", "    metadata_only: true\n    metric_property:");
+        let mut yaml = yaml
+            .split("sources:\n")
+            .next()
+            .expect("settings include source section")
+            .to_owned();
+        yaml.push_str("tools:\n  run_sql:\n    enabled: true\n");
+        let deployment = start_configured(case, &yaml);
+
+        let listing = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(TOKEN));
+        assert_eq!(listing.status, 200, "{}", listing.body);
+        let catalog = listing.json();
+        assert_eq!(catalog["metrics"][0]["name"], "revenue", "{catalog}");
+
+        let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
+        assert_eq!(metric.status, 422, "{}", metric.body);
+        assert_eq!(metric.json()["code"], "metadata_only_model", "{}", metric.body);
+        assert!(
+            metric.body.contains("revenue"),
+            "the refusal names the visible metric: {}",
+            metric.body
+        );
+
+        let raw = deployment.post(
+            &v1(sutura_http::constants::base_paths::RUN_SQL),
+            Some(TOKEN),
+            &serde_json::json!({"statement":"select * from orders"}).to_string(),
+        );
+        assert_eq!(raw.status, 422, "{}", raw.body);
+        assert_eq!(raw.json()["code"], "metadata_only_model", "{}", raw.body);
+        assert!(raw.body.contains("bigquery__orders"), "{}", raw.body);
+        drop(server.finish());
+    }
+
+    #[cfg(feature = "agent")]
+    #[test]
+    fn a_metadata_only_datahub_catalog_lists_its_tags_without_opening_a_source() {
+        let case = "datahub-metadata-only-discovery";
+        let data = DataDir::prepared(case);
+        let mut answers = pages_with_finance_tag();
+        answers.extend(pages_with_finance_tag());
+        let server = FakeServer::start(answers);
+        let yaml = settings(&server, &data)
+            .replace(LOOPBACK, crate::harness::AGENT_LOOPBACK)
+            .replace("    metric_property:", "    metadata_only: true\n    metric_property:");
+        let yaml = yaml.split("sources:\n").next().expect("source section exists").to_owned();
+        let deployment = start_configured(case, &yaml);
+
+        let _initialized = deployment.mcp(
+            Some(TOKEN),
+            &serde_json::json!({
+                "jsonrpc":"2.0", "id":1, "method":"initialize",
+                "params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"served-test","version":"0"}}
+            })
+            .to_string(),
+        );
+        let listing = deployment.mcp(
+            Some(TOKEN),
+            &serde_json::json!({
+                "jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":"describe_catalog","arguments":{"list_physical_schema":true}}
+            })
+            .to_string(),
+        );
+        assert_eq!(listing.status, 200, "{}", listing.body);
+        let models = &listing.json()["result"]["structuredContent"]["models"];
+        assert!(models.as_array().is_some_and(|models| models.len() == 2), "{models}");
+        let orders = models
+            .as_array()
+            .expect("model list is an array")
+            .iter()
+            .find(|model| model["name"] == "bigquery__orders")
+            .expect("orders model is listed");
+        assert!(
+            orders.get("source").is_none(),
+            "discovery model acquired a fake source: {orders}"
+        );
+        assert!(
+            orders["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "urn:li:tag:finance")),
+            "{orders}"
+        );
+        assert_eq!(orders["columns"].as_array().map(Vec::len), Some(5), "{orders}");
+        drop(server.finish());
     }
 
     /// The catalog token is sent to a `DataHub` that accepts it and to one that refuses it, and is

@@ -291,7 +291,7 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
     let model = pinned.definitions().models().values().next().expect("the dataset is a model");
     assert_eq!(
         model.source(),
-        &instance_source,
+        Some(&instance_source),
         "the model binds to the instance's own source"
     );
     assert_eq!(
