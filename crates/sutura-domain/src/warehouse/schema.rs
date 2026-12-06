@@ -8,7 +8,7 @@
 
 mod types;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
@@ -124,40 +124,12 @@ impl PinnedSchemas {
                         declared.split_once('(').map_or(declared, |(name, _)| name).trim_end()
                     })
                     .filter(|name| name.eq_ignore_ascii_case("clob") || name.eq_ignore_ascii_case("nclob"));
-                let postgres_uuid = *dialect == TypeDialect::Postgres
-                    && column
-                        .data_type()
-                        .is_some_and(|declared| declared.as_str().eq_ignore_ascii_case("uuid"));
-                let postgres_numeric = *dialect == TypeDialect::Postgres
-                    && numbers.contains(model.source())
-                    && column
-                        .data_type()
-                        .is_some_and(|declared| declared.as_str().eq_ignore_ascii_case("numeric"));
                 let mut field = Field::new(
                     column.name().as_str(),
                     mapped.unwrap_or(DataType::Utf8),
                     column.nullable().unwrap_or(true),
                 );
-                if *dialect == TypeDialect::Oracle
-                    && numbers.contains(model.source())
-                    && column
-                        .data_type()
-                        .is_some_and(|declared| declared.as_str().eq_ignore_ascii_case("NUMBER"))
-                {
-                    field = field.with_metadata(HashMap::from([(
-                        String::from("sutura:unbounded_number"),
-                        String::from("utf8"),
-                    )]));
-                }
-                if postgres_numeric {
-                    field = field.with_metadata(HashMap::from([(
-                        String::from("sutura:unbounded_number"),
-                        String::from("utf8"),
-                    )]));
-                }
-                if postgres_uuid {
-                    field = field.with_metadata(HashMap::from([(String::from("sutura:uuid_text"), String::from("true"))]));
-                }
+                let postgres_uuid = pin_exact_type(&mut field, *dialect, column.data_type(), numbers.contains(model.source()));
                 if mapped_text
                     && oracle_lob.is_none()
                     && !postgres_uuid
@@ -233,6 +205,32 @@ impl PinnedSchemas {
     pub const fn digest(&self) -> &SchemaDigest {
         &self.digest
     }
+}
+
+fn pin_exact_type(
+    field: &mut Field,
+    dialect: TypeDialect,
+    declared: Option<&crate::catalog::ColumnType>,
+    opted_in: bool,
+) -> bool {
+    let postgres_uuid =
+        dialect == TypeDialect::Postgres && declared.is_some_and(|kind| kind.as_str().eq_ignore_ascii_case("uuid"));
+    if postgres_uuid {
+        field
+            .metadata_mut()
+            .insert(String::from("sutura:uuid_text"), String::from("true"));
+    } else if opted_in
+        && declared.is_some_and(|kind| match dialect {
+            TypeDialect::Oracle => kind.as_str().eq_ignore_ascii_case("number"),
+            TypeDialect::Postgres => kind.as_str().eq_ignore_ascii_case("numeric"),
+            _ => false,
+        })
+    {
+        field
+            .metadata_mut()
+            .insert(String::from("sutura:unbounded_number"), String::from("utf8"));
+    }
+    postgres_uuid
 }
 
 fn check_column_text_policies(
