@@ -2837,10 +2837,22 @@ and these keys:</p>
 <td>none</td>
 <td>The client key. <code>mutual</code> only</td>
 </tr>
+<tr>
+<td><code>unbounded_number</code></td>
+<td>string</td>
+<td>none</td>
+<td>Set to <code>utf8</code> to admit bare <code>NUMERIC</code> columns in planned <code>run_sql</code></td>
+</tr>
 </tbody>
 </table>
 <p><code>plaintext</code> needs a loopback IP address as <code>host</code>, such as <code>127.0.0.1</code> or <code>::1</code>. <code>localhost</code> is not
 accepted as loopback. <code>verified</code> and <code>mutual</code> need <code>host</code>, not <code>unix_socket</code>.</p>
+<p><code>unbounded_number: utf8</code> is an explicit opt-in for PostgreSQL columns declared as bare <code>NUMERIC</code>.
+It preserves their exact decimal text in planned <code>run_sql</code> results, including scale-zero values;
+<code>NUMERIC(p,s)</code> keeps its normal typed mapping. In planned <code>run_sql</code>, PostgreSQL <code>UUID</code> columns map to canonical lowercase text, decoded only
+from the driver's UUID-tagged binary values. PostgreSQL still evaluates queries
+using its native types. Other unsupported column types continue to exclude their model from planned
+<code>run_sql</code>, and startup reports their counts in one warning.</p>
 <p>Related settings:</p>
 <table>
 <thead>
