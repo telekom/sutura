@@ -21,6 +21,14 @@
 //! `-D warnings`. That is the same measurement `served.rs` records for spelling its two `cfg`s as two
 //! attributes rather than one `all(..)`.
 
+// The literal test gate keeps this declaration in the reconstructed causality base.
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[cfg(feature = "postgres")]
+#[cfg(feature = "sql")]
+#[path = "postgres_datahub_run_sql.rs"]
+mod postgres_datahub_run_sql;
+
 // **No `#[cfg(test)]` of its own, and that is deliberate twice over.** This module's declaration in
 // `served.rs` carries a literal one, and clippy walks the whole ancestor chain - so
 // `allow-expect-in-tests` already applies inside the child and a second attribute buys nothing. It
