@@ -8,13 +8,24 @@ fn startup_summarises_models_and_columns_omitted_from_planned_sql() {
     let original = example_root().join("catalog");
     let settings = raw_sql_settings(case);
     let catalog = derived_beside(&config_path(case));
-    let models = catalog.join("models");
-    std::fs::create_dir_all(&models).expect("the warning fixture directory is writable");
-    std::fs::copy(original.join("models/subscriptions.md"), models.join("subscriptions.md"))
-        .expect("the model with unsupported NUMERIC is copied");
-    let customers = std::fs::read_to_string(original.join("models/customers.md")).expect("the customers model is readable");
-    let customers = customers.replace("  - name: region\n    type: VARCHAR\n", "  - name: region\n");
-    std::fs::write(models.join("customers.md"), customers).expect("the model with an undeclared type is written");
+    let mut directories = vec![(original.clone(), catalog.clone())];
+    while let Some((source, target)) = directories.pop() {
+        std::fs::create_dir_all(&target).expect("the warning fixture directory is writable");
+        for entry in std::fs::read_dir(source).expect("the example catalog section is readable") {
+            let entry = entry.expect("the example catalog document is readable");
+            let destination = target.join(entry.file_name());
+            if entry.path().is_dir() {
+                directories.push((entry.path(), destination));
+            } else {
+                std::fs::copy(entry.path(), destination).expect("the example catalog document is copyable");
+            }
+        }
+    }
+    let customers = catalog.join("models/customers.md");
+    let text = std::fs::read_to_string(&customers).expect("the customers model is readable");
+    let undeclared = text.replace("  - name: region\n    type: VARCHAR\n", "  - name: region\n");
+    assert_ne!(undeclared, text, "the region fixture must lose its declared type");
+    std::fs::write(customers, undeclared).expect("the model with an undeclared type is written");
     let settings = settings.replace(
         &format!("dir: \"{}\"", original.display()),
         &format!("dir: \"{}\"", catalog.display()),
