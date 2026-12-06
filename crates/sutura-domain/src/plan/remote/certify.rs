@@ -183,7 +183,7 @@ fn statement<'d>(
     let root = definitions
         .models()
         .values()
-        .find(|model| model.table() == table && model.source() == source && reads(model))
+        .find(|model| model.table().as_qualified() == Some(table) && model.source() == source && reads(model))
         .ok_or_else(|| LegNotCertified::TableNotCertified {
             source_name: source.clone(),
             table: table.clone(),
@@ -601,7 +601,7 @@ fn certify_fact(wire: FactWire, pinned: &PinnedDefinitions, params: Vec<ParamVal
     let keys = keys(wire.keys, &statement, &scope, Some(&leaves))?;
     let own = definitions
         .model(declared.model())
-        .is_some_and(|model| model.table() == &wire.table);
+        .is_some_and(|model| model.table().as_qualified() == Some(&wire.table));
     let required = if own { declared.required_filters() } else { &[] };
     filters(&wire.filters, &statement, required.len())?;
     if !bounded(wire.range, &column, &wire.filters, &params) {

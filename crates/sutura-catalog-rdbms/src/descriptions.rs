@@ -8,7 +8,7 @@ pub use mapping::{MappedDescriptions, MappedKeySource, MappedPredicate, MappedTa
 use std::collections::{BTreeMap, BTreeSet};
 
 use sutura_domain::catalog::{Definitions, Description};
-use sutura_domain::model::{ColumnName, DatasetName, ProjectName, QualifiedTable, TableName, TableQualifier};
+use sutura_domain::model::{ColumnName, DatasetName, ModelName, ProjectName, QualifiedTable, TableName, TableQualifier};
 
 use crate::{Dictionary, DictionaryBounds, RdbmsError, TableAddress};
 
@@ -33,6 +33,8 @@ pub enum InvalidDescriptionPolicy {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DescriptionError {
+    #[error("model {model} has a root-relative object key and cannot be overlaid by a database description source")]
+    ObjectStoreModel { model: ModelName },
     #[error("description source exceeds its row bound of {limit}")]
     Rows { limit: u64 },
     #[error("description source exceeds its byte bound of {limit}")]
@@ -217,7 +219,12 @@ impl DescriptionOverlay {
     pub fn from_definitions(definitions: &Definitions, bounds: DictionaryBounds) -> Result<Self, DescriptionError> {
         let mut projection = Projection::new(bounds, false, InvalidDescriptionPolicy::Refuse);
         for model in definitions.models().values() {
-            let address = model.table();
+            let address = model
+                .table()
+                .as_qualified()
+                .ok_or_else(|| DescriptionError::ObjectStoreModel {
+                    model: model.name().clone(),
+                })?;
             let address_bytes = address.to_string().len();
             projection.admit(
                 address_bytes.saturating_add(model.description().len()),

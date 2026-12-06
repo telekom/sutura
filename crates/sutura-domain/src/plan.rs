@@ -285,10 +285,13 @@ impl PlanJoin {
             },
         });
         // The joined model's own path: a dimension table in another dataset is still one
-        // statement. Its columns are qualified by the bare name beside it.
+        // statement. Its columns are qualified by the bare name beside it. A model named by a
+        // relationship is always a `FROM`-clause path - `Definitions::assemble`'s
+        // `RelationshipObjectStoreModel` check refuses any other kind on either end before a
+        // `Relationship` can exist at all.
         Self::new(
             relationship.name().clone(),
-            target.table().clone(),
+            target.table().plan_table(),
             relationship.join_type(),
             keys,
         )

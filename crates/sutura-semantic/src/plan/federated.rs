@@ -48,7 +48,7 @@ pub(super) fn federated_plan(
     let model = resolution.model;
     // Two readings of "the table", for the reason `mono_plan` gives: the path is what a leg's `FROM`
     // names, the bare name is what every column in that leg is qualified by.
-    let own_path = model.table();
+    let own_path = model.table().plan_table();
     let own_table = model.table_name();
 
     // `of_metric`, not `of`: a term naming the metric's own model stays on the first fact leg.
@@ -141,7 +141,7 @@ pub(super) fn federated_plan(
     // aliasing; `LegPlan::Fact` takes the checked set as a field, so this call is not something a
     // future leg producer can forget.
     let fact_tables =
-        StatementTables::parse(own_path.clone(), joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
+        StatementTables::parse(own_path, joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
             table: ambiguous.alias().clone(),
         })?;
 
@@ -304,11 +304,12 @@ fn lookup_legs(
         // The lookup leg's tables are the same checked set as the fact leg's, for the same reason: a
         // chain that crossed and carries on joins inside this statement, so two tables answering to
         // one identifier there would render one implicit alias.
-        let tables = StatementTables::parse(shape.crossing.model.table().clone(), shape.joins.clone()).map_err(|ambiguous| {
-            RefusalReason::PlanTablesShareAnIdentifier {
-                table: ambiguous.alias().clone(),
-            }
-        })?;
+        let tables =
+            StatementTables::parse(shape.crossing.model.table().plan_table(), shape.joins.clone()).map_err(|ambiguous| {
+                RefusalReason::PlanTablesShareAnIdentifier {
+                    table: ambiguous.alias().clone(),
+                }
+            })?;
         let leg = LegPlan::Lookup {
             source: shape.crossing.model.source().clone(),
             metric: resolution.metric.digest()?,
@@ -460,7 +461,7 @@ fn second_fact_leg(
         );
     }
     let tables = StatementTables::parse(
-        second.table().clone(),
+        second.table().plan_table(),
         vec![PlanJoin::hop(
             cross.second_to_calendar,
             second.table_name(),

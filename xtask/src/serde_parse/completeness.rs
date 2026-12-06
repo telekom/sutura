@@ -33,14 +33,16 @@ pub(super) const ASKED_FILE: &str = "crates/sutura-domain/src/serialized_form_te
 /// The crate whose serialized forms the digest is taken over, and so rule four's scope.
 pub(super) const DIGEST_CRATE: &str = "crates/sutura-domain/";
 
-/// The types [`ASKED_FILE`] cannot hold, each beside the test that asks the round trip instead.
+/// Types tested outside [`ASKED_FILE`], each beside the test that asks the round trip.
 ///
-/// Their canonical form is not a string - a mapping, an externally tagged enum - so the generated
-/// string candidates that file is built on cannot reach them. The list lives HERE rather than in
+/// Most canonical forms here are not strings, so the generated string candidates cannot reach
+/// them. The list lives HERE rather than in
 /// that file for the reason every other exemption in this repository does: an exemption beside the
 /// rule is one a reviewer reading the rule sees, and changing it is a visible diff. Each cited test
 /// is checked to exist by [`Population::verdict`], so a rename cannot leave a dead pointer.
-const ASKED_ELSEWHERE: [(&str, &str); 11] = [
+const ASKED_ELSEWHERE: [(&str, &str); 12] = [
+    // ObjectKey shares the corpus but owns its test so the base can still build the other rows.
+    ("ObjectKey", "an_object_key_round_trips_across_the_serialization_corpus"),
     ("Term", "a_term_survives_the_on_disk_shape_it_serializes_into"),
     // Text policies serialize as mappings and their byte bound as a number.
     ("MaxTextBytes", "text_policies_round_trip_through_their_pinned_shape"),

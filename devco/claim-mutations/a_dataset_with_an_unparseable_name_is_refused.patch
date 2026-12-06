@@ -3,7 +3,7 @@ diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalo
 +++ b/crates/sutura-catalog-datahub/src/convert.rs
 @@ -314,7 +314,7 @@
          };
-         let subject = subject_name(dataset, effective_table);
+         let subject = subject_name(dataset);
  
 -        let name = match ModelName::parse(&subject) {
 +        let name = match ModelName::parse(dataset.table()) {

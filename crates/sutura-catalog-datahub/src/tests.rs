@@ -20,6 +20,7 @@ use crate::document::{
 };
 use crate::{AspectReader, DataHubCatalog, DataHubError, SkipReason};
 
+mod object_store;
 mod report_bounds;
 mod scope_filters;
 mod skip_and_report;
@@ -801,8 +802,7 @@ fn a_dotted_dataset_name_is_the_fully_qualified_table() {
     );
     let pinned = over(snapshot).load().expect("a dotted dataset name is a table path");
     let model = pinned.definitions().models().values().next().expect("the dataset is a model");
-    let expected = sutura_domain::model::QualifiedTable::parse("proj.sales.orders").expect("a test path is a path");
-    assert_eq!(model.table(), &expected);
+    assert_eq!(model.table().to_string(), "proj.sales.orders");
 }
 
 /// One `customers` table on each of two platforms, each with the metric `<platform>_revenue`.

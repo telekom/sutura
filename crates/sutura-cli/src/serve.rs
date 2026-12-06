@@ -552,8 +552,10 @@ fn log_catalog_ready(
     pinned: &PinnedDefinitions,
     settings: &Settings,
 ) -> Result<(), String> {
+    let served = service.definitions();
+    files::refuse_changed_object_bindings(&files::object_bindings(pinned.definitions()), served.definitions())?;
     if let Some(attached) = attached {
-        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&service.definitions()), &attached)
+        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&served), &attached)
             .map_err(|changed| changed.to_string())?;
     }
     tracing::info!(google_endpoints = ?settings.google_endpoints(), "Google API destinations");
@@ -902,6 +904,7 @@ fn open_named(
     // no erasure, no `kind::AnyWarehouse` anywhere in the type - and [`kind::open_mixed`] is
     // reached only once more than one group is non-empty.
     let grouped = kind::group_by_kind(declared, registry)?;
+    files::refuse_object_store_models(pinned, &grouped)?;
     match (
         grouped.files.is_empty(),
         grouped.bigquery.is_empty(),

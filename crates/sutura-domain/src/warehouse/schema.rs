@@ -354,7 +354,10 @@ type PinnedCollations<'a> = BTreeMap<(&'a SourceName, String, String), Vec<(&'a 
 fn physical_alias(left: &Model, right: &Model) -> bool {
     left.source() == right.source()
         && left.table_name().as_str().eq_ignore_ascii_case(right.table_name().as_str())
-        && match (left.table().qualifier(), right.table().qualifier()) {
+        && match (
+            left.table().as_qualified().and_then(|table| table.qualifier()),
+            right.table().as_qualified().and_then(|table| table.qualifier()),
+        ) {
             (Some(left), Some(right)) => {
                 left.dataset().as_str().eq_ignore_ascii_case(right.dataset().as_str())
                     && match (left.project(), right.project()) {

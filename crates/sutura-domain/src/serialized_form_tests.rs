@@ -352,6 +352,14 @@ where
     accepted
 }
 
+/// Keep `ObjectKey` on the same generated input corpus without exposing its generator to other tests.
+pub(super) fn object_key_survives_the_serialization_corpus() {
+    let all = candidates();
+    let checked = survives("ObjectKey", |raw| crate::model::ObjectKey::parse(raw).ok(), &all);
+    assert_eq!(all.len(), 4_676, "the generated space has changed");
+    assert_eq!(checked, 3_409, "the object-key accept set has changed");
+}
+
 /// **The property, asked of every parsed newtype whose serialized form the digest is taken over.**
 ///
 /// One row per type rather than a loop, because the rows are twenty-three different types and Rust has

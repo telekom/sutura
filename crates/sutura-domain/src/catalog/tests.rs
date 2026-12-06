@@ -733,9 +733,13 @@ fn a_model_may_name_a_table_in_another_dataset_and_the_label_check_reads_the_las
     let definitions = Definitions::assemble(qualified, vec![], vec![metric("revenue", vec![])])
         .expect("a qualified model with no label collision assembles");
     let model = definitions.models().get(&model_name("orders")).expect("the model is there");
-    assert_eq!(model.table().to_string(), "analytics-prod.sales.orders");
+    let full_path = model.table().to_string();
+    assert_eq!(full_path, "analytics-prod.sales.orders");
     assert_eq!(model.table_name().as_str(), "orders");
-    assert_eq!(model.table().qualification(), Qualification::ProjectAndDataset);
+    assert_eq!(
+        QualifiedTable::parse(full_path).ok().map(|table| table.qualification()),
+        Some(Qualification::ProjectAndDataset)
+    );
 
     // And the collision is still on the last part rather than on the dataset: a metric called
     // `sales` beside a table in a dataset called `sales` is fine, and one called `orders` is not.

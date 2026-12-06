@@ -11,9 +11,11 @@
 //! the parent reads both, and a private field is visible to a module's DESCENDANTS rather than to
 //! its parent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use sutura_domain::model::{SourceName, TableName};
+use sutura_domain::catalog::Definitions;
+
+use sutura_domain::model::{ModelTable, ObjectKey, SourceName, TableName};
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_exec_datafusion::DataFusionWarehouse;
 
@@ -27,6 +29,66 @@ use super::{configured_source, flatten};
 pub(crate) struct Opened {
     pub(super) engines: sutura_app::Warehouses<DataFusionWarehouse>,
     pub(super) attached: BTreeSet<TableName>,
+}
+
+/// A database adapter cannot interpret a root-relative object key as a table identifier.
+pub(super) fn refuse_object_store_models(pinned: &PinnedDefinitions, grouped: &super::kind::Grouped<'_>) -> Result<(), String> {
+    for source in grouped
+        .bigquery
+        .iter()
+        .chain(&grouped.postgres)
+        .chain(&grouped.clickhouse)
+        .chain(&grouped.oracle)
+        .chain(&grouped.duckdb)
+        .chain(&grouped.cube)
+        .chain(&grouped.node)
+        .copied()
+    {
+        if let Some(model) = pinned
+            .definitions()
+            .models()
+            .values()
+            .find(|model| model.source() == source && model.table().as_object_key().is_some())
+        {
+            return Err(format!(
+                "model {} has a root-relative object key, but source {source} uses a database adapter; \
+                 bind the model to a files source",
+                model.name()
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) type ObjectBindings = BTreeMap<SourceName, BTreeMap<TableName, ObjectKey>>;
+
+/// Remember only the source, registered table, and key of each boot attachment.
+pub(super) fn object_bindings(boot: &Definitions) -> ObjectBindings {
+    let mut attached = ObjectBindings::new();
+    for model in boot.models().values() {
+        if let Some(key) = model.table().as_object_key() {
+            attached
+                .entry(model.source().clone())
+                .or_default()
+                .insert(model.table_name().clone(), key.clone());
+        }
+    }
+    attached
+}
+
+/// A reload can remove a model but cannot change a boot-time attachment or add a new one.
+pub(super) fn refuse_changed_object_bindings(attached: &ObjectBindings, next: &Definitions) -> Result<(), String> {
+    for model in next.models().values() {
+        let expected = attached.get(model.source()).and_then(|tables| tables.get(model.table_name()));
+        if expected != model.table().as_object_key() {
+            return Err(format!(
+                "model {} changes an object file binding on source {}; restart to attach the new binding",
+                model.name(),
+                model.source()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Opens the in-process engine for every declared `files` source and registers one file per model.
@@ -63,16 +125,19 @@ pub(super) fn open_files(
             // schema above it. So a qualified model is a bundle this deployment cannot serve, and a
             // deployment that cannot serve its bundle should not start. `DataFusionWarehouse::scan`
             // refuses the same thing again for a model that could only arrive after this loop.
-            if model.table().qualifier().is_some() {
-                return Err(format!(
-                    "model {} names the table {}, and the in-process engine registers one file per \
-                     model with nothing above it. Refusing to serve a bundle whose questions would \
-                     fail at query time",
-                    model.name(),
-                    model.table()
-                ));
-            }
-            attach(&engine, model.table_name(), data_dir)?;
+            let key = match model.table() {
+                ModelTable::Qualified(table) if table.qualifier().is_some() => {
+                    return Err(format!(
+                        "model {} names the qualified table {}, and the in-process engine registers \
+                         one file per model with nothing above it",
+                        model.name(),
+                        table
+                    ));
+                }
+                ModelTable::Qualified(_) => None,
+                ModelTable::ObjectStore { key, .. } => Some(key),
+            };
+            attach(&engine, model.table_name(), data_dir, key)?;
             // Collected AFTER the attach, so this set is what the engines hold rather than what was
             // asked for. `attach` fails the startup on a missing file, so the two cannot diverge
             // here - and recording it from the successful call rather than from the model list is
@@ -133,7 +198,15 @@ fn build_engine(
 /// Registers one model's file: Parquet first, then CSV or NDJSON, plain or compressed.
 ///
 /// The candidate names come from the engine, for the reason `sources::files`'s twin gives.
-fn attach(engine: &DataFusionWarehouse, table: &TableName, data: &std::path::Path) -> Result<(), String> {
+fn attach(
+    engine: &DataFusionWarehouse,
+    table: &TableName,
+    data: &std::path::Path,
+    key: Option<&ObjectKey>,
+) -> Result<(), String> {
+    if let Some(key) = key {
+        return crate::sources::attach_object(engine, table, data, key);
+    }
     let mut tried = Vec::new();
     for name in sutura_exec_datafusion::candidates(table) {
         let candidate = data.join(name);
@@ -146,4 +219,42 @@ fn attach(engine: &DataFusionWarehouse, table: &TableName, data: &std::path::Pat
         "the model behind table {table} needs one of {}, and none is there",
         tried.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod object_binding_tests {
+    use super::*;
+    use sutura_domain::catalog::{Description, Model};
+    use sutura_domain::model::{ColumnName, ModelName};
+
+    fn bundle(source: &str, key: Option<&str>) -> Definitions {
+        let table = TableName::parse("orders").expect("logical table name");
+        let table = match key {
+            Some(key) => ModelTable::ObjectStore {
+                name: table,
+                key: ObjectKey::parse(key).expect("root-relative object key"),
+            },
+            None => table.into(),
+        };
+        let model = Model::new(
+            ModelName::parse("orders").expect("model name"),
+            SourceName::parse(source).expect("source name"),
+            table,
+            [ColumnName::parse("amount").expect("column name")],
+            Description::default(),
+        );
+        Definitions::assemble(vec![model], vec![], vec![]).expect("valid definitions")
+    }
+
+    #[test]
+    fn catalog_reload_cannot_retarget_an_attached_object_key() {
+        let attached = object_bindings(&bundle("files", Some("bucket/orders.csv")));
+        refuse_changed_object_bindings(&attached, &bundle("files", Some("bucket/orders.csv")))
+            .expect("the original file binding is accepted");
+        assert!(refuse_changed_object_bindings(&attached, &bundle("files", Some("bucket/next.csv"))).is_err());
+        assert!(refuse_changed_object_bindings(&attached, &bundle("files", None)).is_err());
+        assert!(refuse_changed_object_bindings(&attached, &bundle("other", Some("bucket/orders.csv"))).is_err());
+        refuse_changed_object_bindings(&attached, &bundle("other", None))
+            .expect("an ordinary table on another source is unrelated to the attachment");
+    }
 }

@@ -66,7 +66,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sutura_domain::model::{SourceName, TableName};
+use sutura_domain::model::{ModelTable, SourceName, TableName};
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_exec_datafusion::DataFusionWarehouse;
 
@@ -120,6 +120,7 @@ pub(crate) use bigquery::refuse_absent_tables;
 /// two-load table check both kinds' callers run is `sutura_app::preflight::refuse_unattached`,
 /// which is inward of both roots rather than in either - it was byte-identical in the two.
 mod files;
+pub(crate) use files::attach_object;
 
 /// The data system this command declares for itself, and the name it answers to.
 ///
@@ -397,6 +398,9 @@ fn from_the_registry(
     request_timeout: sutura_config::RequestTimeout,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<Opened, String> {
+    if !matches!(configured.placement(), sutura_config::SourcePlacement::Files { .. }) {
+        refuse_object_store_tables(pinned, source)?;
+    }
     let identity = configured
         .identity()
         .ok_or_else(|| format!("`sources.{source}` declares no identity a query could run under"))?;
@@ -500,6 +504,26 @@ fn from_the_registry(
             duckdb::open(source, configured, registry, working_set(runtime))
         }
     }
+}
+
+/// A database adapter cannot turn a root-relative object key into a table identifier.
+///
+/// This check sits at the composition boundary, where the model's typed location and selected
+/// adapter kind are both available. A files adapter resolves the key under its declared root.
+fn refuse_object_store_tables(pinned: &PinnedDefinitions, source: &SourceName) -> Result<(), String> {
+    if let Some(model) = pinned
+        .definitions()
+        .models()
+        .values()
+        .find(|model| model.source() == source && matches!(model.table(), ModelTable::ObjectStore { .. }))
+    {
+        return Err(format!(
+            "model {} has a root-relative object key, but source {source} uses a database adapter; \
+             bind the model to a files source",
+            model.name()
+        ));
+    }
+    Ok(())
 }
 
 /// The working-set ceiling this command bounds the engine with.

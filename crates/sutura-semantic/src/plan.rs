@@ -350,7 +350,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
     // dataset and project included, where the model declares them. `own_table` is the bare name, which
     // is what every column is qualified by: `FROM a.b.c` gives the reference an implicit alias of `c`
     // in all five dialects rendered for, so a `PlanColumn` holds `c` and never the path.
-    let own_path = model.table();
+    let own_path = model.table().plan_table();
     let own_table = model.table_name();
 
     // Every hop of every chain the question reaches - see `chain_joins`. `mono_plan` is dispatched
@@ -374,10 +374,9 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
     // aliasing. The refusal is here rather than at load because a physical table name is not
     // something a catalog author can rename, so the metric stays authorable and only the question
     // that actually puts both in one statement is declined.
-    let tables =
-        StatementTables::parse(own_path.clone(), joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
-            table: ambiguous.alias().clone(),
-        })?;
+    let tables = StatementTables::parse(own_path, joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
+        table: ambiguous.alias().clone(),
+    })?;
 
     let bucket = PlanBucket::new(ResultLabel::bucket(), resolution.grain, time_column.clone());
 

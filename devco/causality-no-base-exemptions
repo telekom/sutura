@@ -769,3 +769,18 @@ a_query_over_the_length_limit_is_a_typed_refusal_not_a_request # crates/sutura-c
 the_platform_query_allow_list_includes_platform_instances_platforms # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
 the_dataset_query_assembled_from_settings_names_every_written_scope_filter # crates/sutura-cli/src/catalog/tests.rs, new in #2144; calls catalog.rs functions absent on main, so the base run has no result
 a_column_named_the_way_a_source_system_names_it_is_not_skipped # crates/sutura-catalog-datahub/src/tests/wide_column_names.rs, new in #2152; tests a module absent on main, so the base run has no result
+an_object_key_attaches_the_file_below_the_declared_root # crates/sutura-cli/src/sources/files.rs, added for #2159; base has no object-key model or attachment path
+accepts_a_path_with_dots_and_slashes # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+an_object_key_round_trips_across_the_serialization_corpus # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+refuses_empty # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+refuses_absolute # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+refuses_parent_segment # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+refuses_empty_segment # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+refuses_control_character # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+refuses_platform_specific_path_syntax # crates/sutura-domain/src/model/object_key.rs, added for #2159; base has no ObjectKey type
+a_relationship_cannot_join_a_root_relative_object_key_as_a_database_table # crates/sutura-domain/src/catalog/object_store_tests.rs, added for #2159; base has no ModelTable object-store variant
+qualified_round_trips_as_qualified # crates/sutura-domain/src/model/table_location.rs, added for #2159; base has no ModelTable type
+object_store_round_trips_as_object_key # crates/sutura-domain/src/model/table_location.rs, added for #2159; base has no ModelTable type
+object_store_platform_instances_bind_the_remainder_as_root_relative_file_keys # crates/sutura-catalog-datahub/src/tests/object_store.rs, new module in #2159; base has no ObjectStore model location
+s3_platform_instance_refuses_a_parent_segment_in_the_object_key # crates/sutura-catalog-datahub/src/tests/object_store.rs, new module in #2159; base has no ObjectStore model location
+a_dotted_bucket_path_uses_the_platform_mapping_without_a_configured_instance # crates/sutura-catalog-datahub/src/tests/object_store.rs, new module in #2159; base has no ObjectStore model location

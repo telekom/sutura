@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use sutura_domain::catalog::{
     Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model, Relationship,
 };
-use sutura_domain::model::{ColumnName, JoinType, MetricName, ModelName, QualifiedTable, RelationshipName, SourceName};
+use sutura_domain::model::{
+    ColumnName, JoinType, MetricName, ModelName, ModelTable, ObjectKey, QualifiedTable, RelationshipName, SourceName, TableName,
+};
 
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
 use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason};
@@ -48,25 +50,25 @@ pub(crate) enum PlatformResolution<'a> {
 /// site that actually builds a [`Model`], clones the source it needs to keep.
 pub(crate) type ResolvedPlatform<'a> = (&'a SourceName, &'a str);
 
-/// A dataset table path parsed once into its platform-instance qualifier and the remaining
-/// `<db>.<schema>.<table>` path - the one typed parse [`DataHubCatalog::resolve_platform`] builds
-/// and everything downstream (naming, [`DataHubCatalog::effective_table`]) is derived from, rather
-/// than each re-deriving "more than three dot-separated parts, then split once" on its own.
+/// A dataset name parsed once into its platform-instance qualifier and remaining physical path -
+/// [`DataHubCatalog::resolve_platform`] uses it to select a source and its table path.
 ///
-/// Exactly four dot-separated segments reads as instance-qualified
-/// (`<instance>.<db>.<schema>.<table>`) - `DataHub`'s own platform-instance naming,
-/// `github.com/telekom/sutura#2141`/`#2146`. Five or more is NOT a second, nested instance scheme:
-/// `DataHub` defines none, so it parses as an ordinary path and is handed to
-/// [`QualifiedTable::parse`] whole, which refuses it as too many parts - the same refusal an
-/// unqualified five-segment path would get without this type existing at all.
+/// Database platforms recognize exactly four dot-separated segments
+/// (`<instance>.<db>.<schema>.<table>`). Object-store datasets use `DataHub`'s configured instance
+/// before a dot followed by the browse path (`<instance>.<bucket>/<key>`). Other paths remain
+/// unqualified and are handed to [`QualifiedTable::parse`] unchanged.
 struct InstancePath<'a> {
     instance: &'a str,
     table: &'a str,
 }
 
 impl<'a> InstancePath<'a> {
-    fn parse(path: &'a str) -> Option<Self> {
-        if path.split('.').count() == 4 {
+    fn parse(platform: &str, path: &'a str) -> Option<Self> {
+        if is_object_store(platform) {
+            path.split_once('.')
+                .filter(|(_, table)| table.contains('/'))
+                .map(|(instance, table)| Self { instance, table })
+        } else if path.split('.').count() == 4 {
             path.split_once('.').map(|(instance, table)| Self { instance, table })
         } else {
             None
@@ -74,52 +76,112 @@ impl<'a> InstancePath<'a> {
     }
 }
 
-/// The table path a model name is built from: the resolved (instance-stripped) path, with the
-/// instance token put back in front when `resolved_table` is actually the stripped form -
-/// `github.com/telekom/sutura#2146`. Two instances of the same platform resolving the same
-/// `<db>.<schema>.<table>` would otherwise collide on model name; keeping the instance in the name
-/// they are built from keeps them distinct (`platform__instance__db__schema__table`).
-///
-/// `resolved_table == dataset.table()` means nothing was stripped - either there was no instance
-/// segment to begin with, or (an unmapped instance) [`DataHubCatalog::effective_table`] gave up and
-/// returned the path unchanged, instance token and all - so prepending it again would double it
-/// (`warehouse1__warehouse1`, `#2146`'s own regression). Only a genuinely stripped path gets the
-/// instance put back.
-fn naming_table<'a>(dataset: &'a document::DatasetAspect, resolved_table: &'a str) -> std::borrow::Cow<'a, str> {
-    if resolved_table == dataset.table() {
-        return std::borrow::Cow::Borrowed(resolved_table);
-    }
-    InstancePath::parse(dataset.table()).map_or(std::borrow::Cow::Borrowed(resolved_table), |path| {
-        std::borrow::Cow::Owned(format!("{}.{resolved_table}", path.instance))
-    })
+fn is_object_store(platform: &str) -> bool {
+    matches!(platform, "s3" | "gcs" | "abs" | "adls")
 }
 
-/// The single naming entry point every model-name call site in this module goes through -
-/// `convert_model` itself, the read-only mirrors (`mapped_model_name`, `dropped_candidate_name`),
-/// and the unmapped-platform/instance skip paths all name a dataset by calling this, never
-/// `model_name` directly, so the instance-qualification in [`naming_table`] can never be applied on
-/// one path and skipped on another.
-fn subject_name(dataset: &document::DatasetAspect, resolved_table: &str) -> String {
-    model_name(dataset.platform(), naming_table(dataset, resolved_table).as_ref())
+fn convert_table(
+    platform: &str,
+    effective_table: &str,
+    name: &ModelName,
+    subject: &str,
+    dataset: &document::DatasetAspect,
+    strict: bool,
+    skips: &mut Vec<Skip>,
+) -> Result<Option<ModelTable>, DataHubError> {
+    if is_object_store(platform) {
+        let key = match ObjectKey::parse(effective_table) {
+            Ok(key) => key,
+            Err(cause) => {
+                if strict {
+                    return Err(DataHubError::ObjectKey {
+                        value: effective_table.to_owned(),
+                        on: subject.to_owned(),
+                        cause,
+                    });
+                }
+                skips.push(Skip::dataset(subject.to_owned(), dataset, None, SkipReason::InvalidTablePath));
+                return Ok(None);
+            }
+        };
+        let table_name = match TableName::parse(name.as_str()) {
+            Ok(table) => table,
+            Err(cause) => {
+                if strict {
+                    return Err(DataHubError::Identifier {
+                        kind: "table name",
+                        value: name.to_string(),
+                        on: "an object-store dataset".to_owned(),
+                        cause,
+                    });
+                }
+                skips.push(Skip::dataset(subject.to_owned(), dataset, None, SkipReason::InvalidTablePath));
+                return Ok(None);
+            }
+        };
+        return Ok(Some(ModelTable::ObjectStore { name: table_name, key }));
+    }
+    match QualifiedTable::parse(effective_table) {
+        Ok(table) => Ok(Some(ModelTable::Qualified(table))),
+        Err(cause) => {
+            if strict {
+                return Err(DataHubError::Table {
+                    value: effective_table.to_owned(),
+                    on: subject.to_owned(),
+                    cause,
+                });
+            }
+            skips.push(Skip::dataset(subject.to_owned(), dataset, None, SkipReason::InvalidTablePath));
+            Ok(None)
+        }
+    }
+}
+
+/// Keep the entire dataset path in its model name, including any instance token.
+fn subject_name(dataset: &document::DatasetAspect) -> String {
+    model_name(dataset.platform(), dataset.table())
 }
 
 impl<R: AspectReader> DataHubCatalog<R> {
-    /// Resolves a dataset to the source it reads from and the table path to parse as a
-    /// [`QualifiedTable`] - `github.com/telekom/sutura#2141`/`#2146`.
+    /// Resolves a dataset to its source and the remaining physical path.
     ///
-    /// A table path with more than three dot-separated parts is `DataHub`'s own
-    /// platform-instance naming (`<instance>.<db>.<schema>.<table>`): the leading segment selects
-    /// the source through `catalogs[].platform_instances`, looked up under `dataset.platform()`
-    /// first so the same instance token on another platform never resolves here, instead of
-    /// `catalogs[].platforms`, and is stripped from the path handed to [`QualifiedTable::parse`],
-    /// which only ever accepts three. A path of three parts or fewer resolves exactly as before
-    /// this issue, through `catalogs[].platforms` keyed by `dataset.platform()`.
+    /// Database paths with four dot-separated parts use `DataHub`'s platform-instance naming
+    /// (`<instance>.<db>.<schema>.<table>`); object-store paths on `s3`, `gcs`, `abs` and `adls` use
+    /// `<instance>.<bucket>/<key>`, matching `DataHub`'s dataset-name encoding of its separate
+    /// `platform_instance` argument and the S3 source's `bucket/key` browse path. The leading
+    /// segment selects the source through
+    /// `catalogs[].platform_instances`, looked up under `dataset.platform()` so the same instance
+    /// token on another platform never resolves here. Database remainders are parsed as
+    /// [`QualifiedTable`]; object-store remainders become root-relative [`ObjectKey`]s. A path
+    /// without an instance segment resolves through `catalogs[].platforms` keyed by
+    /// `dataset.platform()`.
     pub(crate) fn resolve_platform<'a>(
         &'a self,
         dataset: &'a document::DatasetAspect,
     ) -> Result<ResolvedPlatform<'a>, PlatformResolution<'a>> {
         let table = dataset.table();
-        if let Some(path) = InstancePath::parse(table) {
+        if is_object_store(dataset.platform()) {
+            let mapped_instance = self
+                .platform_instances
+                .iter()
+                .find(|(platform, _)| platform.as_str() == dataset.platform())
+                .and_then(|(_, by_instance)| {
+                    by_instance.iter().find_map(|(instance, source)| {
+                        let table = table.strip_prefix(instance.as_str())?.strip_prefix('.')?;
+                        table.contains('/').then_some((instance.as_str(), source, table))
+                    })
+                });
+            if let Some((_, source, table)) = mapped_instance {
+                return Ok((source, table));
+            }
+            if let Some(source) = self.sources.get(dataset.platform()) {
+                return Ok((source, table));
+            }
+            return InstancePath::parse(dataset.platform(), table).map_or(Err(PlatformResolution::Platform), |path| {
+                Err(PlatformResolution::PlatformInstance { instance: path.instance })
+            });
+        }
+        if let Some(path) = InstancePath::parse(dataset.platform(), table) {
             // Looked up by `&str` rather than parsed into `DataHubPlatform`/`PlatformInstanceKey`
             // - a per-dataset parse, run for every row a load walks, is work the lookup never
             // needs: both newtypes already carry no `Borrow<str>` (the newtype-leak gate forbids
@@ -173,8 +235,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// Shared by [`Self::candidate_model_name`] and [`Self::out_of_scope_model_name`]: the model
     /// name a dataset maps to, ignoring scope entirely.
     fn mapped_model_name(&self, dataset: &document::DatasetAspect) -> Option<ModelName> {
-        let (_, table) = self.resolve_platform(dataset).ok()?;
-        let subject = subject_name(dataset, table);
+        self.resolve_platform(dataset).ok()?;
+        let subject = subject_name(dataset);
         ModelName::parse(&subject).ok()
     }
 
@@ -189,22 +251,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
         if !self.in_scope(dataset) {
             return None;
         }
-        let effective = self.effective_table(dataset);
-        let subject = subject_name(dataset, effective);
+        let subject = subject_name(dataset);
         ModelName::parse(&subject).ok()
-    }
-
-    /// The table path `convert_model` would derive a model name from, regardless of whether
-    /// `dataset.platform()` or an instance token actually resolves to a declared source -
-    /// `github.com/telekom/sutura#2141`. Strips a platform-instance segment exactly when
-    /// `platform_instances` names it; otherwise (no instance segment, or an unmapped one) returns
-    /// the table path exactly as `DataHub` wrote it, matching what [`Self::convert_model`]'s own
-    /// unmapped-platform/unmapped-instance branches name a skip with.
-    fn effective_table<'a>(&'a self, dataset: &'a document::DatasetAspect) -> &'a str {
-        match self.resolve_platform(dataset) {
-            Ok((_, table)) => table,
-            Err(_) => dataset.table(),
-        }
     }
 
     /// Every model name two or more of `snapshot`'s datasets would map to - empty in strict mode,
@@ -277,7 +325,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let (source, effective_table) = match self.resolve_platform(dataset) {
             Ok(resolved) => resolved,
             Err(PlatformResolution::Platform) => {
-                let subject = subject_name(dataset, dataset.table());
+                let subject = subject_name(dataset);
                 if self.strict {
                     return Err(DataHubError::UnknownPlatform {
                         model: subject,
@@ -296,7 +344,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 return Ok(None);
             }
             Err(PlatformResolution::PlatformInstance { instance }) => {
-                let subject = subject_name(dataset, dataset.table());
+                let subject = subject_name(dataset);
                 if self.strict {
                     return Err(DataHubError::UnknownPlatformInstance {
                         model: subject,
@@ -317,7 +365,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 return Ok(None);
             }
         };
-        let subject = subject_name(dataset, effective_table);
+        let subject = subject_name(dataset);
 
         let name = match ModelName::parse(&subject) {
             Ok(name) => name,
@@ -353,19 +401,17 @@ impl<R: AspectReader> DataHubCatalog<R> {
             return Ok(None);
         }
 
-        let table = match QualifiedTable::parse(effective_table) {
-            Ok(table) => table,
-            Err(cause) => {
-                if self.strict {
-                    return Err(DataHubError::Table {
-                        value: effective_table.to_owned(),
-                        on: subject,
-                        cause,
-                    });
-                }
-                skips.push(Skip::dataset(subject, dataset, None, SkipReason::InvalidTablePath));
-                return Ok(None);
-            }
+        let Some(table) = convert_table(
+            dataset.platform(),
+            effective_table,
+            &name,
+            &subject,
+            dataset,
+            self.strict,
+            skips,
+        )?
+        else {
+            return Ok(None);
         };
 
         let columns = self.convert_columns(dataset, subject.as_str(), skips)?;

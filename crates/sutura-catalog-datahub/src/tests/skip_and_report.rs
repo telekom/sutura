@@ -294,12 +294,10 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
         &instance_source,
         "the model binds to the instance's own source"
     );
-    let expected = sutura_domain::model::QualifiedTable::parse("acme.sales.orders")
-        .expect("the instance segment is stripped before the table is parsed");
     assert_eq!(
-        model.table(),
-        &expected,
-        "the instance segment never reaches QualifiedTable::parse"
+        model.table().to_string(),
+        "acme.sales.orders",
+        "only the instance segment is removed, not the table qualification"
     );
     assert_eq!(
         model.name(),
