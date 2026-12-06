@@ -1,0 +1,13 @@
+Claim-Cell-File: crates/sutura-app/src/raw/prefix_refusal.rs
+diff --git a/crates/sutura-app/src/raw.rs b/crates/sutura-app/src/raw.rs
+--- a/crates/sutura-app/src/raw.rs
++++ b/crates/sutura-app/src/raw.rs
+@@ -295,7 +295,7 @@
+             .values()
+             .any(|model| model.columns().any(|column| !column.text_policy().is_empty()));
+     let outcome = match combiner.answer_statement(question, &mut legs) {
+-        Some(Err(StatementStopped::NotPlanned)) | None if protected => Ok(refusal(RawRefusalReason::StatementFailed)),
++        Some(Err(StatementStopped::NotPlanned)) | None if protected => Ok(refusal(RawRefusalReason::SourceFailed)),
+         Some(Ok(rows)) => Ok(answer(
+             rows,
+             scope.federation_allowed.then(|| executed_as(warehouses, &legs.ran)).flatten(),

@@ -1,0 +1,13 @@
+Claim-Cell-File: crates/sutura-catalog-datahub/src/tests/skip_and_report.rs
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -180,7 +180,7 @@
+             let Ok(database) = sutura_domain::catalog::BigQueryDatabaseId::parse(database) else {
+                 return Ok((None, table));
+             };
+-            return Ok((self.database_sources.get(&database), effective_table));
++            return Ok((self.database_sources.get(&database).filter(|_| false), effective_table));
+         }
+         if self.metadata_only {
+             let table = InstancePath::parse(dataset.platform(), table).map_or(table, |path| path.table);

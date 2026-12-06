@@ -1,0 +1,13 @@
+Claim-Cell-File: crates/sutura-cli/tests/served/datahub.rs
+diff --git a/crates/sutura-mcp/src/wire/catalog/names_index.rs b/crates/sutura-mcp/src/wire/catalog/names_index.rs
+--- a/crates/sutura-mcp/src/wire/catalog/names_index.rs
++++ b/crates/sutura-mcp/src/wire/catalog/names_index.rs
+@@ -287,7 +287,7 @@
+             name: String::from(model.name().as_str()),
+             table: model.table().to_string(),
+             source: model.source().map(|source| String::from(source.as_str())),
+-            tags: model.tags().map(str::to_owned).collect(),
++            tags: Vec::new(),
+             relationships: relationships.remove(model.name()).unwrap_or_default(),
+             description: Carried::under(prose, model.description()),
+             columns: model
