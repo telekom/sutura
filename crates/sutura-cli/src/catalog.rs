@@ -375,70 +375,73 @@ where
     let mut manual_status: Option<sutura_domain::pinned::CatalogLoadStatus> = None;
     let started = std::time::Instant::now();
     tracing::info!(phase = "catalog_load_and_validation", "catalog startup phase started");
-    let service = match catalogs {
-        OpenedCatalogs::Markdown(catalogs) => start!(catalogs),
-        #[cfg(feature = "datahub")]
-        OpenedCatalogs::Datahub(catalogs) => start!(catalogs),
-        OpenedCatalogs::Okf(catalogs) => start!(catalogs),
-        #[cfg(feature = "openmetadata")]
-        OpenedCatalogs::Openmetadata(catalogs) => start!(catalogs),
-        #[cfg(feature = "cube")]
-        OpenedCatalogs::Cube(catalogs) => start!(catalogs),
-        #[cfg(feature = "openapi")]
-        OpenedCatalogs::OpenApi(catalogs) => start!(catalogs),
-        OpenedCatalogs::DataContract(catalogs) => start!(catalogs),
-        #[cfg(feature = "rdbms")]
-        OpenedCatalogs::Rdbms(_) => {
-            let bundle = load(catalogs)?;
-            manual_status = Some(load_status(catalogs).with_model_count(bundle.definitions().models().len()));
-            LocalService::start_pinned(
-                bundle,
-                engines,
-                sutura_runtime::TracingAuditSink::new(),
-                broker,
-                combiner,
-                working_set_bytes,
-            )
+    let service = (|| {
+        let service = match catalogs {
+            OpenedCatalogs::Markdown(catalogs) => start!(catalogs),
+            #[cfg(feature = "datahub")]
+            OpenedCatalogs::Datahub(catalogs) => start!(catalogs),
+            OpenedCatalogs::Okf(catalogs) => start!(catalogs),
+            #[cfg(feature = "openmetadata")]
+            OpenedCatalogs::Openmetadata(catalogs) => start!(catalogs),
+            #[cfg(feature = "cube")]
+            OpenedCatalogs::Cube(catalogs) => start!(catalogs),
+            #[cfg(feature = "openapi")]
+            OpenedCatalogs::OpenApi(catalogs) => start!(catalogs),
+            OpenedCatalogs::DataContract(catalogs) => start!(catalogs),
+            #[cfg(feature = "rdbms")]
+            OpenedCatalogs::Rdbms(_) => {
+                let bundle = load(catalogs)?;
+                manual_status = Some(load_status(catalogs).with_model_count(bundle.definitions().models().len()));
+                LocalService::start_pinned(
+                    bundle,
+                    engines,
+                    sutura_runtime::TracingAuditSink::new(),
+                    broker,
+                    combiner,
+                    working_set_bytes,
+                )
+            }
+            OpenedCatalogs::Mixed(entries) => {
+                let (bundle, per_catalog) = mixed::load_mixed(entries)?;
+                // The composed bundle's own count, not a sum over `per_catalog` - precedence can drop a
+                // model one contributing catalog kept (a collision another catalog in the mix wins), so
+                // the sum can overstate what the composed bundle actually serves.
+                let models = bundle.definitions().models().len();
+                manual_status = Some(load_status(catalogs).with_model_count(models));
+                mixed_per_catalog = per_catalog;
+                LocalService::start_pinned(
+                    bundle,
+                    engines,
+                    sutura_runtime::TracingAuditSink::new(),
+                    broker,
+                    combiner,
+                    working_set_bytes,
+                )
+            }
         }
-        OpenedCatalogs::Mixed(entries) => {
-            let (bundle, per_catalog) = mixed::load_mixed(entries)?;
-            // The composed bundle's own count, not a sum over `per_catalog` - precedence can drop a
-            // model one contributing catalog kept (a collision another catalog in the mix wins), so
-            // the sum can overstate what the composed bundle actually serves.
-            let models = bundle.definitions().models().len();
-            manual_status = Some(load_status(catalogs).with_model_count(models));
-            mixed_per_catalog = per_catalog;
-            LocalService::start_pinned(
-                bundle,
-                engines,
-                sutura_runtime::TracingAuditSink::new(),
-                broker,
-                combiner,
-                working_set_bytes,
-            )
-        }
-    }
-    .map(|service| {
-        use sutura_app::surface::Surface as _;
-        if let Some(status) = manual_status {
-            service.set_catalog_status(status);
-        }
-        if !mixed_per_catalog.is_empty() {
-            mixed::warn_degraded_and_attach_status(&service, mixed_per_catalog);
-        }
-        let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
-        if let Some(scope) = raw_sql::scope(settings) {
-            service = service.with_run_sql(scope);
-        }
-        service
-    });
+        .map(|service| {
+            use sutura_app::surface::Surface as _;
+            if let Some(status) = manual_status {
+                service.set_catalog_status(status);
+            }
+            if !mixed_per_catalog.is_empty() {
+                mixed::warn_degraded_and_attach_status(&service, mixed_per_catalog);
+            }
+            let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
+            if let Some(scope) = raw_sql::scope(settings) {
+                service = service.with_run_sql(scope);
+            }
+            service
+        });
+        service.map_err(|cause| flatten(&cause))
+    })();
     tracing::info!(
         phase = "catalog_load_and_validation",
         elapsed_ms = started.elapsed().as_millis(),
         succeeded = service.is_ok(),
         "catalog startup phase completed"
     );
-    service.map_err(|cause| flatten(&cause))
+    service
 }
 
 /// One kind's worth of catalogs, loaded and composed - the body `load` used to be, generic now
