@@ -59,10 +59,12 @@
 mod postgres_datahub_run_sql {
     //! A served `DataHub` model over PostgreSQL, including exact planned reads of unbounded `NUMERIC` and `UUID`.
 
+    use std::path::PathBuf;
     use sutura_catalog_datahub::test_support::{FakeServer, Scripted};
     use sutura_domain::model::SourceName;
     use sutura_exec_postgres::adbc::{Channel, FixtureAdmin, PostgresDriver};
     use sutura_exec_postgres::fixture::FixtureCredential;
+    use sutura_tls::Anchors;
 
     use crate::harness::{
         LOOPBACK, SINGLE_USER, TOKEN, VERSION, config_path, derived_beside, load_into_tier, source_entry, start_configured, v1,
@@ -103,8 +105,9 @@ mod postgres_datahub_run_sql {
         let table = format!("planned_types_{}", std::process::id());
         let fixture_source = SourceName::parse("fixture").expect("fixture source is valid");
         let credential = FixtureCredential::from_env().unwrap_or_else(|cause| panic!("{cause}"));
+        let anchors = Anchors::Bundle(PathBuf::from(&loaded.anchor));
         let conninfo = credential
-            .conninfo(&fixture_source, "127.0.0.1", loaded.port, Channel::Plaintext)
+            .conninfo(&fixture_source, "127.0.0.1", loaded.port, Channel::Verified(&anchors))
             .expect("the fixture tier connection is valid");
         let driver = PostgresDriver::from_host().expect("the provisioned tier has its driver");
         let mut admin = FixtureAdmin::open(&driver, &conninfo).expect("the fixture tier accepts an admin connection");

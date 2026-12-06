@@ -6,6 +6,7 @@ use crate::harness::{TOKEN, config_path, derived_beside, example_root, raw_sql_s
 fn startup_summarises_models_and_columns_omitted_from_planned_sql() {
     let case = "planned-type-warnings";
     let original = example_root().join("catalog");
+    let settings = raw_sql_settings(case);
     let catalog = derived_beside(&config_path(case));
     let models = catalog.join("models");
     std::fs::create_dir_all(&models).expect("the warning fixture directory is writable");
@@ -14,7 +15,7 @@ fn startup_summarises_models_and_columns_omitted_from_planned_sql() {
     let customers = std::fs::read_to_string(original.join("models/customers.md")).expect("the customers model is readable");
     let customers = customers.replace("  - name: region\n    type: VARCHAR\n", "  - name: region\n");
     std::fs::write(models.join("customers.md"), customers).expect("the model with an undeclared type is written");
-    let settings = raw_sql_settings(case).replace(
+    let settings = settings.replace(
         &format!("dir: \"{}\"", original.display()),
         &format!("dir: \"{}\"", catalog.display()),
     );
@@ -40,4 +41,5 @@ fn startup_summarises_models_and_columns_omitted_from_planned_sql() {
         &serde_json::json!({"statement": "select * from fct_subscription_monthly"}).to_string(),
     );
     assert_eq!(reply.status, 422, "{}", reply.body);
+    assert_eq!(reply.json()["code"], "unknown_table", "{}", reply.body);
 }

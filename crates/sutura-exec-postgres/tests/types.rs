@@ -10,6 +10,7 @@
 
 #[cfg(test)]
 mod types {
+    use std::collections::BTreeSet;
     use std::path::Path;
 
     use sutura_conformance::corpus;
@@ -64,6 +65,22 @@ mod types {
         cell.clone()
     }
 
+    fn planned_read(warehouse: &AdbcPostgres, sql: &str) -> Value {
+        let statement = RawStatement::parse(sql).expect("a planned test statement is bounded");
+        let tables = BTreeSet::new();
+        let rows = warehouse
+            .execute_planned_statement(&statement, &tables, &corpus::presented(), corpus::deadline())
+            .expect("this adapter accepts planned statements")
+            .unwrap_or_else(|refused| panic!("{sql}: {refused:?}"));
+        let [row] = rows.rows() else {
+            panic!("{sql}: one row, got {:?}", rows.rows());
+        };
+        let [cell] = row.as_slice() else {
+            panic!("{sql}: one column, got {row:?}");
+        };
+        cell.clone()
+    }
+
     /// The refusal `sql` answers with.
     fn refusal(warehouse: &AdbcPostgres, sql: &str) -> PostgresError {
         match answered(warehouse, sql).expect("this adapter accepts raw statements") {
@@ -94,14 +111,10 @@ mod types {
             ("SELECT 'north'::varchar AS v", text("north")),
             ("SELECT 'north'::bpchar AS v", text("north")),
             ("SELECT 'north'::name AS v", text("north")),
-            (
-                "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v",
-                text("00112233-4455-6677-8899-aabbccddeeff"),
-            ),
             ("SELECT DATE '2026-06-01' AS v", text("2026-06-01")),
             // NUMERIC: scale zero that fits an i64 is the integer; anything else stays exact text.
             ("SELECT 1::numeric AS v", Value::Integer(1)),
-            // The explicit planned-schema policy retains source text, including scale zero.
+            // Scale-zero NUMERIC stays integral across signs.
             ("SELECT -42::numeric AS v", Value::Integer(-42)),
             (
                 "SELECT sum(x) AS v FROM (VALUES (1::int8), (2::int8)) AS t(x)",
@@ -115,6 +128,15 @@ mod types {
         ] {
             assert_eq!(read(&warehouse, sql), expected, "{sql}");
         }
+    }
+
+    #[test]
+    fn planned_uuid_projection_is_canonical_text() {
+        let Some(warehouse) = open() else { return };
+        assert_eq!(
+            planned_read(&warehouse, "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v"),
+            text("00112233-4455-6677-8899-aabbccddeeff")
+        );
     }
 
     #[test]
@@ -133,6 +155,11 @@ mod types {
             );
         }
         let refused = refusal(&warehouse, "SELECT 1.5::float4 AS v");
+        assert!(
+            matches!(refused, PostgresError::UnsupportedType { ref column, .. } if column == "v"),
+            "{refused:?}"
+        );
+        let refused = refusal(&warehouse, "SELECT '00112233-4455-6677-8899-aabbccddeeff'::uuid AS v");
         assert!(
             matches!(refused, PostgresError::UnsupportedType { ref column, .. } if column == "v"),
             "{refused:?}"
