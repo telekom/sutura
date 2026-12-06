@@ -993,7 +993,3 @@ mod planned_tests;
 
 #[cfg(test)]
 mod bound_tests;
-
-#[cfg(test)]
-#[cfg(feature = "datahub")]
-mod datahub_scope_tests;

@@ -1,3 +1,4 @@
+use super::super::{catalog_dataset_query, open_one_datahub_catalog};
 use serde_json::{Value, json};
 use sutura_catalog_datahub::test_support::{FakeServer, Scripted};
 use sutura_config::{Environment, Settings, Sources};
@@ -33,8 +34,8 @@ fn load_scoped_fixture(
     let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))
         .expect("a scoped metadata-only catalog parses without a source");
     let settings = settings.catalogs().each().next().expect("the catalog is declared");
-    let query = super::catalog_dataset_query(settings, &[]).expect("the scoped query fits");
-    let catalog = super::open_one_datahub_catalog(settings, None).expect("the reader opens");
+    let query = catalog_dataset_query(settings, &[]).expect("the scoped query fits");
+    let catalog = open_one_datahub_catalog(settings, None).expect("the reader opens");
     drop(std::fs::remove_file(token));
     let pinned = catalog.load().expect("an in-scope model loads");
     assert_eq!(pinned.definitions().models().len(), 1);
