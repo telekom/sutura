@@ -13,7 +13,7 @@ use sutura_domain::model::{
 };
 
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
-use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason};
+use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason, SkippedEntity};
 
 /// Which cascade a dangling model reference falls into - told apart so the caller can pick the
 /// matching [`SkipReason`] variant. `github.com/telekom/sutura#2138` parts a (`Dropped`) and c
@@ -256,6 +256,18 @@ impl<R: AspectReader> DataHubCatalog<R> {
             return None;
         }
         self.mapped_model_name(dataset)
+    }
+
+    /// The mapped name of a dataset the reader excluded before harvesting its schema.
+    pub(crate) fn scoped_skip_model_name(&self, skip: &Skip) -> Option<ModelName> {
+        let SkippedEntity::Dataset(urn) = skip.entity() else {
+            return None;
+        };
+        if !matches!(skip.reason(), SkipReason::OutOfScope) {
+            return None;
+        }
+        let dataset = document::DatasetAspect::new(urn.name()?.to_owned(), urn.platform()?.to_owned(), Vec::new(), String::new());
+        self.mapped_model_name(&dataset)
     }
 
     /// Shared by [`Self::candidate_model_name`] and [`Self::out_of_scope_model_name`]: the model

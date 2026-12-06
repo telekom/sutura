@@ -170,6 +170,28 @@ queries that reach a discovery-only model refuse with `metadata_only_model`. In 
 with no data sources, enabling `tools.run_sql.enabled` without a source list exposes the tool
 only to return catalog-derived refusals. It cannot execute a statement.
 
+To narrow discovery without binding a source, set `platform_scope` on a metadata-only catalog:
+
+```yaml
+metadata_only: true
+platform_scope:
+  postgres: [fixture]
+  bigquery: []
+```
+
+This searches for the indexed PostgreSQL instance named `fixture` or any BigQuery dataset.
+An empty **instance list** selects an entire platform. Omit the key for an unscoped catalog.
+An instance selection uses the indexed `dataPlatformInstance` aspect, so it does not match
+datasets that lack that aspect, even if their names carry an instance prefix. Use a platform-wide
+entry with `urn_prefixes` if your connector only writes the prefix. Arbitrary URN includes and
+excludes remain client-side. The HTTP reader applies them before validating schema fields
+when the returned entity has a readable URN, and reports filtered rows as `out_of_scope`.
+The scope does not grant query access and is independent of `database_sources`.
+
+Startup logs distinguish the first catalog load, which informs source attachment, from the
+composed load and validation of the catalog that will be served. Each completed phase logs
+its elapsed time.
+
 To enable query planning for a catalog, remove `metadata_only`, declare the normal source and
 binding, and restart the deployment with that configuration.
 

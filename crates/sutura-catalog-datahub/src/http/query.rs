@@ -2,6 +2,50 @@
 //! builder, in its own module so `just causality` can hold `super::tests` at HEAD without
 //! needing these symbols to exist on `main`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use sutura_domain::catalog::{DataHubPlatform, PlatformInstanceKey};
+
+/// Discovery scope. An empty set allows the whole platform, not an empty result.
+pub type DatasetPlatformScope = BTreeMap<DataHubPlatform, BTreeSet<PlatformInstanceKey>>;
+
+const INSTANCE_URN: &str = "urn:li:dataPlatformInstance:(urn:li:dataPlatform:";
+
+/// Adds the metadata-only scope to a dataset query. `DataHub` v1.9.1 indexes
+/// `DataPlatformInstance.instance` as `platformInstance`; a missing aspect cannot match it.
+pub fn restrict_dataset_query(
+    query: Option<String>,
+    scope: &DatasetPlatformScope,
+) -> Result<Option<String>, DatasetQueryTooLong> {
+    if scope.is_empty() {
+        return Ok(query);
+    }
+    let platforms = scope.iter().map(|(platform, instances)| {
+        let term = format!("platform:{}", escape_lucene(platform.as_str()));
+        let urns = instances
+            .iter()
+            .map(|instance| format!("{INSTANCE_URN}{platform},{instance})"))
+            .collect::<Vec<_>>();
+        match allow_clause("platformInstance", urns.iter().map(String::as_str)) {
+            Some(instances) => format!("({term} AND {instances})"),
+            None => term,
+        }
+    });
+    let scope = format!("({})", platforms.collect::<Vec<_>>().join(" OR "));
+    checked_query(match query {
+        Some(query) => format!("{query} AND {scope}"),
+        None => scope,
+    })
+}
+
+pub(super) fn instance_in_scope(instance_urn: &str, platform: &str, instances: &BTreeSet<PlatformInstanceKey>) -> bool {
+    instance_urn
+        .strip_prefix(INSTANCE_URN)
+        .and_then(|tuple| tuple.strip_suffix(')'))
+        .and_then(|tuple| tuple.split_once(','))
+        .is_some_and(|(owner, instance)| owner == platform && instances.iter().any(|allowed| allowed.as_str() == instance))
+}
+
 /// `github.com/telekom/sutura#2144`. Builds the `dataset` entity list's server-side Lucene `query=` value.
 ///
 /// Stated limits (verified by a live probe against a `DataHub` GMS): a `urn_prefixes`/
@@ -44,7 +88,10 @@ pub fn build_dataset_query(
     if clauses.is_empty() {
         return Ok(None);
     }
-    let query = clauses.join(" AND ");
+    checked_query(clauses.join(" AND "))
+}
+
+fn checked_query(query: String) -> Result<Option<String>, DatasetQueryTooLong> {
     if query.len() > MAX_DATASET_QUERY_LEN {
         return Err(DatasetQueryTooLong { len: query.len() });
     }

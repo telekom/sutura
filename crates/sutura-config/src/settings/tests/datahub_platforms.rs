@@ -29,6 +29,28 @@ fn overlay(source: &str) -> String {
     )
 }
 
+fn metadata_scope_overlay(metadata_only: bool, scope: &str) -> String {
+    format!(
+        "security:\n  identity: single-user\n  single_user_because: a test\n\
+         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n    \
+         metadata_only: {metadata_only}\n    platform_scope:\n{scope}\n"
+    )
+}
+
+#[test]
+fn metadata_only_platform_scope_parses_without_source_bindings() {
+    let sources = Sources::defaults(Environment::Development)
+        .with_overlay(metadata_scope_overlay(true, "      postgres: [fixture]\n      bigquery: []"));
+    let settings = Settings::load(&sources).expect("metadata-only platform scope needs no sources");
+    let shown = format!("{:?}", settings.catalogs());
+    assert!(shown.contains("platform_scope"), "{shown}");
+    assert!(
+        shown.contains("postgres") && shown.contains("fixture") && shown.contains("bigquery"),
+        "{shown}"
+    );
+}
+
 #[test]
 fn a_platform_mapped_to_a_declared_source_loads() {
     let sources = Sources::defaults(Environment::Development).with_overlay(overlay("billing"));

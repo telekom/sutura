@@ -4,7 +4,7 @@
 //! The function it holds is the only catalog logic the settings module owns - the types it builds
 //! live in `crate::catalog`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use sutura_domain::model::SourceName;
@@ -12,7 +12,7 @@ use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
     CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EnvironmentToken,
-    InvalidCatalogSettings, PlatformInstanceKey, PlatformInstances, RdbmsSettings, TagUrn,
+    InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances, PlatformScope, RdbmsSettings, TagUrn,
 };
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
@@ -77,6 +77,14 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Datahub && raw_catalog.platform_scope.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::InvalidPlatformScope {
+                    name: settings.name().clone(),
+                    cause: InvalidPlatformScope::OnOtherKind,
+                },
+            });
+        }
         if kind != CatalogKind::Datahub && raw_catalog.database_sources.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::DatabaseSourcesOnOtherKind {
@@ -119,6 +127,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
                 let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
+                let platform_scope = parse_platform_scope(settings.name(), raw_catalog)?;
                 let database_sources = parse_database_sources(settings.name(), raw_catalog, sources)?;
                 let environments =
                     parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
@@ -143,6 +152,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_platform_instances(platform_instances)
                     .with_datahub_database_sources(database_sources)
                     .with_datahub_metadata_only(raw_catalog.metadata_only)
+                    .with_datahub_platform_scope(platform_scope)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
                         environments,
@@ -327,6 +337,56 @@ fn parse_platform_instances(
             platform,
             by_source.into_iter().map(|(key, (_, alias))| (key, alias)).collect(),
         );
+    }
+    Ok(result)
+}
+
+/// Parses the source-less `platform_scope` map. An empty instance list means the whole platform;
+/// an empty map is refused because it otherwise looks like an explicitly scoped catalog.
+fn parse_platform_scope(catalog: &SourceName, raw: &RawCatalog) -> Result<PlatformScope, SettingsError> {
+    let Some(written) = raw.platform_scope.as_ref() else {
+        return Ok(PlatformScope::new());
+    };
+    let refuse = |cause| SettingsError::Catalog {
+        cause: InvalidCatalogSettings::InvalidPlatformScope {
+            name: catalog.clone(),
+            cause,
+        },
+    };
+    if !raw.metadata_only {
+        return Err(refuse(InvalidPlatformScope::RequiresMetadataOnly));
+    }
+    if written.is_empty() {
+        return Err(refuse(InvalidPlatformScope::Empty));
+    }
+    let mut result = PlatformScope::new();
+    for (platform_written, instances_written) in written {
+        let platform = DataHubPlatform::parse(platform_written).map_err(|cause| {
+            refuse(InvalidPlatformScope::InvalidPlatform {
+                written: platform_written.clone(),
+                cause,
+            })
+        })?;
+        if result.contains_key(&platform) {
+            return Err(refuse(InvalidPlatformScope::DuplicatePlatform { platform }));
+        }
+        let mut instances = BTreeSet::new();
+        for instance_written in instances_written {
+            let instance = PlatformInstanceKey::parse(instance_written).map_err(|cause| {
+                refuse(InvalidPlatformScope::InvalidInstance {
+                    platform: platform.clone(),
+                    written: instance_written.clone(),
+                    cause,
+                })
+            })?;
+            if !instances.insert(instance) {
+                return Err(refuse(InvalidPlatformScope::DuplicateInstance {
+                    platform,
+                    instance: instance_written.clone(),
+                }));
+            }
+        }
+        result.insert(platform, instances);
     }
     Ok(result)
 }

@@ -42,6 +42,32 @@ pub(super) fn urn_or_unparsed(entity: &Value) -> (Option<String>, SkippedEntity)
         })
 }
 
+/// Classify known exclusions before reading schema fields. Missing identity is still malformed.
+pub(super) fn scoped_out(
+    entity: &Value,
+    filters: &crate::scope::ScopeFilters,
+    scope: &super::DatasetPlatformScope,
+) -> Option<Skip> {
+    let raw = entity.get("urn").and_then(Value::as_str)?;
+    let urn = DatasetUrn::parse(raw).ok()?;
+    let platform = urn.platform()?;
+    let allowed = scope.is_empty()
+        || scope.iter().any(|(key, instances)| {
+            key.as_str() == platform
+                && (instances.is_empty()
+                    || entity
+                        .pointer("/dataPlatformInstance/value/instance")
+                        .and_then(Value::as_str)
+                        .is_some_and(|instance| super::query::instance_in_scope(instance, platform, instances)))
+        });
+    if allowed && filters.matches_urn(&urn) {
+        return None;
+    }
+    let platform = Some(Platform::new(platform));
+    let identity = SkippedEntity::Dataset(urn);
+    Some(Skip::new(raw.to_owned(), identity, platform, None, SkipReason::OutOfScope))
+}
+
 /// One `dataset` entity into this crate's own [`DatasetAspect`] shape.
 ///
 /// Graceful per `github.com/telekom/sutura#2138` part a: in non-strict mode (`strict: false`), a

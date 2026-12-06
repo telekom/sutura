@@ -4,6 +4,16 @@
 
 use super::{RawPlatformInstances, RawPlatforms, null_platform_instances_as_empty, null_platforms_as_empty};
 
+pub(super) type RawPlatformScope = Option<std::collections::BTreeMap<String, Vec<String>>>;
+
+fn null_platform_scope_as_empty<'de, D>(deserializer: D) -> Result<RawPlatformScope, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<std::collections::BTreeMap<String, Vec<String>>> as serde::Deserialize>::deserialize(deserializer)
+        .map(|written| Some(written.unwrap_or_default()))
+}
+
 type RawDatabaseSources = Option<std::collections::BTreeMap<String, String>>;
 
 fn null_database_sources_as_empty<'de, D>(deserializer: D) -> Result<RawDatabaseSources, D::Error>
@@ -50,6 +60,9 @@ pub(crate) struct RawCatalog {
     /// Keep `DataHub` datasets available for discovery without creating executable model bindings.
     #[serde(default)]
     pub(crate) metadata_only: bool,
+    /// `catalog.kind: datahub` metadata-only search scope, independent of source bindings.
+    #[serde(default, deserialize_with = "null_platform_scope_as_empty")]
+    pub(crate) platform_scope: RawPlatformScope,
     /// `catalog.kind: datahub` only: each `DataHub` platform name mapped to the declared `sources:`
     /// alias that serves its datasets. Absent selects the single `bigquery` platform served by this
     /// catalog's own name; written empty, null or with a null value it is refused, and
