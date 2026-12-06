@@ -554,13 +554,13 @@ fn resolve_table<'a>(
         (None, Some(_)) if prefixed.next().is_some() => Err(Refused::UnknownTable),
         (None, Some(table)) => Ok((table, true)),
         (Some(_), Some(_)) => Err(Refused::UnknownTable),
-        (None, None) => metadata_only
-            .iter()
-            .find(|table| matches_metadata(table, path))
-            .map(MetadataOnlyTable::model)
-            .map_or(Err(Refused::UnknownTable), |model| {
-                Err(Refused::MetadataOnlyModel(model.clone()))
-            }),
+        (None, None) => {
+            let mut candidates = metadata_only.iter().filter(|table| matches_metadata(table, path));
+            match (candidates.next(), candidates.next()) {
+                (Some(table), None) => Err(Refused::MetadataOnlyModel(table.model().clone())),
+                _ => Err(Refused::UnknownTable),
+            }
+        }
     }
 }
 

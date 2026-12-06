@@ -178,12 +178,8 @@ pub(super) fn harvest_dataset(
         .flatten()
         .filter_map(|entry| entry.get("tag").and_then(Value::as_str))
         .filter(|tag| {
-            tag.strip_prefix("urn:li:tag:").is_some_and(|name| {
-                !name.is_empty()
-                    && name
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-            })
+            tag.strip_prefix("urn:li:tag:")
+                .is_some_and(|name| !name.is_empty() && !name.chars().any(|ch| ch.is_whitespace() || ch.is_control()))
         })
         .map(str::to_owned)
         .collect();

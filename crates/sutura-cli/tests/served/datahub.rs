@@ -183,7 +183,7 @@ mod tests {
             })
             .expect("the fixture has a dataset page");
         let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
-        body["entities"][0]["globalTags"] = serde_json::json!({"value":{"tags":[{"tag":"urn:li:tag:finance"}]}});
+        body["entities"][0]["globalTags"] = serde_json::json!({"value":{"tags":[{"tag":"urn:li:tag:finance:approved"}]}});
         *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
         pages
     }
@@ -596,6 +596,21 @@ mod tests {
         assert_eq!(raw.json()["code"], "metadata_only_model", "{}", raw.body);
         assert!(raw.body.contains("bigquery__orders"), "{}", raw.body);
         drop(server.finish());
+        drop(deployment);
+
+        let case = "datahub-bound-after-discovery";
+        let data = DataDir::prepared(case);
+        let mut answers = pages_with_finance_tag();
+        answers.extend(pages_with_finance_tag());
+        let server = FakeServer::start(answers);
+        let yaml = settings(&server, &data).replace(
+            "    metric_property:",
+            &format!("    platforms: {{bigquery: {CATALOG}}}\n    metric_property:"),
+        );
+        let deployment = start_configured(case, &yaml);
+        let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
+        assert_eq!(metric.status, 200, "{}", metric.body);
+        drop(server.finish());
     }
 
     #[cfg(feature = "agent")]
@@ -644,7 +659,7 @@ mod tests {
         assert!(
             orders["tags"]
                 .as_array()
-                .is_some_and(|tags| tags.iter().any(|tag| tag == "urn:li:tag:finance")),
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "urn:li:tag:finance:approved")),
             "{orders}"
         );
         assert_eq!(orders["columns"].as_array().map(Vec::len), Some(5), "{orders}");
