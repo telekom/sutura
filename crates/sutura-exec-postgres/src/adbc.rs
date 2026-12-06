@@ -215,7 +215,7 @@ impl AdbcPostgres {
         let ceiling = self.statement_timeout_ceiling_ms;
         raw_rows(
             &self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?,
-            false,
+            None,
         )
     }
 
@@ -351,13 +351,13 @@ fn render(executable: Executable<'_>) -> Result<GeneratedQuery, PostgresError> {
 
 /// A raw statement's rows, `NUMERIC` read exactly and cut to one past the cap, which the stream
 /// already stopped near.
-fn raw_rows(batches: &ResultBatches, planned: bool) -> Result<RawRows, PostgresError> {
-    let batches = if planned {
+fn raw_rows(batches: &ResultBatches, planned: Option<&[usize]>) -> Result<RawRows, PostgresError> {
+    let batches = if planned.is_some() {
         uuid::batches(batches.clone())?
     } else {
         batches.clone()
     };
-    let (columns, mut rows) = numeric::rows(&batches)?.into_parts();
+    let (columns, mut rows) = numeric::planned_rows(&batches, planned.unwrap_or_default())?.into_parts();
     rows.truncate(session::RAW_ROWS);
     Ok(RawRows::of(columns, rows))
 }
@@ -458,7 +458,14 @@ impl Warehouse for AdbcPostgres {
             refuse_if_spent(deadline)?;
             let ceiling = self.statement_timeout_ceiling_ms;
             let batches = self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?;
-            raw_rows(&batches, true)
+            raw_rows(
+                &batches,
+                Some(if self.unbounded_number.is_some() {
+                    statement.exact_numeric()
+                } else {
+                    &[]
+                }),
+            )
         })())
     }
 

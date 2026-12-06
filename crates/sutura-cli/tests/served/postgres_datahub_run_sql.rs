@@ -89,26 +89,29 @@ fn served_datahub_run_sql_reads_integral_and_high_precision_numeric_and_uuid_exa
     let reply = served.post(
         &v1(sutura_http::constants::base_paths::RUN_SQL),
         Some(TOKEN),
-        &serde_json::json!({"statement": format!("select whole, precise, sum(integer_value) as integer_sum, identifier from public.{table} group by whole, precise, identifier")}).to_string(),
+        &serde_json::json!({"statement": format!("select whole, precise, identifier from public.{table}")}).to_string(),
     );
     assert_eq!(reply.status, 200, "{}", reply.body);
     let body = reply.json();
     assert_eq!(body["outcome"], "raw_rows", "{}", reply.body);
-    assert_eq!(
-        body["columns"],
-        serde_json::json!(["whole", "precise", "integer_sum", "identifier"])
-    );
+    assert_eq!(body["columns"], serde_json::json!(["whole", "precise", "identifier"]));
     assert_eq!(
         body["rows"],
         serde_json::json!([[
             "1",
             "12345678901234567890123456789012345678901234567890.0000000001",
-            1,
             "00112233-4455-6677-8899-aabbccddeeff"
         ]]),
         "{}",
         reply.body
     );
+    let aggregate = served.post(
+        &v1(sutura_http::constants::base_paths::RUN_SQL),
+        Some(TOKEN),
+        &serde_json::json!({"statement": format!("select sum(integer_value) as integer_sum from public.{table}")}).to_string(),
+    );
+    assert_eq!(aggregate.status, 200, "{}", aggregate.body);
+    assert_eq!(aggregate.json()["rows"], serde_json::json!([["1"]]));
     assert!(
         served
             .startup

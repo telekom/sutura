@@ -47,7 +47,10 @@ pub const MAX_RAW_STATEMENT_BYTES: usize = 64 * 1024;
 /// might be tempted for, and this newtype's whole job is bounding the edge, not understanding the
 /// middle. Sutura hands the bytes to the data system's own parser unexamined.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawStatement(String);
+pub struct RawStatement {
+    text: String,
+    exact_numeric: Box<[usize]>,
+}
 
 /// Why text sent as a raw statement was refused before it ever reached a data system.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -87,7 +90,10 @@ impl RawStatement {
         if trimmed.contains('\0') {
             return Err(InvalidRawStatement::EmbeddedNul);
         }
-        Ok(Self(String::from(trimmed)))
+        Ok(Self {
+            text: String::from(trimmed),
+            exact_numeric: Box::default(),
+        })
     }
 
     /// The statement text, for the one adapter that runs it and for an audit record.
@@ -99,7 +105,21 @@ impl RawStatement {
     #[inline]
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// The output ordinals the planner mapped from native numeric to exact text.
+    ///
+    /// The planned execution port alone consumes this hint. Parsing caller SQL never sets it.
+    #[must_use]
+    pub fn with_exact_numeric(mut self, ordinals: Box<[usize]>) -> Self {
+        self.exact_numeric = ordinals;
+        self
+    }
+
+    #[must_use]
+    pub fn exact_numeric(&self) -> &[usize] {
+        &self.exact_numeric
     }
 }
 
