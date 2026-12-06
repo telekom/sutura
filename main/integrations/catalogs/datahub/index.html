@@ -1067,6 +1067,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#discovery-without-a-data-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Discovery without a data source
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-the-model-maps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2757,6 +2768,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#discovery-without-a-data-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Discovery without a data source
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-the-model-maps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2840,6 +2862,18 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td>string</td>
 <td>required</td>
 <td>The qualified name of the structured property that holds the metric document.</td>
+</tr>
+<tr>
+<td><code>metadata_only</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Keep discovered models available for description without a source binding. With <code>database_sources</code>, only the listed BigQuery databases become queryable; every other discovered model remains metadata-only.</td>
+</tr>
+<tr>
+<td><code>database_sources</code></td>
+<td>map</td>
+<td>none</td>
+<td>Exact BigQuery database ids mapped to declared BigQuery source aliases. Keys are <code>project.dataset</code>, or <code>instance.project.dataset</code> for an instance-qualified dataset path. This opts into per-database routing and requires <code>metadata_only: true</code>; no platform-wide fallback is used for an unmapped database.</td>
 </tr>
 <tr>
 <td><code>platforms</code></td>
@@ -3043,6 +3077,17 @@ catalog <code>name</code> is also the name of the BigQuery source that the model
 </span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="w">    </span><span class="nt">token_file</span><span class="p">:</span><span class="w"> </span><span class="s">"/run/sutura/datahub-token"</span>
 </span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="w">    </span><span class="nt">metric_property</span><span class="p">:</span><span class="w"> </span><span class="s">"sutura"</span>
 </span></code></pre></div>
+<h2 id="discovery-without-a-data-source">Discovery without a data source<a class="headerlink" href="#discovery-without-a-data-source" title="Permanent link">&para;</a></h2>
+<p>Set <code>metadata_only: true</code> on a <code>kind: datahub</code> catalog and omit both <code>platforms</code> and
+<code>platform_instances</code>. A deployment serving only these catalogs needs no <code>sources:</code> entries,
+database drivers, or database credentials. The catalog still needs its DataHub REST endpoint
+and token file.</p>
+<p><code>describe_catalog</code> exposes the visible models, their descriptions, columns, and tags. Metric
+queries that reach a discovery-only model refuse with <code>metadata_only_model</code>. In a deployment
+with no data sources, enabling <code>tools.run_sql.enabled</code> without a source list exposes the tool
+only to return catalog-derived refusals. It cannot execute a statement.</p>
+<p>To enable query planning for a catalog, remove <code>metadata_only</code>, declare the normal source and
+binding, and restart the deployment with that configuration.</p>
 <h2 id="how-the-model-maps">How the model maps<a class="headerlink" href="#how-the-model-maps" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3070,7 +3115,7 @@ catalog <code>name</code> is also the name of the BigQuery source that the model
 </tr>
 </tbody>
 </table>
-<p>A model is bound to the source that <code>platforms</code> or <code>platform_instances</code> maps its platform to.
+<p>Outside discovery-only mode, a model is bound to the source that <code>platforms</code> or <code>platform_instances</code> maps its platform to.
 Without either key, every model must be on the <code>bigquery</code> platform, and sutura binds it to the
 source whose alias is the catalog <code>name</code>. That single-platform default applies only when both
 keys are empty; a catalog declaring <code>platform_instances:</code> alone withholds it, so a <code>bigquery</code>
