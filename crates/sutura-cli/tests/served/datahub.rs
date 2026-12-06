@@ -580,7 +580,7 @@ mod tests {
 
         let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
         assert_eq!(metric.status, 422, "{}", metric.body);
-        assert_eq!(metric.json()["code"], "metadata_only_model", "{}", metric.body);
+        assert_eq!(metric.json()["reason"]["code"], "metadata_only_model", "{}", metric.body);
         assert!(
             metric.body.contains("revenue"),
             "the refusal names the visible metric: {}",
@@ -624,7 +624,8 @@ mod tests {
         let yaml = settings(&server, &data)
             .replace(LOOPBACK, crate::harness::AGENT_LOOPBACK)
             .replace("    metric_property:", "    metadata_only: true\n    metric_property:");
-        let yaml = yaml.split("sources:\n").next().expect("source section exists").to_owned();
+        let mut yaml = yaml.split("sources:\n").next().expect("source section exists").to_owned();
+        yaml.push_str("prompt:\n  list_physical_schema: true\n");
         let deployment = start_configured(case, &yaml);
 
         let _initialized = deployment.mcp(
@@ -639,13 +640,13 @@ mod tests {
             Some(TOKEN),
             &serde_json::json!({
                 "jsonrpc":"2.0", "id":2, "method":"tools/call",
-                "params":{"name":"describe_catalog","arguments":{"list_physical_schema":true}}
+                "params":{"name":"describe_catalog","arguments":{}}
             })
             .to_string(),
         );
         assert_eq!(listing.status, 200, "{}", listing.body);
         let models = &listing.json()["result"]["structuredContent"]["models"];
-        assert!(models.as_array().is_some_and(|models| models.len() == 2), "{models}");
+        assert!(models.as_array().is_some_and(|models| models.len() == 2), "{}", listing.body);
         let orders = models
             .as_array()
             .expect("model list is an array")
