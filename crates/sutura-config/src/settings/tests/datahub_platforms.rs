@@ -32,8 +32,8 @@ fn overlay(source: &str) -> String {
 fn metadata_scope_overlay(metadata_only: bool, scope: &str) -> String {
     format!(
         "security:\n  identity: single-user\n  single_user_because: a test\n\
-         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n\
-         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n\
+         catalogs:\n  - name: catalog\n    kind: datahub\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+         endpoint: https://datahub.example\n    token_file: /nowhere/token\n    metric_property: m\n    \
          metadata_only: {metadata_only}\n    platform_scope:\n{scope}\n"
     )
 }
