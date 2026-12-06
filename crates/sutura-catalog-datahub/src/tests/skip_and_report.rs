@@ -306,6 +306,60 @@ fn a_platform_instance_table_path_resolves_through_the_declared_source() {
     );
 }
 
+#[test]
+fn opted_in_bigquery_databases_bind_exact_ids_and_leave_others_discovery_only() {
+    let rows = [
+        "project_a.shared.orders",
+        "project_b.shared.orders",
+        "prod.project_c.shared.orders",
+    ]
+    .into_iter()
+    .map(|table| dataset(table, &["amount"], "orders"))
+    .collect();
+    let bound = SourceName::parse("bound").expect("source name parses");
+    let pinned = over(Snapshot::new(rows, Vec::new(), Vec::new()))
+        .with_metadata_only(true)
+        .with_database_sources(&BTreeMap::from([
+            (
+                sutura_domain::catalog::BigQueryDatabaseId::parse("project_a.shared").expect("database id parses"),
+                bound.clone(),
+            ),
+            (
+                sutura_domain::catalog::BigQueryDatabaseId::parse("prod.project_c.shared").expect("database id parses"),
+                bound.clone(),
+            ),
+        ]))
+        .load()
+        .expect("the mixed discovery catalog loads");
+    let models = pinned.definitions().models();
+    let table = |path| sutura_domain::model::QualifiedTable::parse(path).expect("table path parses");
+    assert_eq!(
+        models
+            .values()
+            .find(|model| model.table().as_qualified() == Some(&table("project_a.shared.orders")))
+            .expect("mapped model is present")
+            .source(),
+        Some(&bound)
+    );
+    assert!(
+        models
+            .values()
+            .any(|model| { model.table().as_qualified() == Some(&table("project_b.shared.orders")) && model.source().is_none() }),
+        "same dataset name in another project keeps discovery mode and never uses the platform default"
+    );
+    assert!(
+        models.values().any(|model| {
+            model.table().as_qualified() == Some(&table("project_c.shared.orders")) && model.source() == Some(&bound)
+        }),
+        "an explicitly mapped instance-qualified database resolves to its source"
+    );
+    assert_eq!(
+        models.values().filter(|model| model.source().is_some()).count(),
+        2,
+        "the catalog-wide BigQuery source is not opened for the unmapped database"
+    );
+}
+
 /// `#2146`: two platform instances resolving the SAME `<db>.<schema>.<table>` get distinct model
 /// names - the instance token in the name is what tells them apart, since `QualifiedTable` itself
 /// is identical for both.

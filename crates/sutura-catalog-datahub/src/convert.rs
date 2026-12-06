@@ -160,6 +160,28 @@ impl<R: AspectReader> DataHubCatalog<R> {
         dataset: &'a document::DatasetAspect,
     ) -> Result<ResolvedPlatform<'a>, PlatformResolution<'a>> {
         let table = dataset.table();
+        if dataset.platform() == "bigquery" && !self.database_sources.is_empty() {
+            let Some(urn_table) = dataset
+                .urn()
+                .name()
+                .filter(|name| dataset.urn().platform() == Some(dataset.platform()) && *name == table)
+            else {
+                return Ok((None, table));
+            };
+            let parts: Vec<_> = urn_table.split('.').collect();
+            let (database, effective_table) = match parts.as_slice() {
+                [project, dataset, _table] => (format!("{project}.{dataset}"), table),
+                [instance, project, dataset, _table] => {
+                    let effective = table.split_once('.').map_or(table, |(_, remainder)| remainder);
+                    (format!("{instance}.{project}.{dataset}"), effective)
+                }
+                _ => return Ok((None, table)),
+            };
+            let Ok(database) = sutura_domain::catalog::BigQueryDatabaseId::parse(database) else {
+                return Ok((None, table));
+            };
+            return Ok((self.database_sources.get(&database), effective_table));
+        }
         if self.metadata_only {
             let table = InstancePath::parse(dataset.platform(), table).map_or(table, |path| path.table);
             return Ok((None, table));

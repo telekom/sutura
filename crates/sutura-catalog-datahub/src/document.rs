@@ -177,6 +177,25 @@ impl DatasetUrn {
             .and_then(|inner| inner.rsplit_once(','))
             .map_or("", |(_, env)| env)
     }
+
+    /// The literal dataset name from the URN, e.g. a `BigQuery` `project.dataset.table` path.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        let inner = self
+            .0
+            .strip_prefix("urn:li:dataset:(")
+            .and_then(|rest| rest.strip_suffix(')'))?;
+        inner.split(',').nth(1)
+    }
+
+    /// The platform declared by the dataset URN.
+    #[must_use]
+    pub fn platform(&self) -> Option<&str> {
+        self.0
+            .strip_prefix("urn:li:dataset:(urn:li:dataPlatform:")
+            .and_then(|rest| rest.split_once(','))
+            .map(|(platform, _)| platform)
+    }
 }
 
 impl core::fmt::Display for DatasetUrn {

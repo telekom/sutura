@@ -53,7 +53,7 @@ pub(super) enum Refused {
 type Resolved<T> = Result<T, Refused>;
 type Body = (Relation, Vec<Relation>);
 /// The statement's own admitted physical tables, plus whether any reference resolved only by
-/// naming its source explicitly - see [`statement`]'s own doc for what that flag then obliges.
+/// naming its source explicitly, which prevents unplanned passthrough.
 type ResolvedTables = Resolved<(BTreeSet<QualifiedTable>, bool)>;
 
 #[derive(Clone, Copy)]

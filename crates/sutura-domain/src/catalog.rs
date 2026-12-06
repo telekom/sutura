@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // the unit of API and the files are not.
 mod audience;
 mod authored;
+mod bigquery_database_id;
 mod bounds;
 mod calendar;
 mod collation;
@@ -46,6 +47,7 @@ pub use authored::{
     AnchorValue, ColumnType, Description, DimensionValue, InvalidColumnType, InvalidDescription, InvalidDimensionValue,
     MAX_COLUMN_TYPE_CHARS, MAX_DESCRIPTION_BYTES, MAX_DESCRIPTION_LINES, MAX_DIMENSION_VALUE_CHARS,
 };
+pub use bigquery_database_id::{BigQueryDatabaseId, InvalidBigQueryDatabaseId};
 pub use bounds::{DEFAULT_DEFINITIONS_BYTES, DEFINITIONS_BYTES_CEILING, DefinitionsByteBound, InvalidDefinitionsByteBound};
 pub use calendar::{InvalidSharedCalendars, SharedCalendars};
 pub use collation::{COLLATION_METADATA_KEY, Collation, CollationName, InvalidCollationName, MAX_COLLATION_NAME_CHARS};

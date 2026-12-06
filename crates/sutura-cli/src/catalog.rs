@@ -944,6 +944,7 @@ fn open_one_datahub_catalog(
         .with_definitions_bound(settings.max_definitions_bytes())
         .with_platform_instances(settings.platform_instances())
         .with_metadata_only(settings.metadata_only())
+        .with_database_sources(settings.database_sources())
         .with_strict(settings.strict())
         .with_scope_filters(
             settings.environments().iter().map(ToString::to_string).collect(),

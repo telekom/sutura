@@ -193,6 +193,8 @@ impl CatalogKind {
 /// `catalog.platform_instances`: a `DataHub` platform mapped to its own instance-to-source map -
 /// see the field doc on [`CatalogSettings::platform_instances`].
 pub type PlatformInstances = BTreeMap<DataHubPlatform, BTreeMap<PlatformInstanceKey, SourceName>>;
+/// Exact `BigQuery` database ids mapped to declared source aliases.
+pub type DatabaseSources = BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogSettings {
@@ -221,6 +223,9 @@ pub struct CatalogSettings {
     /// two platforms resolves on its own platform only. Empty means no dataset is expected to
     /// carry an instance segment - one that does is a typed skip/refusal naming the instance.
     platform_instances: PlatformInstances,
+    /// Exact `BigQuery` database ids mapped to source aliases. A non-empty map opts out of
+    /// platform-wide fallback so every other discovered database stays metadata-only.
+    database_sources: DatabaseSources,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
     /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
     /// relationship endpoint or a same-entity collision is skipped and recorded rather than
@@ -337,6 +342,10 @@ pub enum InvalidCatalogSettings {
     /// A discovery-only `DataHub` catalog also declared a source binding.
     #[error("`catalogs.{name}` is metadata_only and cannot declare platforms or platform_instances")]
     MetadataOnlyWithBindings { name: SourceName },
+    #[error("`catalogs.{name}.database_sources` is empty, malformed, or names an undeclared source: {written}")]
+    InvalidDatabaseSource { name: SourceName, written: String },
+    #[error("`catalogs.{name}.database_sources` is read only when `kind` is `datahub`")]
+    DatabaseSourcesOnOtherKind { name: SourceName },
     /// A catalog of another kind wrote the DataHub-only `metadata_only` key.
     #[error("`catalogs.{name}.metadata_only` is read only when `kind` is `datahub`")]
     MetadataOnlyOnOtherKind { name: SourceName },
@@ -540,6 +549,7 @@ impl CatalogSettings {
             metadata_only: false,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
+            database_sources: BTreeMap::new(),
             strict: false,
             environments: Vec::new(),
             exclude_environments: Vec::new(),
@@ -708,6 +718,17 @@ impl CatalogSettings {
     #[inline]
     pub const fn platform_instances(&self) -> &PlatformInstances {
         &self.platform_instances
+    }
+
+    #[must_use]
+    pub fn with_datahub_database_sources(mut self, database_sources: DatabaseSources) -> Self {
+        self.database_sources = database_sources;
+        self
+    }
+
+    #[inline]
+    pub const fn database_sources(&self) -> &DatabaseSources {
+        &self.database_sources
     }
 
     /// Adds the `catalog.kind: datahub`-only `strict` flag - `#2138`. Infallible: every `bool` is
