@@ -25,6 +25,10 @@ use std::path::PathBuf;
 #[cfg(feature = "rdbms")]
 mod descriptions;
 mod mixed;
+mod raw_sql;
+
+#[cfg(test)]
+use raw_sql::raw_capable;
 #[cfg(feature = "rdbms")]
 mod native;
 #[cfg(feature = "rdbms")]
@@ -331,9 +335,7 @@ where
     B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
     B::Error: Send + Sync,
 {
-    if settings.tools().run_sql_enabled() {
-        raw_capable(&engines, settings.tools().run_sql_sources())?;
-    }
+    raw_sql::check_deployment(&engines, settings)?;
     let working_set_bytes = settings.runtime().working_set().bytes().get() as u64;
     let spend_ledger = sutura_app::SpendLedger::new(
         settings
@@ -414,48 +416,12 @@ where
             mixed::warn_degraded_and_attach_status(&service, mixed_per_catalog);
         }
         let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
-        let tools = settings.tools();
-        if let Some(sources) = tools.run_sql_listed() {
-            // Cloned once at startup: the transport goes on to read these settings whole.
-            service = service.with_run_sql(sutura_app::RunSqlScope::new(
-                sources.clone(),
-                tools.run_sql_federation_allowed(),
-            ));
+        if let Some(scope) = raw_sql::scope(settings) {
+            service = service.with_run_sql(scope);
         }
         service
     });
     service.map_err(|cause| flatten(&cause))
-}
-
-/// Refuses a `tools.run_sql.sources` alias this process opened no source for, or whose adapter
-/// accepts no statement in this build. Asked of each opened adapter, so a mix answers per variant.
-fn raw_capable<W>(engines: &sutura_app::Warehouses<W>, listed: &[sutura_domain::model::SourceName]) -> Result<(), String>
-where
-    W: sutura_domain::warehouse::Warehouse,
-{
-    for alias in listed {
-        match engines.get(alias) {
-            None => {
-                return Err(format!(
-                    "tools.run_sql.sources lists `{alias}`, and no source of that alias is open"
-                ));
-            }
-            Some(engine)
-                if !(if cfg!(feature = "sql") {
-                    engine.accepts_planned_statements()
-                } else {
-                    engine.accepts_raw_statements()
-                }) =>
-            {
-                return Err(format!(
-                    "tools.run_sql.sources lists `{alias}`, whose adapter accepts no statement in this build. List \
-                     a source that does, or set tools.run_sql.enabled to false"
-                ));
-            }
-            Some(_) => {}
-        }
-    }
-    Ok(())
 }
 
 /// One kind's worth of catalogs, loaded and composed - the body `load` used to be, generic now
@@ -859,7 +825,11 @@ fn resolved_sources(
     platforms: &std::collections::BTreeMap<sutura_config::catalog::DataHubPlatform, sutura_domain::model::SourceName>,
     platform_instances: &sutura_config::catalog::PlatformInstances,
     catalog_name: &sutura_domain::model::SourceName,
+    metadata_only: bool,
 ) -> std::collections::BTreeMap<String, sutura_domain::model::SourceName> {
+    if metadata_only {
+        return std::collections::BTreeMap::new();
+    }
     if platforms.is_empty() && platform_instances.is_empty() {
         return std::collections::BTreeMap::from([(String::from("bigquery"), catalog_name.clone())]);
     }
@@ -951,7 +921,12 @@ fn open_one_datahub_catalog(
     let (reader, rotator) = HttpAspectReader::rotating_agent(bounds, outbound.cloned())
         .map_err(|cause| format!("`security.outbound.transport_anchors` could not be loaded: {cause}"))?;
     crate::rotation::drive_rotation("security.outbound.transport_anchors (datahub reader)", rotator);
-    let sources = resolved_sources(settings.platforms(), settings.platform_instances(), settings.name());
+    let sources = resolved_sources(
+        settings.platforms(),
+        settings.platform_instances(),
+        settings.name(),
+        settings.metadata_only(),
+    );
     let platforms: Vec<&str> = query_platform_names(&sources, settings.platform_instances());
     let dataset_query = catalog_dataset_query(settings, &platforms)
         .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
@@ -960,6 +935,8 @@ fn open_one_datahub_catalog(
     let catalog = sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)
         .with_definitions_bound(settings.max_definitions_bytes())
         .with_platform_instances(settings.platform_instances())
+        .with_metadata_only(settings.metadata_only())
+        .with_database_sources(settings.database_sources())
         .with_strict(settings.strict())
         .with_scope_filters(
             settings.environments().iter().map(ToString::to_string).collect(),

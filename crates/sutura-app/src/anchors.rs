@@ -184,7 +184,7 @@ pub fn sources(pinned: &PinnedDefinitions) -> Vec<&SourceName> {
         .definitions()
         .models()
         .values()
-        .map(sutura_domain::catalog::Model::source)
+        .filter_map(sutura_domain::catalog::Model::source)
         .collect();
     out.sort_unstable();
     out.dedup();
@@ -204,7 +204,7 @@ pub fn sources(pinned: &PinnedDefinitions) -> Vec<&SourceName> {
 pub fn source_of<'bundle>(pinned: &'bundle PinnedDefinitions, metric: &MetricName) -> Option<&'bundle SourceName> {
     let definitions = pinned.definitions();
     let model = definitions.metric(metric)?.model();
-    Some(definitions.model(model)?.source())
+    definitions.model(model)?.source()
 }
 
 /// The grains a metric declares, coarsest first.

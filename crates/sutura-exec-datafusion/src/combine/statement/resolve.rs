@@ -9,8 +9,8 @@ use datafusion::sql::sqlparser::ast::{
 };
 use datafusion::sql::sqlparser::dialect::GenericDialect;
 use datafusion::sql::sqlparser::tokenizer::{Token, Tokenizer};
-use sutura_domain::model::QualifiedTable;
-use sutura_domain::plan::StatementTable;
+use sutura_domain::model::{ModelName, QualifiedTable};
+use sutura_domain::plan::{MetadataOnlyTable, StatementTable};
 use sutura_domain::raw::SqlConstruct;
 use sutura_domain::warehouse::schema::TypeDialect;
 
@@ -40,9 +40,10 @@ pub(super) fn names_a_source(statement: &str, tables: &[StatementTable]) -> bool
     false
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) enum Refused {
     UnknownTable,
+    MetadataOnlyModel(ModelName),
     UnknownColumn,
     Unsupported(SqlConstruct),
     /// A name holds a backslash or a quote character, which no source statement carries.
@@ -52,7 +53,7 @@ pub(super) enum Refused {
 type Resolved<T> = Result<T, Refused>;
 type Body = (Relation, Vec<Relation>);
 /// The statement's own admitted physical tables, plus whether any reference resolved only by
-/// naming its source explicitly - see [`statement`]'s own doc for what that flag then obliges.
+/// naming its source explicitly, which prevents unplanned passthrough.
 type ResolvedTables = Resolved<(BTreeSet<QualifiedTable>, bool)>;
 
 #[derive(Clone, Copy)]
@@ -180,20 +181,30 @@ const fn unsupported() -> Refused {
 /// reading: the caller text that follows is no longer admission-checked on its own (a source name is
 /// not a thing the source itself knows), so a caller of this module must not treat a later failure
 /// the same as an ordinary one that never named a source.
-pub(super) fn statement(statement: &mut Statement, tables: &[StatementTable]) -> ResolvedTables {
-    resolved(statement, tables, false)
+pub(super) fn statement_with_metadata(
+    statement: &mut Statement,
+    tables: &[StatementTable],
+    metadata_only: &[MetadataOnlyTable],
+) -> ResolvedTables {
+    resolved(statement, tables, metadata_only, false)
 }
 
 pub(super) fn explicit_statement(statement: &mut Statement, tables: &[StatementTable]) -> ResolvedTables {
-    resolved(statement, tables, true)
+    resolved(statement, tables, &[], true)
 }
 
-fn resolved(statement: &mut Statement, tables: &[StatementTable], explicit: bool) -> ResolvedTables {
+fn resolved(
+    statement: &mut Statement,
+    tables: &[StatementTable],
+    metadata_only: &[MetadataOnlyTable],
+    explicit: bool,
+) -> ResolvedTables {
     let Statement::Query(query) = statement else {
         return Err(Refused::Unsupported(SqlConstruct::NonQuery));
     };
     let mut resolver = Resolver {
         tables,
+        metadata_only,
         physical: BTreeSet::new(),
         explicit,
         prefixed: false,
@@ -207,6 +218,7 @@ fn resolved(statement: &mut Statement, tables: &[StatementTable], explicit: bool
 
 struct Resolver<'a> {
     tables: &'a [StatementTable],
+    metadata_only: &'a [MetadataOnlyTable],
     physical: BTreeSet<QualifiedTable>,
     explicit: bool,
     /// Whether any reference so far resolved only by naming its source explicitly.
@@ -435,7 +447,7 @@ impl Resolver<'_> {
                     *name = object_name(&cte.registered);
                     (cte.clone(), alias)
                 } else {
-                    let (table, prefixed) = resolve_table(self.tables, &path)?;
+                    let (table, prefixed) = resolve_table(self.tables, self.metadata_only, &path)?;
                     self.prefixed |= prefixed;
                     let path = table_path(table);
                     let registered = registered_path(self.tables, table);
@@ -525,7 +537,11 @@ fn matches_prefixed(table: &StatementTable, path: &[Ident]) -> bool {
 /// physical reading, and neither does a 3-part name that is both a project-qualified `a.b.c` and a
 /// source-prefixed `b.c` at a source named `a` - a reference is resolved only when exactly one phase
 /// claims it. The second element of the result is whether the match came from the prefixed phase.
-fn resolve_table<'a>(tables: &'a [StatementTable], path: &[Ident]) -> Resolved<(&'a StatementTable, bool)> {
+fn resolve_table<'a>(
+    tables: &'a [StatementTable],
+    metadata_only: &[MetadataOnlyTable],
+    path: &[Ident],
+) -> Resolved<(&'a StatementTable, bool)> {
     let mut physical = tables.iter().filter(|table| matches_physical(table, path));
     let first_physical = physical.next();
     if first_physical.is_some() && physical.next().is_some() {
@@ -537,8 +553,39 @@ fn resolve_table<'a>(tables: &'a [StatementTable], path: &[Ident]) -> Resolved<(
         (Some(table), None) => Ok((table, false)),
         (None, Some(_)) if prefixed.next().is_some() => Err(Refused::UnknownTable),
         (None, Some(table)) => Ok((table, true)),
-        (Some(_), Some(_)) | (None, None) => Err(Refused::UnknownTable),
+        (Some(_), Some(_)) => Err(Refused::UnknownTable),
+        (None, None) => {
+            let mut candidates = metadata_only.iter().filter(|table| matches_metadata(table, path));
+            match (candidates.next(), candidates.next()) {
+                (Some(table), None) => Err(Refused::MetadataOnlyModel(table.model().clone())),
+                _ => Err(Refused::UnknownTable),
+            }
+        }
     }
+}
+
+fn matches_metadata(table: &MetadataOnlyTable, path: &[Ident]) -> bool {
+    let physical = qualified_path(table.table());
+    path.len() == physical.len()
+        && path.iter().zip(&physical).all(|(ident, name)| {
+            if ident.quote_style.is_some() {
+                ident.value == *name
+            } else {
+                ident.value.eq_ignore_ascii_case(name)
+            }
+        })
+}
+
+fn qualified_path(table: &QualifiedTable) -> Vec<String> {
+    let mut path = Vec::new();
+    if let Some(qualifier) = table.qualifier() {
+        if let Some(project) = qualifier.project() {
+            path.push(String::from(project.as_str()));
+        }
+        path.push(String::from(qualifier.dataset().as_str()));
+    }
+    path.push(String::from(table.name().as_str()));
+    path
 }
 
 fn table_path(table: &StatementTable) -> Vec<String> {
@@ -634,7 +681,7 @@ fn refuse_lowercase_fallback(qualifier: &[Ident], ident: &Ident, scope: &[Relati
     Ok(())
 }
 
-const fn continued(flow: ControlFlow<Refused>) -> Resolved<()> {
+fn continued(flow: ControlFlow<Refused>) -> Resolved<()> {
     match flow {
         ControlFlow::Continue(()) => Ok(()),
         ControlFlow::Break(reason) => Err(reason),

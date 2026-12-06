@@ -867,7 +867,14 @@ fn one_table_on_two_platforms_loads_as_two_models_named_by_their_whole_path() {
         .definitions()
         .models()
         .values()
-        .map(|model| format!("{} on {} over {}", model.name(), model.source(), model.table()))
+        .map(|model| {
+            format!(
+                "{} on {} over {}",
+                model.name(),
+                model.source().expect("the fixture binds both platforms"),
+                model.table()
+            )
+        })
         .collect();
     assert_eq!(
         read,

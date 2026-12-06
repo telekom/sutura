@@ -169,6 +169,30 @@ pub(crate) fn resolve<'a>(query: &Query, view: &ScopedView<'a>, row_ceiling: Row
         let found = view
             .metric(name)
             .ok_or_else(|| RefusalReason::MetricUnknown { metric: name.clone() })?;
+        let definitions = view.pinned().definitions();
+        let measure_models = found
+            .measure()
+            .into_iter()
+            .flat_map(|measure| measure.models().into_iter().flatten());
+        let calendar_models = found
+            .shared_calendars()
+            .map(sutura_domain::catalog::SharedCalendars::iter)
+            .into_iter()
+            .flatten();
+        for model_name in std::iter::once(found.model()).chain(measure_models).chain(calendar_models) {
+            if definitions.model(model_name).is_some_and(|model| model.source().is_none()) {
+                if view.model(model_name).is_some() {
+                    return Err(RefusalReason::MetadataOnlyModel {
+                        metric: found.name().clone(),
+                    }
+                    .into());
+                }
+                return Err(RefusalReason::MetricUnknown {
+                    metric: found.name().clone(),
+                }
+                .into());
+            }
+        }
         metrics.push(found);
     }
     // A bound on how many certified columns one answer computes, for the same reason the range and
@@ -512,6 +536,12 @@ fn resolve_dimension<'a>(
             .ok_or_else(|| BundleInconsistent::JoinTargetMissing {
                 model: relationship.target_model().clone(),
             })?;
+        if joined.source().is_none() {
+            return Err(RefusalReason::MetadataOnlyModel {
+                metric: metric.name().clone(),
+            }
+            .into());
+        }
         hops.push(ResolvedJoin {
             relationship,
             model: joined,

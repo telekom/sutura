@@ -1,6 +1,6 @@
 --- a/crates/sutura-cli/src/catalog.rs
 +++ b/crates/sutura-cli/src/catalog.rs
-@@ -842,6 +842,7 @@
+@@ -899,6 +899,7 @@
      use sutura_catalog_datahub::http::{
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
@@ -8,7 +8,7 @@
  
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -886,7 +887,12 @@
+@@ -940,7 +941,12 @@
          .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
      let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader).with_dataset_query(dataset_query);
      log_definitions_bound(settings);
@@ -21,4 +21,4 @@
 +    )
          .with_definitions_bound(settings.max_definitions_bytes())
          .with_platform_instances(settings.platform_instances())
-         .with_strict(settings.strict())
+         .with_metadata_only(settings.metadata_only())

@@ -320,7 +320,7 @@ mod tests {
                 };
                 Model::new(
                     model.name().clone(),
-                    model.source().clone(),
+                    model.source().cloned().expect("provisioned model is source-bound"),
                     table,
                     columns,
                     Description::parse(&if rows.contains(&NotCarried::DescriptionEscaping) {

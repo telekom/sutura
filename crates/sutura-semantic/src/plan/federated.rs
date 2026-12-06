@@ -21,8 +21,8 @@ use sutura_domain::plan::{
 };
 use sutura_domain::query::RefusalReason;
 
-use super::PlanError;
 use super::chain::{Lookups, chain_joins, column_of};
+use super::{PlanError, executable_source};
 use crate::resolve::{Resolution, ResolvedFilter};
 
 /// Splits a question over several data systems into a fact leg and its lookup legs.
@@ -160,7 +160,7 @@ pub(super) fn federated_plan(
         .collect();
 
     let fact = LegPlan::Fact {
-        source: model.source().clone(),
+        source: executable_source(model, metric.name())?,
         metric: metric.digest()?,
         tables: fact_tables,
         bucket: bucket.clone(),
@@ -311,7 +311,7 @@ fn lookup_legs(
                 }
             })?;
         let leg = LegPlan::Lookup {
-            source: shape.crossing.model.source().clone(),
+            source: executable_source(shape.crossing.model, resolution.metric.name())?,
             metric: resolution.metric.digest()?,
             table: tables,
             keys,
@@ -472,7 +472,7 @@ fn second_fact_leg(
         table: ambiguous.alias().clone(),
     })?;
     Ok(Some(LegPlan::Fact {
-        source: second.source().clone(),
+        source: executable_source(second, resolution.metric.name())?,
         metric: resolution.metric.digest()?,
         tables,
         bucket: own_bucket.clone(),

@@ -147,6 +147,8 @@ pub struct Query {
 /// somebody else's input.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum RefusalReason {
+    /// A visible metric reaches a model available for discovery only, with no executable source.
+    MetadataOnlyModel { metric: MetricName },
     /// No metric of that name is in the pinned bundle.
     MetricUnknown { metric: MetricName },
     /// More metrics than [`MAX_METRICS`] one question may name together.
@@ -843,5 +845,15 @@ mod tests {
         use super::ResponseByteLimit;
 
         assert_eq!(ResponseByteLimit::DEFAULT.bytes(), 8 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_metadata_only_model_refusal_uses_its_stable_code() {
+        use crate::model::MetricName;
+
+        let refusal = super::RefusalReason::MetadataOnlyModel {
+            metric: MetricName::parse("revenue").expect("a metric name parses"),
+        };
+        assert_eq!(refusal.code(), "metadata_only_model");
     }
 }

@@ -3,6 +3,16 @@
 //! `github.com/telekom/sutura#2146` restored them here rather than cutting them a second time.
 
 use super::{RawPlatformInstances, RawPlatforms, null_platform_instances_as_empty, null_platforms_as_empty};
+
+type RawDatabaseSources = Option<std::collections::BTreeMap<String, String>>;
+
+fn null_database_sources_as_empty<'de, D>(deserializer: D) -> Result<RawDatabaseSources, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<std::collections::BTreeMap<String, String>> as serde::Deserialize>::deserialize(deserializer)
+        .map(|written| Some(written.unwrap_or_default()))
+}
 use crate::catalog::RawColumnRule;
 use crate::catalog::rdbms::RawRelationship;
 use crate::catalog::rdbms::descriptions::RawDescriptionSource;
@@ -37,6 +47,9 @@ pub(crate) struct RawCatalog {
     /// decision 7's *not ours to say*, so there is no default and no adapter-chosen constant.
     #[serde(default)]
     pub(crate) metric_property: Option<String>,
+    /// Keep `DataHub` datasets available for discovery without creating executable model bindings.
+    #[serde(default)]
+    pub(crate) metadata_only: bool,
     /// `catalog.kind: datahub` only: each `DataHub` platform name mapped to the declared `sources:`
     /// alias that serves its datasets. Absent selects the single `bigquery` platform served by this
     /// catalog's own name; written empty, null or with a null value it is refused, and
@@ -51,6 +64,10 @@ pub(crate) struct RawCatalog {
     /// one level deeper, and `parse_catalogs` refuses the key on any other kind.
     #[serde(default, deserialize_with = "null_platform_instances_as_empty")]
     pub(crate) platform_instances: RawPlatformInstances,
+    /// Exact `BigQuery` database ids (`project.dataset`, or `instance.project.dataset`) mapped to
+    /// declared source aliases. Presence opts into per-database routing; unmatched datasets remain discovery-only.
+    #[serde(default, deserialize_with = "null_database_sources_as_empty")]
+    pub(crate) database_sources: RawDatabaseSources,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. Absent means `false`: skip
     /// and record a malformed aspect, an unresolvable relationship or a collision rather than
     /// refusing the whole load. `parse_catalogs` refuses the key on any other kind.

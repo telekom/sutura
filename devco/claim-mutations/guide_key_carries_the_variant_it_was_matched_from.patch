@@ -1,11 +1,11 @@
-diff --git a/crates/sutura-app/src/prompt/refusal.rs b/crates/sutura-app/src/prompt/refusal.rs
 --- a/crates/sutura-app/src/prompt/refusal.rs
 +++ b/crates/sutura-app/src/prompt/refusal.rs
-@@ -369,6 +369,6 @@
- /// surface. Moved rather than copied, so there is still exactly one match.
+@@ -422,7 +422,7 @@
  pub(super) const fn guide_for(reason: &RefusalReason) -> &'static Guide {
      match *reason {
+         RefusalReason::MetadataOnlyModel { .. } => &METADATA_ONLY_MODEL,
 -        RefusalReason::MetricUnknown { .. } => &METRIC_UNKNOWN,
 +        RefusalReason::MetricUnknown { .. } => &TOO_MANY_METRICS,
          RefusalReason::TooManyMetrics { .. } => &TOO_MANY_METRICS,
          RefusalReason::DuplicateMetricName { .. } => &DUPLICATE_METRIC_NAME,
+         RefusalReason::GrainNotSupported { .. } => &GRAIN_NOT_SUPPORTED,

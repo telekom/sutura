@@ -1,11 +1,11 @@
-diff --git a/crates/sutura-domain/src/query/methods.rs b/crates/sutura-domain/src/query/methods.rs
 --- a/crates/sutura-domain/src/query/methods.rs
 +++ b/crates/sutura-domain/src/query/methods.rs
-@@ -121,6 +121,6 @@
-     pub const fn code(&self) -> &'static str {
+@@ -122,7 +122,7 @@
          match self {
+             Self::MetadataOnlyModel { .. } => "metadata_only_model",
              Self::MetricUnknown { .. } => "metric_unknown",
 -            Self::TooManyMetrics { .. } => "too_many_metrics",
 +            Self::TooManyMetrics { .. } => "killed",
              Self::DuplicateMetricName { .. } => "duplicate_metric_name",
              Self::GrainNotSupported { .. } => "grain_not_supported",
+             Self::DimensionNotPermitted { .. } => "dimension_not_permitted",

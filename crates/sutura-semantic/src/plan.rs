@@ -154,6 +154,16 @@ pub(crate) enum PlanError {
     NoSecondFactModel,
 }
 
+pub(super) fn executable_source(
+    model: &sutura_domain::catalog::Model,
+    metric: &MetricName,
+) -> Result<sutura_domain::model::SourceName, PlanError> {
+    model
+        .source()
+        .cloned()
+        .ok_or_else(|| PlanError::Refused(RefusalReason::MetadataOnlyModel { metric: metric.clone() }))
+}
+
 impl From<RefusalReason> for PlanError {
     fn from(reason: RefusalReason) -> Self {
         Self::Refused(reason)
@@ -387,7 +397,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
         let metric = resolution.metric;
         let measure = plan_measure(closed, |column| PlanColumn::new(own_table.clone(), column.clone()));
         QueryPlan::new(
-            model.source().clone(),
+            executable_source(model, resolution.metric.name())?,
             metric.name().clone(),
             tables,
             bucket,
@@ -403,7 +413,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
         // range and the question's own filters.
         let (measures, bindings) = guards_and_shared(resolution, &requested, own_table, &time_column)?;
         QueryPlan::with_measures(
-            model.source().clone(),
+            executable_source(model, resolution.metric.name())?,
             measures,
             tables,
             bucket,

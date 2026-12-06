@@ -48,7 +48,7 @@ pub(super) fn refuse_object_store_models(pinned: &PinnedDefinitions, grouped: &s
             .definitions()
             .models()
             .values()
-            .find(|model| model.source() == source && model.table().as_object_key().is_some())
+            .find(|model| model.source() == Some(source) && model.table().as_object_key().is_some())
         {
             return Err(format!(
                 "model {} has a root-relative object key, but source {source} uses a database adapter; \
@@ -66,9 +66,9 @@ pub(super) type ObjectBindings = BTreeMap<SourceName, BTreeMap<TableName, Object
 pub(super) fn object_bindings(boot: &Definitions) -> ObjectBindings {
     let mut attached = ObjectBindings::new();
     for model in boot.models().values() {
-        if let Some(key) = model.table().as_object_key() {
+        if let (Some(source), Some(key)) = (model.source(), model.table().as_object_key()) {
             attached
-                .entry(model.source().clone())
+                .entry(source.clone())
                 .or_default()
                 .insert(model.table_name().clone(), key.clone());
         }
@@ -79,12 +79,15 @@ pub(super) fn object_bindings(boot: &Definitions) -> ObjectBindings {
 /// A reload can remove a model but cannot change a boot-time attachment or add a new one.
 pub(super) fn refuse_changed_object_bindings(attached: &ObjectBindings, next: &Definitions) -> Result<(), String> {
     for model in next.models().values() {
-        let expected = attached.get(model.source()).and_then(|tables| tables.get(model.table_name()));
+        let Some(source) = model.source() else {
+            continue;
+        };
+        let expected = attached.get(source).and_then(|tables| tables.get(model.table_name()));
         if expected != model.table().as_object_key() {
             return Err(format!(
                 "model {} changes an object file binding on source {}; restart to attach the new binding",
                 model.name(),
-                model.source()
+                source
             ));
         }
     }
@@ -118,7 +121,7 @@ pub(super) fn open_files(
             .definitions()
             .models()
             .values()
-            .filter(|model| model.source() == *source)
+            .filter(|model| model.source() == Some(*source))
         {
             // Refused at BOOT, which is where it belongs: this binary links the in-process engine
             // and nothing else, and the engine registers one file per model with no catalog and no

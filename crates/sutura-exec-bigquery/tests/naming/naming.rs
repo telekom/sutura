@@ -115,7 +115,7 @@ pub(crate) fn suffixed_bundle(tokened: &PinnedDefinitions, token: &str, leg: &st
                 .expect("this leg's own tokens leave every fixture name inside the ceiling");
             Model::new(
                 model.name().clone(),
-                model.source().clone(),
+                model.source().cloned().expect("fixture model is bound"),
                 QualifiedTable::new(model.table().qualifier().cloned(), table),
                 model.columns().cloned(),
                 Description::parse(model.description()).expect("a loaded description reparses"),

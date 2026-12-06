@@ -11,8 +11,8 @@ use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
-    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DomainUrn, EnvironmentToken, InvalidCatalogSettings,
-    PlatformInstanceKey, PlatformInstances, RdbmsSettings, TagUrn,
+    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EnvironmentToken,
+    InvalidCatalogSettings, PlatformInstanceKey, PlatformInstances, RdbmsSettings, TagUrn,
 };
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
@@ -70,6 +70,20 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Datahub && raw_catalog.metadata_only {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::MetadataOnlyOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
+        if kind != CatalogKind::Datahub && raw_catalog.database_sources.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::DatabaseSourcesOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
         if kind != CatalogKind::Datahub && raw_catalog.strict.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::StrictOnOtherKind {
@@ -93,11 +107,19 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 settings.with_rdbms(rdbms)
             }
             CatalogKind::Datahub => {
+                if raw_catalog.metadata_only && (raw_catalog.platforms.is_some() || raw_catalog.platform_instances.is_some()) {
+                    return Err(SettingsError::Catalog {
+                        cause: InvalidCatalogSettings::MetadataOnlyWithBindings {
+                            name: settings.name().clone(),
+                        },
+                    });
+                }
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
                 let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
                 let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
                 let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
+                let database_sources = parse_database_sources(settings.name(), raw_catalog, sources)?;
                 let environments =
                     parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
                 let exclude_environments = parse_environment_tokens(
@@ -119,6 +141,8 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                     .with_datahub_platforms(platforms)
                     .with_datahub_platform_instances(platform_instances)
+                    .with_datahub_database_sources(database_sources)
+                    .with_datahub_metadata_only(raw_catalog.metadata_only)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
                         environments,
@@ -303,6 +327,43 @@ fn parse_platform_instances(
             platform,
             by_source.into_iter().map(|(key, (_, alias))| (key, alias)).collect(),
         );
+    }
+    Ok(result)
+}
+
+fn parse_database_sources(
+    catalog: &SourceName,
+    raw: &RawCatalog,
+    sources: &SourceRegistry,
+) -> Result<DatabaseSources, SettingsError> {
+    let Some(written) = raw.database_sources.as_ref() else {
+        return Ok(BTreeMap::new());
+    };
+    let refuse = |written: String| SettingsError::Catalog {
+        cause: InvalidCatalogSettings::InvalidDatabaseSource {
+            name: catalog.clone(),
+            written,
+        },
+    };
+    if written.is_empty() || !raw.metadata_only || raw.platforms.is_some() || raw.platform_instances.is_some() {
+        return Err(refuse(
+            "database_sources requires metadata_only and cannot be combined with platform bindings".to_owned(),
+        ));
+    }
+    let mut result = BTreeMap::new();
+    for (database, alias) in written {
+        let database_id = sutura_domain::catalog::BigQueryDatabaseId::parse(database)
+            .map_err(|cause| refuse(format!("{database}: {cause}")))?;
+        let Some(source) = SourceName::parse(alias).ok().filter(|source| {
+            sources
+                .get(source)
+                .is_some_and(|configured| configured.kind() == crate::sources::SourceKind::BigQuery)
+        }) else {
+            return Err(refuse(format!("{database}: {alias}")));
+        };
+        if result.insert(database_id, source).is_some() {
+            return Err(refuse(database.clone()));
+        }
     }
     Ok(result)
 }
