@@ -67,7 +67,8 @@ mod postgres_datahub_run_sql {
     use sutura_tls::Anchors;
 
     use crate::harness::{
-        LOOPBACK, SINGLE_USER, TOKEN, VERSION, config_path, derived_beside, load_into_tier, source_entry, start_configured, v1,
+        LOOPBACK, SINGLE_USER, TOKEN, VERSION, config_path, derived_beside, load_into_tier, source_entry, try_start_configured,
+        v1,
     };
 
     const CASE: &str = "postgres-datahub-planned-types";
@@ -138,16 +139,24 @@ mod postgres_datahub_run_sql {
             "    unbounded_number: \"utf8\"\n    posture: \"shared-service-user\"",
         );
         let settings = format!(
-            "server:\n{LOOPBACK}security:\n{SINGLE_USER}  access_token: \"{TOKEN}\"\n\
-             telemetry:\n  format: \"bunyan\"\n\
-             catalogs:\n  - name: \"catalog\"\n    kind: \"datahub\"\n    dir: \"/unused\"\n    data_dir: \"/unused\"\n\
-             version: \"{VERSION}\"\n    endpoint: \"{}\"\n    token_file: \"{}\"\n\
-             metric_property: \"deployment_metric_document\"\n    platforms:\n      postgres: \"pg\"\n\
-             sources:\n{sources}tools:\n  run_sql:\n    enabled: true\n    sources: [\"pg\"]\n",
-            endpoint.endpoint(),
-            token_file.display(),
+            concat!(
+                "server:\n{loopback}security:\n{single_user}  access_token: \"{token}\"\n",
+                "telemetry:\n  format: \"bunyan\"\n",
+                "catalogs:\n  - name: \"catalog\"\n    kind: \"datahub\"\n    dir: \"/unused\"\n    data_dir: \"/unused\"\n",
+                "    version: \"{version}\"\n    endpoint: \"{endpoint}\"\n    token_file: \"{token_file}\"\n",
+                "    metric_property: \"deployment_metric_document\"\n    platforms:\n      postgres: \"pg\"\n",
+                "sources:\n{sources}tools:\n  run_sql:\n    enabled: true\n    sources: [\"pg\"]\n",
+            ),
+            loopback = LOOPBACK,
+            single_user = SINGLE_USER,
+            token = TOKEN,
+            version = VERSION,
+            endpoint = endpoint.endpoint(),
+            token_file = token_file.display(),
+            sources = sources,
         );
-        let served = start_configured(CASE, &settings);
+        let served = try_start_configured(CASE, &settings)
+            .unwrap_or_else(|log| panic!("the opted-in PostgreSQL catalog should start: {}", log.join("\n")));
         let reply = served.post(
             &v1(sutura_http::constants::base_paths::RUN_SQL),
             Some(TOKEN),
