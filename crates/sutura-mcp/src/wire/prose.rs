@@ -32,9 +32,14 @@ pub(super) struct Carried(Option<String>);
 impl Carried {
     /// The author's words, under the operator's setting. **The only constructor.**
     pub(super) fn under(prose: CatalogProse, description: &str) -> Self {
-        Self(match prose {
-            CatalogProse::Quoted => Some(String::from(description)),
-            CatalogProse::Omitted => None,
+        Self::under_optional(prose, Some(description))
+    }
+
+    /// Optional authored words, under the same operator setting.
+    pub(super) fn under_optional(prose: CatalogProse, description: Option<&str>) -> Self {
+        Self(match (prose, description) {
+            (CatalogProse::Quoted, Some(description)) => Some(String::from(description)),
+            (CatalogProse::Quoted | CatalogProse::Omitted, None) | (CatalogProse::Omitted, Some(_)) => None,
         })
     }
 

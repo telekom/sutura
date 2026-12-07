@@ -105,7 +105,7 @@ struct Draft<'r, 'a> {
 }
 
 impl<'r, 'a> Lookups<'r, 'a> {
-    pub(super) fn of(resolution: &'r Resolution<'a>) -> Self {
+    pub(super) fn of(resolution: &'r Resolution<'a>) -> Result<Self, sutura_domain::model::NonExecutableModelTable> {
         let own = resolution.model;
         let mut drafts: BTreeMap<Vec<&'a RelationshipName>, Draft<'r, 'a>> = BTreeMap::new();
         for resolved in every_dimension(resolution) {
@@ -123,7 +123,7 @@ impl<'r, 'a> Lookups<'r, 'a> {
                         joins: Vec::new(),
                     })
                     .joins
-                    .push(walk(segment.after, segment.hop.model.table_name()));
+                    .push(walk(segment.after, segment.hop.model.table_name())?);
             }
         }
         let paths: Vec<Vec<&'a RelationshipName>> = drafts.keys().cloned().collect();
@@ -139,7 +139,7 @@ impl<'r, 'a> Lookups<'r, 'a> {
                 joins: unique_chains(draft.joins.into_iter()),
             })
             .collect();
-        Self { own, shapes }
+        Ok(Self { own, shapes })
     }
 
     pub(super) const fn len(&self) -> usize {
@@ -189,21 +189,27 @@ impl<'r, 'a> Lookups<'r, 'a> {
 /// instead, and the hops after it are the lookup leg's joins ([`Lookups`]); on the whole-answer path no such hop exists,
 /// because `plan` dispatches there only for a question with no remote dimension. So a chain that
 /// crossed never contributes a join to the statement it has left.
-pub(super) fn chain_joins(resolution: &Resolution<'_>, own_table: &TableName) -> Vec<PlanJoin> {
-    unique_chains(every_dimension(resolution).filter_map(|resolved| {
-        let hops = resolved.join.as_deref()?;
-        Some(walk(cut(hops, resolution.model).map_or(hops, |cut| cut.before), own_table))
-    }))
+pub(super) fn chain_joins(
+    resolution: &Resolution<'_>,
+    own_table: &TableName,
+) -> Result<Vec<PlanJoin>, sutura_domain::model::NonExecutableModelTable> {
+    let chains = every_dimension(resolution)
+        .filter_map(|resolved| {
+            let hops = resolved.join.as_deref()?;
+            Some(walk(cut(hops, resolution.model).map_or(hops, |cut| cut.before), own_table))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(unique_chains(chains.into_iter()))
 }
 
 /// One join per hop, each starting at the table the previous hop ended on - `from` for the first.
-fn walk(hops: &[ResolvedJoin<'_>], from: &TableName) -> Vec<PlanJoin> {
+fn walk(hops: &[ResolvedJoin<'_>], from: &TableName) -> Result<Vec<PlanJoin>, sutura_domain::model::NonExecutableModelTable> {
     let mut origin = from;
     hops.iter()
         .map(|hop| {
-            let join = PlanJoin::hop(hop.relationship, origin, hop.model);
+            let join = PlanJoin::hop(hop.relationship, origin, hop.model)?;
             origin = hop.model.table_name();
-            join
+            Ok(join)
         })
         .collect()
 }

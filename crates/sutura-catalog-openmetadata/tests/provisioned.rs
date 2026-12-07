@@ -316,7 +316,8 @@ mod tests {
                         .expect("a model name is a table name")
                         .into()
                 } else {
-                    model.table().clone()
+                    sutura_domain::model::ExecutableModelTable::try_from(model.table().clone())
+                        .expect("a provisioned model has an executable table")
                 };
                 Model::new(
                     model.name().clone(),

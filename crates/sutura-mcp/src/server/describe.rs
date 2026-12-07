@@ -124,13 +124,26 @@ where
         return Ok(result);
     }
 
-    // Parsed into the same newtype every other identifier on this surface goes through, and checked
-    // against THIS caller's own view - never the bare bundle - so a `model` naming something real but
-    // invisible to this caller is refused exactly as absent would be, per `docs/adr/0028`.
-    let model = model
-        .map(|raw| sutura_domain::model::ModelName::parse(&raw))
-        .transpose()
-        .map_err(|error| RenderedCause::of(&error).into_error_data())?;
+    // Canonical names take the scoped map lookup; a discovery dataset name is compared exactly
+    // against this caller's visible models. Both resolve to a canonical `ModelName` for the
+    // remaining filters, and absent/invisible models stay indistinguishable per `docs/adr/0028`.
+    let model = match model {
+        Some(raw) => {
+            let name = match sutura_app::catalog_lookup::visible_model_by_identifier(&view, &raw) {
+                Ok(Some(model)) => model.name().clone(),
+                Ok(None) => match sutura_domain::model::ModelName::parse(&raw) {
+                    Ok(name) => name,
+                    Err(_) if sutura_domain::model::MetadataName::parse(&raw).is_ok() => {
+                        return Err(unknown_model_identifier(&raw));
+                    }
+                    Err(error) => return Err(RenderedCause::of(&error).into_error_data()),
+                },
+                Err(_) => return Err(ambiguous_model_identifier(&raw)),
+            };
+            Some(name)
+        }
+        None => None,
+    };
     // **Accepting the name is not granting the model.** `view.model(name)` alone would refuse this
     // caller a dictionary-inferred model's own name even though a metric already in `view` discloses
     // it; the second arm widens only WHICH NAMES this call answers to, never what
@@ -175,6 +188,24 @@ where
     // to say so.
     result.structured_content = serde_json::to_value(&listing).ok();
     Ok(result)
+}
+
+/// A raw discovery dataset name that names no model visible to this caller.
+fn unknown_model_identifier(identifier: &str) -> ErrorData {
+    ErrorData::new(
+        ErrorCode::INVALID_PARAMS,
+        format!("this catalog defines no visible model with identifier `{identifier}`"),
+        None,
+    )
+}
+
+/// A raw discovery dataset name that is shared by multiple visible models.
+fn ambiguous_model_identifier(identifier: &str) -> ErrorData {
+    ErrorData::new(
+        ErrorCode::INVALID_PARAMS,
+        format!("the discovery dataset identifier `{identifier}` matches multiple visible models; use a model name"),
+        None,
+    )
 }
 
 /// A `model` argument that parses but names no model this caller may see - whether it does not exist

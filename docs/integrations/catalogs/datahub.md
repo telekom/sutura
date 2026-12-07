@@ -92,7 +92,7 @@ drops every colliding dataset, and a relationship or metric naming a model that 
 dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.
 
-**Which column names are admitted.** A column name may hold a space, be digits-only, start with a
+**Which bound column names are admitted.** A column name may hold a space, be digits-only, start with a
 digit, or hold a Unicode letter - `Zip Code`, `16630` and `1st_visit` all load. A column name is
 still dropped (counted as an unusable column, or refused under `strict: true`) when it holds a
 quote character (`"`, `'`, `` ` ``), a backslash, a `.`, a control character, or one of a named
@@ -169,6 +169,13 @@ and token file.
 queries that reach a discovery-only model refuse with `metadata_only_model`. In a deployment
 with no data sources, enabling `tools.run_sql.enabled` without a source list exposes the tool
 only to return catalog-derived refusals. It cannot execute a statement.
+
+For discovery-only models, the displayed table is the full DataHub dataset name, including
+any dots, hyphens, and instance prefix. Field paths such as `customer.address.city` are
+metadata, not SQL column references. These rules do not change the SQL paths for databases
+explicitly opted in through `database_sources`.
+Discovery-only dataset names are bounded to 1,024 UTF-8 bytes and field paths to 300 bytes;
+values past those display limits are skipped in non-strict mode and refused in strict mode.
 
 To narrow discovery without binding a source, set `platform_scope` on a metadata-only catalog:
 

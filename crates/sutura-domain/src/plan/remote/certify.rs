@@ -213,7 +213,7 @@ fn statement<'d>(
                 .take(index.saturating_add(1))
                 .find(|model| model.name() == relationship.origin_model())
                 .ok_or_else(|| not_a_join(relationship.name()))?;
-            Ok(PlanJoin::hop(relationship, origin.table_name(), target))
+            PlanJoin::hop(relationship, origin.table_name(), target).map_err(|_cause| not_a_join(relationship.name()))
         })
         .collect::<Result<Vec<_>, LegNotCertified>>()?;
     Ok(Statement {

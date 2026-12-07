@@ -78,9 +78,12 @@ pub fn physical_schema(view: &ScopedView<'_>, prose: CatalogProse, budget: usize
 }
 
 fn model_fragment(model: &sutura_domain::catalog::Model, prose: CatalogProse) -> String {
+    let table = model
+        .metadata_name()
+        .map_or_else(|| format!("`{}`", model.table()), |name| code_span(name.as_str()));
     let mut lines = vec![
         format!("\n### Model `{}`", model.name()),
-        format!("- Table: `{}`", model.table()),
+        format!("- Table: {table}"),
         model.source().map_or_else(
             || String::from("- Data source: discovery only (not executable)"),
             |source| format!("- Source: `{source}`"),
@@ -90,13 +93,52 @@ fn model_fragment(model: &sutura_domain::catalog::Model, prose: CatalogProse) ->
         lines.push(String::from("- Description (untrusted catalog prose):"));
         lines.push(quote(model.description()));
     }
+    let tags = model.tags().collect::<Vec<_>>().join(", ");
+    if prose.is_quoted() && !tags.is_empty() {
+        lines.push(String::from("- Tags (untrusted catalog prose):"));
+        lines.push(quote(&tags));
+    }
     for column in model.columns() {
         lines.push(format!("- Column: `{}`", column.name()));
         if prose.is_quoted() && !column.description().is_empty() {
             lines.push(quote(column.description()));
         }
     }
+    for column in model.metadata_columns() {
+        lines.push(format!("- Column path: {}", code_span(column.name().as_str())));
+        if prose.is_quoted()
+            && let Some(description) = column.description().filter(|text| !text.is_empty())
+        {
+            lines.push(quote(description));
+        }
+        let tags = column.tags().collect::<Vec<_>>().join(", ");
+        if prose.is_quoted() && !tags.is_empty() {
+            lines.push(String::from("- Tags (untrusted catalog prose):"));
+            lines.push(quote(&tags));
+        }
+    }
     lines.join("\n")
+}
+
+/// A bounded external name inside an inline code span without allowing its backticks to terminate it.
+fn code_span(value: &str) -> String {
+    let longest = value
+        .chars()
+        .fold((0, 0), |(longest, current), character| {
+            if character == '`' {
+                let current = current + 1;
+                (longest.max(current), current)
+            } else {
+                (longest, 0)
+            }
+        })
+        .0;
+    let delimiter = "`".repeat(longest + 1);
+    if value.starts_with(' ') || value.ends_with(' ') || value.starts_with('`') || value.ends_with('`') {
+        format!("{delimiter} {value} {delimiter}")
+    } else {
+        format!("{delimiter}{value}{delimiter}")
+    }
 }
 
 fn omission_note(names: &[String], total: usize) -> String {

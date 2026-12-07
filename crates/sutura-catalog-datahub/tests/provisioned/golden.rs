@@ -175,7 +175,8 @@ fn carried(golden: &Definitions, rows: &[NotCarried]) -> Result<Definitions, Inc
                     .expect("a model name is a table name")
                     .into()
             } else {
-                model.table().clone()
+                sutura_domain::model::ExecutableModelTable::try_from(model.table().clone())
+                    .expect("the provisioned model has an executable location")
             };
             Model::new(
                 renamed(model.name()),

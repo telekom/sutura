@@ -47,6 +47,24 @@ fn global_tag_urns_are_read_from_the_dataset_aspect() {
 }
 
 #[test]
+fn schema_field_path_and_metadata_remain_keyed_by_the_raw_name_until_binding() {
+    let raw_path = "[version=2.0].[type=struct].address.[type=string].street";
+    let value = json!({
+        "urn": urn("acme.sales.orders"),
+        "schemaMetadata": { "value": { "fields": [{
+            "fieldPath": raw_path,
+            "description": "A street name.",
+            "globalTags": { "value": { "tags": [{ "tag": "urn:li:tag:address" }] } }
+        }] } }
+    });
+    let dataset = harvest(&value, &mut BTreeSet::new()).expect("field metadata is harvested");
+    assert_eq!(dataset.columns(), [raw_path]);
+    let metadata = dataset.column_metadata(raw_path).expect("metadata retains its raw key");
+    assert_eq!(metadata.description(), Some("A street name."));
+    assert_eq!(metadata.tags(), ["address"]);
+}
+
+#[test]
 fn two_datasets_with_one_last_segment_are_both_read() {
     let mut read = BTreeSet::new();
     let sales = harvest(&entity("acme.sales.orders"), &mut read).expect("the first dataset is read");

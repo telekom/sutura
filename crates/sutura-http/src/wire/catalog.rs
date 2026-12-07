@@ -58,6 +58,12 @@ pub struct CatalogBody {
     /// reading names does not have to recognize a sentinel entry as something other than a name.
     #[serde(skip_serializing_if = "is_zero")]
     omitted_metrics_more: usize,
+    /// A queried discovery-only model's exact dataset name and physical metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discovery_model: Option<DiscoveryModelBody>,
+    /// True when the queried discovery model did not fit this body's shared byte bound.
+    #[serde(skip_serializing_if = "is_false")]
+    discovery_model_omitted: bool,
     /// The catalog's own knowledge - glossary, caveats, terms recorded as undefined and worked
     /// examples - as text, the same text the agent surface's `describe_catalog` returns for this
     /// caller.
@@ -224,11 +230,11 @@ impl CatalogBody {
     /// OPEN: it ships the prose of a deployment that asked for none, which is the defect this
     /// function exists to close. A second argument cannot be left out.
     ///
-    /// **`model` narrows `metrics` to the ones tied to that model, nothing else.** Absent, the whole
-    /// view's metrics are rendered, held to [`MAX_CATALOG_LISTING_BYTES`] the same way `sutura-mcp`'s
-    /// physical-schema listing is bounded - this body carries no model's own columns or
-    /// relationships, only the metric descriptions a caller already needs to ask a question, but a
-    /// deployment with an unusually large metric vocabulary can still make that list itself large.
+    /// **`model` narrows `metrics` to the ones tied to that model.** A metadata-only model also
+    /// carries its exact source dataset name, tags and physical columns. Absent, the whole view's
+    /// metrics are rendered, held to [`MAX_CATALOG_LISTING_BYTES`] together with any discovery model
+    /// detail. A model's physical columns appear only when that model was requested,
+    /// and are carried whole or marked `discovery_model_omitted` when the shared bound cannot hold it.
     /// `model` naming nothing this caller may see is this function's caller's own job to refuse
     /// before reaching it - see `crate::routes::v1::catalog::catalog`.
     ///
@@ -260,9 +266,23 @@ impl CatalogBody {
         let quoted = shared.is_quoted();
         let provenance = bundle_body(view.pinned());
         let knowledge = sutura_app::prompt::catalog_knowledge(view, shared);
-        let fixed_cost = serde_json::to_vec(&provenance).map_or(0, |bytes| bytes.len())
+        let base_fixed_cost = serde_json::to_vec(&provenance).map_or(0, |bytes| bytes.len())
             + serde_json::to_string(prose.as_str()).map_or(0, |text| text.len())
             + serde_json::to_string(&knowledge).map_or(0, |text| text.len());
+        let mut discovery_model = model
+            .and_then(|name| view.model(name))
+            .and_then(|model| discovery_model_body(model, quoted));
+        let discovery_model_omitted = discovery_model.as_ref().is_some_and(|body| {
+            base_fixed_cost + serde_json::to_vec(body).map_or(0, |bytes| bytes.len()) + 64 > MAX_CATALOG_LISTING_BYTES
+        });
+        if discovery_model_omitted {
+            discovery_model = None;
+        }
+        let fixed_cost = base_fixed_cost
+            + discovery_model.as_ref().map_or_else(
+                || usize::from(discovery_model_omitted) * 32,
+                |body| serde_json::to_vec(body).map_or(0, |bytes| bytes.len()) + 64,
+            );
         let all_metrics: Vec<MetricBody> = view
             .metrics()
             .filter(|m| model.is_none_or(|name| m.model() == name))
@@ -326,9 +346,61 @@ impl CatalogBody {
             metrics,
             omitted_metrics,
             omitted_metrics_more,
+            discovery_model,
+            discovery_model_omitted,
             knowledge,
         }
     }
+}
+
+/// One discovery-only dataset and its decoded physical fields, included only on a matching model lookup.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct DiscoveryModelBody {
+    name: String,
+    dataset: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    columns: Vec<DiscoveryColumnBody>,
+}
+
+/// One decoded field path from a discovery-only dataset.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct DiscoveryColumnBody {
+    name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+}
+
+fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> Option<DiscoveryModelBody> {
+    let dataset = model.metadata_name()?;
+    let columns = model
+        .columns()
+        .map(|column| DiscoveryColumnBody {
+            name: column.name().as_str().to_owned(),
+            tags: Vec::new(),
+            description: (quoted && !column.description().is_empty()).then(|| column.description().to_owned()),
+        })
+        .chain(model.metadata_columns().iter().map(|column| DiscoveryColumnBody {
+            name: column.name().as_str().to_owned(),
+            tags: column.tags().map(str::to_owned).collect(),
+            description: if quoted {
+                column.description().map(str::to_owned)
+            } else {
+                None
+            },
+        }))
+        .collect();
+    Some(DiscoveryModelBody {
+        name: model.name().as_str().to_owned(),
+        dataset: dataset.as_str().to_owned(),
+        tags: model.tags().map(str::to_owned).collect(),
+        description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
+        columns,
+    })
 }
 
 /// `serde(skip_serializing_if)` for `omitted_metrics_more` - zero means every omitted metric (if
@@ -343,6 +415,14 @@ impl CatalogBody {
 )]
 fn is_zero(count: &usize) -> bool {
     *count == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "signature is fixed by serde's skip_serializing_if contract"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A `model` query parameter that parses but names no model this caller may see - whether it does
@@ -371,6 +451,14 @@ impl UnknownCatalogNameBody {
         Self {
             code: "model_unknown",
             detail: format!("this catalog defines no model called `{name}`"),
+        }
+    }
+
+    /// A valid discovery dataset identifier absent from this caller's visible view.
+    pub(crate) fn of_identifier(identifier: &str) -> Self {
+        Self {
+            code: "model_unknown",
+            detail: format!("this catalog defines no visible model with identifier `{identifier}`"),
         }
     }
 
@@ -576,6 +664,7 @@ mod tests {
 
     use sutura_app::catalog_budget::{MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES};
     use sutura_domain::capabilities::MetadataCapabilities;
+    use sutura_domain::catalog::metadata_bundle;
     use sutura_domain::catalog::{Audience, Definitions, Description, Metric, Model};
     use sutura_domain::knowledge::Knowledge;
     use sutura_domain::measure::{AggregatedColumn, Measure, Term};
@@ -585,6 +674,36 @@ mod tests {
 
     use super::CatalogBody;
     use crate::testing::{column, description, source};
+
+    #[test]
+    fn discovery_model_lookup_returns_raw_dataset_nested_paths_descriptions_and_tags_under_the_bound() {
+        let bundle = metadata_bundle().expect("the discovery fixture builds");
+        let view = ScopedView::everything(&bundle);
+        let model = ModelName::parse("orders").expect("a test model is a model");
+        let body = CatalogBody::of(&view, sutura_config::CatalogProse::Quoted, Some(&model), None, None);
+        let json = serde_json::to_value(&body).expect("the catalog body serializes");
+        assert_eq!(json["discovery_model"]["dataset"], "analytics.marts.orders");
+        assert_eq!(json["discovery_model"]["tags"][0], "commerce");
+        assert_eq!(json["discovery_model"]["description"], "Discovered orders.");
+        assert_eq!(json["discovery_model"]["columns"][0]["name"], "customer.id");
+        assert_eq!(json["discovery_model"]["columns"][0]["description"], "Customer identifier.");
+        assert_eq!(json["discovery_model"]["columns"][0]["tags"][0], "key");
+        assert_eq!(json["discovery_model"]["columns"][1]["name"], "customer.address.city");
+        assert_eq!(json["discovery_model"]["columns"][1]["description"], "Customer city.");
+        assert_eq!(json["discovery_model"]["columns"][1]["tags"][0], "location");
+        assert!(json.get("discovery_model_omitted").is_none(), "{json}");
+        let bytes = serde_json::to_vec(&body).expect("the catalog body serializes").len();
+        assert!(bytes <= MAX_CATALOG_LISTING_BYTES, "response used {bytes} bytes");
+
+        let omitted = CatalogBody::of(&view, sutura_config::CatalogProse::Omitted, Some(&model), None, None);
+        let omitted = serde_json::to_value(omitted).expect("the catalog body serializes");
+        assert!(omitted["discovery_model"].get("description").is_none(), "{omitted}");
+        assert!(
+            omitted["discovery_model"]["columns"][0].get("description").is_none(),
+            "{omitted}"
+        );
+        assert_eq!(omitted["discovery_model"]["columns"][0]["tags"][0], "key");
+    }
 
     /// `count` metrics over one model, each described at `description_bytes` - large enough that a
     /// handful already dwarfs the shared catalog budget, small enough that `count` of them stays

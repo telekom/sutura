@@ -377,7 +377,7 @@ where
             let schema = schemas.of(model.name())?;
             Some(StatementTable::new(
                 source.clone(),
-                model.table().plan_table(),
+                model.table().plan_table().ok()?,
                 dialect,
                 Arc::clone(schema),
             ))

@@ -28,6 +28,10 @@ mod calendar;
 mod collation;
 mod consistency;
 mod datahub_platform;
+#[cfg(feature = "fixtures")]
+mod discovery_fixture;
+#[cfg(feature = "fixtures")]
+pub use discovery_fixture::metadata_bundle;
 mod metric;
 mod pattern;
 mod platform_instance;
@@ -276,14 +280,9 @@ pub struct Model {
 impl Model {
     /// A model over one physical table, wherever that table lives.
     ///
-    /// **`impl Into<ModelTable>` and not `ModelTable`, and that is the compatibility hinge rather
-    /// than a convenience.** `From<TableName>` and `From<QualifiedTable>` both yield
-    /// `ModelTable::Qualified`, so every existing caller - a catalog document naming only a table,
-    /// and every fixture in this workspace - passes a [`TableName`] or a
-    /// [`QualifiedTable`](crate::model::QualifiedTable) and
-    /// compiles unchanged, meaning exactly what it used to. An object-store model is built the same
-    /// way, passing a `ModelTable::ObjectStore` directly. It costs the `const` this constructor used
-    /// to be, which nothing depended on.
+    /// Accepts only an [`ExecutableModelTable`]: the opaque metadata-only location cannot be
+    /// attached to a sourceful model. [`TableName`] and [`QualifiedTable`](crate::model::QualifiedTable)
+    /// convert into that wrapper; object-store models use its `object_store` constructor.
     ///
     /// **`columns` takes anything a [`Column`] comes from, not a `Vec<Column>`.** A
     /// `BTreeSet<ColumnName>` is still what most callers here have, and [`Column`]'s `From<ColumnName>`
@@ -294,7 +293,7 @@ impl Model {
     pub fn new<C>(
         name: ModelName,
         source: SourceName,
-        table: impl Into<ModelTable>,
+        table: impl Into<crate::model::ExecutableModelTable>,
         columns: impl IntoIterator<Item = C>,
         description: Description,
     ) -> Self
@@ -304,7 +303,7 @@ impl Model {
         Self {
             name,
             source: Some(source),
-            table: table.into(),
+            table: table.into().into_model_table(),
             columns: columns
                 .into_iter()
                 .map(Into::into)
@@ -428,6 +427,24 @@ impl Model {
         &self.table
     }
 
+    /// The original dataset name for a discovery-only model.
+    #[inline]
+    pub const fn metadata_name(&self) -> Option<&crate::model::MetadataName> {
+        self.table.as_metadata_only_name()
+    }
+
+    /// Field paths retained outside queryable column identifiers.
+    #[inline]
+    pub fn metadata_columns(&self) -> &[crate::model::MetadataColumn] {
+        self.table.metadata_columns()
+    }
+
+    /// One exact metadata field path, if retained.
+    #[inline]
+    pub fn metadata_column(&self, name: &str) -> Option<&crate::model::MetadataColumn> {
+        self.metadata_columns().iter().find(|column| column.name().as_str() == name)
+    }
+
     /// The table's own name, without whatever sits above it.
     #[inline]
     pub const fn table_name(&self) -> &TableName {
@@ -461,6 +478,12 @@ impl Model {
     #[inline]
     pub fn has_column(&self, column: &ColumnName) -> bool {
         self.columns.contains_key(column)
+            || (self.source.is_none()
+                && self
+                    .table
+                    .metadata_columns()
+                    .iter()
+                    .any(|field| field.name().as_str() == column.as_str()))
     }
 }
 

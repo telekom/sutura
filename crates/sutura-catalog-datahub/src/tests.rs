@@ -20,6 +20,7 @@ use crate::document::{
 };
 use crate::{AspectReader, DataHubCatalog, DataHubError, SkipReason};
 
+mod metadata_only_names;
 mod object_store;
 mod report_bounds;
 mod scope_filters;

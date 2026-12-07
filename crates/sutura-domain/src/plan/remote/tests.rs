@@ -346,8 +346,11 @@ fn revenue_leg(sender: &PinnedDefinitions) -> (LegPlan, Vec<ParamValue>) {
     let leg = LegPlan::Fact {
         source: source("sales"),
         metric: planned(sender, "revenue"),
-        tables: StatementTables::parse(orders_path(), vec![PlanJoin::hop(relationship, &table("orders"), channels)])
-            .expect("two tables"),
+        tables: StatementTables::parse(
+            orders_path(),
+            vec![PlanJoin::hop(relationship, &table("orders"), channels).expect("bound target model")],
+        )
+        .expect("two tables"),
         bucket: PlanBucket::new(ResultLabel::bucket(), Grain::Month, col("orders", "order_date")),
         keys: vec![
             PlanKey::new(
@@ -382,7 +385,7 @@ fn region_leg(sender: &PinnedDefinitions) -> (LegPlan, Vec<ParamValue>) {
         metric: planned(sender, "revenue"),
         table: StatementTables::parse(
             table("customers"),
-            vec![PlanJoin::hop(relationship, &table("customers"), regions)],
+            vec![PlanJoin::hop(relationship, &table("customers"), regions).expect("bound target model")],
         )
         .expect("two tables"),
         keys: vec![
@@ -419,7 +422,7 @@ fn refund_leg(sender: &PinnedDefinitions) -> (LegPlan, Vec<ParamValue>) {
         metric: planned(sender, "net_revenue"),
         tables: StatementTables::parse(
             table("refunds"),
-            vec![PlanJoin::hop(relationship, &table("refunds"), calendar)],
+            vec![PlanJoin::hop(relationship, &table("refunds"), calendar).expect("bound target model")],
         )
         .expect("two tables"),
         bucket: PlanBucket::new(ResultLabel::bucket(), Grain::Month, col("calendar", "order_date")),

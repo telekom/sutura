@@ -57,6 +57,7 @@ mod bounds;
 // describe_catalog/CatalogBody) rather than a query answer's - `pub` because both `sutura-mcp` and
 // `sutura-http` depend on this crate and need the same selector, not a copy each.
 pub mod catalog_budget;
+pub mod catalog_lookup;
 
 // The application-facing interface a transport consumes, with the ports' generics erased: a
 // DRIVING port and its one implementor. The argument for it being here rather than in `sutura-http`

@@ -1,11 +1,11 @@
 Claim-Cell-File: crates/sutura-mcp/src/server/tests.rs
 --- a/crates/sutura-mcp/src/wire/catalog.rs
 +++ b/crates/sutura-mcp/src/wire/catalog.rs
-@@ -75,7 +75,6 @@
+@@ -83,7 +83,6 @@
  /// terms recorded as undefined it carries) and the deployment operator's instructions - neither is
  /// scoped to one model or metric, so none of these arguments narrow them.
  #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 -#[serde(deny_unknown_fields)]
  pub struct DescribeCatalogArgs {
-     /// The model's own name - the same identifier its physical schema prints as `model <name>`.
-     /// Omit it for the whole catalog. Mutually exclusive with `metric`, `model_prefix` and `names`.
+     /// A model's canonical name or its exact raw discovery dataset name. Canonical names take
+     /// precedence; ambiguous raw names are refused. Omit it for the whole catalog. Mutually

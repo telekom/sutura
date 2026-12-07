@@ -39,6 +39,11 @@ struct ModelAndMetricTogether;
 #[error("`names` is mutually exclusive with `model` and `metric`")]
 struct NamesIncompatibleWithModelOrMetric;
 
+/// A raw discovery dataset identifier matched more than one visible model.
+#[derive(Debug, thiserror::Error)]
+#[error("the discovery dataset identifier matches more than one visible model; use a model name")]
+struct AmbiguousModelIdentifier;
+
 /// `model_prefix` given alongside `model` or `metric` - both already narrow to one name or one
 /// metric, so a prefix on top of either names nothing new.
 #[derive(Debug, thiserror::Error)]
@@ -65,9 +70,9 @@ struct EmptyModelPrefix;
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CatalogQuery {
-    /// The model's own name - the same identifier its physical schema prints as `model <name>`, on
-    /// the one transport that prints physical schema. Omit it for the whole catalog. Mutually
-    /// exclusive with `metric`.
+    /// The model's canonical name or exact raw discovery dataset name. A model's own name takes
+    /// precedence if both identifiers match; ambiguous raw names are refused. Omit it for the whole
+    /// catalog. Mutually exclusive with `metric`.
     model: Option<String>,
     /// One metric's own name, to read back exactly that metric's entry - the way to read back a
     /// single metric a previous, byte-bounded listing named but left out in `omitted_metrics`. Omit
@@ -87,7 +92,8 @@ pub(crate) struct CatalogQuery {
 /// The metrics this catalog defines, and its knowledge as this caller may see it, with the version
 /// and digest that identify the snapshot.
 ///
-/// `model` narrows the answer to one named model's own metrics - mirroring `sutura-mcp`'s
+/// `model` accepts a canonical model name or an exact raw discovery dataset name, and narrows the
+/// answer to one model's own metrics and discovery metadata where available - mirroring `sutura-mcp`'s
 /// `describe_catalog(model: ...)`, `crate::openapi::tests::both_transports_describe_the_same_tools`'s
 /// reason to exist. `metric` narrows to one metric's own entry instead - the way to read back a
 /// single metric a previous listing named in `omitted_metrics` but left out. Give at most one of
@@ -215,11 +221,23 @@ pub(crate) async fn catalog(
         };
     }
     let model = match query.model {
-        Some(raw) => match ModelName::parse(&raw) {
-            Ok(name) => Some(name),
-            Err(error) => {
+        Some(raw) => match sutura_app::catalog_lookup::visible_model_by_identifier(&view, &raw) {
+            Ok(Some(model)) => Some(model.name().clone()),
+            Ok(None) => match ModelName::parse(&raw) {
+                Ok(name) => Some(name),
+                Err(_) if sutura_domain::model::MetadataName::parse(&raw).is_ok() => {
+                    return UnknownCatalogNameBody::of_identifier(&raw).into_response();
+                }
+                Err(error) => {
+                    return Failure::NotAQuestion {
+                        detail: Detail::of(&error),
+                    }
+                    .into_response();
+                }
+            },
+            Err(_) => {
                 return Failure::NotAQuestion {
-                    detail: Detail::of(&error),
+                    detail: Detail::of(&AmbiguousModelIdentifier),
                 }
                 .into_response();
             }

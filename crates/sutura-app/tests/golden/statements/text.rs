@@ -572,7 +572,8 @@ pub(super) fn with_disjoint_policy(
                 } else {
                     model.source().cloned().expect("fixture model is bound")
                 },
-                model.table().clone(),
+                sutura_domain::model::ExecutableModelTable::try_from(model.table().clone())
+                    .expect("the golden text model has an executable location"),
                 columns,
                 Description::parse(model.description()).expect("a bounded fixture description"),
             )

@@ -266,8 +266,11 @@ impl PlanJoin {
     /// One definition for the splitter and for a node that receives a leg naming only the
     /// relationship: two copies of "one join per hop, the origin columns qualified by the table the
     /// hop starts at" is how one of them came to be qualified by the metric's table instead.
-    #[must_use]
-    pub fn hop(relationship: &Relationship, origin: &TableName, target: &Model) -> Self {
+    pub fn hop(
+        relationship: &Relationship,
+        origin: &TableName,
+        target: &Model,
+    ) -> Result<Self, crate::model::NonExecutableModelTable> {
         let target_table = target.table_name();
         let keys = relationship.keys().map(|key| match key {
             JoinKey::Equal { origin: o, target: t } => PlanJoinKey::Equal {
@@ -289,12 +292,12 @@ impl PlanJoin {
         // relationship is always a `FROM`-clause path - `Definitions::assemble`'s
         // `RelationshipObjectStoreModel` check refuses any other kind on either end before a
         // `Relationship` can exist at all.
-        Self::new(
+        Ok(Self::new(
             relationship.name().clone(),
-            target.table().plan_table(),
+            target.table().plan_table()?,
             relationship.join_type(),
             keys,
-        )
+        ))
     }
 }
 

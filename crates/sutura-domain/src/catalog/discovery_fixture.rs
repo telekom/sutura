@@ -1,0 +1,49 @@
+//! Shared test fixture for discovery metadata on both transports.
+
+use crate::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+use crate::catalog::{Column, Definitions, Description, Model};
+use crate::knowledge::{Knowledge, KnowledgeCapabilities};
+use crate::model::{MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable, SourceName, TableName};
+use crate::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
+
+type FixtureError = Box<dyn core::error::Error + Send + Sync>;
+
+/// A discovery-only model with nested fields and annotations.
+pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
+    let source = SourceName::parse("metadata")?;
+    let model = Model::discovery_only(
+        ModelName::parse("orders")?,
+        ModelTable::MetadataOnly {
+            name: TableName::parse("orders")?,
+            dataset_name: MetadataName::parse("analytics.marts.orders")?,
+            metadata_columns: vec![
+                MetadataColumn::new(
+                    MetadataColumnName::parse("customer.id")?,
+                    Some(String::from("Customer identifier.")),
+                    vec![String::from("key")],
+                ),
+                MetadataColumn::new(
+                    MetadataColumnName::parse("customer.address.city")?,
+                    Some(String::from("Customer city.")),
+                    vec![String::from("location")],
+                ),
+            ],
+        },
+        Vec::<Column>::new(),
+        Description::parse("Discovered orders.")?,
+    )
+    .with_tags([String::from("commerce")]);
+    let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new())?;
+    let capabilities = MetadataCapabilities::of(
+        DefinitionCapabilities::of([DefinitionKind::Structure])
+            .and_may_provide([DefinitionKind::Descriptions, DefinitionKind::Relationships]),
+        KnowledgeCapabilities::none(),
+    );
+    let pinned = PinnedDefinitions::pin(
+        DefinitionVersion::parse("metadata-1")?,
+        definitions,
+        Knowledge::none(),
+        ContributionManifest::single(source, Contribution::of(capabilities)),
+    )?;
+    Ok(pinned)
+}

@@ -164,6 +164,17 @@ pub(super) fn executable_source(
         .ok_or_else(|| PlanError::Refused(RefusalReason::MetadataOnlyModel { metric: metric.clone() }))
 }
 
+/// A metadata-only location cannot enter a `FROM` or `JOIN` clause.
+pub(super) fn executable_table(
+    model: &sutura_domain::catalog::Model,
+    metric: &MetricName,
+) -> Result<sutura_domain::model::QualifiedTable, PlanError> {
+    model
+        .table()
+        .plan_table()
+        .map_err(|_cause| PlanError::Refused(RefusalReason::MetadataOnlyModel { metric: metric.clone() }))
+}
+
 impl From<RefusalReason> for PlanError {
     fn from(reason: RefusalReason) -> Self {
         Self::Refused(reason)
@@ -268,7 +279,7 @@ pub(crate) fn plan_resolved(resolved: &Resolved<'_>, ceilings: PlanCeilings) -> 
 fn one_statement(resolved: &Resolved<'_>) -> bool {
     let whole = &resolved.whole;
     let first = paths(whole);
-    Lookups::of(whole).is_empty()
+    Lookups::of(whole).is_ok_and(|lookups| lookups.is_empty())
         && cross_model_term(whole).is_none()
         && resolved.per_metric.iter().all(|each| {
             each.model.name() == whole.model.name()
@@ -298,7 +309,9 @@ fn prechecked<'r, 'a>(resolution: &'r Resolution<'a>) -> Prechecked<'r, 'a> {
             metric: resolution.metric.name().clone(),
         });
     };
-    let lookups = Lookups::of(resolution);
+    let lookups = Lookups::of(resolution).map_err(|_cause| RefusalReason::MetadataOnlyModel {
+        metric: resolution.metric.name().clone(),
+    })?;
     // `telekom/sutura#780`: a cross-model ratio plans as two fact statements joined above, both
     // bucketed through the metric's shared calendar - a conformed time dimension each fact joins
     // inside its own statement. Every shape that cannot be built that way is refused here by name,
@@ -360,12 +373,14 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
     // dataset and project included, where the model declares them. `own_table` is the bare name, which
     // is what every column is qualified by: `FROM a.b.c` gives the reference an implicit alias of `c`
     // in all five dialects rendered for, so a `PlanColumn` holds `c` and never the path.
-    let own_path = model.table().plan_table();
+    let own_path = executable_table(model, resolution.metric.name())?;
     let own_table = model.table_name();
 
     // Every hop of every chain the question reaches - see `chain_joins`. `mono_plan` is dispatched
     // only for a question with no remote dimension at all, so no chain stops short here.
-    let joins = chain_joins(resolution, own_table);
+    let joins = chain_joins(resolution, own_table).map_err(|_cause| RefusalReason::MetadataOnlyModel {
+        metric: resolution.metric.name().clone(),
+    })?;
 
     let time_column = PlanColumn::new(own_table.clone(), resolution.metric.time_column().clone());
 
