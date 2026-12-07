@@ -102,7 +102,12 @@ fn avro_field_metadata_follows_raw_paths_and_collisions_keep_the_raw_names() {
     let dataset = DatasetAspect::new(
         String::from("warehouse.sales.customers"),
         String::from("oracle"),
-        vec![interleaved.to_owned(), key_id.to_owned(), value_id.to_owned()],
+        vec![
+            interleaved.to_owned(),
+            key_id.to_owned(),
+            value_id.to_owned(),
+            String::from("key.id"),
+        ],
         String::from("A discovered dataset."),
     )
     .with_column_metadata([
@@ -132,11 +137,14 @@ fn avro_field_metadata_follows_raw_paths_and_collisions_keep_the_raw_names() {
     let columns = table["metadata_columns"]
         .as_array()
         .expect("the discovery fields are retained");
-    assert_eq!(columns.len(), 3);
+    assert_eq!(columns.len(), 4);
+    // The existing literal `key.id` still collides after qualification. Only that residual
+    // collision falls back to raw names, while the value side keeps its decoded spelling.
+    assert!(columns.iter().any(|column| column["name"] == "key.id"));
     for (name, description) in [
         ("address.street", "Street name."),
         (key_id, "Primary identifier."),
-        (value_id, "Value identifier."),
+        ("id", "Value identifier."),
     ] {
         let column = columns
             .iter()
@@ -144,4 +152,40 @@ fn avro_field_metadata_follows_raw_paths_and_collisions_keep_the_raw_names() {
             .expect("decoded paths and distinct raw names remain visible");
         assert_eq!(column["description"], description);
     }
+}
+
+#[test]
+fn avro_key_and_value_collisions_use_bounded_display_names() {
+    let deep = format!(
+        "[version=2.0].[key=True].[type=Event].[type=array].[type={}].CONTACTS.[type={}].MEDIUM.[type={}].ADDRESS.[type=string].ID",
+        "A".repeat(70),
+        "B".repeat(70),
+        "C".repeat(70),
+    );
+    let value = deep.replace("[key=True].", "");
+    assert!(deep.len() > sutura_domain::model::MAX_METADATA_COLUMN_LEN);
+    assert!(value.len() > sutura_domain::model::MAX_METADATA_COLUMN_LEN);
+    let catalog = over(Snapshot::new(
+        vec![dataset("orders", &[&deep, &value], "Orders.")],
+        Vec::new(),
+        Vec::new(),
+    ))
+    .with_metadata_only(true);
+    let pinned = catalog.load().expect("decoded display names are within the metadata bound");
+    let model = pinned.definitions().models().values().next().expect("the model is present");
+    let names = model
+        .metadata_columns()
+        .iter()
+        .map(|column| column.name().to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        names,
+        [
+            "key.CONTACTS.MEDIUM.ADDRESS.ID".to_owned(),
+            "CONTACTS.MEDIUM.ADDRESS.ID".to_owned(),
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert!(catalog.last_report().is_none_or(|report| report.is_empty()));
 }

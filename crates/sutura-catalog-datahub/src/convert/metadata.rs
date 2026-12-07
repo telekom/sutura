@@ -47,12 +47,28 @@ pub(super) fn convert_metadata_table(
             (raw, display)
         })
         .collect();
-    let mut counts = BTreeMap::<String, usize>::new();
+    let mut decoded_counts = BTreeMap::<String, usize>::new();
     for (_, display) in &decoded {
+        *decoded_counts.entry(display.clone()).or_default() += 1;
+    }
+    let displayed: Vec<_> = decoded
+        .into_iter()
+        .map(|(raw, display)| {
+            let display = if decoded_counts.get(&display).copied().unwrap_or_default() > 1 && crate::avro_field_path::is_key(raw)
+            {
+                format!("key.{display}")
+            } else {
+                display
+            };
+            (raw, display)
+        })
+        .collect();
+    let mut counts = BTreeMap::<String, usize>::new();
+    for (_, display) in &displayed {
         *counts.entry(display.clone()).or_default() += 1;
     }
-    let mut metadata_columns = Vec::with_capacity(decoded.len());
-    for (raw, display) in decoded {
+    let mut metadata_columns = Vec::with_capacity(displayed.len());
+    for (raw, display) in displayed {
         let display = if counts.get(&display).copied().unwrap_or_default() > 1 {
             raw.as_str()
         } else {
@@ -79,8 +95,22 @@ pub(super) fn convert_metadata_table(
         let field_metadata = dataset.column_metadata(raw);
         let description = field_metadata
             .and_then(document::ColumnMetadata::description)
-            .and_then(|raw| Description::parse(raw).ok())
-            .map(|description| description.as_str().to_owned());
+            .and_then(|text| {
+                Description::parse(text).map_or_else(
+                    |_| {
+                        skips.push(Skip::dataset(
+                            format!("{subject}.{raw}"),
+                            dataset,
+                            Some(ElementPath::new(raw.clone())),
+                            SkipReason::InvalidColumnDescription {
+                                column: ElementPath::new(raw.clone()),
+                            },
+                        ));
+                        None
+                    },
+                    |description| Some(description.as_str().to_owned()),
+                )
+            });
         let tags = field_metadata
             .into_iter()
             .flat_map(document::ColumnMetadata::tags)

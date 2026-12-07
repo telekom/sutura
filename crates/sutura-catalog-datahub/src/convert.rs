@@ -625,7 +625,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                         dataset,
                         Some(ElementPath::new(column_name.as_str())),
                         SkipReason::InvalidColumnDescription {
-                            column: column_name.clone(),
+                            column: ElementPath::new(column_name.as_str()),
                         },
                     ));
                     // A column's description is the only thing `from_metadata` can refuse (see
