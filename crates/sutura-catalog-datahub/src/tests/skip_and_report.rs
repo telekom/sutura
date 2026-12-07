@@ -312,6 +312,7 @@ fn opted_in_bigquery_databases_bind_exact_ids_and_leave_others_discovery_only() 
         "project_a.shared.orders",
         "project_b.shared.orders",
         "prod.project_c.shared.orders",
+        "test.project_c.shared.orders",
     ]
     .into_iter()
     .map(|table| dataset(table, &["amount"], "orders"))
@@ -341,12 +342,17 @@ fn opted_in_bigquery_databases_bind_exact_ids_and_leave_others_discovery_only() 
             .source(),
         Some(&bound)
     );
-    assert!(
-        models
+    for raw in ["project_b.shared.orders", "test.project_c.shared.orders"] {
+        let discovery = models
             .values()
-            .any(|model| { model.table().as_qualified() == Some(&table("project_b.shared.orders")) && model.source().is_none() }),
-        "same dataset name in another project keeps discovery mode and never uses the platform default"
-    );
+            .find(|model| model.table().to_string() == raw)
+            .expect("an unmapped database keeps the complete dataset name");
+        assert!(
+            discovery.source().is_none(),
+            "unmapped datasets never use the platform default"
+        );
+        assert!(discovery.table().as_qualified().is_none(), "discovery paths cannot enter SQL");
+    }
     assert!(
         models.values().any(|model| {
             model.table().as_qualified() == Some(&table("project_c.shared.orders")) && model.source() == Some(&bound)
@@ -457,5 +463,39 @@ fn strict_mode_on_an_unmapped_platform_instance_names_the_instance_and_urn() {
                     && instance == "warehouse1"
         ),
         "{error:?}"
+    );
+}
+
+#[test]
+fn discovery_only_metrics_keep_their_declared_fields_without_a_sql_table() {
+    let catalog = over(corpus()).with_metadata_only(true);
+    let pinned = catalog
+        .load()
+        .expect("the discovery metric and its relationship are retained");
+    assert_eq!(pinned.definitions().metrics().len(), 1);
+    assert_eq!(pinned.definitions().relationships().len(), 1);
+    assert_eq!(pinned.definitions().models().len(), 2);
+    for model in pinned.definitions().models().values() {
+        assert!(model.source().is_none());
+        assert!(model.table().as_qualified().is_none());
+    }
+}
+
+#[test]
+fn metadata_only_reports_fields_beyond_its_own_display_limit() {
+    let long = "x".repeat(75);
+    let oversize = "x".repeat(301);
+    let snapshot = Snapshot::new(
+        vec![dataset("fct_order", &["id", &long, &oversize], "Discovery orders.")],
+        Vec::new(),
+        Vec::new(),
+    );
+    let catalog = over(snapshot.clone()).with_metadata_only(true);
+    catalog.load().expect("the valid fields keep the discovered model");
+    let report = catalog.last_report().expect("an oversize field is reported");
+    assert_eq!(report.counts().get("invalid_column"), Some(&1));
+    assert!(
+        over(snapshot).with_metadata_only(true).with_strict(true).load().is_err(),
+        "strict discovery refuses a field beyond the display bound"
     );
 }

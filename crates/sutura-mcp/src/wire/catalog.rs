@@ -11,6 +11,8 @@
 //! `DescribeCatalogArgs` - `schemars` puts a root doc comment into the schema's `description`, which
 //! is text a MODEL reads.
 
+use std::fmt::Write as _;
+
 use sutura_app::catalog_budget::{MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, fill_to_budget, omission_reserve};
 use sutura_app::prompt::CatalogProse;
 use sutura_domain::model::{Grain, MetricName, ModelName};
@@ -85,8 +87,9 @@ use super::{ProvenanceContent, bundle_content};
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DescribeCatalogArgs {
-    /// The model's own name - the same identifier its physical schema prints as `model <name>`.
-    /// Omit it for the whole catalog. Mutually exclusive with `metric`, `model_prefix` and `names`.
+    /// A model's canonical name or its exact raw discovery dataset name. Canonical names take
+    /// precedence; ambiguous raw names are refused. Omit it for the whole catalog. Mutually
+    /// exclusive with `metric`, `model_prefix` and `names`.
     model: Option<String>,
     /// One metric's own name, to read back exactly that metric's entry - nothing about its model's
     /// physical schema. Omit it for the whole catalog. Mutually exclusive with `model`,
@@ -258,6 +261,8 @@ pub struct ColumnContent {
     name: String,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -656,22 +661,32 @@ fn model_text(model: &ModelContent) -> String {
     let mut out = String::from("\n\nmodel ");
     out.push_str(&model.name);
     out.push_str(" (table ");
-    out.push_str(&model.table);
+    if model.source.is_none() {
+        let _written = write!(out, "{:?}", model.table);
+    } else {
+        out.push_str(&model.table);
+    }
     out.push_str(", source ");
     out.push_str(model.source.as_deref().unwrap_or("discovery only"));
-    if !model.tags.is_empty() {
-        out.push_str(", tags ");
-        out.push_str(&model.tags.join(", "));
-    }
     out.push(')');
+    if !model.tags.is_empty() {
+        push_prose(&mut out, &model.tags.join(", "), "tags (untrusted catalog prose):");
+    }
     if let Some(description) = model.description.words() {
         push_prose(&mut out, description, "  description:");
     }
     for column in &model.columns {
         out.push_str("\n  column ");
-        out.push_str(&column.name);
+        if model.source.is_none() {
+            let _written = write!(out, "{:?}", column.name);
+        } else {
+            out.push_str(&column.name);
+        }
         if let Some(description) = column.description.words() {
             push_prose(&mut out, description, "    description:");
+        }
+        if !column.tags.is_empty() {
+            push_prose(&mut out, &column.tags.join(", "), "    tags (untrusted catalog prose):");
         }
     }
     for relationship in &model.relationships {
@@ -972,3 +987,7 @@ mod tests {
 
 #[cfg(test)]
 mod relationships;
+
+#[cfg(test)]
+#[path = "catalog/discovery_tests.rs"]
+mod discovery_tests;

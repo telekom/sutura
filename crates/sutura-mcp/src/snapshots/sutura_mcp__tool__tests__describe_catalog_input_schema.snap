@@ -23,7 +23,7 @@ expression: "canonical(&serde_json::Value::Object(input_schema(capability)), 0)"
       ]
     },
     "model": {
-      "description": "The model's own name - the same identifier its physical schema prints as `model <name>`.\nOmit it for the whole catalog. Mutually exclusive with `metric`, `model_prefix` and `names`.",
+      "description": "A model's canonical name or its exact raw discovery dataset name. Canonical names take\nprecedence; ambiguous raw names are refused. Omit it for the whole catalog. Mutually\nexclusive with `metric`, `model_prefix` and `names`.",
       "type": [
         "string",
         "null"

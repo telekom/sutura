@@ -28,6 +28,10 @@ mod calendar;
 mod collation;
 mod consistency;
 mod datahub_platform;
+#[cfg(feature = "fixtures")]
+mod discovery_fixture;
+#[cfg(feature = "fixtures")]
+pub use discovery_fixture::metadata_bundle;
 mod metric;
 mod pattern;
 mod platform_instance;
@@ -276,14 +280,9 @@ pub struct Model {
 impl Model {
     /// A model over one physical table, wherever that table lives.
     ///
-    /// **`impl Into<ModelTable>` and not `ModelTable`, and that is the compatibility hinge rather
-    /// than a convenience.** `From<TableName>` and `From<QualifiedTable>` both yield
-    /// `ModelTable::Qualified`, so every existing caller - a catalog document naming only a table,
-    /// and every fixture in this workspace - passes a [`TableName`] or a
-    /// [`QualifiedTable`](crate::model::QualifiedTable) and
-    /// compiles unchanged, meaning exactly what it used to. An object-store model is built the same
-    /// way, passing a `ModelTable::ObjectStore` directly. It costs the `const` this constructor used
-    /// to be, which nothing depended on.
+    /// A metadata-only table never receives a source binding, even when passed to this
+    /// constructor. An adapter that needs to reject such input before construction can parse
+    /// it as an [`ExecutableModelTable`](crate::model::ExecutableModelTable).
     ///
     /// **`columns` takes anything a [`Column`] comes from, not a `Vec<Column>`.** A
     /// `BTreeSet<ColumnName>` is still what most callers here have, and [`Column`]'s `From<ColumnName>`
@@ -301,20 +300,11 @@ impl Model {
     where
         C: Into<Column>,
     {
-        Self {
-            name,
-            source: Some(source),
-            table: table.into(),
-            columns: columns
-                .into_iter()
-                .map(Into::into)
-                .map(|column: Column| (column.name.clone(), column))
-                .collect(),
-            primary_key: BTreeSet::new(),
-            tags: BTreeSet::new(),
-            description,
-            audience: None,
+        let mut model = Self::discovery_only(name, table, columns, description);
+        if model.table.as_metadata_only_name().is_none() {
+            model.source = Some(source);
         }
+        model
     }
 
     /// A physical model discovered for catalog browsing, with no executable data source.
@@ -428,6 +418,24 @@ impl Model {
         &self.table
     }
 
+    /// The original dataset name for a discovery-only model.
+    #[inline]
+    pub const fn metadata_name(&self) -> Option<&crate::model::MetadataName> {
+        self.table.as_metadata_only_name()
+    }
+
+    /// Field paths retained outside queryable column identifiers.
+    #[inline]
+    pub fn metadata_columns(&self) -> &[crate::model::MetadataColumn] {
+        self.table.metadata_columns()
+    }
+
+    /// One exact metadata field path, if retained.
+    #[inline]
+    pub fn metadata_column(&self, name: &str) -> Option<&crate::model::MetadataColumn> {
+        self.metadata_columns().iter().find(|column| column.name().as_str() == name)
+    }
+
     /// The table's own name, without whatever sits above it.
     #[inline]
     pub const fn table_name(&self) -> &TableName {
@@ -461,6 +469,12 @@ impl Model {
     #[inline]
     pub fn has_column(&self, column: &ColumnName) -> bool {
         self.columns.contains_key(column)
+            || (self.source.is_none()
+                && self
+                    .table
+                    .metadata_columns()
+                    .iter()
+                    .any(|field| field.name().as_str() == column.as_str()))
     }
 }
 

@@ -8,7 +8,7 @@
 //! relationships a statement joins through, columns, a grain, and the metric a fact leg measures
 //! or a lookup leg reads a dimension of, with that metric's digest. It carries no join key, join type, joined table or statement: the
 //! receiver writes each join from its own relationship
-//! ([`PlanJoin::hop`](crate::plan::PlanJoin::hop)), so a sender cannot make the receiver join on a
+//! ([`PlanJoin::try_hop`](crate::plan::PlanJoin::try_hop)), so a sender cannot make the receiver join on a
 //! pair of columns the receiver never declared. Parameter values are not in it either - they
 //! travel beside it as the Arrow batch the ADR decides - so `parse` takes them as an argument and
 //! [`PlanBindings::parse`](crate::plan::PlanBindings::parse) holds the pair coherent.

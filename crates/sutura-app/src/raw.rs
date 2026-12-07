@@ -278,10 +278,11 @@ where
         .models()
         .filter(|model| model.source().is_none())
         .filter_map(|model| {
-            model
-                .table()
-                .as_qualified()
-                .map(|table| MetadataOnlyTable::new(model.name().clone(), table.clone()))
+            let name = model
+                .metadata_name()
+                .map(|name| name.as_str().to_owned())
+                .or_else(|| model.table().as_qualified().map(ToString::to_string))?;
+            Some(MetadataOnlyTable::new(model.name().clone(), name))
         })
         .collect();
     let question = StatementQuestion::new(statement, &tables, scope.federation_allowed, working_set_bytes, deadline)
@@ -377,7 +378,7 @@ where
             let schema = schemas.of(model.name())?;
             Some(StatementTable::new(
                 source.clone(),
-                model.table().plan_table(),
+                model.table().plan_table().ok()?,
                 dialect,
                 Arc::clone(schema),
             ))

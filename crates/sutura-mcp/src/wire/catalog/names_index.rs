@@ -15,6 +15,26 @@ use crate::wire::{ProvenanceContent, bundle_content};
 pub(super) struct ModelNameEntry {
     name: String,
     table: String,
+    #[serde(skip)]
+    discovery: bool,
+}
+
+impl ModelNameEntry {
+    fn of(model: &sutura_domain::catalog::Model) -> Self {
+        Self {
+            name: String::from(model.name().as_str()),
+            table: model.table().to_string(),
+            discovery: model.metadata_name().is_some(),
+        }
+    }
+
+    fn table_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.discovery {
+            std::borrow::Cow::Owned(format!("{:?}", self.table))
+        } else {
+            std::borrow::Cow::Borrowed(&self.table)
+        }
+    }
 }
 
 /// One metric's name and owning model, as a `names: true` index entry - the metrics-side sibling of
@@ -30,15 +50,11 @@ pub(super) struct MetricNameEntry {
 /// The real rendering cost of one [`ModelNameEntry`] - derived, not guessed: the structured half
 /// serializes the entry itself (plus one byte for the list separator `,`), and the text half is
 /// exactly the line [`NamesIndexContent::as_text`] pushes per model - `\n  <name> (table <table>)`,
-/// i.e. `name.len() + table.len() + 12`.
+/// i.e. `name.len() + table_text.len() + 12`.
 fn model_entry_cost(model: &sutura_domain::catalog::Model) -> usize {
-    let table = model.table().to_string();
-    let entry = ModelNameEntry {
-        name: String::from(model.name().as_str()),
-        table: table.clone(),
-    };
+    let entry = ModelNameEntry::of(model);
     let structured = serde_json::to_vec(&entry).map_or(0, |bytes| bytes.len()) + 1;
-    let text = model.name().as_str().len() + table.len() + 12;
+    let text = entry.name.len() + entry.table_text().len() + 12;
     structured + text
 }
 
@@ -145,13 +161,7 @@ impl NamesIndexContent {
                 |model| String::from(model.name().as_str()),
             );
             let spent: usize = page.iter().map(|model| model_entry_cost(model)).sum();
-            let names = page
-                .into_iter()
-                .map(|model| ModelNameEntry {
-                    name: String::from(model.name().as_str()),
-                    table: model.table().to_string(),
-                })
-                .collect();
+            let names = page.into_iter().map(ModelNameEntry::of).collect();
             (names, next, spent)
         } else {
             (Vec::new(), None, 0_usize)
@@ -238,7 +248,7 @@ impl NamesIndexContent {
             out.push_str("\n  ");
             out.push_str(&entry.name);
             out.push_str(" (table ");
-            out.push_str(&entry.table);
+            out.push_str(&entry.table_text());
             out.push(')');
         }
         out.push_str("\n\nmetric names (paged index; names only, nothing else):");
@@ -285,7 +295,9 @@ pub(super) fn physical_schema_candidates(
     ) -> ModelContent {
         ModelContent {
             name: String::from(model.name().as_str()),
-            table: model.table().to_string(),
+            table: model
+                .metadata_name()
+                .map_or_else(|| model.table().to_string(), ToString::to_string),
             source: model.source().map(|source| String::from(source.as_str())),
             tags: model.tags().map(str::to_owned).collect(),
             relationships: relationships.remove(model.name()).unwrap_or_default(),
@@ -295,7 +307,13 @@ pub(super) fn physical_schema_candidates(
                 .map(|column| ColumnContent {
                     name: String::from(column.name().as_str()),
                     description: Carried::under(prose, column.description()),
+                    tags: Vec::new(),
                 })
+                .chain(model.metadata_columns().iter().map(|column| ColumnContent {
+                    name: String::from(column.name().as_str()),
+                    description: Carried::under_optional(prose, column.description()),
+                    tags: column.tags().map(str::to_owned).collect(),
+                }))
                 .collect(),
         }
     }

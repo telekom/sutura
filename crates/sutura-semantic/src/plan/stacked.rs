@@ -28,7 +28,7 @@ pub(crate) fn plan_resolved(resolved: &Resolved<'_>) -> Option<Planned> {
 
 /// Whether `each` reaches no other data system and reads the one `first` reads.
 fn local_to(each: &Resolution<'_>, first: &Resolution<'_>) -> bool {
-    Lookups::of(each).is_empty() && each.model.source() == first.model.source()
+    Lookups::of(each).is_ok_and(|lookups| lookups.is_empty()) && each.model.source() == first.model.source()
 }
 
 /// One whole-answer arm for `first`, `second` and each of `rest`, stacked into one statement.

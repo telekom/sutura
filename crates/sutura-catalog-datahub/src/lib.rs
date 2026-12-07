@@ -99,6 +99,7 @@
 //! because that is the promotion-candidate half; only a metric carrying the deployment-defined
 //! [`document::SuturaProperty`] becomes a certified one.
 
+mod avro_field_path;
 mod convert;
 pub mod document;
 pub mod fixture;
@@ -235,6 +236,16 @@ pub enum DataHubError {
         #[source]
         cause: sutura_domain::model::InvalidQualifiedTable,
     },
+    /// An external metadata name exceeded the bounded display-only representation.
+    #[error("metadata name on {on} cannot be retained")]
+    MetadataName {
+        on: String,
+        #[source]
+        cause: sutura_domain::model::MetadataNameError,
+    },
+    /// A source was selected for a discovery-only location.
+    #[error("metadata-only location on {on} cannot be bound to a data source")]
+    MetadataOnlyBound { on: String },
     /// An object-store dataset path is not a safe root-relative key.
     #[error("object key {value} on {on} is not a usable root-relative path")]
     ObjectKey {

@@ -155,6 +155,12 @@ pub(super) fn open(
                 continue;
             }
             ModelTable::ObjectStore { key, .. } => key,
+            ModelTable::MetadataOnly { .. } => {
+                return Err(format!(
+                    "model {} is metadata-only and cannot be attached to a data source",
+                    model.name()
+                ));
+            }
         };
         attach(&engine, model.name(), model.table_name(), Some(key), data)?;
         // Collected AFTER the successful attach, like `crate::serve`'s `open_files`: `attach` fails

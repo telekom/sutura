@@ -139,6 +139,12 @@ pub(super) fn open_files(
                 }
                 ModelTable::Qualified(_) => None,
                 ModelTable::ObjectStore { key, .. } => Some(key),
+                ModelTable::MetadataOnly { .. } => {
+                    return Err(format!(
+                        "model {} is metadata-only and cannot be attached to a data source",
+                        model.name()
+                    ));
+                }
             };
             attach(&engine, model.table_name(), data_dir, key)?;
             // Collected AFTER the attach, so this set is what the engines hold rather than what was

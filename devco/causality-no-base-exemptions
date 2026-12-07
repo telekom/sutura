@@ -785,3 +785,5 @@ object_store_platform_instances_bind_the_remainder_as_root_relative_file_keys # 
 s3_platform_instance_refuses_a_parent_segment_in_the_object_key # crates/sutura-catalog-datahub/src/tests/object_store.rs, new module in #2159; base has no ObjectStore model location
 a_dotted_bucket_path_uses_the_platform_mapping_without_a_configured_instance # crates/sutura-catalog-datahub/src/tests/object_store.rs, new module in #2159; base has no ObjectStore model location
 opted_in_bigquery_databases_bind_exact_ids_and_leave_others_discovery_only # base has no DataHub per-database source map API, so this test has no base result
+discovery_model_lookup_returns_raw_dataset_nested_paths_descriptions_and_tags_under_the_bound # the HTTP test module is registered by the new discovery wire implementation and uses its new domain fixture, so the restored base module does not run it
+discovery_model_listing_keeps_raw_dataset_nested_paths_descriptions_and_tags # the MCP test module is registered by the new discovery wire implementation and uses its new domain fixture, so the restored base module does not run it

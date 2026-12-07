@@ -9,7 +9,8 @@ use sutura_domain::catalog::{
     Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model, Relationship,
 };
 use sutura_domain::model::{
-    ColumnName, JoinType, MetricName, ModelName, ModelTable, ObjectKey, QualifiedTable, RelationshipName, SourceName, TableName,
+    ColumnName, JoinType, MetadataColumn, MetadataColumnName, MetadataName, MetricName, ModelName, ModelTable, ObjectKey,
+    QualifiedTable, RelationshipName, SourceName, TableName,
 };
 
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
@@ -84,11 +85,92 @@ fn convert_table(
     platform: &str,
     effective_table: &str,
     name: &ModelName,
+    metadata_only: bool,
     subject: &str,
     dataset: &document::DatasetAspect,
     strict: bool,
     skips: &mut Vec<Skip>,
 ) -> Result<Option<ModelTable>, DataHubError> {
+    if metadata_only {
+        // The model is deliberately unbound. Retain the exact source name for browsing, while the
+        // safe alias exists only for APIs whose shape still asks for a table leaf.
+        let alias = TableName::parse(name.as_str()).map_err(|cause| DataHubError::Identifier {
+            kind: "table name",
+            value: name.to_string(),
+            on: "a metadata-only dataset".to_owned(),
+            cause,
+        })?;
+        let dataset_name = match MetadataName::parse(dataset.table()) {
+            Ok(dataset_name) => dataset_name,
+            Err(cause) => {
+                if strict {
+                    return Err(DataHubError::MetadataName {
+                        on: subject.to_owned(),
+                        cause,
+                    });
+                }
+                skips.push(Skip::dataset(subject.to_owned(), dataset, None, SkipReason::InvalidTablePath));
+                return Ok(None);
+            }
+        };
+        // Decode only after the source decision. Keep sourceful field identifiers exactly as the
+        // catalog supplied them; for discovery, decode display paths while keeping annotations
+        // attached to the original raw key.
+        let decoded: Vec<_> = dataset
+            .columns()
+            .iter()
+            .map(|raw| {
+                let display = crate::avro_field_path::decode(raw).unwrap_or_else(|_| raw.clone());
+                (raw, display)
+            })
+            .collect();
+        let mut counts = BTreeMap::<String, usize>::new();
+        for (_, display) in &decoded {
+            *counts.entry(display.clone()).or_default() += 1;
+        }
+        let mut metadata_columns = Vec::with_capacity(decoded.len());
+        for (raw, display) in decoded {
+            let display = if counts.get(&display).copied().unwrap_or_default() > 1 {
+                raw.as_str()
+            } else {
+                display.as_str()
+            };
+            let field_name = match MetadataColumnName::parse(display) {
+                Ok(name) => name,
+                Err(cause) if strict => {
+                    return Err(DataHubError::MetadataName {
+                        on: subject.to_owned(),
+                        cause,
+                    });
+                }
+                Err(_cause) => {
+                    skips.push(Skip::dataset(
+                        subject.to_owned(),
+                        dataset,
+                        Some(ElementPath::new(raw.clone())),
+                        SkipReason::InvalidColumn { column: raw.clone() },
+                    ));
+                    continue;
+                }
+            };
+            let field_metadata = dataset.column_metadata(raw);
+            let description = field_metadata
+                .and_then(document::ColumnMetadata::description)
+                .and_then(|raw| Description::parse(raw).ok())
+                .map(|description| description.as_str().to_owned());
+            let tags = field_metadata
+                .into_iter()
+                .flat_map(document::ColumnMetadata::tags)
+                .cloned()
+                .collect();
+            metadata_columns.push(MetadataColumn::new(field_name, description, tags));
+        }
+        return Ok(Some(ModelTable::MetadataOnly {
+            name: alias,
+            dataset_name,
+            metadata_columns,
+        }));
+    }
     if is_object_store(platform) {
         let key = match ObjectKey::parse(effective_table) {
             Ok(key) => key,
@@ -183,7 +265,6 @@ impl<R: AspectReader> DataHubCatalog<R> {
             return Ok((self.database_sources.get(&database), effective_table));
         }
         if self.metadata_only {
-            let table = InstancePath::parse(dataset.platform(), table).map_or(table, |path| path.table);
             return Ok((None, table));
         }
         if is_object_store(dataset.platform()) {
@@ -439,10 +520,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
             return Ok(None);
         }
 
+        let metadata_only = self.metadata_only && source.is_none();
         let Some(table) = convert_table(
             dataset.platform(),
             effective_table,
             &name,
+            metadata_only,
             &subject,
             dataset,
             self.strict,
@@ -452,9 +535,13 @@ impl<R: AspectReader> DataHubCatalog<R> {
             return Ok(None);
         };
 
-        let columns = self.convert_columns(dataset, subject.as_str(), skips)?;
+        let columns = if metadata_only {
+            Vec::new()
+        } else {
+            self.convert_columns(dataset, subject.as_str(), skips)?
+        };
 
-        if columns.is_empty() {
+        if columns.is_empty() && table.metadata_columns().is_empty() {
             if self.strict {
                 return Err(DataHubError::NoFields {
                     model: subject,
@@ -482,34 +569,22 @@ impl<R: AspectReader> DataHubCatalog<R> {
             }
         };
 
-        let primary_key: Vec<ColumnName> = if self.strict {
-            dataset
-                .primary_key()
-                .iter()
-                .map(|column| {
-                    ColumnName::parse(column).map_err(|cause| DataHubError::Identifier {
-                        kind: "column",
-                        value: column.clone(),
-                        on: subject.clone(),
-                        cause,
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?
+        let primary_key = if metadata_only {
+            Vec::new()
         } else {
-            let parsed: Result<Vec<_>, _> = dataset.primary_key().iter().map(ColumnName::parse).collect();
-            parsed.unwrap_or_else(|_| {
-                skips.push(Skip::dataset(
-                    subject.clone(),
-                    dataset,
-                    Some(ElementPath::new("primary_key")),
-                    SkipReason::InvalidPrimaryKey,
-                ));
-                Vec::new()
-            })
+            self.convert_primary_key(dataset, &subject, skips)?
         };
 
         let built = match source {
-            Some(source) => Model::new(name, source.clone(), table, columns, description),
+            Some(source) => Model::new(
+                name,
+                source.clone(),
+                sutura_domain::model::ExecutableModelTable::try_from(table).map_err(
+                    |sutura_domain::model::NonExecutableModelTable| DataHubError::MetadataOnlyBound { on: subject.clone() },
+                )?,
+                columns,
+                description,
+            ),
             None => Model::discovery_only(name, table, columns, description),
         }
         .with_tags(dataset.tags().iter().cloned());
@@ -533,10 +608,40 @@ impl<R: AspectReader> DataHubCatalog<R> {
         }
     }
 
-    /// `dataset`'s columns into [`Column`]s, split out of [`Self::convert_model`] to keep that
-    /// method under the workspace's line cap. Strict mode refuses on the first unusable column;
-    /// non-strict drops it and keeps going, the same per-column choice `convert_model` made inline
-    /// before this split.
+    fn convert_primary_key(
+        &self,
+        dataset: &document::DatasetAspect,
+        subject: &str,
+        skips: &mut Vec<Skip>,
+    ) -> Result<Vec<ColumnName>, DataHubError> {
+        if self.strict {
+            dataset
+                .primary_key()
+                .iter()
+                .map(|column| {
+                    ColumnName::parse(column).map_err(|cause| DataHubError::Identifier {
+                        kind: "column",
+                        value: column.clone(),
+                        on: subject.to_owned(),
+                        cause,
+                    })
+                })
+                .collect()
+        } else {
+            let parsed: Result<Vec<_>, _> = dataset.primary_key().iter().map(ColumnName::parse).collect();
+            Ok(parsed.unwrap_or_else(|_cause| {
+                skips.push(Skip::dataset(
+                    subject.to_owned(),
+                    dataset,
+                    Some(ElementPath::new("primary_key")),
+                    SkipReason::InvalidPrimaryKey,
+                ));
+                Vec::new()
+            }))
+        }
+    }
+
+    /// Converts bound columns, refusing them in strict mode and reporting skips otherwise.
     fn convert_columns(
         &self,
         dataset: &document::DatasetAspect,

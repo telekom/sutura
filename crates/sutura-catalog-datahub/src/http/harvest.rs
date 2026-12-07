@@ -169,16 +169,33 @@ pub(super) fn harvest_dataset(
             ));
             continue;
         };
+        // Keep the wire path and its metadata associated until conversion knows whether this
+        // dataset is bound. A sourceful model must see precisely the identifier DataHub supplied.
         columns.push(path.to_owned());
         let data_type = field.get("nativeDataType").and_then(Value::as_str);
         let field_description = field.get("description").and_then(Value::as_str);
-        if data_type.is_some() || field_description.is_some() {
+        let field_tags: Vec<String> = field
+            .get("globalTags")
+            .and_then(|aspect| aspect.get("value"))
+            .and_then(|value| value.get("tags"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.get("tag").and_then(Value::as_str))
+            .filter_map(|tag| tag.strip_prefix("urn:li:tag:"))
+            .filter(|tag| !tag.is_empty() && !tag.chars().any(|ch| ch.is_whitespace() || ch.is_control()))
+            .map(str::to_owned)
+            .collect();
+        if data_type.is_some() || field_description.is_some() || !field_tags.is_empty() {
             let mut entry = serde_json::Map::new();
             if let Some(data_type) = data_type {
                 drop(entry.insert(String::from("data_type"), Value::String(data_type.to_owned())));
             }
             if let Some(field_description) = field_description {
                 drop(entry.insert(String::from("description"), Value::String(field_description.to_owned())));
+            }
+            if !field_tags.is_empty() {
+                drop(entry.insert(String::from("tags"), Value::from(field_tags)));
             }
             drop(column_metadata.insert(path.to_owned(), Value::Object(entry)));
         }

@@ -33,13 +33,14 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, ser};
 
-use sutura_domain::calendar::TimeRange;
-use sutura_domain::catalog::{Anchor, AnchorValue, Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
+use sutura_domain::catalog::{Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
+mod anchor;
 mod metric;
 
+pub use anchor::SuturaAnchor;
 pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
 
 /// Everything a reader fetched, before any of it is converted.
@@ -83,16 +84,14 @@ impl Snapshot {
 }
 
 /// What `schemaMetadata.fields[]` says about one column beyond its `fieldPath`: its
-/// `nativeDataType` and its own `description`, both optional per field.
+/// `nativeDataType`, description, and tag URNs.
 ///
 /// A canonical, flat shape rather than `DataHub`'s own tagged `SchemaFieldDataType` union - the
 /// same simplification [`DatasetAspect`] already makes for the aspect as a whole, and the reason is
 /// the same: a real `nativeDataType` is already the flat string a dictionary's own `data_type`
 /// would be (`"VARCHAR(255)"`, `"BIGINT"`), so nothing here needs the union to read it.
 ///
-/// Identical in shape to `openmetadata::document::ColumnMetadata` and `rdbms::ColumnMetadata`,
-/// and kept separate for the reason the latter's own doc gives: each is one adapter's reading of
-/// a wire shape none of the others should depend on.
+/// Kept separate from other adapters' column metadata because this is the `DataHub` wire shape.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColumnMetadata {
@@ -100,16 +99,34 @@ pub struct ColumnMetadata {
     data_type: Option<String>,
     #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 impl ColumnMetadata {
     pub const fn new(data_type: Option<String>, description: Option<String>) -> Self {
-        Self { data_type, description }
+        Self {
+            data_type,
+            description,
+            tags: Vec::new(),
+        }
+    }
+
+    /// Attaches descriptive discovery tags from the field's metadata.
+    #[must_use]
+    pub fn with_tags(mut self, tags: impl IntoIterator<Item = String>) -> Self {
+        self.tags = tags.into_iter().collect();
+        self
     }
 
     #[inline]
     pub fn data_type(&self) -> Option<&str> {
         self.data_type.as_deref()
+    }
+
+    /// Display names of tags retained as discovery metadata.
+    pub fn tags(&self) -> &[String] {
+        &self.tags
     }
 
     #[inline]
@@ -833,43 +850,6 @@ impl SuturaDimension {
     }
 }
 
-/// The number a metric is expected to produce, spelled exactly as a markdown metric's anchor is.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SuturaAnchor {
-    range: TimeRange,
-    /// The certified value, read as text whatever the deployment wrote - the anchor comparison is
-    /// over text.
-    ///
-    /// An [`AnchorValue`] rather than a `String`, so the deployment-defined property is held to the
-    /// domain's character rule where it is deserialized rather than after conversion. A property
-    /// carrying an unparseable value therefore fails as a `DataHubError::Sutura` naming the metric,
-    /// which is the same refusal an unparseable `DimensionValue` in the same property already gives.
-    value: AnchorValue,
-}
-
-impl SuturaAnchor {
-    /// An anchor.
-    pub const fn new(range: TimeRange, value: AnchorValue) -> Self {
-        Self { range, value }
-    }
-
-    #[inline]
-    pub const fn range(&self) -> TimeRange {
-        self.range
-    }
-
-    #[inline]
-    pub fn value(&self) -> &str {
-        self.value.as_str()
-    }
-
-    /// Into the domain type `Definitions::assemble` holds.
-    pub fn into_domain(self) -> Anchor {
-        Anchor::new(self.range, self.value)
-    }
-}
-
 /// The security carve-out `crate::convert`'s `convert_model`, `convert_relationship` and
 /// `convert_metric` doc comments state in prose ("no field read here is security-relevant today")
 /// held here as a mechanism instead: an exhaustive destructure with no `..` rest pattern, over
@@ -932,7 +912,7 @@ mod security_carve_out {
         } = content;
     }
 
-    /// [`ColumnMetadata`] is `DatasetAspect::column_metadata`'s value type - both of its fields are
+    /// [`ColumnMetadata`] is `DatasetAspect::column_metadata`'s value type. Its fields are
     /// physical-shape evidence `convert_columns` reads into [`Column::from_metadata`](sutura_domain::catalog::Column::from_metadata),
     /// never anything `convert_model` treats as audience- or security-relevant.
     #[test]
@@ -941,6 +921,7 @@ mod security_carve_out {
         let ColumnMetadata {
             data_type: _data_type,     // a column's native type, not security-relevant
             description: _description, // prose, not security-relevant
+            tags: _tags,               // discovery labels, not an access grant
         } = metadata;
     }
 

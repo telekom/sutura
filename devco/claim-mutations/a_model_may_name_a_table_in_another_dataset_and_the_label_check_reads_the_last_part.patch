@@ -1,11 +1,13 @@
+diff --git a/crates/sutura-domain/src/model/table_location.rs b/crates/sutura-domain/src/model/table_location.rs
 --- a/crates/sutura-domain/src/model/table_location.rs
 +++ b/crates/sutura-domain/src/model/table_location.rs
-@@ -95,7 +95,7 @@
+@@ -264,7 +264,7 @@
  impl fmt::Display for ModelTable {
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
          match self {
 -            Self::Qualified(table) => fmt::Display::fmt(table, f),
 +            Self::Qualified(table) => fmt::Display::fmt(table.name(), f),
              Self::ObjectStore { key, .. } => fmt::Display::fmt(key, f),
+             Self::MetadataOnly { dataset_name, .. } => fmt::Display::fmt(dataset_name, f),
          }
      }
