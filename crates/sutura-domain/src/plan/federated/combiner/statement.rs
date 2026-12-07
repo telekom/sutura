@@ -31,14 +31,13 @@ pub struct StatementTable {
 #[derive(Debug, Clone)]
 pub struct MetadataOnlyTable {
     model: ModelName,
-    table: QualifiedTable,
+    name: String,
 }
 
 impl MetadataOnlyTable {
-    /// The visible model and physical path that has no executable source.
-    #[must_use]
-    pub const fn new(model: ModelName, table: QualifiedTable) -> Self {
-        Self { model, table }
+    /// A visible name used only to explain a refusal. It is not a statement table.
+    pub const fn new(model: ModelName, name: String) -> Self {
+        Self { model, name }
     }
 
     /// The visible model name.
@@ -47,10 +46,10 @@ impl MetadataOnlyTable {
         &self.model
     }
 
-    /// The physical path the SQL statement may name.
+    /// The discovery name, never a path for execution.
     #[must_use]
-    pub const fn table(&self) -> &QualifiedTable {
-        &self.table
+    pub fn name(&self) -> &str {
+        &self.name
     }
 }
 

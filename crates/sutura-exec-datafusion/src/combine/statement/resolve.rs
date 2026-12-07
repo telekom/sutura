@@ -565,27 +565,16 @@ fn resolve_table<'a>(
 }
 
 fn matches_metadata(table: &MetadataOnlyTable, path: &[Ident]) -> bool {
-    let physical = qualified_path(table.table());
-    path.len() == physical.len()
-        && path.iter().zip(&physical).all(|(ident, name)| {
+    let mut parts = table.name().split('.');
+    path.iter().all(|ident| {
+        parts.next().is_some_and(|name| {
             if ident.quote_style.is_some() {
-                ident.value == *name
+                ident.value == name
             } else {
                 ident.value.eq_ignore_ascii_case(name)
             }
         })
-}
-
-fn qualified_path(table: &QualifiedTable) -> Vec<String> {
-    let mut path = Vec::new();
-    if let Some(qualifier) = table.qualifier() {
-        if let Some(project) = qualifier.project() {
-            path.push(String::from(project.as_str()));
-        }
-        path.push(String::from(qualifier.dataset().as_str()));
-    }
-    path.push(String::from(table.name().as_str()));
-    path
+    }) && parts.next().is_none()
 }
 
 fn table_path(table: &StatementTable) -> Vec<String> {
