@@ -521,7 +521,7 @@ fn metadata_only_reports_an_invalid_column_description() {
     let report = catalog.last_report().expect("the refused description is reported");
     assert_eq!(report.counts().get("invalid_column_description"), Some(&1));
     let skip = &report.skips()[0];
-    assert!(matches!(skip.reason(), SkipReason::InvalidMetadataColumnDescription { column } if column == &opaque));
+    assert_eq!(skip.reason().code(), "invalid_column_description");
     assert_eq!(skip.element().map(crate::ElementPath::as_str), Some(opaque.as_str()));
     assert!(!format!("{skip}").contains('\u{0085}'));
 }
