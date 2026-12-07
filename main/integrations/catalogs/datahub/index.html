@@ -2995,7 +2995,7 @@ catalog cannot carry is dropped, not a reason to refuse the whole load - a model
 drops every colliding dataset, and a relationship or metric naming a model that was itself
 dropped cascades rather than failing. <code>strict: true</code> reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.</p>
-<p><strong>Which column names are admitted.</strong> A column name may hold a space, be digits-only, start with a
+<p><strong>Which bound column names are admitted.</strong> A column name may hold a space, be digits-only, start with a
 digit, or hold a Unicode letter - <code>Zip Code</code>, <code>16630</code> and <code>1st_visit</code> all load. A column name is
 still dropped (counted as an unusable column, or refused under <code>strict: true</code>) when it holds a
 quote character (<code>"</code>, <code>'</code>, <code>`</code>), a backslash, a <code>.</code>, a control character, or one of a named
@@ -3086,6 +3086,12 @@ and token file.</p>
 queries that reach a discovery-only model refuse with <code>metadata_only_model</code>. In a deployment
 with no data sources, enabling <code>tools.run_sql.enabled</code> without a source list exposes the tool
 only to return catalog-derived refusals. It cannot execute a statement.</p>
+<p>For discovery-only models, the displayed table is the full DataHub dataset name, including
+any dots, hyphens, and instance prefix. Field paths such as <code>customer.address.city</code> are
+metadata, not SQL column references. These rules do not change the SQL paths for databases
+explicitly opted in through <code>database_sources</code>.
+Discovery-only dataset names are bounded to 1,024 UTF-8 bytes and field paths to 300 bytes;
+values past those display limits are skipped in non-strict mode and refused in strict mode.</p>
 <p>To narrow discovery without binding a source, set <code>platform_scope</code> on a metadata-only catalog:</p>
 <div class="language-yaml highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nt">metadata_only</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nt">platform_scope</span><span class="p">:</span>
