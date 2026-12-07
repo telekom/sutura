@@ -968,6 +968,7 @@ fn open_one_datahub_catalog(
             .with_platform_instances(settings.platform_instances())
             .with_metadata_only(settings.metadata_only())
             .with_database_sources(settings.database_sources())
+            .with_source_identifier_dialects(settings.source_identifier_dialects())
             .with_strict(settings.strict())
             .with_parsed_scope(filters, !settings.platform_scope().is_empty());
     Ok(catalog)

@@ -129,6 +129,10 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
                 let platform_scope = parse_platform_scope(settings.name(), raw_catalog)?;
                 let database_sources = parse_database_sources(settings.name(), raw_catalog, sources)?;
+                let source_identifier_dialects = sources
+                    .each()
+                    .map(|(alias, source)| (alias.clone(), datahub_identifier_dialect(source.kind())))
+                    .collect();
                 let environments =
                     parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
                 let exclude_environments = parse_environment_tokens(
@@ -151,6 +155,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_platforms(platforms)
                     .with_datahub_platform_instances(platform_instances)
                     .with_datahub_database_sources(database_sources)
+                    .with_datahub_source_identifier_dialects(source_identifier_dialects)
                     .with_datahub_metadata_only(raw_catalog.metadata_only)
                     .with_datahub_platform_scope(platform_scope)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
@@ -187,6 +192,19 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         entries.push(settings);
     }
     Catalogs::parse(entries).map_err(|cause| SettingsError::Catalog { cause })
+}
+
+pub(super) const fn datahub_identifier_dialect(kind: crate::sources::SourceKind) -> sutura_domain::model::IdentifierDialect {
+    match kind {
+        crate::sources::SourceKind::BigQuery => sutura_domain::model::IdentifierDialect::BigQuery,
+        crate::sources::SourceKind::Postgres => sutura_domain::model::IdentifierDialect::Postgres,
+        crate::sources::SourceKind::Oracle => sutura_domain::model::IdentifierDialect::Oracle,
+        crate::sources::SourceKind::Files
+        | crate::sources::SourceKind::ClickHouse
+        | crate::sources::SourceKind::Duckdb
+        | crate::sources::SourceKind::Cube
+        | crate::sources::SourceKind::Node => sutura_domain::model::IdentifierDialect::Conservative,
+    }
 }
 
 /// A `datahub` entry's platform-to-source map.

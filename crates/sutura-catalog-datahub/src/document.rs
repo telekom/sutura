@@ -39,6 +39,8 @@ use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
 mod anchor;
 mod metric;
+mod metric_content;
+pub use metric_content::SuturaProperty;
 
 pub use anchor::SuturaAnchor;
 pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
@@ -512,57 +514,6 @@ pub enum Cardinality {
     NN,
 }
 
-/// `DataHub`'s view of the deployment-defined metric content: ONE structured property, whose single
-/// scalar value is the JSON document below.
-///
-/// **This is what makes the scalar-only constraint literal rather than prose.** `DataHub`'s
-/// `structuredProperty` has no nested or record value type, so a deployment cannot define a nested
-/// object at all; what it can define is one string-valued property, and [`Self::assemble`] is the
-/// step that turns that scalar into the nested [`SuturaContent`] - the issue #202 mechanism,
-/// implemented here and exercised by a fixture recorded in this flat form rather than left to a
-/// sentence.
-///
-/// **The property's NAME is the deployment's and does not appear here.** `sutura` is the field
-/// [`MetricAspect`] carries this under on the adapter's own canonical shape; which structured
-/// property a reader maps onto it is `docs/adr/0016` decision 7's *not ours to say*, and
-/// `tests/provisioned.rs` registers one whose name shares nothing with this field precisely so the
-/// independence is measured.
-///
-/// The scalar payload is bounded by the value-type limits a deployment's `DataHub` enforces - the
-/// platform names its own as `structuredProperties.keywordMaxLength`, because the value is indexed
-/// as an Elasticsearch keyword, so the bound is an index setting rather than a constant here.
-/// What is measured is that the refusal NAMES that setting; nothing has raised it and retried,
-/// so whether a deployment can move it is `DataHub`'s documentation and not this repository's
-/// measurement. This crate adds no bound of its own.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SuturaProperty {
-    /// The scalar value of the deployment's structured property: the metric content as JSON text.
-    string_value: String,
-}
-
-impl SuturaProperty {
-    /// A structured property whose string value is `json`.
-    pub const fn new(string_value: String) -> Self {
-        Self { string_value }
-    }
-
-    /// The deployment-defined metric content, decoded from the scalar.
-    ///
-    /// The one place `DataHub`'s scalar store becomes this adapter's nested statement of what the
-    /// deployment meant. A malformed value - which cannot arise from `with_sutura`, but can from
-    /// any wire - is a refusal naming nothing, which is why the conversion maps it into a typed
-    /// `DataHubError` rather than letting it fall through as a serde string.
-    pub fn assemble(&self) -> Result<SuturaContent, serde_json::Error> {
-        serde_json::from_str(&self.string_value)
-    }
-
-    #[inline]
-    pub fn string_value(&self) -> &str {
-        &self.string_value
-    }
-}
-
 /// What a metric needs to be certified, in the JSON document a deployment's `sutura` property
 /// carries.
 ///
@@ -587,10 +538,8 @@ impl SuturaProperty {
 /// paths that decode the same type, and
 /// `a_key_inside_an_anchor_range_is_refused_through_the_load_path` is what holds it here.
 ///
-/// The three free strings - `model`, `time_column`, and each nested `column` - are the one thing
-/// this shape cannot close, and they are parsed as domain identifier types during the conversion
-/// (through the same `try_from` every catalog identifier uses) rather than at decode, which is what
-/// turns an unparseable name into a typed `DataHubError::Identifier` naming the metric.
+/// Physical columns enter through a raw DTO so the resolved source dialect can parse them without
+/// widening the domain's default serde limit. The model and time column are parsed during conversion.
 ///
 /// The original issue #202 scope carried the measure, the time column and the grains, and this
 /// container of the rest of a metric is the closure of that scope: definitional filters, dimensions
@@ -789,6 +738,15 @@ where
 pub enum ViaDoc {
     One(RelationshipName),
     Chain(Vec<RelationshipName>),
+}
+
+impl ViaDoc {
+    fn last_relationship(&self) -> Option<&RelationshipName> {
+        match self {
+            Self::One(name) => Some(name),
+            Self::Chain(names) => names.last(),
+        }
+    }
 }
 
 impl TryFrom<ViaDoc> for ViaChain {

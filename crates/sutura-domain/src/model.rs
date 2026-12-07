@@ -124,6 +124,43 @@ impl core::fmt::Display for IdentifierCase {
 /// parsed.
 pub const MAX_IDENTIFIER_LEN: usize = 63;
 
+/// A bound source's identifier-length rule. Sources without a verified larger limit use the
+/// conservative 63-unit rule already used by the ordinary parsers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentifierDialect {
+    /// PostgreSQL measures its identifier limit in bytes.
+    Postgres,
+    /// `GoogleSQL` permits 300-character column names and 1,024-character dataset and table names.
+    BigQuery,
+    /// Oracle 12.2+ permits 128-byte identifier names under the extended identifier setting.
+    Oracle,
+    /// Keep the existing conservative 63-byte/character limits.
+    Conservative,
+}
+
+impl IdentifierDialect {
+    /// Maximum table path part length and whether it is measured in bytes.
+    #[must_use]
+    pub const fn table_limit(self) -> (usize, bool) {
+        match self {
+            Self::Postgres | Self::Conservative => (63, true),
+            Self::Oracle => (128, true),
+            Self::BigQuery => (1024, false),
+        }
+    }
+
+    /// Maximum column name length and whether it is measured in bytes.
+    #[must_use]
+    pub const fn column_limit(self) -> (usize, bool) {
+        match self {
+            Self::Postgres => (63, true),
+            Self::Oracle => (128, true),
+            Self::Conservative => (63, false),
+            Self::BigQuery => (300, false),
+        }
+    }
+}
+
 /// Why a name was rejected.
 ///
 /// **No variant carries the rejected input, and that is a control rather than a style choice.**
@@ -247,6 +284,10 @@ pub(crate) fn parse_identifier(raw: &str) -> Result<String, InvalidIdentifier> {
 /// The body [`parse_identifier`] delegates to, and the only other caller is [`ProjectName`]. See
 /// [`Hyphens`] for what the flag is licensed to widen and what it is not.
 pub(crate) fn parse_name(raw: &str, hyphens: Hyphens) -> Result<String, InvalidIdentifier> {
+    parse_name_limited(raw, hyphens, MAX_IDENTIFIER_LEN)
+}
+
+pub(crate) fn parse_name_limited(raw: &str, hyphens: Hyphens, limit: usize) -> Result<String, InvalidIdentifier> {
     let trimmed = raw.trim();
     let Some(first) = trimmed.chars().next() else {
         return Err(InvalidIdentifier::Empty);
@@ -264,10 +305,10 @@ pub(crate) fn parse_name(raw: &str, hyphens: Hyphens) -> Result<String, InvalidI
         return Err(InvalidIdentifier::TrailingHyphen);
     }
     // Every character is ASCII by now, so byte length is character length.
-    if trimmed.len() > MAX_IDENTIFIER_LEN {
+    if trimmed.len() > limit {
         return Err(InvalidIdentifier::TooLong {
             len: trimmed.len(),
-            limit: MAX_IDENTIFIER_LEN,
+            limit,
         });
     }
     Ok(String::from(trimmed))
@@ -336,6 +377,17 @@ identifier_newtype! {
     ModelName
 }
 
+impl TableName {
+    /// Parses a physical table name under the source dialect selected by a bound catalog.
+    pub fn parse_for_dialect(raw: impl AsRef<str>, dialect: IdentifierDialect) -> Result<Self, InvalidIdentifier> {
+        if dialect == IdentifierDialect::Conservative {
+            return Self::parse(raw);
+        }
+        let (limit, _) = dialect.table_limit();
+        parse_name_limited(raw.as_ref(), Hyphens::Rejected, limit).map(Self)
+    }
+}
+
 identifier_newtype! {
     /// The name of a physical table, as the data system knows it.
     TableName
@@ -387,6 +439,16 @@ impl ColumnName {
         parse_column_name(raw.as_ref()).map(Self)
     }
 
+    /// Parses a column using the limit declared by the source this catalog binds to.
+    pub fn parse_for_dialect(raw: impl AsRef<str>, dialect: IdentifierDialect) -> Result<Self, InvalidIdentifier> {
+        if dialect == IdentifierDialect::Conservative {
+            return Self::parse(raw);
+        }
+        let raw = raw.as_ref();
+        let (limit, bytes) = dialect.column_limit();
+        parse_column_name_limited(raw, limit, bytes).map(Self)
+    }
+
     #[inline]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -410,6 +472,10 @@ impl core::fmt::Display for ColumnName {
 /// Parses one column name under the wider grammar [`ColumnName`] alone admits. See its doc
 /// comment for the grammar and the reasoning.
 pub(crate) fn parse_column_name(raw: &str) -> Result<String, InvalidIdentifier> {
+    parse_column_name_limited(raw, MAX_IDENTIFIER_LEN, false)
+}
+
+pub(crate) fn parse_column_name_limited(raw: &str, limit: usize, bytes: bool) -> Result<String, InvalidIdentifier> {
     // Not trimmed, unlike `parse_name`: see `SurroundingWhitespace`. A name that is empty once
     // trimmed (including an all-whitespace one) is still reported as `Empty`, the more useful of
     // the two for a caller who passed nothing at all.
@@ -424,12 +490,9 @@ pub(crate) fn parse_column_name(raw: &str) -> Result<String, InvalidIdentifier> 
     }
     // Character count, not byte length: unlike `parse_identifier`'s output, this one is not
     // necessarily ASCII.
-    let len = raw.chars().count();
-    if len > MAX_IDENTIFIER_LEN {
-        return Err(InvalidIdentifier::TooLong {
-            len,
-            limit: MAX_IDENTIFIER_LEN,
-        });
+    let len = if bytes { raw.len() } else { raw.chars().count() };
+    if len > limit {
+        return Err(InvalidIdentifier::TooLong { len, limit });
     }
     Ok(String::from(raw))
 }
@@ -607,8 +670,8 @@ impl JoinType {
 #[cfg(test)]
 mod tests {
     use super::{
-        Aggregate, ColumnName, DimensionName, FORBIDDEN_COLUMN_RANGES, Grain, InvalidIdentifier, JoinType, MAX_IDENTIFIER_LEN,
-        MetricName, ModelName, RelationshipName, SourceName, TableName,
+        Aggregate, ColumnName, DimensionName, FORBIDDEN_COLUMN_RANGES, Grain, IdentifierDialect, InvalidIdentifier, JoinType,
+        MAX_IDENTIFIER_LEN, MetricName, ModelName, RelationshipName, SourceName, TableName,
     };
 
     #[test]
@@ -675,6 +738,32 @@ mod tests {
                 .expect("a unicode letter is admitted")
                 .as_str(),
             "na\u{ef}ve_caf\u{e9}"
+        );
+        let long = "a".repeat(73);
+        ColumnName::parse(&long).expect_err("the default remains conservative");
+        assert_eq!(
+            ColumnName::parse_for_dialect(&long, IdentifierDialect::BigQuery)
+                .expect("BigQuery admits this column length")
+                .as_str(),
+            long
+        );
+        assert_eq!(
+            ColumnName::parse_for_dialect(&long, IdentifierDialect::Postgres),
+            Err(InvalidIdentifier::TooLong { len: 73, limit: 63 })
+        );
+        let unicode_bytes = "\u{e9}".repeat(40);
+        ColumnName::parse_for_dialect(&unicode_bytes, IdentifierDialect::Postgres)
+            .expect_err("PostgreSQL's limit measures bytes rather than Unicode scalar values");
+        drop(ColumnName::parse_for_dialect(&unicode_bytes, IdentifierDialect::BigQuery).expect("BigQuery counts characters"));
+        drop(ColumnName::parse_for_dialect("a".repeat(300), IdentifierDialect::BigQuery).expect("300 is in bound"));
+        assert_eq!(
+            ColumnName::parse_for_dialect("a".repeat(301), IdentifierDialect::BigQuery),
+            Err(InvalidIdentifier::TooLong { len: 301, limit: 300 })
+        );
+        drop(ColumnName::parse_for_dialect("a".repeat(128), IdentifierDialect::Oracle).expect("128 is in bound"));
+        assert_eq!(
+            ColumnName::parse_for_dialect("a".repeat(129), IdentifierDialect::Oracle),
+            Err(InvalidIdentifier::TooLong { len: 129, limit: 128 })
         );
     }
 
