@@ -3565,8 +3565,8 @@ carried as a report entry instead of a propagated <code>Err</code> when strict m
 <li><code>UnmappedPlatformInstance</code> - The table path's leading segment looks like a platform instance (the path has more parts than <code>sutura_domain::model::QualifiedTable</code> accepts) but names no entry in the deployment's <code>platform_instances</code> map - <code>github.com/telekom/sutura#2141</code>. Named apart from <code>Self::InvalidTablePath</code> so an operator sees exactly which instance to add, rather than a generic parse failure.</li>
 <li><code>InvalidModelName</code></li>
 <li><code>DuplicateModel</code></li>
-<li><code>InvalidColumn</code> - <code>column</code> is the RAW offending string, never <code>ColumnName</code> - the whole point of this variant is that it did not parse as one. <code>Self::InvalidColumnDescription</code> carries the typed name precisely because there the column itself parsed fine and only its description did not.</li>
-<li><code>InvalidColumnDescription</code></li>
+<li><code>InvalidColumn</code> - <code>column</code> is the raw offending identifier, which failed the applicable name check.</li>
+<li><code>InvalidColumnDescription</code> - A valid field with an unusable description. The path can be a discovery field, not a SQL identifier.</li>
 <li><code>InvalidDescription</code></li>
 <li><code>InvalidPrimaryKey</code></li>
 <li><code>InvalidRelationship</code></li>
