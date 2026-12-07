@@ -85,6 +85,14 @@ impl Surface for Serving {
     fn worker_slots_wanted(&self) -> Option<&sutura_domain::plan::WorkerSlotsWanted> {
         self.surface.worker_slots_wanted()
     }
+
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.surface.catalog_status()
+    }
+
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.surface.per_catalog_status()
+    }
 }
 
 impl Serving {

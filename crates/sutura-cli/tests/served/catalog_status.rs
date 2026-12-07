@@ -135,6 +135,65 @@ mod tests {
         ]
     }
 
+    #[cfg(feature = "agent")]
+    fn pages_with_two_invalid_columns() -> Vec<Scripted> {
+        let mut dataset = dataset_page();
+        let entities = dataset["entities"]
+            .as_array_mut()
+            .expect("dataset_page's entities is an array");
+        for field in ["bad`column1", "bad`column2"] {
+            entities[0]["schemaMetadata"]["value"]["fields"]
+                .as_array_mut()
+                .expect("dataset fields are an array")
+                .push(json!({"fieldPath": field}));
+        }
+        vec![
+            Scripted::ok(&dataset),
+            Scripted::ok(&relationship_page()),
+            Scripted::ok(&metric_page()),
+        ]
+    }
+
+    #[cfg(feature = "agent")]
+    #[test]
+    fn mcp_catalog_status_reports_datahub_skip_counts_and_kept_models() {
+        let case = "catalog-status-mcp-datahub";
+        let data = DataDir::prepared(case);
+        let issuer = an_issuer();
+        let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
+        let mut answers = pages_with_two_invalid_columns();
+        answers.extend(pages_with_two_invalid_columns());
+        let server = FakeServer::start(answers);
+        let yaml = settings(&server, &data, &issuer, published.path()).replace(LOOPBACK, crate::harness::AGENT_LOOPBACK);
+        let deployment = start_configured(case, &yaml);
+        let token = issuer
+            .mint(&Token::for_subject("status-reader@example.com").granting(Capability::DescribeCatalogStatus.scope()))
+            .expect("the issuer mints a status token");
+        let _initialized = deployment.mcp(
+            Some(&token),
+            &json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"served-test","version":"0"}}}).to_string(),
+        );
+        let reply = deployment.mcp(
+            Some(&token),
+            &json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{"name":"describe_catalog_status","arguments":{}}})
+                .to_string(),
+        );
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let body = reply.json();
+        assert_eq!(body["result"]["isError"], false, "{}", reply.body);
+        let structured = &body["result"]["structuredContent"];
+        assert_eq!(structured["total"], 2, "{}", reply.body);
+        assert_eq!(structured["counts"]["invalid_column"], 2, "{}", reply.body);
+        assert_eq!(structured["models"], 2, "{}", reply.body);
+        let text = body["result"]["content"][0]["text"]
+            .as_str()
+            .expect("status tool returns text");
+        assert!(text.contains("total: 2"), "{text}");
+        assert!(text.contains("invalid_column: 2"), "{text}");
+        assert!(text.contains("models: 2"), "{text}");
+        drop(server.finish());
+    }
+
     /// `served/datahub.rs::settings`'s own catalog/source block, with `served/harness.rs`'s
     /// `inbound: mode: direct` security in place of a flat deployment token - the two capabilities
     /// under test are scopes a single shared token cannot distinguish between.

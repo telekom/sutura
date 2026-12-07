@@ -87,8 +87,8 @@ where
         // the READ just dropped, not a property of adoption - `github.com/telekom/sutura#2138` part
         // d. A failed re-read leaves the previous status served, the same "keep the last good thing"
         // rule `adopt` already holds for the bundle itself.
-        if next.is_ok() {
-            let status = merged_status(&self.catalogs);
+        if let Ok(bundle) = &next {
+            let status = merged_status(&self.catalogs).with_model_count(bundle.definitions().models().len());
             self.skips.set(status.total() as u64);
             self.surface.set_catalog_status(status);
         }
@@ -236,13 +236,25 @@ fn poll_erased(
     skips: &Gauge,
     boot: &super::files::ObjectBindings,
 ) -> Outcome {
-    let next = crate::catalog::load(catalogs);
-    if next.is_ok() {
-        let status = crate::catalog::load_status(catalogs);
-        skips.set(status.total() as u64);
-        surface.set_catalog_status(status);
-    }
+    let next = crate::catalog::load_with_per_catalog_status(catalogs).map(|(bundle, per_catalog)| {
+        let status = crate::catalog::load_status(catalogs).with_model_count(bundle.definitions().models().len());
+        record_erased_status(surface, skips, status, per_catalog);
+        bundle
+    });
     adopt(next, surface, coverage, boot)
+}
+
+fn record_erased_status(
+    surface: &dyn Surface,
+    skips: &Gauge,
+    status: sutura_domain::pinned::CatalogLoadStatus,
+    per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus>,
+) {
+    skips.set(status.total() as u64);
+    surface.set_catalog_status(status);
+    if !per_catalog.is_empty() {
+        surface.set_per_catalog_status(per_catalog);
+    }
 }
 
 /// One kind's worth of the poll loop: polls on `interval`, each poll on the blocking pool.
@@ -298,7 +310,7 @@ pub(crate) mod tests {
         CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
     };
 
-    use sutura_config::{CatalogKind as ConfiguredKind, CatalogSettings, Catalogs};
+    use sutura_config::{CatalogKind as ConfiguredKind, CatalogSettings, Catalogs, Environment, Settings, Sources};
 
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, PoisonError, RwLock};
@@ -308,7 +320,7 @@ pub(crate) mod tests {
     use sutura_domain::query::{Query, ToolOutcome};
     use sutura_domain::warehouse::deadline::Deadline;
 
-    use super::{Outcome, Refresher, shortest_declared_interval};
+    use super::{Outcome, Refresher, poll_erased, shortest_declared_interval};
 
     /// What this test's fake catalog can be told to answer next.
     #[derive(Clone)]
@@ -508,6 +520,8 @@ pub(crate) mod tests {
         served: RwLock<Arc<PinnedDefinitions>>,
         offered: AtomicUsize,
         refuses: bool,
+        catalog_status: RwLock<sutura_domain::pinned::CatalogLoadStatus>,
+        per_catalog: RwLock<Vec<sutura_domain::pinned::PerCatalogStatus>>,
     }
 
     impl FakeSurface {
@@ -517,6 +531,8 @@ pub(crate) mod tests {
                 served: RwLock::new(Arc::new(initial)),
                 offered: AtomicUsize::new(0),
                 refuses,
+                catalog_status: RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default()),
+                per_catalog: RwLock::new(Vec::new()),
             })
         }
 
@@ -582,6 +598,60 @@ pub(crate) mod tests {
         fn spent_bytes_total(&self) -> Option<u64> {
             None
         }
+
+        fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+            self.catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+        }
+
+        fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+            *self.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+        }
+
+        fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+            self.per_catalog.read().unwrap_or_else(PoisonError::into_inner).clone()
+        }
+
+        fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+            *self.per_catalog.write().unwrap_or_else(PoisonError::into_inner) = status;
+        }
+    }
+
+    #[test]
+    fn erased_mixed_refresh_updates_aggregate_and_per_catalog_status() {
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let overlay = format!(
+            "catalogs:\n  - name: orders\n    kind: okf\n    dir: {}\n    data_dir: {}\n    version: fixture\n    precedence: 10\n  - name: contracts\n    kind: datacontract\n    dir: {}\n    data_dir: {}\n    version: fixture\n    precedence: 20\n",
+            examples.join("okf").display(),
+            examples.join("okf").display(),
+            examples.join("datacontract").display(),
+            examples.join("datacontract").display(),
+        );
+        let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))
+            .expect("local mixed catalog settings load");
+        let opened = crate::catalog::open_catalog(settings.catalogs(), None).expect("local mixed catalogs open");
+        let (bundle, _) = crate::catalog::load_with_per_catalog_status(&opened).expect("the mixed catalogs load");
+        let surface = FakeSurface::serving(bundle, false);
+        let (coverage, _) = coverage();
+        let (skips, _) = skips();
+        let boot = crate::serve::files::object_bindings(surface.definitions().definitions());
+
+        assert_eq!(
+            poll_erased(&opened, surface.as_ref(), &coverage, &skips, &boot,),
+            Outcome::Unchanged
+        );
+
+        let status = surface.per_catalog_status();
+        let named = |name: &str| {
+            status
+                .iter()
+                .find(|entry| entry.name() == name)
+                .expect("catalog status is present")
+        };
+        assert_eq!(named("orders").status().models(), 2);
+        assert_eq!(named("contracts").status().models(), 3);
+        // The two local catalogs both declare orders and customers. Weighted assembly keeps the
+        // higher-precedence contract versions, so the composed total is three, not the per-catalog sum.
+        assert_eq!(surface.catalog_status().models(), 3);
     }
 
     #[test]
