@@ -337,6 +337,7 @@ pub struct DataHubCatalog<R> {
     name: SourceName,
     version: DefinitionVersion,
     sources: BTreeMap<String, SourceName>,
+    source_identifier_dialects: BTreeMap<SourceName, sutura_domain::model::IdentifierDialect>,
     metadata_only: bool,
     database_sources: BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>,
     /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: a
@@ -380,6 +381,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             name,
             version,
             sources,
+            source_identifier_dialects: BTreeMap::new(),
             metadata_only: false,
             database_sources: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
@@ -396,6 +398,17 @@ impl<R: AspectReader> DataHubCatalog<R> {
     #[must_use]
     pub const fn with_metadata_only(mut self, metadata_only: bool) -> Self {
         self.metadata_only = metadata_only;
+        self
+    }
+
+    /// Supplies the configured bound-source identifier limits. An absent source uses the
+    /// conservative domain parser limit.
+    #[must_use]
+    pub fn with_source_identifier_dialects(
+        mut self,
+        dialects: &BTreeMap<SourceName, sutura_domain::model::IdentifierDialect>,
+    ) -> Self {
+        self.source_identifier_dialects = dialects.clone();
         self
     }
 
@@ -624,9 +637,17 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 .collect()
         };
 
+        let model_dialects: BTreeMap<_, _> = models
+            .iter()
+            .filter_map(|model| {
+                let dialect = self.source_identifier_dialects.get(model.source()?)?;
+                Some((model.name().as_str().to_owned(), *dialect))
+            })
+            .collect();
+
         let mut relationships = Vec::with_capacity(snapshot.relationships().len());
         for relationship in snapshot.relationships() {
-            match Self::convert_relationship(relationship) {
+            match Self::convert_relationship(relationship, &model_dialects) {
                 Ok(converted) => {
                     if !self.strict
                         && let Some((field, model, kind)) =
@@ -652,6 +673,14 @@ impl<R: AspectReader> DataHubCatalog<R> {
             }
         }
 
+        let via_target_dialects: BTreeMap<_, _> = relationships
+            .iter()
+            .filter_map(|relationship| {
+                let dialect = model_dialects.get(relationship.target_model().as_str())?;
+                Some((relationship.name().clone(), *dialect))
+            })
+            .collect();
+
         // A metric is converted only where the deployment defined the `sutura` structured property
         // that a certified metric needs. A metric without it is the promotion candidate `docs/adr/0016`
         // decision 4 describes - its raw expression string is decoded and set aside, never converted -
@@ -662,7 +691,21 @@ impl<R: AspectReader> DataHubCatalog<R> {
             let Some(property) = metric.sutura() else {
                 continue;
             };
-            let Some(converted) = Self::convert_metric(metric, property, self.strict, &mut skips)? else {
+            let dialect = property
+                .model_name()
+                .ok()
+                .and_then(|model| model_dialects.get(model.as_str()).copied())
+                .unwrap_or(sutura_domain::model::IdentifierDialect::Conservative);
+            let Some(converted) = Self::convert_metric(
+                metric,
+                property,
+                dialect,
+                &model_dialects,
+                &via_target_dialects,
+                self.strict,
+                &mut skips,
+            )?
+            else {
                 continue;
             };
             if !self.strict && dropped_models.contains(converted.model()) {

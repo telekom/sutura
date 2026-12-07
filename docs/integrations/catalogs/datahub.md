@@ -105,6 +105,13 @@ too, rather than trimmed, because trimming would rename the column. **The only w
 the column at the source** - there is no alias, mapping, or configuration key that admits one of
 these names as-is.
 
+DataHub checks the length of bound physical identifiers against the configured source, not the
+dataset's platform label. PostgreSQL uses 63 bytes. Oracle bindings use the 128-byte limit for
+table and column names, assuming the operator has set `COMPATIBLE` to 12.2 or higher. The catalog
+does not probe that setting. BigQuery uses 1,024 characters for dataset and table names and 300
+for column names. Other bindings keep the conservative default. These checks do not change the
+separate limits for project or sutura model names.
+
 Every drop is counted by its reason and, for the first 20, kept as a detailed example (urn,
 platform, element path). A fresh load logs one summary line naming the total, the per-reason
 counts and up to 20 offender lines, with a trailing `+N more` marker past that bound; a refresh

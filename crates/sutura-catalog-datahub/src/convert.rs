@@ -9,12 +9,14 @@ use sutura_domain::catalog::{
     Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model, Relationship,
 };
 use sutura_domain::model::{
-    ColumnName, JoinType, MetadataColumn, MetadataColumnName, MetadataName, MetricName, ModelName, ModelTable, ObjectKey,
-    QualifiedTable, RelationshipName, SourceName, TableName,
+    ColumnName, IdentifierDialect, JoinType, MetricName, ModelName, ModelTable, ObjectKey, QualifiedTable, RelationshipName,
+    SourceName, TableName,
 };
 
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
 use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason, SkippedEntity};
+
+mod metadata;
 
 /// Which cascade a dangling model reference falls into - told apart so the caller can pick the
 /// matching [`SkipReason`] variant. `github.com/telekom/sutura#2138` parts a (`Dropped`) and c
@@ -85,92 +87,15 @@ fn convert_table(
     platform: &str,
     effective_table: &str,
     name: &ModelName,
-    metadata_only: bool,
+    identifier_dialect: Option<IdentifierDialect>,
     subject: &str,
     dataset: &document::DatasetAspect,
     strict: bool,
     skips: &mut Vec<Skip>,
 ) -> Result<Option<ModelTable>, DataHubError> {
-    if metadata_only {
-        // The model is deliberately unbound. Retain the exact source name for browsing, while the
-        // safe alias exists only for APIs whose shape still asks for a table leaf.
-        let alias = TableName::parse(name.as_str()).map_err(|cause| DataHubError::Identifier {
-            kind: "table name",
-            value: name.to_string(),
-            on: "a metadata-only dataset".to_owned(),
-            cause,
-        })?;
-        let dataset_name = match MetadataName::parse(dataset.table()) {
-            Ok(dataset_name) => dataset_name,
-            Err(cause) => {
-                if strict {
-                    return Err(DataHubError::MetadataName {
-                        on: subject.to_owned(),
-                        cause,
-                    });
-                }
-                skips.push(Skip::dataset(subject.to_owned(), dataset, None, SkipReason::InvalidTablePath));
-                return Ok(None);
-            }
-        };
-        // Decode only after the source decision. Keep sourceful field identifiers exactly as the
-        // catalog supplied them; for discovery, decode display paths while keeping annotations
-        // attached to the original raw key.
-        let decoded: Vec<_> = dataset
-            .columns()
-            .iter()
-            .map(|raw| {
-                let display = crate::avro_field_path::decode(raw).unwrap_or_else(|_| raw.clone());
-                (raw, display)
-            })
-            .collect();
-        let mut counts = BTreeMap::<String, usize>::new();
-        for (_, display) in &decoded {
-            *counts.entry(display.clone()).or_default() += 1;
-        }
-        let mut metadata_columns = Vec::with_capacity(decoded.len());
-        for (raw, display) in decoded {
-            let display = if counts.get(&display).copied().unwrap_or_default() > 1 {
-                raw.as_str()
-            } else {
-                display.as_str()
-            };
-            let field_name = match MetadataColumnName::parse(display) {
-                Ok(name) => name,
-                Err(cause) if strict => {
-                    return Err(DataHubError::MetadataName {
-                        on: subject.to_owned(),
-                        cause,
-                    });
-                }
-                Err(_cause) => {
-                    skips.push(Skip::dataset(
-                        subject.to_owned(),
-                        dataset,
-                        Some(ElementPath::new(raw.clone())),
-                        SkipReason::InvalidColumn { column: raw.clone() },
-                    ));
-                    continue;
-                }
-            };
-            let field_metadata = dataset.column_metadata(raw);
-            let description = field_metadata
-                .and_then(document::ColumnMetadata::description)
-                .and_then(|raw| Description::parse(raw).ok())
-                .map(|description| description.as_str().to_owned());
-            let tags = field_metadata
-                .into_iter()
-                .flat_map(document::ColumnMetadata::tags)
-                .cloned()
-                .collect();
-            metadata_columns.push(MetadataColumn::new(field_name, description, tags));
-        }
-        return Ok(Some(ModelTable::MetadataOnly {
-            name: alias,
-            dataset_name,
-            metadata_columns,
-        }));
-    }
+    let Some(identifier_dialect) = identifier_dialect else {
+        return metadata::convert_metadata_table(name, subject, dataset, strict, skips);
+    };
     if is_object_store(platform) {
         let key = match ObjectKey::parse(effective_table) {
             Ok(key) => key,
@@ -203,7 +128,7 @@ fn convert_table(
         };
         return Ok(Some(ModelTable::ObjectStore { name: table_name, key }));
     }
-    match QualifiedTable::parse(effective_table) {
+    match QualifiedTable::parse_for_dialect(effective_table, identifier_dialect) {
         Ok(table) => Ok(Some(ModelTable::Qualified(table))),
         Err(cause) => {
             if strict {
@@ -485,6 +410,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
             }
         };
         let subject = subject_name(dataset);
+        let identifier_dialect = source
+            .and_then(|source| self.source_identifier_dialects.get(source))
+            .copied()
+            .unwrap_or(IdentifierDialect::Conservative);
 
         let name = match ModelName::parse(&subject) {
             Ok(name) => name,
@@ -525,7 +454,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             dataset.platform(),
             effective_table,
             &name,
-            metadata_only,
+            (!metadata_only).then_some(identifier_dialect),
             &subject,
             dataset,
             self.strict,
@@ -538,7 +467,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let columns = if metadata_only {
             Vec::new()
         } else {
-            self.convert_columns(dataset, subject.as_str(), skips)?
+            self.convert_columns(dataset, subject.as_str(), identifier_dialect, skips)?
         };
 
         if columns.is_empty() && table.metadata_columns().is_empty() {
@@ -572,7 +501,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let primary_key = if metadata_only {
             Vec::new()
         } else {
-            self.convert_primary_key(dataset, &subject, skips)?
+            self.convert_primary_key(dataset, &subject, identifier_dialect, skips)?
         };
 
         let built = match source {
@@ -612,6 +541,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         &self,
         dataset: &document::DatasetAspect,
         subject: &str,
+        identifier_dialect: IdentifierDialect,
         skips: &mut Vec<Skip>,
     ) -> Result<Vec<ColumnName>, DataHubError> {
         if self.strict {
@@ -619,7 +549,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 .primary_key()
                 .iter()
                 .map(|column| {
-                    ColumnName::parse(column).map_err(|cause| DataHubError::Identifier {
+                    ColumnName::parse_for_dialect(column, identifier_dialect).map_err(|cause| DataHubError::Identifier {
                         kind: "column",
                         value: column.clone(),
                         on: subject.to_owned(),
@@ -628,7 +558,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 })
                 .collect()
         } else {
-            let parsed: Result<Vec<_>, _> = dataset.primary_key().iter().map(ColumnName::parse).collect();
+            let parsed: Result<Vec<_>, _> = dataset
+                .primary_key()
+                .iter()
+                .map(|column| ColumnName::parse_for_dialect(column, identifier_dialect))
+                .collect();
             Ok(parsed.unwrap_or_else(|_cause| {
                 skips.push(Skip::dataset(
                     subject.to_owned(),
@@ -646,11 +580,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
         &self,
         dataset: &document::DatasetAspect,
         subject: &str,
+        identifier_dialect: IdentifierDialect,
         skips: &mut Vec<Skip>,
     ) -> Result<Vec<Column>, DataHubError> {
         let mut columns = Vec::with_capacity(dataset.columns().len());
         for column in dataset.columns() {
-            let column_name = match ColumnName::parse(column) {
+            let column_name = match ColumnName::parse_for_dialect(column, identifier_dialect) {
                 Ok(name) => name,
                 Err(cause) => {
                     if self.strict {
@@ -716,7 +651,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// day a column-level restriction or an allowlist-relevant property is read from `DataHub` for a
     /// relationship, its own refusal must drop the whole relationship rather than degrade, and this
     /// comment is where that carve-out belongs.
-    pub(crate) fn convert_relationship(relationship: &RelationshipAspect) -> Result<Relationship, DataHubError> {
+    pub(crate) fn convert_relationship(
+        relationship: &RelationshipAspect,
+        model_dialects: &BTreeMap<String, IdentifierDialect>,
+    ) -> Result<Relationship, DataHubError> {
         let name = Self::identifier(
             relationship.name(),
             |raw| RelationshipName::parse(raw),
@@ -729,9 +667,13 @@ impl<R: AspectReader> DataHubCatalog<R> {
             "model",
             relationship.name(),
         )?;
+        let origin_dialect = model_dialects
+            .get(origin_model.as_str())
+            .copied()
+            .unwrap_or(IdentifierDialect::Conservative);
         let origin_column = Self::identifier(
             relationship.origin_column(),
-            |raw| ColumnName::parse(raw),
+            |raw| ColumnName::parse_for_dialect(raw, origin_dialect),
             "column",
             relationship.name(),
         )?;
@@ -741,9 +683,13 @@ impl<R: AspectReader> DataHubCatalog<R> {
             "model",
             relationship.name(),
         )?;
+        let target_dialect = model_dialects
+            .get(target_model.as_str())
+            .copied()
+            .unwrap_or(IdentifierDialect::Conservative);
         let target_column = Self::identifier(
             relationship.to_column(),
-            |raw| ColumnName::parse(raw),
+            |raw| ColumnName::parse_for_dialect(raw, target_dialect),
             "column",
             relationship.name(),
         )?;
@@ -804,12 +750,15 @@ impl<R: AspectReader> DataHubCatalog<R> {
     pub(crate) fn convert_metric(
         metric: &document::MetricAspect,
         property: &document::SuturaProperty,
+        identifier_dialect: IdentifierDialect,
+        model_dialects: &BTreeMap<String, IdentifierDialect>,
+        via_target_dialects: &BTreeMap<RelationshipName, IdentifierDialect>,
         strict: bool,
         skips: &mut Vec<Skip>,
     ) -> Result<Option<Metric>, DataHubError> {
         let subject = metric.name().to_owned();
 
-        let content = match property.assemble() {
+        let content = match property.assemble_for_source_dialects(identifier_dialect, model_dialects, via_target_dialects) {
             Ok(content) => content,
             Err(cause) => {
                 if strict {
@@ -852,7 +801,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
 
         let name = identifier_or_skip!(metric.name(), MetricName::parse, "metric", "a metric");
         let model = identifier_or_skip!(content.model(), ModelName::parse, "model", metric.name());
-        let time_column = identifier_or_skip!(content.time_column(), ColumnName::parse, "column", metric.name());
+        let parse_column = |raw| ColumnName::parse_for_dialect(raw, identifier_dialect);
+        let time_column = identifier_or_skip!(content.time_column(), parse_column, "column", metric.name());
 
         let grains = content.grains().iter().copied().collect();
         let required_filters = content.required_filters().to_vec();

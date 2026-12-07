@@ -36,6 +36,8 @@ pub use crate::catalog::rdbms::{
 pub(crate) use rdbms::RawColumnRule;
 pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
 
+type SourceIdentifierDialects = BTreeMap<SourceName, sutura_domain::model::IdentifierDialect>;
+
 /// Which adapter the catalog configuration names, and therefore which one opens it.
 ///
 /// **A closed set of typed declarations, [`crate::sources::SourceKind`]'s shape on the metadata
@@ -230,6 +232,7 @@ pub struct CatalogSettings {
     /// Exact `BigQuery` database ids mapped to source aliases. A non-empty map opts out of
     /// platform-wide fallback so every other discovered database stays metadata-only.
     database_sources: DatabaseSources,
+    source_identifier_dialects: SourceIdentifierDialects,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
     /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
     /// relationship endpoint or a same-entity collision is skipped and recorded rather than
@@ -561,6 +564,7 @@ impl CatalogSettings {
             platform_instances: BTreeMap::new(),
             platform_scope: BTreeMap::new(),
             database_sources: BTreeMap::new(),
+            source_identifier_dialects: BTreeMap::new(),
             strict: false,
             environments: Vec::new(),
             exclude_environments: Vec::new(),
@@ -753,6 +757,17 @@ impl CatalogSettings {
     #[inline]
     pub const fn database_sources(&self) -> &DatabaseSources {
         &self.database_sources
+    }
+
+    #[must_use]
+    pub fn with_datahub_source_identifier_dialects(mut self, dialects: SourceIdentifierDialects) -> Self {
+        self.source_identifier_dialects = dialects;
+        self
+    }
+
+    #[must_use]
+    pub const fn source_identifier_dialects(&self) -> &SourceIdentifierDialects {
+        &self.source_identifier_dialects
     }
 
     /// Adds the `catalog.kind: datahub`-only `strict` flag - `#2138`. Infallible: every `bool` is
