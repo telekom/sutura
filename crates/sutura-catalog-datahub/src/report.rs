@@ -41,6 +41,8 @@ pub enum SkipReason {
     InvalidColumn { column: String },
     #[error("column {column}'s description is not usable")]
     InvalidColumnDescription { column: ColumnName },
+    #[error("metadata column {column}'s description is not usable")]
+    InvalidMetadataColumnDescription { column: String },
     #[error("description is not usable")]
     InvalidDescription,
     #[error("primary key is not usable")]
@@ -104,7 +106,7 @@ impl SkipReason {
             Self::InvalidModelName => "invalid_model_name",
             Self::DuplicateModel { .. } => "duplicate_model",
             Self::InvalidColumn { .. } => "invalid_column",
-            Self::InvalidColumnDescription { .. } => "invalid_column_description",
+            Self::InvalidColumnDescription { .. } | Self::InvalidMetadataColumnDescription { .. } => "invalid_column_description",
             Self::InvalidDescription => "invalid_description",
             Self::InvalidPrimaryKey => "invalid_primary_key",
             Self::InvalidRelationship => "invalid_relationship",
@@ -648,6 +650,7 @@ mod tests {
                 | SkipReason::DuplicateModel { .. }
                 | SkipReason::InvalidColumn { .. }
                 | SkipReason::InvalidColumnDescription { .. }
+                | SkipReason::InvalidMetadataColumnDescription { .. }
                 | SkipReason::InvalidDescription
                 | SkipReason::InvalidPrimaryKey
                 | SkipReason::InvalidRelationship
@@ -701,6 +704,9 @@ mod tests {
                 column: String::from("c"),
             },
             SkipReason::InvalidColumnDescription { column: column() },
+            SkipReason::InvalidMetadataColumnDescription {
+                column: String::from("opaque/field"),
+            },
             SkipReason::InvalidDescription,
             SkipReason::InvalidPrimaryKey,
             SkipReason::InvalidRelationship,

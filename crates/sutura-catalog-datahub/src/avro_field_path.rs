@@ -7,6 +7,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AvroFieldPathError;
 
+/// Whether this Avro v2 path belongs to the key schema.
+pub(crate) fn is_key(raw: &str) -> bool {
+    raw.starts_with("[version=2.0].[key=True].")
+}
+
 /// Removes Avro v2 schema annotations, including those between nested field names.
 /// Plain paths are retained exactly, including names with literal brackets.
 pub(crate) fn decode(raw: &str) -> Result<String, AvroFieldPathError> {
@@ -41,7 +46,7 @@ pub(crate) fn decode(raw: &str) -> Result<String, AvroFieldPathError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AvroFieldPathError, decode};
+    use super::{AvroFieldPathError, decode, is_key};
 
     #[test]
     fn plain_paths_are_preserved_verbatim() {
@@ -53,6 +58,8 @@ mod tests {
         ] {
             assert_eq!(decode(input).as_deref(), Ok(expected));
         }
+        assert!(is_key("[version=2.0].[key=True].[type=string].id"));
+        assert!(!is_key("[version=2.0].[type=string].id"));
     }
 
     #[test]
