@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, MetricUrn, RelationshipAspect};
-use sutura_domain::model::{ColumnName, DimensionName, ModelName, SourceName};
+use sutura_domain::model::{DimensionName, ModelName, SourceName};
 
 /// Why one element was dropped while the rest of the bundle was kept, in non-strict mode.
 ///
@@ -34,15 +34,12 @@ pub enum SkipReason {
     InvalidModelName,
     #[error("duplicate model name {model}")]
     DuplicateModel { model: ModelName },
-    /// `column` is the RAW offending string, never [`ColumnName`] - the whole point of this variant
-    /// is that it did not parse as one. [`Self::InvalidColumnDescription`] carries the typed name
-    /// precisely because there the column itself parsed fine and only its description did not.
+    /// `column` is the raw offending identifier, which failed the applicable name check.
     #[error("column {column} is not a usable identifier")]
     InvalidColumn { column: String },
+    /// A valid field with an unusable description. The path can be a discovery field, not a SQL identifier.
     #[error("column {column}'s description is not usable")]
-    InvalidColumnDescription { column: ColumnName },
-    #[error("metadata column {column}'s description is not usable")]
-    InvalidMetadataColumnDescription { column: String },
+    InvalidColumnDescription { column: ElementPath },
     #[error("description is not usable")]
     InvalidDescription,
     #[error("primary key is not usable")]
@@ -106,7 +103,7 @@ impl SkipReason {
             Self::InvalidModelName => "invalid_model_name",
             Self::DuplicateModel { .. } => "duplicate_model",
             Self::InvalidColumn { .. } => "invalid_column",
-            Self::InvalidColumnDescription { .. } | Self::InvalidMetadataColumnDescription { .. } => "invalid_column_description",
+            Self::InvalidColumnDescription { .. } => "invalid_column_description",
             Self::InvalidDescription => "invalid_description",
             Self::InvalidPrimaryKey => "invalid_primary_key",
             Self::InvalidRelationship => "invalid_relationship",
@@ -650,7 +647,6 @@ mod tests {
                 | SkipReason::DuplicateModel { .. }
                 | SkipReason::InvalidColumn { .. }
                 | SkipReason::InvalidColumnDescription { .. }
-                | SkipReason::InvalidMetadataColumnDescription { .. }
                 | SkipReason::InvalidDescription
                 | SkipReason::InvalidPrimaryKey
                 | SkipReason::InvalidRelationship
@@ -680,11 +676,10 @@ mod tests {
     /// gives the enum itself.
     #[test]
     fn a_reports_reason_count_is_bounded_by_the_enums_own_shape() {
-        use super::{LoadReport, Skip, SkippedEntity};
-        use sutura_domain::model::{ColumnName, DimensionName, ModelName};
+        use super::{ElementPath, LoadReport, Skip, SkippedEntity};
+        use sutura_domain::model::{DimensionName, ModelName};
 
         let model = || ModelName::parse("m").expect("a test model name is a model name");
-        let column = || ColumnName::parse("c").expect("a test column is a column");
         let dimension = || DimensionName::parse("d").expect("a test dimension is a dimension");
         let skip = |reason: SkipReason| Skip::new(String::from(reason.code()), SkippedEntity::NoUrn, None, None, reason);
 
@@ -703,9 +698,8 @@ mod tests {
             SkipReason::InvalidColumn {
                 column: String::from("c"),
             },
-            SkipReason::InvalidColumnDescription { column: column() },
-            SkipReason::InvalidMetadataColumnDescription {
-                column: String::from("opaque/field"),
+            SkipReason::InvalidColumnDescription {
+                column: ElementPath::new("opaque/field"),
             },
             SkipReason::InvalidDescription,
             SkipReason::InvalidPrimaryKey,

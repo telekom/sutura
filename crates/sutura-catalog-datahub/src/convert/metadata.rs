@@ -102,7 +102,9 @@ pub(super) fn convert_metadata_table(
                             format!("{subject}.{raw}"),
                             dataset,
                             Some(ElementPath::new(raw.clone())),
-                            SkipReason::InvalidMetadataColumnDescription { column: raw.clone() },
+                            SkipReason::InvalidColumnDescription {
+                                column: ElementPath::new(raw.clone()),
+                            },
                         ));
                         None
                     },
