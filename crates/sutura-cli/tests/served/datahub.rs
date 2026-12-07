@@ -173,6 +173,26 @@ mod tests {
         )
     }
 
+    fn multi_user_settings(base: &str, issuer: &sutura_dev::issuer::MockIssuer, key_set: &Path) -> String {
+        base.replace(
+            &format!("{SINGLE_USER}  access_token: \"{TOKEN}\"\n"),
+            &format!(
+                concat!(
+                    "  identity: \"multi-user\"\n",
+                    "  inbound:\n",
+                    "    mode: \"direct\"\n",
+                    "    resource: \"{}\"\n",
+                    "    authorization_server: \"{}\"\n",
+                    "    key_set_file: \"{}\"\n",
+                    "    algorithms: [\"ES256\"]\n",
+                ),
+                issuer.audience(),
+                issuer.issuer(),
+                key_set.display()
+            ),
+        )
+    }
+
     fn pages_with_finance_tag() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
         let mut pages = happy_path_answers();
         let dataset = pages
@@ -624,21 +644,10 @@ mod tests {
         let mut answers = pages_with_finance_tag();
         answers.extend(pages_with_finance_tag());
         let server = FakeServer::start(answers);
-        let yaml = settings(&server, &data)
-            .replace(
-                &format!("{SINGLE_USER}  access_token: \"{TOKEN}\"\n"),
-                &format!(
-                    "  identity: \"multi-user\"\n  inbound:\n    mode: \"direct\"\n    resource: \"{}\"\n    \\
-                     authorization_server: \"{}\"\n    key_set_file: \"{}\"\n    algorithms: [\"ES256\"]\n",
-                    issuer.audience(),
-                    issuer.issuer(),
-                    published.path().display()
-                ),
-            )
-            .replace(
-                "    metric_property:",
-                "    metadata_only: true\n    audience: open\n    metric_property:",
-            );
+        let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path()).replace(
+            "    metric_property:",
+            "    metadata_only: true\n    audience: open\n    metric_property:",
+        );
         let yaml = yaml.split("sources:\n").next().expect("source section exists");
         let deployment = start_configured(case, yaml);
         let token = issuer
@@ -675,17 +684,10 @@ mod tests {
         let mut answers = pages_with_finance_tag();
         answers.extend(pages_with_finance_tag());
         let server = FakeServer::start(answers);
-        let yaml = settings(&server, &data)
+        let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path())
             .replace(
-                &format!("{SINGLE_USER}  access_token: \"{TOKEN}\"\n"),
-                &format!(
-                    "  identity: \"multi-user\"\n  inbound:\n    mode: \"direct\"\n    resource: \"{}\"\n    \\
-                     authorization_server: \"{}\"\n    key_set_file: \"{}\"\n    algorithms: [\"ES256\"]\n  \\
-                     audience_mapping:\n    finance-team: [finance]\n",
-                    issuer.audience(),
-                    issuer.issuer(),
-                    published.path().display()
-                ),
+                "    algorithms: [\"ES256\"]\n",
+                "    algorithms: [\"ES256\"]\n  audience_mapping:\n    finance-team: [finance]\n",
             )
             .replace(
                 "    metric_property:",
