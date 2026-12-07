@@ -95,14 +95,19 @@ fn metadata_only_keeps_the_complete_datahub_dataset_name_outside_sql_paths() {
 }
 
 #[test]
-fn avro_field_metadata_follows_raw_paths_and_key_collisions_are_disambiguated() {
+fn avro_field_metadata_follows_raw_paths_and_collisions_keep_the_raw_names() {
     let interleaved = "[version=2.0].[type=struct].address.[type=string].street";
     let key_id = "[version=2.0].[key=True].[type=string].id";
     let value_id = "[version=2.0].[type=string].id";
     let dataset = DatasetAspect::new(
         String::from("warehouse.sales.customers"),
         String::from("oracle"),
-        vec![interleaved.to_owned(), key_id.to_owned(), value_id.to_owned()],
+        vec![
+            interleaved.to_owned(),
+            key_id.to_owned(),
+            value_id.to_owned(),
+            String::from("key.id"),
+        ],
         String::from("A discovered dataset."),
     )
     .with_column_metadata([
@@ -132,10 +137,13 @@ fn avro_field_metadata_follows_raw_paths_and_key_collisions_are_disambiguated() 
     let columns = table["metadata_columns"]
         .as_array()
         .expect("the discovery fields are retained");
-    assert_eq!(columns.len(), 3);
+    assert_eq!(columns.len(), 4);
+    // The existing literal `key.id` still collides after qualification. Only that residual
+    // collision falls back to raw names, while the value side keeps its decoded spelling.
+    assert!(columns.iter().any(|column| column["name"] == "key.id"));
     for (name, description) in [
         ("address.street", "Street name."),
-        ("key.id", "Primary identifier."),
+        (key_id, "Primary identifier."),
         ("id", "Value identifier."),
     ] {
         let column = columns
