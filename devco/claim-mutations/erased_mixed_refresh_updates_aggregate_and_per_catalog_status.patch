@@ -1,0 +1,13 @@
+Claim-Cell-File: crates/sutura-cli/src/serve/refresh.rs
+diff --git a/crates/sutura-cli/src/serve/refresh.rs b/crates/sutura-cli/src/serve/refresh.rs
+--- a/crates/sutura-cli/src/serve/refresh.rs
++++ b/crates/sutura-cli/src/serve/refresh.rs
+@@ -253,7 +253,7 @@
+     skips.set(status.total() as u64);
+     surface.set_catalog_status(status);
+     if !per_catalog.is_empty() {
+-        surface.set_per_catalog_status(per_catalog);
++        drop(per_catalog);
+     }
+ }
+ 
