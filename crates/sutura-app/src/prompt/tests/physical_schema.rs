@@ -118,7 +118,7 @@ fn metadata_only_discovery_lists_the_exact_dataset_and_metadata_columns() {
     let bundle = metadata_only_physical_schema();
     let text = render(
         &ScopedView::everything(&bundle),
-        &PromptInputs::new(Tool::ALL, CatalogProse::Quoted, None),
+        &PromptInputs::new(Tool::ALL, CatalogProse::Quoted, None).listing_physical_schema(true),
     );
     assert!(text.contains("- Table: `inst1.salesdb.world.sales.customers`"), "{text}");
     assert!(text.contains("- Column path: `customer.address.city`"), "{text}");
