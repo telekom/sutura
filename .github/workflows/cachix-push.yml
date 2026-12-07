@@ -122,7 +122,7 @@ jobs:
         with:
           scope: ci
 
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -244,7 +244,7 @@ jobs:
       - uses: $/.github/actions/nix-store-cache
         with:
           scope: ${{ matrix.target }}
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura-cross-build
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN_CROSS_BUILD }}
@@ -287,7 +287,7 @@ jobs:
       # entry that cannot exist, which is exactly what the deleted `fuzz` scope was. The warm start
       # comes from the stores the installer above names instead; `push` publishes the same
       # dependency closure this job realises.
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura-connectors
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN_CONNECTORS }}
@@ -350,7 +350,7 @@ jobs:
             fallback = true
             extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
             extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
