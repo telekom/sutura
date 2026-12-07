@@ -280,7 +280,7 @@ pub struct Model {
 impl Model {
     /// A model over one physical table, wherever that table lives.
     ///
-    /// Accepts only an [`ExecutableModelTable`]: the opaque metadata-only location cannot be
+    /// Accepts only an [`ExecutableModelTable`](crate::model::ExecutableModelTable): the opaque metadata-only location cannot be
     /// attached to a sourceful model. [`TableName`] and [`QualifiedTable`](crate::model::QualifiedTable)
     /// convert into that wrapper; object-store models use its `object_store` constructor.
     ///
