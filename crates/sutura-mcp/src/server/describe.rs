@@ -133,9 +133,6 @@ where
                 Ok(Some(model)) => model.name().clone(),
                 Ok(None) => match sutura_domain::model::ModelName::parse(&raw) {
                     Ok(name) => name,
-                    Err(_) if sutura_domain::model::MetadataName::parse(&raw).is_ok() => {
-                        return Err(unknown_model_identifier(&raw));
-                    }
                     Err(error) => return Err(RenderedCause::of(&error).into_error_data()),
                 },
                 Err(_) => return Err(ambiguous_model_identifier(&raw)),
@@ -188,15 +185,6 @@ where
     // to say so.
     result.structured_content = serde_json::to_value(&listing).ok();
     Ok(result)
-}
-
-/// A raw discovery dataset name that names no model visible to this caller.
-fn unknown_model_identifier(identifier: &str) -> ErrorData {
-    ErrorData::new(
-        ErrorCode::INVALID_PARAMS,
-        format!("this catalog defines no visible model with identifier `{identifier}`"),
-        None,
-    )
 }
 
 /// A raw discovery dataset name that is shared by multiple visible models.

@@ -454,14 +454,6 @@ impl UnknownCatalogNameBody {
         }
     }
 
-    /// A valid discovery dataset identifier absent from this caller's visible view.
-    pub(crate) fn of_identifier(identifier: &str) -> Self {
-        Self {
-            code: "model_unknown",
-            detail: format!("this catalog defines no visible model with identifier `{identifier}`"),
-        }
-    }
-
     /// The identical non-disclosing fold as [`Self::of`], for a `metric` query parameter instead of
     /// `model` - still this type, rather than a second one, since the two carry the same shape and
     /// the same status.

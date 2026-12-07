@@ -225,9 +225,6 @@ pub(crate) async fn catalog(
             Ok(Some(model)) => Some(model.name().clone()),
             Ok(None) => match ModelName::parse(&raw) {
                 Ok(name) => Some(name),
-                Err(_) if sutura_domain::model::MetadataName::parse(&raw).is_ok() => {
-                    return UnknownCatalogNameBody::of_identifier(&raw).into_response();
-                }
                 Err(error) => {
                     return Failure::NotAQuestion {
                         detail: Detail::of(&error),
