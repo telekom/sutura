@@ -128,10 +128,8 @@ pub enum InconsistentDefinitions {
     /// A relationship names a model whose table is a files-source [`crate::model::ObjectKey`], on
     /// either end.
     ///
-    /// Checked here rather than left for the planner to discover, for the same reason every other
-    /// dangling reference is: `sutura_domain::plan::PlanJoin::try_hop` and its callers trust every
-    /// relationship's models to resolve to a `FROM`-clause path, and a model that does not have one
-    /// cannot be joined - there is nowhere upstream of a `FROM` to render its key into.
+    /// Files-source object keys are not relationship endpoints. Discovery-only models may have
+    /// descriptive relationships, but cannot supply an executable join path.
     #[error("relationship {relationship} names model {model}, whose table is a files-source object key and cannot be joined")]
     RelationshipObjectStoreModel {
         relationship: RelationshipName,
@@ -482,7 +480,7 @@ impl Definitions {
                 model: relationship.target_model.clone(),
             })?;
         for model in [from, to] {
-            if model.table().as_qualified().is_none() {
+            if model.table().as_object_key().is_some() {
                 return Err(InconsistentDefinitions::RelationshipObjectStoreModel {
                     relationship: relationship.name.clone(),
                     model: model.name.clone(),

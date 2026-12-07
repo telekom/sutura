@@ -468,22 +468,17 @@ fn strict_mode_on_an_unmapped_platform_instance_names_the_instance_and_urn() {
 
 #[test]
 fn discovery_only_metrics_keep_their_declared_fields_without_a_sql_table() {
-    let snapshot = Snapshot::new(
-        vec![dataset("fct_order", &["amount_cents", "order_date"], "Discovery orders.")],
-        Vec::new(),
-        vec![revenue_metric()],
-    );
-    let catalog = over(snapshot).with_metadata_only(true);
-    let pinned = catalog.load().expect("the discovery metric's fields are present");
+    let catalog = over(corpus()).with_metadata_only(true);
+    let pinned = catalog
+        .load()
+        .expect("the discovery metric and its relationship are retained");
     assert_eq!(pinned.definitions().metrics().len(), 1);
-    let model = pinned
-        .definitions()
-        .models()
-        .values()
-        .next()
-        .expect("the discovered model is present");
-    assert!(model.source().is_none());
-    assert!(model.table().as_qualified().is_none());
+    assert_eq!(pinned.definitions().relationships().len(), 1);
+    assert_eq!(pinned.definitions().models().len(), 2);
+    for model in pinned.definitions().models().values() {
+        assert!(model.source().is_none());
+        assert!(model.table().as_qualified().is_none());
+    }
 }
 
 #[test]
