@@ -39,9 +39,12 @@ fn metadata_only_keeps_the_complete_datahub_dataset_name_outside_sql_paths() {
         .values()
         .find(|model| model.table().to_string().starts_with("inst1."))
         .expect("dotted Oracle path is present");
-    assert_eq!(
-        serde_json::to_value(oracle.table()).expect("metadata table serializes")["metadata_columns"][0]["name"],
-        "customer_lifetime_value_after_discounts_and_returns_in_reporting_currency",
+    let table = serde_json::to_value(oracle.table()).expect("metadata table serializes");
+    let columns = table["metadata_columns"].as_array().expect("metadata columns are listed");
+    assert!(
+        columns
+            .iter()
+            .any(|column| { column["name"] == "customer_lifetime_value_after_discounts_and_returns_in_reporting_currency" }),
         "long metadata columns remain available in the discovery representation"
     );
     let names = pinned

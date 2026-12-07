@@ -47,3 +47,18 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
     )?;
     Ok(pinned)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_fixture_locations_cannot_become_executable_tables() {
+        let pinned = metadata_bundle().expect("the discovery fixture builds");
+        let model = pinned.definitions().models().values().next().expect("one discovery model");
+        assert!(model.source().is_none());
+        crate::model::ExecutableModelTable::try_from(model.table().clone())
+            .expect_err("discovery cannot have an executable source binding");
+        model.table().plan_table().expect_err("discovery cannot enter a plan");
+    }
+}
