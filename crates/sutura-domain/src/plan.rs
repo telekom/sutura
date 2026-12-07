@@ -266,7 +266,7 @@ impl PlanJoin {
     /// One definition for the splitter and for a node that receives a leg naming only the
     /// relationship: two copies of "one join per hop, the origin columns qualified by the table the
     /// hop starts at" is how one of them came to be qualified by the metric's table instead.
-    pub fn hop(
+    pub fn try_hop(
         relationship: &Relationship,
         origin: &TableName,
         target: &Model,

@@ -1,7 +1,7 @@
 //! Catalog consistency for object-store models.
 
 use super::{Definitions, Description, InconsistentDefinitions, JoinKey, JoinKeys, Model, Relationship};
-use crate::model::{ColumnName, ExecutableModelTable, JoinType, ModelName, ObjectKey, RelationshipName, SourceName, TableName};
+use crate::model::{ColumnName, JoinType, ModelName, ModelTable, ObjectKey, RelationshipName, SourceName, TableName};
 
 fn column(raw: &str) -> ColumnName {
     ColumnName::parse(raw).expect("test column parses")
@@ -30,10 +30,10 @@ fn a_relationship_cannot_join_a_root_relative_object_key_as_a_database_table() {
     let object_store = Model::new(
         model_name("orders"),
         SourceName::parse("files").expect("source name parses"),
-        ExecutableModelTable::object_store(
-            TableName::parse("orders").expect("logical table name parses"),
-            ObjectKey::parse("nested/orders.csv").expect("object key parses"),
-        ),
+        ModelTable::ObjectStore {
+            name: TableName::parse("orders").expect("logical table name parses"),
+            key: ObjectKey::parse("nested/orders.csv").expect("object key parses"),
+        },
         [column("customer_id")],
         Description::default(),
     );

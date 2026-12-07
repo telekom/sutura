@@ -767,8 +767,7 @@ fn without_descriptions(definitions: &Definitions) -> Definitions {
             Model::new(
                 model.name().clone(),
                 model.source().cloned().expect("fixture model is bound"),
-                sutura_domain::model::ExecutableModelTable::try_from(model.table().clone())
-                    .expect("the Oracle golden model has an executable location"),
+                model.table().clone(),
                 model.columns().map(|column| column.name().clone()),
                 Description::default(),
             )

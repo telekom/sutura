@@ -129,7 +129,7 @@ pub enum InconsistentDefinitions {
     /// either end.
     ///
     /// Checked here rather than left for the planner to discover, for the same reason every other
-    /// dangling reference is: `sutura_domain::plan::PlanJoin::hop` and its callers trust every
+    /// dangling reference is: `sutura_domain::plan::PlanJoin::try_hop` and its callers trust every
     /// relationship's models to resolve to a `FROM`-clause path, and a model that does not have one
     /// cannot be joined - there is nowhere upstream of a `FROM` to render its key into.
     #[error("relationship {relationship} names model {model}, whose table is a files-source object key and cannot be joined")]

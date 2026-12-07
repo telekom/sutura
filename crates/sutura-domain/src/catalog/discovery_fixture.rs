@@ -57,6 +57,14 @@ mod tests {
         let pinned = metadata_bundle().expect("the discovery fixture builds");
         let model = pinned.definitions().models().values().next().expect("one discovery model");
         assert!(model.source().is_none());
+        let attempted = Model::new(
+            model.name().clone(),
+            SourceName::parse("bound").expect("the fixture source is valid"),
+            model.table().clone(),
+            Vec::<Column>::new(),
+            Description::default(),
+        );
+        assert!(attempted.source().is_none());
         crate::model::ExecutableModelTable::try_from(model.table().clone())
             .expect_err("discovery cannot have an executable source binding");
         model.table().plan_table().expect_err("discovery cannot enter a plan");

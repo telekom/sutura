@@ -76,7 +76,7 @@ fn leg(pinned: &PinnedDefinitions, source_name: &str, root: &str, joins: &[&str]
         .map(|name| {
             let relationship = definitions.relationship(&relationship_name(name)).expect("declared");
             let target = definitions.model(relationship.target_model()).expect("declared");
-            PlanJoin::hop(relationship, &table(root), target).expect("bound target model")
+            PlanJoin::hop(relationship, &table(root), target)
         })
         .collect();
     let leg = LegPlan::Fact {

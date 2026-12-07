@@ -207,7 +207,7 @@ fn walk(hops: &[ResolvedJoin<'_>], from: &TableName) -> Result<Vec<PlanJoin>, su
     let mut origin = from;
     hops.iter()
         .map(|hop| {
-            let join = PlanJoin::hop(hop.relationship, origin, hop.model)?;
+            let join = PlanJoin::try_hop(hop.relationship, origin, hop.model)?;
             origin = hop.model.table_name();
             Ok(join)
         })

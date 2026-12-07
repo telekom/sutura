@@ -280,9 +280,9 @@ pub struct Model {
 impl Model {
     /// A model over one physical table, wherever that table lives.
     ///
-    /// Accepts only an [`ExecutableModelTable`](crate::model::ExecutableModelTable): the opaque metadata-only location cannot be
-    /// attached to a sourceful model. [`TableName`] and [`QualifiedTable`](crate::model::QualifiedTable)
-    /// convert into that wrapper; object-store models use its `object_store` constructor.
+    /// A metadata-only table never receives a source binding, even when passed to this
+    /// constructor. An adapter that needs to reject such input before construction can parse
+    /// it as an [`ExecutableModelTable`](crate::model::ExecutableModelTable).
     ///
     /// **`columns` takes anything a [`Column`] comes from, not a `Vec<Column>`.** A
     /// `BTreeSet<ColumnName>` is still what most callers here have, and [`Column`]'s `From<ColumnName>`
@@ -293,27 +293,18 @@ impl Model {
     pub fn new<C>(
         name: ModelName,
         source: SourceName,
-        table: impl Into<crate::model::ExecutableModelTable>,
+        table: impl Into<ModelTable>,
         columns: impl IntoIterator<Item = C>,
         description: Description,
     ) -> Self
     where
         C: Into<Column>,
     {
-        Self {
-            name,
-            source: Some(source),
-            table: table.into().into_model_table(),
-            columns: columns
-                .into_iter()
-                .map(Into::into)
-                .map(|column: Column| (column.name.clone(), column))
-                .collect(),
-            primary_key: BTreeSet::new(),
-            tags: BTreeSet::new(),
-            description,
-            audience: None,
+        let mut model = Self::discovery_only(name, table, columns, description);
+        if model.table.as_metadata_only_name().is_none() {
+            model.source = Some(source);
         }
+        model
     }
 
     /// A physical model discovered for catalog browsing, with no executable data source.

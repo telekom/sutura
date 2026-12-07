@@ -130,7 +130,7 @@ pub(super) fn federated_plan(
     })?;
     if let Some(cross) = resolution.cross.as_ref() {
         joins.push(
-            PlanJoin::hop(cross.own_to_calendar, own_table, cross.calendar).map_err(|_cause| {
+            PlanJoin::try_hop(cross.own_to_calendar, own_table, cross.calendar).map_err(|_cause| {
                 RefusalReason::MetadataOnlyModel {
                     metric: resolution.metric.name().clone(),
                 }
@@ -472,7 +472,7 @@ fn second_fact_leg(
     let tables = StatementTables::parse(
         executable_table(second, resolution.metric.name())?,
         vec![
-            PlanJoin::hop(cross.second_to_calendar, second.table_name(), cross.second_calendar).map_err(|_cause| {
+            PlanJoin::try_hop(cross.second_to_calendar, second.table_name(), cross.second_calendar).map_err(|_cause| {
                 RefusalReason::MetadataOnlyModel {
                     metric: resolution.metric.name().clone(),
                 }

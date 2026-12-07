@@ -8,7 +8,7 @@
 //! relationships a statement joins through, columns, a grain, and the metric a fact leg measures
 //! or a lookup leg reads a dimension of, with that metric's digest. It carries no join key, join type, joined table or statement: the
 //! receiver writes each join from its own relationship
-//! ([`PlanJoin::hop`](crate::plan::PlanJoin::hop)), so a sender cannot make the receiver join on a
+//! ([`PlanJoin::try_hop`](crate::plan::PlanJoin::try_hop)), so a sender cannot make the receiver join on a
 //! pair of columns the receiver never declared. Parameter values are not in it either - they
 //! travel beside it as the Arrow batch the ADR decides - so `parse` takes them as an argument and
 //! [`PlanBindings::parse`](crate::plan::PlanBindings::parse) holds the pair coherent.
@@ -352,3 +352,14 @@ impl PartitionLeg {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl crate::plan::PlanJoin {
+    pub(super) fn hop(
+        relationship: &crate::catalog::Relationship,
+        origin: &crate::model::TableName,
+        target: &crate::catalog::Model,
+    ) -> Self {
+        Self::try_hop(relationship, origin, target).expect("the fixture target is executable")
+    }
+}

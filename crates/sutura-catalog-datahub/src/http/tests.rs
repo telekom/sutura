@@ -61,7 +61,23 @@ fn schema_field_path_and_metadata_remain_keyed_by_the_raw_name_until_binding() {
     assert_eq!(dataset.columns(), [raw_path]);
     let metadata = dataset.column_metadata(raw_path).expect("metadata retains its raw key");
     assert_eq!(metadata.description(), Some("A street name."));
-    assert_eq!(metadata.tags(), ["address"]);
+    let catalog = crate::DataHubCatalog::new(
+        sutura_domain::model::SourceName::parse("metadata").expect("a test source is valid"),
+        sutura_domain::pinned::DefinitionVersion::parse("test").expect("a test version is valid"),
+        std::collections::BTreeMap::new(),
+        Harvested(crate::document::Snapshot::new(vec![dataset], Vec::new(), Vec::new())),
+    )
+    .with_metadata_only(true);
+    let pinned = sutura_domain::pinned::SemanticCatalog::load(&catalog).expect("the harvested metadata loads");
+    let model = pinned
+        .definitions()
+        .models()
+        .values()
+        .next()
+        .expect("the dataset is retained");
+    let table = serde_json::to_value(model.table()).expect("the discovery table serializes");
+    assert_eq!(table["metadata_columns"][0]["name"], "address.street");
+    assert_eq!(table["metadata_columns"][0]["tags"][0], "address");
 }
 
 #[test]

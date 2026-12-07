@@ -248,7 +248,7 @@ mod object_binding_tests {
         let model = Model::new(
             ModelName::parse("orders").expect("model name"),
             SourceName::parse(source).expect("source name"),
-            sutura_domain::model::ExecutableModelTable::try_from(table).expect("only executable source tables bind"),
+            table,
             [ColumnName::parse("amount").expect("column name")],
             Description::default(),
         );

@@ -175,11 +175,11 @@ impl ExecutableModelTable {
     pub const fn object_store(name: TableName, key: ObjectKey) -> Self {
         Self(ModelTable::ObjectStore { name, key })
     }
+}
 
-    /// The table shape carried into a bound model.
-    #[must_use]
-    pub fn into_model_table(self) -> ModelTable {
-        self.0
+impl From<ExecutableModelTable> for ModelTable {
+    fn from(table: ExecutableModelTable) -> Self {
+        table.0
     }
 }
 
