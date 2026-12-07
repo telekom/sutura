@@ -34,6 +34,7 @@ pub mod bindings;
 mod ceiling;
 pub mod drill_across;
 pub mod federated;
+mod fixture_join;
 pub mod key;
 pub mod label;
 pub mod leg;

@@ -352,14 +352,3 @@ impl PartitionLeg {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-impl crate::plan::PlanJoin {
-    pub(super) fn hop(
-        relationship: &crate::catalog::Relationship,
-        origin: &crate::model::TableName,
-        target: &crate::catalog::Model,
-    ) -> Self {
-        Self::try_hop(relationship, origin, target).expect("the fixture target is executable")
-    }
-}
