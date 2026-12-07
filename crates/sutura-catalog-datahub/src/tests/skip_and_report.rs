@@ -499,3 +499,29 @@ fn metadata_only_reports_fields_beyond_its_own_display_limit() {
         "strict discovery refuses a field beyond the display bound"
     );
 }
+
+#[test]
+fn metadata_only_reports_an_invalid_column_description() {
+    let opaque = format!("{}-nested/field", "a".repeat(80));
+    let snapshot = Snapshot::new(
+        vec![dataset("fct_order", &[&opaque], "Discovery orders.").with_column_metadata([(
+            opaque.clone(),
+            crate::document::ColumnMetadata::new(None, Some(format!("Kunden{}nummer", '\u{0085}'))),
+        )])],
+        Vec::new(),
+        Vec::new(),
+    );
+    let catalog = over(snapshot).with_metadata_only(true);
+    let pinned = catalog.load().expect("the model and column remain available for discovery");
+    let model = pinned.definitions().models().values().next().expect("the dataset is a model");
+    let column = model.metadata_columns().first().expect("the discovery column remains");
+    assert_eq!(column.name().as_str(), opaque);
+    assert!(column.description().is_none());
+
+    let report = catalog.last_report().expect("the refused description is reported");
+    assert_eq!(report.counts().get("invalid_column_description"), Some(&1));
+    let skip = &report.skips()[0];
+    assert_eq!(skip.reason().code(), "invalid_column_description");
+    assert_eq!(skip.element().map(crate::ElementPath::as_str), Some(opaque.as_str()));
+    assert!(!format!("{skip}").contains('\u{0085}'));
+}
