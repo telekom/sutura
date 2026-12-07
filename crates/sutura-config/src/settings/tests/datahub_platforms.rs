@@ -51,6 +51,19 @@ fn metadata_only_platform_scope_parses_without_source_bindings() {
     );
 }
 
+/// A `DataHub` audience is an explicit catalog-wide visibility declaration. This uses only the
+/// settings API already present on base, so the regression compiles there and is red because base
+/// refuses the audience key as rdbms-only.
+#[test]
+fn an_explicit_datahub_audience_is_accepted() {
+    let overlay = metadata_scope_overlay(true, "      postgres: [fixture]")
+        .replace("    metadata_only: true", "    metadata_only: true\n    audience: open");
+    let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))
+        .expect("an explicit DataHub catalog audience is accepted");
+    let shown = format!("{:?}", settings.catalogs());
+    assert!(shown.contains("audience: Some(Open)"), "{shown}");
+}
+
 #[test]
 fn a_platform_mapped_to_a_declared_source_loads() {
     let sources = Sources::defaults(Environment::Development).with_overlay(overlay("billing"));

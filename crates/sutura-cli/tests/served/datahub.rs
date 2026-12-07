@@ -70,9 +70,11 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use sutura_app::Capability;
     use sutura_catalog_datahub::test_support::{DEPLOYMENT_PROPERTY, FakeServer, happy_path_answers};
+    use sutura_dev::issuer::{PublishedKeySet, Token};
 
-    use crate::harness::{LOOPBACK, SINGLE_USER, TOKEN, VERSION, config_path, derived_beside, start_configured, v1};
+    use crate::harness::{LOOPBACK, SINGLE_USER, TOKEN, VERSION, an_issuer, config_path, derived_beside, start_configured, v1};
 
     /// The catalog's declared name, reused verbatim as the `sources:` entry's own name - see the
     /// module header on why that identity is what the fixed `"bigquery"` alias mapping needs.
@@ -168,6 +170,26 @@ mod tests {
             endpoint = server.endpoint(),
             token_file = data.token_file().display(),
             data_dir = data.0.display(),
+        )
+    }
+
+    fn multi_user_settings(base: &str, issuer: &sutura_dev::issuer::MockIssuer, key_set: &Path) -> String {
+        base.replace(
+            &format!("{SINGLE_USER}  access_token: \"{TOKEN}\"\n"),
+            &format!(
+                concat!(
+                    "  identity: \"multi-user\"\n",
+                    "  inbound:\n",
+                    "    mode: \"direct\"\n",
+                    "    resource: \"{}\"\n",
+                    "    authorization_server: \"{}\"\n",
+                    "    key_set_file: \"{}\"\n",
+                    "    algorithms: [\"ES256\"]\n",
+                ),
+                issuer.audience(),
+                issuer.issuer(),
+                key_set.display()
+            ),
         )
     }
 
@@ -610,6 +632,95 @@ mod tests {
         let deployment = start_configured(case, &yaml);
         let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
         assert_eq!(metric.status, 200, "{}", metric.body);
+        drop(server.finish());
+    }
+
+    #[test]
+    fn a_multi_user_caller_sees_an_open_metadata_only_datahub_catalog() {
+        let case = "datahub-metadata-only-multi-user";
+        let data = DataDir::prepared(case);
+        let issuer = an_issuer();
+        let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
+        let mut answers = pages_with_finance_tag();
+        answers.extend(pages_with_finance_tag());
+        let server = FakeServer::start(answers);
+        let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path()).replace(
+            "    metric_property:",
+            "    metadata_only: true\n    audience: open\n    metric_property:",
+        );
+        let yaml = yaml.split("sources:\n").next().expect("source section exists");
+        let deployment = start_configured(case, yaml);
+        let token = issuer
+            .mint(&Token::for_subject("reader@example.com").granting(Capability::DescribeCatalog.scope()))
+            .expect("the issuer mints a caller token");
+
+        let listing = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(&token));
+        assert_eq!(listing.status, 200, "{}", listing.body);
+        assert_eq!(
+            listing.json()["metrics"][0]["name"],
+            "revenue",
+            "signed caller sees the open catalog metric: {}",
+            listing.body
+        );
+        let model = deployment.get(
+            &format!(
+                "{}?model=bigquery__customers",
+                v1(sutura_http::constants::base_paths::CATALOG)
+            ),
+            Some(&token),
+        );
+        assert_eq!(model.status, 200, "signed caller sees the open model: {}", model.body);
+        assert!(model.body.contains("bigquery__customers"), "{}", model.body);
+
+        drop(server.finish());
+    }
+
+    #[test]
+    fn a_restricted_datahub_audience_filters_models_and_metrics_for_signed_callers() {
+        let case = "datahub-restricted-audience-callers";
+        let data = DataDir::prepared(case);
+        let issuer = an_issuer();
+        let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
+        let mut answers = pages_with_finance_tag();
+        answers.extend(pages_with_finance_tag());
+        let server = FakeServer::start(answers);
+        let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path())
+            .replace(
+                "    algorithms: [\"ES256\"]\n",
+                "    algorithms: [\"ES256\"]\n  audience_mapping:\n    finance-team: [finance]\n",
+            )
+            .replace(
+                "    metric_property:",
+                "    metadata_only: true\n    audience: {restricted: [finance]}\n    metric_property:",
+            );
+        let yaml = yaml.split("sources:\n").next().expect("source section exists");
+        let deployment = start_configured(case, yaml);
+        let no_grant = issuer
+            .mint(&Token::for_subject("reader@example.com").granting(Capability::DescribeCatalog.scope()))
+            .expect("the issuer mints an unmapped caller token");
+        let with_grant = issuer
+            .mint(
+                &Token::for_subject("finance@example.com")
+                    .granting(Capability::DescribeCatalog.scope())
+                    .claiming("groups", serde_json::json!(["finance-team"])),
+            )
+            .expect("the issuer mints a finance caller token");
+        let catalog = v1(sutura_http::constants::base_paths::CATALOG);
+
+        for token in [&no_grant, &with_grant] {
+            let models = deployment.get(&format!("{catalog}?model=bigquery__customers"), Some(token));
+            let revenue = deployment.get(&format!("{catalog}?metric=revenue"), Some(token));
+            if token == &no_grant {
+                assert_eq!(models.status, 404, "unmapped model is hidden: {}", models.body);
+                assert_eq!(revenue.status, 404, "unmapped metric is hidden: {}", revenue.body);
+            } else {
+                assert_eq!(models.status, 200, "granted model is visible: {}", models.body);
+                assert!(models.body.contains("bigquery__customers"), "{}", models.body);
+                assert_eq!(revenue.status, 200, "granted metric is visible: {}", revenue.body);
+                assert!(revenue.body.contains("revenue"), "{}", revenue.body);
+            }
+        }
+
         drop(server.finish());
     }
 

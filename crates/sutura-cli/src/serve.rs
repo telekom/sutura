@@ -235,6 +235,7 @@ pub(crate) fn run() -> Result<(), String> {
 
     // 5. What was resolved, and what this service does not do.
     banner::announce(&settings);
+    boot::warn_missing_datahub_audience(&settings);
 
     // `security.outbound.transport_anchors`, before any adapter is opened - the same order leg 1's
     // key set is read in, for the same reason: an unreadable declaration stops the process rather

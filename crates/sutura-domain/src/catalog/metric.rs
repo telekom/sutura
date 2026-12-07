@@ -113,6 +113,13 @@ impl Metric {
         })
     }
 
+    /// Applies a catalog-wide visibility rule after conversion.
+    #[must_use]
+    pub fn with_audience(mut self, audience: Audience) -> Self {
+        self.audience = audience;
+        self
+    }
+
     #[inline]
     pub const fn name(&self) -> &MetricName {
         &self.name
