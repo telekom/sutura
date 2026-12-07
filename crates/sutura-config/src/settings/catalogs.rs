@@ -56,6 +56,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         if kind != CatalogKind::Rdbms {
             refuse_rdbms_keys(&settings, raw_catalog)?;
         }
+        if kind != CatalogKind::Rdbms && kind != CatalogKind::Datahub && raw_catalog.audience.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::AudienceOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
         if kind != CatalogKind::Datahub && raw_catalog.platforms.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::PlatformsOnOtherKind {
@@ -145,6 +152,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     parse_domain_urns(settings.name(), "exclude_domains", raw_catalog.exclude_domains.as_deref())?;
                 let tags = parse_tag_urns(settings.name(), "tags", raw_catalog.tags.as_deref())?;
                 let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
+                let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
                     .map_err(|cause| SettingsError::Catalog { cause })?
@@ -157,6 +165,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_database_sources(database_sources)
                     .with_datahub_source_identifier_dialects(source_identifier_dialects)
                     .with_datahub_metadata_only(raw_catalog.metadata_only)
+                    .with_datahub_audience(audience)
                     .with_datahub_platform_scope(platform_scope)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
                     .with_datahub_scope_filters(
@@ -559,7 +568,6 @@ fn refuse_rdbms_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(),
         ("max_dictionary_bytes", raw.max_dictionary_bytes.is_some()),
         ("dictionary_schema", raw.dictionary_schema.is_some()),
         ("dictionary_source", raw.dictionary_source.is_some()),
-        ("audience", raw.audience.is_some()),
         ("include", raw.include.is_some()),
         ("exclude_tables", raw.exclude_tables.is_some()),
         ("exclude_columns", raw.exclude_columns.is_some()),
@@ -580,4 +588,20 @@ fn refuse_rdbms_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(),
         }),
         None => Ok(()),
     }
+}
+
+fn parse_catalog_audience(
+    name: &SourceName,
+    raw: &crate::raw::RawCatalog,
+) -> Result<Option<sutura_domain::catalog::Audience>, SettingsError> {
+    raw.audience
+        .as_ref()
+        .map(crate::audience::RawAudience::parse)
+        .transpose()
+        .map_err(|cause| SettingsError::Catalog {
+            cause: InvalidCatalogSettings::InvalidAudience {
+                name: name.clone(),
+                cause,
+            },
+        })
 }

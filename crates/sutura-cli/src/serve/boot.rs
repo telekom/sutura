@@ -244,6 +244,19 @@ pub(crate) fn refuse_unverifiable_anchors(
     Ok(())
 }
 
+pub(crate) fn warn_missing_datahub_audience(settings: &sutura_config::Settings) {
+    if matches!(
+        settings.security().identity(),
+        Some(sutura_config::security::DeploymentIdentity::SubjectPerRequest)
+    ) && settings
+        .catalogs()
+        .each()
+        .any(|catalog| catalog.kind() == sutura_config::CatalogKind::Datahub && catalog.audience().is_none())
+    {
+        tracing::warn!("a DataHub catalog has no audience; caller-scoped views will show no models");
+    }
+}
+
 /// The pre-flight's own tests.
 #[cfg(test)]
 mod tests {

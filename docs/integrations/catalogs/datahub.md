@@ -172,6 +172,23 @@ Set `metadata_only: true` on a `kind: datahub` catalog and omit both `platforms`
 database drivers, or database credentials. The catalog still needs its DataHub REST endpoint
 and token file.
 
+In multi-user mode, configure a catalog audience to make its models visible to callers:
+
+```yaml
+catalogs:
+  - name: discovery
+    kind: datahub
+    audience: open
+    metadata_only: true
+    # endpoint and token_file omitted
+```
+
+Use `audience: { restricted: [team-a] }` to limit visibility to callers granted `team-a`.
+Without `audience`, caller-scoped views hide the catalog's models; existing DataHub metrics keep
+their historical `open` audience. An explicitly configured audience also applies to the catalog's
+metrics. This is catalog-wide view filtering: it does not grant DataHub per-dataset access or
+authorize queries at the warehouse.
+
 `describe_catalog` exposes the visible models, their descriptions, columns, and tags. Metric
 queries that reach a discovery-only model refuse with `metadata_only_model`. In a deployment
 with no data sources, enabling `tools.run_sql.enabled` without a source list exposes the tool

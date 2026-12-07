@@ -355,11 +355,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// skipped only when nothing usable remains (no readable field, an unmapped platform, or an
     /// unusable table/model name).
     ///
-    /// **No field read here is security-relevant today** (see the crate header on audience): a
-    /// partial keep can only narrow what a caller sees, never widen it. The day a column-level
-    /// restriction or an allowlist-relevant property is read from `DataHub`, its own refusal must
-    /// drop the whole dataset rather than degrade, and this comment is where that carve-out
-    /// belongs.
+    /// Catalog audience is applied to every converted model after this method. `DataHub` supplies no
+    /// trusted per-dataset audience metadata here; the catalog declaration is the only policy.
     pub(crate) fn convert_model(
         &self,
         dataset: &document::DatasetAspect,
@@ -517,6 +514,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
             None => Model::discovery_only(name, table, columns, description),
         }
         .with_tags(dataset.tags().iter().cloned());
+        let built = match &self.audience {
+            Some(audience) => built.with_audience(audience.clone()),
+            None => built,
+        };
         if primary_key.is_empty() {
             return Ok(Some(built));
         }
@@ -742,11 +743,9 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// broken `sutura` property body, identifier or metric-level structural failure still skips
     /// the whole metric (there is no partial metric), and is reported rather than refused.
     ///
-    /// **No field read here is security-relevant today**: this function reads no field that
-    /// decides who may see the result - the metric's [`Audience`] is fixed to `Open` below rather
-    /// than read from `DataHub` (see the comment on that construction). The day a restricted-
-    /// audience property is read, its own refusal must skip the whole metric rather than degrade,
-    /// and this comment is where that carve-out belongs.
+    /// `DataHub` does not provide per-metric audience metadata here. Explicit catalog policy is
+    /// applied after conversion; absent preserves the historical open metric default. This is a
+    /// catalog-wide rule, not evidence of `DataHub`'s own per-dataset authorization.
     pub(crate) fn convert_metric(
         metric: &document::MetricAspect,
         property: &document::SuturaProperty,
@@ -861,10 +860,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
             dimensions,
             anchor,
             description,
-            // This adapter reads a DataHub property that carries no audience metadata yet, so
-            // every metric it produces is open - the pre-`docs/adr/0028` behaviour, preserved
-            // rather than invented. A restricted DataHub-sourced metric needs a property this
-            // adapter does not read today.
+            // DataHub has no per-metric audience metadata today. The catalog applies its explicit
+            // audience to this metric after conversion; absent preserves the historical open default.
             Audience::Open,
         ) {
             Ok(metric) => Ok(Some(metric)),

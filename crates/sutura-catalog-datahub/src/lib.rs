@@ -123,7 +123,9 @@ pub use report::{
 pub use scope::ScopeFilterError;
 
 use sutura_domain::capabilities::{DeclarableKind, DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
+pub use sutura_domain::catalog::{
+    Audience, DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey,
+};
 use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::KnowledgeCapabilities;
@@ -339,6 +341,9 @@ pub struct DataHubCatalog<R> {
     sources: BTreeMap<String, SourceName>,
     source_identifier_dialects: BTreeMap<SourceName, sutura_domain::model::IdentifierDialect>,
     metadata_only: bool,
+    /// Explicit catalog-wide visibility for models. Absence stays invisible to caller-scoped
+    /// views; `DataHub` has no trusted per-dataset audience mapping yet.
+    audience: Option<sutura_domain::catalog::Audience>,
     database_sources: BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>,
     /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: a
     /// platform-instance segment that selects its own source, keyed by `dataset.platform()` and
@@ -383,6 +388,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             sources,
             source_identifier_dialects: BTreeMap::new(),
             metadata_only: false,
+            audience: None,
             database_sources: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
             reader,
@@ -398,6 +404,14 @@ impl<R: AspectReader> DataHubCatalog<R> {
     #[must_use]
     pub const fn with_metadata_only(mut self, metadata_only: bool) -> Self {
         self.metadata_only = metadata_only;
+        self
+    }
+
+    /// Applies a declared audience to every discovered model. `None` preserves fail-closed
+    /// visibility for caller-scoped discovery.
+    #[must_use]
+    pub fn with_audience(mut self, audience: Option<sutura_domain::catalog::Audience>) -> Self {
+        self.audience = audience;
         self
     }
 
@@ -707,6 +721,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
             )?
             else {
                 continue;
+            };
+            let converted = match &self.audience {
+                Some(audience) => converted.with_audience(audience.clone()),
+                None => converted,
             };
             if !self.strict && dropped_models.contains(converted.model()) {
                 skips.push(Skip::metric(

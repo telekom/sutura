@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub use sutura_domain::catalog::CatalogPrecedence;
-use sutura_domain::catalog::{DefinitionsByteBound, InvalidDefinitionsByteBound};
+use sutura_domain::catalog::{Audience, DefinitionsByteBound, InvalidDefinitionsByteBound};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
@@ -217,6 +217,9 @@ pub struct CatalogSettings {
     metric_property: Option<String>,
     /// `DataHub` models are discoverable but cannot be planned for execution.
     metadata_only: bool,
+    /// Explicit catalog-wide visibility for discovered `DataHub` models. Absence stays invisible
+    /// to caller-scoped views; it never becomes `open` implicitly.
+    audience: Option<Audience>,
     /// `catalog.kind: datahub` only - each `DataHub` platform mapped to the declared source alias
     /// serving its datasets. Empty means the single `bigquery` platform, served by this catalog's
     /// own name.
@@ -335,10 +338,20 @@ pub enum InvalidCatalogSettings {
         #[source]
         cause: InvalidRdbmsCatalog,
     },
+    /// A `DataHub` audience declaration is invalid.
+    #[error("`catalogs.{name}.audience` is not usable")]
+    InvalidAudience {
+        name: SourceName,
+        #[source]
+        cause: crate::audience::InvalidCatalogAudience,
+    },
     /// A catalog of another kind wrote an rdbms-only key - a key nothing would read, which is a
     /// configuration nobody can see, so it is refused the way `deny_unknown_fields` refuses one.
     #[error("`catalogs.{name}.{key}` is read only when `kind` is `rdbms` - remove it, or write `kind: rdbms`")]
     RdbmsKeyOnOtherKind { name: SourceName, key: &'static str },
+    /// A catalog of another kind wrote the `DataHub` audience key.
+    #[error("`catalogs.{name}.audience` is read only when `kind` is `datahub` or `rdbms`")]
+    AudienceOnOtherKind { name: SourceName },
     /// A `catalog.kind: datahub` entry maps a platform to a source nobody declared under `sources:`.
     #[error("`catalogs.{name}.platforms.{platform}` names source `{source_alias}`, which `sources:` does not declare")]
     UnknownPlatformSource {
@@ -560,6 +573,7 @@ impl CatalogSettings {
             token_file: None,
             metric_property: None,
             metadata_only: false,
+            audience: None,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
             platform_scope: BTreeMap::new(),
@@ -694,6 +708,36 @@ impl CatalogSettings {
         Ok(self)
     }
 
+    #[must_use]
+    pub fn with_datahub_platform_instances(mut self, platform_instances: PlatformInstances) -> Self {
+        self.platform_instances = platform_instances;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_datahub_metadata_only(mut self, metadata_only: bool) -> Self {
+        self.metadata_only = metadata_only;
+        self
+    }
+
+    pub const fn metadata_only(&self) -> bool {
+        self.metadata_only
+    }
+
+    pub const fn platform_instances(&self) -> &PlatformInstances {
+        &self.platform_instances
+    }
+
+    pub const fn audience(&self) -> Option<&Audience> {
+        self.audience.as_ref()
+    }
+
+    #[must_use]
+    pub fn with_datahub_audience(mut self, audience: Option<Audience>) -> Self {
+        self.audience = audience;
+        self
+    }
+
     /// Adds the `catalog.kind: datahub`-only platform-to-source map. `parse_catalogs` has already
     /// checked that every value names a declared source.
     #[must_use]
@@ -706,33 +750,6 @@ impl CatalogSettings {
     #[inline]
     pub const fn platforms(&self) -> &BTreeMap<DataHubPlatform, SourceName> {
         &self.platforms
-    }
-
-    /// Adds the `catalog.kind: datahub`-only platform-to-instance-to-source map - `#2141`/`#2146`.
-    /// `parse_catalogs` has already checked that every value names a declared source.
-    #[must_use]
-    pub fn with_datahub_platform_instances(mut self, platform_instances: PlatformInstances) -> Self {
-        self.platform_instances = platform_instances;
-        self
-    }
-
-    /// Marks `DataHub` models as discovery-only, with no executable source binding.
-    #[must_use]
-    pub const fn with_datahub_metadata_only(mut self, metadata_only: bool) -> Self {
-        self.metadata_only = metadata_only;
-        self
-    }
-
-    #[inline]
-    pub const fn metadata_only(&self) -> bool {
-        self.metadata_only
-    }
-
-    /// The declared platform-to-instance-to-source map; empty means no dataset is expected to
-    /// carry a platform-instance segment.
-    #[inline]
-    pub const fn platform_instances(&self) -> &PlatformInstances {
-        &self.platform_instances
     }
 
     /// Adds the source-less metadata platform/instance selection.
@@ -870,16 +887,7 @@ impl CatalogSettings {
         &self.exclude_tags
     }
 
-    /// Adds the two `catalog.kind: datahub`-only bounds, when the deployment declared either.
-    ///
-    /// **Infallible, unlike [`Self::with_datahub_reader`], because `None` is a valid value here
-    /// rather than a missing required one** - it selects the reader's own recommended default
-    /// (`sutura_catalog_datahub::http::{DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES}`),
-    /// which this crate does not depend on that adapter crate to name. The composition root is
-    /// where a declared zero is refused - `sutura_catalog_datahub::http::ReadBounds::parse` is the
-    /// single owner of that range. This used to cite `BytesBilledCeiling::parse` as the same split
-    /// for `BigQuery`'s ceiling; that type is deleted and its range is now owned by nobody, so the
-    /// `DataHub` bounds are the only live example of the split.
+    /// Adds optional `DataHub` read bounds.
     #[must_use]
     pub const fn with_datahub_bounds(mut self, deadline_seconds: Option<u64>, max_response_bytes: Option<u64>) -> Self {
         self.deadline_seconds = deadline_seconds;
@@ -887,12 +895,7 @@ impl CatalogSettings {
         self
     }
 
-    /// Adds the two reader fields of a `catalog.kind: openmetadata`, `cube` or `openapi` entry.
-    ///
-    /// A separate step rather than two more parameters on [`Self::parse`], for the same reason
-    /// [`Self::with_datahub_reader`] is one: `parse_catalogs` calls it only when `kind` parsed as
-    /// [`CatalogKind::Openmetadata`], [`CatalogKind::Cube`] or [`CatalogKind::OpenApi`], so every other kind is unaffected by fields only a reader over
-    /// a real deployment needs.
+    /// Adds the reader fields of an `openmetadata`, `cube` or `openapi` entry.
     pub fn with_http_reader(mut self, endpoint: String, token_file: PathBuf) -> Result<Self, InvalidCatalogSettings> {
         if endpoint.trim().is_empty() {
             return Err(InvalidCatalogSettings::MissingForReader {
@@ -914,11 +917,7 @@ impl CatalogSettings {
         Ok(self)
     }
 
-    /// Adds the two read bounds of a `catalog.kind: openmetadata` or `cube` entry, when the deployment declared either.
-    ///
-    /// **Infallible, unlike [`Self::with_http_reader`], because `None` is a valid value
-    /// here rather than a missing required one** - it selects the reader's own recommended default
-    /// (`sutura_catalog_openmetadata::http::{DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES}`).
+    /// Adds optional read bounds for the HTTP reader.
     #[must_use]
     pub const fn with_read_bounds(mut self, deadline_seconds: Option<u64>, max_response_bytes: Option<u64>) -> Self {
         self.deadline_seconds = deadline_seconds;
