@@ -194,9 +194,10 @@ actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
   include-hidden-files
   archive
 
-cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
+cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d
   name
   extraPullNames
+  host
   authToken
   signingKey
   skipPush
@@ -205,6 +206,7 @@ cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
   pushFilter
   skipAddingSubstituter
   cachixArgs
+  cachixVersion
   cachixBin
   installCommand
 
