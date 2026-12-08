@@ -4,7 +4,7 @@ mod tests {
 
     use crate::harness::{TOKEN, start_configured, v1};
 
-    use crate::datahub::tests::{DataDir, owner_profile, pages_with_ownership, settings};
+    use super::super::{DataDir, owner_profile, pages_with_ownership, settings};
 
     #[test]
     fn datahub_owner_settings_bound_fetches_and_count_withheld_users() {

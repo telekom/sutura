@@ -61,7 +61,7 @@
 mod federated;
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ pub(super) mod tests {
 
     /// The catalog's declared name, reused verbatim as the `sources:` entry's own name - see the
     /// module header on why that identity is what the fixed `"bigquery"` alias mapping needs.
-    pub(crate) const CATALOG: &str = "metrics";
+    const CATALOG: &str = "metrics";
 
     /// `orders`'s rows: three active orders inside the certified anchor's June window (summing to
     /// its declared `412345`), one cancelled order inside the window (excluded by the metric's own
@@ -106,10 +106,10 @@ pub(super) mod tests {
     /// directory, made here for the sibling one this case writes its CSVs into. A sibling of the
     /// settings directory rather than inside it: `written()` (via `start_configured`) clears and
     /// recreates the settings directory, which would delete these files if they lived under it.
-    pub(crate) struct DataDir(PathBuf);
+    struct DataDir(PathBuf);
 
     impl DataDir {
-        pub(crate) fn prepared(case: &str) -> Self {
+        fn prepared(case: &str) -> Self {
             let path = derived_beside(&config_path(case));
             drop(std::fs::remove_dir_all(&path));
             std::fs::create_dir_all(&path).expect("the data directory is creatable");
@@ -119,7 +119,7 @@ pub(super) mod tests {
             Self(path)
         }
 
-        pub(crate) fn token_file(&self) -> PathBuf {
+        fn token_file(&self) -> PathBuf {
             self.0.join("token")
         }
 
@@ -145,7 +145,7 @@ pub(super) mod tests {
     /// the `catalogs` entry are `CatalogSettings::parse`'s two path fields, required non-empty for
     /// EVERY kind including `datahub` (a stated limit of this PR's settings surface), and unread by `open_one_datahub_catalog`
     /// - hence the obviously-unused placeholder value rather than a real directory.
-    pub(crate) fn settings(server: &FakeServer, data: &DataDir) -> String {
+    fn settings(server: &FakeServer, data: &DataDir) -> String {
         format!(
             "server:\n\
              {LOOPBACK}\
@@ -210,7 +210,7 @@ pub(super) mod tests {
         pages
     }
 
-    pub(crate) fn pages_with_ownership(owners: &serde_json::Value) -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+    fn pages_with_ownership(owners: &serde_json::Value) -> Vec<sutura_catalog_datahub::test_support::Scripted> {
         let mut pages = pages_with_finance_tag();
         let dataset = pages
             .iter_mut()
@@ -259,7 +259,7 @@ pub(super) mod tests {
         pages
     }
 
-    pub(crate) fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
+    fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
         let aspect = if kind == "corpuser" { "corpUserInfo" } else { "corpGroupInfo" };
         let mut profile = serde_json::json!({"urn":urn});
         profile[aspect] = serde_json::json!({"value":{"displayName":name}});
@@ -883,8 +883,6 @@ pub(super) mod tests {
         let leaked = crate::no_echo::bearer_echoed(case, CANARY, answers, |server| settings(server, &data));
         assert!(leaked.is_empty(), "the catalog token was sent back or logged: {leaked:?}");
     }
+    #[path = "datahub_owners.rs"]
+    mod owner_policy;
 }
-
-#[cfg(test)]
-#[path = "datahub_owners.rs"]
-mod owner_policy;
