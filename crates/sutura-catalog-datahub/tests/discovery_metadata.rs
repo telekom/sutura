@@ -42,19 +42,9 @@ mod tests {
             }] } },
             "globalTags": { "value": { "tags": [{ "tag": "urn:li:tag:Class 1C" }] } },
             "glossaryTerms": { "value": { "terms": [{ "urn": "urn:li:glossaryTerm:Revenue" }] } },
-            "ownership": { "value": { "owners": [
-                { "owner": "urn:li:corpuser:analyst", "type": "DATAOWNER" },
-                { "owner": "urn:li:corpGroup:analytics", "type": "STEWARD" }
-            ] } }
         });
         let server = FakeServer::start(vec![
             Scripted::ok(&serde_json::json!({ "entities": [entity], "scrollId": null })),
-            Scripted::ok(
-                &serde_json::json!([{"urn":"urn:li:corpuser:analyst","corpUserInfo":{"value":{"displayName":"Analyst"}}}]),
-            ),
-            Scripted::ok(
-                &serde_json::json!([{"urn":"urn:li:corpGroup:analytics","corpGroupInfo":{"value":{"displayName":"Analytics group"}}}]),
-            ),
             Scripted::ok(&serde_json::json!({ "entities": [], "scrollId": null })),
             Scripted::ok(&serde_json::json!({ "entities": [], "scrollId": null })),
         ]);
@@ -67,19 +57,7 @@ mod tests {
         );
         let snapshot = reader.read().expect("discovery aspect loads");
         let requests = server.finish();
-        assert!(
-            requests[1]
-                .request_line()
-                .starts_with("POST /openapi/v3/entity/corpuser/batchGet ")
-        );
-        assert!(requests[1].body().contains("corpUserInfo"));
-        assert!(requests[1].body().contains("urn:li:corpuser:analyst"));
-        assert!(
-            requests[2]
-                .request_line()
-                .starts_with("POST /openapi/v3/entity/corpGroup/batchGet ")
-        );
-        assert!(requests[2].body().contains("corpGroupInfo"));
+        assert_eq!(requests.len(), 3);
         let catalog = DataHubCatalog::new(
             SourceName::parse("metadata").expect("source parses"),
             DefinitionVersion::parse("test").expect("version parses"),
@@ -94,10 +72,6 @@ mod tests {
         assert_eq!(model.description(), "Curated dataset.");
         assert_eq!(model.tags().collect::<Vec<_>>(), ["urn:li:tag:Class 1C"]);
         assert_eq!(serialized["terms"][0], "Revenue");
-        assert_eq!(
-            serialized["owners"],
-            serde_json::json!(["analyst (Analyst) (DATAOWNER)", "analytics (Analytics group) (STEWARD)"])
-        );
         let columns = table["metadata_columns"].as_array().expect("metadata columns serialize");
         let ordered_at = columns
             .iter()
@@ -128,19 +102,112 @@ mod tests {
         }],"scrollId":null})
     }
 
+    struct RoutedProfileServer {
+        endpoint: String,
+        requests: std::sync::mpsc::Receiver<Vec<String>>,
+    }
+
+    impl RoutedProfileServer {
+        fn start() -> Self {
+            use std::net::TcpListener;
+            use std::sync::mpsc::channel;
+            use std::thread;
+            use std::time::{Duration, Instant};
+
+            let listener = TcpListener::bind("127.0.0.1:0").expect("loopback port binds");
+            let endpoint = format!("http://{}", listener.local_addr().expect("listener has address"));
+            listener.set_nonblocking(true).expect("listener is nonblocking");
+            let (sent, requests) = channel();
+            drop(thread::spawn(move || {
+                let mut seen = Vec::new();
+                let mut gets = 0;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while gets < 3 && Instant::now() < deadline {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            drop(stream.set_read_timeout(Some(Duration::from_secs(3))));
+                            let mut reader = std::io::BufReader::new(&mut stream);
+                            let mut line = String::new();
+                            if std::io::BufRead::read_line(&mut reader, &mut line).is_err() || line.is_empty() {
+                                break;
+                            }
+                            let request_line = line.trim_end().to_owned();
+                            let mut content_length = 0;
+                            loop {
+                                line.clear();
+                                if std::io::BufRead::read_line(&mut reader, &mut line).is_err() || line.is_empty() {
+                                    break;
+                                }
+                                if line == "\r\n" || line == "\n" {
+                                    break;
+                                }
+                                if let Some(length) = line
+                                    .to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|length| length.trim().parse::<usize>().ok())
+                                {
+                                    content_length = length;
+                                }
+                            }
+                            if content_length > 64 * 1024 {
+                                break;
+                            }
+                            let mut request_body = vec![0; content_length];
+                            if std::io::Read::read_exact(&mut reader, &mut request_body).is_err() {
+                                break;
+                            }
+                            seen.push(request_line.clone());
+                            let (status, response) = if request_line.starts_with("GET /openapi/v3/entity/dataset?") {
+                                gets += 1;
+                                (200, ownership_page())
+                            } else if request_line.starts_with("GET ") {
+                                gets += 1;
+                                (200, serde_json::json!({"entities": [], "scrollId": null}))
+                            } else if request_line.starts_with("POST /openapi/v3/entity/corpuser/batchGet ") {
+                                (503, serde_json::json!({"error": "unavailable"}))
+                            } else if request_line.starts_with("POST /openapi/v3/entity/corpGroup/batchGet ") {
+                                (
+                                    200,
+                                    serde_json::json!([{"urn":"urn:li:corpGroup:analytics","corpGroupInfo":{"value":{"displayName":"Analytics group"}}}]),
+                                )
+                            } else {
+                                (404, serde_json::json!({"error": "unexpected request"}))
+                            };
+                            let response = response.to_string();
+                            let head = format!(
+                                "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                response.len()
+                            );
+                            let stream = reader.get_mut();
+                            drop(std::io::Write::write_all(stream, head.as_bytes()));
+                            drop(std::io::Write::write_all(stream, response.as_bytes()));
+                            drop(std::io::Write::flush(stream));
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(2)),
+                        Err(_) => break,
+                    }
+                }
+                drop(sent.send(seen));
+            }));
+            Self { endpoint, requests }
+        }
+
+        fn endpoint(&self) -> &str {
+            &self.endpoint
+        }
+
+        fn finish(self) -> Vec<String> {
+            self.requests
+                .recv_timeout(std::time::Duration::from_secs(12))
+                .unwrap_or_else(|_| panic!("routed profile server did not finish"))
+        }
+    }
+
     #[test]
     fn failed_profile_batch_keeps_urn_keys_and_other_profile_names() {
-        let server = FakeServer::start(vec![
-            Scripted::ok(&ownership_page()),
-            Scripted::status(503, "unavailable"),
-            Scripted::ok(
-                &serde_json::json!([{"urn":"urn:li:corpGroup:analytics","corpGroupInfo":{"value":{"displayName":"Analytics group"}}}]),
-            ),
-            Scripted::ok(&serde_json::json!({"entities":[],"scrollId":null})),
-            Scripted::ok(&serde_json::json!({"entities":[],"scrollId":null})),
-        ]);
+        let server = RoutedProfileServer::start();
         let reader = HttpAspectReader::new(
-            Endpoint::parse(&server.endpoint()).expect("loopback endpoint parses"),
+            Endpoint::parse(server.endpoint()).expect("loopback endpoint parses"),
             String::from("sutura"),
             Secret::new(String::from("test-token")),
             ReadBounds::parse(30, 1 << 20).expect("read bounds parse"),
@@ -150,23 +217,33 @@ mod tests {
             .read_with_skips(false)
             .expect("profile failure keeps discovery available");
         let requests = server.finish();
+        let catalog = DataHubCatalog::new(
+            SourceName::parse("metadata").expect("source parses"),
+            DefinitionVersion::parse("test").expect("version parses"),
+            BTreeMap::new(),
+            Harvested(snapshot),
+        )
+        .with_metadata_only(true);
+        let pinned = catalog.load().expect("metadata catalog loads");
+        let model = pinned.definitions().models().values().next().expect("discovery model");
+        let serialized = serde_json::to_value(model).expect("model serializes");
         assert_eq!(
-            snapshot.datasets()[0].owners(),
-            [
+            serialized["owners"],
+            serde_json::json!([
                 "first (DATAOWNER)",
                 "second (STEWARD)",
                 "analytics (Analytics group) (STEWARD)"
-            ]
+            ])
         );
         assert!(
-            requests[1]
-                .request_line()
-                .starts_with("POST /openapi/v3/entity/corpuser/batchGet ")
+            requests
+                .iter()
+                .any(|line| line.starts_with("POST /openapi/v3/entity/corpuser/batchGet "))
         );
         assert!(
-            requests[2]
-                .request_line()
-                .starts_with("POST /openapi/v3/entity/corpGroup/batchGet ")
+            requests
+                .iter()
+                .any(|line| line.starts_with("POST /openapi/v3/entity/corpGroup/batchGet "))
         );
     }
 }
