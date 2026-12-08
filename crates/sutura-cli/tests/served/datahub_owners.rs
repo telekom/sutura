@@ -92,41 +92,25 @@ mod tests {
                         && !request.body().contains("corpUserInfo")
                 }));
             }
-            let listing = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(TOKEN));
+            let listing_path = format!("{}?model=bigquery__orders", v1(sutura_http::constants::base_paths::CATALOG));
+            let listing = deployment.get(&listing_path, Some(TOKEN));
             assert_eq!(listing.status, 200, "{}", listing.body);
-            match policy {
-                "default" => assert!(!listing.body.contains("opaque"), "{}", listing.body),
-                "full" => {
-                    assert!(
-                        listing.body.contains("team/billing@example.com (Billing team) (STEWARD)"),
-                        "{}",
-                        listing.body
-                    );
-                    assert!(
-                        listing.body.contains("billing (Billing group) (DATAOWNER)"),
-                        "{}",
-                        listing.body
-                    );
-                    assert!(
-                        listing.body.contains("user@example.com (TECHNICAL_OWNER)"),
-                        "{}",
-                        listing.body
-                    );
-                }
-                "groups" => {
-                    assert!(listing.body.contains("billing (Billing group) (STEWARD)"), "{}", listing.body);
-                    assert!(!listing.body.contains("first (DATAOWNER)"), "{}", listing.body);
-                    assert!(!listing.body.contains("second (STEWARD)"), "{}", listing.body);
-                }
-                _ => {
-                    assert!(
-                        !listing.body.contains("urn:li:corpuser:team/billing@example.com"),
-                        "{}",
-                        listing.body
-                    );
-                    assert!(!listing.body.contains("urn:li:corpGroup:billing"), "{}", listing.body);
-                }
-            }
+            let listing_body = listing.json();
+            assert_eq!(listing_body["discovery_model"]["name"], "bigquery__orders", "{listing_body}");
+            let owners = listing_body["discovery_model"]
+                .get("owners")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            let expected_owners = match policy {
+                "full" => serde_json::json!([
+                    "billing (Billing group) (DATAOWNER)",
+                    "team/billing@example.com (Billing team) (STEWARD)",
+                    "user@example.com (TECHNICAL_OWNER)"
+                ]),
+                "groups" => serde_json::json!(["billing (Billing group) (STEWARD)"]),
+                _ => serde_json::Value::Null,
+            };
+            assert_eq!(owners, expected_owners, "{listing_body}");
             drop(deployment);
         }
     }
