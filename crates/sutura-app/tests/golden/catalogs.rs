@@ -44,6 +44,81 @@ where
     });
 }
 
+fn pages_every_catalog_name<C>()
+where
+    C: CatalogUnderTest,
+{
+    fn page(names: &[String], prefix: Option<&str>) -> Vec<String> {
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = Vec::new();
+        let mut after: Option<String> = None;
+        for _ in 0..=names.len() {
+            let (items, cursor) = sutura_app::catalog_budget::paged_names(
+                names.iter().cloned(),
+                after.as_deref(),
+                prefix,
+                20,
+                String::len,
+                String::clone,
+            );
+            assert_ne!(items, Vec::<String>::new());
+            seen.extend(items);
+            match cursor {
+                Some(next) => after = Some(next),
+                None => return seen,
+            }
+        }
+        panic!("paging must finish within the number of available names");
+    }
+
+    let adversarial = [
+        "model_long_a".to_owned(),
+        "model_long_b".to_owned(),
+        "model_x".to_owned(),
+        "model_y".to_owned(),
+        "other".to_owned(),
+    ];
+    assert_eq!(page(&adversarial, Some("model_")), adversarial[..4]);
+
+    let (oversized, cursor) = sutura_app::catalog_budget::paged_names(
+        ["oversized".to_owned(), "x".to_owned()].into_iter(),
+        None,
+        None,
+        1,
+        String::len,
+        String::clone,
+    );
+    assert_eq!(oversized, ["oversized"]);
+    assert_eq!(cursor.as_deref(), Some("oversized"));
+
+    let pinned = load::<C>();
+    let visible = ScopedView::everything(&pinned);
+    let mut models: Vec<_> = visible.models().map(|model| model.name().to_string()).collect();
+    models.sort();
+    assert_eq!(page(&models, None), models);
+    if let Some(first) = models.first() {
+        let expected: Vec<_> = models
+            .iter()
+            .filter(|name| name.starts_with(first.as_str()))
+            .cloned()
+            .collect();
+        assert_eq!(page(&models, Some(first)), expected);
+    }
+    let mut metrics: Vec<_> = visible.metrics().map(|metric| metric.name().to_string()).collect();
+    metrics.sort();
+    assert_eq!(page(&metrics, None), metrics);
+    if let Some(first) = metrics.first() {
+        let expected: Vec<_> = metrics
+            .iter()
+            .filter(|name| name.starts_with(first.as_str()))
+            .cloned()
+            .collect();
+        assert_eq!(page(&metrics, Some(first)), expected);
+    }
+}
+
 /// The property the `SemanticCatalog` port exists to have.
 ///
 /// The oracle is the same catalog written out in Rust by hand, so this is not one parser
@@ -386,6 +461,11 @@ macro_rules! universal {
         #[test]
         fn loading_the_same_documents_twice_gives_the_same_digest() {
             super::reads_the_same_documents_twice_to_the_same_digest::<$adapter>();
+        }
+
+        #[test]
+        fn every_catalog_name_is_reachable_through_pages() {
+            super::pages_every_catalog_name::<$adapter>();
         }
     };
 }

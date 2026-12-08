@@ -150,8 +150,8 @@ pub type PagedNames<T> = (Vec<T>, Option<String>);
 /// `items` is walked in order (the caller's own sort - typically a `BTreeMap`'s, so the same `after`
 /// cursor means the same resume point across calls), filtered to names strictly greater than
 /// `after` when given and, separately, to names starting with `prefix` when given, then packed into
-/// `budget` bytes by `cost` the same way [`fill_to_budget`] packs any pool - the first candidate is
-/// always included even alone over budget, so a budget too small for one item still yields that one
+/// `budget` bytes by `cost` as a prefix - the first candidate is always included even alone over
+/// budget, so a budget too small for one item still yields that one
 /// item rather than an empty page.
 ///
 /// Returns the page plus a cursor: `Some(last included name)` once a candidate did not fit (there is
@@ -169,18 +169,21 @@ pub fn paged_names<T>(
     cost: impl Fn(&T) -> usize,
     name_of: impl Fn(&T) -> String,
 ) -> PagedNames<T> {
-    let candidates: Vec<T> = items
+    let candidates = items
         .filter(|item| prefix.is_none_or(|prefix| name_of(item).starts_with(prefix)))
-        .filter(|item| after.is_none_or(|after| name_of(item).as_str() > after))
-        .collect();
-    if candidates.is_empty() {
-        return (Vec::new(), None);
+        .filter(|item| after.is_none_or(|after| name_of(item).as_str() > after));
+    let mut included = Vec::new();
+    let mut used = 0_usize;
+    for item in candidates {
+        let size = cost(&item);
+        if !included.is_empty() && used.saturating_add(size) > budget {
+            let cursor = included.last().map(&name_of);
+            return (included, cursor);
+        }
+        used = used.saturating_add(size);
+        included.push(item);
     }
-    // `max_omitted: 0` - this function never names what did not fit, only reports that something
-    // did not, so the omitted list `fill_to_budget` would otherwise build is pure waste here.
-    let (included, _never_named, cut_off) = fill_to_budget(candidates, budget, 0, |item| cost(item), |_| ());
-    let cursor = (cut_off > 0).then(|| included.last().map(&name_of)).flatten();
-    (included, cursor)
+    (included, None)
 }
 
 /// A `names: true` listing's single paging cursor - ONE sequential walk, models then metrics, never
