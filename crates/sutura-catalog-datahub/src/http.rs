@@ -744,7 +744,7 @@ impl HttpAspectReader {
                     skips.push(skip);
                     continue;
                 }
-                if let Some(mut dataset) = harvest_dataset(entity, read, strict, skips, &term_names)? {
+                if let Some(mut dataset) = harvest_dataset_named(entity, read, strict, skips, &term_names)? {
                     harvest::apply_owners(
                         entity,
                         &mut dataset,
@@ -891,7 +891,7 @@ impl AspectReader for HttpAspectReader {
 }
 
 mod harvest;
-use harvest::{harvest_dataset, harvest_metric, harvest_relationship, urn_or_unparsed};
+use harvest::{harvest_dataset_named, harvest_metric, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]
 mod tests;

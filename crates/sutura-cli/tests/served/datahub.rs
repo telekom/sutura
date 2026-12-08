@@ -146,10 +146,6 @@ mod tests {
     /// EVERY kind including `datahub` (a stated limit of this PR's settings surface), and unread by `open_one_datahub_catalog`
     /// - hence the obviously-unused placeholder value rather than a real directory.
     fn settings(server: &FakeServer, data: &DataDir) -> String {
-        settings_at(&server.endpoint(), data)
-    }
-
-    fn settings_at(endpoint: &str, data: &DataDir) -> String {
         format!(
             "server:\n\
              {LOOPBACK}\
@@ -171,7 +167,7 @@ mod tests {
                  kind: \"files\"\n    \
                  data_dir: \"{data_dir}\"\n    \
                  posture: \"shared-service-user\"\n",
-            endpoint = endpoint,
+            endpoint = server.endpoint(),
             token_file = data.token_file().display(),
             data_dir = data.0.display(),
         )
@@ -272,7 +268,7 @@ mod tests {
 
     #[cfg(feature = "agent")]
     impl DiscoveryServer {
-        fn start() -> Self {
+        fn start_discovery() -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port is free");
             let addr = listener.local_addr().expect("the listener has an address");
             let (done, finished) = std::sync::mpsc::channel();
@@ -335,11 +331,11 @@ mod tests {
             Self { addr, finished }
         }
 
-        fn endpoint(&self) -> String {
+        fn discovery_endpoint(&self) -> String {
             format!("http://{}", self.addr)
         }
 
-        fn finish(self) {
+        fn finish_discovery(self) {
             self.finished
                 .recv_timeout(Duration::from_secs(10))
                 .expect("the bounded discovery server finishes");
@@ -872,9 +868,11 @@ mod tests {
     fn a_metadata_only_datahub_catalog_lists_its_tags_without_opening_a_source() {
         let case = "datahub-metadata-only-discovery";
         let data = DataDir::prepared(case);
-        let server = DiscoveryServer::start();
-        let endpoint = server.endpoint();
-        let yaml = settings_at(&endpoint, &data)
+        let server = DiscoveryServer::start_discovery();
+        let endpoint = server.discovery_endpoint();
+        let empty = FakeServer::start(Vec::new());
+        let yaml = settings(&empty, &data)
+            .replace(&empty.endpoint(), &endpoint)
             .replace(LOOPBACK, crate::harness::AGENT_LOOPBACK)
             .replace("    metric_property:", "    metadata_only: true\n    metric_property:");
         let mut yaml = yaml.split("sources:\n").next().expect("source section exists").to_owned();
@@ -952,7 +950,7 @@ mod tests {
                 "missing {expected:?} from served catalog text: {text}"
             );
         }
-        server.finish();
+        server.finish_discovery();
     }
 
     /// The catalog token is sent to a `DataHub` that accepts it and to one that refuses it, and is

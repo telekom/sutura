@@ -79,7 +79,7 @@ pub(super) fn scoped_out(
 /// and the drop is recorded as a [`Skip`] rather than silently reducing the record. `strict: true`
 /// still refuses on the first such defect, exactly as before. See
 /// [`super::HttpAspectReader::read_datasets`] for what is and is not measured here.
-pub(super) fn harvest_dataset(
+pub(super) fn harvest_dataset_named(
     entity: &Value,
     read: &mut BTreeSet<String>,
     strict: bool,
@@ -212,6 +212,15 @@ pub(super) fn harvest_dataset(
         .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })
 }
 
+#[cfg(test)]
+pub(super) fn harvest_dataset(
+    entity: &Value,
+    read: &mut BTreeSet<String>,
+    strict: bool,
+    skips: &mut Vec<Skip>,
+) -> Result<Option<DatasetAspect>, HttpReaderError> {
+    harvest_dataset_named(entity, read, strict, skips, &std::collections::BTreeMap::new())
+}
 pub(super) fn glossary_term_urns(entity: &Value) -> Vec<String> {
     let mut urns = glossary_urns(
         entity

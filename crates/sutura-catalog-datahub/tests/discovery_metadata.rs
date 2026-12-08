@@ -40,27 +40,27 @@ mod tests {
             "globalTags": { "value": { "tags": [{ "tag": "urn:li:tag:Class 1C" }] } },
             "glossaryTerms": { "value": { "terms": [{ "urn": "urn:li:glossaryTerm:Revenue" }] } },
         });
-        let server = RoutedProfileServer::start(
-            serde_json::json!({ "entities": [entity], "scrollId": null }),
-            Some((
+        let server = GlossaryLookupFixture::start_glossary(
+            &serde_json::json!({ "entities": [entity], "scrollId": null }),
+            (
                 200,
-                serde_json::json!([
+                &serde_json::json!([
                     {"urn":"urn:li:glossaryTerm:Revenue","glossaryTermInfo":{"value":{"name":"Revenue"}}},
                     {"urn":"urn:li:glossaryTerm:OrderNumber","glossaryTermInfo":{"value":{"name":"Order Number"}}},
                     {"urn":"urn:li:glossaryTerm:CuratedTerm","glossaryTermInfo":{"value":{"name":"Curated Term"}}},
                     {"urn":"urn:li:glossaryTerm:BareTerm","glossaryTermInfo":{"value":{"name":"Bare Term"}}}
                 ]),
-            )),
+            ),
         );
         let reader = HttpAspectReader::new(
-            Endpoint::parse(server.endpoint()).expect("loopback endpoint parses"),
+            Endpoint::parse(server.glossary_endpoint()).expect("loopback endpoint parses"),
             String::from("sutura"),
             Secret::new(String::from("test-token")),
             ReadBounds::parse(30, 1 << 20).expect("read bounds parse"),
             None,
         );
         let snapshot = reader.read().expect("discovery aspect loads");
-        let requests = server.finish();
+        let requests = server.finish_glossary_requests();
         assert_eq!(requests.iter().filter(|line| line.starts_with("GET ")).count(), 3);
         assert_eq!(
             requests
@@ -140,7 +140,7 @@ mod tests {
     }
 
     impl RoutedProfileServer {
-        fn start(dataset: serde_json::Value, glossary_response: Option<(u16, serde_json::Value)>) -> Self {
+        fn start() -> Self {
             use std::net::TcpListener;
             use std::sync::mpsc::channel;
             use std::thread;
@@ -188,17 +188,13 @@ mod tests {
                             if std::io::Read::read_exact(&mut reader, &mut request_body).is_err() {
                                 break;
                             }
-                            seen.push(format!("{request_line}\n{}", String::from_utf8_lossy(&request_body)));
+                            seen.push(request_line.clone());
                             let (status, response) = if request_line.starts_with("GET /openapi/v3/entity/dataset?") {
                                 gets += 1;
-                                (200, dataset.clone())
+                                (200, ownership_page())
                             } else if request_line.starts_with("GET ") {
                                 gets += 1;
                                 (200, serde_json::json!({"entities": [], "scrollId": null}))
-                            } else if request_line.starts_with("POST /openapi/v3/entity/glossaryterm/batchGet ") {
-                                glossary_response
-                                    .clone()
-                                    .unwrap_or((404, serde_json::json!({"error": "unexpected glossary lookup"})))
                             } else if request_line.starts_with("POST /openapi/v3/entity/corpuser/batchGet ") {
                                 (503, serde_json::json!({"error": "unavailable"}))
                             } else if request_line.starts_with("POST /openapi/v3/entity/corpGroup/batchGet ") {
@@ -239,28 +235,113 @@ mod tests {
         }
     }
 
+    struct GlossaryLookupFixture {
+        endpoint: String,
+        requests: std::sync::mpsc::Receiver<Vec<String>>,
+    }
+
+    impl GlossaryLookupFixture {
+        fn start_glossary(dataset: &serde_json::Value, glossary_response: (u16, &serde_json::Value)) -> Self {
+            use std::io::{BufRead as _, Read as _, Write as _};
+            use std::time::{Duration, Instant};
+
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback port binds");
+            let endpoint = format!("http://{}", listener.local_addr().expect("listener has address"));
+            listener.set_nonblocking(true).expect("listener is nonblocking");
+            let dataset = dataset.to_string();
+            let (glossary_status, glossary) = (glossary_response.0, glossary_response.1.to_string());
+            let (sent, requests) = std::sync::mpsc::channel();
+            drop(std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                let mut gets = 0;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while gets < 3 && Instant::now() < deadline {
+                    let stream = match listener.accept() {
+                        Ok((stream, _)) => stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(2));
+                            continue;
+                        }
+                        Err(_) => break,
+                    };
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .expect("fixture has a read timeout");
+                    let mut reader = std::io::BufReader::new(stream);
+                    let mut headers = (&mut reader).lines().map(|line| line.expect("fixture request is readable"));
+                    let request = headers.next().expect("request line is present");
+                    let mut length = 0;
+                    for header in headers.take_while(|line| !line.is_empty()) {
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            length = value.trim().parse::<usize>().expect("request body length parses");
+                        }
+                    }
+                    assert!(length <= 64 * 1024, "fixture request body is bounded");
+                    let mut body = vec![0; length];
+                    reader
+                        .read_exact(&mut body)
+                        .expect("fixture request carries its advertised body");
+                    let (status, response) = if request.starts_with("GET ") {
+                        gets += 1;
+                        let page = if request.starts_with("GET /openapi/v3/entity/dataset?") {
+                            dataset.as_str()
+                        } else {
+                            r#"{"entities":[],"scrollId":null}"#
+                        };
+                        (200, page)
+                    } else if request.starts_with("POST /openapi/v3/entity/glossaryterm/batchGet ") {
+                        (glossary_status, glossary.as_str())
+                    } else {
+                        (404, "{}")
+                    };
+                    write!(
+                        reader.get_mut(),
+                        "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    )
+                    .expect("fixture response is written");
+                    seen.push(format!("{request}\n{}", String::from_utf8_lossy(&body)));
+                }
+                drop(sent.send(seen));
+            }));
+            Self { endpoint, requests }
+        }
+
+        fn glossary_endpoint(&self) -> &str {
+            &self.endpoint
+        }
+
+        fn finish_glossary_requests(self) -> Vec<String> {
+            self.requests
+                .recv_timeout(std::time::Duration::from_secs(12))
+                .unwrap_or_else(|_| panic!("routed profile server did not finish"))
+        }
+    }
+
     #[test]
     fn glossary_batch_resolves_dataset_and_field_guid_names() {
-        let server = RoutedProfileServer::start(
-            glossary_page(),
-            Some((
+        let server = GlossaryLookupFixture::start_glossary(
+            &glossary_page(),
+            (
                 200,
-                serde_json::json!([
+                &serde_json::json!([
                     {"urn":"urn:li:glossaryTerm:CuratedGuid","glossaryTermInfo":{"value":{"name":"Curated label"}}},
                     {"urn":"urn:li:glossaryTerm:DatasetGuid","glossaryTermInfo":{"value":{"name":"Dataset label"}}},
                     {"urn":"urn:li:glossaryTerm:IngestedGuid","glossaryTermInfo":{"value":{"name":"Ingested label"}}}
                 ]),
-            )),
+            ),
         );
         let reader = HttpAspectReader::new(
-            Endpoint::parse(server.endpoint()).expect("loopback endpoint parses"),
+            Endpoint::parse(server.glossary_endpoint()).expect("loopback endpoint parses"),
             String::from("sutura"),
             Secret::new(String::from("test-token")),
             ReadBounds::parse(30, 1 << 20).expect("read bounds parse"),
             None,
         );
         let snapshot = reader.read().expect("glossary names load");
-        let requests = server.finish();
+        let requests = server.finish_glossary_requests();
         assert_eq!(requests.iter().filter(|line| line.starts_with("GET ")).count(), 3);
         let model = DataHubCatalog::new(
             SourceName::parse("metadata").expect("source parses"),
@@ -306,9 +387,9 @@ mod tests {
 
     #[test]
     fn failed_glossary_batch_keeps_term_keys_and_deduplicates_urns() {
-        let server = RoutedProfileServer::start(glossary_page(), Some((500, serde_json::json!({"error": "unavailable"}))));
+        let server = GlossaryLookupFixture::start_glossary(&glossary_page(), (500, &serde_json::json!({"error": "unavailable"})));
         let reader = HttpAspectReader::new(
-            Endpoint::parse(server.endpoint()).expect("loopback endpoint parses"),
+            Endpoint::parse(server.glossary_endpoint()).expect("loopback endpoint parses"),
             String::from("sutura"),
             Secret::new(String::from("test-token")),
             ReadBounds::parse(30, 1 << 20).expect("read bounds parse"),
@@ -317,7 +398,7 @@ mod tests {
         let (snapshot, _) = reader
             .read_with_skips(false)
             .expect("glossary failure keeps discovery available");
-        let requests = server.finish();
+        let requests = server.finish_glossary_requests();
         assert_eq!(requests.iter().filter(|line| line.starts_with("GET ")).count(), 3);
         let catalog = DataHubCatalog::new(
             SourceName::parse("metadata").expect("source parses"),
@@ -358,7 +439,7 @@ mod tests {
 
     #[test]
     fn failed_profile_batch_keeps_urn_keys_and_other_profile_names() {
-        let server = RoutedProfileServer::start(ownership_page(), None);
+        let server = RoutedProfileServer::start();
         let reader = HttpAspectReader::new(
             Endpoint::parse(server.endpoint()).expect("loopback endpoint parses"),
             String::from("sutura"),

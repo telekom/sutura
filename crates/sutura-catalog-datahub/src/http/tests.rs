@@ -23,8 +23,7 @@ fn entity(name: &str) -> Value {
 /// or `Err`, so these pre-existing tests (which only ever exercised the strict refusal path) keep
 /// their original shape.
 fn harvest(entity: &Value, read: &mut BTreeSet<String>) -> Result<DatasetAspect, HttpReaderError> {
-    harvest_dataset(entity, read, true, &mut Vec::new(), &std::collections::BTreeMap::new())
-        .map(|dataset| dataset.expect("strict harvest never skips"))
+    harvest_dataset(entity, read, true, &mut Vec::new()).map(|dataset| dataset.expect("strict harvest never skips"))
 }
 
 #[test]
