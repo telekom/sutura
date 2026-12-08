@@ -193,12 +193,6 @@ pub enum ModelTable {
         dataset_name: MetadataName,
         /// Non-SQL field paths that cannot inhabit the ordinary identifier type.
         metadata_columns: Vec<MetadataColumn>,
-        /// Display names of dataset glossary terms.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        terms: Vec<String>,
-        /// Owner keys paired with `DataHub` ownership type, already policy-filtered.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        owners: Vec<String>,
     },
 }
 
@@ -287,20 +281,6 @@ impl ModelTable {
         match self {
             Self::MetadataOnly { metadata_columns, .. } => metadata_columns,
             Self::Qualified(_) | Self::ObjectStore { .. } => &[],
-        }
-    }
-
-    pub fn metadata_terms(&self) -> &[String] {
-        match self {
-            Self::MetadataOnly { terms, .. } => terms,
-            _ => &[],
-        }
-    }
-
-    pub fn metadata_owners(&self) -> &[String] {
-        match self {
-            Self::MetadataOnly { owners, .. } => owners,
-            _ => &[],
         }
     }
 

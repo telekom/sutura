@@ -61,7 +61,7 @@
 mod federated;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ mod tests {
 
     /// The catalog's declared name, reused verbatim as the `sources:` entry's own name - see the
     /// module header on why that identity is what the fixed `"bigquery"` alias mapping needs.
-    const CATALOG: &str = "metrics";
+    pub(crate) const CATALOG: &str = "metrics";
 
     /// `orders`'s rows: three active orders inside the certified anchor's June window (summing to
     /// its declared `412345`), one cancelled order inside the window (excluded by the metric's own
@@ -106,10 +106,10 @@ mod tests {
     /// directory, made here for the sibling one this case writes its CSVs into. A sibling of the
     /// settings directory rather than inside it: `written()` (via `start_configured`) clears and
     /// recreates the settings directory, which would delete these files if they lived under it.
-    struct DataDir(PathBuf);
+    pub(crate) struct DataDir(PathBuf);
 
     impl DataDir {
-        fn prepared(case: &str) -> Self {
+        pub(crate) fn prepared(case: &str) -> Self {
             let path = derived_beside(&config_path(case));
             drop(std::fs::remove_dir_all(&path));
             std::fs::create_dir_all(&path).expect("the data directory is creatable");
@@ -119,7 +119,7 @@ mod tests {
             Self(path)
         }
 
-        fn token_file(&self) -> PathBuf {
+        pub(crate) fn token_file(&self) -> PathBuf {
             self.0.join("token")
         }
 
@@ -145,7 +145,7 @@ mod tests {
     /// the `catalogs` entry are `CatalogSettings::parse`'s two path fields, required non-empty for
     /// EVERY kind including `datahub` (a stated limit of this PR's settings surface), and unread by `open_one_datahub_catalog`
     /// - hence the obviously-unused placeholder value rather than a real directory.
-    fn settings(server: &FakeServer, data: &DataDir) -> String {
+    pub(crate) fn settings(server: &FakeServer, data: &DataDir) -> String {
         format!(
             "server:\n\
              {LOOPBACK}\
@@ -210,7 +210,7 @@ mod tests {
         pages
     }
 
-    fn pages_with_owners() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+    pub(crate) fn pages_with_ownership(owners: &serde_json::Value) -> Vec<sutura_catalog_datahub::test_support::Scripted> {
         let mut pages = pages_with_finance_tag();
         let dataset = pages
             .iter_mut()
@@ -222,11 +222,7 @@ mod tests {
             })
             .expect("the fixture has a dataset page");
         let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
-        body["entities"][0]["ownership"] = serde_json::json!({"value":{"owners":[
-            {"owner":"urn:li:corpGroup:billing","type":"DATAOWNER"},
-            {"owner":"urn:li:corpuser:team/billing@example.com","type":"STEWARD"},
-            {"owner":"urn:li:corpuser:user@example.com","type":"TECHNICAL_OWNER"}
-        ]}});
+        body["entities"][0]["ownership"] = serde_json::json!({"value":{"owners":owners}});
         *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
         pages
     }
@@ -263,7 +259,7 @@ mod tests {
         pages
     }
 
-    fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
+    pub(crate) fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
         let aspect = if kind == "corpuser" { "corpUserInfo" } else { "corpGroupInfo" };
         let mut profile = serde_json::json!({"urn":urn});
         profile[aspect] = serde_json::json!({"value":{"displayName":name}});
@@ -643,8 +639,8 @@ mod tests {
     fn a_metadata_only_datahub_catalog_discovers_models_and_refuses_queries_without_a_source() {
         let case = "datahub-metadata-only";
         let data = DataDir::prepared(case);
-        let mut answers = pages_with_discovery_metadata();
-        answers.extend(pages_with_discovery_metadata());
+        let mut answers = pages_with_finance_tag();
+        answers.extend(pages_with_finance_tag());
         let server = FakeServer::start(answers);
         let yaml = settings(&server, &data).replace("    metric_property:", "    metadata_only: true\n    metric_property:");
         let mut yaml = yaml
@@ -693,82 +689,6 @@ mod tests {
         let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
         assert_eq!(metric.status, 200, "{}", metric.body);
         drop(server.finish());
-    }
-
-    #[test]
-    fn datahub_owner_settings_bound_fetches_and_count_withheld_users() {
-        for (policy, configured_policy, profile_count, withheld) in [
-            ("full", Some("full"), 2, 0),
-            ("default", None, 2, 0),
-            ("groups", Some("groups"), 1, 2),
-            ("off", Some("off"), 0, 0),
-        ] {
-            let case = match policy {
-                "full" => "datahub-owners-full",
-                "default" => "datahub-owners-default",
-                "groups" => "datahub-owners-groups",
-                _ => "datahub-owners-off",
-            };
-            let data = DataDir::prepared(case);
-            let mut answers = pages_with_owners();
-            if policy == "full" {
-                answers.insert(
-                    1,
-                    owner_profile("corpuser", "urn:li:corpuser:team/billing@example.com", "Billing team"),
-                );
-                answers.insert(2, owner_profile("corpGroup", "urn:li:corpGroup:billing", "Billing group"));
-            } else if policy == "groups" {
-                answers.insert(1, owner_profile("corpGroup", "urn:li:corpGroup:billing", "Billing group"));
-            }
-            let server = FakeServer::start(answers);
-            let owners_setting = configured_policy.map_or_else(String::new, |value| format!("    owners: {value}\n"));
-            let yaml = settings(&server, &data).replace(
-                "    metric_property:",
-                &format!("    metadata_only: true\n{owners_setting}    metric_property:"),
-            );
-            let yaml = yaml.split("sources:\n").next().expect("catalog settings are present");
-            let deployment = start_configured(case, yaml);
-            let status = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG_STATUS), Some(TOKEN));
-            assert_eq!(status.status, 200, "{}", status.body);
-            let body = status.json();
-            assert_eq!(
-                body["counts"]["owner_withheld"].as_u64().unwrap_or_default(),
-                withheld,
-                "{body}"
-            );
-            let requests = server.finish();
-            assert_eq!(
-                requests
-                    .iter()
-                    .filter(|request| request.request_line().starts_with("POST /openapi/v3/entity/"))
-                    .count(),
-                profile_count
-            );
-            let listing = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(TOKEN));
-            assert_eq!(listing.status, 200, "{}", listing.body);
-            let listing_text = listing.body;
-            if policy == "full" || policy == "default" {
-                assert!(
-                    listing_text.contains("team/billing@example.com (Billing team) (STEWARD)"),
-                    "{listing_text}"
-                );
-                assert!(listing_text.contains("billing (Billing group) (DATAOWNER)"), "{listing_text}");
-                assert!(listing_text.contains("user@example.com (TECHNICAL_OWNER)"), "{listing_text}");
-            }
-            let dataset_request = requests.first().expect("the dataset request is captured").request_line();
-            assert_eq!(dataset_request.contains("aspects=ownership"), policy != "off");
-            if policy == "groups" {
-                let profiles = requests.get(1).expect("the group profile request is captured");
-                assert!(
-                    profiles
-                        .request_line()
-                        .starts_with("POST /openapi/v3/entity/corpGroup/batchGet ")
-                );
-                assert!(profiles.body().contains("urn:li:corpGroup:billing"));
-                assert!(!profiles.body().contains("corpUserInfo"));
-            }
-            drop(deployment);
-        }
     }
 
     #[test]
@@ -964,3 +884,7 @@ mod tests {
         assert!(leaked.is_empty(), "the catalog token was sent back or logged: {leaked:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "datahub_owners.rs"]
+mod owner_policy;

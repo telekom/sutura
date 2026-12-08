@@ -18,6 +18,9 @@ pub(super) fn model_text(model: &ModelContent) -> String {
     if !model.tags.is_empty() {
         push_prose(&mut out, &model.tags.join(", "), "tags (untrusted catalog prose):");
     }
+    if !model.terms.is_empty() {
+        push_prose(&mut out, &model.terms.join(", "), "glossary terms (untrusted catalog prose):");
+    }
     if let Some(description) = model.description.words() {
         push_prose(&mut out, description, "  description:");
     }

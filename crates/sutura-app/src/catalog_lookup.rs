@@ -56,8 +56,6 @@ mod tests {
                 name: TableName::parse(name).expect("a fixture table alias parses"),
                 dataset_name: MetadataName::parse(dataset).expect("a fixture dataset name parses"),
                 metadata_columns: Vec::new(),
-                terms: Vec::new(),
-                owners: Vec::new(),
             },
             Vec::<sutura_domain::catalog::Column>::new(),
             Description::parse("").expect("an empty description is valid"),

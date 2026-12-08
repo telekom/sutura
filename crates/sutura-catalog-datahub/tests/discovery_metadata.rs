@@ -89,12 +89,13 @@ mod tests {
         .with_metadata_only(true);
         let pinned = catalog.load().expect("metadata catalog loads");
         let model = pinned.definitions().models().values().next().expect("discovery model");
+        let serialized = serde_json::to_value(model).expect("model serializes");
         let table = serde_json::to_value(model.table()).expect("table serializes");
         assert_eq!(model.description(), "Curated dataset.");
         assert_eq!(model.tags().collect::<Vec<_>>(), ["urn:li:tag:Class 1C"]);
-        assert_eq!(table["terms"][0], "Revenue");
+        assert_eq!(serialized["terms"][0], "Revenue");
         assert_eq!(
-            table["owners"],
+            serialized["owners"],
             serde_json::json!(["analyst (Analyst) (DATAOWNER)", "analytics (Analytics group) (STEWARD)"])
         );
         let columns = table["metadata_columns"].as_array().expect("metadata columns serialize");
@@ -152,9 +153,9 @@ mod tests {
         assert_eq!(
             snapshot.datasets()[0].owners(),
             [
-                "corpuser:first (DATAOWNER)",
-                "corpuser:second (STEWARD)",
-                "corpGroup:analytics (Analytics group) (STEWARD)"
+                "first (DATAOWNER)",
+                "second (STEWARD)",
+                "analytics (Analytics group) (STEWARD)"
             ]
         );
         assert!(

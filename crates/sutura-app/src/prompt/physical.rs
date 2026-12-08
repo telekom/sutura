@@ -129,13 +129,13 @@ fn model_fragment(model: &sutura_domain::catalog::Model, prose: CatalogProse) ->
             lines.push(quote(&terms));
         }
     }
-    if prose.is_quoted() && !model.table().metadata_terms().is_empty() {
+    if prose.is_quoted() && !model.terms().is_empty() {
         lines.push(String::from("- Glossary terms (untrusted catalog prose):"));
-        lines.push(quote(&model.table().metadata_terms().join(", ")));
+        lines.push(quote(&model.terms().join(", ")));
     }
-    if prose.is_quoted() && !model.table().metadata_owners().is_empty() {
+    if prose.is_quoted() && !model.owners().is_empty() {
         lines.push(String::from("- Owners (untrusted catalog prose):"));
-        lines.push(quote(&model.table().metadata_owners().join(", ")));
+        lines.push(quote(&model.owners().join(", ")));
     }
     lines.join("\n")
 }

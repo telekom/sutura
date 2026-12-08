@@ -422,16 +422,8 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
             .map(|tag| tag.strip_prefix("urn:li:tag:").unwrap_or(tag))
             .map(str::to_owned)
             .collect(),
-        terms: if quoted {
-            model.table().metadata_terms().to_vec()
-        } else {
-            Vec::new()
-        },
-        owners: if quoted {
-            model.table().metadata_owners().to_vec()
-        } else {
-            Vec::new()
-        },
+        terms: if quoted { model.terms().to_vec() } else { Vec::new() },
+        owners: if quoted { model.owners().to_vec() } else { Vec::new() },
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
         columns,
     })

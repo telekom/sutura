@@ -130,7 +130,5 @@ pub(super) fn convert_metadata_table(
         name: alias,
         dataset_name,
         metadata_columns,
-        terms: dataset.terms().to_vec(),
-        owners: dataset.owners().to_vec(),
     }))
 }

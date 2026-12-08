@@ -305,12 +305,12 @@ pub(super) fn physical_schema_candidates(
                 .map(str::to_owned)
                 .collect(),
             terms: if prose.is_quoted() {
-                model.table().metadata_terms().to_vec()
+                model.terms().to_vec()
             } else {
                 Vec::new()
             },
             owners: if prose.is_quoted() {
-                model.table().metadata_owners().to_vec()
+                model.owners().to_vec()
             } else {
                 Vec::new()
             },

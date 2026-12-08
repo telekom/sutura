@@ -212,7 +212,7 @@ fn urn_names(value: Option<&Value>) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.get("urn").and_then(Value::as_str))
-        .filter_map(|urn| urn.rsplit_once(':').map(|(_, name)| name))
+        .filter_map(|urn| urn.strip_prefix("urn:li:glossaryTerm:"))
         .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
         .map(str::to_owned)
         .collect()

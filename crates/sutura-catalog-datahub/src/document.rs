@@ -337,6 +337,7 @@ impl DatasetAspect {
         self
     }
 
+    #[cfg(feature = "http")]
     pub(crate) fn set_owners(&mut self, owners: Vec<String>) {
         self.owners = owners;
     }
