@@ -14,6 +14,41 @@ use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersio
 
 use crate::catalog_budget::MAX_CATALOG_LISTING_BYTES;
 
+#[test]
+fn paged_names_does_not_skip_long_items_before_short_items() {
+    let all = vec!["model_long_a", "model_long_b", "model_x", "model_y"];
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..all.len() {
+        let (page, cursor) = crate::catalog_budget::paged_names(
+            all.iter().copied(),
+            after.as_deref(),
+            Some("model_"),
+            26,
+            |item| item.len(),
+            |item| (*item).to_owned(),
+        );
+        assert_ne!(page, Vec::<&str>::new());
+        seen.extend(page);
+        match cursor {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(seen, all, "each page must advance through the finite fixture");
+
+    let (page, cursor) = crate::catalog_budget::paged_names(
+        ["oversized", "x"].into_iter(),
+        None,
+        None,
+        1,
+        |item| item.len(),
+        |item| (*item).to_owned(),
+    );
+    assert_eq!(page, ["oversized"]);
+    assert_eq!(cursor.as_deref(), Some("oversized"));
+}
+
 use super::{CatalogProse, PromptInputs, Tool, render};
 
 /// `count` metrics over one model, each described at [`sutura_domain::catalog::MAX_DESCRIPTION_BYTES`],
