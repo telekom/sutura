@@ -227,6 +227,7 @@ mod tests {
         pages
     }
 
+    #[cfg(feature = "agent")]
     fn pages_with_discovery_metadata() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
         let mut pages = pages_with_finance_tag();
         let dataset = pages
