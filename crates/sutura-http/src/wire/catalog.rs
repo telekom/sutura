@@ -402,11 +402,7 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
             } else {
                 Vec::new()
             },
-            tags: if quoted {
-                column.tags().map(str::to_owned).collect()
-            } else {
-                Vec::new()
-            },
+            tags: column.tags().map(str::to_owned).collect(),
             description: if quoted {
                 column.description().map(str::to_owned)
             } else {

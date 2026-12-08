@@ -334,11 +334,7 @@ pub(super) fn physical_schema_candidates(
                         Vec::new()
                     },
                     description: Carried::under_optional(prose, column.description()),
-                    tags: if prose.is_quoted() {
-                        column.tags().map(str::to_owned).collect()
-                    } else {
-                        Vec::new()
-                    },
+                    tags: column.tags().map(str::to_owned).collect(),
                 }))
                 .collect(),
         }
