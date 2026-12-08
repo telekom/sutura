@@ -330,7 +330,7 @@ mod tests {
                     );
                     drop(stream.write_all(response.as_bytes()));
                 }
-                drop(done);
+                done.send(()).expect("the test is waiting for completion");
             }));
             Self { addr, finished }
         }
