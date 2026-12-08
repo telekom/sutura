@@ -287,6 +287,10 @@ impl HttpAspectReader {
         owner_profiles::read(self, budget, urns, aspect)
     }
 
+    pub(crate) fn read_glossary_term_names(&self, budget: Budget, urns: &[String]) -> Result<OwnerProfileNames, HttpReaderError> {
+        owner_profiles::read(self, budget, urns, OwnerProfileAspect::GlossaryTerm)
+    }
+
     /// Opens a reader. `endpoint` (only [`Endpoint::parse`]), `property`, `token` (read from a
     /// settings-declared file at boot) and `bounds` (only [`ReadBounds::parse`]) are all checked first.
     ///
@@ -383,7 +387,7 @@ impl HttpAspectReader {
         sutura_http_client::rotating_agent(bounds, declared)
     }
 
-    fn fetch_profiles(
+    pub(super) fn fetch_profiles(
         &self,
         budget: Budget,
         entity: &'static str,
@@ -683,7 +687,23 @@ impl HttpAspectReader {
         }
         let scoped = self.dataset_filters != crate::scope::ScopeFilters::empty() || !self.dataset_platform_scope.is_empty();
         let mut profile_urns = BTreeSet::new();
+        let mut term_urns = BTreeSet::new();
+        let mut term_names = BTreeMap::new();
         self.read_pages(budget, ENTITY, &aspects, |entities| {
+            let terms = entities
+                .iter()
+                .filter(|entity| {
+                    !scoped || harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope).is_none()
+                })
+                .flat_map(harvest::glossary_term_urns)
+                .filter(|urn| {
+                    if term_urns.contains(urn) || term_urns.len() >= owner_profiles::MAX_OWNER_URNS {
+                        return false;
+                    }
+                    term_urns.insert(urn.clone())
+                })
+                .collect::<Vec<_>>();
+            term_names.extend(self.read_glossary_term_names(budget, &terms).unwrap_or_default());
             let owner_urns = entities
                 .iter()
                 .filter(|entity| {
@@ -724,7 +744,7 @@ impl HttpAspectReader {
                     skips.push(skip);
                     continue;
                 }
-                if let Some(mut dataset) = harvest_dataset(entity, read, strict, skips)? {
+                if let Some(mut dataset) = harvest_dataset_named(entity, read, strict, skips, &term_names)? {
                     harvest::apply_owners(
                         entity,
                         &mut dataset,
@@ -851,6 +871,7 @@ pub use query::{DatasetPlatformScope, DatasetQueryTooLong, build_dataset_query, 
 pub(crate) enum OwnerProfileAspect {
     User,
     Group,
+    GlossaryTerm,
 }
 
 type OwnerProfileNames = std::collections::BTreeMap<String, String>;
@@ -870,7 +891,7 @@ impl AspectReader for HttpAspectReader {
 }
 
 mod harvest;
-use harvest::{harvest_dataset, harvest_metric, harvest_relationship, urn_or_unparsed};
+use harvest::{harvest_dataset_named, harvest_metric, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]
 mod tests;

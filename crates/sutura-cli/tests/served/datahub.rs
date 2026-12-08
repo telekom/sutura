@@ -260,6 +260,88 @@ mod tests {
         pages
     }
 
+    #[cfg(feature = "agent")]
+    struct DiscoveryServer {
+        addr: std::net::SocketAddr,
+        finished: std::sync::mpsc::Receiver<()>,
+    }
+
+    #[cfg(feature = "agent")]
+    impl DiscoveryServer {
+        fn start_discovery() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port is free");
+            let addr = listener.local_addr().expect("the listener has an address");
+            let (done, finished) = std::sync::mpsc::channel();
+            let mut pages = pages_with_discovery_metadata();
+            pages.extend(pages_with_discovery_metadata());
+            let (page_tx, page_rx) = std::sync::mpsc::channel();
+            for page in pages {
+                drop(page_tx.send(page));
+            }
+            drop(page_tx);
+            drop(thread::spawn(move || {
+                for _ in 0..8 {
+                    let Ok((mut stream, _)) = listener.accept() else { break };
+                    let mut request = Vec::new();
+                    let mut chunk = [0_u8; 4096];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        let Ok(read) = stream.read(&mut chunk) else { break };
+                        if read == 0 {
+                            break;
+                        }
+                        request.extend_from_slice(&chunk[..read]);
+                    }
+                    let line = String::from_utf8_lossy(&request);
+                    let body = if line.starts_with("POST /openapi/v3/entity/glossaryterm/batchGet ") {
+                        serde_json::json!([
+                            {"urn":"urn:li:glossaryTerm:OrderNumber","glossaryTermInfo":{"value":{"name":"Order Number"}}},
+                            {"urn":"urn:li:glossaryTerm:Revenue","glossaryTermInfo":{"value":{"name":"Revenue"}}},
+                            {"urn":"urn:li:glossaryTerm:CuratedKey","glossaryTermInfo":{"value":{"name":"Curated key"}}}
+                        ])
+                        .to_string()
+                    } else {
+                        let entity = line
+                            .split("/openapi/v3/entity/")
+                            .nth(1)
+                            .and_then(|path| path.split(['?', ' ']).next())
+                            .unwrap_or_default();
+                        let selected = page_rx.try_iter().find(|answer| {
+                            let body = answer.body();
+                            let expected = match entity {
+                                "dataset" => b"datasetProperties".as_slice(),
+                                "semanticModel" => b"semanticModelInfo".as_slice(),
+                                "metric" => b"metricInfo".as_slice(),
+                                _ => return false,
+                            };
+                            body.windows(expected.len()).any(|window| window == expected)
+                        });
+                        selected.map_or_else(
+                            || "{}".to_owned(),
+                            |answer| String::from_utf8_lossy(answer.body()).into_owned(),
+                        )
+                    };
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    drop(stream.write_all(response.as_bytes()));
+                }
+                done.send(()).expect("the test is waiting for completion");
+            }));
+            Self { addr, finished }
+        }
+
+        fn discovery_endpoint(&self) -> String {
+            format!("http://{}", self.addr)
+        }
+
+        fn finish_discovery(self) {
+            self.finished
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the bounded discovery server finishes");
+        }
+    }
+
     fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
         let aspect = if kind == "corpuser" { "corpUserInfo" } else { "corpGroupInfo" };
         let mut profile = serde_json::json!({"urn":urn});
@@ -786,10 +868,11 @@ mod tests {
     fn a_metadata_only_datahub_catalog_lists_its_tags_without_opening_a_source() {
         let case = "datahub-metadata-only-discovery";
         let data = DataDir::prepared(case);
-        let mut answers = pages_with_discovery_metadata();
-        answers.extend(pages_with_discovery_metadata());
-        let server = FakeServer::start(answers);
-        let yaml = settings(&server, &data)
+        let server = DiscoveryServer::start_discovery();
+        let endpoint = server.discovery_endpoint();
+        let empty = FakeServer::start(Vec::new());
+        let yaml = settings(&empty, &data)
+            .replace(&empty.endpoint(), &endpoint)
             .replace(LOOPBACK, crate::harness::AGENT_LOOPBACK)
             .replace("    metric_property:", "    metadata_only: true\n    metric_property:");
         let mut yaml = yaml.split("sources:\n").next().expect("source section exists").to_owned();
@@ -833,7 +916,7 @@ mod tests {
         );
         assert_eq!(orders["columns"].as_array().map(Vec::len), Some(5), "{orders}");
         assert_eq!(orders["description"], "Curated orders.", "{orders}");
-        assert_eq!(orders["terms"][0], "Revenue", "{orders}");
+        assert_eq!(orders["terms"][0], "Revenue (Revenue)", "{orders}");
         let order_id = orders["columns"]
             .as_array()
             .and_then(|columns| columns.iter().find(|column| column["name"] == "order_id"))
@@ -847,7 +930,7 @@ mod tests {
         );
         assert_eq!(
             order_id["terms"],
-            serde_json::json!(["OrderNumber", "CuratedKey"]),
+            serde_json::json!(["Order Number (OrderNumber)", "Curated key (CuratedKey)"]),
             "{order_id}"
         );
         let response = listing.json();
@@ -867,7 +950,7 @@ mod tests {
                 "missing {expected:?} from served catalog text: {text}"
             );
         }
-        drop(server.finish());
+        server.finish_discovery();
     }
 
     /// The catalog token is sent to a `DataHub` that accepts it and to one that refuses it, and is
