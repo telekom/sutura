@@ -3301,8 +3301,8 @@ omission list cannot name all of them (<code>github.com/telekom/sutura#2083</cod
 <p><code>items</code> is walked in order (the caller's own sort - typically a <code>BTreeMap</code>'s, so the same <code>after</code>
 cursor means the same resume point across calls), filtered to names strictly greater than
 <code>after</code> when given and, separately, to names starting with <code>prefix</code> when given, then packed into
-<code>budget</code> bytes by <code>cost</code> the same way <code>fill_to_budget</code> packs any pool - the first candidate is
-always included even alone over budget, so a budget too small for one item still yields that one
+<code>budget</code> bytes by <code>cost</code> as a prefix - the first candidate is always included even alone over
+budget, so a budget too small for one item still yields that one
 item rather than an empty page.</p>
 <p>Returns the page plus a cursor: <code>Some(last included name)</code> once a candidate did not fit (there is
 more to page through - call again with <code>after</code> set to it), <code>None</code> once every candidate that
