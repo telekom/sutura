@@ -561,9 +561,9 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&count=2 HTTP/1.1",
-                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&count=2&scrollId=s-1 HTTP/1.1",
-                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&count=2&scrollId=s-2%26x%3D1 HTTP/1.1",
+                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&aspects=editableDatasetProperties&aspects=editableSchemaMetadata&aspects=glossaryTerms&count=2 HTTP/1.1",
+                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&aspects=editableDatasetProperties&aspects=editableSchemaMetadata&aspects=glossaryTerms&count=2&scrollId=s-1 HTTP/1.1",
+                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&aspects=editableDatasetProperties&aspects=editableSchemaMetadata&aspects=glossaryTerms&count=2&scrollId=s-2%26x%3D1 HTTP/1.1",
                 "GET /openapi/v3/entity/semanticModel?aspects=semanticModelInfo&count=2 HTTP/1.1",
                 "GET /openapi/v3/entity/metric?aspects=metricInfo&aspects=structuredProperties&count=2 HTTP/1.1",
                 "GET /openapi/v3/entity/metric?aspects=metricInfo&aspects=structuredProperties&count=2&scrollId=m-1 HTTP/1.1",

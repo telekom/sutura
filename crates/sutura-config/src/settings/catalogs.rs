@@ -152,6 +152,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     parse_domain_urns(settings.name(), "exclude_domains", raw_catalog.exclude_domains.as_deref())?;
                 let tags = parse_tag_urns(settings.name(), "tags", raw_catalog.tags.as_deref())?;
                 let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
+                let owners = parse_owner_policy(settings.name(), raw_catalog.owners.as_deref())?;
                 let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
@@ -165,6 +166,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_database_sources(database_sources)
                     .with_datahub_source_identifier_dialects(source_identifier_dialects)
                     .with_datahub_metadata_only(raw_catalog.metadata_only)
+                    .with_datahub_owners(owners)
                     .with_datahub_audience(audience)
                     .with_datahub_platform_scope(platform_scope)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
@@ -513,6 +515,15 @@ fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
 /// cause, unlike the `environments` counterpart - `#2149`'s refusal of these keys is lifted here
 /// instead of left unenforced, since `#2148` is also what builds the server-side query that
 /// reads them.
+fn parse_owner_policy(name: &SourceName, value: Option<&str>) -> Result<crate::catalog::OwnerPolicy, SettingsError> {
+    crate::catalog::OwnerPolicy::parse(value).map_err(|reason| SettingsError::Catalog {
+        cause: InvalidCatalogSettings::InvalidOwners {
+            name: name.clone(),
+            reason: reason.to_string(),
+        },
+    })
+}
+
 fn parse_domain_urns(name: &SourceName, key: &'static str, written: Option<&[String]>) -> Result<Vec<DomainUrn>, SettingsError> {
     let Some(written) = written else {
         return Ok(Vec::new());

@@ -60,6 +60,8 @@ pub(crate) struct RawCatalog {
     /// Keep `DataHub` datasets available for discovery without creating executable model bindings.
     #[serde(default)]
     pub(crate) metadata_only: bool,
+    #[serde(default)]
+    pub(crate) owners: Option<String>,
     /// `catalog.kind: datahub` metadata-only search scope, independent of source bindings.
     #[serde(default, deserialize_with = "null_platform_scope_as_empty")]
     pub(crate) platform_scope: RawPlatformScope,

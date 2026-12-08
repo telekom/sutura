@@ -39,6 +39,22 @@ fn metadata_scope_overlay(metadata_only: bool, scope: &str) -> String {
 }
 
 #[test]
+fn datahub_owner_policy_defaults_full_and_accepts_groups_and_off() {
+    let base = overlay("billing");
+    for (written, expected) in [("", "Full"), ("owners: groups\n    ", "Groups"), ("owners: off\n    ", "Off")] {
+        let text = if written.is_empty() {
+            base.clone()
+        } else {
+            base.replace("    platforms:", &format!("    {written}platforms:"))
+        };
+        let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(text))
+            .expect("a declared DataHub owner policy loads");
+        let shown = format!("{:?}", settings.catalogs());
+        assert!(shown.contains(&format!("owners: {expected}")), "{shown}");
+    }
+}
+
+#[test]
 fn metadata_only_platform_scope_parses_without_source_bindings() {
     let sources = Sources::defaults(Environment::Development)
         .with_overlay(metadata_scope_overlay(true, "      postgres: [fixture]\n      bigquery: []"));

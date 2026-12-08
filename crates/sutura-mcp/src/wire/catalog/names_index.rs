@@ -299,20 +299,46 @@ pub(super) fn physical_schema_candidates(
                 .metadata_name()
                 .map_or_else(|| model.table().to_string(), ToString::to_string),
             source: model.source().map(|source| String::from(source.as_str())),
-            tags: model.tags().map(str::to_owned).collect(),
+            tags: model
+                .tags()
+                .map(|tag| tag.strip_prefix("urn:li:tag:").unwrap_or(tag))
+                .map(str::to_owned)
+                .collect(),
+            terms: if prose.is_quoted() {
+                model.table().metadata_terms().to_vec()
+            } else {
+                Vec::new()
+            },
+            owners: if prose.is_quoted() {
+                model.table().metadata_owners().to_vec()
+            } else {
+                Vec::new()
+            },
             relationships: relationships.remove(model.name()).unwrap_or_default(),
             description: Carried::under(prose, model.description()),
             columns: model
                 .columns()
                 .map(|column| ColumnContent {
                     name: String::from(column.name().as_str()),
+                    data_type: None,
+                    terms: Vec::new(),
                     description: Carried::under(prose, column.description()),
                     tags: Vec::new(),
                 })
                 .chain(model.metadata_columns().iter().map(|column| ColumnContent {
                     name: String::from(column.name().as_str()),
+                    data_type: column.data_type().map(str::to_owned),
+                    terms: if prose.is_quoted() {
+                        column.terms().map(str::to_owned).collect()
+                    } else {
+                        Vec::new()
+                    },
                     description: Carried::under_optional(prose, column.description()),
-                    tags: column.tags().map(str::to_owned).collect(),
+                    tags: if prose.is_quoted() {
+                        column.tags().map(str::to_owned).collect()
+                    } else {
+                        Vec::new()
+                    },
                 }))
                 .collect(),
         }

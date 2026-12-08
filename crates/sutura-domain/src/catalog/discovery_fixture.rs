@@ -28,6 +28,8 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
                     vec![String::from("location")],
                 ),
             ],
+            terms: vec![String::from("Revenue")],
+            owners: Vec::new(),
         },
         Vec::<Column>::new(),
         Description::parse("Discovered orders.")?,

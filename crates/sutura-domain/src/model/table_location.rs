@@ -91,20 +91,47 @@ impl fmt::Display for MetadataColumnName {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 pub struct MetadataColumn {
     name: MetadataColumnName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_type: Option<String>,
     description: Option<String>,
     tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<String>,
 }
 
 impl MetadataColumn {
     /// Retain the field's name and optional descriptive annotations.
     #[must_use]
     pub const fn new(name: MetadataColumnName, description: Option<String>, tags: Vec<String>) -> Self {
-        Self { name, description, tags }
+        Self {
+            name,
+            data_type: None,
+            description,
+            tags,
+            terms: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_data_type(mut self, data_type: Option<String>) -> Self {
+        self.data_type = data_type;
+        self
+    }
+
+    #[must_use]
+    pub fn with_terms(mut self, terms: Vec<String>) -> Self {
+        self.terms = terms;
+        self
     }
 
     #[must_use]
     pub const fn name(&self) -> &MetadataColumnName {
         &self.name
+    }
+
+    #[must_use]
+    pub fn data_type(&self) -> Option<&str> {
+        self.data_type.as_deref()
     }
 
     #[must_use]
@@ -114,6 +141,10 @@ impl MetadataColumn {
 
     pub fn tags(&self) -> impl Iterator<Item = &str> {
         self.tags.iter().map(String::as_str)
+    }
+
+    pub fn terms(&self) -> impl Iterator<Item = &str> {
+        self.terms.iter().map(String::as_str)
     }
 }
 
@@ -162,6 +193,12 @@ pub enum ModelTable {
         dataset_name: MetadataName,
         /// Non-SQL field paths that cannot inhabit the ordinary identifier type.
         metadata_columns: Vec<MetadataColumn>,
+        /// Display names of dataset glossary terms.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        terms: Vec<String>,
+        /// Owner keys paired with `DataHub` ownership type, already policy-filtered.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        owners: Vec<String>,
     },
 }
 
@@ -250,6 +287,20 @@ impl ModelTable {
         match self {
             Self::MetadataOnly { metadata_columns, .. } => metadata_columns,
             Self::Qualified(_) | Self::ObjectStore { .. } => &[],
+        }
+    }
+
+    pub fn metadata_terms(&self) -> &[String] {
+        match self {
+            Self::MetadataOnly { terms, .. } => terms,
+            _ => &[],
+        }
+    }
+
+    pub fn metadata_owners(&self) -> &[String] {
+        match self {
+            Self::MetadataOnly { owners, .. } => owners,
+            _ => &[],
         }
     }
 

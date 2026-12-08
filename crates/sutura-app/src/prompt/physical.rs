@@ -93,7 +93,11 @@ fn model_fragment(model: &sutura_domain::catalog::Model, prose: CatalogProse) ->
         lines.push(String::from("- Description (untrusted catalog prose):"));
         lines.push(quote(model.description()));
     }
-    let tags = model.tags().collect::<Vec<_>>().join(", ");
+    let tags = model
+        .tags()
+        .map(|tag| tag.strip_prefix("urn:li:tag:").unwrap_or(tag))
+        .collect::<Vec<_>>()
+        .join(", ");
     if prose.is_quoted() && !tags.is_empty() {
         lines.push(String::from("- Tags (untrusted catalog prose):"));
         lines.push(quote(&tags));
@@ -105,7 +109,10 @@ fn model_fragment(model: &sutura_domain::catalog::Model, prose: CatalogProse) ->
         }
     }
     for column in model.metadata_columns() {
-        lines.push(format!("- Column path: {}", code_span(column.name().as_str())));
+        let data_type = column
+            .data_type()
+            .map_or_else(String::new, |data_type| format!(" ({})", code_span(data_type)));
+        lines.push(format!("- Column path: {}{data_type}", code_span(column.name().as_str())));
         if prose.is_quoted()
             && let Some(description) = column.description().filter(|text| !text.is_empty())
         {
@@ -116,6 +123,19 @@ fn model_fragment(model: &sutura_domain::catalog::Model, prose: CatalogProse) ->
             lines.push(String::from("- Tags (untrusted catalog prose):"));
             lines.push(quote(&tags));
         }
+        let terms = column.terms().collect::<Vec<_>>().join(", ");
+        if prose.is_quoted() && !terms.is_empty() {
+            lines.push(String::from("- Glossary terms (untrusted catalog prose):"));
+            lines.push(quote(&terms));
+        }
+    }
+    if prose.is_quoted() && !model.table().metadata_terms().is_empty() {
+        lines.push(String::from("- Glossary terms (untrusted catalog prose):"));
+        lines.push(quote(&model.table().metadata_terms().join(", ")));
+    }
+    if prose.is_quoted() && !model.table().metadata_owners().is_empty() {
+        lines.push(String::from("- Owners (untrusted catalog prose):"));
+        lines.push(quote(&model.table().metadata_owners().join(", ")));
     }
     lines.join("\n")
 }

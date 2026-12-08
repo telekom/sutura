@@ -210,6 +210,66 @@ mod tests {
         pages
     }
 
+    fn pages_with_owners() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = pages_with_finance_tag();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["ownership"] = serde_json::json!({"value":{"owners":[
+            {"owner":"urn:li:corpGroup:billing","type":"DATAOWNER"},
+            {"owner":"urn:li:corpuser:team/billing@example.com","type":"STEWARD"},
+            {"owner":"urn:li:corpuser:user@example.com","type":"TECHNICAL_OWNER"}
+        ]}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
+    fn pages_with_discovery_metadata() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = pages_with_finance_tag();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["schemaMetadata"]["value"]["fields"][0] = serde_json::json!({
+            "fieldPath":"order_id", "nativeDataType":"INT64", "description":"Ingested identifier.",
+            "globalTags":{"tags":[{"tag":"urn:li:tag:pii"},{"tag":"urn:li:tag:Data Class 1C"}]},
+            "glossaryTerms":{"terms":[{"urn":"urn:li:glossaryTerm:OrderNumber"}]}
+        });
+        body["entities"][0]["editableDatasetProperties"] = serde_json::json!({"value":{"description":"Curated orders."}});
+        body["entities"][0]["glossaryTerms"] = serde_json::json!({"value":{"terms":[{"urn":"urn:li:glossaryTerm:Revenue"}]}});
+        body["entities"][0]["globalTags"]["value"]["tags"]
+            .as_array_mut()
+            .expect("dataset tags are an array")
+            .push(serde_json::json!({"tag":"urn:li:tag:Class 1C"}));
+        body["entities"][0]["editableSchemaMetadata"] = serde_json::json!({"value":{"editableSchemaFieldInfo":[{
+            "fieldPath":"order_id", "description":"Curated identifier.",
+            "globalTags":{"tags":[{"tag":"urn:li:tag:event-time"}]},
+            "glossaryTerms":{"terms":[{"urn":"urn:li:glossaryTerm:CuratedKey"}]}
+        }]}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
+    fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
+        let aspect = if kind == "corpuser" { "corpUserInfo" } else { "corpGroupInfo" };
+        let mut profile = serde_json::json!({"urn":urn});
+        profile[aspect] = serde_json::json!({"value":{"displayName":name}});
+        sutura_catalog_datahub::test_support::Scripted::ok(&serde_json::json!([profile]))
+    }
+
     /// The one question this file asks: `revenue`, over exactly the certified anchor's own range -
     /// see the module header for why that range is not incidental.
     const QUESTION: &str = r#"{"metrics":["revenue"],"grain":"month","range":{"start":"2026-06-01","end":"2026-07-01"}}"#;
@@ -583,8 +643,8 @@ mod tests {
     fn a_metadata_only_datahub_catalog_discovers_models_and_refuses_queries_without_a_source() {
         let case = "datahub-metadata-only";
         let data = DataDir::prepared(case);
-        let mut answers = pages_with_finance_tag();
-        answers.extend(pages_with_finance_tag());
+        let mut answers = pages_with_discovery_metadata();
+        answers.extend(pages_with_discovery_metadata());
         let server = FakeServer::start(answers);
         let yaml = settings(&server, &data).replace("    metric_property:", "    metadata_only: true\n    metric_property:");
         let mut yaml = yaml
@@ -633,6 +693,64 @@ mod tests {
         let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
         assert_eq!(metric.status, 200, "{}", metric.body);
         drop(server.finish());
+    }
+
+    #[test]
+    fn datahub_owner_settings_bound_fetches_and_count_withheld_users() {
+        for (policy, profile_count, withheld) in [("full", 2, 0), ("groups", 1, 2), ("off", 0, 0)] {
+            let case = match policy {
+                "full" => "datahub-owners-full",
+                "groups" => "datahub-owners-groups",
+                _ => "datahub-owners-off",
+            };
+            let data = DataDir::prepared(case);
+            let mut answers = pages_with_owners();
+            if policy == "full" {
+                answers.insert(
+                    1,
+                    owner_profile("corpuser", "urn:li:corpuser:team/billing@example.com", "Billing team"),
+                );
+                answers.insert(2, owner_profile("corpGroup", "urn:li:corpGroup:billing", "Billing group"));
+            } else if policy == "groups" {
+                answers.insert(1, owner_profile("corpGroup", "urn:li:corpGroup:billing", "Billing group"));
+            }
+            let server = FakeServer::start(answers);
+            let yaml = settings(&server, &data).replace(
+                "    metric_property:",
+                &format!("    metadata_only: true\n    owners: {policy}\n    metric_property:"),
+            );
+            let yaml = yaml.split("sources:\n").next().expect("catalog settings are present");
+            let deployment = start_configured(case, yaml);
+            let status = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG_STATUS), Some(TOKEN));
+            assert_eq!(status.status, 200, "{}", status.body);
+            let body = status.json();
+            assert_eq!(
+                body["counts"]["owner_withheld"].as_u64().unwrap_or_default(),
+                withheld,
+                "{body}"
+            );
+            let requests = server.finish();
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.request_line().starts_with("POST /openapi/v3/entity/"))
+                    .count(),
+                profile_count
+            );
+            let dataset_request = requests.first().expect("the dataset request is captured").request_line();
+            assert_eq!(dataset_request.contains("aspects=ownership"), policy != "off");
+            if policy == "groups" {
+                let profiles = requests.get(1).expect("the group profile request is captured");
+                assert!(
+                    profiles
+                        .request_line()
+                        .starts_with("POST /openapi/v3/entity/corpGroup/batchGet ")
+                );
+                assert!(profiles.body().contains("urn:li:corpGroup:billing"));
+                assert!(!profiles.body().contains("corpUserInfo"));
+            }
+            drop(deployment);
+        }
     }
 
     #[test]
@@ -729,8 +847,8 @@ mod tests {
     fn a_metadata_only_datahub_catalog_lists_its_tags_without_opening_a_source() {
         let case = "datahub-metadata-only-discovery";
         let data = DataDir::prepared(case);
-        let mut answers = pages_with_finance_tag();
-        answers.extend(pages_with_finance_tag());
+        let mut answers = pages_with_discovery_metadata();
+        answers.extend(pages_with_discovery_metadata());
         let server = FakeServer::start(answers);
         let yaml = settings(&server, &data)
             .replace(LOOPBACK, crate::harness::AGENT_LOOPBACK)
@@ -771,10 +889,45 @@ mod tests {
         assert!(
             orders["tags"]
                 .as_array()
-                .is_some_and(|tags| tags.iter().any(|tag| tag == "urn:li:tag:finance:approved")),
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "finance:approved") && tags.iter().any(|tag| tag == "Class 1C")),
             "{orders}"
         );
         assert_eq!(orders["columns"].as_array().map(Vec::len), Some(5), "{orders}");
+        assert_eq!(orders["description"], "Curated orders.", "{orders}");
+        assert_eq!(orders["terms"][0], "Revenue", "{orders}");
+        let order_id = orders["columns"]
+            .as_array()
+            .and_then(|columns| columns.iter().find(|column| column["name"] == "order_id"))
+            .expect("the discovery column is serialized");
+        assert_eq!(order_id["data_type"], "INT64", "{order_id}");
+        assert_eq!(order_id["description"], "Curated identifier.", "{order_id}");
+        assert_eq!(
+            order_id["tags"],
+            serde_json::json!(["pii", "Data Class 1C", "event-time"]),
+            "{order_id}"
+        );
+        assert_eq!(
+            order_id["terms"],
+            serde_json::json!(["OrderNumber", "CuratedKey"]),
+            "{order_id}"
+        );
+        let response = listing.json();
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("catalog text is returned");
+        for expected in [
+            "(INT64)",
+            "Curated orders.",
+            "Curated identifier.",
+            "Class 1C",
+            "OrderNumber",
+            "Revenue",
+        ] {
+            assert!(
+                text.contains(expected),
+                "missing {expected:?} from served catalog text: {text}"
+            );
+        }
         drop(server.finish());
     }
 

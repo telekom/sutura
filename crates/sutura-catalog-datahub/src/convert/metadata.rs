@@ -113,14 +113,24 @@ pub(super) fn convert_metadata_table(
             });
         let tags = field_metadata
             .into_iter()
-            .flat_map(document::ColumnMetadata::tags)
-            .cloned()
+            .flat_map(|metadata| metadata.tags().iter().cloned())
             .collect();
-        metadata_columns.push(MetadataColumn::new(field_name, description, tags));
+        let terms = field_metadata.map_or_else(Vec::new, |metadata| metadata.terms().to_vec());
+        metadata_columns.push(
+            MetadataColumn::new(field_name, description, tags)
+                .with_data_type(
+                    field_metadata
+                        .and_then(document::ColumnMetadata::data_type)
+                        .map(str::to_owned),
+                )
+                .with_terms(terms),
+        );
     }
     Ok(Some(ModelTable::MetadataOnly {
         name: alias,
         dataset_name,
         metadata_columns,
+        terms: dataset.terms().to_vec(),
+        owners: dataset.owners().to_vec(),
     }))
 }

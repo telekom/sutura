@@ -132,7 +132,7 @@
 //! compiled-in roots with its own CA via `security.outbound.transport_anchors` (`#125`), folded in
 //! `sutura_http_client::tls` - anchors only, no client identity.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use sutura_domain::identity::Secret;
@@ -273,9 +273,20 @@ pub struct HttpAspectReader {
     /// pushed into Lucene because its prefix semantics were not verified.
     dataset_filters: crate::scope::ScopeFilters,
     dataset_platform_scope: DatasetPlatformScope,
+    owner_policy: (bool, bool),
 }
 
 impl HttpAspectReader {
+    /// Fetches display names for a bounded set of owner URNs. Missing profiles keep the URN label.
+    pub(crate) fn read_owner_profiles(
+        &self,
+        budget: Budget,
+        urns: &[String],
+        aspect: OwnerProfileAspect,
+    ) -> Result<OwnerProfileNames, HttpReaderError> {
+        owner_profiles::read(self, budget, urns, aspect)
+    }
+
     /// Opens a reader. `endpoint` (only [`Endpoint::parse`]), `property`, `token` (read from a
     /// settings-declared file at boot) and `bounds` (only [`ReadBounds::parse`]) are all checked first.
     ///
@@ -319,6 +330,7 @@ impl HttpAspectReader {
             dataset_query: None,
             dataset_filters: crate::scope::ScopeFilters::empty(),
             dataset_platform_scope: DatasetPlatformScope::new(),
+            owner_policy: (true, true),
         }
     }
 
@@ -347,6 +359,12 @@ impl HttpAspectReader {
         self
     }
 
+    #[must_use]
+    pub const fn with_owner_types(mut self, users: bool, groups: bool) -> Self {
+        self.owner_policy = (users, groups);
+        self
+    }
+
     /// Builds the reader's rotating agent handle for a declared `security.outbound` set, and (when
     /// one is declared) the [`sutura_tls::Rotator`] the composition root drives on
     /// [`sutura_tls::POLL_INTERVAL`]. `None` (no declaration) returns a fixed handle over `ureq`'s
@@ -363,6 +381,86 @@ impl HttpAspectReader {
         declared: Option<sutura_tls::Declared>,
     ) -> Result<OutboundAgent, sutura_tls::LoadError> {
         sutura_http_client::rotating_agent(bounds, declared)
+    }
+
+    fn fetch_profiles(
+        &self,
+        budget: Budget,
+        entity: &'static str,
+        aspect: &'static str,
+        urns: &[&String],
+    ) -> Result<Vec<Value>, HttpReaderError> {
+        let left = budget.remaining().ok_or(HttpReaderError::DeadlineSpent {
+            entity,
+            budget_seconds: self.bounds.timeout().as_secs(),
+        })?;
+        let url = format!("{}/openapi/v3/entity/{entity}/batchGet", self.endpoint.as_str());
+        let body = urns
+            .iter()
+            .map(|urn| {
+                let mut item = serde_json::Map::new();
+                item.insert(String::from("urn"), Value::String((*urn).clone()));
+                item.insert(String::from(aspect), Value::Object(serde_json::Map::new()));
+                Value::Object(item)
+            })
+            .collect::<Vec<_>>();
+        let body = serde_json::to_vec(&body).map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity, cause })?;
+        let cap = self.bounds.max_response_bytes();
+        if body.len() as u64 > cap {
+            return Err(HttpReaderError::TooLarge {
+                entity,
+                max_response_bytes: cap,
+                page_size: urns.len(),
+                deadline_seconds: self.bounds.timeout().as_secs(),
+            });
+        }
+        let mut response = self
+            .agent
+            .current()
+            .post(&url)
+            .header("authorization", &self.bearer())
+            .header("content-type", "application/json")
+            .config()
+            .timeout_global(Some(Budget::socket(left)))
+            .build()
+            .send(body)
+            .map_err(|cause| HttpReaderError::Unreachable {
+                entity,
+                cause: Box::new(cause),
+            })?;
+        let status = response.status();
+        let text = response
+            .body_mut()
+            .with_config()
+            .limit(cap.saturating_add(cap.max(1024)))
+            .read_to_string()
+            .map_err(|cause| HttpReaderError::Unreadable {
+                entity,
+                cause: Box::new(cause),
+            })?;
+        if text.len() as u64 > cap {
+            return Err(HttpReaderError::TooLarge {
+                entity,
+                max_response_bytes: cap,
+                page_size: urns.len(),
+                deadline_seconds: self.bounds.timeout().as_secs(),
+            });
+        }
+        if !status.is_success() {
+            return Err(HttpReaderError::Refused {
+                entity,
+                status: status.as_u16(),
+                detail: EndpointMessage::bounded(&text),
+            });
+        }
+        let value: Value = serde_json::from_str(&text).map_err(|cause| HttpReaderError::NotADocument { entity, cause })?;
+        value.as_array().cloned().ok_or(HttpReaderError::UnexpectedShape {
+            entity,
+            field: "batchGet response",
+            urn: None,
+            platform: None,
+            endpoint: None,
+        })
     }
 
     #[expect(
@@ -554,8 +652,7 @@ impl HttpAspectReader {
         }
     }
 
-    /// The `dataset` entity type: `schemaMetadata` for columns, `datasetProperties` for prose,
-    /// and `globalTags` for the dataset's discoverable tags.
+    /// The `dataset` entity type: schema, descriptions, tags and glossary terms for discovery.
     ///
     /// **Unmeasured against a live instance** - see the module header. `Model.table` is the
     /// entity's whole URN name segment ([`harvest::split_dataset_urn`]), and the catalog names the
@@ -570,12 +667,54 @@ impl HttpAspectReader {
     ) -> Result<Vec<DatasetAspect>, HttpReaderError> {
         const ENTITY: &str = "dataset";
         let mut datasets = Vec::new();
-        let mut aspects = vec!["schemaMetadata", "datasetProperties", "globalTags"];
+        let mut aspects = vec![
+            "schemaMetadata",
+            "datasetProperties",
+            "globalTags",
+            "editableDatasetProperties",
+            "editableSchemaMetadata",
+            "glossaryTerms",
+        ];
+        if self.owner_policy.0 || self.owner_policy.1 {
+            aspects.push("ownership");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
         let scoped = self.dataset_filters != crate::scope::ScopeFilters::empty() || !self.dataset_platform_scope.is_empty();
+        let mut profile_urns = BTreeSet::new();
         self.read_pages(budget, ENTITY, &aspects, |entities| {
+            let owner_urns = entities
+                .iter()
+                .filter(|entity| {
+                    !scoped || harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope).is_none()
+                })
+                .flat_map(|entity| harvest::owner_urns(entity, self.owner_policy.0, self.owner_policy.1))
+                .filter(|urn| profile_urns.len() < owner_profiles::MAX_OWNER_URNS && profile_urns.insert(urn.clone()))
+                .collect::<Vec<_>>();
+            let mut profiles = BTreeMap::new();
+            if self.owner_policy.0 {
+                let urns = owner_urns
+                    .iter()
+                    .filter(|urn| urn.starts_with("urn:li:corpuser:"))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                profiles.extend(
+                    self.read_owner_profiles(budget, &urns, OwnerProfileAspect::User)
+                        .unwrap_or_default(),
+                );
+            }
+            if self.owner_policy.1 {
+                let urns = owner_urns
+                    .iter()
+                    .filter(|urn| urn.starts_with("urn:li:corpGroup:"))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                profiles.extend(
+                    self.read_owner_profiles(budget, &urns, OwnerProfileAspect::Group)
+                        .unwrap_or_default(),
+                );
+            }
             for entity in entities {
                 if scoped && let Some(skip) = harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope) {
                     if let crate::SkippedEntity::Dataset(urn) = skip.entity() {
@@ -585,7 +724,15 @@ impl HttpAspectReader {
                     skips.push(skip);
                     continue;
                 }
-                if let Some(dataset) = harvest_dataset(entity, read, strict, skips)? {
+                if let Some(mut dataset) = harvest_dataset(entity, read, strict, skips)? {
+                    harvest::apply_owners(
+                        entity,
+                        &mut dataset,
+                        self.owner_policy.0,
+                        self.owner_policy.1,
+                        &profiles,
+                        skips,
+                    );
                     datasets.push(dataset);
                 }
             }
@@ -699,6 +846,16 @@ impl HttpAspectReader {
 }
 
 pub use query::{DatasetPlatformScope, DatasetQueryTooLong, build_dataset_query, restrict_dataset_query};
+
+#[derive(Clone, Copy)]
+pub(crate) enum OwnerProfileAspect {
+    User,
+    Group,
+}
+
+type OwnerProfileNames = std::collections::BTreeMap<String, String>;
+
+mod owner_profiles;
 
 mod query;
 
