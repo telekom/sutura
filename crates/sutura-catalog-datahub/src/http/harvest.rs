@@ -11,6 +11,8 @@ use super::HttpReaderError;
 use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, RelationshipAspect};
 use crate::{ElementPath, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 
+const GLOSSARY_TERM_PREFIX: &str = "urn:li:glossaryTerm:";
+
 /// Splits a `dataset` URN (`urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<ENV>)`) into its
 /// platform and name segments. Mirrors [`DatasetUrn::parse`]'s own validation exactly - a platform
 /// prefix, a non-empty name, and a third (environment) segment present - so a urn this accepts is
@@ -82,6 +84,7 @@ pub(super) fn harvest_dataset(
     read: &mut BTreeSet<String>,
     strict: bool,
     skips: &mut Vec<Skip>,
+    term_names: &std::collections::BTreeMap<String, String>,
 ) -> Result<Option<DatasetAspect>, HttpReaderError> {
     const ENTITY: &str = "dataset";
     macro_rules! skip_or_refuse {
@@ -172,7 +175,7 @@ pub(super) fn harvest_dataset(
         // Keep the wire path and its metadata associated until conversion knows whether this
         // dataset is bound. A sourceful model must see precisely the identifier DataHub supplied.
         columns.push(path.to_owned());
-        if let Some(metadata) = schema_field_metadata(field) {
+        if let Some(metadata) = schema_field_metadata(field, term_names) {
             drop(column_metadata.insert(path.to_owned(), Value::Object(metadata)));
         }
         if field.get("isPartOfKey").and_then(Value::as_bool) == Some(true) {
@@ -183,13 +186,16 @@ pub(super) fn harvest_dataset(
     // on a dataset nobody has annotated, and this adapter's own `Description::parse` accepts empty.
     let description = dataset_description(entity);
     let tags = dataset_tags(entity);
-    let terms = urn_names(
-        entity
-            .get("glossaryTerms")
-            .and_then(|aspect| aspect.get("value"))
-            .and_then(|value| value.get("terms")),
+    let terms = display_term_names(
+        glossary_urns(
+            entity
+                .get("glossaryTerms")
+                .and_then(|aspect| aspect.get("value"))
+                .and_then(|value| value.get("terms")),
+        ),
+        term_names,
     );
-    apply_editable_fields(entity, &mut column_metadata, &columns);
+    apply_editable_fields(entity, &mut column_metadata, &columns, term_names);
     read.insert(urn.to_owned());
     let mut document = serde_json::Map::new();
     drop(document.insert(String::from("urn"), Value::String(urn.to_owned())));
@@ -206,19 +212,70 @@ pub(super) fn harvest_dataset(
         .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })
 }
 
-fn urn_names(value: Option<&Value>) -> Vec<String> {
+pub(super) fn glossary_term_urns(entity: &Value) -> Vec<String> {
+    let mut urns = glossary_urns(
+        entity
+            .get("glossaryTerms")
+            .and_then(|aspect| aspect.get("value"))
+            .and_then(|value| value.get("terms")),
+    );
+    if let Some(fields) = entity
+        .get("schemaMetadata")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("fields"))
+        .and_then(Value::as_array)
+    {
+        urns.extend(
+            fields
+                .iter()
+                .flat_map(|field| glossary_urns(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms")))),
+        );
+    }
+    if let Some(fields) = entity
+        .get("editableSchemaMetadata")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("editableSchemaFieldInfo"))
+        .and_then(Value::as_array)
+    {
+        urns.extend(
+            fields
+                .iter()
+                .flat_map(|field| glossary_urns(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms")))),
+        );
+    }
+    urns
+}
+
+fn glossary_urns(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.get("urn").and_then(Value::as_str))
-        .filter_map(|urn| urn.strip_prefix("urn:li:glossaryTerm:"))
-        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+        .filter(|urn| {
+            urn.strip_prefix(GLOSSARY_TERM_PREFIX)
+                .is_some_and(|key| !key.is_empty() && !urn.chars().any(char::is_control))
+        })
         .map(str::to_owned)
         .collect()
 }
 
-fn schema_field_metadata(field: &Value) -> Option<serde_json::Map<String, Value>> {
+fn display_term_names(terms: Vec<String>, names: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    terms
+        .into_iter()
+        .map(|urn| {
+            let key = urn.strip_prefix(GLOSSARY_TERM_PREFIX).unwrap_or(&urn);
+            names
+                .get(&urn)
+                .map_or_else(|| key.to_owned(), |name| format!("{name} ({key})"))
+        })
+        .collect()
+}
+
+fn schema_field_metadata(
+    field: &Value,
+    term_names: &std::collections::BTreeMap<String, String>,
+) -> Option<serde_json::Map<String, Value>> {
     let data_type = field
         .get("nativeDataType")
         .and_then(Value::as_str)
@@ -228,7 +285,10 @@ fn schema_field_metadata(field: &Value) -> Option<serde_json::Map<String, Value>
         .into_iter()
         .map(Value::String)
         .collect();
-    let terms = urn_names(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms")));
+    let terms = display_term_names(
+        glossary_urns(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms"))),
+        term_names,
+    );
     if data_type.is_none() && description.is_none() && tags.is_empty() && terms.is_empty() {
         return None;
     }
@@ -285,7 +345,12 @@ fn tag_names(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn apply_editable_fields(entity: &Value, metadata: &mut serde_json::Map<String, Value>, columns: &[String]) {
+fn apply_editable_fields(
+    entity: &Value,
+    metadata: &mut serde_json::Map<String, Value>,
+    columns: &[String],
+    term_names: &std::collections::BTreeMap<String, String>,
+) {
     let Some(fields) = entity
         .get("editableSchemaMetadata")
         .and_then(|aspect| aspect.get("value"))
@@ -321,9 +386,12 @@ fn apply_editable_fields(entity: &Value, metadata: &mut serde_json::Map<String, 
         let terms = terms
             .into_iter()
             .chain(
-                urn_names(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms")))
-                    .into_iter()
-                    .map(Value::String),
+                display_term_names(
+                    glossary_urns(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms"))),
+                    term_names,
+                )
+                .into_iter()
+                .map(Value::String),
             )
             .collect();
         drop(entry.insert(String::from("tags"), Value::Array(tags)));

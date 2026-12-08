@@ -13,9 +13,25 @@ pub(super) fn read(
     urns: &[String],
     aspect: OwnerProfileAspect,
 ) -> Result<super::OwnerProfileNames, HttpReaderError> {
-    let (entity, aspect_name) = match aspect {
-        OwnerProfileAspect::User => ("corpuser", "corpUserInfo"),
-        OwnerProfileAspect::Group => ("corpGroup", "corpGroupInfo"),
+    let (entity, aspect_name, name_field, warning) = match aspect {
+        OwnerProfileAspect::User => (
+            "corpuser",
+            "corpUserInfo",
+            "displayName",
+            "owner profile lookup failed; retaining URN labels",
+        ),
+        OwnerProfileAspect::Group => (
+            "corpGroup",
+            "corpGroupInfo",
+            "displayName",
+            "owner profile lookup failed; retaining URN labels",
+        ),
+        OwnerProfileAspect::GlossaryTerm => (
+            "glossaryterm",
+            "glossaryTermInfo",
+            "name",
+            "glossary term lookup failed; retaining URN labels",
+        ),
     };
     let urns = urns.iter().collect::<BTreeSet<_>>();
     if urns.len() > MAX_OWNER_URNS {
@@ -27,7 +43,7 @@ pub(super) fn read(
         let profiles = match reader.fetch_profiles(budget, entity, aspect_name, batch) {
             Ok(profiles) => profiles,
             Err(cause) => {
-                tracing::warn!(entity, %cause, "owner profile lookup failed; retaining URN labels");
+                tracing::warn!(entity, %cause, warning);
                 continue;
             }
         };
@@ -41,7 +57,7 @@ pub(super) fn read(
             let display_name = profile
                 .get(aspect_name)
                 .and_then(|aspect| aspect.get("value"))
-                .and_then(|value| value.get("displayName"))
+                .and_then(|value| value.get(name_field))
                 .and_then(Value::as_str)
                 .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control));
             if let Some(display_name) = display_name {
