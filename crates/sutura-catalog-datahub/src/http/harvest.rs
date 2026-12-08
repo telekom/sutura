@@ -189,7 +189,7 @@ pub(super) fn harvest_dataset(
             .and_then(|aspect| aspect.get("value"))
             .and_then(|value| value.get("terms")),
     );
-    apply_editable_fields(entity, &mut column_metadata);
+    apply_editable_fields(entity, &mut column_metadata, &columns);
     read.insert(urn.to_owned());
     let mut document = serde_json::Map::new();
     drop(document.insert(String::from("urn"), Value::String(urn.to_owned())));
@@ -285,7 +285,7 @@ fn tag_names(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn apply_editable_fields(entity: &Value, metadata: &mut serde_json::Map<String, Value>) {
+fn apply_editable_fields(entity: &Value, metadata: &mut serde_json::Map<String, Value>, columns: &[String]) {
     let Some(fields) = entity
         .get("editableSchemaMetadata")
         .and_then(|aspect| aspect.get("value"))
@@ -298,7 +298,14 @@ fn apply_editable_fields(entity: &Value, metadata: &mut serde_json::Map<String, 
         let Some(path) = field.get("fieldPath").and_then(Value::as_str) else {
             continue;
         };
-        let Some(entry) = metadata.get_mut(path).and_then(Value::as_object_mut) else {
+        if !columns.iter().any(|column| column == path) {
+            continue;
+        }
+        let Some(entry) = metadata
+            .entry(path.to_owned())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+        else {
             continue;
         };
         if let Some(description) = field.get("description").and_then(Value::as_str) {
@@ -361,9 +368,9 @@ pub(super) fn apply_owners(
         let Some(urn) = owner.get("owner").and_then(Value::as_str) else {
             continue;
         };
-        let (prefix, category, allowed) = match urn {
-            urn if urn.starts_with("urn:li:corpGroup:") => ("urn:li:corpGroup:", "corpGroup", groups),
-            urn if urn.starts_with("urn:li:corpuser:") => ("urn:li:corpuser:", "corpuser", users),
+        let (prefix, allowed) = match urn {
+            urn if urn.starts_with("urn:li:corpGroup:") => ("urn:li:corpGroup:", groups),
+            urn if urn.starts_with("urn:li:corpuser:") => ("urn:li:corpuser:", users),
             _ => continue,
         };
         let Some(key) = urn
@@ -385,7 +392,7 @@ pub(super) fn apply_owners(
             .unwrap_or("UNKNOWN");
         let label = profiles
             .get(urn)
-            .map_or_else(|| format!("{category}:{key}"), |name| format!("{category}:{key} ({name})"));
+            .map_or_else(|| key.to_owned(), |name| format!("{key} ({name})"));
         retained.push(format!("{label} ({ownership_type})"));
     }
     dataset.set_owners(retained);

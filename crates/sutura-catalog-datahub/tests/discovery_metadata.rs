@@ -28,13 +28,17 @@ mod tests {
                 "fieldPath": "ordered_at", "nativeDataType": "TIMESTAMP", "description": "Ingested.",
                 "globalTags": { "tags": [{ "tag": "urn:li:tag:pii" }, { "tag": "urn:li:tag:Data Class 1C" }] },
                 "glossaryTerms": { "terms": [{ "urn": "urn:li:glossaryTerm:OrderNumber" }] }
-            }] } },
+            }, { "fieldPath": "bare_field" }] } },
             "datasetProperties": { "value": { "description": "Ingested dataset." } },
             "editableDatasetProperties": { "value": { "description": "Curated dataset." } },
             "editableSchemaMetadata": { "value": { "editableSchemaFieldInfo": [{
                 "fieldPath": "ordered_at", "description": "Curated field.",
                 "globalTags": { "tags": [{ "tag": "urn:li:tag:event-time" }] },
                 "glossaryTerms": { "terms": [{ "urn": "urn:li:glossaryTerm:CuratedTerm" }] }
+            }, {
+                "fieldPath": "bare_field", "description": "Curated bare field.",
+                "globalTags": { "tags": [{ "tag": "urn:li:tag:bare-tag" }] },
+                "glossaryTerms": { "terms": [{ "urn": "urn:li:glossaryTerm:BareTerm" }] }
             }] } },
             "globalTags": { "value": { "tags": [{ "tag": "urn:li:tag:Class 1C" }] } },
             "glossaryTerms": { "value": { "terms": [{ "urn": "urn:li:glossaryTerm:Revenue" }] } },
@@ -91,21 +95,24 @@ mod tests {
         assert_eq!(table["terms"][0], "Revenue");
         assert_eq!(
             table["owners"],
-            serde_json::json!([
-                "corpuser:analyst (Analyst) (DATAOWNER)",
-                "corpGroup:analytics (Analytics group) (STEWARD)"
-            ])
+            serde_json::json!(["analyst (Analyst) (DATAOWNER)", "analytics (Analytics group) (STEWARD)"])
         );
-        assert_eq!(table["metadata_columns"][0]["data_type"], "TIMESTAMP");
-        assert_eq!(table["metadata_columns"][0]["description"], "Curated field.");
-        assert_eq!(
-            table["metadata_columns"][0]["tags"],
-            serde_json::json!(["pii", "Data Class 1C", "event-time"])
-        );
-        assert_eq!(
-            table["metadata_columns"][0]["terms"],
-            serde_json::json!(["OrderNumber", "CuratedTerm"])
-        );
+        let columns = table["metadata_columns"].as_array().expect("metadata columns serialize");
+        let ordered_at = columns
+            .iter()
+            .find(|column| column["name"] == "ordered_at")
+            .expect("ordered_at metadata");
+        assert_eq!(ordered_at["data_type"], "TIMESTAMP");
+        assert_eq!(ordered_at["description"], "Curated field.");
+        assert_eq!(ordered_at["tags"], serde_json::json!(["pii", "Data Class 1C", "event-time"]));
+        assert_eq!(ordered_at["terms"], serde_json::json!(["OrderNumber", "CuratedTerm"]));
+        let bare = columns
+            .iter()
+            .find(|column| column["name"] == "bare_field")
+            .expect("editable metadata on bare field");
+        assert_eq!(bare["description"], "Curated bare field.");
+        assert_eq!(bare["tags"], serde_json::json!(["bare-tag"]));
+        assert_eq!(bare["terms"], serde_json::json!(["BareTerm"]));
     }
 
     fn ownership_page() -> serde_json::Value {

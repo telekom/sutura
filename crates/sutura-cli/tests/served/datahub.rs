@@ -697,9 +697,15 @@ mod tests {
 
     #[test]
     fn datahub_owner_settings_bound_fetches_and_count_withheld_users() {
-        for (policy, profile_count, withheld) in [("full", 2, 0), ("groups", 1, 2), ("off", 0, 0)] {
+        for (policy, configured_policy, profile_count, withheld) in [
+            ("full", Some("full"), 2, 0),
+            ("default", None, 2, 0),
+            ("groups", Some("groups"), 1, 2),
+            ("off", Some("off"), 0, 0),
+        ] {
             let case = match policy {
                 "full" => "datahub-owners-full",
+                "default" => "datahub-owners-default",
                 "groups" => "datahub-owners-groups",
                 _ => "datahub-owners-off",
             };
@@ -715,9 +721,10 @@ mod tests {
                 answers.insert(1, owner_profile("corpGroup", "urn:li:corpGroup:billing", "Billing group"));
             }
             let server = FakeServer::start(answers);
+            let owners_setting = configured_policy.map_or_else(String::new, |value| format!("    owners: {value}\n"));
             let yaml = settings(&server, &data).replace(
                 "    metric_property:",
-                &format!("    metadata_only: true\n    owners: {policy}\n    metric_property:"),
+                &format!("    metadata_only: true\n{owners_setting}    metric_property:"),
             );
             let yaml = yaml.split("sources:\n").next().expect("catalog settings are present");
             let deployment = start_configured(case, yaml);
@@ -737,6 +744,17 @@ mod tests {
                     .count(),
                 profile_count
             );
+            let listing = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(TOKEN));
+            assert_eq!(listing.status, 200, "{}", listing.body);
+            let listing_text = listing.body;
+            if policy == "full" || policy == "default" {
+                assert!(
+                    listing_text.contains("team/billing@example.com (Billing team) (STEWARD)"),
+                    "{listing_text}"
+                );
+                assert!(listing_text.contains("billing (Billing group) (DATAOWNER)"), "{listing_text}");
+                assert!(listing_text.contains("user@example.com (TECHNICAL_OWNER)"), "{listing_text}");
+            }
             let dataset_request = requests.first().expect("the dataset request is captured").request_line();
             assert_eq!(dataset_request.contains("aspects=ownership"), policy != "off");
             if policy == "groups" {
