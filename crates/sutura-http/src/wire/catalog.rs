@@ -360,6 +360,10 @@ pub struct DiscoveryModelBody {
     dataset: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    owners: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     columns: Vec<DiscoveryColumnBody>,
@@ -369,6 +373,10 @@ pub struct DiscoveryModelBody {
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 pub struct DiscoveryColumnBody {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_type: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -381,11 +389,19 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
         .columns()
         .map(|column| DiscoveryColumnBody {
             name: column.name().as_str().to_owned(),
+            data_type: None,
+            terms: Vec::new(),
             tags: Vec::new(),
             description: (quoted && !column.description().is_empty()).then(|| column.description().to_owned()),
         })
         .chain(model.metadata_columns().iter().map(|column| DiscoveryColumnBody {
             name: column.name().as_str().to_owned(),
+            data_type: column.data_type().map(str::to_owned),
+            terms: if quoted {
+                column.terms().map(str::to_owned).collect()
+            } else {
+                Vec::new()
+            },
             tags: column.tags().map(str::to_owned).collect(),
             description: if quoted {
                 column.description().map(str::to_owned)
@@ -397,7 +413,13 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
     Some(DiscoveryModelBody {
         name: model.name().as_str().to_owned(),
         dataset: dataset.as_str().to_owned(),
-        tags: model.tags().map(str::to_owned).collect(),
+        tags: model
+            .tags()
+            .map(|tag| tag.strip_prefix("urn:li:tag:").unwrap_or(tag))
+            .map(str::to_owned)
+            .collect(),
+        terms: if quoted { model.terms().to_vec() } else { Vec::new() },
+        owners: if quoted { model.owners().to_vec() } else { Vec::new() },
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
         columns,
     })

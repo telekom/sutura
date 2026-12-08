@@ -272,6 +272,10 @@ pub struct Model {
     primary_key: BTreeSet<ColumnName>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     tags: BTreeSet<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    owners: Vec<String>,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]
     audience: Option<Audience>,
@@ -329,6 +333,8 @@ impl Model {
                 .collect(),
             primary_key: BTreeSet::new(),
             tags: BTreeSet::new(),
+            terms: Vec::new(),
+            owners: Vec::new(),
             description,
             audience: None,
         }
@@ -393,6 +399,27 @@ impl Model {
     #[inline]
     pub fn tags(&self) -> impl Iterator<Item = &str> {
         self.tags.iter().map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn with_discovery_annotations(
+        mut self,
+        terms: impl IntoIterator<Item = String>,
+        owners: impl IntoIterator<Item = String>,
+    ) -> Self {
+        self.terms = terms.into_iter().collect();
+        self.owners = owners.into_iter().collect();
+        self
+    }
+
+    #[must_use]
+    pub fn terms(&self) -> &[String] {
+        &self.terms
+    }
+
+    #[must_use]
+    pub fn owners(&self) -> &[String] {
+        &self.owners
     }
 
     #[inline]

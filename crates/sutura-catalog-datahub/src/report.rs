@@ -88,6 +88,8 @@ pub enum SkipReason {
     /// defect `strict: true` has reason to refuse on.
     #[error("a scope filter excluded this dataset")]
     OutOfScope,
+    #[error("{count} owners were withheld by the catalog policy")]
+    OwnerWithheld { count: usize },
 }
 
 impl SkipReason {
@@ -117,6 +119,7 @@ impl SkipReason {
             Self::RelationshipOutOfScopeModel { .. } => "relationship_out_of_scope_model",
             Self::MetricOutOfScopeModel { .. } => "metric_out_of_scope_model",
             Self::OutOfScope => "out_of_scope",
+            Self::OwnerWithheld { .. } => "owner_withheld",
         }
     }
 }
@@ -375,7 +378,7 @@ pub const OFFENDERS_PER_REASON: usize = 5;
 /// `report::tests::skip_reason_variant_count_matches_the_named_constant` ties this to the enum's
 /// actual variant count through an exhaustive match: a variant added there without updating this
 /// constant fails that match to compile, not just a stale comment.
-pub const REPORTED_SKIP_REASON_COUNT: usize = 20;
+pub const REPORTED_SKIP_REASON_COUNT: usize = 21;
 
 /// The most offenders any single [`LoadReport`] ever retains across every reason.
 ///
@@ -639,7 +642,8 @@ mod tests {
     fn skip_reason_variant_count_matches_the_named_constant() {
         fn counted_or_zero(reason: &SkipReason) -> usize {
             match reason {
-                SkipReason::NoFields
+                SkipReason::OwnerWithheld { .. }
+                | SkipReason::NoFields
                 | SkipReason::UnmappedPlatform { .. }
                 | SkipReason::InvalidTablePath
                 | SkipReason::UnmappedPlatformInstance { .. }
@@ -720,6 +724,7 @@ mod tests {
                 model: model(),
             },
             SkipReason::MetricDroppedModel { model: model() },
+            SkipReason::OwnerWithheld { count: 1 },
             SkipReason::RelationshipOutOfScopeModel {
                 field: "origin",
                 model: model(),

@@ -172,32 +172,8 @@ pub(super) fn harvest_dataset(
         // Keep the wire path and its metadata associated until conversion knows whether this
         // dataset is bound. A sourceful model must see precisely the identifier DataHub supplied.
         columns.push(path.to_owned());
-        let data_type = field.get("nativeDataType").and_then(Value::as_str);
-        let field_description = field.get("description").and_then(Value::as_str);
-        let field_tags: Vec<String> = field
-            .get("globalTags")
-            .and_then(|aspect| aspect.get("value"))
-            .and_then(|value| value.get("tags"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| entry.get("tag").and_then(Value::as_str))
-            .filter_map(|tag| tag.strip_prefix("urn:li:tag:"))
-            .filter(|tag| !tag.is_empty() && !tag.chars().any(|ch| ch.is_whitespace() || ch.is_control()))
-            .map(str::to_owned)
-            .collect();
-        if data_type.is_some() || field_description.is_some() || !field_tags.is_empty() {
-            let mut entry = serde_json::Map::new();
-            if let Some(data_type) = data_type {
-                drop(entry.insert(String::from("data_type"), Value::String(data_type.to_owned())));
-            }
-            if let Some(field_description) = field_description {
-                drop(entry.insert(String::from("description"), Value::String(field_description.to_owned())));
-            }
-            if !field_tags.is_empty() {
-                drop(entry.insert(String::from("tags"), Value::from(field_tags)));
-            }
-            drop(column_metadata.insert(path.to_owned(), Value::Object(entry)));
+        if let Some(metadata) = schema_field_metadata(field) {
+            drop(column_metadata.insert(path.to_owned(), Value::Object(metadata)));
         }
         if field.get("isPartOfKey").and_then(Value::as_bool) == Some(true) {
             primary_key.push(Value::String(path.to_owned()));
@@ -205,27 +181,15 @@ pub(super) fn harvest_dataset(
     }
     // Absent prose is an empty description rather than a refusal: `datasetProperties` may be absent
     // on a dataset nobody has annotated, and this adapter's own `Description::parse` accepts empty.
-    let description = entity
-        .get("datasetProperties")
-        .and_then(|aspect| aspect.get("value"))
-        .and_then(|value| value.get("description"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let tags: Vec<String> = entity
-        .get("globalTags")
-        .and_then(|aspect| aspect.get("value"))
-        .and_then(|value| value.get("tags"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.get("tag").and_then(Value::as_str))
-        .filter(|tag| {
-            tag.strip_prefix("urn:li:tag:")
-                .is_some_and(|name| !name.is_empty() && !name.chars().any(|ch| ch.is_whitespace() || ch.is_control()))
-        })
-        .map(str::to_owned)
-        .collect();
+    let description = dataset_description(entity);
+    let tags = dataset_tags(entity);
+    let terms = urn_names(
+        entity
+            .get("glossaryTerms")
+            .and_then(|aspect| aspect.get("value"))
+            .and_then(|value| value.get("terms")),
+    );
+    apply_editable_fields(entity, &mut column_metadata, &columns);
     read.insert(urn.to_owned());
     let mut document = serde_json::Map::new();
     drop(document.insert(String::from("urn"), Value::String(urn.to_owned())));
@@ -236,9 +200,210 @@ pub(super) fn harvest_dataset(
     drop(document.insert(String::from("column_metadata"), Value::Object(column_metadata)));
     drop(document.insert(String::from("primary_key"), Value::Array(primary_key)));
     drop(document.insert(String::from("tags"), Value::from(tags)));
+    drop(document.insert(String::from("terms"), Value::from(terms)));
     serde_json::from_value(Value::Object(document))
         .map(Some)
         .map_err(|cause| HttpReaderError::NotTheCanonicalShape { entity: ENTITY, cause })
+}
+
+fn urn_names(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("urn").and_then(Value::as_str))
+        .filter_map(|urn| urn.strip_prefix("urn:li:glossaryTerm:"))
+        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn schema_field_metadata(field: &Value) -> Option<serde_json::Map<String, Value>> {
+    let data_type = field
+        .get("nativeDataType")
+        .and_then(Value::as_str)
+        .filter(|text| !text.chars().any(char::is_control));
+    let description = field.get("description").and_then(Value::as_str);
+    let tags: Vec<_> = tag_names(field.get("globalTags").and_then(|aspect| aspect.get("tags")))
+        .into_iter()
+        .map(Value::String)
+        .collect();
+    let terms = urn_names(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms")));
+    if data_type.is_none() && description.is_none() && tags.is_empty() && terms.is_empty() {
+        return None;
+    }
+    let mut entry = serde_json::Map::new();
+    if let Some(data_type) = data_type {
+        drop(entry.insert(String::from("data_type"), Value::String(data_type.to_owned())));
+    }
+    if let Some(description) = description {
+        drop(entry.insert(String::from("description"), Value::String(description.to_owned())));
+    }
+    drop(entry.insert(String::from("tags"), Value::Array(tags)));
+    drop(entry.insert(String::from("terms"), Value::from(terms)));
+    Some(entry)
+}
+
+fn dataset_description(entity: &Value) -> String {
+    entity
+        .get("editableDatasetProperties")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("description"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            entity
+                .get("datasetProperties")
+                .and_then(|aspect| aspect.get("value"))
+                .and_then(|value| value.get("description"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn dataset_tags(entity: &Value) -> Vec<String> {
+    tag_names(
+        entity
+            .get("globalTags")
+            .and_then(|aspect| aspect.get("value"))
+            .and_then(|value| value.get("tags")),
+    )
+    .into_iter()
+    .map(|name| format!("urn:li:tag:{name}"))
+    .collect()
+}
+
+fn tag_names(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("tag").and_then(Value::as_str))
+        .filter_map(|urn| urn.strip_prefix("urn:li:tag:"))
+        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn apply_editable_fields(entity: &Value, metadata: &mut serde_json::Map<String, Value>, columns: &[String]) {
+    let Some(fields) = entity
+        .get("editableSchemaMetadata")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("editableSchemaFieldInfo"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    for field in fields {
+        let Some(path) = field.get("fieldPath").and_then(Value::as_str) else {
+            continue;
+        };
+        if !columns.iter().any(|column| column == path) {
+            continue;
+        }
+        let Some(entry) = metadata
+            .entry(path.to_owned())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+        else {
+            continue;
+        };
+        if let Some(description) = field.get("description").and_then(Value::as_str) {
+            drop(entry.insert(String::from("description"), Value::String(description.to_owned())));
+        }
+        let mut tags = entry.get("tags").and_then(Value::as_array).cloned().unwrap_or_default();
+        tags.extend(
+            tag_names(field.get("globalTags").and_then(|aspect| aspect.get("tags")))
+                .into_iter()
+                .map(Value::String),
+        );
+        let terms = entry.get("terms").and_then(Value::as_array).cloned().unwrap_or_default();
+        let terms = terms
+            .into_iter()
+            .chain(
+                urn_names(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms")))
+                    .into_iter()
+                    .map(Value::String),
+            )
+            .collect();
+        drop(entry.insert(String::from("tags"), Value::Array(tags)));
+        drop(entry.insert(String::from("terms"), Value::Array(terms)));
+    }
+}
+
+pub(super) fn owner_urns(entity: &Value, users: bool, groups: bool) -> Vec<String> {
+    entity
+        .get("ownership")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("owners"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|owner| owner.get("owner").and_then(Value::as_str))
+        .filter(|urn| (users && urn.starts_with("urn:li:corpuser:")) || (groups && urn.starts_with("urn:li:corpGroup:")))
+        .map(String::from)
+        .collect()
+}
+
+pub(super) fn apply_owners(
+    entity: &Value,
+    dataset: &mut DatasetAspect,
+    users: bool,
+    groups: bool,
+    profiles: &std::collections::BTreeMap<String, String>,
+    skips: &mut Vec<Skip>,
+) {
+    if !users && !groups {
+        return;
+    }
+    let owners = entity
+        .get("ownership")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("owners"))
+        .and_then(Value::as_array);
+    let Some(owners) = owners else { return };
+    let mut retained = Vec::new();
+    let mut withheld = 0;
+    for owner in owners {
+        let Some(urn) = owner.get("owner").and_then(Value::as_str) else {
+            continue;
+        };
+        let (prefix, allowed) = match urn {
+            urn if urn.starts_with("urn:li:corpGroup:") => ("urn:li:corpGroup:", groups),
+            urn if urn.starts_with("urn:li:corpuser:") => ("urn:li:corpuser:", users),
+            _ => continue,
+        };
+        let Some(key) = urn
+            .strip_prefix(prefix)
+            .filter(|key| !key.is_empty() && !key.chars().any(char::is_control))
+        else {
+            continue;
+        };
+        if !allowed {
+            withheld += 1;
+            continue;
+        }
+        let ownership_type = owner
+            .get("typeUrn")
+            .and_then(Value::as_str)
+            .and_then(|urn| urn.rsplit_once(':').map(|(_, kind)| kind))
+            .or_else(|| owner.get("type").and_then(Value::as_str))
+            .filter(|kind| !kind.is_empty() && kind.len() <= 128 && !kind.chars().any(char::is_control))
+            .unwrap_or("UNKNOWN");
+        let label = profiles
+            .get(urn)
+            .map_or_else(|| key.to_owned(), |name| format!("{key} ({name})"));
+        retained.push(format!("{label} ({ownership_type})"));
+    }
+    dataset.set_owners(retained);
+    for _ in 0..withheld {
+        skips.push(Skip::dataset(
+            dataset.table().to_owned(),
+            dataset,
+            Some(ElementPath::new("ownership")),
+            SkipReason::OwnerWithheld { count: 1 },
+        ));
+    }
 }
 
 /// One array field expected to hold exactly one string. `DataHub`'s `fromColumns`/`toColumns` are

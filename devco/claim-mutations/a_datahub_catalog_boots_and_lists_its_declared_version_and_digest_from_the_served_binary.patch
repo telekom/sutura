@@ -8,8 +8,9 @@
  
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -960,7 +961,7 @@
-         .with_dataset_scope(filters.clone(), settings.platform_scope().clone());
+@@ -960,8 +961,8 @@
+         .with_dataset_scope(filters.clone(), settings.platform_scope().clone())
+         .with_owner_types(settings.owners().0, settings.owners().1);
      log_definitions_bound(settings);
      let catalog =
 -        sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)

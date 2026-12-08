@@ -210,6 +210,63 @@ mod tests {
         pages
     }
 
+    fn pages_with_ownership(owners: &serde_json::Value) -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = pages_with_finance_tag();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["ownership"] = serde_json::json!({"value":{"owners":owners}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
+    #[cfg(feature = "agent")]
+    fn pages_with_discovery_metadata() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = pages_with_finance_tag();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["schemaMetadata"]["value"]["fields"][0] = serde_json::json!({
+            "fieldPath":"order_id", "nativeDataType":"INT64", "description":"Ingested identifier.",
+            "globalTags":{"tags":[{"tag":"urn:li:tag:pii"},{"tag":"urn:li:tag:Data Class 1C"}]},
+            "glossaryTerms":{"terms":[{"urn":"urn:li:glossaryTerm:OrderNumber"}]}
+        });
+        body["entities"][0]["editableDatasetProperties"] = serde_json::json!({"value":{"description":"Curated orders."}});
+        body["entities"][0]["glossaryTerms"] = serde_json::json!({"value":{"terms":[{"urn":"urn:li:glossaryTerm:Revenue"}]}});
+        body["entities"][0]["globalTags"]["value"]["tags"]
+            .as_array_mut()
+            .expect("dataset tags are an array")
+            .push(serde_json::json!({"tag":"urn:li:tag:Class 1C"}));
+        body["entities"][0]["editableSchemaMetadata"] = serde_json::json!({"value":{"editableSchemaFieldInfo":[{
+            "fieldPath":"order_id", "description":"Curated identifier.",
+            "globalTags":{"tags":[{"tag":"urn:li:tag:event-time"}]},
+            "glossaryTerms":{"terms":[{"urn":"urn:li:glossaryTerm:CuratedKey"}]}
+        }]}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
+    fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
+        let aspect = if kind == "corpuser" { "corpUserInfo" } else { "corpGroupInfo" };
+        let mut profile = serde_json::json!({"urn":urn});
+        profile[aspect] = serde_json::json!({"value":{"displayName":name}});
+        sutura_catalog_datahub::test_support::Scripted::ok(&serde_json::json!([profile]))
+    }
+
     /// The one question this file asks: `revenue`, over exactly the certified anchor's own range -
     /// see the module header for why that range is not incidental.
     const QUESTION: &str = r#"{"metrics":["revenue"],"grain":"month","range":{"start":"2026-06-01","end":"2026-07-01"}}"#;
@@ -729,8 +786,8 @@ mod tests {
     fn a_metadata_only_datahub_catalog_lists_its_tags_without_opening_a_source() {
         let case = "datahub-metadata-only-discovery";
         let data = DataDir::prepared(case);
-        let mut answers = pages_with_finance_tag();
-        answers.extend(pages_with_finance_tag());
+        let mut answers = pages_with_discovery_metadata();
+        answers.extend(pages_with_discovery_metadata());
         let server = FakeServer::start(answers);
         let yaml = settings(&server, &data)
             .replace(LOOPBACK, crate::harness::AGENT_LOOPBACK)
@@ -771,10 +828,45 @@ mod tests {
         assert!(
             orders["tags"]
                 .as_array()
-                .is_some_and(|tags| tags.iter().any(|tag| tag == "urn:li:tag:finance:approved")),
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "finance:approved") && tags.iter().any(|tag| tag == "Class 1C")),
             "{orders}"
         );
         assert_eq!(orders["columns"].as_array().map(Vec::len), Some(5), "{orders}");
+        assert_eq!(orders["description"], "Curated orders.", "{orders}");
+        assert_eq!(orders["terms"][0], "Revenue", "{orders}");
+        let order_id = orders["columns"]
+            .as_array()
+            .and_then(|columns| columns.iter().find(|column| column["name"] == "order_id"))
+            .expect("the discovery column is serialized");
+        assert_eq!(order_id["data_type"], "INT64", "{order_id}");
+        assert_eq!(order_id["description"], "Curated identifier.", "{order_id}");
+        assert_eq!(
+            order_id["tags"],
+            serde_json::json!(["pii", "Data Class 1C", "event-time"]),
+            "{order_id}"
+        );
+        assert_eq!(
+            order_id["terms"],
+            serde_json::json!(["OrderNumber", "CuratedKey"]),
+            "{order_id}"
+        );
+        let response = listing.json();
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("catalog text is returned");
+        for expected in [
+            "(INT64)",
+            "Curated orders.",
+            "Curated identifier.",
+            "Class 1C",
+            "OrderNumber",
+            "Revenue",
+        ] {
+            assert!(
+                text.contains(expected),
+                "missing {expected:?} from served catalog text: {text}"
+            );
+        }
         drop(server.finish());
     }
 
@@ -792,4 +884,6 @@ mod tests {
         let leaked = crate::no_echo::bearer_echoed(case, CANARY, answers, |server| settings(server, &data));
         assert!(leaked.is_empty(), "the catalog token was sent back or logged: {leaked:?}");
     }
+    #[path = "datahub_owners.rs"]
+    mod owner_policy;
 }

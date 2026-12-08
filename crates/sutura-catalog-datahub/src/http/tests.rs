@@ -54,7 +54,7 @@ fn schema_field_path_and_metadata_remain_keyed_by_the_raw_name_until_binding() {
         "schemaMetadata": { "value": { "fields": [{
             "fieldPath": raw_path,
             "description": "A street name.",
-            "globalTags": { "value": { "tags": [{ "tag": "urn:li:tag:address" }] } }
+            "globalTags": { "tags": [{ "tag": "urn:li:tag:address" }] }
         }] } }
     });
     let dataset = harvest(&value, &mut BTreeSet::new()).expect("field metadata is harvested");

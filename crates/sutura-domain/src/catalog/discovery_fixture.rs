@@ -32,6 +32,7 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
         Vec::<Column>::new(),
         Description::parse("Discovered orders.")?,
     )
+    .with_discovery_annotations([String::from("Revenue")], Vec::<String>::new())
     .with_tags([String::from("commerce")]);
     let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new())?;
     let capabilities = MetadataCapabilities::of(

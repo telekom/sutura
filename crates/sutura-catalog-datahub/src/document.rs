@@ -103,6 +103,8 @@ pub struct ColumnMetadata {
     description: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    terms: Vec<String>,
 }
 
 impl ColumnMetadata {
@@ -111,6 +113,7 @@ impl ColumnMetadata {
             data_type,
             description,
             tags: Vec::new(),
+            terms: Vec::new(),
         }
     }
 
@@ -118,6 +121,12 @@ impl ColumnMetadata {
     #[must_use]
     pub fn with_tags(mut self, tags: impl IntoIterator<Item = String>) -> Self {
         self.tags = tags.into_iter().collect();
+        self
+    }
+
+    #[must_use]
+    pub fn with_terms(mut self, terms: impl IntoIterator<Item = String>) -> Self {
+        self.terms = terms.into_iter().collect();
         self
     }
 
@@ -129,6 +138,10 @@ impl ColumnMetadata {
     /// Display names of tags retained as discovery metadata.
     pub fn tags(&self) -> &[String] {
         &self.tags
+    }
+
+    pub fn terms(&self) -> &[String] {
+        &self.terms
     }
 
     #[inline]
@@ -264,6 +277,8 @@ pub struct DatasetAspect {
     column_metadata: BTreeMap<String, ColumnMetadata>,
     primary_key: Vec<String>,
     tags: Vec<String>,
+    terms: Vec<String>,
+    owners: Vec<String>,
 }
 
 impl DatasetAspect {
@@ -282,6 +297,8 @@ impl DatasetAspect {
             column_metadata: BTreeMap::new(),
             primary_key: Vec::new(),
             tags: Vec::new(),
+            terms: Vec::new(),
+            owners: Vec::new(),
         }
     }
 
@@ -306,6 +323,23 @@ impl DatasetAspect {
     pub fn with_tags(mut self, tags: Vec<String>) -> Self {
         self.tags = tags;
         self
+    }
+
+    #[must_use]
+    pub fn with_terms(mut self, terms: Vec<String>) -> Self {
+        self.terms = terms;
+        self
+    }
+
+    #[must_use]
+    pub fn with_owners(mut self, owners: Vec<String>) -> Self {
+        self.owners = owners;
+        self
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) fn set_owners(&mut self, owners: Vec<String>) {
+        self.owners = owners;
     }
 
     /// Overrides the urn [`Self::new`] derived (always `,PROD)`), additive like
@@ -362,6 +396,14 @@ impl DatasetAspect {
     pub fn tags(&self) -> &[String] {
         &self.tags
     }
+
+    pub fn terms(&self) -> &[String] {
+        &self.terms
+    }
+
+    pub fn owners(&self) -> &[String] {
+        &self.owners
+    }
 }
 
 impl<'de> Deserialize<'de> for DatasetAspect {
@@ -384,6 +426,10 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             primary_key: Vec<String>,
             #[serde(default)]
             tags: Vec<String>,
+            #[serde(default)]
+            terms: Vec<String>,
+            #[serde(default)]
+            owners: Vec<String>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let urn = match raw.urn {
@@ -399,6 +445,8 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             column_metadata: raw.column_metadata,
             primary_key: raw.primary_key,
             tags: raw.tags,
+            terms: raw.terms,
+            owners: raw.owners,
         })
     }
 }
@@ -843,6 +891,8 @@ mod security_carve_out {
             column_metadata: _column_metadata, // physical shape evidence, not security-relevant
             primary_key: _primary_key,         // physical shape evidence, not security-relevant
             tags: _tags,                       // catalog tags, not security-relevant
+            terms: _terms,
+            owners: _owners,
         } = aspect;
     }
 
@@ -880,6 +930,7 @@ mod security_carve_out {
             data_type: _data_type,     // a column's native type, not security-relevant
             description: _description, // prose, not security-relevant
             tags: _tags,               // discovery labels, not an access grant
+            terms: _terms,
         } = metadata;
     }
 

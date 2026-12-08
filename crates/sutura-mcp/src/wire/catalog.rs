@@ -11,8 +11,6 @@
 //! `DescribeCatalogArgs` - `schemars` puts a root doc comment into the schema's `description`, which
 //! is text a MODEL reads.
 
-use std::fmt::Write as _;
-
 use sutura_app::catalog_budget::{MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, fill_to_budget, omission_reserve};
 use sutura_app::prompt::CatalogProse;
 use sutura_domain::model::{Grain, MetricName, ModelName};
@@ -250,6 +248,10 @@ pub struct ModelContent {
     source: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    owners: Vec<String>,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
     columns: Vec<ColumnContent>,
@@ -259,6 +261,10 @@ pub struct ModelContent {
 #[derive(Debug, serde::Serialize)]
 pub struct ColumnContent {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_type: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<String>,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -608,6 +614,9 @@ impl CatalogContent {
     }
 }
 
+#[path = "catalog/model_text.rs"]
+mod model_text;
+use model_text::model_text;
 mod names_index;
 pub use names_index::NamesIndexContent;
 
@@ -650,69 +659,6 @@ fn metric_text(metric: &MetricContent) -> String {
         out.push(')');
         if let Some(description) = dimension.description.words() {
             push_prose(&mut out, description, "    description:");
-        }
-    }
-    out
-}
-
-/// One model's text block, exactly as [`CatalogContent::as_text`] renders it - the same reason
-/// [`metric_text`] is factored out.
-fn model_text(model: &ModelContent) -> String {
-    let mut out = String::from("\n\nmodel ");
-    out.push_str(&model.name);
-    out.push_str(" (table ");
-    if model.source.is_none() {
-        let _written = write!(out, "{:?}", model.table);
-    } else {
-        out.push_str(&model.table);
-    }
-    out.push_str(", source ");
-    out.push_str(model.source.as_deref().unwrap_or("discovery only"));
-    out.push(')');
-    if !model.tags.is_empty() {
-        push_prose(&mut out, &model.tags.join(", "), "tags (untrusted catalog prose):");
-    }
-    if let Some(description) = model.description.words() {
-        push_prose(&mut out, description, "  description:");
-    }
-    for column in &model.columns {
-        out.push_str("\n  column ");
-        if model.source.is_none() {
-            let _written = write!(out, "{:?}", column.name);
-        } else {
-            out.push_str(&column.name);
-        }
-        if let Some(description) = column.description.words() {
-            push_prose(&mut out, description, "    description:");
-        }
-        if !column.tags.is_empty() {
-            push_prose(&mut out, &column.tags.join(", "), "    tags (untrusted catalog prose):");
-        }
-    }
-    for relationship in &model.relationships {
-        out.push_str("\n  relationship ");
-        out.push_str(&relationship.name);
-        out.push_str(": ");
-        out.push_str(&relationship.from);
-        out.push_str(" -> ");
-        out.push_str(&relationship.to);
-        out.push_str(" (");
-        out.push_str(relationship.cardinality);
-        out.push(')');
-        for key in &relationship.keys {
-            out.push_str("\n    key ");
-            out.push_str(&key.from);
-            out.push_str(" = ");
-            out.push_str(&key.to);
-            if let Some(grain) = &key.grain {
-                out.push_str(" (origin truncated to ");
-                out.push_str(grain);
-                out.push(')');
-            }
-        }
-        if let Some(comparison) = relationship.comparison {
-            out.push_str("\n    comparison as ");
-            out.push_str(comparison);
         }
     }
     out

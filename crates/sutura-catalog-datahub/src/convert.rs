@@ -514,6 +514,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
             None => Model::discovery_only(name, table, columns, description),
         }
         .with_tags(dataset.tags().iter().cloned());
+        let built = if metadata_only {
+            built.with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+        } else {
+            built
+        };
         let built = match &self.audience {
             Some(audience) => built.with_audience(audience.clone()),
             None => built,
