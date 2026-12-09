@@ -2,12 +2,15 @@
 
 //! Exercise the real main-push selector with a fixed checkout and no direct queue suite verdicts.
 
-#[cfg(all(test, unix))]
+#![cfg(test)]
+#![cfg(unix)]
+
+#[cfg(test)]
 #[path = "scratch_tree/mod.rs"]
 #[expect(dead_code, reason = "this fixture only needs Tree::of and its root")]
 mod scratch_tree;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
