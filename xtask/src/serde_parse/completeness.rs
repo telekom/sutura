@@ -40,7 +40,12 @@ pub(super) const DIGEST_CRATE: &str = "crates/sutura-domain/";
 /// that file for the reason every other exemption in this repository does: an exemption beside the
 /// rule is one a reviewer reading the rule sees, and changing it is a visible diff. Each cited test
 /// is checked to exist by [`Population::verdict`], so a rename cannot leave a dead pointer.
-const ASKED_ELSEWHERE: [(&str, &str); 12] = [
+const ASKED_ELSEWHERE: [(&str, &str); 13] = [
+    // A property name is one line of text, so the string corpus could ask it; its own test also pins the trim.
+    (
+        "StructuredPropertyName",
+        "a_structured_property_name_serializes_as_written_and_reparses_unchanged",
+    ),
     // ObjectKey shares the corpus but owns its test so the base can still build the other rows.
     ("ObjectKey", "an_object_key_round_trips_across_the_serialization_corpus"),
     ("Term", "a_term_survives_the_on_disk_shape_it_serializes_into"),

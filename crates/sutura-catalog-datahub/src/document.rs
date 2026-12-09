@@ -33,17 +33,25 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, ser};
 
-use sutura_domain::catalog::{Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
+use sutura_domain::catalog::{
+    Description, Dimension, DimensionValue, InvalidViaChain, Lineage, Siblings, StructuredProperty, ViaChain, ViewFacets,
+};
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
 mod anchor;
+mod column_metadata;
+mod facets;
 mod metric;
 mod metric_content;
+mod urn;
 pub use metric_content::SuturaProperty;
 
 pub use anchor::SuturaAnchor;
+pub use column_metadata::ColumnMetadata;
+pub use facets::{DatasetFacets, ForeignKeyAspect};
 pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
+pub use urn::{DatasetUrn, InvalidDatasetUrn};
 
 /// Everything a reader fetched, before any of it is converted.
 ///
@@ -85,175 +93,6 @@ impl Snapshot {
     }
 }
 
-/// What `schemaMetadata.fields[]` says about one column beyond its `fieldPath`: its
-/// `nativeDataType`, description, and tag URNs.
-///
-/// A canonical, flat shape rather than `DataHub`'s own tagged `SchemaFieldDataType` union - the
-/// same simplification [`DatasetAspect`] already makes for the aspect as a whole, and the reason is
-/// the same: a real `nativeDataType` is already the flat string a dictionary's own `data_type`
-/// would be (`"VARCHAR(255)"`, `"BIGINT"`), so nothing here needs the union to read it.
-///
-/// Kept separate from other adapters' column metadata because this is the `DataHub` wire shape.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ColumnMetadata {
-    #[serde(default)]
-    data_type: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(default)]
-    terms: Vec<String>,
-}
-
-impl ColumnMetadata {
-    pub const fn new(data_type: Option<String>, description: Option<String>) -> Self {
-        Self {
-            data_type,
-            description,
-            tags: Vec::new(),
-            terms: Vec::new(),
-        }
-    }
-
-    /// Attaches descriptive discovery tags from the field's metadata.
-    #[must_use]
-    pub fn with_tags(mut self, tags: impl IntoIterator<Item = String>) -> Self {
-        self.tags = tags.into_iter().collect();
-        self
-    }
-
-    #[must_use]
-    pub fn with_terms(mut self, terms: impl IntoIterator<Item = String>) -> Self {
-        self.terms = terms.into_iter().collect();
-        self
-    }
-
-    #[inline]
-    pub fn data_type(&self) -> Option<&str> {
-        self.data_type.as_deref()
-    }
-
-    /// Display names of tags retained as discovery metadata.
-    pub fn tags(&self) -> &[String] {
-        &self.tags
-    }
-
-    pub fn terms(&self) -> &[String] {
-        &self.terms
-    }
-
-    #[inline]
-    pub fn description(&self) -> Option<&str> {
-        self.description.as_deref()
-    }
-}
-
-/// A `DataHub` dataset urn: `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)`.
-///
-/// Parsed, not carried as `String` - this is the identifier a status or `describe_catalog` surface
-/// would show back to a caller as `DataHub`'s own urn, as opposed to [`crate::model_name`]'s derived
-/// identifier. [`crate::report::Skip::entity`] carries this type directly via
-/// [`crate::report::SkippedEntity::Dataset`].
-/// [`Self::parse`] refuses anything that is not this shape; [`Self::derive`] recomputes the same
-/// shape from a platform and a name for a fixture or test call site that never had a wire urn to
-/// parse, so [`DatasetAspect::new`] and every existing call site keep compiling with no urn to
-/// supply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DatasetUrn(String);
-
-impl DatasetUrn {
-    /// Parses `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)`, refusing anything
-    /// that is not this shape.
-    pub fn parse(raw: &str) -> Result<Self, InvalidDatasetUrn> {
-        let malformed = || InvalidDatasetUrn { urn: raw.to_owned() };
-        let inner = raw
-            .strip_prefix("urn:li:dataset:(")
-            .and_then(|rest| rest.strip_suffix(')'))
-            .ok_or_else(malformed)?;
-        let mut parts = inner.splitn(3, ',');
-        let platform = parts.next().ok_or_else(malformed)?;
-        if !platform.starts_with("urn:li:dataPlatform:") {
-            return Err(malformed());
-        }
-        let name = parts.next().ok_or_else(malformed)?;
-        if name.is_empty() || parts.next().is_none() {
-            return Err(malformed());
-        }
-        Ok(Self(raw.to_owned()))
-    }
-
-    /// Recomputes `DataHub`'s dataset urn shape from a platform and a name, with the environment
-    /// segment defaulted to `PROD` - for a fixture or test call site with no wire urn to parse. This
-    /// is the same shape a real read of that platform/name pair would carry, not a fabricated one.
-    #[must_use]
-    pub fn derive(platform: &str, name: &str) -> Self {
-        Self(format!("urn:li:dataset:(urn:li:dataPlatform:{platform},{name},PROD)"))
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The `<env>` token (e.g. `PROD`) - `github.com/telekom/sutura#2138` part c's environment
-    /// scope filter reads this. Always present: [`Self::parse`] already refused any urn with no
-    /// third component, and [`Self::derive`] always writes one.
-    #[must_use]
-    pub fn environment(&self) -> &str {
-        self.0
-            .strip_prefix("urn:li:dataset:(")
-            .and_then(|rest| rest.strip_suffix(')'))
-            .and_then(|inner| inner.rsplit_once(','))
-            .map_or("", |(_, env)| env)
-    }
-
-    /// The literal dataset name from the URN, e.g. a `BigQuery` `project.dataset.table` path.
-    #[must_use]
-    pub fn name(&self) -> Option<&str> {
-        let inner = self
-            .0
-            .strip_prefix("urn:li:dataset:(")
-            .and_then(|rest| rest.strip_suffix(')'))?;
-        inner.split(',').nth(1)
-    }
-
-    /// The platform declared by the dataset URN.
-    #[must_use]
-    pub fn platform(&self) -> Option<&str> {
-        self.0
-            .strip_prefix("urn:li:dataset:(urn:li:dataPlatform:")
-            .and_then(|rest| rest.split_once(','))
-            .map(|(platform, _)| platform)
-    }
-}
-
-impl core::fmt::Display for DatasetUrn {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for DatasetUrn {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = String::deserialize(deserializer)?;
-        Self::parse(&raw).map_err(serde::de::Error::custom)
-    }
-}
-
-/// [`DatasetUrn::parse`]'s refusal: `urn` is not the
-/// `urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<env>)` shape.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{urn} is not a usable dataset urn")]
-pub struct InvalidDatasetUrn {
-    urn: String,
-}
-
 /// What a `dataset` entity supplies a model: its own urn, a table, its columns, the platform it
 /// lives on, and a description.
 ///
@@ -279,6 +118,11 @@ pub struct DatasetAspect {
     tags: Vec<String>,
     terms: Vec<String>,
     owners: Vec<String>,
+    facets: DatasetFacets,
+    view_facets: ViewFacets,
+    lineage: Lineage,
+    siblings: Siblings,
+    structured_properties: Vec<StructuredProperty>,
 }
 
 impl DatasetAspect {
@@ -299,6 +143,11 @@ impl DatasetAspect {
             tags: Vec::new(),
             terms: Vec::new(),
             owners: Vec::new(),
+            facets: DatasetFacets::default(),
+            view_facets: ViewFacets::default(),
+            lineage: Lineage::default(),
+            siblings: Siblings::default(),
+            structured_properties: Vec::new(),
         }
     }
 
@@ -337,9 +186,32 @@ impl DatasetAspect {
         self
     }
 
+    #[must_use]
+    pub fn with_structured_properties(mut self, properties: Vec<StructuredProperty>) -> Self {
+        self.structured_properties = properties;
+        self
+    }
+
     #[cfg(feature = "http")]
     pub(crate) fn set_owners(&mut self, owners: Vec<String>) {
         self.owners = owners;
+    }
+
+    #[must_use]
+    pub fn with_facets(mut self, facets: DatasetFacets) -> Self {
+        self.facets = facets;
+        self
+    }
+
+    pub const fn facets(&self) -> &DatasetFacets {
+        &self.facets
+    }
+
+    #[must_use]
+    pub fn with_lineage(mut self, lineage: Lineage, siblings: Siblings) -> Self {
+        self.lineage = lineage;
+        self.siblings = siblings;
+        self
     }
 
     /// Overrides the urn [`Self::new`] derived (always `,PROD)`), additive like
@@ -404,6 +276,18 @@ impl DatasetAspect {
     pub fn owners(&self) -> &[String] {
         &self.owners
     }
+
+    pub const fn lineage(&self) -> &Lineage {
+        &self.lineage
+    }
+
+    pub const fn siblings(&self) -> &Siblings {
+        &self.siblings
+    }
+
+    pub fn structured_properties(&self) -> &[StructuredProperty] {
+        &self.structured_properties
+    }
 }
 
 impl<'de> Deserialize<'de> for DatasetAspect {
@@ -430,6 +314,10 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             terms: Vec<String>,
             #[serde(default)]
             owners: Vec<String>,
+            #[serde(default)]
+            facets: DatasetFacets,
+            #[serde(default)]
+            structured_properties: Vec<StructuredProperty>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let urn = match raw.urn {
@@ -447,9 +335,16 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             tags: raw.tags,
             terms: raw.terms,
             owners: raw.owners,
+            facets: raw.facets,
+            view_facets: ViewFacets::default(),
+            lineage: Lineage::default(),
+            siblings: Siblings::default(),
+            structured_properties: raw.structured_properties,
         })
     }
 }
+
+mod view_facets;
 
 /// What one `SemanticModelRelationship` supplies: the two endpoints and their columns, plus a
 /// cardinality this adapter may or may not be able to represent.
@@ -873,8 +768,7 @@ mod security_carve_out {
     use sutura_domain::model::Aggregate;
 
     use super::{
-        BTreeMap, Cardinality, ColumnMetadata, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent,
-        SuturaDimension,
+        BTreeMap, Cardinality, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent, SuturaDimension,
     };
 
     #[test]
@@ -893,6 +787,11 @@ mod security_carve_out {
             tags: _tags,                       // catalog tags, not security-relevant
             terms: _terms,
             owners: _owners,
+            facets: _facets,           // domains, incident counts and declared references, not security-relevant
+            view_facets: _view_facets, // subtypes, view text, custom properties and containers, descriptive only
+            lineage: _lineage,         // names of upstream models, descriptive only
+            siblings: _siblings,       // names of sibling models, descriptive only
+            structured_properties: _structured_properties, // catalog display text, not security-relevant
         } = aspect;
     }
 
@@ -918,20 +817,6 @@ mod security_carve_out {
             dimensions: _dimensions, // dimension allowlists, not security-relevant
             anchor: _anchor,         // an expected value, not security-relevant
         } = content;
-    }
-
-    /// [`ColumnMetadata`] is `DatasetAspect::column_metadata`'s value type. Its fields are
-    /// physical-shape evidence `convert_columns` reads into [`Column::from_metadata`](sutura_domain::catalog::Column::from_metadata),
-    /// never anything `convert_model` treats as audience- or security-relevant.
-    #[test]
-    fn column_metadata_fields_are_accounted_for() {
-        let metadata = ColumnMetadata::new(None, None);
-        let ColumnMetadata {
-            data_type: _data_type,     // a column's native type, not security-relevant
-            description: _description, // prose, not security-relevant
-            tags: _tags,               // discovery labels, not an access grant
-            terms: _terms,
-        } = metadata;
     }
 
     /// [`RelationshipAspect`] is what `convert_relationship` reads to build a

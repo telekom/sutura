@@ -189,10 +189,12 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote `strict`, a key nothing would read.
     #[error("`catalogs.{name}.strict` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     StrictOnOtherKind { name: SourceName },
-    /// A catalog of another kind wrote a datahub-only scope filter key (`environments`,
-    /// `exclude_environments`, `urn_prefixes` or `exclude_urn_prefixes`) - a key nothing would read.
+    /// A catalog of another kind wrote a datahub-only scope, search or lineage key - a key nothing would read.
     #[error("`catalogs.{name}.{key}` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     ScopeFilterOnOtherKind { name: SourceName, key: &'static str },
+    /// A catalog of another kind wrote a datahub-only facet or structured-property key - a key nothing would read.
+    #[error("`catalogs.{name}.{key}` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
+    FacetKeyOnOtherKind { name: SourceName, key: &'static str },
     /// An `environments`/`exclude_environments` entry cannot be an `<env>` token.
     #[error("`catalogs.{name}.{key}` has the value `{written}`, which is not an `<env>` token: {cause}")]
     InvalidEnvironmentToken {
@@ -222,6 +224,18 @@ pub enum InvalidCatalogSettings {
     },
     #[error("`catalogs.{name}.owners` is not usable: {reason}")]
     InvalidOwners { name: SourceName, reason: String },
+    #[error("`catalogs.{name}.{key}` is not usable: {reason}")]
+    InvalidStructuredProperties {
+        name: SourceName,
+        key: &'static str,
+        reason: String,
+    },
+    #[error("`catalogs.{name}.max_view_definition_bytes` is not usable: {cause}")]
+    InvalidViewDefinitionCap {
+        name: SourceName,
+        #[source]
+        cause: sutura_domain::catalog::InvalidViewDefinitionCap,
+    },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a
