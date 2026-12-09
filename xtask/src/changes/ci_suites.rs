@@ -225,12 +225,24 @@ fn changes_since_tested<'a>(suites: &'a [Suite], tested: &str, metadata: &Metada
     affected_suites(suites, &changed_paths(tested)?, tested, metadata)
 }
 
-fn planned_suites_with_receipts<'a>(
+#[derive(Default)]
+struct SuiteSelection<'a> {
+    selected: Vec<&'a Suite>,
+    reused: Vec<&'a Suite>,
+}
+
+impl<'a> SuiteSelection<'a> {
+    fn iter(&self) -> std::slice::Iter<'_, &'a Suite> {
+        self.selected.iter()
+    }
+}
+
+fn planned_suites<'a>(
     suites: &'a [Suite],
     topic: &[&Suite],
     changed_since_pr: Option<&[&Suite]>,
     green: &BTreeSet<String>,
-) -> (Vec<&'a Suite>, Vec<&'a Suite>) {
+) -> SuiteSelection<'a> {
     let mut selected = Vec::new();
     let mut reused = Vec::new();
     for suite in suites {
@@ -244,22 +256,17 @@ fn planned_suites_with_receipts<'a>(
             selected.push(suite);
         }
     }
-    (selected, reused)
+    SuiteSelection { selected, reused }
 }
 
-fn select_changed<'a>(suites: &'a [Suite], base: &str, tested: Option<&str>) -> Option<(Vec<&'a Suite>, Vec<&'a Suite>)> {
+fn select_changed<'a>(suites: &'a [Suite], base: &str, tested: Option<&str>) -> Option<SuiteSelection<'a>> {
     let metadata = graph()?;
     let topic = affected_suites(suites, &changed_paths(base)?, base, &metadata)?;
     let since_pr = match tested {
         Some(commit) => Some(changes_since_tested(suites, commit, &metadata)?),
         None => None,
     };
-    Some(planned_suites_with_receipts(
-        suites,
-        &topic,
-        since_pr.as_deref(),
-        &green_jobs(),
-    ))
+    Some(planned_suites(suites, &topic, since_pr.as_deref(), &green_jobs()))
 }
 
 fn green_jobs() -> BTreeSet<String> {
@@ -292,52 +299,49 @@ pub(crate) fn run(args: &[String]) -> Verdict {
     }
 }
 
-#[cfg(test)]
-fn select_mode<'a>(suites: &'a [Suite], mode: Run<'_>) -> Vec<&'a Suite> {
-    select_mode_with_reused(suites, mode).0
-}
-
-fn select_mode_with_reused<'a>(suites: &'a [Suite], mode: Run<'_>) -> (Vec<&'a Suite>, Vec<&'a Suite>) {
-    match mode {
-        Run::All => (suites.iter().collect(), Vec::new()),
-        Run::Main => (suites.iter().filter(|suite| !suite.before_merge).collect(), Vec::new()),
+fn select_mode<'a>(suites: &'a [Suite], mode: Run<'_>) -> SuiteSelection<'a> {
+    let selected = match mode {
+        Run::All => suites.iter().collect(),
+        Run::Main => suites.iter().filter(|suite| !suite.before_merge).collect(),
         Run::MainQueue { tested } => {
-            if tree(tested).is_none_or(|tested| tree("HEAD").as_ref() != Some(&tested)) {
-                return (suites.iter().filter(|suite| !suite.before_merge).collect(), Vec::new());
+            let exact = tree(tested).is_some_and(|tested| tree("HEAD").as_ref() == Some(&tested));
+            let (green, receipts) = if exact {
+                (
+                    green_jobs(),
+                    main_queue_receipts(std::env::var("MAIN_QUEUE_SUITE_RECEIPTS").ok().as_deref(), tested, suites),
+                )
+            } else {
+                (BTreeSet::new(), BTreeSet::new())
+            };
+            suites
+                .iter()
+                .filter(|suite| !suite.before_merge)
+                .filter(|suite| {
+                    if suite.passed(&green) || receipts.contains(&suite.id) {
+                        println!("ci-suites: reusing merge-queue verdict for {}", suite.id);
+                        return false;
+                    }
+                    true
+                })
+                .collect()
+        }
+        Run::Pr(base) => base
+            .and_then(|base| select_changed(suites, base, None))
+            .map_or_else(|| suites.iter().collect::<Vec<_>>(), |plan| plan.selected)
+            .into_iter()
+            .filter(|suite| suite.advisory_pr_check.is_none())
+            .collect(),
+        Run::Queue { base, tested } => {
+            if let Some(plan) = select_changed(suites, base, Some(tested)) {
+                return plan;
             }
-            let green = green_jobs();
-            let receipts = main_queue_receipts(std::env::var("MAIN_QUEUE_SUITE_RECEIPTS").ok().as_deref(), tested, suites);
-            (
-                suites
-                    .iter()
-                    .filter(|suite| !suite.before_merge)
-                    .filter(|suite| {
-                        if suite.passed(&green) || receipts.contains(&suite.id) {
-                            println!("ci-suites: reusing merge-queue verdict for {}", suite.id);
-                            return false;
-                        }
-                        true
-                    })
-                    .collect(),
-                Vec::new(),
-            )
-        }
-        Run::Pr(base) => {
-            let (selected, _) = base
-                .and_then(|base| select_changed(suites, base, None))
-                .unwrap_or_else(|| (suites.iter().collect(), Vec::new()));
-            (
-                selected
-                    .into_iter()
-                    .filter(|suite| suite.advisory_pr_check.is_none())
-                    .collect(),
-                Vec::new(),
-            )
-        }
-        Run::Queue { base, tested } => select_changed(suites, base, Some(tested)).unwrap_or_else(|| {
             eprintln!("ci-suites: shared or unknown changes, selecting every suite");
-            (suites.iter().collect(), Vec::new())
-        }),
+            suites.iter().collect()
+        }
+    };
+    SuiteSelection {
+        selected,
+        reused: Vec::new(),
     }
 }
 
@@ -371,14 +375,14 @@ fn main_queue_receipts(raw: Option<&str>, tested: &str, suites: &[Suite]) -> BTr
 
 fn emit(mode: Run<'_>) -> Result<(), String> {
     let suites = load_manifest(Path::new("."))?;
-    let (selected, reused) = select_mode_with_reused(&suites, mode);
-    let ordinary: Vec<&Suite> = selected
+    let selection = select_mode(&suites, mode);
+    let ordinary: Vec<&Suite> = selection
         .iter()
         .copied()
         .filter(|suite| matches!(suite.venue, Venue::Standard | Venue::Kvm))
         .collect();
-    let ids: Vec<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
-    let reused_ids: Vec<&str> = reused.iter().map(|suite| suite.id.as_str()).collect();
+    let ids: Vec<&str> = selection.iter().map(|suite| suite.id.as_str()).collect();
+    let reused_ids: Vec<&str> = selection.reused.iter().map(|suite| suite.id.as_str()).collect();
     let plan =
         serde_json::json!({ "selected": ids, "reused": reused_ids, "matrix": { "include": ordinary }, "count": ordinary.len() });
     println!("ci-suites: selected {ids:?}");
@@ -460,7 +464,7 @@ mod tests {
             String::from("bigquery-conformance"),
             String::from("qa / suite (oracle-native)"),
         ]);
-        let selected = planned_suites_with_receipts(&suites, &[bigquery], Some(&[oracle]), &green).0;
+        let selected = planned_suites(&suites, &[bigquery], Some(&[oracle]), &green);
         assert!(
             selected.iter().any(|one| one.id == "oracle-native"),
             "main changed the Oracle venue"
@@ -469,7 +473,8 @@ mod tests {
             !selected.iter().any(|one| one.id == "bigquery-conformance"),
             "the same BigQuery venue was already green"
         );
-        let without_evidence = planned_suites_with_receipts(&suites, &[bigquery], Some(&[oracle]), &BTreeSet::new()).0;
+
+        let without_evidence = planned_suites(&suites, &[bigquery], Some(&[oracle]), &BTreeSet::new());
         assert!(without_evidence.iter().any(|one| one.id == "oracle-native"));
         assert!(without_evidence.iter().any(|one| one.id == "bigquery-conformance"));
     }
