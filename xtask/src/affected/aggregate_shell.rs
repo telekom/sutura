@@ -133,3 +133,15 @@ fn required_smoke_and_full_core_graph_cannot_skip() {
     let (passed, output) = run_qa(&[]);
     assert!(passed, "ordinary PR QA can finish without advisory smoke results: {output}");
 }
+
+#[test]
+fn the_release_verdict_covers_skipped_branch_fast_checks() {
+    let (ok, text) = run_aggregator(&[
+        ("RELEASE_PUSH", "true"),
+        ("FAST_RESULT", "skipped"),
+        ("CI_RESULT", "skipped"),
+        ("PLAN_RESULT", "skipped"),
+        ("QA_RESULT", "skipped"),
+    ]);
+    assert!(ok, "{text}");
+}
