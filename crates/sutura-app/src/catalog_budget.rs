@@ -167,17 +167,17 @@ pub fn paged_names<T>(
     prefix: Option<&str>,
     budget: usize,
     cost: impl Fn(&T) -> usize,
-    name_of: impl Fn(&T) -> String,
+    name_of: impl Fn(&T) -> &str,
 ) -> PagedNames<T> {
     let candidates = items
         .filter(|item| prefix.is_none_or(|prefix| name_of(item).starts_with(prefix)))
-        .filter(|item| after.is_none_or(|after| name_of(item).as_str() > after));
+        .filter(|item| after.is_none_or(|after| name_of(item) > after));
     let mut included = Vec::new();
     let mut used = 0_usize;
     for item in candidates {
         let size = cost(&item);
         if !included.is_empty() && used.saturating_add(size) > budget {
-            let cursor = included.last().map(&name_of);
+            let cursor = included.last().map(|item| name_of(item).to_owned());
             return (included, cursor);
         }
         used = used.saturating_add(size);
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn paged_names_returns_a_cursor_only_while_more_remain() {
-        let (page, cursor) = paged_names(names(5).into_iter(), None, None, 1000, |_| 10, String::clone);
+        let (page, cursor) = paged_names(names(5).into_iter(), None, None, 1000, |_| 10, String::as_str);
         assert_eq!(page, names(5));
         assert_eq!(cursor, None, "every candidate fit - there is nothing left to page to");
     }
@@ -304,37 +304,79 @@ mod tests {
     #[test]
     fn paged_names_resumes_strictly_after_its_own_cursor() {
         let all = names(5);
-        let (first, cursor) = paged_names(all.clone().into_iter(), None, None, 25, |_| 10, String::clone);
+        let (first, cursor) = paged_names(all.clone().into_iter(), None, None, 25, |_| 10, String::as_str);
         assert_eq!(first, vec!["model_0000", "model_0001"]);
         let cursor = cursor.expect("two of five did not fit - a cursor must be returned");
-        let (second, cursor) = paged_names(all.into_iter(), Some(&cursor), None, 25, |_| 10, String::clone);
+        let (second, cursor) = paged_names(all.into_iter(), Some(&cursor), None, 25, |_| 10, String::as_str);
         assert_eq!(second, vec!["model_0002", "model_0003"]);
         assert!(cursor.is_some(), "one name is still left past this page");
     }
 
     #[test]
     fn paged_names_walks_every_item_to_completion() {
-        let all = names(450);
-        let mut seen = Vec::new();
-        let mut after: Option<String> = None;
-        // Bounded by `all`: each iteration must consume a non-empty page (asserted below) and the
-        // cursor strictly advances, so this runs at most `all.len()` times.
-        loop {
-            let (page, cursor) = paged_names(all.clone().into_iter(), after.as_deref(), None, 200, |_| 10, String::clone);
-            assert!(!page.is_empty(), "a page must never be empty while candidates remain");
-            seen.extend(page);
-            match cursor {
-                Some(next) => after = Some(next),
-                None => break,
+        // Exhaust the small input domain, so a failed case is replayed by these loop values.
+        for mask in 0_u8..16 {
+            let all: Vec<_> = (0..4)
+                .filter(|index| mask & (1 << index) != 0)
+                .map(|index| format!("name_{index}"))
+                .collect();
+            for prefix in [None, Some("name_"), Some("name_2"), Some("absent")] {
+                for after in [None, Some("name_0"), Some("name_2"), Some("zzz")] {
+                    for budget in [0, 1, 3, 10] {
+                        for costs in [0, 1, 3, 11] {
+                            let expected: Vec<_> = all
+                                .iter()
+                                .filter(|name| {
+                                    prefix.is_none_or(|prefix| name.starts_with(prefix))
+                                        && after.is_none_or(|after| name.as_str() > after)
+                                })
+                                .cloned()
+                                .collect();
+                            let mut seen = Vec::new();
+                            let mut cursor = after.map(str::to_owned);
+                            let mut finished = false;
+                            for _ in 0..=expected.len() {
+                                let (page, next) = paged_names(
+                                    all.iter(),
+                                    cursor.as_deref(),
+                                    prefix,
+                                    budget,
+                                    |name| costs + usize::from(name.ends_with(['1', '3'])),
+                                    |name| name.as_str(),
+                                );
+                                if let Some(next) = &next {
+                                    assert!(
+                                        !page.is_empty(),
+                                        "mask={mask} prefix={prefix:?} after={after:?} budget={budget} costs={costs}"
+                                    );
+                                    assert!(cursor.as_ref().is_none_or(|previous| next > previous));
+                                }
+                                seen.extend(page.into_iter().cloned());
+                                cursor = next;
+                                if cursor.is_none() {
+                                    finished = true;
+                                    break;
+                                }
+                            }
+                            assert!(
+                                finished,
+                                "walk did not terminate: mask={mask} prefix={prefix:?} after={after:?} budget={budget} costs={costs}"
+                            );
+                            assert_eq!(
+                                seen, expected,
+                                "mask={mask} prefix={prefix:?} after={after:?} budget={budget} costs={costs}"
+                            );
+                        }
+                    }
+                }
             }
         }
-        assert_eq!(seen, all, "paging to exhaustion must visit every item exactly once, in order");
     }
 
     #[test]
     fn paged_names_honours_a_prefix_filter() {
         let items = vec!["orders_a".to_owned(), "customers_a".to_owned(), "orders_b".to_owned()];
-        let (page, cursor) = paged_names(items.into_iter(), None, Some("orders_"), 1000, |_| 10, String::clone);
+        let (page, cursor) = paged_names(items.into_iter(), None, Some("orders_"), 1000, |_| 10, String::as_str);
         assert_eq!(page, vec!["orders_a", "orders_b"]);
         assert_eq!(cursor, None);
     }

@@ -1,0 +1,11 @@
+--- a/crates/sutura-app/src/catalog_budget.rs
++++ b/crates/sutura-app/src/catalog_budget.rs
+@@ -171,7 +171,7 @@
+ ) -> PagedNames<T> {
+     let candidates = items
+         .filter(|item| prefix.is_none_or(|prefix| name_of(item).starts_with(prefix)))
+-        .filter(|item| after.is_none_or(|after| name_of(item) > after));
++        .filter(|item| after.is_none_or(|after| name_of(item) >= after));
+     let mut included = Vec::new();
+     let mut used = 0_usize;
+     for item in candidates {

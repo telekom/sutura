@@ -61,7 +61,7 @@ where
                 prefix,
                 20,
                 String::len,
-                String::clone,
+                String::as_str,
             );
             assert_ne!(items, Vec::<String>::new());
             seen.extend(items);
@@ -88,7 +88,7 @@ where
         None,
         1,
         String::len,
-        String::clone,
+        String::as_str,
     );
     assert_eq!(oversized, ["oversized"]);
     assert_eq!(cursor.as_deref(), Some("oversized"));

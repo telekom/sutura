@@ -158,7 +158,7 @@ impl NamesIndexContent {
                 model_prefix,
                 budget,
                 |model| model_entry_cost(model),
-                |model| String::from(model.name().as_str()),
+                |model| model.name().as_str(),
             );
             let spent: usize = page.iter().map(|model| model_entry_cost(model)).sum();
             let names = page.into_iter().map(ModelNameEntry::of).collect();
@@ -207,7 +207,7 @@ impl NamesIndexContent {
                     None,
                     metric_budget,
                     |metric| metric_entry_cost(metric),
-                    |metric| String::from(metric.name().as_str()),
+                    |metric| metric.name().as_str(),
                 );
                 let names = page
                     .into_iter()
