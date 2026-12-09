@@ -181,7 +181,7 @@ impl CatalogNamesBody {
             None,
             budget,
             cost,
-            |m| String::from(m.name().as_str()),
+            |m| m.name().as_str(),
         );
         let metric_names = page
             .into_iter()

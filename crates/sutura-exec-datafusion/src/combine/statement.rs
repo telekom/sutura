@@ -590,12 +590,12 @@ fn unwritten<S>(why: &str, cause: &DataFusionError) -> StatementStopped<S> {
 }
 
 /// `part` with output columns labelled `c0..cn`, adding a projection when the cut owns an alias or filter.
-fn labelled(part: &LogicalPlan) -> Planned<LogicalPlan> {
+fn labelled(part: LogicalPlan) -> Planned<LogicalPlan> {
     let (expressions, input) = match part {
-        LogicalPlan::Projection(projection) => (projection.expr.clone(), Arc::clone(&projection.input)),
+        LogicalPlan::Projection(projection) => (projection.expr, projection.input),
         _ => (
             part.schema().columns().into_iter().map(Expr::Column).collect(),
-            Arc::new(part.clone()),
+            Arc::new(part),
         ),
     };
     let columns = expressions
