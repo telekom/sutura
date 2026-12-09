@@ -1,7 +1,9 @@
 //! Shared test fixture for discovery metadata on both transports.
 
 use crate::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use crate::catalog::{Column, Definitions, Description, Model};
+use crate::catalog::{
+    Column, ContainerRef, DatasetFacets, Definitions, Description, Model, ViewDefinition, ViewDefinitionCap, ViewFacet,
+};
 use crate::knowledge::{Knowledge, KnowledgeCapabilities};
 use crate::model::{MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable, SourceName, TableName};
 use crate::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
@@ -33,7 +35,22 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
         Description::parse("Discovered orders.")?,
     )
     .with_discovery_annotations([String::from("Revenue")], Vec::<String>::new())
-    .with_tags([String::from("commerce")]);
+    .with_tags([String::from("commerce")])
+    .with_facets(
+        DatasetFacets::default()
+            .with_subtypes([String::from("View")])
+            .with_view(ViewFacet::new(
+                Some(String::from("SQL")),
+                false,
+                Some(ViewDefinition::bounded("select 1", ViewDefinitionCap::DEFAULT)),
+            ))
+            .with_custom_properties([(String::from("team"), String::from("orders"))])
+            .with_containers(vec![ContainerRef::new(
+                String::from("urn:li:container:marts"),
+                Some(String::from("marts")),
+                Some("The mart schema."),
+            )]),
+    );
     let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new())?;
     let capabilities = MetadataCapabilities::of(
         DefinitionCapabilities::of([DefinitionKind::Structure])

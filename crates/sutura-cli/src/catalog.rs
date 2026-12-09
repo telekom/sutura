@@ -959,6 +959,7 @@ fn open_one_datahub_catalog(
     )
     .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
     let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader)
+        .with_dataset_facets(settings.facets())
         .with_dataset_query(dataset_query)
         .with_dataset_scope(filters.clone(), settings.platform_scope().clone())
         .with_owner_types(settings.owners().0, settings.owners().1);

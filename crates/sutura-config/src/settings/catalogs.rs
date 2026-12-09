@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use sutura_domain::catalog::{FacetPolicy, ViewDefinitionCap};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
@@ -107,7 +108,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
             });
         }
         if kind != CatalogKind::Datahub {
-            refuse_scope_filter_keys(&settings, raw_catalog)?;
+            refuse_datahub_only_keys(&settings, raw_catalog)?;
         }
         let settings = match kind {
             CatalogKind::Markdown | CatalogKind::Okf | CatalogKind::DataContract => settings,
@@ -153,6 +154,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let tags = parse_tag_urns(settings.name(), "tags", raw_catalog.tags.as_deref())?;
                 let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
                 let owners = parse_owner_policy(settings.name(), raw_catalog.owners.as_deref())?;
+                let facets = parse_facet_policy(settings.name(), raw_catalog)?;
                 let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
@@ -167,6 +169,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_source_identifier_dialects(source_identifier_dialects)
                     .with_datahub_metadata_only(raw_catalog.metadata_only)
                     .with_datahub_owners(owners)
+                    .with_datahub_facets(facets)
                     .with_datahub_audience(audience)
                     .with_datahub_platform_scope(platform_scope)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
@@ -484,12 +487,10 @@ fn parse_environment_tokens(
         .collect()
 }
 
-/// Refuses a datahub-only scope or search filter key (`environments`, `exclude_environments`,
-/// `urn_prefixes`, `exclude_urn_prefixes`, `domains`, `exclude_domains`, `tags`, `exclude_tags`)
-/// on a catalog of another kind - `#2138` part c and `#2144`, the same shape as
-/// [`refuse_rdbms_keys`].
-fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
-    let written = [
+/// Refuses a datahub-only key on a catalog of another kind: a scope or search filter key
+/// (`#2138` part c and `#2144`, the same shape as [`refuse_rdbms_keys`]), or a facet key.
+fn refuse_datahub_only_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
+    let scope = [
         ("environments", raw.environments.is_some()),
         ("exclude_environments", raw.exclude_environments.is_some()),
         ("urn_prefixes", raw.urn_prefixes.is_some()),
@@ -499,9 +500,23 @@ fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
         ("tags", raw.tags.is_some()),
         ("exclude_tags", raw.exclude_tags.is_some()),
     ];
-    match written.into_iter().find(|&(_, written)| written) {
-        Some((key, _)) => Err(SettingsError::Catalog {
+    let facets = [
+        ("view_definitions", raw.view_definitions.is_some()),
+        ("max_view_definition_bytes", raw.max_view_definition_bytes.is_some()),
+        ("custom_properties", raw.custom_properties.is_some()),
+        ("containers", raw.containers.is_some()),
+    ];
+    if let Some((key, _)) = scope.into_iter().find(|&(_, written)| written) {
+        return Err(SettingsError::Catalog {
             cause: InvalidCatalogSettings::ScopeFilterOnOtherKind {
+                name: settings.name().clone(),
+                key,
+            },
+        });
+    }
+    match facets.into_iter().find(|&(_, written)| written) {
+        Some((key, _)) => Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::FacetKeyOnOtherKind {
                 name: settings.name().clone(),
                 key,
             },
@@ -522,6 +537,26 @@ fn parse_owner_policy(name: &SourceName, value: Option<&str>) -> Result<crate::c
             reason: reason.to_string(),
         },
     })
+}
+
+fn parse_facet_policy(name: &SourceName, raw: &RawCatalog) -> Result<FacetPolicy, SettingsError> {
+    let cap = match raw.max_view_definition_bytes {
+        None => ViewDefinitionCap::DEFAULT,
+        // A `u64` that does not fit `usize` (32-bit only) is already above the ceiling.
+        Some(bytes) => {
+            ViewDefinitionCap::parse(usize::try_from(bytes).unwrap_or(usize::MAX)).map_err(|cause| SettingsError::Catalog {
+                cause: InvalidCatalogSettings::InvalidViewDefinitionCap {
+                    name: name.clone(),
+                    cause,
+                },
+            })?
+        }
+    };
+    Ok(FacetPolicy::new(
+        raw.view_definitions.unwrap_or(true).then_some(cap),
+        raw.custom_properties.unwrap_or(true),
+        raw.containers.unwrap_or(true),
+    ))
 }
 
 fn parse_domain_urns(name: &SourceName, key: &'static str, written: Option<&[String]>) -> Result<Vec<DomainUrn>, SettingsError> {

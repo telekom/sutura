@@ -30,6 +30,7 @@ mod consistency;
 mod datahub_platform;
 #[cfg(feature = "fixtures")]
 mod discovery_fixture;
+mod facets;
 #[cfg(feature = "fixtures")]
 pub use discovery_fixture::metadata_bundle;
 mod metric;
@@ -41,6 +42,11 @@ mod raw_prefilter;
 mod text;
 mod unlinked;
 pub use datahub_platform::{DataHubPlatform, InvalidDataHubPlatform};
+pub use facets::{
+    ContainerRef, DEFAULT_VIEW_DEFINITION_BYTES, DatasetFacets, FacetPolicy, InvalidViewDefinitionCap, MAX_CUSTOM_PROPERTIES,
+    MAX_CUSTOM_PROPERTY_KEY_BYTES, MAX_FACET_TEXT_BYTES, VIEW_DEFINITION_BYTES_CEILING, ViewDefinition, ViewDefinitionCap,
+    ViewFacet,
+};
 pub use platform_instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use prefilter_eligibility::{PrefilterIneligible, eligible, preserves};
 pub use raw_prefilter::{PrefilterCapability, RawPrefilter};
@@ -276,6 +282,8 @@ pub struct Model {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(flatten)]
+    facets: DatasetFacets,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]
     audience: Option<Audience>,
@@ -335,6 +343,7 @@ impl Model {
             tags: BTreeSet::new(),
             terms: Vec::new(),
             owners: Vec::new(),
+            facets: DatasetFacets::default(),
             description,
             audience: None,
         }
@@ -410,6 +419,17 @@ impl Model {
         self.terms = terms.into_iter().collect();
         self.owners = owners.into_iter().collect();
         self
+    }
+
+    #[must_use]
+    pub fn with_facets(mut self, facets: DatasetFacets) -> Self {
+        self.facets = facets;
+        self
+    }
+
+    #[must_use]
+    pub const fn facets(&self) -> &DatasetFacets {
+        &self.facets
     }
 
     #[must_use]

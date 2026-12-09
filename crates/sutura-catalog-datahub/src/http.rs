@@ -135,6 +135,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use sutura_domain::catalog::FacetPolicy;
 use sutura_domain::identity::Secret;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
@@ -274,6 +275,7 @@ pub struct HttpAspectReader {
     dataset_filters: crate::scope::ScopeFilters,
     dataset_platform_scope: DatasetPlatformScope,
     owner_policy: (bool, bool),
+    facet_policy: FacetPolicy,
 }
 
 impl HttpAspectReader {
@@ -335,6 +337,7 @@ impl HttpAspectReader {
             dataset_filters: crate::scope::ScopeFilters::empty(),
             dataset_platform_scope: DatasetPlatformScope::new(),
             owner_policy: (true, true),
+            facet_policy: FacetPolicy::ALL,
         }
     }
 
@@ -366,6 +369,14 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_owner_types(mut self, users: bool, groups: bool) -> Self {
         self.owner_policy = (users, groups);
+        self
+    }
+
+    /// Which dataset facets (view definition, custom properties, containers) the reader requests
+    /// and serves. Subtypes and the view's kind are always served.
+    #[must_use]
+    pub const fn with_dataset_facets(mut self, policy: FacetPolicy) -> Self {
+        self.facet_policy = policy;
         self
     }
 
@@ -682,6 +693,10 @@ impl HttpAspectReader {
         if self.owner_policy.0 || self.owner_policy.1 {
             aspects.push("ownership");
         }
+        aspects.extend(["subTypes", "viewProperties"]);
+        if self.facet_policy.containers() {
+            aspects.push("container");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -689,7 +704,20 @@ impl HttpAspectReader {
         let mut profile_urns = BTreeSet::new();
         let mut term_urns = BTreeSet::new();
         let mut term_names = BTreeMap::new();
+        let mut containers = facets::Containers::default();
         self.read_pages(budget, ENTITY, &aspects, |entities| {
+            if self.facet_policy.containers() {
+                containers.resolve(
+                    self,
+                    budget,
+                    entities
+                        .iter()
+                        .filter(|entity| {
+                            !scoped || harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope).is_none()
+                        })
+                        .filter_map(facets::container_urn),
+                );
+            }
             let terms = entities
                 .iter()
                 .filter(|entity| {
@@ -753,6 +781,7 @@ impl HttpAspectReader {
                         &profiles,
                         skips,
                     );
+                    dataset = dataset.with_facets(facets::harvest(entity, &self.facet_policy, &containers));
                     datasets.push(dataset);
                 }
             }
@@ -876,6 +905,7 @@ pub(crate) enum OwnerProfileAspect {
 
 type OwnerProfileNames = std::collections::BTreeMap<String, String>;
 
+mod facets;
 mod owner_profiles;
 
 mod query;

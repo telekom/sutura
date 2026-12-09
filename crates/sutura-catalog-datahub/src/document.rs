@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, ser};
 
-use sutura_domain::catalog::{Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
+use sutura_domain::catalog::{DatasetFacets, Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
@@ -279,6 +279,7 @@ pub struct DatasetAspect {
     tags: Vec<String>,
     terms: Vec<String>,
     owners: Vec<String>,
+    facets: DatasetFacets,
 }
 
 impl DatasetAspect {
@@ -299,6 +300,7 @@ impl DatasetAspect {
             tags: Vec::new(),
             terms: Vec::new(),
             owners: Vec::new(),
+            facets: DatasetFacets::default(),
         }
     }
 
@@ -447,9 +449,12 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             tags: raw.tags,
             terms: raw.terms,
             owners: raw.owners,
+            facets: DatasetFacets::default(),
         })
     }
 }
+
+mod dataset_facets;
 
 /// What one `SemanticModelRelationship` supplies: the two endpoints and their columns, plus a
 /// cardinality this adapter may or may not be able to represent.
@@ -893,6 +898,7 @@ mod security_carve_out {
             tags: _tags,                       // catalog tags, not security-relevant
             terms: _terms,
             owners: _owners,
+            facets: _facets,
         } = aspect;
     }
 

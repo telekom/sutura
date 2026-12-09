@@ -364,6 +364,8 @@ pub struct DiscoveryModelBody {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(flatten)]
+    facets: FacetsBody,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     columns: Vec<DiscoveryColumnBody>,
@@ -420,6 +422,7 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
             .collect(),
         terms: if quoted { model.terms().to_vec() } else { Vec::new() },
         owners: if quoted { model.owners().to_vec() } else { Vec::new() },
+        facets: FacetsBody::of(model.facets(), quoted),
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
         columns,
     })
@@ -929,6 +932,9 @@ mod tests {
         assert!(!json["truncated"].as_bool().expect("truncated is a bool"), "{json}");
     }
 }
+
+mod facets;
+use facets::FacetsBody;
 
 #[cfg(test)]
 #[path = "catalog/discovery_tests.rs"]

@@ -252,6 +252,8 @@ pub struct ModelContent {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(flatten)]
+    facets: sutura_domain::catalog::DatasetFacets,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
     columns: Vec<ColumnContent>,

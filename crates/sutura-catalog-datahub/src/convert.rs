@@ -513,7 +513,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
             ),
             None => Model::discovery_only(name, table, columns, description),
         }
-        .with_tags(dataset.tags().iter().cloned());
+        .with_tags(dataset.tags().iter().cloned())
+        .with_facets(dataset.facets().clone());
         let built = if metadata_only {
             built.with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
         } else {
