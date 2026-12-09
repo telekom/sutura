@@ -56,8 +56,10 @@ fn facets_keep_the_kind_but_carry_no_text_when_prose_is_omitted() {
     assert_eq!(json["models"][0]["subtypes"][0], "View");
     assert!(json["models"][0]["view"].get("definition").is_none(), "{json}");
     assert!(json["models"][0].get("custom_properties").is_none(), "{json}");
+    assert_eq!(json["models"][0]["containers"][0]["name"], "urn:li:container:marts", "{json}");
     let text = omitted.as_text();
     assert!(!text.contains("view definition"), "{text}");
+    assert!(!text.contains("> marts"), "{text}");
 }
 
 #[test]

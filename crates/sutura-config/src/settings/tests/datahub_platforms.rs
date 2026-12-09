@@ -664,6 +664,14 @@ fn each_facet_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() 
         ("max_view_definition_bytes", "max_view_definition_bytes: 512"),
         ("custom_properties", "custom_properties: false"),
         ("containers", "containers: false"),
+        ("structured_properties", "structured_properties: false"),
+        ("structured_property_allow", "structured_property_allow: ['a']"),
+        ("structured_property_deny", "structured_property_deny: ['a']"),
+        ("max_structured_property_bytes", "max_structured_property_bytes: 4096"),
+        (
+            "max_structured_property_model_bytes",
+            "max_structured_property_model_bytes: 4096",
+        ),
     ] {
         let overlay = format!(
             "security:\n  identity: single-user\n  single_user_because: a test\n\

@@ -306,6 +306,7 @@ pub struct Model {
     siblings: Siblings,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     structured_properties: Vec<StructuredProperty>,
+    #[serde(flatten)]
     view_facets: ViewFacets,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]

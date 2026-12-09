@@ -81,6 +81,14 @@ fn without_prose_keeps_the_kind_and_the_place_but_not_the_text() {
         (Some("SQL"), true, None)
     );
     assert!(shown.custom_properties().is_empty());
-    assert_eq!(shown.containers()[0].name(), "sales");
+    assert_eq!(shown.containers()[0].name(), "urn:li:container:a");
     assert_eq!(shown.containers()[0].description(), None);
+}
+
+#[test]
+fn a_container_name_over_the_cap_is_cut_and_marked() {
+    let long = "c".repeat(MAX_FACET_TEXT_BYTES * 2);
+    let container = ContainerRef::new(String::from("urn:li:container:a"), Some(long.clone()), None);
+    assert!(container.name().len() < long.len(), "{}", container.name());
+    assert!(container.name().contains("[truncated:"), "{}", container.name());
 }

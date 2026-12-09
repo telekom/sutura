@@ -329,7 +329,7 @@ pub(super) fn physical_schema_candidates(
                 model.view_facets().without_prose()
             },
             relationships: relationships.remove(model.name()).unwrap_or_default(),
-            facets: FacetsContent::of(model.facets(), prose.is_quoted()),
+            facets: FacetsContent::of(&model.facets().visible_in(view), prose.is_quoted()),
             description: Carried::under(prose, model.description()),
             columns: model
                 .columns()

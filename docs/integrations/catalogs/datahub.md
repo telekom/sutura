@@ -310,15 +310,16 @@ With `metadata_only: true`, each dataset's `structuredProperties` aspect is serv
 `displayName`, then its `qualifiedName`, then the key of its urn. Values are untrusted catalog
 prose, shown only where catalog prose is quoted.
 
-| Key                                   | Type    | Default | Meaning                                                                                                                                                   |
-| ------------------------------------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `structured_properties`               | bool    | `true`  | `false` does not request the aspect. Writing any key below beside `false` is refused, since it would do nothing.                                          |
-| `structured_property_allow`           | list    | none    | Qualified names. When set, only these properties are served.                                                                                              |
-| `structured_property_deny`            | list    | none    | Qualified names removed entirely, for example a git location. A deny wins over the allow list.                                                            |
-| `max_structured_property_bytes`       | integer | `4096`  | The longest one value, `64` to `1048576`. A longer value is cut and ends in ` [truncated]`.                                                               |
-| `max_structured_property_model_bytes` | integer | `16384` | The most value bytes for one model, at least the per-value limit. Properties past it are replaced by one entry that counts them, `structured_properties`. |
+| Key                                   | Type    | Default | Meaning                                                                                                                                                                                              |
+| ------------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `structured_properties`               | bool    | `true`  | `false` does not request the aspect. Writing any key below beside `false` is refused, since it would do nothing.                                                                                     |
+| `structured_property_allow`           | list    | none    | Qualified names. When set, only these properties are served.                                                                                                                                         |
+| `structured_property_deny`            | list    | none    | Qualified names removed entirely, for example a git location. A deny wins over the allow list.                                                                                                       |
+| `max_structured_property_bytes`       | integer | `4096`  | The longest one value, `64` to `1048576`. A longer value is cut and ends in ` [truncated]`.                                                                                                          |
+| `max_structured_property_model_bytes` | integer | `16384` | The most value bytes for one model, at least the per-value limit. Once spent, a property's remaining values are one entry that counts them, and later properties one entry, `structured_properties`. |
 
 A deny matches a property's urn, urn key, qualified name or display name. An allow matches only the
-first three. If a property's definition cannot be read, the property keeps its urn key as its name,
-and is withheld whenever either list is set: a name that is not known cannot be shown to avoid the
-deny list. The lookup is one `structuredproperty` batch request per hundred new property urns.
+first three. A property whose definition gives no qualified name is withheld whenever either list is
+set, since a list is written in qualified names and one this cannot read cannot be checked. With no
+list, it is named by its display name, or its urn key when it has none. The lookup is one
+`structuredproperty` batch request per hundred new property urns.

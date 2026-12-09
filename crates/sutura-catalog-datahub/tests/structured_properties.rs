@@ -60,6 +60,35 @@ mod tests {
         ])
     }
 
+    /// One dataset carrying `properties`, with the same schema and entity shape as `contract_page`.
+    fn page_of(properties: &[Value]) -> Value {
+        json!({ "entities": [{
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:dbt,analytics.marts.orders,DEV)",
+            "schemaMetadata": { "value": { "fields": [{ "fieldPath": "ordered_at" }] } },
+            "structuredProperties": { "value": { "properties": properties } },
+        }], "scrollId": null })
+    }
+
+    /// Three properties keyed by opaque urns, so a list can match them only by their qualified name.
+    /// The third has no definition row at all: the lookup answers it with a row that names nothing.
+    fn keyed_page() -> Value {
+        page_of(&[
+            property("3f2a9c1e-0b7d-4c55-8a1e-9d2f6b7c4e10", "data-platform"),
+            property("8e4b1d7a-2c9f-4e3b-b6d5-1a7f0c9e2b44", "gold"),
+            property("c01e7a55-9d3b-4f6a-8e21-7b4d2a9f0c63", "hidden"),
+        ])
+    }
+
+    fn keyed_definitions() -> Value {
+        json!([
+            { "urn": "urn:li:structuredProperty:3f2a9c1e-0b7d-4c55-8a1e-9d2f6b7c4e10", "propertyDefinition": { "value": {
+                "qualifiedName": "io.contract.owner_team", "displayName": "Owner team" } } },
+            { "urn": "urn:li:structuredProperty:8e4b1d7a-2c9f-4e3b-b6d5-1a7f0c9e2b44", "propertyDefinition": { "value": {
+                "qualifiedName": "io.contract.tier", "displayName": "Tier" } } },
+            { "urn": "urn:li:structuredProperty:c01e7a55-9d3b-4f6a-8e21-7b4d2a9f0c63" },
+        ])
+    }
+
     fn policy(allow: &[&str], deny: &[&str], value_bytes: usize, model_bytes: usize) -> StructuredPropertyPolicy {
         let names = |written: &[&str]| {
             written
@@ -97,13 +126,13 @@ mod tests {
     }
 
     /// Serves one dataset page and answers the property definition batch with `lookup`.
-    fn serve(lookup: (u16, Value)) -> (String, Captured) {
+    fn serve(page: &Value, lookup: (u16, Value)) -> (String, Captured) {
         use std::io::Write as _;
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback port binds");
         let endpoint = format!("http://{}", listener.local_addr().expect("listener has address"));
         listener.set_nonblocking(true).expect("listener is nonblocking");
-        let page = contract_page().to_string();
+        let page = page.to_string();
         let (status, lookup) = lookup;
         let lookup = lookup.to_string();
         let (sent, requests) = std::sync::mpsc::channel();
@@ -190,7 +219,11 @@ mod tests {
     }
 
     fn load(policy: Option<StructuredPropertyPolicy>, lookup: (u16, Value)) -> Served {
-        let (endpoint, requests) = serve(lookup);
+        load_page(&contract_page(), policy, lookup)
+    }
+
+    fn load_page(page: &Value, policy: Option<StructuredPropertyPolicy>, lookup: (u16, Value)) -> Served {
+        let (endpoint, requests) = serve(page, lookup);
         let reader = HttpAspectReader::new(
             Endpoint::parse(&endpoint).expect("loopback endpoint parses"),
             String::from("sutura"),
@@ -331,6 +364,69 @@ mod tests {
             properties[3].1,
             ["[truncated] 1 more structured properties omitted: model cap reached"]
         );
+    }
+
+    #[test]
+    fn a_deny_on_a_qualified_name_removes_a_property_keyed_by_an_opaque_urn() {
+        let served = load_page(
+            &keyed_page(),
+            Some(policy(&[], &["io.contract.owner_team"], 1024, 8 * 1024)),
+            (200, keyed_definitions()),
+        );
+        assert_eq!(served.names(), ["Tier"], "{:?}", served.names());
+        assert!(!served.model.to_string().contains("data-platform"), "{}", served.model);
+    }
+
+    #[test]
+    fn an_allow_on_a_qualified_name_serves_a_property_keyed_by_an_opaque_urn() {
+        let served = load_page(
+            &keyed_page(),
+            Some(policy(&["io.contract.owner_team"], &[], 1024, 8 * 1024)),
+            (200, keyed_definitions()),
+        );
+        assert_eq!(served.names(), ["Owner team"], "{:?}", served.names());
+    }
+
+    #[test]
+    fn a_property_whose_definition_names_nothing_is_withheld_only_when_a_list_is_set() {
+        let withheld = load_page(
+            &keyed_page(),
+            Some(policy(&[], &["io.contract.other"], 1024, 8 * 1024)),
+            (200, keyed_definitions()),
+        );
+        assert_eq!(withheld.names(), ["Owner team", "Tier"], "{:?}", withheld.names());
+        assert!(!withheld.model.to_string().contains("hidden"), "{}", withheld.model);
+
+        let unlisted = load_page(
+            &keyed_page(),
+            Some(StructuredPropertyPolicy::default()),
+            (200, keyed_definitions()),
+        );
+        assert_eq!(
+            unlisted.names(),
+            ["Owner team", "Tier", "c01e7a55-9d3b-4f6a-8e21-7b4d2a9f0c63"],
+            "{:?}",
+            unlisted.names()
+        );
+    }
+
+    #[test]
+    fn a_property_with_many_values_is_bounded_by_the_model_cap_not_by_its_count() {
+        let values = (0..40)
+            .map(|index| json!({ "string": format!("{index:02}{}", "v".repeat(58)) }))
+            .collect::<Vec<_>>();
+        let page = page_of(&[json!({ "propertyUrn": "urn:li:structuredProperty:io.contract.tags", "values": values })]);
+        let definitions = json!([{ "urn": "urn:li:structuredProperty:io.contract.tags", "propertyDefinition": { "value": {
+            "qualifiedName": "io.contract.tags", "displayName": "Tags" } } }]);
+        let served = load_page(&page, Some(policy(&[], &[], 64, 100)), (200, definitions));
+        let properties = served.properties();
+        assert_eq!(properties.len(), 1, "{properties:?}");
+        let served_values = &properties[0].1;
+        assert_eq!(served_values.len(), 3, "{served_values:?}");
+        assert_eq!(served_values[0].len(), 60);
+        assert_eq!(served_values[1].len(), 40);
+        assert!(served_values[1].ends_with(TRUNCATED), "{served_values:?}");
+        assert_eq!(served_values[2], "[truncated] 38 more values omitted: model cap reached");
     }
 
     #[test]

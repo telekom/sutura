@@ -116,6 +116,21 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_key_into_a_model_the_caller_may_not_name_is_left_out() {
+        use crate::catalog::{ForeignKey, ModelFacets};
+
+        let bundle = lineage_bundle().expect("the lineage fixture builds");
+        let column = || vec![MetadataColumnName::parse("id").expect("a test column is a column")];
+        let key = |target: &str| ForeignKey::new(column(), ModelName::parse(target).expect("a test model is a model"), column());
+        let facets = ModelFacets::default().with_foreign_keys(vec![key("finance_ledger"), key("raw_orders")]);
+        let hidden = facets.visible_in(&ScopedView::granted_by(&bundle, GrantedAudiences::none()));
+        let targets: Vec<_> = hidden.foreign_keys().iter().map(|key| key.references().as_str()).collect();
+        assert_eq!(targets, ["raw_orders"]);
+        let open = facets.visible_in(&ScopedView::everything(&bundle));
+        assert_eq!(open.foreign_keys().len(), 2);
+    }
+
+    #[test]
     fn the_whole_bundle_view_is_told_every_name() {
         let bundle = lineage_bundle().expect("the lineage fixture builds");
         let (lineage, siblings) = orders(&ScopedView::everything(&bundle));

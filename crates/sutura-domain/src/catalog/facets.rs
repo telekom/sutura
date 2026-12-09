@@ -2,6 +2,7 @@
 //! the active data-quality incidents it carries, and the foreign keys it declares.
 
 use crate::model::{MetadataColumnName, ModelName};
+use crate::pinned::view::ScopedView;
 
 /// The closed set of incident types a catalog reports. A type a catalog invents is [`Self::Other`]:
 /// the served surface never carries a catalog-authored string for an incident.
@@ -158,6 +159,22 @@ impl ModelFacets {
     #[must_use]
     pub fn foreign_keys(&self) -> &[ForeignKey] {
         &self.foreign_keys
+    }
+
+    /// What `view`'s caller may be told: a foreign key into a model it may not name is left out,
+    /// target and columns both, the way a lineage edge reading from one is. Nothing says it was.
+    #[must_use]
+    pub fn visible_in(&self, view: &ScopedView<'_>) -> Self {
+        Self {
+            domains: self.domains.clone(),
+            active_incidents: self.active_incidents.clone(),
+            foreign_keys: self
+                .foreign_keys
+                .iter()
+                .filter(|key| view.may_name(key.references()))
+                .cloned()
+                .collect(),
+        }
     }
 }
 

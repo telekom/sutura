@@ -18,7 +18,7 @@ pub const MAX_CUSTOM_PROPERTIES: usize = 64;
 /// The longest custom property key kept; a longer one is counted as omitted.
 pub const MAX_CUSTOM_PROPERTY_KEY_BYTES: usize = 256;
 
-/// What a custom property value or a container description is cut to.
+/// What a custom property value, a container description or a container name is cut to.
 pub const MAX_FACET_TEXT_BYTES: usize = 1024;
 
 /// A declared `catalogs[].max_view_definition_bytes`, parsed once so every later read is infallible.
@@ -200,7 +200,7 @@ pub struct ContainerRef {
 impl ContainerRef {
     #[must_use]
     pub fn new(urn: String, name: Option<String>, description: Option<&str>) -> Self {
-        let name = name.unwrap_or_else(|| urn.clone());
+        let name = bounded(&name.unwrap_or_else(|| urn.clone()), MAX_FACET_TEXT_BYTES).0;
         let description = description.map(|text| bounded(text, MAX_FACET_TEXT_BYTES).0);
         Self { urn, name, description }
     }
@@ -293,7 +293,8 @@ impl ViewFacets {
     }
 
     /// What a caller not shown catalog prose may still see: what kind of object this is and where
-    /// it sits, never SQL text, property values or container descriptions.
+    /// it sits, never SQL text, property values, container descriptions or container display names -
+    /// a container is named by its urn, the same as one the source could not resolve.
     #[must_use]
     pub fn without_prose(&self) -> Self {
         Self {
@@ -309,7 +310,7 @@ impl ViewFacets {
                 .iter()
                 .map(|container| ContainerRef {
                     urn: container.urn.clone(),
-                    name: container.name.clone(),
+                    name: container.urn.clone(),
                     description: None,
                 })
                 .collect(),

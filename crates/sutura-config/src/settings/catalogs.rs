@@ -518,6 +518,14 @@ fn refuse_datahub_only_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
         ("max_view_definition_bytes", raw.max_view_definition_bytes.is_some()),
         ("custom_properties", raw.custom_properties.is_some()),
         ("containers", raw.containers.is_some()),
+        ("structured_properties", raw.structured_properties.is_some()),
+        ("structured_property_allow", raw.structured_property_allow.is_some()),
+        ("structured_property_deny", raw.structured_property_deny.is_some()),
+        ("max_structured_property_bytes", raw.max_structured_property_bytes.is_some()),
+        (
+            "max_structured_property_model_bytes",
+            raw.max_structured_property_model_bytes.is_some(),
+        ),
     ];
     if let Some((key, _)) = scope.into_iter().find(|&(_, written)| written) {
         return Err(SettingsError::Catalog {

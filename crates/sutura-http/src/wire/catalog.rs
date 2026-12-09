@@ -468,7 +468,7 @@ fn discovery_model_body(
         },
         view_facets: ViewFacetsBody::of(model.view_facets(), quoted),
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
-        facets: facets::FacetsBody::of(model.facets(), quoted),
+        facets: facets::FacetsBody::of(&model.facets().visible_in(view), quoted),
         columns,
     })
 }

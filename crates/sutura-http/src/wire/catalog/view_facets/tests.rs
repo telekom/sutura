@@ -29,6 +29,6 @@ fn omitted_prose_keeps_the_kind_and_the_place_but_serves_no_text() {
     assert_eq!(model["subtypes"], serde_json::json!(["View"]));
     assert_eq!(model["view"], serde_json::json!({"language":"SQL","materialized":false}));
     assert!(model.get("custom_properties").is_none(), "{model}");
-    assert_eq!(model["containers"][0]["name"], "marts");
+    assert_eq!(model["containers"][0]["name"], "urn:li:container:marts", "{model}");
     assert!(model["containers"][0].get("description").is_none(), "{model}");
 }

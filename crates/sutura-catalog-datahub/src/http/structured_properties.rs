@@ -98,8 +98,8 @@ pub(super) fn read_definitions(reader: &HttpAspectReader, budget: Budget, urns: 
 
 /// Whether the policy serves a property. A deny matches the urn, its key, the qualified name and
 /// the display name; an allow matches only the first three, which identify a property. A property
-/// whose definition could not be read is withheld whenever either list is set, since a name that
-/// is not known cannot be shown to avoid the deny list.
+/// whose definition gives no qualified name is withheld whenever either list is set: a deny list is
+/// written in qualified names, so one this cannot read is one it cannot check.
 fn served(policy: &StructuredPropertyPolicy, urn: &str, definition: Option<&Definition>) -> bool {
     let qualified = definition
         .and_then(|definition| definition.qualified.as_ref())
@@ -116,7 +116,7 @@ fn served(policy: &StructuredPropertyPolicy, urn: &str, definition: Option<&Defi
     {
         return false;
     }
-    if definition.is_none() && policy.is_narrowed() {
+    if qualified.is_none() && policy.is_narrowed() {
         return false;
     }
     identities.into_iter().flatten().any(|name| policy.allows(name))
@@ -156,8 +156,10 @@ fn text(value: &Value) -> Option<String> {
     }
 }
 
-/// Applies both byte caps. A cut value ends in [`TRUNCATED`]; once the model cap is spent the
-/// properties still waiting are replaced by one entry that counts them.
+/// Applies both byte caps over the value text a model serves. A cut value ends in [`TRUNCATED`]. When
+/// the model cap leaves no room for a marked cut, the property's remaining values become one marker
+/// that counts them and the budget is spent, so the properties still waiting become one entry that
+/// counts them. The value text served is at most the model cap, plus those two markers.
 fn bound(properties: Vec<Named>, policy: &StructuredPropertyPolicy) -> Vec<StructuredProperty> {
     let total = properties.len();
     let mut used = 0_usize;
@@ -175,16 +177,28 @@ fn bound(properties: Vec<Named>, policy: &StructuredPropertyPolicy) -> Vec<Struc
             }));
             break;
         }
-        let values = values
-            .iter()
-            .map(|value| {
-                let limit = policy.max_value_bytes().min(policy.max_model_bytes().saturating_sub(used));
-                let cut = truncate(value, limit);
-                used = used.saturating_add(cut.len());
-                cut
-            })
-            .collect();
-        bounded.push(StructuredProperty::new(name, values));
+        bounded.push(StructuredProperty::new(name, bound_values(&values, policy, &mut used)));
+    }
+    bounded
+}
+
+/// One property's values under the budget left in `used`, which each kept value adds to.
+fn bound_values(values: &[String], policy: &StructuredPropertyPolicy, used: &mut usize) -> Vec<String> {
+    let total = values.len();
+    let mut bounded = Vec::with_capacity(total);
+    for (index, value) in values.iter().enumerate() {
+        let room = policy.max_value_bytes().min(policy.max_model_bytes().saturating_sub(*used));
+        if value.len() > room && room < TRUNCATED.len() {
+            *used = policy.max_model_bytes();
+            bounded.push(format!(
+                "[truncated] {} more values omitted: model cap reached",
+                total.saturating_sub(index)
+            ));
+            break;
+        }
+        let cut = truncate(value, room);
+        *used = used.saturating_add(cut.len());
+        bounded.push(cut);
     }
     bounded
 }

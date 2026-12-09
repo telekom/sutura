@@ -316,6 +316,7 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             owners: Vec<String>,
             #[serde(default)]
             facets: DatasetFacets,
+            #[serde(default)]
             structured_properties: Vec<StructuredProperty>,
         }
         let raw = Raw::deserialize(deserializer)?;

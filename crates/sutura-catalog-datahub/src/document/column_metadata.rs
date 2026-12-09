@@ -6,9 +6,10 @@ use serde::Deserialize;
 /// `nativeDataType`, description, tag URNs, and whether the field admits null.
 ///
 /// A canonical, flat shape rather than `DataHub`'s own tagged `SchemaFieldDataType` union - the
-/// same simplification [`DatasetAspect`] already makes for the aspect as a whole, and the reason is
-/// the same: a real `nativeDataType` is already the flat string a dictionary's own `data_type`
-/// would be (`"VARCHAR(255)"`, `"BIGINT"`), so nothing here needs the union to read it.
+/// same simplification [`DatasetAspect`](super::DatasetAspect) already makes for the aspect as a
+/// whole, and the reason is the same: a real `nativeDataType` is already the flat string a
+/// dictionary's own `data_type` would be (`"VARCHAR(255)"`, `"BIGINT"`), so nothing here needs the
+/// union to read it.
 ///
 /// Kept separate from other adapters' column metadata because this is the `DataHub` wire shape.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
