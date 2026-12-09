@@ -961,7 +961,8 @@ fn open_one_datahub_catalog(
     let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader)
         .with_dataset_query(dataset_query)
         .with_dataset_scope(filters.clone(), settings.platform_scope().clone())
-        .with_owner_types(settings.owners().0, settings.owners().1);
+        .with_owner_types(settings.owners().0, settings.owners().1)
+        .with_links(settings.served_links().lineage(), settings.served_links().siblings());
     log_definitions_bound(settings);
     let catalog =
         sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)

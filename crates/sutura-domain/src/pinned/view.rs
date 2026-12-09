@@ -108,6 +108,17 @@ impl<'a> ScopedView<'a> {
         self.visible_model(model).then_some(model)
     }
 
+    /// Whether this caller may be told `name`: false only for a model this bundle declares and this
+    /// caller may not see. A name the bundle does not declare is outside the loaded scope and
+    /// discloses nothing it holds.
+    #[must_use]
+    pub fn may_name(&self, name: &ModelName) -> bool {
+        self.pinned
+            .definitions()
+            .model(name)
+            .is_none_or(|model| self.visible_model(model))
+    }
+
     /// Models with an explicit audience visible to this caller. A whole-bundle view sees all.
     pub fn models(&self) -> impl Iterator<Item = &'a Model> + '_ {
         self.pinned

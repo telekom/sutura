@@ -13,6 +13,7 @@ use sutura_app::catalog_budget::{
     MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, MalformedNamesCursor, NamesCursor, fill_to_budget, omission_reserve,
 };
 use sutura_app::prompt::CatalogProse;
+use sutura_domain::catalog::{Lineage, Siblings};
 use sutura_domain::model::{Grain, MetricName, ModelName};
 use sutura_domain::pinned::view::ScopedView;
 
@@ -271,7 +272,7 @@ impl CatalogBody {
             + serde_json::to_string(&knowledge).map_or(0, |text| text.len());
         let mut discovery_model = model
             .and_then(|name| view.model(name))
-            .and_then(|model| discovery_model_body(model, quoted));
+            .and_then(|model| discovery_model_body(model, quoted, view));
         let discovery_model_omitted = discovery_model.as_ref().is_some_and(|body| {
             base_fixed_cost + serde_json::to_vec(body).map_or(0, |bytes| bytes.len()) + 64 > MAX_CATALOG_LISTING_BYTES
         });
@@ -364,6 +365,12 @@ pub struct DiscoveryModelBody {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(skip_serializing_if = "Lineage::is_empty")]
+    #[schema(value_type = Object)]
+    lineage: Lineage,
+    #[serde(skip_serializing_if = "Siblings::is_empty")]
+    #[schema(value_type = Object)]
+    siblings: Siblings,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     columns: Vec<DiscoveryColumnBody>,
@@ -383,7 +390,11 @@ pub struct DiscoveryColumnBody {
     description: Option<String>,
 }
 
-fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> Option<DiscoveryModelBody> {
+fn discovery_model_body(
+    model: &sutura_domain::catalog::Model,
+    quoted: bool,
+    view: &ScopedView<'_>,
+) -> Option<DiscoveryModelBody> {
     let dataset = model.metadata_name()?;
     let columns = model
         .columns()
@@ -420,6 +431,8 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
             .collect(),
         terms: if quoted { model.terms().to_vec() } else { Vec::new() },
         owners: if quoted { model.owners().to_vec() } else { Vec::new() },
+        lineage: model.lineage().visible_in(view),
+        siblings: model.siblings().visible_in(view),
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
         columns,
     })
@@ -933,3 +946,7 @@ mod tests {
 #[cfg(test)]
 #[path = "catalog/discovery_tests.rs"]
 mod discovery_tests;
+
+#[cfg(test)]
+#[path = "catalog/lineage_tests.rs"]
+mod lineage_tests;

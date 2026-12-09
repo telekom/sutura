@@ -32,6 +32,14 @@ mod datahub_platform;
 mod discovery_fixture;
 #[cfg(feature = "fixtures")]
 pub use discovery_fixture::metadata_bundle;
+#[cfg(feature = "fixtures")]
+mod lineage_fixture;
+#[cfg(feature = "fixtures")]
+pub use lineage_fixture::lineage_bundle;
+mod lineage;
+pub use lineage::{
+    ColumnLineage, Confidence, InvalidConfidence, Lineage, LineageField, LineageKind, Sibling, Siblings, UpstreamModel,
+};
 mod metric;
 mod pattern;
 mod platform_instance;
@@ -276,6 +284,10 @@ pub struct Model {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(skip_serializing_if = "Lineage::is_empty")]
+    lineage: Lineage,
+    #[serde(skip_serializing_if = "Siblings::is_empty")]
+    siblings: Siblings,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]
     audience: Option<Audience>,
@@ -335,6 +347,8 @@ impl Model {
             tags: BTreeSet::new(),
             terms: Vec::new(),
             owners: Vec::new(),
+            lineage: Lineage::default(),
+            siblings: Siblings::default(),
             description,
             audience: None,
         }
@@ -410,6 +424,25 @@ impl Model {
         self.terms = terms.into_iter().collect();
         self.owners = owners.into_iter().collect();
         self
+    }
+
+    /// Declares what this model is derived from and which models hold the same data. Descriptive
+    /// only - see [`Lineage`].
+    #[must_use]
+    pub fn with_lineage(mut self, lineage: Lineage, siblings: Siblings) -> Self {
+        self.lineage = lineage;
+        self.siblings = siblings;
+        self
+    }
+
+    #[must_use]
+    pub const fn lineage(&self) -> &Lineage {
+        &self.lineage
+    }
+
+    #[must_use]
+    pub const fn siblings(&self) -> &Siblings {
+        &self.siblings
     }
 
     #[must_use]

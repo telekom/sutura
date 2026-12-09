@@ -274,6 +274,7 @@ pub struct HttpAspectReader {
     dataset_filters: crate::scope::ScopeFilters,
     dataset_platform_scope: DatasetPlatformScope,
     owner_policy: (bool, bool),
+    links: lineage::LinkPolicy,
 }
 
 impl HttpAspectReader {
@@ -335,6 +336,7 @@ impl HttpAspectReader {
             dataset_filters: crate::scope::ScopeFilters::empty(),
             dataset_platform_scope: DatasetPlatformScope::new(),
             owner_policy: (true, true),
+            links: lineage::LinkPolicy::ALL,
         }
     }
 
@@ -366,6 +368,14 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_owner_types(mut self, users: bool, groups: bool) -> Self {
         self.owner_policy = (users, groups);
+        self
+    }
+
+    /// Whether `upstreamLineage` and `siblings` are read at all. Both are on until a deployment
+    /// switches one off.
+    #[must_use]
+    pub const fn with_links(mut self, lineage: bool, siblings: bool) -> Self {
+        self.links = lineage::LinkPolicy { lineage, siblings };
         self
     }
 
@@ -682,6 +692,12 @@ impl HttpAspectReader {
         if self.owner_policy.0 || self.owner_policy.1 {
             aspects.push("ownership");
         }
+        if self.links.lineage {
+            aspects.push("upstreamLineage");
+        }
+        if self.links.siblings {
+            aspects.push("siblings");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -753,7 +769,8 @@ impl HttpAspectReader {
                         &profiles,
                         skips,
                     );
-                    datasets.push(dataset);
+                    let (upstreams, siblings) = lineage::read(entity, &dataset, self.links, strict, skips)?;
+                    datasets.push(dataset.with_lineage(upstreams, siblings));
                 }
             }
             Ok(())
@@ -891,6 +908,7 @@ impl AspectReader for HttpAspectReader {
 }
 
 mod harvest;
+mod lineage;
 use harvest::{harvest_dataset_named, harvest_metric, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]

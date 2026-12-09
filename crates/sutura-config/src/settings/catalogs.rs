@@ -167,6 +167,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_source_identifier_dialects(source_identifier_dialects)
                     .with_datahub_metadata_only(raw_catalog.metadata_only)
                     .with_datahub_owners(owners)
+                    .with_datahub_links(parse_links(raw_catalog))
                     .with_datahub_audience(audience)
                     .with_datahub_platform_scope(platform_scope)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
@@ -485,8 +486,8 @@ fn parse_environment_tokens(
 }
 
 /// Refuses a datahub-only scope or search filter key (`environments`, `exclude_environments`,
-/// `urn_prefixes`, `exclude_urn_prefixes`, `domains`, `exclude_domains`, `tags`, `exclude_tags`)
-/// on a catalog of another kind - `#2138` part c and `#2144`, the same shape as
+/// `urn_prefixes`, `exclude_urn_prefixes`, `domains`, `exclude_domains`, `tags`, `exclude_tags`,
+/// `lineage`, `siblings`) on a catalog of another kind - `#2138` part c and `#2144`, the same shape as
 /// [`refuse_rdbms_keys`].
 fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
     let written = [
@@ -498,6 +499,8 @@ fn refuse_scope_filter_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
         ("exclude_domains", raw.exclude_domains.is_some()),
         ("tags", raw.tags.is_some()),
         ("exclude_tags", raw.exclude_tags.is_some()),
+        ("lineage", raw.lineage.is_some()),
+        ("siblings", raw.siblings.is_some()),
     ];
     match written.into_iter().find(|&(_, written)| written) {
         Some((key, _)) => Err(SettingsError::Catalog {
@@ -522,6 +525,11 @@ fn parse_owner_policy(name: &SourceName, value: Option<&str>) -> Result<crate::c
             reason: reason.to_string(),
         },
     })
+}
+
+/// `lineage` and `siblings`, each on unless written `false`.
+fn parse_links(raw: &RawCatalog) -> crate::catalog::LinkPolicy {
+    crate::catalog::LinkPolicy::new(raw.lineage.unwrap_or(true), raw.siblings.unwrap_or(true))
 }
 
 fn parse_domain_urns(name: &SourceName, key: &'static str, written: Option<&[String]>) -> Result<Vec<DomainUrn>, SettingsError> {

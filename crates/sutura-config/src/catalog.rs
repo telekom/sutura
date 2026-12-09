@@ -16,10 +16,12 @@ use sutura_domain::pinned::DefinitionVersion;
 
 mod collection;
 mod invalid;
+mod links;
 mod owner_policy;
 mod platform_scope;
 pub use collection::Catalogs;
 pub use invalid::InvalidCatalogSettings;
+pub use links::LinkPolicy;
 pub use owner_policy::{InvalidOwnerPolicy, OwnerPolicy};
 pub use platform_scope::{InvalidPlatformScope, PlatformScope};
 pub mod domain_tag;
@@ -222,6 +224,7 @@ pub struct CatalogSettings {
     /// `DataHub` models are discoverable but cannot be planned for execution.
     metadata_only: bool,
     owners: OwnerPolicy,
+    links: LinkPolicy,
     /// Explicit catalog-wide visibility for discovered `DataHub` models. Absence stays invisible
     /// to caller-scoped views; it never becomes `open` implicitly.
     audience: Option<Audience>,
@@ -350,6 +353,7 @@ impl CatalogSettings {
             metric_property: None,
             metadata_only: false,
             owners: OwnerPolicy::Full,
+            links: LinkPolicy::new(true, true),
             audience: None,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
@@ -505,6 +509,27 @@ impl CatalogSettings {
     pub const fn with_datahub_owners(mut self, owners: OwnerPolicy) -> Self {
         self.owners = owners;
         self
+    }
+
+    /// Which of `upstreamLineage` and `siblings` this catalog serves, both by default.
+    #[must_use]
+    pub const fn with_datahub_links(mut self, links: LinkPolicy) -> Self {
+        self.links = links;
+        self
+    }
+
+    pub const fn links(&self) -> LinkPolicy {
+        self.links
+    }
+
+    /// What the reader asks `DataHub` for: both aspects feed only a `metadata_only` catalog's
+    /// models, so any other catalog asks for neither.
+    pub const fn served_links(&self) -> LinkPolicy {
+        if self.metadata_only {
+            self.links
+        } else {
+            LinkPolicy::new(false, false)
+        }
     }
 
     pub const fn owners(&self) -> (bool, bool) {
