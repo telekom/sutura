@@ -85,15 +85,20 @@ fn a_model_lookup_carries_lineage_and_siblings_without_naming_a_withheld_model()
         served["siblings"],
         serde_json::json!({"primary": true, "members": [{"model": "raw_orders", "platform": "bigquery"}]})
     );
+    assert_eq!(
+        served["foreign_keys"],
+        serde_json::json!([{"columns": ["id"], "references": "raw_orders", "referenced_columns": ["id"]}])
+    );
     assert!(!served.to_string().contains("finance_ledger"), "{served}");
 }
 
 #[test]
-fn the_whole_bundle_view_names_every_upstream_and_sibling() {
+fn the_whole_bundle_view_names_every_upstream_sibling_and_key() {
     let bundle = lineage_bundle().expect("the lineage fixture builds");
     let served = discovery_model(&ScopedView::everything(&bundle));
     assert_eq!(served["lineage"]["upstreams"].as_array().map(Vec::len), Some(3));
     assert_eq!(served["siblings"]["members"].as_array().map(Vec::len), Some(2));
+    assert_eq!(served["foreign_keys"].as_array().map(Vec::len), Some(2));
 }
 
 fn discovery_json(prose: sutura_config::CatalogProse) -> serde_json::Value {

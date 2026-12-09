@@ -36,6 +36,13 @@ fn facets_are_listed_and_rendered_as_untrusted_prose_when_prose_is_quoted() {
     assert_eq!(json["models"][0]["subtypes"][0], "View");
     assert_eq!(json["models"][0]["view"]["definition"]["text"], "select 1");
     assert_eq!(json["models"][0]["containers"][0]["name"], "marts");
+    assert_eq!(json["models"][0]["domains"][0], "Finance");
+    assert_eq!(
+        json["models"][0]["active_incidents"][0],
+        serde_json::json!({"kind": "freshness", "count": 2})
+    );
+    assert_eq!(json["models"][0]["columns"][0]["primary_key"], true);
+    assert_eq!(json["models"][0]["columns"][0]["nullable"], false);
     let text = quoted.as_text();
     assert!(
         text.contains("view definition (untrusted catalog prose):\n> select 1"),
@@ -45,6 +52,9 @@ fn facets_are_listed_and_rendered_as_untrusted_prose_when_prose_is_quoted() {
         text.contains("containers, outermost first (untrusted catalog prose):\n> marts"),
         "{text}"
     );
+    assert!(text.contains("domains (untrusted catalog prose):\n> Finance"), "{text}");
+    assert!(text.contains("active incidents: 2 freshness"), "{text}");
+    assert!(text.contains("column \"customer.id\" primary key not null"), "{text}");
 }
 
 #[test]
@@ -57,9 +67,16 @@ fn facets_keep_the_kind_but_carry_no_text_when_prose_is_omitted() {
     assert!(json["models"][0]["view"].get("definition").is_none(), "{json}");
     assert!(json["models"][0].get("custom_properties").is_none(), "{json}");
     assert_eq!(json["models"][0]["containers"][0]["name"], "urn:li:container:marts", "{json}");
+    assert!(json["models"][0].get("domains").is_none(), "{json}");
+    assert_eq!(json["models"][0]["active_incidents"][0]["count"], 2, "{json}");
+    assert_eq!(json["models"][0]["columns"][0]["primary_key"], true, "{json}");
+    assert_eq!(json["models"][0]["columns"][0]["nullable"], false, "{json}");
     let text = omitted.as_text();
     assert!(!text.contains("view definition"), "{text}");
     assert!(!text.contains("> marts"), "{text}");
+    assert!(!text.contains("Finance"), "{text}");
+    assert!(text.contains("active incidents: 2 freshness"), "{text}");
+    assert!(text.contains("column \"customer.id\" primary key not null"), "{text}");
 }
 
 #[test]
@@ -122,6 +139,11 @@ fn a_listed_model_carries_its_lineage_and_siblings_without_naming_a_withheld_mod
         "{text}"
     );
     assert!(text.contains("siblings (primary): raw_orders (bigquery)"), "{text}");
+    assert_eq!(
+        model["foreign_keys"],
+        serde_json::json!([{"columns": ["id"], "references": "raw_orders", "referenced_columns": ["id"]}])
+    );
+    assert!(text.contains("foreign key ([\"id\"]) -> raw_orders ([\"id\"])"), "{text}");
     assert!(
         !text.contains("finance_ledger") && !model.to_string().contains("finance_ledger"),
         "{text}"
@@ -129,10 +151,11 @@ fn a_listed_model_carries_its_lineage_and_siblings_without_naming_a_withheld_mod
 }
 
 #[test]
-fn the_whole_bundle_view_names_every_upstream_and_sibling() {
+fn the_whole_bundle_view_names_every_upstream_sibling_and_key() {
     let bundle = lineage_bundle().expect("the lineage fixture builds");
     let (model, text) = orders(&ScopedView::everything(&bundle));
     assert_eq!(model["lineage"]["upstreams"].as_array().map(Vec::len), Some(3));
     assert_eq!(model["siblings"]["members"].as_array().map(Vec::len), Some(2));
+    assert_eq!(model["foreign_keys"].as_array().map(Vec::len), Some(2));
     assert!(text.contains("upstream finance_ledger (view)"), "{text}");
 }

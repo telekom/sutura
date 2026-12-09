@@ -53,14 +53,16 @@ and these keys. It requires `dir` and `data_dir`, but does not read them.
 | `custom_properties`         | bool    | `true`    | Serve `datasetProperties.customProperties` as a string map: at most 64 entries, keys up to 256 bytes, values cut to 1024 bytes with a marker. Entries past the count or key limit are counted in `custom_properties_omitted`; an entry whose key or value is not text is left out, uncounted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `containers`                | bool    | `true`    | Resolve and serve the container chain (project, database, schema), outermost first, through `batchGet` of `containerProperties`. A container that cannot be resolved is named by its urn.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
-All eight scope filter keys and the four facet keys (`view_definitions`, `max_view_definition_bytes`,
-`custom_properties`, `containers`) are read only when `kind: datahub`; written on any other catalog kind,
-startup refuses, naming the catalog and the key.
+These keys are read only when `kind: datahub`; written on any other catalog kind, startup refuses, naming
+the catalog and the key: `environments`, `exclude_environments`, `urn_prefixes`, `exclude_urn_prefixes`,
+`domains`, `exclude_domains`, `tags`, `exclude_tags`, `serve_domains`, `incidents`, `lineage`, `siblings`,
+`view_definitions`, `max_view_definition_bytes`, `custom_properties`, `containers`, `structured_properties`,
+`structured_property_allow`, `structured_property_deny`, `max_structured_property_bytes` and
+`max_structured_property_model_bytes`.
 
 A metadata-only model's columns carry `nullable` and `primary_key` (from `isPartOfKey` and
 `schemaMetadata.primaryKeys`). `foreign_keys` lists the schema's foreign keys whose referenced dataset
 is also a loaded model; it is discovery evidence, and no join type or relationship is inferred from it.
-`serve_domains` and `incidents` are read only when `kind: datahub`.
 
 **`platforms`, `environments`/`exclude_environments` and `domains`/`exclude_domains`/`tags`/`exclude_tags`
 are pushed into the `dataset` entity list's server-side search query** - a dataset they exclude is
