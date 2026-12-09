@@ -386,9 +386,9 @@ impl Definitions {
         let mut relationship_map: BTreeMap<RelationshipName, Relationship> = BTreeMap::new();
         for relationship in relationships {
             Self::check_relationship(&model_map, &relationship)?;
-            if let Some(existing) = relationship_map.insert(relationship.name.clone(), relationship) {
+            if let Some(existing) = relationship_map.insert(relationship.name().clone(), relationship) {
                 return Err(InconsistentDefinitions::DuplicateRelationship {
-                    relationship: existing.name,
+                    relationship: existing.name().clone(),
                 });
             }
         }
@@ -468,21 +468,21 @@ impl Definitions {
     ) -> Result<(), InconsistentDefinitions> {
         let from =
             models
-                .get(&relationship.origin_model)
+                .get(relationship.origin_model())
                 .ok_or_else(|| InconsistentDefinitions::RelationshipFromUnknownModel {
-                    relationship: relationship.name.clone(),
-                    model: relationship.origin_model.clone(),
+                    relationship: relationship.name().clone(),
+                    model: relationship.origin_model().clone(),
                 })?;
         let to = models
-            .get(&relationship.target_model)
+            .get(relationship.target_model())
             .ok_or_else(|| InconsistentDefinitions::RelationshipToUnknownModel {
-                relationship: relationship.name.clone(),
-                model: relationship.target_model.clone(),
+                relationship: relationship.name().clone(),
+                model: relationship.target_model().clone(),
             })?;
         for model in [from, to] {
             if model.table().as_object_key().is_some() {
                 return Err(InconsistentDefinitions::RelationshipObjectStoreModel {
-                    relationship: relationship.name.clone(),
+                    relationship: relationship.name().clone(),
                     model: model.name.clone(),
                 });
             }
@@ -496,7 +496,7 @@ impl Definitions {
             for (model, column) in [(from, from_column), (to, to_column)] {
                 if !model.has_column(column) {
                     return Err(InconsistentDefinitions::RelationshipUnknownColumn {
-                        relationship: relationship.name.clone(),
+                        relationship: relationship.name().clone(),
                         model: model.name.clone(),
                         column: column.clone(),
                     });
@@ -507,7 +507,7 @@ impl Definitions {
             && comparison_contradicted(declared, relationship, from, to)
         {
             return Err(InconsistentDefinitions::RelationshipComparisonContradicted {
-                relationship: relationship.name.clone(),
+                relationship: relationship.name().clone(),
                 declared,
             });
         }
@@ -698,7 +698,7 @@ impl Definitions {
                         dimension: dimension.name.clone(),
                         relationship: name.clone(),
                     })?;
-                if relationship.origin_model != owning.name {
+                if relationship.origin_model() != &owning.name {
                     if hop == 0 {
                         return Err(InconsistentDefinitions::RelationshipNotFromMetricModel {
                             metric: metric.name.clone(),
@@ -722,7 +722,7 @@ impl Definitions {
                         relationship: name.clone(),
                     });
                 }
-                if relationship.join_type.may_duplicate_rows() {
+                if relationship.join_type().may_duplicate_rows() {
                     return Err(InconsistentDefinitions::JoinWouldDuplicateRows {
                         metric: metric.name.clone(),
                         dimension: dimension.name.clone(),
@@ -732,10 +732,10 @@ impl Definitions {
                 }
                 // A chain may cross a data system boundary at any hop, and as often as it likes: the
                 // plan counts each crossing as a lookup leg and refuses a question past the cap.
-                let target = models.get(&relationship.target_model).ok_or_else(|| {
+                let target = models.get(relationship.target_model()).ok_or_else(|| {
                     InconsistentDefinitions::RelationshipToUnknownModel {
                         relationship: name.clone(),
-                        model: relationship.target_model.clone(),
+                        model: relationship.target_model().clone(),
                     }
                 })?;
                 owning = target;

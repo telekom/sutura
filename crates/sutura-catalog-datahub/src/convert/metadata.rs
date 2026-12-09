@@ -123,7 +123,9 @@ pub(super) fn convert_metadata_table(
                         .and_then(document::ColumnMetadata::data_type)
                         .map(str::to_owned),
                 )
-                .with_terms(terms),
+                .with_terms(terms)
+                .with_nullable(field_metadata.and_then(document::ColumnMetadata::nullable))
+                .with_primary_key(dataset.primary_key().contains(raw)),
         );
     }
     Ok(Some(ModelTable::MetadataOnly {

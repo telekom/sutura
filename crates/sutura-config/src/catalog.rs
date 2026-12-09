@@ -10,16 +10,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub use sutura_domain::catalog::CatalogPrecedence;
-use sutura_domain::catalog::{Audience, DefinitionsByteBound, InvalidDefinitionsByteBound};
+use sutura_domain::catalog::{Audience, DefinitionsByteBound, InvalidDefinitionsByteBound, ViewFacetPolicy};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 mod collection;
+mod facet_policy;
 mod invalid;
+mod links;
 mod owner_policy;
 mod platform_scope;
 pub use collection::Catalogs;
+pub use facet_policy::FacetPolicy;
 pub use invalid::InvalidCatalogSettings;
+pub use links::LinkPolicy;
 pub use owner_policy::{InvalidOwnerPolicy, OwnerPolicy};
 pub use platform_scope::{InvalidPlatformScope, PlatformScope};
 pub mod domain_tag;
@@ -222,6 +226,11 @@ pub struct CatalogSettings {
     /// `DataHub` models are discoverable but cannot be planned for execution.
     metadata_only: bool,
     owners: OwnerPolicy,
+    facets: FacetPolicy,
+    view_facets: ViewFacetPolicy,
+    links: LinkPolicy,
+    /// `None` is `structured_properties: false`.
+    structured_properties: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
     /// Explicit catalog-wide visibility for discovered `DataHub` models. Absence stays invisible
     /// to caller-scoped views; it never becomes `open` implicitly.
     audience: Option<Audience>,
@@ -350,6 +359,10 @@ impl CatalogSettings {
             metric_property: None,
             metadata_only: false,
             owners: OwnerPolicy::Full,
+            facets: FacetPolicy::ALL,
+            view_facets: ViewFacetPolicy::ALL,
+            links: LinkPolicy::new(true, true),
+            structured_properties: Some(sutura_domain::catalog::StructuredPropertyPolicy::default()),
             audience: None,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
@@ -505,6 +518,60 @@ impl CatalogSettings {
     pub const fn with_datahub_owners(mut self, owners: OwnerPolicy) -> Self {
         self.owners = owners;
         self
+    }
+
+    #[must_use]
+    pub const fn with_datahub_facets(mut self, facets: FacetPolicy) -> Self {
+        self.facets = facets;
+        self
+    }
+
+    pub const fn facets(&self) -> FacetPolicy {
+        self.facets
+    }
+
+    #[must_use]
+    pub const fn with_datahub_view_facets(mut self, view_facets: ViewFacetPolicy) -> Self {
+        self.view_facets = view_facets;
+        self
+    }
+
+    pub const fn view_facets(&self) -> ViewFacetPolicy {
+        self.view_facets
+    }
+
+    /// Which of `upstreamLineage` and `siblings` this catalog serves, both by default.
+    #[must_use]
+    pub const fn with_datahub_links(mut self, links: LinkPolicy) -> Self {
+        self.links = links;
+        self
+    }
+
+    pub const fn links(&self) -> LinkPolicy {
+        self.links
+    }
+
+    /// What the reader asks `DataHub` for: both aspects feed only a `metadata_only` catalog's
+    /// models, so any other catalog asks for neither.
+    pub const fn served_links(&self) -> LinkPolicy {
+        if self.metadata_only {
+            self.links
+        } else {
+            LinkPolicy::new(false, false)
+        }
+    }
+
+    #[must_use]
+    pub fn with_datahub_structured_properties(
+        mut self,
+        policy: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
+    ) -> Self {
+        self.structured_properties = policy;
+        self
+    }
+
+    pub const fn structured_properties(&self) -> Option<&sutura_domain::catalog::StructuredPropertyPolicy> {
+        self.structured_properties.as_ref()
     }
 
     pub const fn owners(&self) -> (bool, bool) {

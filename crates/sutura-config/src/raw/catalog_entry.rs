@@ -62,6 +62,45 @@ pub(crate) struct RawCatalog {
     pub(crate) metadata_only: bool,
     #[serde(default)]
     pub(crate) owners: Option<String>,
+    /// `catalog.kind: datahub` only - serve each dataset's domain names. Absent means `true`. Named
+    /// apart from `domains`, which is the allow-list filter.
+    #[serde(default)]
+    pub(crate) serve_domains: Option<bool>,
+    /// `catalog.kind: datahub` only - serve each dataset's active incident counts. Absent means `true`.
+    #[serde(default)]
+    pub(crate) incidents: Option<bool>,
+    /// `catalog.kind: datahub` only - serve `upstreamLineage`. Absent means `true`;
+    /// `parse_catalogs` refuses the key on any other kind.
+    #[serde(default)]
+    pub(crate) lineage: Option<bool>,
+    /// `catalog.kind: datahub` only - serve `siblings`. Absent means `true`;
+    /// `parse_catalogs` refuses the key on any other kind.
+    #[serde(default)]
+    pub(crate) siblings: Option<bool>,
+    /// `catalog.kind: datahub` only - serve each dataset's structured properties. Absent is `true`.
+    #[serde(default)]
+    pub(crate) structured_properties: Option<bool>,
+    #[serde(default)]
+    pub(crate) structured_property_allow: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) structured_property_deny: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) max_structured_property_bytes: Option<usize>,
+    #[serde(default)]
+    pub(crate) max_structured_property_model_bytes: Option<usize>,
+    /// `catalog.kind: datahub` only: serve a view's SQL text. Absent is `true`.
+    #[serde(default)]
+    pub(crate) view_definitions: Option<bool>,
+    /// `catalog.kind: datahub` only: the bytes a served view definition is cut to. Absent is
+    /// `sutura_domain::catalog::DEFAULT_VIEW_DEFINITION_BYTES`.
+    #[serde(default)]
+    pub(crate) max_view_definition_bytes: Option<u64>,
+    /// `catalog.kind: datahub` only: serve `datasetProperties.customProperties`. Absent is `true`.
+    #[serde(default)]
+    pub(crate) custom_properties: Option<bool>,
+    /// `catalog.kind: datahub` only: resolve and serve a dataset's container chain. Absent is `true`.
+    #[serde(default)]
+    pub(crate) containers: Option<bool>,
     /// `catalog.kind: datahub` metadata-only search scope, independent of source bindings.
     #[serde(default, deserialize_with = "null_platform_scope_as_empty")]
     pub(crate) platform_scope: RawPlatformScope,

@@ -1,7 +1,10 @@
 //! Shared test fixture for discovery metadata on both transports.
 
 use crate::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use crate::catalog::{Column, Definitions, Description, Model};
+use crate::catalog::{
+    Column, ContainerRef, Definitions, Description, IncidentCount, IncidentKind, Model, ModelFacets, StructuredProperty,
+    StructuredPropertyName, ViewDefinition, ViewDefinitionCap, ViewFacet, ViewFacets,
+};
 use crate::knowledge::{Knowledge, KnowledgeCapabilities};
 use crate::model::{MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable, SourceName, TableName};
 use crate::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
@@ -11,6 +14,10 @@ type FixtureError = Box<dyn core::error::Error + Send + Sync>;
 /// A discovery-only model with nested fields and annotations.
 pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
     let source = SourceName::parse("metadata")?;
+    let contract = StructuredProperty::new(
+        StructuredPropertyName::parse("Contract status")?,
+        vec![String::from("ACTIVE")],
+    );
     let model = Model::discovery_only(
         ModelName::parse("orders")?,
         ModelTable::MetadataOnly {
@@ -21,7 +28,9 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
                     MetadataColumnName::parse("customer.id")?,
                     Some(String::from("Customer identifier.")),
                     vec![String::from("key")],
-                ),
+                )
+                .with_nullable(Some(false))
+                .with_primary_key(true),
                 MetadataColumn::new(
                     MetadataColumnName::parse("customer.address.city")?,
                     Some(String::from("Customer city.")),
@@ -33,7 +42,28 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
         Description::parse("Discovered orders.")?,
     )
     .with_discovery_annotations([String::from("Revenue")], Vec::<String>::new())
-    .with_tags([String::from("commerce")]);
+    .with_facets(
+        ModelFacets::default()
+            .with_domains(vec![String::from("Finance")])
+            .with_active_incidents(vec![IncidentCount::new(IncidentKind::Freshness, 2)]),
+    )
+    .with_structured_properties(vec![contract])
+    .with_tags([String::from("commerce")])
+    .with_view_facets(
+        ViewFacets::default()
+            .with_subtypes([String::from("View")])
+            .with_view(ViewFacet::new(
+                Some(String::from("SQL")),
+                false,
+                Some(ViewDefinition::bounded("select 1", ViewDefinitionCap::DEFAULT)),
+            ))
+            .with_custom_properties([(String::from("team"), String::from("orders"))])
+            .with_containers(vec![ContainerRef::new(
+                String::from("urn:li:container:marts"),
+                Some(String::from("marts")),
+                Some("The mart schema."),
+            )]),
+    );
     let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new())?;
     let capabilities = MetadataCapabilities::of(
         DefinitionCapabilities::of([DefinitionKind::Structure])
