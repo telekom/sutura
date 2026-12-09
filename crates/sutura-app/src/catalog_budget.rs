@@ -161,23 +161,23 @@ pub type PagedNames<T> = (Vec<T>, Option<String>);
 /// much one page may cost - so this closes the gap `fill_to_budget` alone leaves: an omission list
 /// over `MAX_OMITTED_NAMES` names long still cannot name the rest, but a caller that pages with
 /// `after` reaches every one of them.
-pub fn paged_names<T>(
+pub fn paged_names<T, N: AsRef<str>>(
     items: impl Iterator<Item = T>,
     after: Option<&str>,
     prefix: Option<&str>,
     budget: usize,
     cost: impl Fn(&T) -> usize,
-    name_of: impl Fn(&T) -> &str,
+    name_of: impl Fn(&T) -> N,
 ) -> PagedNames<T> {
     let candidates = items
-        .filter(|item| prefix.is_none_or(|prefix| name_of(item).starts_with(prefix)))
-        .filter(|item| after.is_none_or(|after| name_of(item) > after));
+        .filter(|item| prefix.is_none_or(|prefix| name_of(item).as_ref().starts_with(prefix)))
+        .filter(|item| after.is_none_or(|after| name_of(item).as_ref() > after));
     let mut included = Vec::new();
     let mut used = 0_usize;
     for item in candidates {
         let size = cost(&item);
         if !included.is_empty() && used.saturating_add(size) > budget {
-            let cursor = included.last().map(|item| name_of(item).to_owned());
+            let cursor = included.last().map(|item| name_of(item).as_ref().to_owned());
             return (included, cursor);
         }
         used = used.saturating_add(size);
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn paged_names_returns_a_cursor_only_while_more_remain() {
-        let (page, cursor) = paged_names(names(5).into_iter(), None, None, 1000, |_| 10, String::as_str);
+        let (page, cursor) = paged_names(names(5).into_iter(), None, None, 1000, |_| 10, String::clone);
         assert_eq!(page, names(5));
         assert_eq!(cursor, None, "every candidate fit - there is nothing left to page to");
     }
@@ -304,10 +304,10 @@ mod tests {
     #[test]
     fn paged_names_resumes_strictly_after_its_own_cursor() {
         let all = names(5);
-        let (first, cursor) = paged_names(all.clone().into_iter(), None, None, 25, |_| 10, String::as_str);
+        let (first, cursor) = paged_names(all.clone().into_iter(), None, None, 25, |_| 10, String::clone);
         assert_eq!(first, vec!["model_0000", "model_0001"]);
         let cursor = cursor.expect("two of five did not fit - a cursor must be returned");
-        let (second, cursor) = paged_names(all.into_iter(), Some(&cursor), None, 25, |_| 10, String::as_str);
+        let (second, cursor) = paged_names(all.into_iter(), Some(&cursor), None, 25, |_| 10, String::clone);
         assert_eq!(second, vec!["model_0002", "model_0003"]);
         assert!(cursor.is_some(), "one name is still left past this page");
     }
@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn paged_names_honours_a_prefix_filter() {
         let items = vec!["orders_a".to_owned(), "customers_a".to_owned(), "orders_b".to_owned()];
-        let (page, cursor) = paged_names(items.into_iter(), None, Some("orders_"), 1000, |_| 10, String::as_str);
+        let (page, cursor) = paged_names(items.into_iter(), None, Some("orders_"), 1000, |_| 10, String::clone);
         assert_eq!(page, vec!["orders_a", "orders_b"]);
         assert_eq!(cursor, None);
     }

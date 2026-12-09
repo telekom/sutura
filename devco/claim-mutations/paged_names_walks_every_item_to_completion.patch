@@ -3,9 +3,9 @@
 @@ -171,7 +171,7 @@
  ) -> PagedNames<T> {
      let candidates = items
-         .filter(|item| prefix.is_none_or(|prefix| name_of(item).starts_with(prefix)))
--        .filter(|item| after.is_none_or(|after| name_of(item) > after));
-+        .filter(|item| after.is_none_or(|after| name_of(item) >= after));
+         .filter(|item| prefix.is_none_or(|prefix| name_of(item).as_ref().starts_with(prefix)))
+-        .filter(|item| after.is_none_or(|after| name_of(item).as_ref() > after));
++        .filter(|item| after.is_none_or(|after| name_of(item).as_ref() >= after));
      let mut included = Vec::new();
      let mut used = 0_usize;
      for item in candidates {
