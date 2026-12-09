@@ -154,6 +154,7 @@ jobs:
   # Classification is cheap enough to run before the fast checks. The heavy jobs can start from
   # its outputs while hygiene and clippy still provide the required fast verdict.
   classify:
+    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
     runs-on: rust-mcp-16core
     timeout-minutes: 20
     permissions:
@@ -253,6 +254,7 @@ jobs:
 
   # The aggregate requires the fast verdict alongside the test results.
   identity-classify:
+    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
     runs-on: rust-mcp-16core
     timeout-minutes: 30
     permissions:
@@ -1813,15 +1815,16 @@ jobs:
             fi
             require "$@"
           }
-          require "fast checks" "$FAST_RESULT" true
           if [ "$RELEASE_PUSH" = true ]; then
             if [ "$RELEASE_RESULT" != success ]; then
               fail "release workflow did not publish this release: '$RELEASE_RESULT'"
             fi
+            require "fast checks" "$FAST_RESULT" false
             require ci "$CI_RESULT" false
             require "QA plan" "$PLAN_RESULT" false
             require QA "$QA_RESULT" false
           else
+            require "fast checks" "$FAST_RESULT" true
             require ci "$CI_RESULT" true
             require "QA plan" "$PLAN_RESULT" true
             require QA "$QA_RESULT" true
