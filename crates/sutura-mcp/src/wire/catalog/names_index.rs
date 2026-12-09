@@ -5,6 +5,7 @@ use sutura_app::prompt::CatalogProse;
 use sutura_domain::model::ModelName;
 use sutura_domain::pinned::view::ScopedView;
 
+use super::facets::FacetsContent;
 use super::{ColumnContent, JoinKeyContent, ModelContent, RelationshipContent};
 use crate::wire::prose::Carried;
 use crate::wire::{ProvenanceContent, bundle_content};
@@ -292,6 +293,7 @@ pub(super) fn physical_schema_candidates(
         model: &sutura_domain::catalog::Model,
         relationships: &mut BTreeMap<&ModelName, Vec<RelationshipContent>>,
         prose: CatalogProse,
+        view: &ScopedView<'_>,
     ) -> ModelContent {
         ModelContent {
             name: String::from(model.name().as_str()),
@@ -314,13 +316,28 @@ pub(super) fn physical_schema_candidates(
             } else {
                 Vec::new()
             },
+            lineage: model.lineage().visible_in(view),
+            siblings: model.siblings().visible_in(view),
+            structured_properties: if prose.is_quoted() {
+                model.structured_properties().to_vec()
+            } else {
+                Vec::new()
+            },
+            view_facets: if prose.is_quoted() {
+                model.view_facets().clone()
+            } else {
+                model.view_facets().without_prose()
+            },
             relationships: relationships.remove(model.name()).unwrap_or_default(),
+            facets: FacetsContent::of(&model.facets().visible_in(view), prose.is_quoted()),
             description: Carried::under(prose, model.description()),
             columns: model
                 .columns()
                 .map(|column| ColumnContent {
                     name: String::from(column.name().as_str()),
                     data_type: None,
+                    nullable: None,
+                    primary_key: false,
                     terms: Vec::new(),
                     description: Carried::under(prose, column.description()),
                     tags: Vec::new(),
@@ -328,6 +345,8 @@ pub(super) fn physical_schema_candidates(
                 .chain(model.metadata_columns().iter().map(|column| ColumnContent {
                     name: String::from(column.name().as_str()),
                     data_type: column.data_type().map(str::to_owned),
+                    nullable: column.nullable(),
+                    primary_key: column.is_primary_key(),
                     terms: if prose.is_quoted() {
                         column.terms().map(str::to_owned).collect()
                     } else {
@@ -369,12 +388,12 @@ pub(super) fn physical_schema_candidates(
         Some(name) => view
             .model(name)
             .into_iter()
-            .map(|model| content_of(model, &mut relationships, prose))
+            .map(|model| content_of(model, &mut relationships, prose, view))
             .collect(),
         None => view
             .models()
             .filter(|model| model_prefix.is_none_or(|prefix| model.name().as_str().starts_with(prefix)))
-            .map(|model| content_of(model, &mut relationships, prose))
+            .map(|model| content_of(model, &mut relationships, prose, view))
             .collect(),
     }
 }

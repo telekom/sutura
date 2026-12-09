@@ -182,6 +182,7 @@ pub(super) fn harvest_dataset_named(
             primary_key.push(Value::String(path.to_owned()));
         }
     }
+    super::facets::declared_primary_keys(entity, &columns, &mut primary_key);
     // Absent prose is an empty description rather than a refusal: `datasetProperties` may be absent
     // on a dataset nobody has annotated, and this adapter's own `Description::parse` accepts empty.
     let description = dataset_description(entity);
@@ -298,7 +299,8 @@ fn schema_field_metadata(
         glossary_urns(field.get("glossaryTerms").and_then(|aspect| aspect.get("terms"))),
         term_names,
     );
-    if data_type.is_none() && description.is_none() && tags.is_empty() && terms.is_empty() {
+    let nullable = field.get("nullable").and_then(Value::as_bool);
+    if data_type.is_none() && description.is_none() && tags.is_empty() && terms.is_empty() && nullable.is_none() {
         return None;
     }
     let mut entry = serde_json::Map::new();
@@ -307,6 +309,9 @@ fn schema_field_metadata(
     }
     if let Some(description) = description {
         drop(entry.insert(String::from("description"), Value::String(description.to_owned())));
+    }
+    if let Some(nullable) = nullable {
+        drop(entry.insert(String::from("nullable"), Value::Bool(nullable)));
     }
     drop(entry.insert(String::from("tags"), Value::Array(tags)));
     drop(entry.insert(String::from("terms"), Value::from(terms)));
