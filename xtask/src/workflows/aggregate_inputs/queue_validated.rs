@@ -29,12 +29,31 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
                 && lines.contains(&"      plan-only: true")
                 && lines.contains(&"      tested-commit: ${{ needs.classify.outputs.tested_commit }}")
                 && lines.contains(&"      green-jobs: ${{ needs.classify.outputs.green_jobs }}")
+                && lines.contains(&"      main-suite-receipts: ${{ needs.classify.outputs.main_suite_receipts }}")
         })
         && qa_uses_plan(ci, &ci_ready)
         && live_jobs_use_plan(ci, &ci_ready);
     if !qa_valid {
         out.push(String::from(
             "queue-validated rule: ordinary QA must use the classifier's evidence and share the plan with the direct live jobs",
+        ));
+    }
+    if !job_needs(ci, "queue-suite-receipt")
+        .iter()
+        .map(String::as_str)
+        .eq(["classify", "qa-plan", "qa"])
+        || !job_needs(ci, "ci-aggregate").iter().any(|job| job == "queue-suite-receipt")
+        || !step::job(ci, "queue-suite-receipt").is_some_and(|lines| {
+            lines.contains(
+                &"    name: queue-suite-receipt (${{ matrix.suite }}) from PR run ${{ needs.classify.outputs.tested_run_id }}",
+            ) && lines.contains(
+                &"    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.qa.result == 'success' && fromJSON(needs.qa-plan.outputs.suite-plan || '{\"reused\":[]}').reused[0] != null }}",
+            )
+                && lines.contains(&"        suite: ${{ fromJSON(needs.qa-plan.outputs.suite-plan || '{\"reused\":[]}').reused }}")
+        })
+    {
+        out.push(String::from(
+            "queue-validated rule: queue receipts must name inherited suites before the aggregate completes",
         ));
     }
     let release_valid = job_needs(&release, "qa-plan") == ["gates"]
