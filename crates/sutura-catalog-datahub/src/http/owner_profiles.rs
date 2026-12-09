@@ -32,6 +32,12 @@ pub(super) fn read(
             "name",
             "glossary term lookup failed; retaining URN labels",
         ),
+        OwnerProfileAspect::Domain => (
+            "domain",
+            "domainProperties",
+            "name",
+            "domain lookup failed; retaining URN labels",
+        ),
     };
     let urns = urns.iter().collect::<BTreeSet<_>>();
     if urns.len() > MAX_OWNER_URNS {

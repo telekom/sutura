@@ -1,8 +1,8 @@
-diff --git a/crates/sutura-cli/src/catalog.rs b/crates/sutura-cli/src/catalog.rs
-index d18210431..0df8d47cc 100644
---- a/crates/sutura-cli/src/catalog.rs
-+++ b/crates/sutura-cli/src/catalog.rs
-@@ -707,7 +707,7 @@ fn open_one_datahub_catalog(
+diff --git a/crates/sutura-cli/src/catalog/datahub.rs b/crates/sutura-cli/src/catalog/datahub.rs
+index 3d7d69e65..298f06452 100644
+--- a/crates/sutura-cli/src/catalog/datahub.rs
++++ b/crates/sutura-cli/src/catalog/datahub.rs
+@@ -94,7 +94,7 @@ pub(super) fn open_one_datahub_catalog(
              )
          })?
          .to_owned();

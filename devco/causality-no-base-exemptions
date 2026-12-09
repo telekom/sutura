@@ -791,3 +791,7 @@ discovery_model_listing_keeps_raw_dataset_nested_paths_descriptions_and_tags # t
 
 a_bound_bigquery_catalog_keeps_long_table_and_column_names # Uses the newly introduced explicit adapter dialect injection API to pin the PostgreSQL and conservative controls; CLI catalog fixtures independently prove the behavior against base.
 dialect_qualified_paths_enforce_source_specific_table_bounds # Direct unit coverage for the new dialect-qualified parser API; the base has no equivalent signature. CLI catalog fixtures independently prove the behavior against base.
+a_value_within_its_limit_is_kept_whole # a cell of http/structured_properties.rs, the module this change adds and http.rs declares; the base run restores http.rs without it, so the module is not compiled there and the cell has no base result
+a_cut_never_splits_a_character_and_stays_within_the_limit # a cell of http/structured_properties.rs, the module this change adds and http.rs declares; the base run restores http.rs without it, so the module is not compiled there and the cell has no base result
+a_limit_below_the_marker_serves_the_marker_alone # a cell of http/structured_properties.rs, the module this change adds and http.rs declares; the base run restores http.rs without it, so the module is not compiled there and the cell has no base result
+the_omission_entry_name_is_a_valid_property_name # a cell of http/structured_properties.rs, the module this change adds and http.rs declares; the base run restores http.rs without it, so the module is not compiled there and the cell has no base result

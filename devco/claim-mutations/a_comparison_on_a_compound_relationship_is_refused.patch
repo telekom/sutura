@@ -1,8 +1,8 @@
-diff --git a/crates/sutura-domain/src/catalog.rs b/crates/sutura-domain/src/catalog.rs
-index f8faceefd..641c98bca 100644
---- a/crates/sutura-domain/src/catalog.rs
-+++ b/crates/sutura-domain/src/catalog.rs
-@@ -446,11 +446,10 @@ impl Relationship {
+diff --git a/crates/sutura-domain/src/catalog/relationship.rs b/crates/sutura-domain/src/catalog/relationship.rs
+index 1aacd4794..421f24f54 100644
+--- a/crates/sutura-domain/src/catalog/relationship.rs
++++ b/crates/sutura-domain/src/catalog/relationship.rs
+@@ -59,11 +59,10 @@ impl Relationship {
      /// not refused here.
      pub fn with_comparison(mut self, comparison: LinkKind) -> Result<Self, InvalidComparison> {
          match self.keys.len() {
