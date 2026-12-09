@@ -318,6 +318,11 @@ pub(super) fn physical_schema_candidates(
             },
             lineage: model.lineage().visible_in(view),
             siblings: model.siblings().visible_in(view),
+            structured_properties: if prose.is_quoted() {
+                model.structured_properties().to_vec()
+            } else {
+                Vec::new()
+            },
             relationships: relationships.remove(model.name()).unwrap_or_default(),
             facets: FacetsContent::of(model.facets(), prose.is_quoted()),
             description: Carried::under(prose, model.description()),

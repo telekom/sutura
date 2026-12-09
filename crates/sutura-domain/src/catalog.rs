@@ -49,6 +49,7 @@ mod precedence;
 mod prefilter_eligibility;
 mod raw_prefilter;
 mod relationship;
+mod structured_property;
 mod text;
 mod unlinked;
 pub use datahub_platform::{DataHubPlatform, InvalidDataHubPlatform};
@@ -56,6 +57,10 @@ pub use platform_instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use prefilter_eligibility::{PrefilterIneligible, eligible, preserves};
 pub use raw_prefilter::{PrefilterCapability, RawPrefilter};
 pub use relationship::{InvalidComparison, InvalidJoinKeys, InvalidViaChain, JoinKey, JoinKeys, Relationship, ViaChain};
+pub use structured_property::{
+    InvalidStructuredPropertyName, InvalidStructuredPropertyPolicy, MAX_STRUCTURED_PROPERTY_NAME_BYTES, StructuredProperty,
+    StructuredPropertyName, StructuredPropertyPolicy,
+};
 pub use text::{InvalidTextPolicy, MaxTextBytes, Redaction, TextPolicy};
 
 pub use audience::{Audience, AudienceGrant, GrantedAudiences, InvalidAudienceGrant};
@@ -293,6 +298,8 @@ pub struct Model {
     lineage: Lineage,
     #[serde(skip_serializing_if = "Siblings::is_empty")]
     siblings: Siblings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    structured_properties: Vec<StructuredProperty>,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]
     audience: Option<Audience>,
@@ -355,6 +362,7 @@ impl Model {
             facets: ModelFacets::default(),
             lineage: Lineage::default(),
             siblings: Siblings::default(),
+            structured_properties: Vec::new(),
             description,
             audience: None,
         }
@@ -470,6 +478,17 @@ impl Model {
     #[must_use]
     pub fn owners(&self) -> &[String] {
         &self.owners
+    }
+
+    #[must_use]
+    pub fn with_structured_properties(mut self, properties: Vec<StructuredProperty>) -> Self {
+        self.structured_properties = properties;
+        self
+    }
+
+    #[must_use]
+    pub fn structured_properties(&self) -> &[StructuredProperty] {
+        &self.structured_properties
     }
 
     #[inline]

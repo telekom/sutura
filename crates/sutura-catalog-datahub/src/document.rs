@@ -33,11 +33,14 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, ser};
 
-use sutura_domain::catalog::{Description, Dimension, DimensionValue, InvalidViaChain, Lineage, Siblings, ViaChain};
+use sutura_domain::catalog::{
+    Description, Dimension, DimensionValue, InvalidViaChain, Lineage, Siblings, StructuredProperty, ViaChain,
+};
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
 mod anchor;
+mod column_metadata;
 mod facets;
 mod metric;
 mod metric_content;
@@ -45,6 +48,7 @@ mod urn;
 pub use metric_content::SuturaProperty;
 
 pub use anchor::SuturaAnchor;
+pub use column_metadata::ColumnMetadata;
 pub use facets::{DatasetFacets, ForeignKeyAspect};
 pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
 pub use urn::{DatasetUrn, InvalidDatasetUrn};
@@ -89,86 +93,6 @@ impl Snapshot {
     }
 }
 
-/// What `schemaMetadata.fields[]` says about one column beyond its `fieldPath`: its
-/// `nativeDataType`, description, and tag URNs.
-///
-/// A canonical, flat shape rather than `DataHub`'s own tagged `SchemaFieldDataType` union - the
-/// same simplification [`DatasetAspect`] already makes for the aspect as a whole, and the reason is
-/// the same: a real `nativeDataType` is already the flat string a dictionary's own `data_type`
-/// would be (`"VARCHAR(255)"`, `"BIGINT"`), so nothing here needs the union to read it.
-///
-/// Kept separate from other adapters' column metadata because this is the `DataHub` wire shape.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ColumnMetadata {
-    #[serde(default)]
-    data_type: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(default)]
-    terms: Vec<String>,
-    #[serde(default)]
-    nullable: Option<bool>,
-}
-
-impl ColumnMetadata {
-    pub const fn new(data_type: Option<String>, description: Option<String>) -> Self {
-        Self {
-            data_type,
-            description,
-            tags: Vec::new(),
-            terms: Vec::new(),
-            nullable: None,
-        }
-    }
-
-    /// Attaches whether the field admits null, when the catalog says.
-    #[must_use]
-    pub const fn with_nullable(mut self, nullable: Option<bool>) -> Self {
-        self.nullable = nullable;
-        self
-    }
-
-    #[inline]
-    pub const fn nullable(&self) -> Option<bool> {
-        self.nullable
-    }
-
-    /// Attaches descriptive discovery tags from the field's metadata.
-    #[must_use]
-    pub fn with_tags(mut self, tags: impl IntoIterator<Item = String>) -> Self {
-        self.tags = tags.into_iter().collect();
-        self
-    }
-
-    #[must_use]
-    pub fn with_terms(mut self, terms: impl IntoIterator<Item = String>) -> Self {
-        self.terms = terms.into_iter().collect();
-        self
-    }
-
-    #[inline]
-    pub fn data_type(&self) -> Option<&str> {
-        self.data_type.as_deref()
-    }
-
-    /// Display names of tags retained as discovery metadata.
-    pub fn tags(&self) -> &[String] {
-        &self.tags
-    }
-
-    pub fn terms(&self) -> &[String] {
-        &self.terms
-    }
-
-    #[inline]
-    pub fn description(&self) -> Option<&str> {
-        self.description.as_deref()
-    }
-}
-
 /// What a `dataset` entity supplies a model: its own urn, a table, its columns, the platform it
 /// lives on, and a description.
 ///
@@ -197,6 +121,7 @@ pub struct DatasetAspect {
     facets: DatasetFacets,
     lineage: Lineage,
     siblings: Siblings,
+    structured_properties: Vec<StructuredProperty>,
 }
 
 impl DatasetAspect {
@@ -220,6 +145,7 @@ impl DatasetAspect {
             facets: DatasetFacets::default(),
             lineage: Lineage::default(),
             siblings: Siblings::default(),
+            structured_properties: Vec::new(),
         }
     }
 
@@ -255,6 +181,12 @@ impl DatasetAspect {
     #[must_use]
     pub fn with_owners(mut self, owners: Vec<String>) -> Self {
         self.owners = owners;
+        self
+    }
+
+    #[must_use]
+    pub fn with_structured_properties(mut self, properties: Vec<StructuredProperty>) -> Self {
+        self.structured_properties = properties;
         self
     }
 
@@ -350,6 +282,10 @@ impl DatasetAspect {
     pub const fn siblings(&self) -> &Siblings {
         &self.siblings
     }
+
+    pub fn structured_properties(&self) -> &[StructuredProperty] {
+        &self.structured_properties
+    }
 }
 
 impl<'de> Deserialize<'de> for DatasetAspect {
@@ -378,6 +314,7 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             owners: Vec<String>,
             #[serde(default)]
             facets: DatasetFacets,
+            structured_properties: Vec<StructuredProperty>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let urn = match raw.urn {
@@ -398,6 +335,7 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             facets: raw.facets,
             lineage: Lineage::default(),
             siblings: Siblings::default(),
+            structured_properties: raw.structured_properties,
         })
     }
 }

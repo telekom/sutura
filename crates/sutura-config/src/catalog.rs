@@ -228,6 +228,8 @@ pub struct CatalogSettings {
     owners: OwnerPolicy,
     facets: FacetPolicy,
     links: LinkPolicy,
+    /// `None` is `structured_properties: false`.
+    structured_properties: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
     /// Explicit catalog-wide visibility for discovered `DataHub` models. Absence stays invisible
     /// to caller-scoped views; it never becomes `open` implicitly.
     audience: Option<Audience>,
@@ -358,6 +360,7 @@ impl CatalogSettings {
             owners: OwnerPolicy::Full,
             facets: FacetPolicy::ALL,
             links: LinkPolicy::new(true, true),
+            structured_properties: Some(sutura_domain::catalog::StructuredPropertyPolicy::default()),
             audience: None,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
@@ -544,6 +547,19 @@ impl CatalogSettings {
         } else {
             LinkPolicy::new(false, false)
         }
+    }
+
+    #[must_use]
+    pub fn with_datahub_structured_properties(
+        mut self,
+        policy: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
+    ) -> Self {
+        self.structured_properties = policy;
+        self
+    }
+
+    pub const fn structured_properties(&self) -> Option<&sutura_domain::catalog::StructuredPropertyPolicy> {
+        self.structured_properties.as_ref()
     }
 
     pub const fn owners(&self) -> (bool, bool) {

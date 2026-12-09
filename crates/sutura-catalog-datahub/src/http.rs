@@ -135,6 +135,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use sutura_domain::catalog::StructuredPropertyPolicy;
 use sutura_domain::identity::Secret;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
@@ -276,6 +277,7 @@ pub struct HttpAspectReader {
     owner_policy: (bool, bool),
     facets: facets::Switches,
     links: lineage::LinkPolicy,
+    structured_properties: Option<StructuredPropertyPolicy>,
 }
 
 impl HttpAspectReader {
@@ -339,6 +341,7 @@ impl HttpAspectReader {
             owner_policy: (true, true),
             facets: facets::Switches::ALL,
             links: lineage::LinkPolicy::ALL,
+            structured_properties: None,
         }
     }
 
@@ -393,6 +396,13 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_links(mut self, lineage: bool, siblings: bool) -> Self {
         self.links = lineage::LinkPolicy { lineage, siblings };
+        self
+    }
+
+    /// Reads each dataset's `structuredProperties` under `policy`. `None` (the default) leaves the aspect unread.
+    #[must_use]
+    pub fn with_structured_properties(mut self, policy: Option<StructuredPropertyPolicy>) -> Self {
+        self.structured_properties = policy;
         self
     }
 
@@ -683,6 +693,35 @@ impl HttpAspectReader {
         }
     }
 
+    /// The profiles of the users and groups a page of datasets owns, each read only when the owner
+    /// policy asks for that kind.
+    fn read_owner_profiles_of(&self, budget: Budget, owner_urns: &[String]) -> OwnerProfileNames {
+        let mut profiles = BTreeMap::new();
+        if self.owner_policy.0 {
+            let urns = owner_urns
+                .iter()
+                .filter(|urn| urn.starts_with("urn:li:corpuser:"))
+                .cloned()
+                .collect::<Vec<_>>();
+            profiles.extend(
+                self.read_owner_profiles(budget, &urns, OwnerProfileAspect::User)
+                    .unwrap_or_default(),
+            );
+        }
+        if self.owner_policy.1 {
+            let urns = owner_urns
+                .iter()
+                .filter(|urn| urn.starts_with("urn:li:corpGroup:"))
+                .cloned()
+                .collect::<Vec<_>>();
+            profiles.extend(
+                self.read_owner_profiles(budget, &urns, OwnerProfileAspect::Group)
+                    .unwrap_or_default(),
+            );
+        }
+        profiles
+    }
+
     /// The `dataset` entity type: schema, descriptions, tags and glossary terms for discovery.
     ///
     /// **Unmeasured against a live instance** - see the module header. `Model.table` is the
@@ -721,6 +760,9 @@ impl HttpAspectReader {
         if self.links.siblings {
             aspects.push("siblings");
         }
+        if self.structured_properties.is_some() {
+            aspects.push("structuredProperties");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -729,6 +771,8 @@ impl HttpAspectReader {
         let mut term_urns = BTreeSet::new();
         let mut term_names = BTreeMap::new();
         let mut domain_names = facets::DomainNames::default();
+        let mut property_urns = BTreeSet::new();
+        let mut property_definitions = structured_properties::Definitions::new();
         self.read_pages(budget, ENTITY, &aspects, |entities| {
             domain_names.resolve(
                 self,
@@ -751,6 +795,10 @@ impl HttpAspectReader {
                 })
                 .collect::<Vec<_>>();
             term_names.extend(self.read_glossary_term_names(budget, &terms).unwrap_or_default());
+            if let Some(policy) = &self.structured_properties {
+                let wanted = structured_properties::new_urns(entities, policy, &mut property_urns);
+                property_definitions.extend(structured_properties::read_definitions(self, budget, &wanted));
+            }
             let owner_urns = entities
                 .iter()
                 .filter(|entity| {
@@ -759,29 +807,7 @@ impl HttpAspectReader {
                 .flat_map(|entity| harvest::owner_urns(entity, self.owner_policy.0, self.owner_policy.1))
                 .filter(|urn| profile_urns.len() < owner_profiles::MAX_OWNER_URNS && profile_urns.insert(urn.clone()))
                 .collect::<Vec<_>>();
-            let mut profiles = BTreeMap::new();
-            if self.owner_policy.0 {
-                let urns = owner_urns
-                    .iter()
-                    .filter(|urn| urn.starts_with("urn:li:corpuser:"))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                profiles.extend(
-                    self.read_owner_profiles(budget, &urns, OwnerProfileAspect::User)
-                        .unwrap_or_default(),
-                );
-            }
-            if self.owner_policy.1 {
-                let urns = owner_urns
-                    .iter()
-                    .filter(|urn| urn.starts_with("urn:li:corpGroup:"))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                profiles.extend(
-                    self.read_owner_profiles(budget, &urns, OwnerProfileAspect::Group)
-                        .unwrap_or_default(),
-                );
-            }
+            let profiles = self.read_owner_profiles_of(budget, &owner_urns);
             for entity in entities {
                 if scoped && let Some(skip) = harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope) {
                     if let crate::SkippedEntity::Dataset(urn) = skip.entity() {
@@ -800,9 +826,17 @@ impl HttpAspectReader {
                         &profiles,
                         skips,
                     );
-                    let dataset = facets::apply(self, entity, dataset, &domain_names);
+                    let mut dataset = facets::apply(self, entity, dataset, &domain_names);
                     let (upstreams, siblings) = lineage::read(entity, &dataset, self.links, strict, skips)?;
-                    datasets.push(dataset.with_lineage(upstreams, siblings));
+                    dataset = dataset.with_lineage(upstreams, siblings);
+                    if let Some(policy) = &self.structured_properties {
+                        dataset = dataset.with_structured_properties(structured_properties::harvest(
+                            entity,
+                            policy,
+                            &property_definitions,
+                        ));
+                    }
+                    datasets.push(dataset);
                 }
             }
             Ok(())
@@ -927,6 +961,7 @@ pub(crate) enum OwnerProfileAspect {
 type OwnerProfileNames = std::collections::BTreeMap<String, String>;
 
 mod owner_profiles;
+mod structured_properties;
 
 mod query;
 

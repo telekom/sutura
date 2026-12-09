@@ -371,11 +371,20 @@ pub struct DiscoveryModelBody {
     #[serde(skip_serializing_if = "Siblings::is_empty")]
     #[schema(value_type = Object)]
     siblings: Siblings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    structured_properties: Vec<StructuredPropertyBody>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(flatten)]
     facets: facets::FacetsBody,
     columns: Vec<DiscoveryColumnBody>,
+}
+
+/// One structured property of a discovery-only dataset: its name and its bounded display values.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct StructuredPropertyBody {
+    name: String,
+    values: Vec<String>,
 }
 
 /// One decoded field path from a discovery-only dataset.
@@ -443,6 +452,18 @@ fn discovery_model_body(
         owners: if quoted { model.owners().to_vec() } else { Vec::new() },
         lineage: model.lineage().visible_in(view),
         siblings: model.siblings().visible_in(view),
+        structured_properties: if quoted {
+            model
+                .structured_properties()
+                .iter()
+                .map(|property| StructuredPropertyBody {
+                    name: property.name().to_string(),
+                    values: property.values().to_vec(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
         facets: facets::FacetsBody::of(model.facets(), quoted),
         columns,

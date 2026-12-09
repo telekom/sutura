@@ -2,8 +2,7 @@ use sutura_domain::measure::{AggregatedColumn, Term};
 use sutura_domain::model::Aggregate;
 
 use super::{
-    BTreeMap, Cardinality, ColumnMetadata, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent,
-    SuturaDimension,
+    BTreeMap, Cardinality, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent, SuturaDimension,
 };
 
 #[test]
@@ -25,6 +24,7 @@ fn dataset_aspect_fields_are_accounted_for() {
         facets: _facets,     // domains, incident counts and declared references, not security-relevant
         lineage: _lineage,   // names of upstream models, descriptive only
         siblings: _siblings, // names of sibling models, descriptive only
+        structured_properties: _structured_properties, // catalog display text, not security-relevant
     } = aspect;
 }
 
@@ -50,21 +50,6 @@ fn sutura_content_fields_are_accounted_for() {
         dimensions: _dimensions, // dimension allowlists, not security-relevant
         anchor: _anchor,         // an expected value, not security-relevant
     } = content;
-}
-
-/// [`ColumnMetadata`] is `DatasetAspect::column_metadata`'s value type. Its fields are
-/// physical-shape evidence `convert_columns` reads into [`Column::from_metadata`](sutura_domain::catalog::Column::from_metadata),
-/// never anything `convert_model` treats as audience- or security-relevant.
-#[test]
-fn column_metadata_fields_are_accounted_for() {
-    let metadata = ColumnMetadata::new(None, None);
-    let ColumnMetadata {
-        data_type: _data_type,     // a column's native type, not security-relevant
-        description: _description, // prose, not security-relevant
-        tags: _tags,               // discovery labels, not an access grant
-        terms: _terms,
-        nullable: _nullable, // a declared nullability, not security-relevant
-    } = metadata;
 }
 
 /// [`RelationshipAspect`] is what `convert_relationship` reads to build a

@@ -257,6 +257,8 @@ pub struct ModelContent {
     lineage: Lineage,
     #[serde(skip_serializing_if = "Siblings::is_empty")]
     siblings: Siblings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    structured_properties: Vec<sutura_domain::catalog::StructuredProperty>,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
     #[serde(flatten)]

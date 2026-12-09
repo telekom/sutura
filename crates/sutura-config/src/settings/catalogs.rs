@@ -121,65 +121,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     })?;
                 settings.with_rdbms(rdbms)
             }
-            CatalogKind::Datahub => {
-                if raw_catalog.metadata_only && (raw_catalog.platforms.is_some() || raw_catalog.platform_instances.is_some()) {
-                    return Err(SettingsError::Catalog {
-                        cause: InvalidCatalogSettings::MetadataOnlyWithBindings {
-                            name: settings.name().clone(),
-                        },
-                    });
-                }
-                let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
-                let token_file = raw_catalog.token_file.clone().unwrap_or_default();
-                let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
-                let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
-                let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
-                let platform_scope = parse_platform_scope(settings.name(), raw_catalog)?;
-                let database_sources = parse_database_sources(settings.name(), raw_catalog, sources)?;
-                let source_identifier_dialects = sources
-                    .each()
-                    .map(|(alias, source)| (alias.clone(), datahub_identifier_dialect(source.kind())))
-                    .collect();
-                let environments =
-                    parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
-                let exclude_environments = parse_environment_tokens(
-                    settings.name(),
-                    "exclude_environments",
-                    raw_catalog.exclude_environments.as_deref(),
-                )?;
-                let domains = parse_domain_urns(settings.name(), "domains", raw_catalog.domains.as_deref())?;
-                let exclude_domains =
-                    parse_domain_urns(settings.name(), "exclude_domains", raw_catalog.exclude_domains.as_deref())?;
-                let tags = parse_tag_urns(settings.name(), "tags", raw_catalog.tags.as_deref())?;
-                let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
-                let owners = parse_owner_policy(settings.name(), raw_catalog.owners.as_deref())?;
-                let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
-                settings
-                    .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
-                    .map_err(|cause| SettingsError::Catalog { cause })?
-                    // Absent means the reader's own recommended default - neither field is
-                    // refused here for being absent, only (downstream, in the composition root)
-                    // for being an unusable bound if the deployment WROTE a zero.
-                    .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
-                    .with_datahub_platforms(platforms)
-                    .with_datahub_platform_instances(platform_instances)
-                    .with_datahub_database_sources(database_sources)
-                    .with_datahub_source_identifier_dialects(source_identifier_dialects)
-                    .with_datahub_metadata_only(raw_catalog.metadata_only)
-                    .with_datahub_owners(owners)
-                    .with_datahub_facets(FacetPolicy::written(raw_catalog.serve_domains, raw_catalog.incidents))
-                    .with_datahub_links(parse_links(raw_catalog))
-                    .with_datahub_audience(audience)
-                    .with_datahub_platform_scope(platform_scope)
-                    .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
-                    .with_datahub_scope_filters(
-                        environments,
-                        exclude_environments,
-                        raw_catalog.urn_prefixes.clone().unwrap_or_default(),
-                        raw_catalog.exclude_urn_prefixes.clone().unwrap_or_default(),
-                    )
-                    .with_datahub_search_filters(domains, exclude_domains, tags, exclude_tags)
-            }
+            CatalogKind::Datahub => datahub_settings(settings, raw_catalog, sources)?,
             CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
                 let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
                 let token_file = raw_catalog.token_file.clone().unwrap_or_default();
@@ -205,6 +147,71 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         entries.push(settings);
     }
     Catalogs::parse(entries).map_err(|cause| SettingsError::Catalog { cause })
+}
+
+/// The `datahub` arm of [`parse_catalogs`]: its bindings, its reader bounds and its scope filters.
+fn datahub_settings(
+    settings: CatalogSettings,
+    raw_catalog: &RawCatalog,
+    sources: &SourceRegistry,
+) -> Result<CatalogSettings, SettingsError> {
+    if raw_catalog.metadata_only && (raw_catalog.platforms.is_some() || raw_catalog.platform_instances.is_some()) {
+        return Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::MetadataOnlyWithBindings {
+                name: settings.name().clone(),
+            },
+        });
+    }
+    let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
+    let token_file = raw_catalog.token_file.clone().unwrap_or_default();
+    let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
+    let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
+    let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
+    let platform_scope = parse_platform_scope(settings.name(), raw_catalog)?;
+    let database_sources = parse_database_sources(settings.name(), raw_catalog, sources)?;
+    let source_identifier_dialects = sources
+        .each()
+        .map(|(alias, source)| (alias.clone(), datahub_identifier_dialect(source.kind())))
+        .collect();
+    let environments = parse_environment_tokens(settings.name(), "environments", raw_catalog.environments.as_deref())?;
+    let exclude_environments = parse_environment_tokens(
+        settings.name(),
+        "exclude_environments",
+        raw_catalog.exclude_environments.as_deref(),
+    )?;
+    let domains = parse_domain_urns(settings.name(), "domains", raw_catalog.domains.as_deref())?;
+    let exclude_domains = parse_domain_urns(settings.name(), "exclude_domains", raw_catalog.exclude_domains.as_deref())?;
+    let tags = parse_tag_urns(settings.name(), "tags", raw_catalog.tags.as_deref())?;
+    let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
+    let owners = parse_owner_policy(settings.name(), raw_catalog.owners.as_deref())?;
+    let structured_properties = parse_structured_properties(settings.name(), raw_catalog)?;
+    let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
+    Ok(settings
+        .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
+        .map_err(|cause| SettingsError::Catalog { cause })?
+        // Absent means the reader's own recommended default - neither field is
+        // refused here for being absent, only (downstream, in the composition root)
+        // for being an unusable bound if the deployment WROTE a zero.
+        .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+        .with_datahub_platforms(platforms)
+        .with_datahub_platform_instances(platform_instances)
+        .with_datahub_database_sources(database_sources)
+        .with_datahub_source_identifier_dialects(source_identifier_dialects)
+        .with_datahub_metadata_only(raw_catalog.metadata_only)
+        .with_datahub_owners(owners)
+        .with_datahub_facets(FacetPolicy::written(raw_catalog.serve_domains, raw_catalog.incidents))
+        .with_datahub_links(parse_links(raw_catalog))
+        .with_datahub_structured_properties(structured_properties)
+        .with_datahub_audience(audience)
+        .with_datahub_platform_scope(platform_scope)
+        .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
+        .with_datahub_scope_filters(
+            environments,
+            exclude_environments,
+            raw_catalog.urn_prefixes.clone().unwrap_or_default(),
+            raw_catalog.exclude_urn_prefixes.clone().unwrap_or_default(),
+        )
+        .with_datahub_search_filters(domains, exclude_domains, tags, exclude_tags))
 }
 
 pub(super) const fn datahub_identifier_dialect(kind: crate::sources::SourceKind) -> sutura_domain::model::IdentifierDialect {
@@ -536,6 +543,65 @@ fn parse_owner_policy(name: &SourceName, value: Option<&str>) -> Result<crate::c
 /// `lineage` and `siblings`, each on unless written `false`.
 fn parse_links(raw: &RawCatalog) -> crate::catalog::LinkPolicy {
     crate::catalog::LinkPolicy::new(raw.lineage.unwrap_or(true), raw.siblings.unwrap_or(true))
+}
+
+/// `catalogs[].structured_properties` and its four tuning keys. Absent is enabled with the policy defaults;
+/// a tuning key written beside `structured_properties: false` is refused, since it would do nothing.
+fn parse_structured_properties(
+    name: &SourceName,
+    raw: &RawCatalog,
+) -> Result<Option<sutura_domain::catalog::StructuredPropertyPolicy>, SettingsError> {
+    use sutura_domain::catalog::{InvalidStructuredPropertyPolicy, StructuredPropertyName, StructuredPropertyPolicy};
+
+    let refuse = |key: &'static str, reason: String| SettingsError::Catalog {
+        cause: InvalidCatalogSettings::InvalidStructuredProperties {
+            name: name.clone(),
+            key,
+            reason,
+        },
+    };
+    let tuning = [
+        ("structured_property_allow", raw.structured_property_allow.is_some()),
+        ("structured_property_deny", raw.structured_property_deny.is_some()),
+        ("max_structured_property_bytes", raw.max_structured_property_bytes.is_some()),
+        (
+            "max_structured_property_model_bytes",
+            raw.max_structured_property_model_bytes.is_some(),
+        ),
+    ];
+    if raw.structured_properties == Some(false) {
+        return match tuning.into_iter().find(|&(_, written)| written) {
+            Some((key, _)) => Err(refuse(
+                key,
+                String::from("it has no effect while `structured_properties` is false"),
+            )),
+            None => Ok(None),
+        };
+    }
+    let names = |key: &'static str, written: Option<&[String]>| {
+        written
+            .unwrap_or_default()
+            .iter()
+            .map(|value| StructuredPropertyName::parse(value).map_err(|cause| refuse(key, format!("`{value}` {cause}"))))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let value_bytes = raw
+        .max_structured_property_bytes
+        .unwrap_or(StructuredPropertyPolicy::DEFAULT_MAX_VALUE_BYTES);
+    let model_bytes = raw
+        .max_structured_property_model_bytes
+        .unwrap_or_else(|| StructuredPropertyPolicy::DEFAULT_MAX_MODEL_BYTES.max(value_bytes));
+    StructuredPropertyPolicy::new(
+        names("structured_property_allow", raw.structured_property_allow.as_deref())?,
+        names("structured_property_deny", raw.structured_property_deny.as_deref())?,
+        value_bytes,
+        model_bytes,
+    )
+    .map(Some)
+    .map_err(|cause| match cause {
+        InvalidStructuredPropertyPolicy::Value { .. } => refuse("max_structured_property_bytes", cause.to_string()),
+        InvalidStructuredPropertyPolicy::Model { .. } => refuse("max_structured_property_model_bytes", cause.to_string()),
+    })
 }
 
 fn parse_domain_urns(name: &SourceName, key: &'static str, written: Option<&[String]>) -> Result<Vec<DomainUrn>, SettingsError> {

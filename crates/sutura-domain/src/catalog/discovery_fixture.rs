@@ -1,7 +1,9 @@
 //! Shared test fixture for discovery metadata on both transports.
 
 use crate::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use crate::catalog::{Column, Definitions, Description, IncidentCount, IncidentKind, Model, ModelFacets};
+use crate::catalog::{
+    Column, Definitions, Description, IncidentCount, IncidentKind, Model, ModelFacets, StructuredProperty, StructuredPropertyName,
+};
 use crate::knowledge::{Knowledge, KnowledgeCapabilities};
 use crate::model::{MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable, SourceName, TableName};
 use crate::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
@@ -11,6 +13,10 @@ type FixtureError = Box<dyn core::error::Error + Send + Sync>;
 /// A discovery-only model with nested fields and annotations.
 pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
     let source = SourceName::parse("metadata")?;
+    let contract = StructuredProperty::new(
+        StructuredPropertyName::parse("Contract status")?,
+        vec![String::from("ACTIVE")],
+    );
     let model = Model::discovery_only(
         ModelName::parse("orders")?,
         ModelTable::MetadataOnly {
@@ -40,6 +46,7 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
             .with_domains(vec![String::from("Finance")])
             .with_active_incidents(vec![IncidentCount::new(IncidentKind::Freshness, 2)]),
     )
+    .with_structured_properties(vec![contract])
     .with_tags([String::from("commerce")]);
     let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new())?;
     let capabilities = MetadataCapabilities::of(

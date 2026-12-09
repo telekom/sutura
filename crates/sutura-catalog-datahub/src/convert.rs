@@ -145,6 +145,16 @@ fn convert_table(
     }
 }
 
+/// The annotations a `metadata_only` catalog keeps on each model: glossary terms and owners, facets,
+/// lineage, siblings and structured properties.
+fn with_discovery(built: Model, dataset: &document::DatasetAspect) -> Model {
+    built
+        .with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+        .with_facets(facets::model_facets(dataset))
+        .with_lineage(dataset.lineage().clone(), dataset.siblings().clone())
+        .with_structured_properties(dataset.structured_properties().to_vec())
+}
+
 /// Keep the entire dataset path in its model name, including any instance token.
 fn subject_name(dataset: &document::DatasetAspect) -> String {
     model_name(dataset.platform(), dataset.table())
@@ -516,10 +526,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         }
         .with_tags(dataset.tags().iter().cloned());
         let built = if metadata_only {
-            built
-                .with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
-                .with_facets(facets::model_facets(dataset))
-                .with_lineage(dataset.lineage().clone(), dataset.siblings().clone())
+            with_discovery(built, dataset)
         } else {
             built
         };

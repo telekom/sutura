@@ -63,6 +63,10 @@ pub(super) fn model_text(model: &ModelContent) -> String {
     }
     model.facets.render(&mut out);
     lineage_text(&mut out, model);
+    for property in &model.structured_properties {
+        let text = format!("{}:\n{}", property.name(), property.values().join("\n"));
+        push_prose(&mut out, &text, "structured property (untrusted catalog prose):");
+    }
     for relationship in &model.relationships {
         out.push_str("\n  relationship ");
         out.push_str(&relationship.name);

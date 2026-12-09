@@ -77,6 +77,17 @@ pub(crate) struct RawCatalog {
     /// `parse_catalogs` refuses the key on any other kind.
     #[serde(default)]
     pub(crate) siblings: Option<bool>,
+    /// `catalog.kind: datahub` only - serve each dataset's structured properties. Absent is `true`.
+    #[serde(default)]
+    pub(crate) structured_properties: Option<bool>,
+    #[serde(default)]
+    pub(crate) structured_property_allow: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) structured_property_deny: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) max_structured_property_bytes: Option<usize>,
+    #[serde(default)]
+    pub(crate) max_structured_property_model_bytes: Option<usize>,
     /// `catalog.kind: datahub` metadata-only search scope, independent of source bindings.
     #[serde(default, deserialize_with = "null_platform_scope_as_empty")]
     pub(crate) platform_scope: RawPlatformScope,
