@@ -6327,14 +6327,20 @@ refused here exactly as any other malformed shape is.</p>
 <p>One discovery-only dataset and its decoded physical fields, included only on a matching model lookup.</p>
 <h5 id="implements_71">Implements<a class="headerlink" href="#implements_71" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
-<h4 id="struct-discoverycolumnbody"><code>struct DiscoveryColumnBody</code><a class="headerlink" href="#struct-discoverycolumnbody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-224-1"><a id="__codelineno-224-1" name="__codelineno-224-1" href="#__codelineno-224-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DiscoveryColumnBody</span>
+<h4 id="struct-structuredpropertybody"><code>struct StructuredPropertyBody</code><a class="headerlink" href="#struct-structuredpropertybody" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-224-1"><a id="__codelineno-224-1" name="__codelineno-224-1" href="#__codelineno-224-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">StructuredPropertyBody</span>
 </span></code></pre></div>
-<p>One decoded field path from a discovery-only dataset.</p>
+<p>One structured property of a discovery-only dataset: its name and its bounded display values.</p>
 <h5 id="implements_72">Implements<a class="headerlink" href="#implements_72" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
+<h4 id="struct-discoverycolumnbody"><code>struct DiscoveryColumnBody</code><a class="headerlink" href="#struct-discoverycolumnbody" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-225-1"><a id="__codelineno-225-1" name="__codelineno-225-1" href="#__codelineno-225-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DiscoveryColumnBody</span>
+</span></code></pre></div>
+<p>One decoded field path from a discovery-only dataset.</p>
+<h5 id="implements_73">Implements<a class="headerlink" href="#implements_73" title="Permanent link">&para;</a></h5>
+<p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 <h4 id="struct-unknowncatalognamebody"><code>struct UnknownCatalogNameBody</code><a class="headerlink" href="#struct-unknowncatalognamebody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-225-1"><a id="__codelineno-225-1" name="__codelineno-225-1" href="#__codelineno-225-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">UnknownCatalogNameBody</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-226-1"><a id="__codelineno-226-1" name="__codelineno-226-1" href="#__codelineno-226-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">UnknownCatalogNameBody</span>
 </span></code></pre></div>
 <p>A <code>model</code> query parameter that parses but names no model this caller may see - whether it does
 not exist at all or exists outside this caller's granted audiences is not distinguished, for the
@@ -6348,10 +6354,10 @@ variant to carry it, and manufacturing one would put a listing's absence into th
 query's own refusals are audited through. <code>sutura-mcp</code>'s <code>server::describe::unknown_model</code> makes
 the identical call for the identical reason, as its own ad hoc <code>ErrorData</code> outside both
 <code>ToolOutcome</code> and this crate's audited refusal path.</p>
-<h5 id="implements_73">Implements<a class="headerlink" href="#implements_73" title="Permanent link">&para;</a></h5>
+<h5 id="implements_74">Implements<a class="headerlink" href="#implements_74" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>IntoResponse</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 <h4 id="struct-catalogstatusbody"><code>struct CatalogStatusBody</code><a class="headerlink" href="#struct-catalogstatusbody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-226-1"><a id="__codelineno-226-1" name="__codelineno-226-1" href="#__codelineno-226-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CatalogStatusBody</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-227-1"><a id="__codelineno-227-1" name="__codelineno-227-1" href="#__codelineno-227-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CatalogStatusBody</span>
 </span></code></pre></div>
 <p><code>GET /catalog/status</code>'s answer: a catalog-agnostic count of what the last load or refresh
 dropped, by reason - <code>github.com/telekom/sutura#2138</code> part d.</p>
@@ -6362,26 +6368,26 @@ and a <code>ToSchema</code> derive would be a wire-format dependency reaching in
 <code>counts</code>' key becomes an owned <code>String</code> here rather than the domain's <code>&amp;'static str</code>, because
 <code>utoipa::ToSchema</code> has no map-key-is-a-string-literal shape to derive and the wire layer is
 already the place a field is allowed to be a plainer type than its domain counterpart.</p>
-<h5 id="implements_74">Implements<a class="headerlink" href="#implements_74" title="Permanent link">&para;</a></h5>
+<h5 id="implements_75">Implements<a class="headerlink" href="#implements_75" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 <h4 id="struct-percatalogstatusbody"><code>struct PerCatalogStatusBody</code><a class="headerlink" href="#struct-percatalogstatusbody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-227-1"><a id="__codelineno-227-1" name="__codelineno-227-1" href="#__codelineno-227-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">PerCatalogStatusBody</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-228-1"><a id="__codelineno-228-1" name="__codelineno-228-1" href="#__codelineno-228-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">PerCatalogStatusBody</span>
 </span></code></pre></div>
 <p>One named catalog's own slice of <code>CatalogStatusBody::per_catalog</code> -
 <code>github.com/telekom/sutura#2147</code>.</p>
-<h5 id="implements_75">Implements<a class="headerlink" href="#implements_75" title="Permanent link">&para;</a></h5>
+<h5 id="implements_76">Implements<a class="headerlink" href="#implements_76" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 <h4 id="struct-offenderbody"><code>struct OffenderBody</code><a class="headerlink" href="#struct-offenderbody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-228-1"><a id="__codelineno-228-1" name="__codelineno-228-1" href="#__codelineno-228-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">OffenderBody</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-229-1"><a id="__codelineno-229-1" name="__codelineno-229-1" href="#__codelineno-229-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">OffenderBody</span>
 </span></code></pre></div>
 <p>One dropped element, as <code>GET /catalog/status/detail</code> names it - URN, platform, element path and
 the typed reason's stable code, every field a plain string because this is already the wire
 layer. See <code>CatalogStatusDetailBody</code> for why this is a separate route rather than a field on
 <code>CatalogStatusBody</code>.</p>
-<h5 id="implements_76">Implements<a class="headerlink" href="#implements_76" title="Permanent link">&para;</a></h5>
+<h5 id="implements_77">Implements<a class="headerlink" href="#implements_77" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 <h4 id="struct-catalogstatusdetailbody"><code>struct CatalogStatusDetailBody</code><a class="headerlink" href="#struct-catalogstatusdetailbody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-229-1"><a id="__codelineno-229-1" name="__codelineno-229-1" href="#__codelineno-229-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CatalogStatusDetailBody</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-230-1"><a id="__codelineno-230-1" name="__codelineno-230-1" href="#__codelineno-230-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CatalogStatusDetailBody</span>
 </span></code></pre></div>
 <p><code>GET /catalog/status/detail</code>'s answer: the same drop <code>CatalogStatusBody</code> counts, named per
 element - <code>github.com/telekom/sutura#2138</code> part d.</p>
@@ -6391,12 +6397,12 @@ reachable only under <code>sutura_app::Capability::DescribeCatalogStatusDetail</
 the two into one response gated by response-shape-varies-by-scope would mean one capability maps
 to more than one disclosure, which is the invariant <code>crate::capability</code>'s own documentation holds
 everywhere else - a sibling route keeps "one capability, one route" true here too.</p>
-<h5 id="implements_77">Implements<a class="headerlink" href="#implements_77" title="Permanent link">&para;</a></h5>
+<h5 id="implements_78">Implements<a class="headerlink" href="#implements_78" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 <h3 id="module-execution">Module <code>execution</code><a class="headerlink" href="#module-execution" title="Permanent link">&para;</a></h3>
 <p>Submitted operations on a certified answer; disclosure, not standalone replay.</p>
 <h4 id="enum-executionbody"><code>enum ExecutionBody</code><a class="headerlink" href="#enum-executionbody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-230-1"><a id="__codelineno-230-1" name="__codelineno-230-1" href="#__codelineno-230-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ExecutionBody</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-231-1"><a id="__codelineno-231-1" name="__codelineno-231-1" href="#__codelineno-231-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ExecutionBody</span>
 </span></code></pre></div>
 <h5 id="variants_26">Variants<a class="headerlink" href="#variants_26" title="Permanent link">&para;</a></h5>
 <ul>
@@ -6406,12 +6412,12 @@ everywhere else - a sibling route keeps "one capability, one route" true here to
 <li><code>Cube</code></li>
 <li><code>Node</code></li>
 </ul>
-<h5 id="implements_78">Implements<a class="headerlink" href="#implements_78" title="Permanent link">&para;</a></h5>
+<h5 id="implements_79">Implements<a class="headerlink" href="#implements_79" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 <h4 id="struct-parameterbody"><code>struct ParameterBody</code><a class="headerlink" href="#struct-parameterbody" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-231-1"><a id="__codelineno-231-1" name="__codelineno-231-1" href="#__codelineno-231-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ParameterBody</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-232-1"><a id="__codelineno-232-1" name="__codelineno-232-1" href="#__codelineno-232-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ParameterBody</span>
 </span></code></pre></div>
-<h5 id="implements_79">Implements<a class="headerlink" href="#implements_79" title="Permanent link">&para;</a></h5>
+<h5 id="implements_80">Implements<a class="headerlink" href="#implements_80" title="Permanent link">&para;</a></h5>
 <p><code>ComposeSchema</code>, <code>Debug</code>, <code>Serialize</code>, <code>ToSchema</code></p>
 
 

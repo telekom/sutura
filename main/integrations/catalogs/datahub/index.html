@@ -1099,6 +1099,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#structured-properties" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Structured properties
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2800,6 +2811,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#structured-properties" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Structured properties
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2868,6 +2890,18 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td>string</td>
 <td><code>full</code></td>
 <td><code>full</code> keeps user and group owners, <code>groups</code> keeps groups and counts withheld users, and <code>off</code> omits ownership from the DataHub request. Display names are included when available; the owner URN key and ownership type remain present.</td>
+</tr>
+<tr>
+<td><code>lineage</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>On a <code>metadata_only</code> catalog, serve each dataset's <code>upstreamLineage</code> as <code>lineage</code>: the upstream models with their lineage kind (<code>copy</code>, <code>view</code> or <code>transformed</code>), and column-level edges with <code>confidence</code> when DataHub gives one. An upstream outside the loaded scope is named, not dropped. Lineage is descriptive and licenses no join. <code>false</code> stops the aspect being requested.</td>
+</tr>
+<tr>
+<td><code>siblings</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>On a <code>metadata_only</code> catalog, serve each dataset's <code>siblings</code> as <code>siblings</code>: whether it is the primary, and the sibling models with their platform. <code>false</code> stops the aspect being requested.</td>
 </tr>
 <tr>
 <td><code>metadata_only</code></td>
@@ -2959,10 +2993,53 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td>none</td>
 <td>A deny list of tag urns, applied after <code>tags</code>.</td>
 </tr>
+<tr>
+<td><code>serve_domains</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>Request each dataset's <code>domains</code> aspect and serve the domain names (the domain urn where the name lookup fails). Separate from <code>domains</code>, the allow list.</td>
+</tr>
+<tr>
+<td><code>incidents</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>Request each dataset's <code>incidentsSummary</code> aspect and serve the count of active incidents per type. No incident text is read or served.</td>
+</tr>
+<tr>
+<td><code>view_definitions</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td><code>false</code> withholds a view's SQL text and keeps its subtype, language and materialization. The <code>view_definition</code> custom property is withheld too; a recipe that names the text differently is not recognised, so switch <code>custom_properties</code> off there.</td>
+</tr>
+<tr>
+<td><code>max_view_definition_bytes</code></td>
+<td>integer</td>
+<td><code>16384</code></td>
+<td>The bytes a served view definition is cut to. A cut definition ends in a <code>[truncated: N bytes omitted]</code> marker and carries <code>omitted_bytes</code>. <code>0</code> and values above <code>1048576</code> are refused. A discovery lookup that would pass the catalog listing size limit is omitted whole and says so.</td>
+</tr>
+<tr>
+<td><code>custom_properties</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>Serve <code>datasetProperties.customProperties</code> as a string map: at most 64 entries, keys up to 256 bytes, values cut to 1024 bytes with a marker. Entries past the count or key limit are counted in <code>custom_properties_omitted</code>; an entry whose key or value is not text is left out, uncounted.</td>
+</tr>
+<tr>
+<td><code>containers</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>Resolve and serve the container chain (project, database, schema), outermost first, through <code>batchGet</code> of <code>containerProperties</code>. A container that cannot be resolved is named by its urn.</td>
+</tr>
 </tbody>
 </table>
-<p>All eight scope filter keys are read only when <code>kind: datahub</code>; written on any other catalog kind,
-startup refuses, naming the catalog and the key.</p>
+<p>These keys are read only when <code>kind: datahub</code>; written on any other catalog kind, startup refuses, naming
+the catalog and the key: <code>environments</code>, <code>exclude_environments</code>, <code>urn_prefixes</code>, <code>exclude_urn_prefixes</code>,
+<code>domains</code>, <code>exclude_domains</code>, <code>tags</code>, <code>exclude_tags</code>, <code>serve_domains</code>, <code>incidents</code>, <code>lineage</code>, <code>siblings</code>,
+<code>view_definitions</code>, <code>max_view_definition_bytes</code>, <code>custom_properties</code>, <code>containers</code>, <code>structured_properties</code>,
+<code>structured_property_allow</code>, <code>structured_property_deny</code>, <code>max_structured_property_bytes</code> and
+<code>max_structured_property_model_bytes</code>.</p>
+<p>A metadata-only model's columns carry <code>nullable</code> and <code>primary_key</code> (from <code>isPartOfKey</code> and
+<code>schemaMetadata.primaryKeys</code>). <code>foreign_keys</code> lists the schema's foreign keys whose referenced dataset
+is also a loaded model; it is discovery evidence, and no join type or relationship is inferred from it.</p>
 <p><strong><code>platforms</code>, <code>environments</code>/<code>exclude_environments</code> and <code>domains</code>/<code>exclude_domains</code>/<code>tags</code>/<code>exclude_tags</code>
 are pushed into the <code>dataset</code> entity list's server-side search query</strong> - a dataset they exclude is
 never fetched at all, not merely dropped after the fact (<code>github.com/telekom/sutura#2144</code>). There
@@ -3210,6 +3287,58 @@ dataset, on any platform or environment, is refused, and the error names the end
 <h2 id="identity">Identity<a class="headerlink" href="#identity" title="Permanent link">&para;</a></h2>
 <p>The reader sends the token from <code>token_file</code> on every request. It is one token for every caller,
 because sutura loads a catalog without a caller's identity.</p>
+<h2 id="structured-properties">Structured properties<a class="headerlink" href="#structured-properties" title="Permanent link">&para;</a></h2>
+<p>With <code>metadata_only: true</code>, each dataset's <code>structuredProperties</code> aspect is served as a list of
+<code>{ name, values }</code> beside its glossary terms and owners. The name is the property definition's
+<code>displayName</code>, then its <code>qualifiedName</code>, then the key of its urn. Values are untrusted catalog
+prose, shown only where catalog prose is quoted.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>structured_properties</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td><code>false</code> does not request the aspect. Writing any key below beside <code>false</code> is refused, since it would do nothing.</td>
+</tr>
+<tr>
+<td><code>structured_property_allow</code></td>
+<td>list</td>
+<td>none</td>
+<td>Qualified names. When set, only these properties are served.</td>
+</tr>
+<tr>
+<td><code>structured_property_deny</code></td>
+<td>list</td>
+<td>none</td>
+<td>Qualified names removed entirely, for example a git location. A deny wins over the allow list.</td>
+</tr>
+<tr>
+<td><code>max_structured_property_bytes</code></td>
+<td>integer</td>
+<td><code>4096</code></td>
+<td>The longest one value, <code>64</code> to <code>1048576</code>. A longer value is cut and ends in <code>[truncated]</code>.</td>
+</tr>
+<tr>
+<td><code>max_structured_property_model_bytes</code></td>
+<td>integer</td>
+<td><code>16384</code></td>
+<td>The most value bytes for one model, at least the per-value limit. Once spent, a property's remaining values are one entry that counts them, and later properties one entry, <code>structured_properties</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>A deny matches a property's urn, urn key, qualified name or display name. An allow matches only the
+first three. A property whose definition gives no qualified name is withheld whenever either list is
+set, since a list is written in qualified names and one this cannot read cannot be checked. With no
+list, it is named by its display name, or its urn key when it has none. The lookup is one
+<code>structuredproperty</code> batch request per hundred new property urns.</p>
 
 
 
