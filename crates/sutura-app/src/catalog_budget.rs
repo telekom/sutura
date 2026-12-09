@@ -161,23 +161,26 @@ pub type PagedNames<T> = (Vec<T>, Option<String>);
 /// much one page may cost - so this closes the gap `fill_to_budget` alone leaves: an omission list
 /// over `MAX_OMITTED_NAMES` names long still cannot name the rest, but a caller that pages with
 /// `after` reaches every one of them.
-pub fn paged_names<T>(
+pub fn paged_names<T, N>(
     items: impl Iterator<Item = T>,
     after: Option<&str>,
     prefix: Option<&str>,
     budget: usize,
     cost: impl Fn(&T) -> usize,
-    name_of: impl Fn(&T) -> String,
-) -> PagedNames<T> {
+    name_of: impl Fn(&T) -> N,
+) -> PagedNames<T>
+where
+    N: AsRef<str>,
+{
     let candidates = items
-        .filter(|item| prefix.is_none_or(|prefix| name_of(item).starts_with(prefix)))
-        .filter(|item| after.is_none_or(|after| name_of(item).as_str() > after));
+        .filter(|item| prefix.is_none_or(|prefix| name_of(item).as_ref().starts_with(prefix)))
+        .filter(|item| after.is_none_or(|after| name_of(item).as_ref() > after));
     let mut included = Vec::new();
     let mut used = 0_usize;
     for item in candidates {
         let size = cost(&item);
         if !included.is_empty() && used.saturating_add(size) > budget {
-            let cursor = included.last().map(&name_of);
+            let cursor = included.last().map(|item| name_of(item).as_ref().to_owned());
             return (included, cursor);
         }
         used = used.saturating_add(size);
@@ -314,21 +317,63 @@ mod tests {
 
     #[test]
     fn paged_names_walks_every_item_to_completion() {
-        let all = names(450);
-        let mut seen = Vec::new();
-        let mut after: Option<String> = None;
-        // Bounded by `all`: each iteration must consume a non-empty page (asserted below) and the
-        // cursor strictly advances, so this runs at most `all.len()` times.
-        loop {
-            let (page, cursor) = paged_names(all.clone().into_iter(), after.as_deref(), None, 200, |_| 10, String::clone);
-            assert!(!page.is_empty(), "a page must never be empty while candidates remain");
-            seen.extend(page);
-            match cursor {
-                Some(next) => after = Some(next),
-                None => break,
+        // Exhaust the small input domain, so a failed case is replayed by these loop values.
+        for mask in 0_u8..16 {
+            let all: Vec<_> = (0..4)
+                .filter(|index| mask & (1 << index) != 0)
+                .map(|index| format!("name_{index}"))
+                .collect();
+            for prefix in [None, Some("name_"), Some("name_2"), Some("absent")] {
+                for after in [None, Some("name_0"), Some("name_2"), Some("zzz")] {
+                    for budget in [0, 1, 3, 10] {
+                        for costs in [0, 1, 3, 11] {
+                            let expected: Vec<_> = all
+                                .iter()
+                                .filter(|name| {
+                                    prefix.is_none_or(|prefix| name.starts_with(prefix))
+                                        && after.is_none_or(|after| name.as_str() > after)
+                                })
+                                .cloned()
+                                .collect();
+                            let mut seen = Vec::new();
+                            let mut cursor = after.map(str::to_owned);
+                            let mut finished = false;
+                            for _ in 0..=expected.len() {
+                                let (page, next) = paged_names(
+                                    all.iter(),
+                                    cursor.as_deref(),
+                                    prefix,
+                                    budget,
+                                    |name| costs + usize::from(name.ends_with(['1', '3'])),
+                                    |name| name.as_str(),
+                                );
+                                if let Some(next) = &next {
+                                    assert!(
+                                        !page.is_empty(),
+                                        "mask={mask} prefix={prefix:?} after={after:?} budget={budget} costs={costs}"
+                                    );
+                                    assert!(cursor.as_ref().is_none_or(|previous| next > previous));
+                                }
+                                seen.extend(page.into_iter().cloned());
+                                cursor = next;
+                                if cursor.is_none() {
+                                    finished = true;
+                                    break;
+                                }
+                            }
+                            assert!(
+                                finished,
+                                "walk did not terminate: mask={mask} prefix={prefix:?} after={after:?} budget={budget} costs={costs}"
+                            );
+                            assert_eq!(
+                                seen, expected,
+                                "mask={mask} prefix={prefix:?} after={after:?} budget={budget} costs={costs}"
+                            );
+                        }
+                    }
+                }
             }
         }
-        assert_eq!(seen, all, "paging to exhaustion must visit every item exactly once, in order");
     }
 
     #[test]

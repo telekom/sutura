@@ -1,0 +1,11 @@
+--- a/crates/sutura-app/src/catalog_budget.rs
++++ b/crates/sutura-app/src/catalog_budget.rs
+@@ -174,7 +174,7 @@
+ {
+     let candidates = items
+         .filter(|item| prefix.is_none_or(|prefix| name_of(item).as_ref().starts_with(prefix)))
+-        .filter(|item| after.is_none_or(|after| name_of(item).as_ref() > after));
++        .filter(|item| after.is_none_or(|after| name_of(item).as_ref() >= after));
+     let mut included = Vec::new();
+     let mut used = 0_usize;
+     for item in candidates {

@@ -135,6 +135,9 @@ qa.yml:integration-verdict
 cross-link.yml:link
 demo-container.yml:smoke-test
 
+# A queue receipt records reuse evidence before the required aggregate.
+ci.yml:queue-suite-receipt
+
 # These report advisory metadata after the associated required gate.
 ci.yml:qa-receipt
 ci.yml:causality-receipt

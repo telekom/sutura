@@ -312,10 +312,27 @@ impl Part {
         // `self.plan`'s scan and column names may still carry a collision's mangled registration
         // leaf (`resolve::registered_leaf`); the source has no notion of that sutura-internal name.
         let physical = rewrite::physically_qualified(&self.plan, tables)?;
+        let ordinals = if self.dialect == TypeDialect::Postgres {
+            physical
+                .schema()
+                .fields()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, field)| {
+                    field
+                        .metadata()
+                        .get("sutura:unbounded_number")
+                        .is_some_and(|kind| kind == "utf8")
+                        .then_some(index)
+                })
+                .collect()
+        } else {
+            Box::default()
+        };
         let (text, ineligible) = if whole && !full_lobs && !projection::duplicate_names(physical.schema().inner()) {
             written(&physical, self.dialect, &read)?
         } else {
-            written(&labelled(&physical)?, self.dialect, &read)?
+            written(&labelled(physical)?, self.dialect, &read)?
         };
         let text = if full_lobs {
             text::bounded_oracle_rows(&text, output_schema, &read)?
@@ -326,19 +343,6 @@ impl Part {
             .map_err(|cause| plan_datafusion_err!("{cause}"))
             .map(|statement| {
                 let statement = if self.dialect == TypeDialect::Postgres {
-                    let ordinals = physical
-                        .schema()
-                        .fields()
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, field)| {
-                            field
-                                .metadata()
-                                .get("sutura:unbounded_number")
-                                .is_some_and(|kind| kind == "utf8")
-                                .then_some(index)
-                        })
-                        .collect();
                     statement.with_exact_numeric(ordinals)
                 } else {
                     statement

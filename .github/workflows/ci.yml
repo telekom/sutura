@@ -154,6 +154,7 @@ jobs:
   # Classification is cheap enough to run before the fast checks. The heavy jobs can start from
   # its outputs while hygiene and clippy still provide the required fast verdict.
   classify:
+    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
     runs-on: rust-mcp-16core
     timeout-minutes: 20
     permissions:
@@ -166,10 +167,12 @@ jobs:
       # needed here the way `postgres_driver` above needs one.
       fuzz_compile: ${{ steps.classify.outputs.fuzz_compile }}
       tested_commit: ${{ steps.pr-verdict.outputs.tested_commit }}
+      tested_run_id: ${{ steps.pr-verdict.outputs.run_id }}
       green_jobs: ${{ steps.pr-verdict.outputs.green_jobs }}
       causality_reused: ${{ steps.pr-verdict.outputs.causality_reused }}
       main_tested_commit: ${{ steps.main-verdict.outputs.tested_commit }}
       main_green_jobs: ${{ steps.main-verdict.outputs.green_jobs }}
+      main_suite_receipts: ${{ steps.main-verdict.outputs.suite_receipts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -251,6 +254,7 @@ jobs:
 
   # The aggregate requires the fast verdict alongside the test results.
   identity-classify:
+    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
     runs-on: rust-mcp-16core
     timeout-minutes: 30
     permissions:
@@ -1229,6 +1233,7 @@ jobs:
       green-jobs: ${{ needs.classify.outputs.green_jobs }}
       main-tested-commit: ${{ needs.classify.outputs.main_tested_commit }}
       main-green-jobs: ${{ needs.classify.outputs.main_green_jobs }}
+      main-suite-receipts: ${{ needs.classify.outputs.main_suite_receipts }}
 
   qa:
     needs: [classify, qa-plan]
@@ -1765,6 +1770,7 @@ jobs:
       identity-classify,
       qa-plan,
       qa,
+      queue-suite-receipt,
       bigquery-conformance,
       e2e-datahub-adbc,
       causality,
@@ -1809,15 +1815,16 @@ jobs:
             fi
             require "$@"
           }
-          require "fast checks" "$FAST_RESULT" true
           if [ "$RELEASE_PUSH" = true ]; then
             if [ "$RELEASE_RESULT" != success ]; then
               fail "release workflow did not publish this release: '$RELEASE_RESULT'"
             fi
+            require "fast checks" "$FAST_RESULT" false
             require ci "$CI_RESULT" false
             require "QA plan" "$PLAN_RESULT" false
             require QA "$QA_RESULT" false
           else
+            require "fast checks" "$FAST_RESULT" true
             require ci "$CI_RESULT" true
             require "QA plan" "$PLAN_RESULT" true
             require QA "$QA_RESULT" true
@@ -1829,6 +1836,21 @@ jobs:
           require_when_selected shipped-features "$SHIP_RESULT" "$SHIP_REQUIRED"
           require_when_selected fuzz-compile "$FUZZ_RESULT" "$FUZZ_REQUIRED"
           echo "ci-aggregate: ok - all required checks green"
+
+  queue-suite-receipt:
+    name: queue-suite-receipt (${{ matrix.suite }}) from PR run ${{ needs.classify.outputs.tested_run_id }}
+    needs: [classify, qa-plan, qa]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.qa.result == 'success' && fromJSON(needs.qa-plan.outputs.suite-plan || '{"reused":[]}').reused[0] != null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.qa-plan.outputs.suite-plan || '{"reused":[]}').reused }}
+    steps:
+      - env:
+          SUITE_ID: ${{ matrix.suite }}
+        run: printf 'Records inherited suite %s for the queue aggregate.\n' "$SUITE_ID"
 
   qa-receipt:
     name: QA checkout (${{ github.sha }})

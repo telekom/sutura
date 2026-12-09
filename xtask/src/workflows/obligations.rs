@@ -244,7 +244,7 @@ fn pull_request_types(text: &str) -> Option<Vec<&str>> {
 
 /// The CI and reusable QA jobs skip the main release bump. Release calls full QA on its tag.
 const RELEASE_SKIP_CLAUSE: &str = "!startsWith(github.event.head_commit.message || '', 'chore(release):')";
-const RELEASE_SKIP: &[&str] = &["ci", "qa", "qa-plan"];
+const RELEASE_SKIP: &[&str] = &["ci", "classify", "identity-classify", "qa", "qa-plan"];
 
 /// How many release-skip rows this rule holds, for the success line.
 pub(super) const fn release_skip_held() -> usize {

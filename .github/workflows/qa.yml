@@ -34,6 +34,9 @@ on:
       main-green-jobs:
         description: Exact successful job names from the merge-queue run
         type: string
+      main-suite-receipts:
+        description: Suite IDs from aggregate-bound merge-queue receipt jobs
+        type: string
 
 permissions:
   contents: read
@@ -84,6 +87,7 @@ jobs:
           GREEN_JOBS: ${{ inputs.green-jobs }}
           MAIN_TESTED_COMMIT: ${{ inputs.main-tested-commit }}
           MAIN_GREEN_JOBS: ${{ inputs.main-green-jobs }}
+          MAIN_SUITE_RECEIPTS: ${{ inputs.main-suite-receipts }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
@@ -98,18 +102,23 @@ jobs:
             if [[ "$MAIN_TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
               [[ "$MAIN_GREEN_JOBS" == \[*\] ]] &&
               git cat-file -e "$MAIN_TESTED_COMMIT^{commit}" 2>/dev/null; then
-              export GREEN_JOBS="$MAIN_GREEN_JOBS"
+              export GREEN_JOBS="$MAIN_GREEN_JOBS" MAIN_QUEUE_SUITE_RECEIPTS="$MAIN_SUITE_RECEIPTS"
               nix run .#ci-suites -- --main-queue "$MAIN_TESTED_COMMIT"
             else
               nix run .#ci-suites -- --main
             fi
           elif [ "$EVENT" = merge_group ]; then
-            if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$BASE" HEAD &&
-              [[ "$TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
-              { git cat-file -e "$TESTED_COMMIT^{commit}" || git fetch --no-tags origin "$TESTED_COMMIT"; }; then
-              nix run .#ci-suites -- --queue "$BASE" "$TESTED_COMMIT"
-            else
+            if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
+              echo "queue suite fallback: merge-group base is missing or is not an ancestor of the checkout" >&2
               nix run .#ci-suites -- --all
+            elif [[ ! "$TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "queue suite fallback: no accepted PR QA checkout was provided by the verdict lookup" >&2
+              nix run .#ci-suites -- --all
+            elif ! git cat-file -e "$TESTED_COMMIT^{commit}" 2>/dev/null && ! git fetch --no-tags origin "$TESTED_COMMIT"; then
+              echo "queue suite fallback: accepted PR QA checkout $TESTED_COMMIT is unavailable locally and could not be fetched" >&2
+              nix run .#ci-suites -- --all
+            else
+              nix run .#ci-suites -- --queue "$BASE" "$TESTED_COMMIT"
             fi
           elif [ "$EVENT" = "pull_request" ]; then
             if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$BASE" HEAD; then
