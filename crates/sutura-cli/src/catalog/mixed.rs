@@ -2,10 +2,10 @@
 //! entry's configured `catalogs.<name>.precedence` weight - see `catalog.rs`'s module header for
 //! why a deployment may mix kinds at all and how a collision between two contributors resolves.
 
+#[cfg(feature = "datahub")]
+use super::datahub::open_one_datahub_catalog;
 #[cfg(feature = "cube")]
 use super::open_one_cube_catalog;
-#[cfg(feature = "datahub")]
-use super::open_one_datahub_catalog;
 #[cfg(feature = "openmetadata")]
 use super::open_one_openmetadata_catalog;
 use super::{

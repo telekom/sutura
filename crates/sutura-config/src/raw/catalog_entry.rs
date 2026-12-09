@@ -69,6 +69,14 @@ pub(crate) struct RawCatalog {
     /// `catalog.kind: datahub` only - serve each dataset's active incident counts. Absent means `true`.
     #[serde(default)]
     pub(crate) incidents: Option<bool>,
+    /// `catalog.kind: datahub` only - serve `upstreamLineage`. Absent means `true`;
+    /// `parse_catalogs` refuses the key on any other kind.
+    #[serde(default)]
+    pub(crate) lineage: Option<bool>,
+    /// `catalog.kind: datahub` only - serve `siblings`. Absent means `true`;
+    /// `parse_catalogs` refuses the key on any other kind.
+    #[serde(default)]
+    pub(crate) siblings: Option<bool>,
     /// `catalog.kind: datahub` metadata-only search scope, independent of source bindings.
     #[serde(default, deserialize_with = "null_platform_scope_as_empty")]
     pub(crate) platform_scope: RawPlatformScope,

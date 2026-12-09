@@ -293,6 +293,7 @@ pub(super) fn physical_schema_candidates(
         model: &sutura_domain::catalog::Model,
         relationships: &mut BTreeMap<&ModelName, Vec<RelationshipContent>>,
         prose: CatalogProse,
+        view: &ScopedView<'_>,
     ) -> ModelContent {
         ModelContent {
             name: String::from(model.name().as_str()),
@@ -315,6 +316,8 @@ pub(super) fn physical_schema_candidates(
             } else {
                 Vec::new()
             },
+            lineage: model.lineage().visible_in(view),
+            siblings: model.siblings().visible_in(view),
             relationships: relationships.remove(model.name()).unwrap_or_default(),
             facets: FacetsContent::of(model.facets(), prose.is_quoted()),
             description: Carried::under(prose, model.description()),
@@ -375,12 +378,12 @@ pub(super) fn physical_schema_candidates(
         Some(name) => view
             .model(name)
             .into_iter()
-            .map(|model| content_of(model, &mut relationships, prose))
+            .map(|model| content_of(model, &mut relationships, prose, view))
             .collect(),
         None => view
             .models()
             .filter(|model| model_prefix.is_none_or(|prefix| model.name().as_str().starts_with(prefix)))
-            .map(|model| content_of(model, &mut relationships, prose))
+            .map(|model| content_of(model, &mut relationships, prose, view))
             .collect(),
     }
 }

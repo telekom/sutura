@@ -13,6 +13,7 @@
 
 use sutura_app::catalog_budget::{MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, fill_to_budget, omission_reserve};
 use sutura_app::prompt::CatalogProse;
+use sutura_domain::catalog::{Lineage, Siblings};
 use sutura_domain::model::{Grain, MetricName, ModelName};
 use sutura_domain::pinned::view::ScopedView;
 
@@ -252,6 +253,10 @@ pub struct ModelContent {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(skip_serializing_if = "Lineage::is_empty")]
+    lineage: Lineage,
+    #[serde(skip_serializing_if = "Siblings::is_empty")]
+    siblings: Siblings,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
     #[serde(flatten)]
@@ -944,3 +949,7 @@ mod relationships;
 #[cfg(test)]
 #[path = "catalog/discovery_tests.rs"]
 mod discovery_tests;
+
+#[cfg(test)]
+#[path = "catalog/lineage_tests.rs"]
+mod lineage_tests;

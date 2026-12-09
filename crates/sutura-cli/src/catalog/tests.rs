@@ -91,7 +91,7 @@ fn the_platform_query_allow_list_includes_platform_instances_platforms() {
         )]),
     );
 
-    let platforms = super::query_platform_names(&sources, &platform_instances);
+    let platforms = super::datahub::query_platform_names(&sources, &platform_instances);
 
     assert_eq!(platforms, ["bigquery", "snowflake"]);
 }
@@ -121,7 +121,7 @@ fn the_dataset_query_assembled_from_settings_names_every_written_scope_filter() 
         .each()
         .find(|c| c.name().as_str() == "catalog")
         .expect("the declared catalog is present");
-    let query = super::catalog_dataset_query(catalog, &["bigquery"]).expect("well under the query length limit");
+    let query = super::datahub::catalog_dataset_query(catalog, &["bigquery"]).expect("well under the query length limit");
     assert_eq!(
         query,
         Some(String::from(

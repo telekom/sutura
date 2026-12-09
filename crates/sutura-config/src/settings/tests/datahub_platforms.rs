@@ -55,6 +55,40 @@ fn datahub_owner_policy_defaults_full_and_accepts_groups_and_off() {
 }
 
 #[test]
+fn datahub_lineage_and_siblings_default_on_and_each_switches_off() {
+    let base = overlay("billing");
+    for (written, expected) in [
+        ("", "lineage: true, siblings: true"),
+        ("lineage: false\n    ", "lineage: false, siblings: true"),
+        ("siblings: false\n    ", "lineage: true, siblings: false"),
+    ] {
+        let text = base.replace("    platforms:", &format!("    {written}platforms:"));
+        let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(text))
+            .expect("a declared lineage and siblings policy loads");
+        let shown = format!("{:?}", settings.catalogs());
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+}
+
+#[test]
+fn a_lineage_or_siblings_key_on_a_markdown_catalog_is_refused_naming_the_key() {
+    for key in ["lineage", "siblings"] {
+        let overlay = format!(
+            "security:\n  identity: single-user\n  single_user_because: a test\n\
+             catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+             {key}: false\n"
+        );
+        let error = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))
+            .expect_err("a datahub-only key on a markdown catalog is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with("ScopeFilterOnOtherKind"), "{key}: {cause:?}");
+        assert!(cause.to_string().contains(key), "{key}: {cause}");
+    }
+}
+
+#[test]
 fn metadata_only_platform_scope_parses_without_source_bindings() {
     let sources = Sources::defaults(Environment::Development)
         .with_overlay(metadata_scope_overlay(true, "      postgres: [fixture]\n      bigquery: []"));

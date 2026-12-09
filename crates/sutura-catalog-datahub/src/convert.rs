@@ -519,6 +519,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             built
                 .with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
                 .with_facets(facets::model_facets(dataset))
+                .with_lineage(dataset.lineage().clone(), dataset.siblings().clone())
         } else {
             built
         };

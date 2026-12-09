@@ -1,6 +1,8 @@
---- a/crates/sutura-cli/src/catalog.rs
-+++ b/crates/sutura-cli/src/catalog.rs
-@@ -909,6 +909,7 @@
+diff --git a/crates/sutura-cli/src/catalog/datahub.rs b/crates/sutura-cli/src/catalog/datahub.rs
+index 6d5a19fbd..d77752d23 100644
+--- a/crates/sutura-cli/src/catalog/datahub.rs
++++ b/crates/sutura-cli/src/catalog/datahub.rs
+@@ -143,6 +143,7 @@
      use sutura_catalog_datahub::http::{
          DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
      };
@@ -8,9 +10,8 @@
  
      let endpoint_raw = settings.endpoint().ok_or_else(|| {
          format!(
-@@ -960,8 +961,8 @@
-         .with_dataset_scope(filters.clone(), settings.platform_scope().clone())
-         .with_owner_types(settings.owners().0, settings.owners().1);
+@@ -198,7 +199,7 @@
+         .with_links(settings.served_links().lineage(), settings.served_links().siblings());
      log_definitions_bound(settings);
      let catalog =
 -        sutura_catalog_datahub::DataHubCatalog::new(settings.name().clone(), settings.version().clone(), sources, reader)

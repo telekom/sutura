@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use super::super::{catalog_dataset_query, open_one_datahub_catalog};
+use super::super::datahub::{catalog_dataset_query, open_one_datahub_catalog};
 use serde_json::{Value, json};
 use sutura_catalog_datahub::test_support::{FakeServer, Scripted};
 use sutura_config::{Environment, Settings, Sources};

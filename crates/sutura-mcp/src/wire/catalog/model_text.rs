@@ -62,6 +62,7 @@ pub(super) fn model_text(model: &ModelContent) -> String {
         push_prose(&mut out, &model.owners.join(", "), "owners (untrusted catalog prose):");
     }
     model.facets.render(&mut out);
+    lineage_text(&mut out, model);
     for relationship in &model.relationships {
         out.push_str("\n  relationship ");
         out.push_str(&relationship.name);
@@ -89,4 +90,39 @@ pub(super) fn model_text(model: &ModelContent) -> String {
         }
     }
     out
+}
+
+/// Upstream models, column edges and siblings. Field paths are source-chosen text, so they are
+/// written debug-quoted, the way a discovery-only model's own column paths are.
+fn lineage_text(out: &mut String, model: &ModelContent) {
+    for upstream in model.lineage.upstreams() {
+        let _written = write!(out, "\n  upstream {} ({})", upstream.model(), upstream.kind().as_str());
+    }
+    for edge in model.lineage.columns() {
+        let downstreams = edge.downstreams().iter().map(|column| format!("{:?}", column.as_str()));
+        let upstreams = edge
+            .upstreams()
+            .iter()
+            .map(|field| format!("{}.{:?}", field.model(), field.column().as_str()));
+        let _written = write!(
+            out,
+            "\n  column lineage {} <- {}",
+            downstreams.collect::<Vec<_>>().join(", "),
+            upstreams.collect::<Vec<_>>().join(", ")
+        );
+        if let Some(confidence) = edge.confidence() {
+            let _written = write!(out, " (confidence {})", confidence.get());
+        }
+    }
+    if !model.siblings.is_empty() {
+        let role = if model.siblings.is_primary() { "primary" } else { "secondary" };
+        let members = model
+            .siblings
+            .members()
+            .iter()
+            .map(|sibling| format!("{} ({})", sibling.model(), sibling.platform()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _written = write!(out, "\n  siblings ({role}): {members}");
+    }
 }

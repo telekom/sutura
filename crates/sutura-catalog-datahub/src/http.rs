@@ -275,6 +275,7 @@ pub struct HttpAspectReader {
     dataset_platform_scope: DatasetPlatformScope,
     owner_policy: (bool, bool),
     facets: facets::Switches,
+    links: lineage::LinkPolicy,
 }
 
 impl HttpAspectReader {
@@ -337,6 +338,7 @@ impl HttpAspectReader {
             dataset_platform_scope: DatasetPlatformScope::new(),
             owner_policy: (true, true),
             facets: facets::Switches::ALL,
+            links: lineage::LinkPolicy::ALL,
         }
     }
 
@@ -383,6 +385,14 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_incidents(mut self, serve: bool) -> Self {
         self.facets.incidents = serve;
+        self
+    }
+
+    /// Whether `upstreamLineage` and `siblings` are read at all. Both are on until a deployment
+    /// switches one off.
+    #[must_use]
+    pub const fn with_links(mut self, lineage: bool, siblings: bool) -> Self {
+        self.links = lineage::LinkPolicy { lineage, siblings };
         self
     }
 
@@ -705,6 +715,12 @@ impl HttpAspectReader {
         if self.facets.incidents {
             aspects.push("incidentsSummary");
         }
+        if self.links.lineage {
+            aspects.push("upstreamLineage");
+        }
+        if self.links.siblings {
+            aspects.push("siblings");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -784,7 +800,9 @@ impl HttpAspectReader {
                         &profiles,
                         skips,
                     );
-                    datasets.push(facets::apply(self, entity, dataset, &domain_names));
+                    let dataset = facets::apply(self, entity, dataset, &domain_names);
+                    let (upstreams, siblings) = lineage::read(entity, &dataset, self.links, strict, skips)?;
+                    datasets.push(dataset.with_lineage(upstreams, siblings));
                 }
             }
             Ok(())
@@ -924,6 +942,7 @@ impl AspectReader for HttpAspectReader {
 
 mod facets;
 mod harvest;
+mod lineage;
 use harvest::{harvest_dataset_named, harvest_metric, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]

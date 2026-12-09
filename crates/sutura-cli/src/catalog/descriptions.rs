@@ -147,7 +147,7 @@ fn referenced(
             Ok(OpenedCatalogs::Rdbms(vec![attach(catalog, settings, all, outbound)?]))
         }
         #[cfg(feature = "datahub")]
-        sutura_config::CatalogKind::Datahub => Ok(OpenedCatalogs::Datahub(vec![super::open_one_datahub_catalog(
+        sutura_config::CatalogKind::Datahub => Ok(OpenedCatalogs::Datahub(vec![super::datahub::open_one_datahub_catalog(
             settings, outbound,
         )?])),
         _ => Err(format!(
