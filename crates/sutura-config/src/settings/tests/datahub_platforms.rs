@@ -520,3 +520,45 @@ fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and
         assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
     }
 }
+
+#[test]
+fn domain_and_incident_facets_default_on_and_each_switches_off() {
+    for (yaml, domains, incidents) in [
+        ("", true, true),
+        ("serve_domains: false", false, true),
+        ("incidents: false", true, false),
+        ("serve_domains: false\n    incidents: false", false, false),
+    ] {
+        let sources = Sources::defaults(Environment::Development).with_overlay(scope_filter_overlay(yaml));
+        let settings = Settings::load(&sources).expect("a datahub catalog with facet switches loads");
+        let catalog = settings
+            .catalogs()
+            .each()
+            .find(|c| c.name().as_str() == "catalog")
+            .expect("the declared catalog is present");
+        assert_eq!(
+            (catalog.facets().domains(), catalog.facets().incidents()),
+            (domains, incidents),
+            "{yaml}"
+        );
+    }
+}
+
+#[test]
+fn each_facet_switch_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    for (key, yaml) in [("serve_domains", "serve_domains: false"), ("incidents", "incidents: false")] {
+        let overlay = format!(
+            "security:\n  identity: single-user\n  single_user_because: a test\n\
+             catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+             {yaml}\n"
+        );
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a facet switch on a markdown catalog is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with("ScopeFilterOnOtherKind"), "{key}: {cause:?}");
+        let shown = cause.to_string();
+        assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
+    }
+}

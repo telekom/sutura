@@ -1,7 +1,7 @@
 //! Shared test fixture for discovery metadata on both transports.
 
 use crate::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use crate::catalog::{Column, Definitions, Description, Model};
+use crate::catalog::{Column, Definitions, Description, IncidentCount, IncidentKind, Model, ModelFacets};
 use crate::knowledge::{Knowledge, KnowledgeCapabilities};
 use crate::model::{MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable, SourceName, TableName};
 use crate::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
@@ -21,7 +21,9 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
                     MetadataColumnName::parse("customer.id")?,
                     Some(String::from("Customer identifier.")),
                     vec![String::from("key")],
-                ),
+                )
+                .with_nullable(Some(false))
+                .with_primary_key(true),
                 MetadataColumn::new(
                     MetadataColumnName::parse("customer.address.city")?,
                     Some(String::from("Customer city.")),
@@ -33,6 +35,11 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
         Description::parse("Discovered orders.")?,
     )
     .with_discovery_annotations([String::from("Revenue")], Vec::<String>::new())
+    .with_facets(
+        ModelFacets::default()
+            .with_domains(vec![String::from("Finance")])
+            .with_active_incidents(vec![IncidentCount::new(IncidentKind::Freshness, 2)]),
+    )
     .with_tags([String::from("commerce")]);
     let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new())?;
     let capabilities = MetadataCapabilities::of(

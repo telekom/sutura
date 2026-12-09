@@ -274,6 +274,7 @@ pub struct HttpAspectReader {
     dataset_filters: crate::scope::ScopeFilters,
     dataset_platform_scope: DatasetPlatformScope,
     owner_policy: (bool, bool),
+    facets: facets::Switches,
 }
 
 impl HttpAspectReader {
@@ -335,6 +336,7 @@ impl HttpAspectReader {
             dataset_filters: crate::scope::ScopeFilters::empty(),
             dataset_platform_scope: DatasetPlatformScope::new(),
             owner_policy: (true, true),
+            facets: facets::Switches::ALL,
         }
     }
 
@@ -366,6 +368,21 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_owner_types(mut self, users: bool, groups: bool) -> Self {
         self.owner_policy = (users, groups);
+        self
+    }
+
+    /// Whether the `domains` aspect is requested and each dataset's domains served (default on).
+    #[must_use]
+    pub const fn with_domains(mut self, serve: bool) -> Self {
+        self.facets.domains = serve;
+        self
+    }
+
+    /// Whether the `incidentsSummary` aspect is requested and each dataset's active incident counts
+    /// served (default on).
+    #[must_use]
+    pub const fn with_incidents(mut self, serve: bool) -> Self {
+        self.facets.incidents = serve;
         self
     }
 
@@ -682,6 +699,12 @@ impl HttpAspectReader {
         if self.owner_policy.0 || self.owner_policy.1 {
             aspects.push("ownership");
         }
+        if self.facets.domains {
+            aspects.push("domains");
+        }
+        if self.facets.incidents {
+            aspects.push("incidentsSummary");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -689,7 +712,15 @@ impl HttpAspectReader {
         let mut profile_urns = BTreeSet::new();
         let mut term_urns = BTreeSet::new();
         let mut term_names = BTreeMap::new();
+        let mut domain_names = facets::DomainNames::default();
         self.read_pages(budget, ENTITY, &aspects, |entities| {
+            domain_names.resolve(
+                self,
+                budget,
+                entities.iter().filter(|entity| {
+                    !scoped || harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope).is_none()
+                }),
+            );
             let terms = entities
                 .iter()
                 .filter(|entity| {
@@ -753,7 +784,7 @@ impl HttpAspectReader {
                         &profiles,
                         skips,
                     );
-                    datasets.push(dataset);
+                    datasets.push(facets::apply(self, entity, dataset, &domain_names));
                 }
             }
             Ok(())
@@ -872,6 +903,7 @@ pub(crate) enum OwnerProfileAspect {
     User,
     Group,
     GlossaryTerm,
+    Domain,
 }
 
 type OwnerProfileNames = std::collections::BTreeMap<String, String>;
@@ -890,6 +922,7 @@ impl AspectReader for HttpAspectReader {
     }
 }
 
+mod facets;
 mod harvest;
 use harvest::{harvest_dataset_named, harvest_metric, harvest_relationship, urn_or_unparsed};
 

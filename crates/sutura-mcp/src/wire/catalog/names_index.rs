@@ -5,6 +5,7 @@ use sutura_app::prompt::CatalogProse;
 use sutura_domain::model::ModelName;
 use sutura_domain::pinned::view::ScopedView;
 
+use super::facets::FacetsContent;
 use super::{ColumnContent, JoinKeyContent, ModelContent, RelationshipContent};
 use crate::wire::prose::Carried;
 use crate::wire::{ProvenanceContent, bundle_content};
@@ -315,12 +316,15 @@ pub(super) fn physical_schema_candidates(
                 Vec::new()
             },
             relationships: relationships.remove(model.name()).unwrap_or_default(),
+            facets: FacetsContent::of(model.facets(), prose.is_quoted()),
             description: Carried::under(prose, model.description()),
             columns: model
                 .columns()
                 .map(|column| ColumnContent {
                     name: String::from(column.name().as_str()),
                     data_type: None,
+                    nullable: None,
+                    primary_key: false,
                     terms: Vec::new(),
                     description: Carried::under(prose, column.description()),
                     tags: Vec::new(),
@@ -328,6 +332,8 @@ pub(super) fn physical_schema_candidates(
                 .chain(model.metadata_columns().iter().map(|column| ColumnContent {
                     name: String::from(column.name().as_str()),
                     data_type: column.data_type().map(str::to_owned),
+                    nullable: column.nullable(),
+                    primary_key: column.is_primary_key(),
                     terms: if prose.is_quoted() {
                         column.terms().map(str::to_owned).collect()
                     } else {

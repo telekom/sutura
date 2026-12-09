@@ -36,6 +36,14 @@ pub(super) fn model_text(model: &ModelContent) -> String {
             out.extend(data_type.chars().flat_map(char::escape_debug));
             out.push(')');
         }
+        if column.primary_key {
+            out.push_str(" primary key");
+        }
+        match column.nullable {
+            Some(true) => out.push_str(" nullable"),
+            Some(false) => out.push_str(" not null"),
+            None => {}
+        }
         if !column.terms.is_empty() {
             push_prose(
                 &mut out,
@@ -53,6 +61,7 @@ pub(super) fn model_text(model: &ModelContent) -> String {
     if !model.owners.is_empty() {
         push_prose(&mut out, &model.owners.join(", "), "owners (untrusted catalog prose):");
     }
+    model.facets.render(&mut out);
     for relationship in &model.relationships {
         out.push_str("\n  relationship ");
         out.push_str(&relationship.name);

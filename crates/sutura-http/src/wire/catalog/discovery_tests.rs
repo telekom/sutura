@@ -23,6 +23,14 @@ fn discovery_model_lookup_returns_raw_dataset_nested_paths_descriptions_and_tags
     assert_eq!(json["discovery_model"]["columns"][1]["name"], "customer.address.city");
     assert_eq!(json["discovery_model"]["columns"][1]["description"], "Customer city.");
     assert_eq!(json["discovery_model"]["columns"][1]["tags"][0], "location");
+    assert_eq!(json["discovery_model"]["columns"][0]["primary_key"], true);
+    assert_eq!(json["discovery_model"]["columns"][0]["nullable"], false);
+    assert!(json["discovery_model"]["columns"][1].get("primary_key").is_none(), "{json}");
+    assert_eq!(json["discovery_model"]["domains"][0], "Finance");
+    assert_eq!(
+        json["discovery_model"]["active_incidents"][0],
+        serde_json::json!({"kind": "freshness", "count": 2})
+    );
     assert!(json.get("discovery_model_omitted").is_none(), "{json}");
     let bytes = serde_json::to_vec(&body).expect("the catalog body serializes").len();
     assert!(bytes <= MAX_CATALOG_LISTING_BYTES, "response used {bytes} bytes");
@@ -35,4 +43,6 @@ fn discovery_model_lookup_returns_raw_dataset_nested_paths_descriptions_and_tags
         "{omitted}"
     );
     assert_eq!(omitted["discovery_model"]["columns"][0]["tags"][0], "key");
+    assert!(omitted["discovery_model"].get("domains").is_none(), "{omitted}");
+    assert_eq!(omitted["discovery_model"]["active_incidents"][0]["count"], 2);
 }

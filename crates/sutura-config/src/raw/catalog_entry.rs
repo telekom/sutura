@@ -62,6 +62,13 @@ pub(crate) struct RawCatalog {
     pub(crate) metadata_only: bool,
     #[serde(default)]
     pub(crate) owners: Option<String>,
+    /// `catalog.kind: datahub` only - serve each dataset's domain names. Absent means `true`. Named
+    /// apart from `domains`, which is the allow-list filter.
+    #[serde(default)]
+    pub(crate) serve_domains: Option<bool>,
+    /// `catalog.kind: datahub` only - serve each dataset's active incident counts. Absent means `true`.
+    #[serde(default)]
+    pub(crate) incidents: Option<bool>,
     /// `catalog.kind: datahub` metadata-only search scope, independent of source bindings.
     #[serde(default, deserialize_with = "null_platform_scope_as_empty")]
     pub(crate) platform_scope: RawPlatformScope,
