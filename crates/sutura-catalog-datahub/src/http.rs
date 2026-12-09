@@ -135,6 +135,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use sutura_domain::catalog::{StructuredPropertyPolicy, ViewFacetPolicy};
 use sutura_domain::identity::Secret;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
@@ -274,6 +275,10 @@ pub struct HttpAspectReader {
     dataset_filters: crate::scope::ScopeFilters,
     dataset_platform_scope: DatasetPlatformScope,
     owner_policy: (bool, bool),
+    facets: facets::Switches,
+    links: lineage::LinkPolicy,
+    structured_properties: Option<StructuredPropertyPolicy>,
+    view_facet_policy: ViewFacetPolicy,
 }
 
 impl HttpAspectReader {
@@ -335,6 +340,10 @@ impl HttpAspectReader {
             dataset_filters: crate::scope::ScopeFilters::empty(),
             dataset_platform_scope: DatasetPlatformScope::new(),
             owner_policy: (true, true),
+            facets: facets::Switches::NONE,
+            links: lineage::LinkPolicy::NONE,
+            structured_properties: None,
+            view_facet_policy: ViewFacetPolicy::new(None, false, false),
         }
     }
 
@@ -366,6 +375,21 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_owner_types(mut self, users: bool, groups: bool) -> Self {
         self.owner_policy = (users, groups);
+        self
+    }
+
+    /// Whether `upstreamLineage` and `siblings` are requested. Both are off until a deployment
+    /// switches one on.
+    #[must_use]
+    pub const fn with_links(mut self, lineage: bool, siblings: bool) -> Self {
+        self.links = lineage::LinkPolicy { lineage, siblings };
+        self
+    }
+
+    /// Requests each dataset's `structuredProperties` under `policy`. `None` (the default) leaves the aspect unrequested.
+    #[must_use]
+    pub fn with_structured_properties(mut self, policy: Option<StructuredPropertyPolicy>) -> Self {
+        self.structured_properties = policy;
         self
     }
 
@@ -682,6 +706,24 @@ impl HttpAspectReader {
         if self.owner_policy.0 || self.owner_policy.1 {
             aspects.push("ownership");
         }
+        if self.facets.domains {
+            aspects.push("domains");
+        }
+        if self.facets.incidents {
+            aspects.push("incidentsSummary");
+        }
+        if self.links.lineage {
+            aspects.push("upstreamLineage");
+        }
+        if self.links.siblings {
+            aspects.push("siblings");
+        }
+        if self.structured_properties.is_some() {
+            aspects.push("structuredProperties");
+        }
+        if self.view_facet_policy.containers() {
+            aspects.push("container");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -877,6 +919,7 @@ pub(crate) enum OwnerProfileAspect {
 type OwnerProfileNames = std::collections::BTreeMap<String, String>;
 
 mod owner_profiles;
+mod view_facets;
 
 mod query;
 
@@ -890,7 +933,9 @@ impl AspectReader for HttpAspectReader {
     }
 }
 
+mod facets;
 mod harvest;
+mod lineage;
 use harvest::{harvest_dataset_named, harvest_metric, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]

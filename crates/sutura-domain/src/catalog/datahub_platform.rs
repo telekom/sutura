@@ -7,7 +7,8 @@
 ///
 /// Refuses only shapes that cannot be one - empty, or any whitespace. Whether `DataHub` knows the
 /// platform is not this type's question: an unmapped platform is refused where the models load.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(transparent)]
 pub struct DataHubPlatform(String);
 
 /// Why a written `platforms:` key cannot be a `DataHub` platform name.
