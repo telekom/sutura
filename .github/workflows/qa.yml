@@ -97,37 +97,37 @@ jobs:
               echo "Full QA requires an event that can run the live suites" >&2
               exit 1
             fi
-            nix run .#xtask -- ci-suites --all
+            nix run .#ci-suites -- --all
           elif [ "$EVENT" = "push" ]; then
             if [[ "$MAIN_TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
               [[ "$MAIN_GREEN_JOBS" == \[*\] ]] &&
               git cat-file -e "$MAIN_TESTED_COMMIT^{commit}" 2>/dev/null; then
               export GREEN_JOBS="$MAIN_GREEN_JOBS" MAIN_QUEUE_SUITE_RECEIPTS="$MAIN_SUITE_RECEIPTS"
-              nix run .#xtask -- ci-suites --main-queue "$MAIN_TESTED_COMMIT"
+              nix run .#ci-suites -- --main-queue "$MAIN_TESTED_COMMIT"
             else
-              nix run .#xtask -- ci-suites --main
+              nix run .#ci-suites -- --main
             fi
           elif [ "$EVENT" = merge_group ]; then
             if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
               echo "queue suite fallback: merge-group base is missing or is not an ancestor of the checkout" >&2
-              nix run .#xtask -- ci-suites --all
+              nix run .#ci-suites -- --all
             elif [[ ! "$TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
               echo "queue suite fallback: no accepted PR QA checkout was provided by the verdict lookup" >&2
-              nix run .#xtask -- ci-suites --all
+              nix run .#ci-suites -- --all
             elif ! git cat-file -e "$TESTED_COMMIT^{commit}" 2>/dev/null && ! git fetch --no-tags origin "$TESTED_COMMIT"; then
               echo "queue suite fallback: accepted PR QA checkout $TESTED_COMMIT is unavailable locally and could not be fetched" >&2
-              nix run .#xtask -- ci-suites --all
+              nix run .#ci-suites -- --all
             else
-              nix run .#xtask -- ci-suites --queue "$BASE" "$TESTED_COMMIT"
+              nix run .#ci-suites -- --queue "$BASE" "$TESTED_COMMIT"
             fi
           elif [ "$EVENT" = "pull_request" ]; then
             if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$BASE" HEAD; then
-              nix run .#xtask -- ci-suites --pr "$BASE"
+              nix run .#ci-suites -- --pr "$BASE"
             else
-              nix run .#xtask -- ci-suites --pr
+              nix run .#ci-suites -- --pr
             fi
           else
-            nix run .#xtask -- ci-suites --all
+            nix run .#ci-suites -- --all
           fi
 
       - name: Validate suite plan
