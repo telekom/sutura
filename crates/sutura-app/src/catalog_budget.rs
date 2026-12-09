@@ -161,14 +161,17 @@ pub type PagedNames<T> = (Vec<T>, Option<String>);
 /// much one page may cost - so this closes the gap `fill_to_budget` alone leaves: an omission list
 /// over `MAX_OMITTED_NAMES` names long still cannot name the rest, but a caller that pages with
 /// `after` reaches every one of them.
-pub fn paged_names<T, N: AsRef<str>>(
+pub fn paged_names<T, N>(
     items: impl Iterator<Item = T>,
     after: Option<&str>,
     prefix: Option<&str>,
     budget: usize,
     cost: impl Fn(&T) -> usize,
     name_of: impl Fn(&T) -> N,
-) -> PagedNames<T> {
+) -> PagedNames<T>
+where
+    N: AsRef<str>,
+{
     let candidates = items
         .filter(|item| prefix.is_none_or(|prefix| name_of(item).as_ref().starts_with(prefix)))
         .filter(|item| after.is_none_or(|after| name_of(item).as_ref() > after));
