@@ -1,4 +1,5 @@
 /// Which of a `DataHub` dataset's `upstreamLineage` and `siblings` aspects a catalog serves.
+/// Both until the deployment switches one off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkPolicy {
     lineage: bool,

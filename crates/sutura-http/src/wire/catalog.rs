@@ -13,6 +13,7 @@ use sutura_app::catalog_budget::{
     MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, MalformedNamesCursor, NamesCursor, fill_to_budget, omission_reserve,
 };
 use sutura_app::prompt::CatalogProse;
+use sutura_domain::catalog::{Lineage, Siblings};
 use sutura_domain::model::{Grain, MetricName, ModelName};
 use sutura_domain::pinned::view::ScopedView;
 
@@ -271,7 +272,7 @@ impl CatalogBody {
             + serde_json::to_string(&knowledge).map_or(0, |text| text.len());
         let mut discovery_model = model
             .and_then(|name| view.model(name))
-            .and_then(|model| discovery_model_body(model, quoted));
+            .and_then(|model| discovery_model_body(model, quoted, view));
         let discovery_model_omitted = discovery_model.as_ref().is_some_and(|body| {
             base_fixed_cost + serde_json::to_vec(body).map_or(0, |bytes| bytes.len()) + 64 > MAX_CATALOG_LISTING_BYTES
         });
@@ -364,9 +365,28 @@ pub struct DiscoveryModelBody {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(skip_serializing_if = "Lineage::is_empty")]
+    #[schema(value_type = Object)]
+    lineage: Lineage,
+    #[serde(skip_serializing_if = "Siblings::is_empty")]
+    #[schema(value_type = Object)]
+    siblings: Siblings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    structured_properties: Vec<StructuredPropertyBody>,
+    #[serde(flatten)]
+    view_facets: ViewFacetsBody,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    #[serde(flatten)]
+    facets: facets::FacetsBody,
     columns: Vec<DiscoveryColumnBody>,
+}
+
+/// One structured property of a discovery-only dataset: its name and its bounded display values.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct StructuredPropertyBody {
+    name: String,
+    values: Vec<String>,
 }
 
 /// One decoded field path from a discovery-only dataset.
@@ -375,6 +395,10 @@ pub struct DiscoveryColumnBody {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     data_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nullable: Option<bool>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    primary_key: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -383,13 +407,19 @@ pub struct DiscoveryColumnBody {
     description: Option<String>,
 }
 
-fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> Option<DiscoveryModelBody> {
+fn discovery_model_body(
+    model: &sutura_domain::catalog::Model,
+    quoted: bool,
+    view: &ScopedView<'_>,
+) -> Option<DiscoveryModelBody> {
     let dataset = model.metadata_name()?;
     let columns = model
         .columns()
         .map(|column| DiscoveryColumnBody {
             name: column.name().as_str().to_owned(),
             data_type: None,
+            nullable: None,
+            primary_key: false,
             terms: Vec::new(),
             tags: Vec::new(),
             description: (quoted && !column.description().is_empty()).then(|| column.description().to_owned()),
@@ -397,6 +427,8 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
         .chain(model.metadata_columns().iter().map(|column| DiscoveryColumnBody {
             name: column.name().as_str().to_owned(),
             data_type: column.data_type().map(str::to_owned),
+            nullable: column.nullable(),
+            primary_key: column.is_primary_key(),
             terms: if quoted {
                 column.terms().map(str::to_owned).collect()
             } else {
@@ -420,7 +452,23 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
             .collect(),
         terms: if quoted { model.terms().to_vec() } else { Vec::new() },
         owners: if quoted { model.owners().to_vec() } else { Vec::new() },
+        lineage: model.lineage().visible_in(view),
+        siblings: model.siblings().visible_in(view),
+        structured_properties: if quoted {
+            model
+                .structured_properties()
+                .iter()
+                .map(|property| StructuredPropertyBody {
+                    name: property.name().to_string(),
+                    values: property.values().to_vec(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        view_facets: ViewFacetsBody::of(model.view_facets(), quoted),
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
+        facets: facets::FacetsBody::of(&model.facets().visible_in(view), quoted),
         columns,
     })
 }
@@ -930,6 +978,11 @@ mod tests {
     }
 }
 
+mod view_facets;
+use view_facets::ViewFacetsBody;
+
 #[cfg(test)]
 #[path = "catalog/discovery_tests.rs"]
 mod discovery_tests;
+
+mod facets;
