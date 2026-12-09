@@ -2020,6 +2020,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#workload-authorization-grant-for-mcp-clients" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Workload Authorization Grant for MCP clients
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-callers-address" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2832,6 +2843,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#workload-authorization-grant-for-mcp-clients" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Workload Authorization Grant for MCP clients
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-callers-address" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3289,6 +3311,19 @@ sutura reads only <code>scope</code>.</p>
 subjects that the gateway signs an assertion for without <code>scope</code> get these scopes, so sutura writes
 them to the start-up log at <code>WARN</code>. An assertion with a <code>scope</code> claim, also an empty one, gets only
 the scopes of that claim. <code>granted_scopes</code> cannot hold <code>sutura:sql.run</code>.</p>
+<h2 id="workload-authorization-grant-for-mcp-clients">Workload Authorization Grant for MCP clients<a class="headerlink" href="#workload-authorization-grant-for-mcp-clients" title="Permanent link">&para;</a></h2>
+<p>An agent can use the experimental Workload Authorization Grant (WAG) with a WAG-capable OAuth
+authorization server. Register the workload identity provider with that server. Enable MCP over
+HTTP and configure <code>security.inbound</code> in <code>direct</code> mode with the server's issuer and keys and
+the canonical MCP URI as the resource.</p>
+<p>The agent exchanges its grant at the authorization server. It sends the resulting <code>at+jwt</code> access
+token to sutura as a bearer token. Grant <code>sutura:catalog.read</code> for catalog access. The source posture
+determines whose data permissions apply to queries. If queries run as the agent, grant the agent
+permissions in the data source's IAM.</p>
+<ul>
+<li><a href="https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/experimental/workload-identity-federation.mdx">MCP Workload Identity Federation extension</a></li>
+<li><a href="https://pcarleton.github.io/draft-carleton-workload-authz-grant/draft-carleton-workload-authz-grant.html#security-considerations">Workload Authorization Grant draft</a></li>
+</ul>
 <h2 id="the-callers-address">The caller's address<a class="headerlink" href="#the-callers-address" title="Permanent link">&para;</a></h2>
 <p>A BigQuery source with <code>domain_delegation</code> runs each query as the Google account with the caller's
 address. By default sutura reads the address from <code>email</code>, and only when <code>email_verified</code> is <code>true</code>.</p>
