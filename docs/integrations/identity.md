@@ -179,46 +179,14 @@ the scopes of that claim. `granted_scopes` cannot hold `sutura:sql.run`.
 
 ## Workload Authorization Grant for MCP clients
 
-Use an external OAuth authorization server to pilot agent-to-agent calls to sutura's MCP surface.
-The [Workload Authorization Grant draft][wag] lets an agent authenticate as itself without
-per-agent client registration. The [experimental MCP extension][mcp-wif] defines this exchange
-for MCP clients. Both are works in progress. This path uses MCP over HTTP. Support for the
-separate Agent2Agent (A2A) protocol would require its own transport decision.
+An agent can use the experimental Workload Authorization Grant (WAG) with a WAG-capable OAuth
+authorization server. Register the workload identity provider with that server. Enable MCP over
+HTTP and configure `security.inbound` in `direct` mode with the server's issuer and keys and
+the canonical MCP URI as the resource.
 
-1. The operator registers the workload identity provider at the authorization server. The server
-   pins the trusted issuer and keys, checks the grant's type, audience and lifetime, and applies
-   tenant and workload policy, including replay protection appropriate to the deployment.
-2. The agent obtains a signed grant from its workload identity provider and presents it to the
-   authorization server's token endpoint with the canonical MCP URI as `resource`. The grant's
-   audience identifies the authorization server. The issued access token's audience identifies
-   the MCP resource.
-3. The agent sends the resulting access token to sutura as `Authorization: Bearer`. Enable
-   `server.agent_surface.enabled` and configure `security.inbound` in `direct` mode with the
-   authorization server's issuer and keys and the MCP resource URI. For this pilot, require
-   the default `at+jwt` token type and use an authorization server that can issue compatible
-   JWT access tokens with the intended sutura scopes.
-
-The authorization server must issue a stable, distinct access-token `sub` for each workload in
-its trust domain. If one issuer serves multiple tenants, it must prevent subject collisions across
-them. sutura attributes the request to the access-token issuer and subject. The WAG assertion
-belongs at the token endpoint, where the workload identity provider's keys are trusted. Keep
-the MCP verifier's token type and audience checks pinned to the access token so that an assertion
-presented to MCP is refused.
-
-Start with a catalog-only grant (`sutura:catalog.read`). Tool scopes authorize operations. The
-configured source posture still determines whose access governs query results. WAG represents
-the workload acting for itself. Human delegation and downstream execution as the workload need
-separate authorization and evidence.
-
-Before claiming interoperability, run a served MCP pilot with a real WAG-capable client and
-authorization server. Check that the issued token can list and call `describe_catalog`, that the
-same token cannot call `ask_metric`, and that MCP refuses a direct grant and an access token for a
-different resource. Verify that two workloads have distinct request identities and that a grant
-from an untrusted tenant is refused at the authorization server. Any claim about query execution
-as the workload also needs a source-side principal check.
-
-[wag]: https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/
-[mcp-wif]: https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/experimental/workload-identity-federation.mdx
+The agent exchanges its grant at the authorization server. It sends the resulting `at+jwt` access
+token to sutura as a bearer token. Grant `sutura:catalog.read` for catalog access. The source posture
+determines whose data permissions apply to queries.
 
 ## The caller's address
 
