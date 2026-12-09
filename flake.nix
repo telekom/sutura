@@ -664,6 +664,16 @@
           # on the push that added the engine. At opt-level 0 it is a fraction of that, and it is
           # the same closure every gate uses rather than a second one.
           xtask = craneLib.buildPackage (ciArgs // inheritedArtifacts ciArtifacts // {
+            # Keep workspace manifests, with real sources for the two crates linked here.
+            cargoVendorDir = craneLib.vendorCargoDeps ciArgs;
+            src = craneLib.mkDummySrc (ciArgs // {
+              extraDummyScript = ciArgs.extraDummyScript + ''
+                rm -r $out/xtask $out/dev
+                cp -r ${./xtask} $out/xtask
+                cp -r ${./dev} $out/dev
+                cp --remove-destination ${./Cargo.toml} $out/Cargo.toml
+              '';
+            });
             pname = "xtask";
             cargoExtraArgs = "--package xtask";
             doCheck = false;
@@ -1937,6 +1947,13 @@
           type = "app";
           program = builtins.toString (pkgs.writeShellScript "sutura-classify" ''
             exec ${self.packages.${system}.xtask}/bin/xtask classify "$@"
+          '');
+        };
+        apps.ci-suites = {
+          type = "app";
+          program = builtins.toString (pkgs.writeShellScript "sutura-ci-suites" ''
+            export PATH="${toolchain}/bin:$PATH"
+            exec ${self.packages.${system}.xtask}/bin/xtask ci-suites "$@"
           '');
         };
         # `just api`. The writer for what `checks.api-docs` proves generates.

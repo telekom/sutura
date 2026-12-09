@@ -93,32 +93,32 @@ jobs:
               echo "Full QA requires an event that can run the live suites" >&2
               exit 1
             fi
-            nix run .#xtask -- ci-suites --all
+            nix run .#ci-suites -- --all
           elif [ "$EVENT" = "push" ]; then
             if [[ "$MAIN_TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
               [[ "$MAIN_GREEN_JOBS" == \[*\] ]] &&
               git cat-file -e "$MAIN_TESTED_COMMIT^{commit}" 2>/dev/null; then
               export GREEN_JOBS="$MAIN_GREEN_JOBS"
-              nix run .#xtask -- ci-suites --main-queue "$MAIN_TESTED_COMMIT"
+              nix run .#ci-suites -- --main-queue "$MAIN_TESTED_COMMIT"
             else
-              nix run .#xtask -- ci-suites --main
+              nix run .#ci-suites -- --main
             fi
           elif [ "$EVENT" = merge_group ]; then
             if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$BASE" HEAD &&
               [[ "$TESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
               { git cat-file -e "$TESTED_COMMIT^{commit}" || git fetch --no-tags origin "$TESTED_COMMIT"; }; then
-              nix run .#xtask -- ci-suites --queue "$BASE" "$TESTED_COMMIT"
+              nix run .#ci-suites -- --queue "$BASE" "$TESTED_COMMIT"
             else
-              nix run .#xtask -- ci-suites --all
+              nix run .#ci-suites -- --all
             fi
           elif [ "$EVENT" = "pull_request" ]; then
             if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$BASE" HEAD; then
-              nix run .#xtask -- ci-suites --pr "$BASE"
+              nix run .#ci-suites -- --pr "$BASE"
             else
-              nix run .#xtask -- ci-suites --pr
+              nix run .#ci-suites -- --pr
             fi
           else
-            nix run .#xtask -- ci-suites --all
+            nix run .#ci-suites -- --all
           fi
 
       - name: Validate suite plan
