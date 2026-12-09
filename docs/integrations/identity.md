@@ -186,7 +186,11 @@ the canonical MCP URI as the resource.
 
 The agent exchanges its grant at the authorization server. It sends the resulting `at+jwt` access
 token to sutura as a bearer token. Grant `sutura:catalog.read` for catalog access. The source posture
-determines whose data permissions apply to queries.
+determines whose data permissions apply to queries. If queries run as the agent, grant the agent
+permissions in the data source's IAM.
+
+- [MCP Workload Identity Federation extension](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/experimental/workload-identity-federation.mdx)
+- [Workload Authorization Grant draft](https://pcarleton.github.io/draft-carleton-workload-authz-grant/draft-carleton-workload-authz-grant.html#security-considerations)
 
 ## The caller's address
 
