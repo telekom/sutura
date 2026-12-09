@@ -610,6 +610,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         }
 
         let kept_models: BTreeSet<ModelName> = models.iter().map(|model| model.name().clone()).collect();
+        let models = convert::facets::attach_foreign_keys(self, models, snapshot);
 
         // Non-strict only: every model name an in-scope dataset in `snapshot` would carry, minus
         // the ones `convert_model` actually kept - i.e. a name that was a real dataset and lost it

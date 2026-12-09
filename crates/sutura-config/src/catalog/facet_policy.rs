@@ -1,4 +1,4 @@
-/// Which optional discovery facets a `datahub` catalog requests and serves.
+/// Which optional discovery facets a `datahub` catalog requests and serves. Both default on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FacetPolicy {
     domains: bool,
@@ -6,9 +6,18 @@ pub struct FacetPolicy {
 }
 
 impl FacetPolicy {
+    pub const ALL: Self = Self {
+        domains: true,
+        incidents: true,
+    };
+
+    /// The policy a catalog entry's `serve_domains` and `incidents` keys declare; an absent key keeps the default.
     #[must_use]
-    pub const fn new(domains: bool, incidents: bool) -> Self {
-        Self { domains, incidents }
+    pub const fn written(domains: Option<bool>, incidents: Option<bool>) -> Self {
+        Self {
+            domains: !matches!(domains, Some(false)),
+            incidents: !matches!(incidents, Some(false)),
+        }
     }
 
     #[must_use]

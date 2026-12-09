@@ -31,8 +31,8 @@ fn discovery_model(name: &str, audience: Audience) -> Result<Model, FixtureError
 /// A model reading from and sitting beside models its caller may and may not see.
 ///
 /// `orders` (open) names three upstreams - `raw_orders` (open), `finance_ledger` (restricted to
-/// `finance`) and `outside_scope`, which no model of the bundle declares - and two siblings, the
-/// first open and the second restricted.
+/// `finance`) and `outside_scope`, which no model of the bundle declares - two siblings, the
+/// first open and the second restricted, and a foreign key into each of the first two.
 pub fn lineage_bundle() -> Result<PinnedDefinitions, FixtureError> {
     let finance = Audience::Restricted(AudienceGrant::parse(BTreeSet::from([AudienceId::parse("finance")?]))?);
     let upstream =
@@ -47,6 +47,15 @@ pub fn lineage_bundle() -> Result<PinnedDefinitions, FixtureError> {
             confidence,
         ))
     };
+    let foreign_key = |target: &str| -> Result<crate::catalog::ForeignKey, FixtureError> {
+        Ok(crate::catalog::ForeignKey::new(
+            vec![MetadataColumnName::parse("id")?],
+            ModelName::parse(target)?,
+            vec![MetadataColumnName::parse("id")?],
+        ))
+    };
+    let facets = crate::catalog::ModelFacets::default()
+        .with_foreign_keys(vec![foreign_key("raw_orders")?, foreign_key("finance_ledger")?]);
     let lineage = Lineage::new(
         vec![
             upstream("raw_orders", LineageKind::Copy)?,
@@ -67,7 +76,9 @@ pub fn lineage_bundle() -> Result<PinnedDefinitions, FixtureError> {
     );
     let definitions = Definitions::assemble(
         vec![
-            discovery_model("orders", Audience::Open)?.with_lineage(lineage, siblings),
+            discovery_model("orders", Audience::Open)?
+                .with_lineage(lineage, siblings)
+                .with_facets(facets),
             discovery_model("raw_orders", Audience::Open)?,
             discovery_model("finance_ledger", finance)?,
         ],

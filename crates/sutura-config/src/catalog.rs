@@ -229,7 +229,7 @@ pub struct CatalogSettings {
     facets: FacetPolicy,
     view_facets: ViewFacetPolicy,
     links: LinkPolicy,
-    /// `None` leaves the aspect unrequested.
+    /// `None` is `structured_properties: false`.
     structured_properties: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
     /// Explicit catalog-wide visibility for discovered `DataHub` models. Absence stays invisible
     /// to caller-scoped views; it never becomes `open` implicitly.
@@ -359,10 +359,10 @@ impl CatalogSettings {
             metric_property: None,
             metadata_only: false,
             owners: OwnerPolicy::Full,
-            facets: FacetPolicy::new(false, false),
-            view_facets: ViewFacetPolicy::new(None, false, false),
-            links: LinkPolicy::new(false, false),
-            structured_properties: None,
+            facets: FacetPolicy::ALL,
+            view_facets: ViewFacetPolicy::ALL,
+            links: LinkPolicy::new(true, true),
+            structured_properties: Some(sutura_domain::catalog::StructuredPropertyPolicy::default()),
             audience: None,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
@@ -540,7 +540,7 @@ impl CatalogSettings {
         self.view_facets
     }
 
-    /// Which of `upstreamLineage` and `siblings` this catalog serves.
+    /// Which of `upstreamLineage` and `siblings` this catalog serves, both by default.
     #[must_use]
     pub const fn with_datahub_links(mut self, links: LinkPolicy) -> Self {
         self.links = links;

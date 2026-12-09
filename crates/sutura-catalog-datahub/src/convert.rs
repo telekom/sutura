@@ -16,6 +16,7 @@ use sutura_domain::model::{
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
 use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason, SkippedEntity};
 
+pub(crate) mod facets;
 mod metadata;
 
 /// Which cascade a dangling model reference falls into - told apart so the caller can pick the
@@ -142,6 +143,16 @@ fn convert_table(
             Ok(None)
         }
     }
+}
+
+/// The annotations a `metadata_only` catalog keeps on each model: glossary terms and owners, facets,
+/// lineage, siblings and structured properties.
+fn with_discovery(built: Model, dataset: &document::DatasetAspect) -> Model {
+    built
+        .with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+        .with_facets(facets::model_facets(dataset))
+        .with_lineage(dataset.lineage().clone(), dataset.siblings().clone())
+        .with_structured_properties(dataset.structured_properties().to_vec())
 }
 
 /// Keep the entire dataset path in its model name, including any instance token.
@@ -513,9 +524,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
             ),
             None => Model::discovery_only(name, table, columns, description),
         }
-        .with_tags(dataset.tags().iter().cloned());
+        .with_tags(dataset.tags().iter().cloned())
+        .with_view_facets(dataset.view_facets().clone());
         let built = if metadata_only {
-            built.with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+            with_discovery(built, dataset)
         } else {
             built
         };

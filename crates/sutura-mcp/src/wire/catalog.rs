@@ -13,6 +13,7 @@
 
 use sutura_app::catalog_budget::{MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, fill_to_budget, omission_reserve};
 use sutura_app::prompt::CatalogProse;
+use sutura_domain::catalog::{Lineage, Siblings};
 use sutura_domain::model::{Grain, MetricName, ModelName};
 use sutura_domain::pinned::view::ScopedView;
 
@@ -252,8 +253,18 @@ pub struct ModelContent {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(skip_serializing_if = "Lineage::is_empty")]
+    lineage: Lineage,
+    #[serde(skip_serializing_if = "Siblings::is_empty")]
+    siblings: Siblings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    structured_properties: Vec<sutura_domain::catalog::StructuredProperty>,
+    #[serde(flatten)]
+    view_facets: sutura_domain::catalog::ViewFacets,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
+    #[serde(flatten)]
+    facets: facets::FacetsContent,
     columns: Vec<ColumnContent>,
     relationships: Vec<RelationshipContent>,
 }
@@ -263,6 +274,10 @@ pub struct ColumnContent {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     data_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nullable: Option<bool>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    primary_key: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Carried::is_absent")]
@@ -614,6 +629,7 @@ impl CatalogContent {
     }
 }
 
+mod facets;
 #[path = "catalog/model_text.rs"]
 mod model_text;
 use model_text::model_text;

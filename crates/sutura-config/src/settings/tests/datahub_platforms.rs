@@ -55,6 +55,40 @@ fn datahub_owner_policy_defaults_full_and_accepts_groups_and_off() {
 }
 
 #[test]
+fn datahub_lineage_and_siblings_default_on_and_each_switches_off() {
+    let base = overlay("billing");
+    for (written, expected) in [
+        ("", "lineage: true, siblings: true"),
+        ("lineage: false\n    ", "lineage: false, siblings: true"),
+        ("siblings: false\n    ", "lineage: true, siblings: false"),
+    ] {
+        let text = base.replace("    platforms:", &format!("    {written}platforms:"));
+        let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(text))
+            .expect("a declared lineage and siblings policy loads");
+        let shown = format!("{:?}", settings.catalogs());
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+}
+
+#[test]
+fn a_lineage_or_siblings_key_on_a_markdown_catalog_is_refused_naming_the_key() {
+    for key in ["lineage", "siblings"] {
+        let overlay = format!(
+            "security:\n  identity: single-user\n  single_user_because: a test\n\
+             catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+             {key}: false\n"
+        );
+        let error = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))
+            .expect_err("a datahub-only key on a markdown catalog is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with("ScopeFilterOnOtherKind"), "{key}: {cause:?}");
+        assert!(cause.to_string().contains(key), "{key}: {cause}");
+    }
+}
+
+#[test]
 fn metadata_only_platform_scope_parses_without_source_bindings() {
     let sources = Sources::defaults(Environment::Development)
         .with_overlay(metadata_scope_overlay(true, "      postgres: [fixture]\n      bigquery: []"));
@@ -518,5 +552,171 @@ fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and
         assert!(format!("{cause:?}").starts_with("ScopeFilterOnOtherKind"), "{key}: {cause:?}");
         let shown = cause.to_string();
         assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
+    }
+}
+
+#[test]
+fn domain_and_incident_facets_default_on_and_each_switches_off() {
+    for (yaml, domains, incidents) in [
+        ("", true, true),
+        ("serve_domains: false", false, true),
+        ("incidents: false", true, false),
+        ("serve_domains: false\n    incidents: false", false, false),
+    ] {
+        let sources = Sources::defaults(Environment::Development).with_overlay(scope_filter_overlay(yaml));
+        let settings = Settings::load(&sources).expect("a datahub catalog with facet switches loads");
+        let catalog = settings
+            .catalogs()
+            .each()
+            .find(|c| c.name().as_str() == "catalog")
+            .expect("the declared catalog is present");
+        assert_eq!(
+            (catalog.facets().domains(), catalog.facets().incidents()),
+            (domains, incidents),
+            "{yaml}"
+        );
+    }
+}
+
+#[test]
+fn each_facet_switch_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    for (key, yaml) in [("serve_domains", "serve_domains: false"), ("incidents", "incidents: false")] {
+        let overlay = format!(
+            "security:\n  identity: single-user\n  single_user_because: a test\n\
+             catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+             {yaml}\n"
+        );
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a facet switch on a markdown catalog is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with("ScopeFilterOnOtherKind"), "{key}: {cause:?}");
+        let shown = cause.to_string();
+        assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
+    }
+}
+
+fn with_catalog_keys(yaml: &str) -> Result<Settings, SettingsLoadError> {
+    let text = overlay("billing").replace("    platforms:", &format!("    {yaml}\n    platforms:"));
+    Settings::load(&Sources::defaults(Environment::Development).with_overlay(text))
+}
+
+#[test]
+fn datahub_structured_properties_default_on_with_the_policy_bounds_and_take_name_lists() {
+    let shown = format!("{:?}", with_catalog_keys("owners: full").expect("defaults load").catalogs());
+    assert!(
+        shown.contains("max_value_bytes: 4096") && shown.contains("max_model_bytes: 16384"),
+        "{shown}"
+    );
+    let shown = format!(
+        "{:?}",
+        with_catalog_keys("structured_property_deny: [io.contract.gitPath]\n    max_structured_property_bytes: 128")
+            .expect("a deny list and a value cap load")
+            .catalogs()
+    );
+    assert!(
+        shown.contains("deny: {StructuredPropertyName(\"io.contract.gitPath\")}"),
+        "{shown}"
+    );
+    assert!(shown.contains("max_value_bytes: 128"), "{shown}");
+    let shown = format!(
+        "{:?}",
+        with_catalog_keys("structured_properties: false")
+            .expect("a disabled policy loads")
+            .catalogs()
+    );
+    assert!(shown.contains("structured_properties: None"), "{shown}");
+}
+
+#[test]
+fn datahub_structured_property_keys_are_refused_when_they_would_do_nothing_or_cannot_be_used() {
+    for (yaml, key) in [
+        (
+            "structured_properties: false\n    structured_property_deny: [a.b]",
+            "structured_property_deny",
+        ),
+        (
+            "structured_properties: false\n    max_structured_property_bytes: 128",
+            "max_structured_property_bytes",
+        ),
+        ("structured_property_allow: ['']", "structured_property_allow"),
+        ("structured_property_deny: [\"a\\nb\"]", "structured_property_deny"),
+        ("max_structured_property_bytes: 10", "max_structured_property_bytes"),
+        ("max_structured_property_bytes: 9999999999", "max_structured_property_bytes"),
+        (
+            "max_structured_property_bytes: 4096\n    max_structured_property_model_bytes: 100",
+            "max_structured_property_model_bytes",
+        ),
+    ] {
+        let error = with_catalog_keys(yaml).expect_err("an unusable structured property key is refused");
+        let shown = cause(&error);
+        assert!(
+            shown.starts_with("InvalidStructuredProperties") && shown.contains(&format!("key: \"{key}\"")),
+            "{yaml}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn each_facet_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    for (key, yaml) in [
+        ("view_definitions", "view_definitions: false"),
+        ("max_view_definition_bytes", "max_view_definition_bytes: 512"),
+        ("custom_properties", "custom_properties: false"),
+        ("containers", "containers: false"),
+        ("structured_properties", "structured_properties: false"),
+        ("structured_property_allow", "structured_property_allow: ['a']"),
+        ("structured_property_deny", "structured_property_deny: ['a']"),
+        ("max_structured_property_bytes", "max_structured_property_bytes: 4096"),
+        (
+            "max_structured_property_model_bytes",
+            "max_structured_property_model_bytes: 4096",
+        ),
+    ] {
+        let overlay = format!(
+            "security:\n  identity: single-user\n  single_user_because: a test\n\
+             catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+             {yaml}\n"
+        );
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a facet key on a markdown catalog is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with("FacetKeyOnOtherKind"), "{key}: {cause:?}");
+        let shown = cause.to_string();
+        assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
+    }
+}
+
+fn facets_of(keys: &str) -> Result<sutura_domain::catalog::ViewFacetPolicy, SettingsLoadError> {
+    let overlay = overlay("billing").replace("    platforms:", &format!("    {keys}platforms:"));
+    let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))?;
+    Ok(settings.catalogs().each().next().expect("one catalog").view_facets())
+}
+
+#[test]
+fn datahub_facets_default_on_and_each_key_switches_its_facet_off() {
+    use sutura_domain::catalog::{ViewDefinitionCap, ViewFacetPolicy};
+
+    assert_eq!(facets_of("").expect("defaults load"), ViewFacetPolicy::ALL);
+    let cap = ViewDefinitionCap::parse(512).expect("cap parses");
+    assert_eq!(
+        facets_of("view_definitions: false\n    custom_properties: false\n    containers: false\n    ").expect("loads"),
+        ViewFacetPolicy::new(None, false, false)
+    );
+    assert_eq!(
+        facets_of("max_view_definition_bytes: 512\n    ").expect("loads"),
+        ViewFacetPolicy::new(Some(cap), true, true)
+    );
+}
+
+#[test]
+fn a_view_definition_cap_of_zero_or_past_the_ceiling_is_refused() {
+    for written in ["0", "9999999999"] {
+        let error = facets_of(&format!("max_view_definition_bytes: {written}\n    ")).expect_err("an unusable cap is refused");
+        let shown = format!("{error:?}");
+        assert!(shown.contains("InvalidViewDefinitionCap"), "{shown}");
     }
 }
