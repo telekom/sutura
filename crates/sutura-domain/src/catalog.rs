@@ -32,6 +32,8 @@ mod datahub_platform;
 mod discovery_fixture;
 #[cfg(feature = "fixtures")]
 pub use discovery_fixture::metadata_bundle;
+mod facets;
+pub use facets::{ForeignKey, IncidentCount, IncidentKind, ModelFacets};
 mod metric;
 mod pattern;
 mod platform_instance;
@@ -276,6 +278,8 @@ pub struct Model {
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     owners: Vec<String>,
+    #[serde(flatten)]
+    facets: ModelFacets,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]
     audience: Option<Audience>,
@@ -335,6 +339,7 @@ impl Model {
             tags: BTreeSet::new(),
             terms: Vec::new(),
             owners: Vec::new(),
+            facets: ModelFacets::default(),
             description,
             audience: None,
         }
@@ -410,6 +415,17 @@ impl Model {
         self.terms = terms.into_iter().collect();
         self.owners = owners.into_iter().collect();
         self
+    }
+
+    #[must_use]
+    pub fn with_facets(mut self, facets: ModelFacets) -> Self {
+        self.facets = facets;
+        self
+    }
+
+    #[must_use]
+    pub const fn facets(&self) -> &ModelFacets {
+        &self.facets
     }
 
     #[must_use]

@@ -16,6 +16,7 @@ use sutura_domain::model::{
 use crate::document::{self, Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
 use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipReason, SkippedEntity};
 
+pub(crate) mod facets;
 mod metadata;
 
 /// Which cascade a dangling model reference falls into - told apart so the caller can pick the
@@ -515,7 +516,9 @@ impl<R: AspectReader> DataHubCatalog<R> {
         }
         .with_tags(dataset.tags().iter().cloned());
         let built = if metadata_only {
-            built.with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+            built
+                .with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+                .with_facets(facets::model_facets(dataset))
         } else {
             built
         };

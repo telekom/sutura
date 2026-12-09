@@ -254,6 +254,8 @@ pub struct ModelContent {
     owners: Vec<String>,
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
+    #[serde(flatten)]
+    facets: facets::FacetsContent,
     columns: Vec<ColumnContent>,
     relationships: Vec<RelationshipContent>,
 }
@@ -263,6 +265,10 @@ pub struct ColumnContent {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     data_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nullable: Option<bool>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    primary_key: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Carried::is_absent")]
@@ -614,6 +620,7 @@ impl CatalogContent {
     }
 }
 
+mod facets;
 #[path = "catalog/model_text.rs"]
 mod model_text;
 use model_text::model_text;

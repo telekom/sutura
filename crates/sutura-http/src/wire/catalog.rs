@@ -366,6 +366,8 @@ pub struct DiscoveryModelBody {
     owners: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    #[serde(flatten)]
+    facets: facets::FacetsBody,
     columns: Vec<DiscoveryColumnBody>,
 }
 
@@ -375,6 +377,10 @@ pub struct DiscoveryColumnBody {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     data_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nullable: Option<bool>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    primary_key: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     terms: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -390,6 +396,8 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
         .map(|column| DiscoveryColumnBody {
             name: column.name().as_str().to_owned(),
             data_type: None,
+            nullable: None,
+            primary_key: false,
             terms: Vec::new(),
             tags: Vec::new(),
             description: (quoted && !column.description().is_empty()).then(|| column.description().to_owned()),
@@ -397,6 +405,8 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
         .chain(model.metadata_columns().iter().map(|column| DiscoveryColumnBody {
             name: column.name().as_str().to_owned(),
             data_type: column.data_type().map(str::to_owned),
+            nullable: column.nullable(),
+            primary_key: column.is_primary_key(),
             terms: if quoted {
                 column.terms().map(str::to_owned).collect()
             } else {
@@ -421,6 +431,7 @@ fn discovery_model_body(model: &sutura_domain::catalog::Model, quoted: bool) -> 
         terms: if quoted { model.terms().to_vec() } else { Vec::new() },
         owners: if quoted { model.owners().to_vec() } else { Vec::new() },
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
+        facets: facets::FacetsBody::of(model.facets(), quoted),
         columns,
     })
 }
@@ -933,3 +944,5 @@ mod tests {
 #[cfg(test)]
 #[path = "catalog/discovery_tests.rs"]
 mod discovery_tests;
+
+mod facets;

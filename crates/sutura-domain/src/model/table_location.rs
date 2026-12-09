@@ -93,6 +93,10 @@ pub struct MetadataColumn {
     name: MetadataColumnName,
     #[serde(skip_serializing_if = "Option::is_none")]
     data_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nullable: Option<bool>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    primary_key: bool,
     description: Option<String>,
     tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -106,6 +110,8 @@ impl MetadataColumn {
         Self {
             name,
             data_type: None,
+            nullable: None,
+            primary_key: false,
             description,
             tags,
             terms: Vec::new(),
@@ -122,6 +128,29 @@ impl MetadataColumn {
     pub fn with_terms(mut self, terms: Vec<String>) -> Self {
         self.terms = terms;
         self
+    }
+
+    /// Declares whether the catalog says the field admits null; `None` is "not declared".
+    #[must_use]
+    pub const fn with_nullable(mut self, nullable: Option<bool>) -> Self {
+        self.nullable = nullable;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_primary_key(mut self, primary_key: bool) -> Self {
+        self.primary_key = primary_key;
+        self
+    }
+
+    #[must_use]
+    pub const fn nullable(&self) -> Option<bool> {
+        self.nullable
+    }
+
+    #[must_use]
+    pub const fn is_primary_key(&self) -> bool {
+        self.primary_key
     }
 
     #[must_use]

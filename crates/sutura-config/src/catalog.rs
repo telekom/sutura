@@ -15,10 +15,12 @@ use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 mod collection;
+mod facet_policy;
 mod invalid;
 mod owner_policy;
 mod platform_scope;
 pub use collection::Catalogs;
+pub use facet_policy::FacetPolicy;
 pub use invalid::InvalidCatalogSettings;
 pub use owner_policy::{InvalidOwnerPolicy, OwnerPolicy};
 pub use platform_scope::{InvalidPlatformScope, PlatformScope};
@@ -222,6 +224,7 @@ pub struct CatalogSettings {
     /// `DataHub` models are discoverable but cannot be planned for execution.
     metadata_only: bool,
     owners: OwnerPolicy,
+    facets: FacetPolicy,
     /// Explicit catalog-wide visibility for discovered `DataHub` models. Absence stays invisible
     /// to caller-scoped views; it never becomes `open` implicitly.
     audience: Option<Audience>,
@@ -350,6 +353,7 @@ impl CatalogSettings {
             metric_property: None,
             metadata_only: false,
             owners: OwnerPolicy::Full,
+            facets: FacetPolicy::ALL,
             audience: None,
             platforms: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
@@ -505,6 +509,16 @@ impl CatalogSettings {
     pub const fn with_datahub_owners(mut self, owners: OwnerPolicy) -> Self {
         self.owners = owners;
         self
+    }
+
+    #[must_use]
+    pub const fn with_datahub_facets(mut self, facets: FacetPolicy) -> Self {
+        self.facets = facets;
+        self
+    }
+
+    pub const fn facets(&self) -> FacetPolicy {
+        self.facets
     }
 
     pub const fn owners(&self) -> (bool, bool) {
