@@ -222,6 +222,12 @@ pub enum InvalidCatalogSettings {
     },
     #[error("`catalogs.{name}.owners` is not usable: {reason}")]
     InvalidOwners { name: SourceName, reason: String },
+    #[error("`catalogs.{name}.{key}` is not usable: {reason}")]
+    InvalidStructuredProperties {
+        name: SourceName,
+        key: &'static str,
+        reason: String,
+    },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a

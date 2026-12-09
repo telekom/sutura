@@ -135,6 +135,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use sutura_domain::catalog::StructuredPropertyPolicy;
 use sutura_domain::identity::Secret;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
@@ -274,6 +275,7 @@ pub struct HttpAspectReader {
     dataset_filters: crate::scope::ScopeFilters,
     dataset_platform_scope: DatasetPlatformScope,
     owner_policy: (bool, bool),
+    structured_properties: Option<StructuredPropertyPolicy>,
 }
 
 impl HttpAspectReader {
@@ -335,6 +337,7 @@ impl HttpAspectReader {
             dataset_filters: crate::scope::ScopeFilters::empty(),
             dataset_platform_scope: DatasetPlatformScope::new(),
             owner_policy: (true, true),
+            structured_properties: None,
         }
     }
 
@@ -366,6 +369,13 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_owner_types(mut self, users: bool, groups: bool) -> Self {
         self.owner_policy = (users, groups);
+        self
+    }
+
+    /// Reads each dataset's `structuredProperties` under `policy`. `None` (the default) leaves the aspect unread.
+    #[must_use]
+    pub fn with_structured_properties(mut self, policy: Option<StructuredPropertyPolicy>) -> Self {
+        self.structured_properties = policy;
         self
     }
 
@@ -682,6 +692,9 @@ impl HttpAspectReader {
         if self.owner_policy.0 || self.owner_policy.1 {
             aspects.push("ownership");
         }
+        if self.structured_properties.is_some() {
+            aspects.push("structuredProperties");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -689,6 +702,8 @@ impl HttpAspectReader {
         let mut profile_urns = BTreeSet::new();
         let mut term_urns = BTreeSet::new();
         let mut term_names = BTreeMap::new();
+        let mut property_urns = BTreeSet::new();
+        let mut property_definitions = structured_properties::Definitions::new();
         self.read_pages(budget, ENTITY, &aspects, |entities| {
             let terms = entities
                 .iter()
@@ -704,6 +719,10 @@ impl HttpAspectReader {
                 })
                 .collect::<Vec<_>>();
             term_names.extend(self.read_glossary_term_names(budget, &terms).unwrap_or_default());
+            if let Some(policy) = &self.structured_properties {
+                let wanted = structured_properties::new_urns(entities, policy, &mut property_urns);
+                property_definitions.extend(structured_properties::read_definitions(self, budget, &wanted));
+            }
             let owner_urns = entities
                 .iter()
                 .filter(|entity| {
@@ -753,6 +772,13 @@ impl HttpAspectReader {
                         &profiles,
                         skips,
                     );
+                    if let Some(policy) = &self.structured_properties {
+                        dataset = dataset.with_structured_properties(structured_properties::harvest(
+                            entity,
+                            policy,
+                            &property_definitions,
+                        ));
+                    }
                     datasets.push(dataset);
                 }
             }
@@ -877,6 +903,7 @@ pub(crate) enum OwnerProfileAspect {
 type OwnerProfileNames = std::collections::BTreeMap<String, String>;
 
 mod owner_profiles;
+mod structured_properties;
 
 mod query;
 

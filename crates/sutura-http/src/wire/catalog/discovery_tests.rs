@@ -36,3 +36,19 @@ fn discovery_model_lookup_returns_raw_dataset_nested_paths_descriptions_and_tags
     );
     assert_eq!(omitted["discovery_model"]["columns"][0]["tags"][0], "key");
 }
+
+#[test]
+fn discovery_model_lookup_serves_structured_properties_only_where_prose_is_quoted() {
+    let bundle = metadata_bundle().expect("the discovery fixture builds");
+    let view = ScopedView::everything(&bundle);
+    let model = ModelName::parse("orders").expect("a test model is a model");
+    let quoted = CatalogBody::of(&view, sutura_config::CatalogProse::Quoted, Some(&model), None, None);
+    let json = serde_json::to_value(&quoted).expect("the catalog body serializes");
+    assert_eq!(
+        json["discovery_model"]["structured_properties"],
+        serde_json::json!([{ "name": "Contract status", "values": ["ACTIVE"] }])
+    );
+    let omitted = CatalogBody::of(&view, sutura_config::CatalogProse::Omitted, Some(&model), None, None);
+    let json = serde_json::to_value(&omitted).expect("the catalog body serializes");
+    assert!(json["discovery_model"].get("structured_properties").is_none(), "{json}");
+}

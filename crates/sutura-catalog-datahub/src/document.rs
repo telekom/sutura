@@ -33,16 +33,18 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, ser};
 
-use sutura_domain::catalog::{Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
+use sutura_domain::catalog::{Description, Dimension, DimensionValue, InvalidViaChain, StructuredProperty, ViaChain};
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
 
 mod anchor;
+mod column_metadata;
 mod metric;
 mod metric_content;
 pub use metric_content::SuturaProperty;
 
 pub use anchor::SuturaAnchor;
+pub use column_metadata::ColumnMetadata;
 pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
 
 /// Everything a reader fetched, before any of it is converted.
@@ -82,71 +84,6 @@ impl Snapshot {
     #[inline]
     pub fn metrics(&self) -> &[MetricAspect] {
         &self.metrics
-    }
-}
-
-/// What `schemaMetadata.fields[]` says about one column beyond its `fieldPath`: its
-/// `nativeDataType`, description, and tag URNs.
-///
-/// A canonical, flat shape rather than `DataHub`'s own tagged `SchemaFieldDataType` union - the
-/// same simplification [`DatasetAspect`] already makes for the aspect as a whole, and the reason is
-/// the same: a real `nativeDataType` is already the flat string a dictionary's own `data_type`
-/// would be (`"VARCHAR(255)"`, `"BIGINT"`), so nothing here needs the union to read it.
-///
-/// Kept separate from other adapters' column metadata because this is the `DataHub` wire shape.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ColumnMetadata {
-    #[serde(default)]
-    data_type: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(default)]
-    terms: Vec<String>,
-}
-
-impl ColumnMetadata {
-    pub const fn new(data_type: Option<String>, description: Option<String>) -> Self {
-        Self {
-            data_type,
-            description,
-            tags: Vec::new(),
-            terms: Vec::new(),
-        }
-    }
-
-    /// Attaches descriptive discovery tags from the field's metadata.
-    #[must_use]
-    pub fn with_tags(mut self, tags: impl IntoIterator<Item = String>) -> Self {
-        self.tags = tags.into_iter().collect();
-        self
-    }
-
-    #[must_use]
-    pub fn with_terms(mut self, terms: impl IntoIterator<Item = String>) -> Self {
-        self.terms = terms.into_iter().collect();
-        self
-    }
-
-    #[inline]
-    pub fn data_type(&self) -> Option<&str> {
-        self.data_type.as_deref()
-    }
-
-    /// Display names of tags retained as discovery metadata.
-    pub fn tags(&self) -> &[String] {
-        &self.tags
-    }
-
-    pub fn terms(&self) -> &[String] {
-        &self.terms
-    }
-
-    #[inline]
-    pub fn description(&self) -> Option<&str> {
-        self.description.as_deref()
     }
 }
 
@@ -279,6 +216,7 @@ pub struct DatasetAspect {
     tags: Vec<String>,
     terms: Vec<String>,
     owners: Vec<String>,
+    structured_properties: Vec<StructuredProperty>,
 }
 
 impl DatasetAspect {
@@ -299,6 +237,7 @@ impl DatasetAspect {
             tags: Vec::new(),
             terms: Vec::new(),
             owners: Vec::new(),
+            structured_properties: Vec::new(),
         }
     }
 
@@ -334,6 +273,12 @@ impl DatasetAspect {
     #[must_use]
     pub fn with_owners(mut self, owners: Vec<String>) -> Self {
         self.owners = owners;
+        self
+    }
+
+    #[must_use]
+    pub fn with_structured_properties(mut self, properties: Vec<StructuredProperty>) -> Self {
+        self.structured_properties = properties;
         self
     }
 
@@ -404,6 +349,10 @@ impl DatasetAspect {
     pub fn owners(&self) -> &[String] {
         &self.owners
     }
+
+    pub fn structured_properties(&self) -> &[StructuredProperty] {
+        &self.structured_properties
+    }
 }
 
 impl<'de> Deserialize<'de> for DatasetAspect {
@@ -430,6 +379,8 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             terms: Vec<String>,
             #[serde(default)]
             owners: Vec<String>,
+            #[serde(default)]
+            structured_properties: Vec<StructuredProperty>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let urn = match raw.urn {
@@ -447,6 +398,7 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             tags: raw.tags,
             terms: raw.terms,
             owners: raw.owners,
+            structured_properties: raw.structured_properties,
         })
     }
 }
@@ -873,8 +825,7 @@ mod security_carve_out {
     use sutura_domain::model::Aggregate;
 
     use super::{
-        BTreeMap, Cardinality, ColumnMetadata, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent,
-        SuturaDimension,
+        BTreeMap, Cardinality, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent, SuturaDimension,
     };
 
     #[test]
@@ -893,6 +844,7 @@ mod security_carve_out {
             tags: _tags,                       // catalog tags, not security-relevant
             terms: _terms,
             owners: _owners,
+            structured_properties: _structured_properties, // catalog display text, not security-relevant
         } = aspect;
     }
 
@@ -918,20 +870,6 @@ mod security_carve_out {
             dimensions: _dimensions, // dimension allowlists, not security-relevant
             anchor: _anchor,         // an expected value, not security-relevant
         } = content;
-    }
-
-    /// [`ColumnMetadata`] is `DatasetAspect::column_metadata`'s value type. Its fields are
-    /// physical-shape evidence `convert_columns` reads into [`Column::from_metadata`](sutura_domain::catalog::Column::from_metadata),
-    /// never anything `convert_model` treats as audience- or security-relevant.
-    #[test]
-    fn column_metadata_fields_are_accounted_for() {
-        let metadata = ColumnMetadata::new(None, None);
-        let ColumnMetadata {
-            data_type: _data_type,     // a column's native type, not security-relevant
-            description: _description, // prose, not security-relevant
-            tags: _tags,               // discovery labels, not an access grant
-            terms: _terms,
-        } = metadata;
     }
 
     /// [`RelationshipAspect`] is what `convert_relationship` reads to build a

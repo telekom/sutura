@@ -53,6 +53,10 @@ pub(super) fn model_text(model: &ModelContent) -> String {
     if !model.owners.is_empty() {
         push_prose(&mut out, &model.owners.join(", "), "owners (untrusted catalog prose):");
     }
+    for property in &model.structured_properties {
+        let text = format!("{}:\n{}", property.name(), property.values().join("\n"));
+        push_prose(&mut out, &text, "structured property (untrusted catalog prose):");
+    }
     for relationship in &model.relationships {
         out.push_str("\n  relationship ");
         out.push_str(&relationship.name);

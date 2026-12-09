@@ -314,6 +314,11 @@ pub(super) fn physical_schema_candidates(
             } else {
                 Vec::new()
             },
+            structured_properties: if prose.is_quoted() {
+                model.structured_properties().to_vec()
+            } else {
+                Vec::new()
+            },
             relationships: relationships.remove(model.name()).unwrap_or_default(),
             description: Carried::under(prose, model.description()),
             columns: model

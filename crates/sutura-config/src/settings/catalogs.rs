@@ -153,6 +153,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 let tags = parse_tag_urns(settings.name(), "tags", raw_catalog.tags.as_deref())?;
                 let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
                 let owners = parse_owner_policy(settings.name(), raw_catalog.owners.as_deref())?;
+                let structured_properties = parse_structured_properties(settings.name(), raw_catalog)?;
                 let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
                 settings
                     .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
@@ -167,6 +168,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     .with_datahub_source_identifier_dialects(source_identifier_dialects)
                     .with_datahub_metadata_only(raw_catalog.metadata_only)
                     .with_datahub_owners(owners)
+                    .with_datahub_structured_properties(structured_properties)
                     .with_datahub_audience(audience)
                     .with_datahub_platform_scope(platform_scope)
                     .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
@@ -521,6 +523,65 @@ fn parse_owner_policy(name: &SourceName, value: Option<&str>) -> Result<crate::c
             name: name.clone(),
             reason: reason.to_string(),
         },
+    })
+}
+
+/// `catalogs[].structured_properties` and its four tuning keys. Absent is enabled with the policy defaults;
+/// a tuning key written beside `structured_properties: false` is refused, since it would do nothing.
+fn parse_structured_properties(
+    name: &SourceName,
+    raw: &RawCatalog,
+) -> Result<Option<sutura_domain::catalog::StructuredPropertyPolicy>, SettingsError> {
+    use sutura_domain::catalog::{InvalidStructuredPropertyPolicy, StructuredPropertyName, StructuredPropertyPolicy};
+
+    let refuse = |key: &'static str, reason: String| SettingsError::Catalog {
+        cause: InvalidCatalogSettings::InvalidStructuredProperties {
+            name: name.clone(),
+            key,
+            reason,
+        },
+    };
+    let tuning = [
+        ("structured_property_allow", raw.structured_property_allow.is_some()),
+        ("structured_property_deny", raw.structured_property_deny.is_some()),
+        ("max_structured_property_bytes", raw.max_structured_property_bytes.is_some()),
+        (
+            "max_structured_property_model_bytes",
+            raw.max_structured_property_model_bytes.is_some(),
+        ),
+    ];
+    if raw.structured_properties == Some(false) {
+        return match tuning.into_iter().find(|&(_, written)| written) {
+            Some((key, _)) => Err(refuse(
+                key,
+                String::from("it has no effect while `structured_properties` is false"),
+            )),
+            None => Ok(None),
+        };
+    }
+    let names = |key: &'static str, written: Option<&[String]>| {
+        written
+            .unwrap_or_default()
+            .iter()
+            .map(|value| StructuredPropertyName::parse(value).map_err(|cause| refuse(key, format!("`{value}` {cause}"))))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let value_bytes = raw
+        .max_structured_property_bytes
+        .unwrap_or(StructuredPropertyPolicy::DEFAULT_MAX_VALUE_BYTES);
+    let model_bytes = raw
+        .max_structured_property_model_bytes
+        .unwrap_or_else(|| StructuredPropertyPolicy::DEFAULT_MAX_MODEL_BYTES.max(value_bytes));
+    StructuredPropertyPolicy::new(
+        names("structured_property_allow", raw.structured_property_allow.as_deref())?,
+        names("structured_property_deny", raw.structured_property_deny.as_deref())?,
+        value_bytes,
+        model_bytes,
+    )
+    .map(Some)
+    .map_err(|cause| match cause {
+        InvalidStructuredPropertyPolicy::Value { .. } => refuse("max_structured_property_bytes", cause.to_string()),
+        InvalidStructuredPropertyPolicy::Model { .. } => refuse("max_structured_property_model_bytes", cause.to_string()),
     })
 }
 

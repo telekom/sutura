@@ -520,3 +520,63 @@ fn each_scope_filter_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and
         assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
     }
 }
+
+fn with_catalog_keys(yaml: &str) -> Result<Settings, SettingsLoadError> {
+    let text = overlay("billing").replace("    platforms:", &format!("    {yaml}\n    platforms:"));
+    Settings::load(&Sources::defaults(Environment::Development).with_overlay(text))
+}
+
+#[test]
+fn datahub_structured_properties_default_on_with_the_policy_bounds_and_take_name_lists() {
+    let shown = format!("{:?}", with_catalog_keys("owners: full").expect("defaults load").catalogs());
+    assert!(
+        shown.contains("max_value_bytes: 4096") && shown.contains("max_model_bytes: 16384"),
+        "{shown}"
+    );
+    let shown = format!(
+        "{:?}",
+        with_catalog_keys("structured_property_deny: [io.contract.gitPath]\n    max_structured_property_bytes: 128")
+            .expect("a deny list and a value cap load")
+            .catalogs()
+    );
+    assert!(
+        shown.contains("deny: {StructuredPropertyName(\"io.contract.gitPath\")}"),
+        "{shown}"
+    );
+    assert!(shown.contains("max_value_bytes: 128"), "{shown}");
+    let shown = format!(
+        "{:?}",
+        with_catalog_keys("structured_properties: false")
+            .expect("a disabled policy loads")
+            .catalogs()
+    );
+    assert!(shown.contains("structured_properties: None"), "{shown}");
+}
+
+#[test]
+fn datahub_structured_property_keys_are_refused_when_they_would_do_nothing_or_cannot_be_used() {
+    for (yaml, key) in [
+        (
+            "structured_properties: false\n    structured_property_deny: [a.b]",
+            "structured_property_deny",
+        ),
+        (
+            "structured_properties: false\n    max_structured_property_bytes: 128",
+            "max_structured_property_bytes",
+        ),
+        ("structured_property_allow: ['']", "structured_property_allow"),
+        ("structured_property_deny: [\"a\\nb\"]", "structured_property_deny"),
+        ("max_structured_property_bytes: 10", "max_structured_property_bytes"),
+        ("max_structured_property_bytes: 9999999999", "max_structured_property_bytes"),
+        (
+            "max_structured_property_bytes: 4096\n    max_structured_property_model_bytes: 100",
+            "max_structured_property_model_bytes",
+        ),
+    ] {
+        let error = with_catalog_keys(yaml).expect_err("an unusable structured property key is refused");
+        let InvalidCatalogSettings::InvalidStructuredProperties { key: refused, .. } = catalog_cause(&error) else {
+            panic!("{yaml}: expected a structured property refusal, got {error:?}");
+        };
+        assert_eq!(*refused, key, "{yaml}");
+    }
+}

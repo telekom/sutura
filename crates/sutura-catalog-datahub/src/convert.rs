@@ -515,7 +515,9 @@ impl<R: AspectReader> DataHubCatalog<R> {
         }
         .with_tags(dataset.tags().iter().cloned());
         let built = if metadata_only {
-            built.with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+            built
+                .with_discovery_annotations(dataset.terms().iter().cloned(), dataset.owners().iter().cloned())
+                .with_structured_properties(dataset.structured_properties().to_vec())
         } else {
             built
         };
