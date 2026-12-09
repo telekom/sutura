@@ -323,6 +323,11 @@ pub(super) fn physical_schema_candidates(
             } else {
                 Vec::new()
             },
+            view_facets: if prose.is_quoted() {
+                model.view_facets().clone()
+            } else {
+                model.view_facets().without_prose()
+            },
             relationships: relationships.remove(model.name()).unwrap_or_default(),
             facets: FacetsContent::of(model.facets(), prose.is_quoted()),
             description: Carried::under(prose, model.description()),

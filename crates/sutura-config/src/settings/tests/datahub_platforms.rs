@@ -656,3 +656,58 @@ fn datahub_structured_property_keys_are_refused_when_they_would_do_nothing_or_ca
         assert_eq!(*refused, key, "{yaml}");
     }
 }
+
+#[test]
+fn each_facet_key_on_a_markdown_catalog_is_refused_naming_the_catalog_and_key() {
+    for (key, yaml) in [
+        ("view_definitions", "view_definitions: false"),
+        ("max_view_definition_bytes", "max_view_definition_bytes: 512"),
+        ("custom_properties", "custom_properties: false"),
+        ("containers", "containers: false"),
+    ] {
+        let overlay = format!(
+            "security:\n  identity: single-user\n  single_user_because: a test\n\
+             catalogs:\n  - name: docs\n    kind: markdown\n    dir: catalog\n    data_dir: data\n    version: test-1\n    \
+             {yaml}\n"
+        );
+        let sources = Sources::defaults(Environment::Development).with_overlay(overlay);
+        let error = Settings::load(&sources).expect_err("a facet key on a markdown catalog is refused");
+        let SettingsError::Catalog { ref cause } = *error.reason() else {
+            panic!("expected a catalog refusal, got {error:?}");
+        };
+        assert!(format!("{cause:?}").starts_with("FacetKeyOnOtherKind"), "{key}: {cause:?}");
+        let shown = cause.to_string();
+        assert!(shown.contains("docs") && shown.contains(key), "{key}: {shown}");
+    }
+}
+
+fn facets_of(keys: &str) -> Result<sutura_domain::catalog::ViewFacetPolicy, SettingsLoadError> {
+    let overlay = overlay("billing").replace("    platforms:", &format!("    {keys}platforms:"));
+    let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))?;
+    Ok(settings.catalogs().each().next().expect("one catalog").view_facets())
+}
+
+#[test]
+fn datahub_facets_default_on_and_each_key_switches_its_facet_off() {
+    use sutura_domain::catalog::{ViewDefinitionCap, ViewFacetPolicy};
+
+    assert_eq!(facets_of("").expect("defaults load"), ViewFacetPolicy::ALL);
+    let cap = ViewDefinitionCap::parse(512).expect("cap parses");
+    assert_eq!(
+        facets_of("view_definitions: false\n    custom_properties: false\n    containers: false\n    ").expect("loads"),
+        ViewFacetPolicy::new(None, false, false)
+    );
+    assert_eq!(
+        facets_of("max_view_definition_bytes: 512\n    ").expect("loads"),
+        ViewFacetPolicy::new(Some(cap), true, true)
+    );
+}
+
+#[test]
+fn a_view_definition_cap_of_zero_or_past_the_ceiling_is_refused() {
+    for written in ["0", "9999999999"] {
+        let error = facets_of(&format!("max_view_definition_bytes: {written}\n    ")).expect_err("an unusable cap is refused");
+        let shown = format!("{error:?}");
+        assert!(shown.contains("InvalidViewDefinitionCap"), "{shown}");
+    }
+}

@@ -1,6 +1,46 @@
 use std::fmt::Write as _;
 
+use sutura_domain::catalog::ViewFacets;
+
 use super::{ModelContent, push_prose};
+
+fn push_view_facets(out: &mut String, facets: &ViewFacets) {
+    if !facets.subtypes().is_empty() {
+        push_prose(out, &facets.subtypes().join(", "), "kind (untrusted catalog prose):");
+    }
+    if let Some(view) = facets.view() {
+        let language = view.language().unwrap_or("unknown language");
+        let materialized = if view.materialized() { ", materialized" } else { "" };
+        push_prose(out, &format!("{language}{materialized}"), "view (untrusted catalog prose):");
+        if let Some(definition) = view.definition() {
+            push_prose(out, definition.text(), "view definition (untrusted catalog prose):");
+        }
+    }
+    if !facets.custom_properties().is_empty() {
+        let properties = facets
+            .custom_properties()
+            .iter()
+            .map(|(key, value)| format!("{key}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        push_prose(out, &properties, "properties (untrusted catalog prose):");
+    }
+    if facets.custom_properties_omitted() > 0 {
+        let _written = write!(out, "\n  properties omitted: {}", facets.custom_properties_omitted());
+    }
+    if !facets.containers().is_empty() {
+        let names = facets
+            .containers()
+            .iter()
+            .map(sutura_domain::catalog::ContainerRef::name)
+            .collect::<Vec<_>>();
+        push_prose(
+            out,
+            &names.join(" > "),
+            "containers, outermost first (untrusted catalog prose):",
+        );
+    }
+}
 
 /// One model's text block, exactly as `CatalogContent::as_text` renders it.
 pub(super) fn model_text(model: &ModelContent) -> String {
@@ -21,6 +61,7 @@ pub(super) fn model_text(model: &ModelContent) -> String {
     if !model.terms.is_empty() {
         push_prose(&mut out, &model.terms.join(", "), "glossary terms (untrusted catalog prose):");
     }
+    push_view_facets(&mut out, &model.view_facets);
     if let Some(description) = model.description.words() {
         push_prose(&mut out, description, "  description:");
     }

@@ -30,6 +30,7 @@ mod consistency;
 mod datahub_platform;
 #[cfg(feature = "fixtures")]
 mod discovery_fixture;
+mod view_facets;
 #[cfg(feature = "fixtures")]
 pub use discovery_fixture::metadata_bundle;
 mod facets;
@@ -62,6 +63,11 @@ pub use structured_property::{
     StructuredPropertyName, StructuredPropertyPolicy,
 };
 pub use text::{InvalidTextPolicy, MaxTextBytes, Redaction, TextPolicy};
+pub use view_facets::{
+    ContainerRef, DEFAULT_VIEW_DEFINITION_BYTES, InvalidViewDefinitionCap, MAX_CUSTOM_PROPERTIES, MAX_CUSTOM_PROPERTY_KEY_BYTES,
+    MAX_FACET_TEXT_BYTES, VIEW_DEFINITION_BYTES_CEILING, ViewDefinition, ViewDefinitionCap, ViewFacet, ViewFacetPolicy,
+    ViewFacets,
+};
 
 pub use audience::{Audience, AudienceGrant, GrantedAudiences, InvalidAudienceGrant};
 pub use authored::{
@@ -300,6 +306,7 @@ pub struct Model {
     siblings: Siblings,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     structured_properties: Vec<StructuredProperty>,
+    view_facets: ViewFacets,
     description: Description,
     #[serde(skip_serializing_if = "Option::is_none")]
     audience: Option<Audience>,
@@ -363,6 +370,7 @@ impl Model {
             lineage: Lineage::default(),
             siblings: Siblings::default(),
             structured_properties: Vec::new(),
+            view_facets: ViewFacets::default(),
             description,
             audience: None,
         }
@@ -468,6 +476,17 @@ impl Model {
     #[must_use]
     pub const fn facets(&self) -> &ModelFacets {
         &self.facets
+    }
+
+    #[must_use]
+    pub fn with_view_facets(mut self, view_facets: ViewFacets) -> Self {
+        self.view_facets = view_facets;
+        self
+    }
+
+    #[must_use]
+    pub const fn view_facets(&self) -> &ViewFacets {
+        &self.view_facets
     }
 
     #[must_use]

@@ -88,6 +88,19 @@ pub(crate) struct RawCatalog {
     pub(crate) max_structured_property_bytes: Option<usize>,
     #[serde(default)]
     pub(crate) max_structured_property_model_bytes: Option<usize>,
+    /// `catalog.kind: datahub` only: serve a view's SQL text. Absent is `true`.
+    #[serde(default)]
+    pub(crate) view_definitions: Option<bool>,
+    /// `catalog.kind: datahub` only: the bytes a served view definition is cut to. Absent is
+    /// `sutura_domain::catalog::DEFAULT_VIEW_DEFINITION_BYTES`.
+    #[serde(default)]
+    pub(crate) max_view_definition_bytes: Option<u64>,
+    /// `catalog.kind: datahub` only: serve `datasetProperties.customProperties`. Absent is `true`.
+    #[serde(default)]
+    pub(crate) custom_properties: Option<bool>,
+    /// `catalog.kind: datahub` only: resolve and serve a dataset's container chain. Absent is `true`.
+    #[serde(default)]
+    pub(crate) containers: Option<bool>,
     /// `catalog.kind: datahub` metadata-only search scope, independent of source bindings.
     #[serde(default, deserialize_with = "null_platform_scope_as_empty")]
     pub(crate) platform_scope: RawPlatformScope,

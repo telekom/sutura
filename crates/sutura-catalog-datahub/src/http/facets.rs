@@ -165,3 +165,24 @@ fn field_paths(fields: Option<&Value>, dataset: &str) -> Option<Vec<String>> {
         })
         .collect()
 }
+
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "the facet switches are a concern of their own, split out to keep http.rs under the line cap"
+)]
+impl HttpAspectReader {
+    /// Whether the `domains` aspect is requested and each dataset's domains served (default on).
+    #[must_use]
+    pub const fn with_domains(mut self, serve: bool) -> Self {
+        self.facets.domains = serve;
+        self
+    }
+
+    /// Whether the `incidentsSummary` aspect is requested and each dataset's active incident counts
+    /// served (default on).
+    #[must_use]
+    pub const fn with_incidents(mut self, serve: bool) -> Self {
+        self.facets.incidents = serve;
+        self
+    }
+}

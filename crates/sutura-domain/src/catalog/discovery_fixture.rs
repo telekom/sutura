@@ -2,7 +2,8 @@
 
 use crate::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 use crate::catalog::{
-    Column, Definitions, Description, IncidentCount, IncidentKind, Model, ModelFacets, StructuredProperty, StructuredPropertyName,
+    Column, ContainerRef, Definitions, Description, IncidentCount, IncidentKind, Model, ModelFacets, StructuredProperty,
+    StructuredPropertyName, ViewDefinition, ViewDefinitionCap, ViewFacet, ViewFacets,
 };
 use crate::knowledge::{Knowledge, KnowledgeCapabilities};
 use crate::model::{MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable, SourceName, TableName};
@@ -47,7 +48,22 @@ pub fn metadata_bundle() -> Result<PinnedDefinitions, FixtureError> {
             .with_active_incidents(vec![IncidentCount::new(IncidentKind::Freshness, 2)]),
     )
     .with_structured_properties(vec![contract])
-    .with_tags([String::from("commerce")]);
+    .with_tags([String::from("commerce")])
+    .with_view_facets(
+        ViewFacets::default()
+            .with_subtypes([String::from("View")])
+            .with_view(ViewFacet::new(
+                Some(String::from("SQL")),
+                false,
+                Some(ViewDefinition::bounded("select 1", ViewDefinitionCap::DEFAULT)),
+            ))
+            .with_custom_properties([(String::from("team"), String::from("orders"))])
+            .with_containers(vec![ContainerRef::new(
+                String::from("urn:li:container:marts"),
+                Some(String::from("marts")),
+                Some("The mart schema."),
+            )]),
+    );
     let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new())?;
     let capabilities = MetadataCapabilities::of(
         DefinitionCapabilities::of([DefinitionKind::Structure])

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub use sutura_domain::catalog::CatalogPrecedence;
-use sutura_domain::catalog::{Audience, DefinitionsByteBound, InvalidDefinitionsByteBound};
+use sutura_domain::catalog::{Audience, DefinitionsByteBound, InvalidDefinitionsByteBound, ViewFacetPolicy};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
@@ -227,6 +227,7 @@ pub struct CatalogSettings {
     metadata_only: bool,
     owners: OwnerPolicy,
     facets: FacetPolicy,
+    view_facets: ViewFacetPolicy,
     links: LinkPolicy,
     /// `None` is `structured_properties: false`.
     structured_properties: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
@@ -359,6 +360,7 @@ impl CatalogSettings {
             metadata_only: false,
             owners: OwnerPolicy::Full,
             facets: FacetPolicy::ALL,
+            view_facets: ViewFacetPolicy::ALL,
             links: LinkPolicy::new(true, true),
             structured_properties: Some(sutura_domain::catalog::StructuredPropertyPolicy::default()),
             audience: None,
@@ -526,6 +528,16 @@ impl CatalogSettings {
 
     pub const fn facets(&self) -> FacetPolicy {
         self.facets
+    }
+
+    #[must_use]
+    pub const fn with_datahub_view_facets(mut self, view_facets: ViewFacetPolicy) -> Self {
+        self.view_facets = view_facets;
+        self
+    }
+
+    pub const fn view_facets(&self) -> ViewFacetPolicy {
+        self.view_facets
     }
 
     /// Which of `upstreamLineage` and `siblings` this catalog serves, both by default.

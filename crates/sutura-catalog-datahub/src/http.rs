@@ -135,7 +135,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use sutura_domain::catalog::StructuredPropertyPolicy;
+use sutura_domain::catalog::{StructuredPropertyPolicy, ViewFacetPolicy};
 use sutura_domain::identity::Secret;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
@@ -278,6 +278,7 @@ pub struct HttpAspectReader {
     facets: facets::Switches,
     links: lineage::LinkPolicy,
     structured_properties: Option<StructuredPropertyPolicy>,
+    view_facet_policy: ViewFacetPolicy,
 }
 
 impl HttpAspectReader {
@@ -342,6 +343,7 @@ impl HttpAspectReader {
             facets: facets::Switches::ALL,
             links: lineage::LinkPolicy::ALL,
             structured_properties: None,
+            view_facet_policy: ViewFacetPolicy::ALL,
         }
     }
 
@@ -373,21 +375,6 @@ impl HttpAspectReader {
     #[must_use]
     pub const fn with_owner_types(mut self, users: bool, groups: bool) -> Self {
         self.owner_policy = (users, groups);
-        self
-    }
-
-    /// Whether the `domains` aspect is requested and each dataset's domains served (default on).
-    #[must_use]
-    pub const fn with_domains(mut self, serve: bool) -> Self {
-        self.facets.domains = serve;
-        self
-    }
-
-    /// Whether the `incidentsSummary` aspect is requested and each dataset's active incident counts
-    /// served (default on).
-    #[must_use]
-    pub const fn with_incidents(mut self, serve: bool) -> Self {
-        self.facets.incidents = serve;
         self
     }
 
@@ -763,6 +750,10 @@ impl HttpAspectReader {
         if self.structured_properties.is_some() {
             aspects.push("structuredProperties");
         }
+        aspects.extend(["subTypes", "viewProperties"]);
+        if self.view_facet_policy.containers() {
+            aspects.push("container");
+        }
         if self.dataset_platform_scope.values().any(|instances| !instances.is_empty()) {
             aspects.push("dataPlatformInstance");
         }
@@ -773,6 +764,7 @@ impl HttpAspectReader {
         let mut domain_names = facets::DomainNames::default();
         let mut property_urns = BTreeSet::new();
         let mut property_definitions = structured_properties::Definitions::new();
+        let mut containers = view_facets::Containers::default();
         self.read_pages(budget, ENTITY, &aspects, |entities| {
             domain_names.resolve(
                 self,
@@ -781,6 +773,18 @@ impl HttpAspectReader {
                     !scoped || harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope).is_none()
                 }),
             );
+            if self.view_facet_policy.containers() {
+                containers.resolve(
+                    self,
+                    budget,
+                    entities
+                        .iter()
+                        .filter(|entity| {
+                            !scoped || harvest::scoped_out(entity, &self.dataset_filters, &self.dataset_platform_scope).is_none()
+                        })
+                        .filter_map(view_facets::container_urn),
+                );
+            }
             let terms = entities
                 .iter()
                 .filter(|entity| {
@@ -836,6 +840,7 @@ impl HttpAspectReader {
                             &property_definitions,
                         ));
                     }
+                    dataset = dataset.with_view_facets(view_facets::harvest(entity, &self.view_facet_policy, &containers));
                     datasets.push(dataset);
                 }
             }
@@ -962,6 +967,7 @@ type OwnerProfileNames = std::collections::BTreeMap<String, String>;
 
 mod owner_profiles;
 mod structured_properties;
+mod view_facets;
 
 mod query;
 

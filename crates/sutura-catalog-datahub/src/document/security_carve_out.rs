@@ -21,9 +21,10 @@ fn dataset_aspect_fields_are_accounted_for() {
         tags: _tags,                       // catalog tags, not security-relevant
         terms: _terms,
         owners: _owners,
-        facets: _facets,     // domains, incident counts and declared references, not security-relevant
-        lineage: _lineage,   // names of upstream models, descriptive only
-        siblings: _siblings, // names of sibling models, descriptive only
+        facets: _facets,           // domains, incident counts and declared references, not security-relevant
+        view_facets: _view_facets, // subtypes, view text, custom properties and containers, descriptive only
+        lineage: _lineage,         // names of upstream models, descriptive only
+        siblings: _siblings,       // names of sibling models, descriptive only
         structured_properties: _structured_properties, // catalog display text, not security-relevant
     } = aspect;
 }

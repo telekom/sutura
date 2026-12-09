@@ -34,7 +34,7 @@ use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, ser};
 
 use sutura_domain::catalog::{
-    Description, Dimension, DimensionValue, InvalidViaChain, Lineage, Siblings, StructuredProperty, ViaChain,
+    Description, Dimension, DimensionValue, InvalidViaChain, Lineage, Siblings, StructuredProperty, ViaChain, ViewFacets,
 };
 use sutura_domain::measure::{Measure, RequiredFilter};
 use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
@@ -119,6 +119,7 @@ pub struct DatasetAspect {
     terms: Vec<String>,
     owners: Vec<String>,
     facets: DatasetFacets,
+    view_facets: ViewFacets,
     lineage: Lineage,
     siblings: Siblings,
     structured_properties: Vec<StructuredProperty>,
@@ -143,6 +144,7 @@ impl DatasetAspect {
             terms: Vec::new(),
             owners: Vec::new(),
             facets: DatasetFacets::default(),
+            view_facets: ViewFacets::default(),
             lineage: Lineage::default(),
             siblings: Siblings::default(),
             structured_properties: Vec::new(),
@@ -333,12 +335,15 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             terms: raw.terms,
             owners: raw.owners,
             facets: raw.facets,
+            view_facets: ViewFacets::default(),
             lineage: Lineage::default(),
             siblings: Siblings::default(),
             structured_properties: raw.structured_properties,
         })
     }
 }
+
+mod view_facets;
 
 /// What one `SemanticModelRelationship` supplies: the two endpoints and their columns, plus a
 /// cardinality this adapter may or may not be able to represent.
