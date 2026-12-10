@@ -423,7 +423,10 @@ pub(crate) fn load_openmetadata_with_ownership(
 pub(crate) fn load_datahub_with_ownership(
     catalogs: &[sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>],
 ) -> MarkdownSearchLoad {
-    load_homogeneous(catalogs, |_catalog, _bundle, name| unavailable_provider(name))
+    load_homogeneous(catalogs, |catalog, _bundle, name| match catalog.search_provider() {
+        Ok(provider) => sutura_app::catalog_search::SearchProvider::new(String::from(name), Arc::new(provider)),
+        Err(_cause) => unavailable_provider(name),
+    })
 }
 
 /// Loads and captures model ownership in the same pass used for composition.
@@ -464,6 +467,11 @@ pub(crate) fn load_mixed_with_ownership(entries: &[MixedEntry]) -> MixedSearchLo
             }
         };
         let provider = match entry.catalog.as_ref() {
+            #[cfg(feature = "datahub")]
+            MixedCatalog::Datahub(catalog) => match catalog.search_provider() {
+                Ok(provider) => sutura_app::catalog_search::SearchProvider::new(entry.name.clone(), Arc::new(provider)),
+                Err(_cause) => unavailable_provider(&entry.name),
+            },
             #[cfg(feature = "openmetadata")]
             MixedCatalog::Openmetadata(catalog) => match catalog.search_provider() {
                 Ok(provider) => sutura_app::catalog_search::SearchProvider::new(entry.name.clone(), Arc::new(provider)),
