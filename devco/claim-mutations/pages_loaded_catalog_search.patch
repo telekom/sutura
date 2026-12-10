@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-app/tests/golden/catalog_search.rs
+--- a/crates/sutura-catalog-local/src/search.rs
++++ b/crates/sutura-catalog-local/src/search.rs
+@@ -45,7 +45,7 @@
+             matched.push((model, subtype, source, facets));
+         }
+     }
+-    matched.sort_unstable_by(|left, right| left.0.name().cmp(right.0.name()));
++    matched.sort_unstable_by(|left, right| right.0.name().cmp(left.0.name()));
+     if start > matched.len() {
+         return Err(CatalogSearchError::BadRequest);
+     }

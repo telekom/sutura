@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-domain/src/catalog/search.rs
+--- a/crates/sutura-domain/src/catalog/search.rs
++++ b/crates/sutura-domain/src/catalog/search.rs
+@@ -120,7 +120,7 @@
+             || [filters.platform(), filters.domain()]
+                 .into_iter()
+                 .flatten()
+-                .any(|value| !valid_text(value, MAX_FILTER_BYTES))
++                .any(|value| !valid_text(value, MAX_FILTER_BYTES + 1))
+             || limit == 0
+             || limit > MAX_CATALOG_SEARCH_PAGE_SIZE
+             || after.as_deref().is_some_and(|cursor| !valid_provider_cursor(cursor))

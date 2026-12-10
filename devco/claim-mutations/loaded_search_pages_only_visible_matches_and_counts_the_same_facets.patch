@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-catalog-local/src/search.rs
+--- a/crates/sutura-catalog-local/src/search.rs
++++ b/crates/sutura-catalog-local/src/search.rs
+@@ -28,7 +28,7 @@
+         if deadline.remaining_at(Instant::now()).is_none() {
+             return Err(CatalogSearchError::DeadlineExceeded);
+         }
+-        if !visible.contains(model.name()) || needle.as_deref().is_some_and(|needle| !model_matches_text(model, needle)) {
++        if (visible.is_empty() && !visible.contains(model.name())) || needle.as_deref().is_some_and(|needle| !model_matches_text(model, needle)) {
+             continue;
+         }
+         let subtype = search_subtype(model);
