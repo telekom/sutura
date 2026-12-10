@@ -72,18 +72,68 @@ where
     names
 }
 
-macro_rules! search_cell {
+macro_rules! search_binding {
     ($name:ident, $kind:ident, $adapter:ty) => {
         mod $name {
-            #[test]
-            fn pages_loaded_catalog_search() {
-                let names = super::loaded_catalog_pages::<$adapter>();
-                let kind = <$adapter as super::CatalogUnderTest>::NAME;
-                assert_eq!(names, super::expected_models(kind));
-                super::settings(kind).bind(|| insta::assert_snapshot!("catalog_search", names.join("\n")));
-            }
+            pub(super) type Adapter = $adapter;
         }
+
+        const _: fn() = $name;
     };
 }
 
-registered!(catalogs: search_cell);
+registered!(catalogs: search_binding);
+
+macro_rules! assert_catalog_search {
+    ($name:ident) => {{
+        let names = loaded_catalog_pages::<$name::Adapter>();
+        let kind = <$name::Adapter as CatalogUnderTest>::NAME;
+        assert_eq!(names, expected_models(kind));
+        settings(kind).bind(|| insta::assert_snapshot!("catalog_search", names.join("\n")));
+    }};
+}
+
+#[test]
+fn markdown() {
+    assert_catalog_search!(markdown);
+}
+
+#[test]
+fn datahub() {
+    assert_catalog_search!(datahub);
+}
+
+#[test]
+fn rdbms() {
+    assert_catalog_search!(rdbms);
+}
+
+#[test]
+fn okf() {
+    assert_catalog_search!(okf);
+}
+
+#[test]
+fn datacontract() {
+    assert_catalog_search!(datacontract);
+}
+
+#[test]
+fn openmetadata() {
+    assert_catalog_search!(openmetadata);
+}
+
+#[test]
+fn cube() {
+    assert_catalog_search!(cube);
+}
+
+#[test]
+fn openapi() {
+    assert_catalog_search!(openapi);
+}
+
+#[test]
+fn wren() {
+    assert_catalog_search!(wren);
+}
