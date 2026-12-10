@@ -4,12 +4,145 @@
 use std::time::{Duration, Instant};
 
 use sutura_catalog_local::search_loaded;
-use sutura_domain::catalog::{CatalogSearchFilter, CatalogSearchRequest};
-use sutura_domain::model::ModelName;
+use sutura_domain::catalog::{
+    CatalogSearchFacet, CatalogSearchFilter, CatalogSearchRequest, CatalogSearchSubtype, Column, ColumnLineage, Description,
+    IncidentCount, IncidentKind, Lineage, LineageField, Model, ModelFacets, UpstreamModel,
+};
+use sutura_domain::model::{
+    ColumnName, MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable, SourceName, TableName,
+};
 use sutura_domain::warehouse::deadline::{Budget, Deadline};
 
 use crate::adapters::{CatalogUnderTest, load, registered};
 use crate::shared::settings;
+
+fn discovery_fixture() -> Vec<Model> {
+    let search_column = MetadataColumnName::parse("search_column_name").expect("valid metadata column");
+    let view = Model::discovery_only(
+        ModelName::parse("search_fixture").expect("valid model name"),
+        ModelTable::MetadataOnly {
+            name: TableName::parse("search_fixture").expect("valid table name"),
+            dataset_name: MetadataName::parse("fixture.search_fixture").expect("valid metadata name"),
+            metadata_columns: vec![
+                MetadataColumn::new(
+                    search_column.clone(),
+                    Some(String::from("search_column_description")),
+                    vec![String::from("search_column_tag")],
+                )
+                .with_terms(vec![String::from("search_column_glossary")]),
+            ],
+        },
+        Vec::<sutura_domain::catalog::Column>::new(),
+        sutura_domain::catalog::Description::parse("search_model_description").expect("valid description"),
+    )
+    .with_tags([String::from("search_model_tag")])
+    .with_discovery_annotations([String::from("search_model_glossary")], [String::from("search_model_owner")])
+    .with_facets(
+        ModelFacets::default()
+            .with_domains(vec![String::from("search_model_domain")])
+            .with_active_incidents(vec![IncidentCount::new(IncidentKind::Freshness, 1)]),
+    )
+    .with_lineage(
+        Lineage::new(
+            vec![UpstreamModel::new(
+                ModelName::parse("plain_table").expect("valid upstream name"),
+                sutura_domain::catalog::LineageKind::View,
+            )],
+            vec![ColumnLineage::new(
+                vec![search_column],
+                vec![LineageField::new(
+                    ModelName::parse("plain_table").expect("valid upstream name"),
+                    MetadataColumnName::parse("id").expect("valid upstream column"),
+                )],
+                None,
+            )],
+        ),
+        sutura_domain::catalog::Siblings::default(),
+    )
+    .with_view_facets(
+        sutura_domain::catalog::ViewFacets::default()
+            .with_subtypes([String::from("View")])
+            .with_view(sutura_domain::catalog::ViewFacet::new(
+                Some(String::from("search_view_definition")),
+                false,
+                None,
+            )),
+    );
+    let table = Model::new(
+        ModelName::parse("plain_table").expect("valid model name"),
+        SourceName::parse("local").expect("valid source name"),
+        TableName::parse("plain_table").expect("valid table name"),
+        vec![Column::new(
+            ColumnName::parse("id").expect("valid column name"),
+            None,
+            Description::default(),
+            None,
+        )],
+        Description::default(),
+    );
+    vec![view, table]
+}
+
+fn query_names(models: &[Model], query: Option<&str>, filter: CatalogSearchFilter) -> Vec<ModelName> {
+    let visible = models.iter().map(|model| model.name().clone()).collect();
+    let request =
+        CatalogSearchRequest::new(query.map(str::to_owned), filter, 10, None, visible).expect("bounded fixture search request");
+    let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("a budget"));
+    let page = search_loaded(models, &request, deadline).expect("fixture search answers");
+    assert!(page.complete());
+    page.hits().iter().map(|hit| hit.name().clone()).collect()
+}
+
+#[test]
+fn loaded_search_matches_text_sources_and_filters_supported_metadata() {
+    let models = discovery_fixture();
+    let view_name = ModelName::parse("search_fixture").expect("valid view name");
+    let table_name = ModelName::parse("plain_table").expect("valid table name");
+    for query in [
+        "search_fixture",
+        "search_model_description",
+        "search_column_name",
+        "search_column_description",
+        "search_column_tag",
+        "search_column_glossary",
+        "search_model_tag",
+        "search_model_glossary",
+        "search_model_owner",
+    ] {
+        assert_eq!(
+            query_names(&models, Some(query), CatalogSearchFilter::default()).as_slice(),
+            std::slice::from_ref(&view_name),
+            "positive text search for {query}"
+        );
+    }
+
+    for (facet, expected) in [
+        (CatalogSearchFacet::ViewDefinition, vec![view_name.clone()]),
+        (CatalogSearchFacet::Lineage, vec![view_name.clone()]),
+        (CatalogSearchFacet::ColumnLineage, vec![view_name.clone()]),
+        (CatalogSearchFacet::Domain, vec![view_name.clone()]),
+        (CatalogSearchFacet::Incident, vec![view_name.clone()]),
+        (CatalogSearchFacet::Owner, vec![view_name.clone()]),
+        (CatalogSearchFacet::Tag, vec![view_name.clone()]),
+        (CatalogSearchFacet::GlossaryTerm, vec![view_name.clone()]),
+        (CatalogSearchFacet::DataContract, Vec::new()),
+    ] {
+        let filter = CatalogSearchFilter::new(None, None, None, Some(facet));
+        assert_eq!(query_names(&models, None, filter), expected, "presence facet {facet:?}");
+    }
+
+    for (subtype, expected) in [
+        (CatalogSearchSubtype::View, vec![view_name]),
+        (CatalogSearchSubtype::Table, vec![table_name]),
+        (CatalogSearchSubtype::Other, Vec::new()),
+        (CatalogSearchSubtype::Topic, Vec::new()),
+        (CatalogSearchSubtype::Container, Vec::new()),
+        (CatalogSearchSubtype::File, Vec::new()),
+    ] {
+        let filter = CatalogSearchFilter::new(Some(subtype), None, None, None);
+        assert_eq!(query_names(&models, None, filter), expected, "subtype {subtype:?}");
+    }
+}
 
 fn expected_models(kind: &str) -> &'static [&'static str] {
     match kind {
