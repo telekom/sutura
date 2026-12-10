@@ -87,6 +87,9 @@ pub trait SnapshotReader {
     type Error: std::error::Error + Send + Sync + 'static;
 
     fn read(&self) -> Result<document::Snapshot, Self::Error>;
+
+    /// Publishes a snapshot only after its complete catalog load has succeeded.
+    fn publish_loaded(&self, _snapshot: &document::Snapshot) {}
 }
 
 /// Why a record could not be read as a catalog.
@@ -394,17 +397,27 @@ where
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
         let snapshot = self.reader.read().map_err(|cause| OpenMetadataError::Read(Box::new(cause)))?;
         let (definitions, knowledge) = self.assemble(&snapshot)?;
-        PinnedDefinitions::pin(
+        let pinned = PinnedDefinitions::pin(
             self.version.clone(),
             definitions,
             knowledge,
             ContributionManifest::single(self.name.clone(), Contribution::of(<Self as SemanticCatalog>::capabilities())),
         )
-        .map_err(|cause| OpenMetadataError::Digest { cause })
+        .map_err(|cause| OpenMetadataError::Digest { cause })?;
+        self.reader.publish_loaded(&snapshot);
+        Ok(pinned)
     }
 
     fn definitions_bound(&self) -> DefinitionsByteBound {
         self.definitions_bound
+    }
+}
+
+#[cfg(feature = "http")]
+impl OpenMetadataCatalog<http::HttpSnapshotReader> {
+    /// Freezes the identity map from the last successful load for use by a retained registry.
+    pub fn search_provider(&self) -> Result<http::HttpSearchProvider, http::HttpReaderError> {
+        self.reader.search_provider()
     }
 }
 

@@ -41,6 +41,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use std::time::Instant;
     use sutura_catalog_local::LocalCatalog;
     use sutura_catalog_openmetadata::document::Metric;
     use sutura_catalog_openmetadata::http::{
@@ -48,10 +49,13 @@ mod tests {
         ReadBounds,
     };
     use sutura_catalog_openmetadata::{OpenMetadataCatalog, SnapshotReader as _};
+    use sutura_domain::catalog::{CatalogSearch as _, CatalogSearchFilter, CatalogSearchRequest};
     use sutura_domain::catalog::{Column, Definitions, Description, InconsistentDefinitions, JoinKey, Model, Relationship};
     use sutura_domain::identity::Secret;
+    use sutura_domain::model::ModelName;
     use sutura_domain::model::{ColumnName, JoinType, MetricName, RelationshipName, SourceName, TableName};
     use sutura_domain::pinned::{DefinitionVersion, PinnedDefinitions, SemanticCatalog as _};
+    use sutura_domain::warehouse::deadline::{Budget as SearchBudget, Deadline};
 
     /// The page size the live read asks for. The golden has more than this of both entity kinds the
     /// reader lists, so the read spans several pages of each and the whole-corpus comparison below is
@@ -172,6 +176,60 @@ mod tests {
             let (status, body) = get(&agent, &endpoint, path, Some(&token));
             assert_eq!(status, 200, "`{path}` answers a reader the pinned release serves: {body}");
         }
+    }
+
+    #[test]
+    #[ignore = "needs `just dev-up-openmetadata`; run `just openmetadata-acceptance`"]
+    fn the_provisioned_search_endpoint_accepts_native_search_shape() {
+        let Some(endpoint) = endpoint() else { return };
+        let client = agent();
+        let token = login(&client, &endpoint);
+        let golden = golden();
+        provision(
+            &client,
+            &endpoint,
+            &token,
+            &writable(golden.definitions()),
+            golden.definitions(),
+        );
+        let search_reader = HttpSnapshotReader::new(
+            Endpoint::parse(&format!("http://{endpoint}")).expect("the loopback endpoint parses"),
+            token,
+            ReadBounds::parse(DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES).expect("default bounds"),
+            None,
+        )
+        .with_page_limits(PageLimits::parse(PAGE_SIZE, DEFAULT_MAX_ENTITIES).expect("test page size"));
+        let mut sources = BTreeMap::new();
+        drop(sources.insert(String::from(SERVICE), SourceName::parse(SOURCE).expect("source name")));
+        let catalog = OpenMetadataCatalog::new(
+            SourceName::parse(SOURCE).expect("source name"),
+            DefinitionVersion::parse(VERSION).expect("version"),
+            sources,
+            search_reader,
+        );
+        drop(
+            catalog
+                .load()
+                .expect("the provisioned catalog loads before search handle freeze"),
+        );
+        let provider = catalog.search_provider().expect("loaded catalog freezes its identity map");
+        let request = CatalogSearchRequest::new(
+            None,
+            CatalogSearchFilter::default(),
+            1,
+            None,
+            vec![ModelName::parse("orders").expect("loaded model name")],
+        )
+        .expect("valid search");
+        let deadline = Deadline::opened_at(
+            Instant::now(),
+            SearchBudget::parse(ANSWER_TIMEOUT).expect("positive search budget"),
+        );
+        let result = provider.search(&request, deadline);
+        assert!(
+            result.is_ok(),
+            "the pinned provisioned service accepts its native search endpoint: {result:?}"
+        );
     }
 
     #[test]

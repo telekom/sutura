@@ -4633,6 +4633,8 @@ dependencies = [
 name = "sutura-catalog-openmetadata"
 version = "0.31.1"
 dependencies = [
+ "base64 0.23.1",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sutura-catalog-local",

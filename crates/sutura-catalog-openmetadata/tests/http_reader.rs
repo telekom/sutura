@@ -24,6 +24,7 @@ mod tests {
 
     use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog as _};
 
+    use std::time::Instant;
     use sutura_catalog_openmetadata::document::Snapshot;
     use sutura_catalog_openmetadata::http::{
         DEFAULT_MAX_ENTITIES, DEFAULT_PAGE_SIZE, Endpoint, HttpReaderError, HttpSnapshotReader, InvalidEndpoint, PageLimits,
@@ -31,8 +32,10 @@ mod tests {
     };
     use sutura_catalog_openmetadata::test_support::{FakeServer, Scripted, happy_path_answers, tables_page};
     use sutura_catalog_openmetadata::{OpenMetadataCatalog, OpenMetadataError, SnapshotReader as _};
+    use sutura_domain::catalog::{CatalogSearch as _, CatalogSearchFacetCoverage, CatalogSearchFilter, CatalogSearchRequest};
     use sutura_domain::identity::Secret;
-    use sutura_domain::model::SourceName;
+    use sutura_domain::model::{ModelName, SourceName};
+    use sutura_domain::warehouse::deadline::{Budget as SearchBudget, Deadline};
 
     /// A generous default so a test that is not exercising the cap does not have to think about it.
     const GENEROUS_CAP: u64 = 1 << 20;
@@ -137,6 +140,91 @@ mod tests {
             "the metrics request needs no `fields=` - MetricResource returns metricType/\
              granularity/metricExpression/measures unconditionally"
         );
+    }
+
+    #[test]
+    fn native_search_paginates_by_fqn_and_rejects_same_leaf_from_another_fqn() {
+        let first = serde_json::json!({"hits":{"total":{"value":2,"relation":"eq"},"hits":[
+            {"_source":{"fullyQualifiedName":"other.default.sales.orders","name":"orders","description":"untrusted replacement"},"_score":2.0,"sort":["other.default.sales.orders"]}
+        ]},"aggregations":{}});
+        let second = serde_json::json!({"hits":{"total":{"value":2,"relation":"eq"},"hits":[
+            {"_source":{"fullyQualifiedName":"warehouse.default.sales.orders","name":"orders","description":"untrusted copy"},"_score":1.0,"sort":["warehouse.default.sales.orders"]}
+        ]},"aggregations":{}});
+        let mut answers = happy_path_answers();
+        answers.push(Scripted::ok(&first));
+        answers.push(Scripted::ok(&second));
+        let server = FakeServer::start(answers);
+        let reader = reader(&server, 10, GENEROUS_CAP);
+        let catalog = OpenMetadataCatalog::new(
+            source_name(),
+            version(),
+            [(String::from("warehouse"), source_name())].into(),
+            reader,
+        );
+        drop(catalog.load().expect("full load publishes the exact identity map"));
+        let provider = catalog.search_provider().expect("successful load freezes search identity");
+        let request = CatalogSearchRequest::new(
+            Some("revenue".into()),
+            CatalogSearchFilter::default(),
+            1,
+            None,
+            vec![ModelName::parse("orders").expect("valid loaded model")],
+        )
+        .expect("bounded search request");
+        let deadline = Deadline::opened_at(
+            Instant::now(),
+            SearchBudget::parse(Duration::from_secs(5)).expect("positive budget"),
+        );
+        let page = provider.search(&request, deadline).expect("first native search page parses");
+        assert!(page.after().is_some(), "exact total proves that another page remains");
+        assert!(!page.complete(), "first provider page is incomplete");
+        assert!(page.hits().is_empty(), "same-leaf hit from a different FQN is excluded");
+        assert_eq!(
+            page.not_loaded(),
+            1,
+            "not_loaded counts this page's excluded backend hits only"
+        );
+        let next = CatalogSearchRequest::new(
+            Some("revenue".into()),
+            CatalogSearchFilter::default(),
+            1,
+            page.after().map(str::to_owned),
+            vec![ModelName::parse("orders").expect("valid loaded model")],
+        )
+        .expect("opaque provider cursor is accepted");
+        let page = provider.search(&next, deadline).expect("second native search page parses");
+        let seen = server.finish();
+        assert_eq!(seen.len(), 4);
+        let line = seen[2].request_line();
+        assert!(line.starts_with("GET /api/v1/search/query?"), "native endpoint: {line}");
+        for expected in [
+            "q=*revenue*",
+            "size=1",
+            "sort_field=id.keyword",
+            "sort_order=asc",
+            "include_aggregations=false",
+            "track_total_hits=true",
+        ] {
+            assert!(line.contains(expected), "request contains {expected}: {line}");
+        }
+        let continuation = seen[3].request_line();
+        assert!(
+            continuation.contains("search_after=other.default.sales.orders"),
+            "opaque cursor requests page two: {continuation}"
+        );
+        assert_eq!(page.hits().len(), 1, "the exact loaded FQN is returned");
+        assert_eq!(page.not_loaded(), 0, "second page has no excluded backend hit");
+        assert_eq!(
+            page.facet_coverage(),
+            CatalogSearchFacetCoverage::Unavailable,
+            "global aggregations are withheld"
+        );
+        assert_eq!(
+            page.hits()[0].summary(),
+            "Net revenue orders, in minor units.",
+            "summary comes from the loaded snapshot"
+        );
+        assert!(page.complete(), "exact total proves the second page exhausted the result set");
     }
 
     /// **A 401 is a typed refusal, and `OpenMetadata`'s own response text never reaches `Display` or
