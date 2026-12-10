@@ -798,3 +798,4 @@ the_omission_entry_name_is_a_valid_property_name # a cell of http/structured_pro
 federated_search_pages_keep_precedence_and_do_not_repeat # new federated search module is absent in the base reconstruction
 federated_search_reports_failed_catalog_beside_successful_hits # new federated search module is absent in the base reconstruction
 a_private_losing_description_cannot_match_or_leak_facets # new federated search module is absent in the base reconstruction
+search_freezes_only_the_accepted_native_urn_for_a_discovery_model # new DataHub search index and test module are absent on base

@@ -4,7 +4,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use sutura_domain::catalog::{
     CatalogSearchFacet, CatalogSearchFacetCounts, CatalogSearchFacetCoverage, CatalogSearchHit, CatalogSearchPage,
-    CatalogSearchRequest, CatalogSearchSubtype,
+    CatalogSearchRequest, CatalogSearchSubtype, StructuredPropertyName,
 };
 use sutura_domain::warehouse::deadline::Deadline;
 
@@ -14,6 +14,110 @@ use crate::LoadedSearchModel;
 const MAX_HITS: usize = 100;
 const MAX_SCANNED: usize = 100_000;
 const DOCUMENT: &str = "query Scroll($input: ScrollAcrossEntitiesInput!) { scrollAcrossEntities(input: $input) { nextScrollId searchResults { entity { urn } } } }";
+
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "search HTTP methods stay beside their request shaping"
+)]
+impl HttpAspectReader {
+    /// Selects the deployment-defined unversioned string property used by `has: data_contract`.
+    #[must_use]
+    pub fn with_data_contract_property(mut self, property: sutura_domain::catalog::StructuredPropertyName) -> Self {
+        self.data_contract_property = Some(property);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LoadedFacets {
+    subtype: Option<CatalogSearchSubtype>,
+    platform: Option<String>,
+    domains: Vec<String>,
+    presence: Vec<CatalogSearchFacet>,
+    properties: Vec<StructuredPropertyName>,
+}
+
+impl LoadedFacets {
+    pub(crate) fn from_model(model: &sutura_domain::catalog::Model, platform: &str) -> Self {
+        use CatalogSearchFacet as Facet;
+        let subtype = model
+            .view_facets()
+            .subtypes()
+            .first()
+            .map_or(CatalogSearchSubtype::Table, |name| match name.to_ascii_lowercase().as_str() {
+                "table" | "dataset" => CatalogSearchSubtype::Table,
+                "view" => CatalogSearchSubtype::View,
+                "topic" | "kafkatopic" => CatalogSearchSubtype::Topic,
+                "container" => CatalogSearchSubtype::Container,
+                "file" | "datalakefile" => CatalogSearchSubtype::File,
+                _ => CatalogSearchSubtype::Other,
+            });
+        let presence = [
+            (Facet::ViewDefinition, model.view_facets().view().is_some()),
+            (Facet::Lineage, !model.lineage().is_empty()),
+            (Facet::ColumnLineage, !model.lineage().columns().is_empty()),
+            (Facet::Domain, !model.facets().domains().is_empty()),
+            (Facet::Incident, !model.facets().active_incidents().is_empty()),
+            (Facet::Owner, !model.owners().is_empty()),
+            (Facet::Tag, model.tags().next().is_some()),
+            (Facet::GlossaryTerm, !model.terms().is_empty()),
+        ]
+        .into_iter()
+        .filter_map(|(facet, present)| present.then_some(facet))
+        .collect();
+        Self {
+            subtype: Some(subtype),
+            platform: Some(platform.to_owned()),
+            domains: model.facets().domains().to_vec(),
+            presence,
+            properties: model
+                .structured_properties()
+                .iter()
+                .map(|property| property.name().clone())
+                .collect(),
+        }
+    }
+}
+
+fn scoped_hits_and_counts(
+    models: Vec<&LoadedSearchModel>,
+    contract: Option<&StructuredPropertyName>,
+    matched_contract_filter: bool,
+) -> (Vec<CatalogSearchHit>, CatalogSearchFacetCounts) {
+    let mut subtypes = BTreeMap::new();
+    let mut platforms = BTreeMap::new();
+    let mut domains = BTreeMap::new();
+    let mut presence = BTreeMap::new();
+    let hits = models
+        .into_iter()
+        .map(|model| {
+            let facets = &model.facets;
+            if let Some(subtype) = facets.subtype {
+                *subtypes.entry(subtype).or_insert(0) += 1;
+            }
+            if let Some(platform) = &facets.platform {
+                *platforms.entry(platform.clone()).or_insert(0) += 1;
+            }
+            for domain in &facets.domains {
+                *domains.entry(domain.clone()).or_insert(0) += 1;
+            }
+            let mut has = facets.presence.clone();
+            if matched_contract_filter || contract.is_some_and(|name| facets.properties.contains(name)) {
+                has.push(CatalogSearchFacet::DataContract);
+            }
+            for facet in &has {
+                *presence.entry(*facet).or_insert(0) += 1;
+            }
+            CatalogSearchHit::new(model.name.clone(), model.summary.clone()).with_facets(
+                facets.subtype,
+                facets.platform.clone(),
+                facets.domains.first().cloned(),
+                has,
+            )
+        })
+        .collect();
+    (hits, CatalogSearchFacetCounts::new(subtypes, platforms, domains, presence))
+}
 
 pub(crate) fn search(
     reader: &HttpAspectReader,
@@ -29,13 +133,16 @@ pub(crate) fn search(
     let mut cursor = request.after().map(str::to_owned);
     let mut scanned = 0usize;
     let mut not_loaded = 0u32;
+    let mut previous_cursor = None;
+    let mut empty_pages = 0usize;
     loop {
         let remaining = deadline.remaining_at(Instant::now()).ok_or(HttpReaderError::DeadlineSpent {
             entity: "search",
             budget_seconds: deadline.budget().seconds(),
         })?;
         let input = json!({"types": ["DATASET"], "query": native_query(request.query()), "scrollId": cursor,
-            "count": request.limit(), "keepAlive": "1m", "orFilters": filters(request)?});
+            "count": request.limit(), "keepAlive": "1m", "orFilters": filters(reader, request)?,
+            "searchFlags": {"skipAggregates": true, "skipHighlighting": true}});
         let body = json!({"query": DOCUMENT, "variables": {"input": input}});
         let value = post_search(reader, &body, remaining)?;
         if value.get("errors").and_then(Value::as_array).is_some_and(|e| !e.is_empty()) {
@@ -52,6 +159,14 @@ pub(crate) fn search(
         {
             return Err(HttpReaderError::SearchResponse);
         }
+        if rows.is_empty() {
+            empty_pages = empty_pages.saturating_add(1);
+            if empty_pages > super::MAX_CONSECUTIVE_EMPTY {
+                return Err(HttpReaderError::SearchResponse);
+            }
+        } else {
+            empty_pages = 0;
+        }
         scanned += rows.len();
         let hits_before_page = hits.len();
         for row in rows {
@@ -61,24 +176,44 @@ pub(crate) fn search(
                 .ok_or(HttpReaderError::SearchResponse)?;
             match loaded.get(urn) {
                 Some(model) if visible.contains(&model.name) => {
-                    hits.push(CatalogSearchHit::new(model.name.clone(), model.summary.clone()));
+                    hits.push(model);
                 }
                 Some(_) => {}
                 None => not_loaded = not_loaded.saturating_add(1),
             }
         }
-        let next = result
-            .get("nextScrollId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        if hits.len() > hits_before_page || next.is_none() {
-            let complete = next.is_none();
-            return Ok(
-                CatalogSearchPage::new(hits, CatalogSearchFacetCounts::default(), next, complete, not_loaded)
-                    .with_facet_coverage(CatalogSearchFacetCoverage::Unavailable),
-            );
+        let next = match result.get("nextScrollId").ok_or(HttpReaderError::SearchResponse)? {
+            Value::Null => None,
+            Value::String(value) if !value.is_empty() => Some(value.clone()),
+            _ => return Err(HttpReaderError::SearchResponse),
+        };
+        if next
+            .as_deref()
+            .is_some_and(|next| cursor.as_deref() == Some(next) || previous_cursor.as_deref() == Some(next))
+        {
+            return Err(HttpReaderError::SearchResponse);
         }
+        if hits.len() > hits_before_page || next.is_none() {
+            if deadline.remaining_at(Instant::now()).is_none() {
+                return Err(HttpReaderError::DeadlineSpent {
+                    entity: "search",
+                    budget_seconds: deadline.budget().seconds(),
+                });
+            }
+            let complete = next.is_none();
+            let (hits, facets) = scoped_hits_and_counts(
+                hits,
+                reader.data_contract_property.as_ref(),
+                request.filters().has() == Some(CatalogSearchFacet::DataContract),
+            );
+            let coverage = if complete && request.after().is_none() {
+                CatalogSearchFacetCoverage::Complete
+            } else {
+                CatalogSearchFacetCoverage::Page
+            };
+            return Ok(CatalogSearchPage::new(hits, facets, next, complete, not_loaded).with_facet_coverage(coverage));
+        }
+        previous_cursor = cursor;
         cursor = next;
     }
 }
@@ -88,7 +223,7 @@ fn empty_page() -> CatalogSearchPage {
         .with_facet_coverage(CatalogSearchFacetCoverage::Complete)
 }
 
-fn filters(request: &CatalogSearchRequest) -> Result<Vec<Value>, HttpReaderError> {
+fn filters(reader: &HttpAspectReader, request: &CatalogSearchRequest) -> Result<Vec<Value>, HttpReaderError> {
     let mut and = Vec::new();
     let filter = request.filters();
     if let Some(platform) = filter.platform() {
@@ -102,9 +237,15 @@ fn filters(request: &CatalogSearchRequest) -> Result<Vec<Value>, HttpReaderError
     }
     if let Some(facet) = filter.has() {
         if facet == CatalogSearchFacet::DataContract {
-            return Err(HttpReaderError::UnsupportedSearchFacet { facet: "data contract" });
+            let property = reader
+                .data_contract_property
+                .as_ref()
+                .ok_or(HttpReaderError::UnsupportedSearchFacet { facet: "data contract" })?;
+            let field = property.as_str().replace('.', "_");
+            and.push(json!({"field": format!("structuredProperties.{field}.keyword"), "condition": "EXISTS"}));
+        } else {
+            and.push(json!({"field": facet_field(facet).ok_or(HttpReaderError::UnsupportedSearchFacet { facet: "data contract" })?, "condition": "EXISTS"}));
         }
-        and.push(json!({"field": facet_field(facet).ok_or(HttpReaderError::UnsupportedSearchFacet { facet: "data contract" })?, "condition": "EXISTS"}));
     }
     Ok(if and.is_empty() {
         Vec::new()
@@ -199,7 +340,7 @@ mod tests {
 
     use serde_json::{Value, json};
     use sutura_domain::{
-        catalog::{CatalogSearchFilter, CatalogSearchRequest},
+        catalog::{CatalogSearchFacet, CatalogSearchFilter, CatalogSearchRequest},
         model::ModelName,
         warehouse::deadline::{Budget, Deadline},
     };
@@ -212,22 +353,23 @@ mod tests {
 
     #[test]
     fn sends_bounded_scroll_and_matches_exact_loaded_urn() {
-        let response1 = json!({"data":{"scrollAcrossEntities":{"nextScrollId":"opaque-scroll","count":2,"total":3,"searchResults":[
+        let response1 = json!({"data":{"scrollAcrossEntities":{"nextScrollId":"opaque-scroll","searchResults":[
             {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,other.orders,PROD)"}},
             {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,db.hidden,PROD)"}}
-        ],"facets":[]}}});
-        let response2 = json!({"data":{"scrollAcrossEntities":{"nextScrollId":null,"count":1,"total":3,"searchResults":[
+        ]}}});
+        let response2 = json!({"data":{"scrollAcrossEntities":{"nextScrollId":null,"searchResults":[
             {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,db.orders,PROD)"}}
-        ],"facets":[]}}});
+        ]}}});
         let server = FakeServer::start(vec![Scripted::ok(&response1), Scripted::ok(&response2)]);
         let bounds = ReadBounds::parse(5, 0x0001_0000).unwrap();
         let reader = HttpAspectReader::new(
             Endpoint::parse(&server.endpoint()).unwrap(),
-            "configured-property".into(),
+            "metric-property".into(),
             sutura_domain::identity::Secret::new("token"),
             bounds,
             None,
-        );
+        )
+        .with_data_contract_property(sutura_domain::catalog::StructuredPropertyName::parse("example.dataset_contract").unwrap());
         let urn = "urn:li:dataset:(urn:li:dataPlatform:hive,db.orders,PROD)";
         let loaded = BTreeMap::from([
             (
@@ -235,6 +377,10 @@ mod tests {
                 LoadedSearchModel {
                     name: ModelName::parse("orders").unwrap(),
                     summary: "Order rows".into(),
+                    facets: super::LoadedFacets {
+                        platform: Some(String::from("hive")),
+                        ..Default::default()
+                    },
                 },
             ),
             (
@@ -242,13 +388,17 @@ mod tests {
                 LoadedSearchModel {
                     name: ModelName::parse("hidden").unwrap(),
                     summary: "Hidden rows".into(),
+                    facets: super::LoadedFacets {
+                        platform: Some(String::from("hidden platform")),
+                        ..Default::default()
+                    },
                 },
             ),
         ]);
         let provider = DataHubSearchProvider::from_loaded(reader, std::sync::Arc::new(loaded));
         let request = CatalogSearchRequest::new(
             Some("orders OR *".into()),
-            CatalogSearchFilter::default(),
+            CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::DataContract)),
             5,
             None,
             vec![ModelName::parse("orders").unwrap()],
@@ -259,9 +409,10 @@ mod tests {
         assert_eq!(page.hits().len(), 1);
         assert_eq!(page.hits()[0].summary(), "Order rows");
         assert_eq!(page.not_loaded(), 1);
+        assert_eq!(page.facets().platforms(), &BTreeMap::from([(String::from("hive"), 1)]));
         assert_eq!(
             page.facet_coverage(),
-            sutura_domain::catalog::CatalogSearchFacetCoverage::Unavailable
+            sutura_domain::catalog::CatalogSearchFacetCoverage::Complete
         );
         let requests = server.finish();
         assert_eq!(requests.len(), 2);
@@ -269,7 +420,14 @@ mod tests {
         let input = &body["variables"]["input"];
         assert_eq!(input["types"], json!(["DATASET"]));
         assert_eq!(input["query"], "\"orders OR *\"");
-        assert_eq!(input["orFilters"], json!([]));
+        assert_eq!(
+            input["orFilters"][0]["and"][0],
+            json!({"field": "structuredProperties.example_dataset_contract.keyword", "condition": "EXISTS"})
+        );
+        assert_eq!(
+            input["searchFlags"],
+            json!({"skipAggregates": true, "skipHighlighting": true})
+        );
         let body: Value = serde_json::from_str(requests[1].body()).unwrap();
         assert_eq!(body["variables"]["input"]["scrollId"], "opaque-scroll");
     }
