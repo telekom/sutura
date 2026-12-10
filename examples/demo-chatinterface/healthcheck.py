@@ -31,11 +31,12 @@ NO_REDIRECT = urllib.request.build_opener(_RefuseRedirects())
 
 
 # The operations the served document must describe, and the method each is reached by: the two the
-# demo answers through, plus the two catalog load-status reads. The demo exposes exactly these; a
+# demo answers through, catalog search, and the two catalog load-status reads. The demo exposes exactly these; a
 # document that stopped carrying one, or grew an unexpected one, fails the probe however alive its
 # sockets look.
 OPERATIONS = (
     ("/v1/catalog", "get"),
+    ("/v1/catalog/search", "post"),
     ("/v1/query", "post"),
     ("/v1/catalog/status", "get"),
     ("/v1/catalog/status/detail", "get"),
