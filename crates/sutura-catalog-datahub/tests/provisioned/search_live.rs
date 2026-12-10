@@ -15,7 +15,7 @@ use sutura_domain::warehouse::deadline::{Budget, Deadline};
 
 use super::tests::{agent, endpoint, pat, send};
 
-const METRIC_PROPERTY: &str = "deployment_metric_document";
+const METRIC_PROPERTY: &str = "search_fixture_metric_document";
 const CONTRACT_PROPERTY: &str = "example.dataset_contract";
 
 #[test]

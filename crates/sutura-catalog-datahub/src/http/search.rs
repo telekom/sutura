@@ -162,7 +162,12 @@ pub(crate) fn search(
                 .and_then(Value::as_str)
                 .ok_or(HttpReaderError::SearchResponse)?;
             match loaded.get(urn) {
-                Some(model) if visible.contains(&model.name) => {
+                Some(model)
+                    if visible.contains(&model.name)
+                        && request.filters().has().is_none_or(|facet| {
+                            facet != CatalogSearchFacet::DataContract || model.facets.presence.contains(&facet)
+                        }) =>
+                {
                     hits.push(model);
                 }
                 Some(_) => {}
@@ -374,7 +379,8 @@ mod tests {
     fn sends_bounded_scroll_and_matches_exact_loaded_urn() {
         let response1 = json!({"data":{"scrollAcrossEntities":{"nextScrollId":"opaque-scroll","searchResults":[
             {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,other.orders,PROD)"}},
-            {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,db.hidden,PROD)"}}
+            {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,db.hidden,PROD)"}},
+            {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,db.denied,PROD)"}}
         ]}}});
         let response2 = json!({"data":{"scrollAcrossEntities":{"nextScrollId":null,"searchResults":[
             {"entity":{"urn":"urn:li:dataset:(urn:li:dataPlatform:hive,db.orders,PROD)"}}
@@ -398,6 +404,7 @@ mod tests {
                     summary: "Order rows".into(),
                     facets: super::LoadedFacets {
                         platform: Some(String::from("hive")),
+                        presence: vec![CatalogSearchFacet::DataContract],
                         ..Default::default()
                     },
                 },
@@ -409,6 +416,18 @@ mod tests {
                     summary: "Hidden rows".into(),
                     facets: super::LoadedFacets {
                         platform: Some(String::from("hidden platform")),
+                        presence: vec![CatalogSearchFacet::DataContract],
+                        ..Default::default()
+                    },
+                },
+            ),
+            (
+                "urn:li:dataset:(urn:li:dataPlatform:hive,db.denied,PROD)".into(),
+                LoadedSearchModel {
+                    name: ModelName::parse("denied").unwrap(),
+                    summary: "Policy-denied contract".into(),
+                    facets: super::LoadedFacets {
+                        platform: Some(String::from("hive")),
                         ..Default::default()
                     },
                 },
@@ -420,7 +439,7 @@ mod tests {
             CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::DataContract)),
             5,
             None,
-            vec![ModelName::parse("orders").unwrap()],
+            vec![ModelName::parse("orders").unwrap(), ModelName::parse("denied").unwrap()],
         )
         .unwrap();
         let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).unwrap());
