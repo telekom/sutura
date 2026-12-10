@@ -386,6 +386,38 @@ where
         .collect()
 }
 
+/// Models admitted to the raw SQL planner for this caller and deployment.
+pub(crate) fn searchable_raw_models<W>(
+    pinned: &Validated<PinnedDefinitions>,
+    context: &RequestContext,
+    warehouses: &Warehouses<W>,
+    scope: &RunSqlScope,
+) -> std::collections::BTreeSet<sutura_domain::model::ModelName>
+where
+    W: Warehouse,
+{
+    let listed = if scope.refusal_only {
+        Some(&[][..])
+    } else {
+        scope.sources.as_ref().map(RunSqlSources::as_slice)
+    };
+    let eligible = tables(pinned, context, warehouses, listed);
+    scoped_for(pinned.get(), context)
+        .models()
+        .filter(|model| {
+            model
+                .source()
+                .zip(model.table().plan_table().ok())
+                .is_some_and(|(source, table)| {
+                    eligible
+                        .iter()
+                        .any(|entry| entry.source() == source && entry.table() == &table)
+                })
+        })
+        .map(|model| model.name().clone())
+        .collect()
+}
+
 /// `statement` through to `source` as written, as one leg.
 fn pass_through<W, B>(legs: &mut RawLegs<'_, W, B>, statement: &RawStatement, source: &SourceName) -> Settled<B::Error>
 where

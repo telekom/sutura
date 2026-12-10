@@ -105,6 +105,10 @@ mod data_systems;
 mod service;
 
 #[cfg(test)]
+#[path = "golden/federated_search.rs"]
+mod federated_search;
+
+#[cfg(test)]
 #[path = "golden/job_labels.rs"]
 mod job_labels;
 

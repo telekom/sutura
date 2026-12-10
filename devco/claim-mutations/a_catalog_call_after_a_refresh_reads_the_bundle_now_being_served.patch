@@ -34,16 +34,16 @@ Claim-Cell-File: crates/sutura-mcp/src/server/tests/refresh.rs
              asking,
              prose,
              list_physical_schema: false,
-@@ -427,7 +433,7 @@
-             .listing_physical_schema(self.list_physical_schema)
-             .ceilings(self.ceilings);
-         std::future::ready(self.asked(&context).and_then(|asked| {
+@@ -439,7 +445,7 @@
+             let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
+                 .listing_physical_schema(self.list_physical_schema)
+                 .ceilings(self.ceilings);
 -            let definitions = self.service.definitions();
 +            let definitions = Arc::clone(&self.boot);
              let view = sutura_app::scoped_for(&definitions, asked.context());
              self.negotiate_initialize(&request)
                  .map(|negotiated| negotiated.with_instructions(sutura_app::prompt::render(&view, &inputs)))
-@@ -497,7 +503,7 @@
+@@ -509,7 +515,7 @@
                  // are deployment-wide and the same for every caller - in both places - and an
                  // operator who names a restricted metric in them discloses it to every caller.
                  describe::describe(
@@ -54,23 +54,18 @@ Claim-Cell-File: crates/sutura-mcp/src/server/tests/refresh.rs
                      self.operator_instructions.as_deref(),
 --- a/crates/sutura-mcp/src/server/describe.rs
 +++ b/crates/sutura-mcp/src/server/describe.rs
-@@ -8,8 +8,6 @@
- use rmcp::ErrorData;
- use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode};
+@@ -64,8 +62,8 @@
+     pub(super) after: Option<&'a str>,
+ }
 
--use sutura_app::surface::Surface;
--
- use super::{MalformedQuestion, RenderedCause, invalid};
- use crate::wire::{CatalogContent, CatalogStatusContent, DescribeCatalogArgs, NamesIndexContent};
-
-@@ -67,16 +65,13 @@
- pub(super) fn describe<S>(
+-pub(super) fn describe<S>(
 -    service: &Arc<S>,
++pub(super) fn describe(
 +    definitions: Arc<sutura_domain::pinned::PinnedDefinitions>,
      context: &sutura_domain::identity::RequestContext,
      prose: sutura_app::prompt::CatalogProse,
      operator_instructions: Option<&str>,
-     list_physical_schema: bool,
+@@ -73,10 +71,7 @@
      model: Option<String>,
      metric: Option<String>,
      query: &NamesQuery<'_>,
@@ -82,7 +77,7 @@ Claim-Cell-File: crates/sutura-mcp/src/server/tests/refresh.rs
      let &NamesQuery {
          model_prefix,
          names,
-@@ -115,7 +110,6 @@
+@@ -111,7 +106,6 @@
      //
      // And the view is built here, from the caller this request's own verification resolved - see the
      // doc above for why `scoped_for` maps an absent or process-owner caller to the whole bundle.

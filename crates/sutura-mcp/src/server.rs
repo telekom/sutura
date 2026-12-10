@@ -205,6 +205,7 @@ mod bounds;
 mod describe;
 mod metered;
 mod outcome;
+mod search;
 
 /// The agent-facing surface over one [`Surface`].
 ///
@@ -430,10 +431,14 @@ where
         context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<InitializeResult, ErrorData>> + Send + '_ {
         context.peer.set_peer_info(request.clone());
-        let inputs = PromptInputs::new(&self.tools, self.prose, self.operator_instructions.as_deref())
-            .listing_physical_schema(self.list_physical_schema)
-            .ceilings(self.ceilings);
         std::future::ready(self.asked(&context).and_then(|asked| {
+            let mut tools = self.tools.to_vec();
+            if asked.permitted().includes(Capability::SearchCatalog) {
+                tools.push(Tool::SearchCatalog);
+            }
+            let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
+                .listing_physical_schema(self.list_physical_schema)
+                .ceilings(self.ceilings);
             let definitions = self.service.definitions();
             let view = sutura_app::scoped_for(&definitions, asked.context());
             self.negotiate_initialize(&request)
@@ -517,6 +522,22 @@ where
                         after: args.after.as_deref(),
                     },
                 )?
+            }
+            Capability::SearchCatalog => {
+                let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+                let wire: crate::wire::search::SearchArgs =
+                    serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
+                let value = serde_json::to_value(wire).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
+                let input: sutura_app::catalog_search::SearchInput =
+                    serde_json::from_value(value).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
+                input
+                    .request()
+                    .map_err(|cause| RenderedCause::outer_only(&cause).into_error_data())?;
+                let turn = Turn::of(&self.admission, &context);
+                tokio::select! {
+                    result = search::call(&self.service, turn, self.reply, asked.context().clone(), asked.permitted().includes(Capability::RunSql), input, self.prose) => result?,
+                    () = context.ct.cancelled() => return Err(ErrorData::internal_error("the peer cancelled this tool call", None)),
+                }
             }
             Capability::AskMetric => {
                 let turn = Turn::of(&self.admission, &context);

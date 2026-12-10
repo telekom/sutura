@@ -125,12 +125,17 @@ impl GovernedRoute {
 /// `pub` because `tests/operations.rs` compares it against the generated document's operations;
 /// `crate::router::assemble` reads it through [`capability_of`] to refuse an ungoverned route.
 #[must_use]
-pub fn governed() -> [GovernedRoute; 5] {
+pub fn governed() -> [GovernedRoute; 6] {
     [
         GovernedRoute {
             method: Method::GET,
             route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG),
             capability: Capability::DescribeCatalog,
+        },
+        GovernedRoute {
+            method: Method::POST,
+            route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG_SEARCH),
+            capability: Capability::SearchCatalog,
         },
         GovernedRoute {
             method: Method::GET,

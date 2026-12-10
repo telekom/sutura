@@ -18,14 +18,13 @@ diff --git a/crates/sutura-app/src/lib.rs b/crates/sutura-app/src/lib.rs
  
  /// The refusal for a deadline that ran out, naming the budget it was opened with.
  ///
-diff --git a/crates/sutura-app/src/surface.rs b/crates/sutura-app/src/surface.rs
---- a/crates/sutura-app/src/surface.rs
-+++ b/crates/sutura-app/src/surface.rs
-@@ -686,6 +686,7 @@
+--- a/crates/sutura-app/src/surface/search.rs
++++ b/crates/sutura-app/src/surface/search.rs
+@@ -89,6 +89,7 @@
+             return Ok(Adopted::Unchanged);
          }
          let validated = validate_with(next, schemas, &self.warehouses).map_err(|cause| NotAdopted::NotValidated { cause })?;
-         let digest = validated.get().digest().clone();
 +        *crate::LIVE.lock().unwrap() = Some(validated.get().clone());
-         // One poller calls this; a second concurrent caller would at worst store a bundle that is
-         // itself fully validated, last writer winning - never a partial one.
-         *self.definitions.write().unwrap_or_else(PoisonError::into_inner) = validated;
+         let digest = validated.get().digest().clone();
+         *self.definitions.write().unwrap_or_else(PoisonError::into_inner) = ServingSnapshot {
+             definitions: validated,

@@ -13,6 +13,8 @@ use super::{
 };
 #[cfg(feature = "rdbms")]
 use super::{native, rdbms::open_one_rdbms_catalog, refuse_oracle_dictionaries};
+use std::sync::Arc;
+
 use sutura_app::assemble;
 use sutura_domain::catalog::{CatalogPrecedence, DefinitionsByteBound, UnlinkedContribution};
 use sutura_domain::pinned::PinnedDefinitions;
@@ -50,7 +52,7 @@ where
 pub(crate) struct MixedEntry {
     pub(crate) name: String,
     pub(crate) precedence: CatalogPrecedence,
-    pub(crate) catalog: MixedCatalog,
+    pub(crate) catalog: Arc<MixedCatalog>,
 }
 
 /// The single opened catalog types a mixed deployment may combine - one arm per
@@ -273,11 +275,32 @@ pub(crate) fn open_mixed_catalogs(
             Ok(MixedEntry {
                 name: settings.name().to_string(),
                 precedence: settings.precedence(),
-                catalog,
+                catalog: Arc::new(catalog),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(OpenedCatalogs::Mixed(entries))
+}
+
+/// A local provider searches only the models captured during this load.
+enum SnapshotSearch {
+    Local(Vec<sutura_domain::catalog::Model>),
+    Unavailable,
+}
+
+impl sutura_domain::catalog::CatalogSearch for SnapshotSearch {
+    type Error = std::io::Error;
+
+    fn search(
+        &self,
+        request: &sutura_domain::catalog::CatalogSearchRequest,
+        deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<sutura_domain::catalog::CatalogSearchPage, Self::Error> {
+        match self {
+            Self::Local(models) => sutura_catalog_local::search_loaded(models, request, deadline).map_err(std::io::Error::other),
+            Self::Unavailable => Err(std::io::Error::other("native search is unavailable")),
+        }
+    }
 }
 
 /// Loads every entry of a mixed deployment and composes them weighted by each entry's configured
@@ -294,6 +317,120 @@ pub(crate) fn open_mixed_catalogs(
 pub(crate) type MixedLoadWithStatus = Result<(PinnedDefinitions, Vec<sutura_domain::pinned::PerCatalogStatus>), String>;
 
 pub(crate) fn load_mixed(entries: &[MixedEntry]) -> MixedLoadWithStatus {
+    load_mixed_with_ownership(entries).map(|(bundle, status, _ownership, _providers)| (bundle, status))
+}
+
+pub(crate) type SearchParts = (
+    PinnedDefinitions,
+    sutura_app::catalog_search_identity::SearchOwnership,
+    Vec<sutura_app::catalog_search::SearchProvider>,
+);
+pub(crate) type MixedSearchParts = (
+    PinnedDefinitions,
+    Vec<sutura_domain::pinned::PerCatalogStatus>,
+    sutura_app::catalog_search_identity::SearchOwnership,
+    Vec<sutura_app::catalog_search::SearchProvider>,
+);
+pub(super) type MarkdownSearchLoad = Result<SearchParts, String>;
+type MixedSearchLoad = Result<MixedSearchParts, String>;
+
+/// Capture each loaded contribution before homogeneous composition.
+pub(crate) fn load_local_with_ownership<C>(catalogs: &[C]) -> MarkdownSearchLoad
+where
+    C: sutura_domain::pinned::SemanticCatalog,
+{
+    load_homogeneous(catalogs, |_catalog, bundle, name| local_provider(bundle, name))
+}
+
+fn local_provider(bundle: &PinnedDefinitions, name: &str) -> sutura_app::catalog_search::SearchProvider {
+    let models = bundle.definitions().models().values().cloned().collect();
+    sutura_app::catalog_search::SearchProvider::new(String::from(name), Arc::new(SnapshotSearch::Local(models)))
+}
+
+#[cfg(any(feature = "openmetadata", feature = "datahub"))]
+fn unavailable_provider(name: &str) -> sutura_app::catalog_search::SearchProvider {
+    sutura_app::catalog_search::SearchProvider::new(String::from(name), Arc::new(SnapshotSearch::Unavailable))
+}
+
+pub(super) fn loaded_catalog_name(bundle: &PinnedDefinitions) -> Result<&str, String> {
+    let entries = bundle.manifest().entries();
+    if entries.len() != 1 {
+        return Err(String::from("one loaded catalog must have one contributor"));
+    }
+    entries
+        .keys()
+        .next()
+        .map(sutura_domain::model::SourceName::as_str)
+        .ok_or_else(|| String::from("one loaded catalog must have one contributor"))
+}
+
+#[cfg(feature = "rdbms")]
+type SnapshotProviders = (
+    sutura_app::catalog_search_identity::SearchOwnership,
+    Vec<sutura_app::catalog_search::SearchProvider>,
+);
+
+#[cfg(feature = "rdbms")]
+pub(super) fn snapshot_providers(bundles: &[PinnedDefinitions]) -> Result<SnapshotProviders, String> {
+    let mut ownership = sutura_app::catalog_search_identity::SearchOwnership::default();
+    let mut providers = Vec::with_capacity(bundles.len());
+    for bundle in bundles {
+        let name = loaded_catalog_name(bundle)?;
+        ownership
+            .record(name, bundle.definitions().models().values())
+            .map_err(|cause| flatten(&cause))?;
+        providers.push(local_provider(bundle, name));
+    }
+    Ok((ownership, providers))
+}
+
+fn load_homogeneous<C>(
+    catalogs: &[C],
+    provider: impl Fn(&C, &PinnedDefinitions, &str) -> sutura_app::catalog_search::SearchProvider,
+) -> MarkdownSearchLoad
+where
+    C: sutura_domain::pinned::SemanticCatalog,
+{
+    use sutura_domain::pinned::SemanticCatalog;
+    let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
+    let mut bundles = Vec::with_capacity(catalogs.len());
+    let mut ownership = sutura_app::catalog_search_identity::SearchOwnership::default();
+    let mut providers = Vec::with_capacity(catalogs.len());
+    for catalog in catalogs {
+        let bundle = catalog.load().map_err(|cause| flatten(&cause))?;
+        let name = loaded_catalog_name(&bundle)?;
+        ownership
+            .record(name, bundle.definitions().models().values())
+            .map_err(|cause| flatten(&cause))?;
+        providers.push(provider(catalog, &bundle, name));
+        bundles.push(bundle);
+    }
+    let bundle = assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))?;
+    Ok((bundle, ownership, providers))
+}
+
+#[cfg(feature = "openmetadata")]
+pub(crate) fn load_openmetadata_with_ownership(
+    catalogs: &[sutura_catalog_openmetadata::OpenMetadataCatalog<sutura_catalog_openmetadata::http::HttpSnapshotReader>],
+) -> MarkdownSearchLoad {
+    load_homogeneous(catalogs, |catalog, _bundle, name| match catalog.search_provider() {
+        Ok(provider) => sutura_app::catalog_search::SearchProvider::new(String::from(name), Arc::new(provider)),
+        Err(_cause) => unavailable_provider(name),
+    })
+}
+
+#[cfg(feature = "datahub")]
+pub(crate) fn load_datahub_with_ownership(
+    catalogs: &[sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>],
+) -> MarkdownSearchLoad {
+    load_homogeneous(catalogs, |catalog, _bundle, name| match catalog.search_provider() {
+        Ok(provider) => sutura_app::catalog_search::SearchProvider::new(String::from(name), Arc::new(provider)),
+        Err(_cause) => unavailable_provider(name),
+    })
+}
+
+/// Loads and captures model ownership in the same pass used for composition.
+pub(crate) fn load_mixed_with_ownership(entries: &[MixedEntry]) -> MixedSearchLoad {
     let bound = DefinitionsByteBound::composed(entries.iter().map(|entry| entry.catalog.definitions_bound()));
     let mut bundles = Vec::with_capacity(entries.len());
     let mut unlinked = Vec::new();
@@ -303,13 +440,49 @@ pub(crate) fn load_mixed(entries: &[MixedEntry]) -> MixedLoadWithStatus {
     // second load - `entry.catalog.load_status()` just reads back what the `load()` call above
     // already recorded, never dialling out again.
     let mut per_catalog = Vec::with_capacity(entries.len());
+    let mut ownership = sutura_app::catalog_search_identity::SearchOwnership::default();
+    let mut providers = Vec::with_capacity(entries.len());
     for entry in entries {
         let (loaded, allowlist) = entry.catalog.load()?;
         record_allowlist(&mut allowlists, allowlist)?;
-        let models = match &loaded {
-            Loaded::Linked(bundle) => bundle.definitions().models().len(),
-            Loaded::Unlinked(contribution) => contribution.models().len(),
+        let local = match entry.catalog.as_ref() {
+            #[cfg(feature = "datahub")]
+            MixedCatalog::Datahub(_) => false,
+            #[cfg(feature = "openmetadata")]
+            MixedCatalog::Openmetadata(_) => false,
+            _ => true,
         };
+        let (models, loaded_models) = match &loaded {
+            Loaded::Linked(bundle) => {
+                let models = bundle.definitions().models();
+                ownership
+                    .record(&entry.name, models.values())
+                    .map_err(|cause| flatten(&cause))?;
+                (models.len(), local.then(|| models.values().cloned().collect()))
+            }
+            Loaded::Unlinked(contribution) => {
+                let models = contribution.models();
+                ownership.record(&entry.name, models).map_err(|cause| flatten(&cause))?;
+                (models.len(), local.then(|| models.to_vec()))
+            }
+        };
+        let provider = match entry.catalog.as_ref() {
+            #[cfg(feature = "datahub")]
+            MixedCatalog::Datahub(catalog) => match catalog.search_provider() {
+                Ok(provider) => sutura_app::catalog_search::SearchProvider::new(entry.name.clone(), Arc::new(provider)),
+                Err(_cause) => unavailable_provider(&entry.name),
+            },
+            #[cfg(feature = "openmetadata")]
+            MixedCatalog::Openmetadata(catalog) => match catalog.search_provider() {
+                Ok(provider) => sutura_app::catalog_search::SearchProvider::new(entry.name.clone(), Arc::new(provider)),
+                Err(_cause) => unavailable_provider(&entry.name),
+            },
+            _ => sutura_app::catalog_search::SearchProvider::new(
+                entry.name.clone(),
+                Arc::new(loaded_models.map_or(SnapshotSearch::Unavailable, SnapshotSearch::Local)),
+            ),
+        };
+        providers.push((entry.precedence, provider));
         per_catalog.push(sutura_domain::pinned::PerCatalogStatus::new(
             entry.name.clone(),
             entry.catalog.load_status().with_model_count(models),
@@ -330,7 +503,13 @@ pub(crate) fn load_mixed(entries: &[MixedEntry]) -> MixedLoadWithStatus {
         }
     }
     let composed = assemble::assemble_weighted_bounded(&bundles, &unlinked, bound).map_err(|cause| flatten(&cause))?;
-    Ok((composed, per_catalog))
+    providers.sort_by(|(left, _), (right, _)| right.cmp(left));
+    Ok((
+        composed,
+        per_catalog,
+        ownership,
+        providers.into_iter().map(|(_, provider)| provider).collect(),
+    ))
 }
 
 /// Folds one entry's loaded native dictionary authority (if it declared one) into the running set,

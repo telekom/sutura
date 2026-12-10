@@ -1,0 +1,13 @@
+Claim-Cell-File: crates/sutura-app/tests/golden/catalog_search.rs
+--- a/crates/sutura-catalog-local/src/search.rs
++++ b/crates/sutura-catalog-local/src/search.rs
+@@ -229,9 +229,6 @@
+             visit(term);
+         }
+     }
+-    for tag in model.tags() {
+-        visit(tag);
+-    }
+     for term in model.terms() {
+         visit(term);
+     }

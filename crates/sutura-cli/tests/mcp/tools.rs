@@ -19,15 +19,16 @@ use crate::harness::{SOURCE, VERSION, recurring_revenue_june, spawn};
 /// which is not a property anybody wants. `serde_json::Value`'s equality is map equality at
 /// every depth, which is exactly the claim.
 #[cfg(feature = "duckdb")]
-fn committed_schema(capability: Capability) -> serde_json::Value {
+fn committed_schema(capability: Capability, actual: &serde_json::Value) -> serde_json::Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../sutura-mcp/src/snapshots")
         .join(format!("sutura_mcp__tool__tests__{}_input_schema.snap", capability.id()));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|cause| {
         panic!(
-            "{} is the committed schema for `{}` and it is not readable: {cause}",
+            "{} is the committed schema for `{}` and it is not readable: {cause}\nserved schema:\n{}",
             path.display(),
-            capability.id()
+            capability.id(),
+            serde_json::to_string_pretty(actual).unwrap_or_default()
         )
     });
     // `---` opens the header and `---` closes it; the snapshot is what follows the second one.
@@ -70,6 +71,7 @@ fn the_schemas_the_binary_advertises_are_the_committed_ones() {
         |capability: &Capability| !matches!(capability, Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail);
     let advertised: Vec<&str> = listed.iter().filter_map(|tool| tool["name"].as_str()).collect();
     let expected: Vec<&str> = Capability::every().filter(never_advertised).map(Capability::id).collect();
+    assert!(advertised.contains(&"search_catalog"), "{listed:?}");
     assert_eq!(advertised, expected, "{listed:?}");
 
     for capability in Capability::every().filter(never_advertised) {
@@ -79,7 +81,7 @@ fn the_schemas_the_binary_advertises_are_the_committed_ones() {
             .unwrap_or_else(|| panic!("`{}` is not on the served surface: {listed:?}", capability.id()));
         assert_eq!(
             tool["inputSchema"],
-            committed_schema(capability),
+            committed_schema(capability, &tool["inputSchema"]),
             "the schema served for `{}` is not the committed one",
             capability.id()
         );
@@ -198,4 +200,22 @@ fn the_raw_tool_is_absent_unless_this_deployment_turned_it_on() {
         );
         assert!(agent.close().success(), "the process did not exit cleanly");
     }
+}
+
+#[test]
+fn a_catalog_search_is_answered_over_the_binarys_pipes() {
+    let mut agent = spawn();
+    drop(agent.initialize());
+    let result = agent.request(
+        "tools/call",
+        &serde_json::json!({"name": "search_catalog", "arguments": {"limit": 10}}),
+    );
+    assert_ne!(result["isError"], serde_json::json!(true), "{result}");
+    assert!(
+        result["structuredContent"]["hits"]
+            .as_array()
+            .is_some_and(|hits| !hits.is_empty()),
+        "{result}"
+    );
+    assert!(agent.close().success(), "the process did not exit cleanly");
 }

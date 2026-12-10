@@ -38,12 +38,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/openapi.json":
             paths = {
                 "/v1/catalog": {"get": {}},
+                "/v1/catalog/search": {"post": {}},
                 "/v1/query": {"post": {}},
                 "/v1/catalog/status": {"get": {}},
                 "/v1/catalog/status/detail": {"get": {}},
             }
             if mode == "sutura-missing-operation":
                 del paths["/v1/query"]
+            elif mode == "sutura-missing-search":
+                del paths["/v1/catalog/search"]
             elif mode == "sutura-extra-operation":
                 paths["/v1/admin"] = {"get": {}}
             self._reply(200, {"paths": paths})
@@ -533,7 +536,7 @@ class DemoBehavior(unittest.TestCase):
         )
         self.assertEqual(
             output,
-            "healthcheck: the sutura server, its two operations and the chat client are all up\n",
+            "healthcheck: the sutura server, its OpenAPI operations and the chat client are all up\n",
         )
         self.assertEqual(authorization, [None])
         self.assertIn("/api/v1/auths/signin", webui_paths)
@@ -617,7 +620,11 @@ class DemoBehavior(unittest.TestCase):
         self.assertEqual(raised.exception.code, 1)
 
     def test_extra_or_missing_served_operation_fails_readiness(self) -> None:
-        for mode in ("sutura-extra-operation", "sutura-missing-operation"):
+        for mode in (
+            "sutura-extra-operation",
+            "sutura-missing-operation",
+            "sutura-missing-search",
+        ):
             stderr = io.StringIO()
             with (
                 self.subTest(mode=mode),

@@ -959,3 +959,5 @@ mod tests {
 
 #[cfg(test)]
 mod multi_metric_tests;
+
+pub mod search;

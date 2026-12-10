@@ -94,6 +94,8 @@ pub enum Capability {
     /// business information even with no row of data in it, which is why it is a capability at all
     /// rather than something public.
     DescribeCatalog,
+    /// Search visible models across catalogs.
+    SearchCatalog,
     /// Answer one governed question about one certified metric.
     ///
     /// [`crate::surface::Surface::answer`].
@@ -132,7 +134,8 @@ impl Capability {
         match self {
             Self::DescribeCatalogStatus => Some(Self::DescribeCatalogStatusDetail),
             Self::DescribeCatalogStatusDetail => Some(Self::DescribeCatalog),
-            Self::DescribeCatalog => Some(Self::AskMetric),
+            Self::DescribeCatalog => Some(Self::SearchCatalog),
+            Self::SearchCatalog => Some(Self::AskMetric),
             Self::AskMetric => Some(Self::RunRemoteLeg),
             Self::RunRemoteLeg => Some(Self::RunSql),
             Self::RunSql => None,
@@ -159,6 +162,7 @@ impl Capability {
             Self::DescribeCatalogStatus => "describe_catalog_status",
             Self::DescribeCatalogStatusDetail => "describe_catalog_status_detail",
             Self::DescribeCatalog => "describe_catalog",
+            Self::SearchCatalog => "search_catalog",
             Self::AskMetric => "ask_metric",
             Self::RunRemoteLeg => "run_remote_leg",
             Self::RunSql => "run_sql",
@@ -181,6 +185,7 @@ impl Capability {
             Self::DescribeCatalogStatus => "sutura:catalog.status",
             Self::DescribeCatalogStatusDetail => "sutura:catalog.status.detail",
             Self::DescribeCatalog => "sutura:catalog.read",
+            Self::SearchCatalog => "sutura:catalog.search",
             Self::AskMetric => "sutura:metrics.ask",
             Self::RunRemoteLeg => "sutura:legs.run",
             Self::RunSql => "sutura:sql.run",
@@ -316,7 +321,7 @@ mod tests {
     /// `Capability::next`, so comparing its length to its own length would prove nothing. A variant
     /// added to the enum fails this test, which is the reminder that a new capability is a change to
     /// the deployed contract - a scope an authorization server has to be configured with.
-    const HOW_MANY: usize = 6;
+    const HOW_MANY: usize = 7;
 
     #[test]
     fn the_walk_reaches_every_capability() {
@@ -342,6 +347,8 @@ mod tests {
         );
         assert_eq!(Capability::DescribeCatalog.id(), "describe_catalog");
         assert_eq!(Capability::DescribeCatalog.scope(), "sutura:catalog.read");
+        assert_eq!(Capability::SearchCatalog.id(), "search_catalog");
+        assert_eq!(Capability::SearchCatalog.scope(), "sutura:catalog.search");
         assert_eq!(Capability::AskMetric.id(), "ask_metric");
         assert_eq!(Capability::AskMetric.scope(), "sutura:metrics.ask");
         assert_eq!(Capability::RunRemoteLeg.id(), "run_remote_leg");

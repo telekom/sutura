@@ -28,7 +28,7 @@ mod datahub;
 use datahub::open_one_datahub_catalog;
 #[cfg(feature = "rdbms")]
 mod descriptions;
-mod mixed;
+pub(crate) mod mixed;
 mod raw_sql;
 
 #[cfg(test)]
@@ -45,6 +45,7 @@ pub(crate) use mixed::MixedCatalog;
 pub(crate) use mixed::MixedEntry;
 
 use sutura_app::assemble;
+use sutura_app::surface::Surface as _;
 use sutura_catalog_local::LocalCatalog;
 use sutura_domain::catalog::DefinitionsByteBound;
 use sutura_domain::pinned::{PinnedDefinitions, SemanticCatalog};
@@ -230,6 +231,15 @@ pub(crate) fn load_with_per_catalog_status(catalogs: &OpenedCatalogs) -> mixed::
 /// authority against every model in the bundle (same check `load_mixed` applies across kinds).
 #[cfg(feature = "rdbms")]
 fn load_rdbms_only(catalogs: &[native::Rdbms]) -> Result<PinnedDefinitions, String> {
+    let (bundles, bound) = load_rdbms_bundles(catalogs)?;
+    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+}
+
+#[cfg(feature = "rdbms")]
+type RdbmsBundles = (Vec<PinnedDefinitions>, sutura_domain::catalog::DefinitionsByteBound);
+
+#[cfg(feature = "rdbms")]
+fn load_rdbms_bundles(catalogs: &[native::Rdbms]) -> Result<RdbmsBundles, String> {
     let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
     let mut bundles = Vec::with_capacity(catalogs.len());
     let mut allowlists = Vec::new();
@@ -254,7 +264,15 @@ fn load_rdbms_only(catalogs: &[native::Rdbms]) -> Result<PinnedDefinitions, Stri
             allowlist.check_model(model).map_err(|cause| flatten(&cause))?;
         }
     }
-    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+    Ok((bundles, bound))
+}
+
+#[cfg(feature = "rdbms")]
+pub(crate) fn load_rdbms_with_ownership(catalogs: &[native::Rdbms]) -> mixed::MarkdownSearchLoad {
+    let (bundles, bound) = load_rdbms_bundles(catalogs)?;
+    let (ownership, providers) = mixed::snapshot_providers(&bundles)?;
+    let bundle = assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))?;
+    Ok((bundle, ownership, providers))
 }
 
 /// What every opened catalog's last load dropped, merged - `github.com/telekom/sutura#2138` part
@@ -355,89 +373,55 @@ where
             .spend_budget()
             .map(|budget| sutura_app::SpendBudget::new(budget.ceiling_bytes(), budget.window())),
     );
-    // Every arm is the same call over a different monomorphic catalog vector.
-    macro_rules! start {
-        ($catalogs:expr) => {
-            LocalService::start_composed(
-                $catalogs,
-                engines,
-                sutura_runtime::TracingAuditSink::new(),
-                broker,
-                combiner,
-                working_set_bytes,
-            )
-        };
-    }
-    // Populated only by the `Mixed` arm below - see `Surface::per_catalog_status`'s own doc for
-    // why every other deployment shape leaves this empty.
-    let mut mixed_per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus> = Vec::new();
-    // Set only by the `Rdbms`/`Mixed` arms below - the other arms build through
-    // `LocalService::start_composed`, which already attaches a correctly-model-counted status to
-    // the service it returns (`sutura_app::surface::Surface::start_composed`'s own doc on
-    // `github.com/telekom/sutura#2142`); overwriting it from `load_status` uniformly, as this used
-    // to, zeroed every one of those arms' model count back out.
-    let mut manual_status: Option<sutura_domain::pinned::CatalogLoadStatus> = None;
     let started = std::time::Instant::now();
     tracing::info!(phase = "catalog_load_and_validation", "catalog startup phase started");
     let service = (|| {
-        let service = match catalogs {
-            OpenedCatalogs::Markdown(catalogs) => start!(catalogs),
-            #[cfg(feature = "datahub")]
-            OpenedCatalogs::Datahub(catalogs) => start!(catalogs),
-            OpenedCatalogs::Okf(catalogs) => start!(catalogs),
-            #[cfg(feature = "openmetadata")]
-            OpenedCatalogs::Openmetadata(catalogs) => start!(catalogs),
-            #[cfg(feature = "cube")]
-            OpenedCatalogs::Cube(catalogs) => start!(catalogs),
-            #[cfg(feature = "openapi")]
-            OpenedCatalogs::OpenApi(catalogs) => start!(catalogs),
-            OpenedCatalogs::DataContract(catalogs) => start!(catalogs),
-            #[cfg(feature = "rdbms")]
-            OpenedCatalogs::Rdbms(_) => {
-                let bundle = load(catalogs)?;
-                manual_status = Some(load_status(catalogs).with_model_count(bundle.definitions().models().len()));
-                LocalService::start_pinned(
-                    bundle,
-                    engines,
-                    sutura_runtime::TracingAuditSink::new(),
-                    broker,
-                    combiner,
-                    working_set_bytes,
-                )
-            }
-            OpenedCatalogs::Mixed(entries) => {
-                let (bundle, per_catalog) = mixed::load_mixed(entries)?;
-                // The composed bundle's own count, not a sum over `per_catalog` - precedence can drop a
-                // model one contributing catalog kept (a collision another catalog in the mix wins), so
-                // the sum can overstate what the composed bundle actually serves.
-                let models = bundle.definitions().models().len();
-                manual_status = Some(load_status(catalogs).with_model_count(models));
-                mixed_per_catalog = per_catalog;
-                LocalService::start_pinned(
-                    bundle,
-                    engines,
-                    sutura_runtime::TracingAuditSink::new(),
-                    broker,
-                    combiner,
-                    working_set_bytes,
-                )
-            }
+        macro_rules! single {
+            ($load:expr) => {
+                $load.map(|(bundle, ownership, providers)| (bundle, Vec::new(), ownership, providers))
+            };
         }
-        .map(|service| {
-            use sutura_app::surface::Surface as _;
-            if let Some(status) = manual_status {
-                service.set_catalog_status(status);
-            }
-            if !mixed_per_catalog.is_empty() {
-                mixed::warn_degraded_and_attach_status(&service, mixed_per_catalog);
-            }
-            let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
-            if let Some(scope) = raw_sql::scope(settings) {
-                service = service.with_run_sql(scope);
-            }
-            service
-        });
-        service.map_err(|cause| flatten(&cause))
+        let (bundle, per_catalog, ownership, providers) = match catalogs {
+            OpenedCatalogs::Markdown(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "datahub")]
+            OpenedCatalogs::Datahub(entries) => single!(mixed::load_datahub_with_ownership(entries)),
+            OpenedCatalogs::Okf(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "openmetadata")]
+            OpenedCatalogs::Openmetadata(entries) => single!(mixed::load_openmetadata_with_ownership(entries)),
+            #[cfg(feature = "cube")]
+            OpenedCatalogs::Cube(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "openapi")]
+            OpenedCatalogs::OpenApi(entries) => single!(mixed::load_local_with_ownership(entries)),
+            OpenedCatalogs::DataContract(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "rdbms")]
+            OpenedCatalogs::Rdbms(entries) => single!(load_rdbms_with_ownership(entries)),
+            OpenedCatalogs::Mixed(entries) => mixed::load_mixed_with_ownership(entries),
+        }?;
+        let codec = sutura_app::catalog_search_cursor::CursorCodec::generate().map_err(|cause| flatten(&cause))?;
+        let search =
+            sutura_app::catalog_search::SearchRegistry::new(providers, ownership, String::from(bundle.digest().as_str()), codec);
+        let status = load_status(catalogs).with_model_count(bundle.definitions().models().len());
+        let service = LocalService::start_pinned(
+            bundle,
+            engines,
+            sutura_runtime::TracingAuditSink::new(),
+            broker,
+            combiner,
+            working_set_bytes,
+        )
+        .map_err(|cause| flatten(&cause))?;
+        service.set_catalog_status(status);
+        if !per_catalog.is_empty() {
+            mixed::warn_degraded_and_attach_status(&service, per_catalog);
+        }
+        let mut service = service
+            .with_spend_ledger(spend_ledger)
+            .with_ceilings(settings.ceilings())
+            .with_catalog_search(search);
+        if let Some(scope) = raw_sql::scope(settings) {
+            service = service.with_run_sql(scope);
+        }
+        Ok(service)
     })();
     tracing::info!(
         phase = "catalog_load_and_validation",
