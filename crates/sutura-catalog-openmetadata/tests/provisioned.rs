@@ -217,6 +217,7 @@ mod tests {
         Knowledge,
     }
 
+    // OpenMetadata 1.12.15 preserves the golden model prose, including backticks and apostrophes.
     const NOT_CARRIED: [NotCarried; 7] = [
         NotCarried::Table,
         NotCarried::Nullable,
