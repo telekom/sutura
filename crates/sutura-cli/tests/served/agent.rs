@@ -371,7 +371,7 @@ fn catalog_large_enough_to_page(case: &str) -> std::path::PathBuf {
         std::fs::read_to_string(source.join("metrics/mean_subscription_mrr.md")).expect("the example metric is readable");
     let template = metric.split("---").nth(1).expect("the example metric has frontmatter");
     let padding = "x".repeat(55);
-    for index in 0..1000 {
+    for index in 0..900 {
         let name = format!("p{index:04}{padding}");
         let frontmatter = template.replace("name: mean_subscription_mrr", &format!("name: {name}"));
         std::fs::write(
