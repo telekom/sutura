@@ -3908,6 +3908,8 @@ model filtering. Keys are values of the closed facet types or catalog-provided l
 <h3 id="use-catalogsearchpage"><code>use CatalogSearchPage</code><a class="headerlink" href="#use-catalogsearchpage" title="Permanent link">&para;</a></h3>
 <p>One page of a catalog-local search. <code>complete</code> says whether the provider exhausted its result
 set; a cursor is opaque to the caller and must remain scoped to this catalog.</p>
+<h3 id="use-catalogsearchrefusal"><code>use CatalogSearchRefusal</code><a class="headerlink" href="#use-catalogsearchrefusal" title="Permanent link">&para;</a></h3>
+<p>A request this provider cannot answer until its declared catalog capability is configured.</p>
 <h3 id="use-catalogsearchrequest"><code>use CatalogSearchRequest</code><a class="headerlink" href="#use-catalogsearchrequest" title="Permanent link">&para;</a></h3>
 <p>One catalog-local request. <code>visible_models</code> is the caller's already-scoped, loaded name set;
 providers must apply it before producing hit or facet data.</p>
