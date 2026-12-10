@@ -268,13 +268,13 @@ const fn facet_field(value: CatalogSearchFacet) -> Option<&'static str> {
     match value {
         CatalogSearchFacet::DataContract => None,
         CatalogSearchFacet::ViewDefinition => Some("viewProperties"),
-        CatalogSearchFacet::Lineage => Some("upstreamLineage"),
-        CatalogSearchFacet::ColumnLineage => Some("fineGrainedLineages"),
-        CatalogSearchFacet::Domain => Some("domains"),
-        CatalogSearchFacet::Incident => Some("activeIncidents"),
-        CatalogSearchFacet::Owner => Some("owners"),
-        CatalogSearchFacet::Tag => Some("tags"),
-        CatalogSearchFacet::GlossaryTerm => Some("glossaryTerms"),
+        CatalogSearchFacet::Lineage => Some("hasUpstreams"),
+        CatalogSearchFacet::ColumnLineage => Some("hasFineGrainedUpstreams"),
+        CatalogSearchFacet::Domain => Some("hasDomain"),
+        CatalogSearchFacet::Incident => Some("hasActiveIncidents"),
+        CatalogSearchFacet::Owner => Some("hasOwners"),
+        CatalogSearchFacet::Tag => Some("hasTags"),
+        CatalogSearchFacet::GlossaryTerm => Some("hasGlossaryTerms"),
     }
 }
 
@@ -350,6 +350,40 @@ mod tests {
         DataHubSearchProvider, LoadedSearchModel,
         http::{Endpoint, HttpAspectReader, ReadBounds},
     };
+
+    #[test]
+    fn presence_facets_use_the_pinned_index_presence_fields() {
+        let reader = HttpAspectReader::new(
+            Endpoint::parse("http://127.0.0.1:8080").unwrap(),
+            "metric-property".into(),
+            sutura_domain::identity::Secret::new("token"),
+            ReadBounds::parse(5, 0x0001_0000).unwrap(),
+            None,
+        );
+        for (facet, field) in [
+            (CatalogSearchFacet::Lineage, "hasUpstreams"),
+            (CatalogSearchFacet::ColumnLineage, "hasFineGrainedUpstreams"),
+            (CatalogSearchFacet::Domain, "hasDomain"),
+            (CatalogSearchFacet::Incident, "hasActiveIncidents"),
+            (CatalogSearchFacet::Owner, "hasOwners"),
+            (CatalogSearchFacet::Tag, "hasTags"),
+            (CatalogSearchFacet::GlossaryTerm, "hasGlossaryTerms"),
+        ] {
+            let request = CatalogSearchRequest::new(
+                None,
+                CatalogSearchFilter::new(None, None, None, Some(facet)),
+                10,
+                None,
+                vec![ModelName::parse("orders").unwrap()],
+            )
+            .unwrap();
+            assert_eq!(
+                super::filters(&reader, &request).unwrap(),
+                vec![json!({"and": [{"field": field, "condition": "EXISTS"}]})],
+                "the {facet:?} presence filter uses its indexed boolean field"
+            );
+        }
+    }
 
     #[test]
     fn sends_bounded_scroll_and_matches_exact_loaded_urn() {
