@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use sutura_domain::catalog::{CatalogSearch, CatalogSearchFacetCoverage, CatalogSearchPage, CatalogSearchRequest};
+use sutura_domain::catalog::{
+    CatalogSearch, CatalogSearchFacetCoverage, CatalogSearchPage, CatalogSearchRefusal, CatalogSearchRequest,
+};
 use sutura_domain::warehouse::deadline::Deadline;
 
 /// Caller-supplied search parameters. Visibility is always supplied by the service.
@@ -55,14 +57,30 @@ pub struct SearchProvider {
 }
 
 type ProviderError = Box<dyn core::error::Error + Send + Sync>;
+type InvalidFilterRefusal = (String, &'static str, Vec<String>);
 
 trait ErasedSearch: Send + Sync {
     fn search(&self, request: &CatalogSearchRequest, deadline: Deadline) -> Result<CatalogSearchPage, ProviderError>;
+    fn refusal(&self, request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal>;
+    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Option<Vec<String>>;
+    fn loaded_platform_count(&self, platform: &str, visible: &[sutura_domain::model::ModelName]) -> Option<u32>;
 }
 
 impl<P: CatalogSearch> ErasedSearch for P {
     fn search(&self, request: &CatalogSearchRequest, deadline: Deadline) -> Result<CatalogSearchPage, ProviderError> {
         CatalogSearch::search(self, request, deadline).map_err(|cause| Box::new(cause) as ProviderError)
+    }
+
+    fn refusal(&self, request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal> {
+        CatalogSearch::refusal(self, request)
+    }
+
+    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Option<Vec<String>> {
+        CatalogSearch::known_filter_values(self, request, field)
+    }
+
+    fn loaded_platform_count(&self, platform: &str, visible: &[sutura_domain::model::ModelName]) -> Option<u32> {
+        CatalogSearch::loaded_platform_count(self, platform, visible)
     }
 }
 
@@ -84,6 +102,7 @@ impl SearchProvider {
 /// A provider's result, kept separate so a failed provider cannot appear as an empty result.
 pub enum ProviderResult {
     Page(CatalogSearchPage),
+    Refused(CatalogSearchRefusal),
     Unavailable,
     DeadlineExceeded,
 }
@@ -111,6 +130,9 @@ pub fn fan_out(requests: &[(&SearchProvider, CatalogSearchRequest)], deadline: D
                             true,
                             0,
                         ));
+                    }
+                    if let Some(refusal) = provider.search.refusal(request) {
+                        return ProviderResult::Refused(refusal);
                     }
                     let result = provider.search.search(request, deadline);
                     if deadline.remaining_at(Instant::now()).is_none() {
@@ -172,6 +194,8 @@ pub fn sum_facets<'a>(
 pub struct ProviderFailure {
     catalog: String,
     reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setting: Option<&'static str>,
 }
 
 /// Facet coverage and counts from one provider.
@@ -180,6 +204,8 @@ pub struct CatalogFacets {
     catalog: String,
     counts: sutura_domain::catalog::CatalogSearchFacetCounts,
     coverage: sutura_domain::catalog::CatalogSearchFacetCoverage,
+    /// Caller-visible loaded models on the requested platform, independent of search matches.
+    loaded_platform_count: Option<u32>,
 }
 
 /// One federated page. `complete` is false if any selected provider failed.
@@ -218,12 +244,136 @@ pub enum SearchError {
     Unavailable,
     #[error("catalog search request is invalid")]
     InvalidRequest,
+    #[error("catalog search {field} filter is invalid; caller-visible values: {allowed_values:?}")]
+    InvalidFilter {
+        field: &'static str,
+        allowed_values: Vec<String>,
+    },
     #[error(transparent)]
     BadRequest(#[from] sutura_domain::catalog::CatalogSearchError),
     #[error(transparent)]
     Cursor(#[from] crate::catalog_search_cursor::CursorError),
     #[error(transparent)]
     Facets(#[from] FacetOverflow),
+}
+
+#[derive(Default)]
+struct CollectedSearchResults {
+    pages: Vec<(String, CatalogSearchPage)>,
+    failed: Vec<ProviderFailure>,
+}
+
+struct KnownFilterValues {
+    values: std::collections::BTreeSet<String>,
+    authoritative: bool,
+}
+
+fn collect_known_filter_values(
+    providers: &[SearchProvider],
+    request: &CatalogSearchRequest,
+    identities: &crate::catalog_search_identity::ScopedSearchIdentities,
+) -> Result<KnownFilterValues, SearchError> {
+    let mut values = std::collections::BTreeSet::new();
+    if request.filters().platform().is_none() {
+        return Ok(KnownFilterValues {
+            values,
+            authoritative: true,
+        });
+    }
+    let mut authoritative = true;
+    for provider in providers {
+        let visible = identities.visible_for(provider.name());
+        let inventory_request = CatalogSearchRequest::new(
+            request.query().map(String::from),
+            request.filters().clone(),
+            request.limit(),
+            None,
+            visible,
+        )?;
+        match provider.search.known_filter_values(&inventory_request, "platform") {
+            Some(known) => values.extend(known.iter().map(|value| canonical_filter_value("platform", value).to_owned())),
+            None => authoritative = false,
+        }
+    }
+    Ok(KnownFilterValues { values, authoritative })
+}
+
+fn collect_configuration_refusals(
+    providers: &[SearchProvider],
+    request: &CatalogSearchRequest,
+    identities: &crate::catalog_search_identity::ScopedSearchIdentities,
+) -> Result<Vec<ProviderFailure>, SearchError> {
+    let mut failures = Vec::new();
+    for provider in providers {
+        let visible = identities.visible_for(provider.name());
+        if visible.is_empty() {
+            continue;
+        }
+        let request = CatalogSearchRequest::new(
+            request.query().map(String::from),
+            request.filters().clone(),
+            request.limit(),
+            None,
+            visible,
+        )?;
+        if let Some(refusal @ CatalogSearchRefusal::FacetNotConfigured { setting, .. }) = provider.search.refusal(&request) {
+            failures.push(ProviderFailure {
+                catalog: provider.name().to_owned(),
+                reason: refusal.reason(),
+                setting: Some(setting),
+            });
+        }
+    }
+    Ok(failures)
+}
+
+fn collect_provider_results(
+    results: Vec<(String, ProviderResult)>,
+    known_values: KnownFilterValues,
+    request: &CatalogSearchRequest,
+    active: &mut std::collections::BTreeMap<String, Option<String>>,
+) -> Result<CollectedSearchResults, SearchError> {
+    let mut collected = CollectedSearchResults::default();
+    let mut invalid_filters = Vec::new();
+    for (name, result) in results {
+        match result {
+            ProviderResult::Page(page) => {
+                if page.complete() {
+                    active.remove(&name);
+                } else {
+                    active.insert(name.clone(), page.after().map(String::from));
+                }
+                collected.pages.push((name, page));
+            }
+            ProviderResult::Unavailable => collected.failed.push(ProviderFailure {
+                catalog: name,
+                reason: "unavailable",
+                setting: None,
+            }),
+            ProviderResult::DeadlineExceeded => collected.failed.push(ProviderFailure {
+                catalog: name,
+                reason: "deadline_exceeded",
+                setting: None,
+            }),
+            ProviderResult::Refused(refusal) => match refusal {
+                CatalogSearchRefusal::FacetNotConfigured { .. } => {
+                    active.remove(&name);
+                }
+                CatalogSearchRefusal::InvalidFilter { field, allowed_values } => {
+                    invalid_filters.push((name, field, allowed_values));
+                }
+            },
+        }
+    }
+    retain_valid_filter_refusals(
+        invalid_filters,
+        known_values.values,
+        known_values.authoritative,
+        request,
+        active,
+        &mut collected.pages,
+    )?;
+    Ok(collected)
 }
 
 impl SearchError {
@@ -233,6 +383,7 @@ impl SearchError {
         matches!(
             self,
             Self::InvalidRequest
+                | Self::InvalidFilter { .. }
                 | Self::BadRequest(_)
                 | Self::Cursor(
                     crate::catalog_search_cursor::CursorError::Invalid | crate::catalog_search_cursor::CursorError::TooLarge
@@ -340,28 +491,12 @@ fn search_with_precedence(
             requests.push((provider, request));
         }
     }
-    let mut pages = Vec::new();
-    let mut failed = Vec::new();
-    for (name, result) in fan_out(&requests, deadline) {
-        match result {
-            ProviderResult::Page(page) => {
-                if page.complete() {
-                    active.remove(&name);
-                } else {
-                    active.insert(name.clone(), page.after().map(String::from));
-                }
-                pages.push((name, page));
-            }
-            ProviderResult::Unavailable => failed.push(ProviderFailure {
-                catalog: name,
-                reason: "unavailable",
-            }),
-            ProviderResult::DeadlineExceeded => failed.push(ProviderFailure {
-                catalog: name,
-                reason: "deadline_exceeded",
-            }),
-        }
-    }
+    let known_values = collect_known_filter_values(&providers, &scoped_request, &identities)?;
+    let configuration_refusals = collect_configuration_refusals(&providers, &scoped_request, &identities)?;
+    let collected = collect_provider_results(fan_out(&requests, deadline), known_values, request, &mut active)?;
+    let pages = collected.pages;
+    let mut failed = collected.failed;
+    failed.extend(configuration_refusals);
     let facets = sum_facets(pages.iter().map(|(_, page)| page))?;
     let not_loaded = pages
         .iter()
@@ -391,6 +526,12 @@ fn search_with_precedence(
                 catalog: name.clone(),
                 counts,
                 coverage,
+                loaded_platform_count: request.filters().platform().and_then(|platform| {
+                    providers
+                        .iter()
+                        .find(|provider| provider.name() == name)
+                        .and_then(|provider| provider.search.loaded_platform_count(platform, &identities.visible_for(name)))
+                }),
             }
         })
         .collect();
@@ -418,6 +559,60 @@ fn search_with_precedence(
         not_loaded,
         after,
     })
+}
+
+fn retain_valid_filter_refusals(
+    refusals: Vec<InvalidFilterRefusal>,
+    known_values: std::collections::BTreeSet<String>,
+    authoritative: bool,
+    request: &CatalogSearchRequest,
+    active: &mut std::collections::BTreeMap<String, Option<String>>,
+    pages: &mut Vec<(String, CatalogSearchPage)>,
+) -> Result<(), SearchError> {
+    if refusals.is_empty() {
+        return Ok(());
+    }
+    let field = refusals
+        .first()
+        .map(|(_, field, _)| *field)
+        .ok_or(SearchError::InvalidRequest)?;
+    let mut allowed: std::collections::BTreeSet<_> = known_values;
+    allowed.extend(
+        refusals
+            .iter()
+            .flat_map(|(_, _, values)| values.iter().map(|value| canonical_filter_value(field, value).to_owned())),
+    );
+    let requested = match field {
+        "platform" => request.filters().platform(),
+        _ => None,
+    };
+    if authoritative && requested.is_none_or(|value| !allowed.contains(canonical_filter_value(field, value))) {
+        return Err(SearchError::InvalidFilter {
+            field,
+            allowed_values: allowed.into_iter().take(32).collect(),
+        });
+    }
+    for (name, _, _) in refusals {
+        active.remove(&name);
+        pages.push((
+            name,
+            CatalogSearchPage::new(
+                Vec::new(),
+                sutura_domain::catalog::CatalogSearchFacetCounts::default(),
+                None,
+                true,
+                0,
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn canonical_filter_value<'a>(field: &str, value: &'a str) -> &'a str {
+    match field {
+        "platform" => value.strip_prefix("urn:li:dataPlatform:").unwrap_or(value),
+        _ => value,
+    }
 }
 
 /// Providers and ownership captured with one pinned snapshot.
@@ -729,4 +924,6 @@ mod tests {
         let names: Vec<_> = page.hits.iter().map(|hit| hit.hit().name().as_str()).collect();
         assert_eq!(names, ["c"]);
     }
+    #[path = "added.rs"]
+    mod added;
 }

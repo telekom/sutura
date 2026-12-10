@@ -800,3 +800,12 @@ federated_search_reports_failed_catalog_beside_successful_hits # new federated s
 a_private_losing_description_cannot_match_or_leak_facets # new federated search module is absent in the base reconstruction
 search_freezes_only_the_accepted_native_urn_for_a_discovery_model # new DataHub search index and test module are absent on base
 federated_order_facets_and_single_catalog_preserve_provider_results # new federated search module is absent in the base reconstruction
+unconfigured_facet_has_a_named_failure_and_no_cursor # references CatalogSearchRefusal, which is introduced with this search port extension
+data_contract_facet_without_its_mapping_is_a_configuration_refusal # adapter cell names CatalogSearchRefusal, which is introduced with this search port extension
+bare_and_urn_platform_values_compare_as_the_same_filter # references the new catalog filter canonicalization helper
+
+a_zero_hit_provider_does_not_cancel_a_platform_known_by_another_provider # exercises the new preflight known-filter-values contract, absent on base
+an_unsupported_inventory_does_not_veto_a_mixed_provider_filter # tests the new authoritative-inventory distinction; the base port cannot represent unsupported inventories
+
+unconfigured_facet_refusal_persists_while_a_healthy_provider_pages # extends the new typed catalog-search refusal contract, absent on the base tree
+zero_hits_report_loaded_platform_count_separately # references the loaded-platform count port and result field, which are absent from base

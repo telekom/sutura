@@ -393,10 +393,63 @@ pub enum CatalogSearchError {
     DeadlineExceeded,
 }
 
+/// A request this provider cannot answer until its declared catalog capability is configured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogSearchRefusal {
+    /// The selected presence facet needs a deployment-defined index mapping.
+    FacetNotConfigured {
+        facet: CatalogSearchFacet,
+        setting: &'static str,
+    },
+    /// A caller's filter value is absent from this provider's caller-visible loaded corpus.
+    InvalidFilter {
+        field: &'static str,
+        allowed_values: Vec<String>,
+    },
+}
+
+impl CatalogSearchRefusal {
+    /// Capture a bounded list of values already scoped to the caller-visible corpus.
+    #[must_use]
+    pub fn invalid_filter(field: &'static str, values: impl IntoIterator<Item = String>) -> Self {
+        const MAX_VALUES: usize = 32;
+        const MAX_VALUE_CHARS: usize = 128;
+        let allowed_values = values
+            .into_iter()
+            .take(MAX_VALUES)
+            .map(|value| value.chars().take(MAX_VALUE_CHARS).collect())
+            .collect();
+        Self::InvalidFilter { field, allowed_values }
+    }
+
+    #[must_use]
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::FacetNotConfigured { .. } => "facet_not_configured",
+            Self::InvalidFilter { .. } => "invalid_filter",
+        }
+    }
+}
+
 /// Optional native search port implemented by catalog adapters that support discovery search.
 pub trait CatalogSearch: Send + Sync {
     /// Why this provider could not complete its search, retained as its adapter-specific type.
     type Error: core::error::Error + Send + Sync + 'static;
+
+    /// Refuses a known configuration gap before attempting provider I/O.
+    fn refusal(&self, _request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal> {
+        None
+    }
+
+    /// Caller-visible values for filter validation, independent of current matches or cursor.
+    fn known_filter_values(&self, _request: &CatalogSearchRequest, _field: &'static str) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Distinct caller-visible loaded models on the requested platform, independent of query matches.
+    fn loaded_platform_count(&self, _platform: &str, _visible: &[ModelName]) -> Option<u32> {
+        None
+    }
 
     /// Searches this catalog. Implementations must not pass caller syntax to a backing service and
     /// must apply `visible_models` before returning names, facet values, or counts.

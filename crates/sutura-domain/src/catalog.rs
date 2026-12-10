@@ -61,8 +61,8 @@ pub use raw_prefilter::{PrefilterCapability, RawPrefilter};
 pub use relationship::{InvalidComparison, InvalidJoinKeys, InvalidViaChain, JoinKey, JoinKeys, Relationship, ViaChain};
 pub use search::{
     CatalogSearch, CatalogSearchError, CatalogSearchFacet, CatalogSearchFacetCounts, CatalogSearchFacetCoverage,
-    CatalogSearchFilter, CatalogSearchHit, CatalogSearchPage, CatalogSearchRequest, CatalogSearchScore, CatalogSearchSubtype,
-    MAX_CATALOG_SEARCH_PAGE_SIZE, MAX_CATALOG_SEARCH_QUERY_BYTES,
+    CatalogSearchFilter, CatalogSearchHit, CatalogSearchPage, CatalogSearchRefusal, CatalogSearchRequest, CatalogSearchScore,
+    CatalogSearchSubtype, MAX_CATALOG_SEARCH_PAGE_SIZE, MAX_CATALOG_SEARCH_QUERY_BYTES,
 };
 pub use structured_property::{
     InvalidStructuredPropertyName, InvalidStructuredPropertyPolicy, MAX_STRUCTURED_PROPERTY_NAME_BYTES, StructuredProperty,

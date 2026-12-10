@@ -13,7 +13,14 @@ use sutura_domain::knowledge::KnowledgeCapabilities;
 use sutura_domain::pinned::view::ScopedView;
 
 use super::bundle_with;
-use crate::prompt::{CatalogProse, catalog_knowledge};
+use crate::prompt::{CatalogProse, Tool, catalog_knowledge};
+
+/// Pins the setting requirement in the catalog-search tool's caller-facing description.
+#[test]
+fn search_catalog_describes_the_data_contract_mapping_requirement() {
+    let summary = Tool::SearchCatalog.summary();
+    assert!(summary.contains("DataHub DataContract searches require the data_contract_property catalog setting."));
+}
 
 /// This cell pins the order `catalog_knowledge` actually uses - declaration, glossary,
 /// `not_defined`, caveats (own heading), examples last - so the two cannot drift apart again
