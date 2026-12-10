@@ -52,12 +52,25 @@ impl SearchOwnership {
         let allowed: BTreeMap<ModelName, BTreeSet<String>> = view
             .models()
             .filter_map(|model| {
+                let identity = physical_identity(model);
+                // Unbound names alone do not prove that contributions describe the same asset.
+                let unbound_winner = matches!(identity, PhysicalIdentity::Name(_))
+                    .then(|| {
+                        precedence.iter().find(|catalog| {
+                            self.owners
+                                .get(model.name())
+                                .is_some_and(|owners| owners.contains_key(*catalog))
+                        })
+                    })
+                    .flatten();
                 let visible: BTreeSet<_> = self
                     .owners
                     .get(model.name())?
                     .iter()
-                    .filter(|(_name, (audience, identity))| {
-                        view.may_see_model_audience(audience.as_ref()) && *identity == physical_identity(model)
+                    .filter(|(name, (audience, contribution_identity))| {
+                        view.may_see_model_audience(audience.as_ref())
+                            && *contribution_identity == identity
+                            && unbound_winner.is_none_or(|winner| winner == *name)
                     })
                     .map(|(name, _contribution)| name.clone())
                     .collect();

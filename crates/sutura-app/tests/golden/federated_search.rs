@@ -118,7 +118,8 @@ fn federated_search_reports_failed_catalog_beside_successful_hits() {
     let view = ScopedView::everything(&pinned);
     let mut ownership = SearchOwnership::default();
     ownership.record("good", view.models()).expect("serializes");
-    ownership.record("failed", view.models()).expect("serializes");
+    let failed_model = view.model(&ModelName::parse("subscriptions").expect("name")).expect("model");
+    ownership.record("failed", [failed_model]).expect("serializes");
     let providers = vec![
         SearchProvider::new(
             String::from("failed"),
@@ -277,4 +278,6 @@ fn a_private_losing_description_cannot_match_or_leak_facets() {
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(page["hits"].as_array().expect("hits").len(), 0);
     assert_eq!(page["facets"]["domains"], serde_json::json!({}));
+    assert_eq!(page["per_catalog"].as_array().expect("catalogs").len(), 1);
+    assert_eq!(page["per_catalog"][0]["catalog"], "public");
 }

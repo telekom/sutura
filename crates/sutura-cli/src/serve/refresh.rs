@@ -526,6 +526,7 @@ pub(crate) mod tests {
     pub(crate) struct FakeSurface {
         served: RwLock<Arc<PinnedDefinitions>>,
         offered: AtomicUsize,
+        paired: AtomicUsize,
         refuses: bool,
         catalog_status: RwLock<sutura_domain::pinned::CatalogLoadStatus>,
         per_catalog: RwLock<Vec<sutura_domain::pinned::PerCatalogStatus>>,
@@ -537,6 +538,7 @@ pub(crate) mod tests {
             Arc::new(Self {
                 served: RwLock::new(Arc::new(initial)),
                 offered: AtomicUsize::new(0),
+                paired: AtomicUsize::new(0),
                 refuses,
                 catalog_status: RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default()),
                 per_catalog: RwLock::new(Vec::new()),
@@ -567,6 +569,15 @@ pub(crate) mod tests {
             let digest = next.digest().clone();
             *self.served.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(next);
             Ok(Adopted::Rotated { previous, digest })
+        }
+
+        fn adopt_with_catalog_search(
+            &self,
+            next: PinnedDefinitions,
+            _search: sutura_app::catalog_search::SearchRegistry,
+        ) -> Result<Adopted, NotAdopted> {
+            self.paired.fetch_add(1, Ordering::SeqCst);
+            self.adopt(next)
         }
 
         fn answer(&self, _: &RequestContext, _: &Query, _: Deadline) -> Result<ToolOutcome, SurfaceFailure> {
@@ -621,6 +632,62 @@ pub(crate) mod tests {
         fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
             *self.per_catalog.write().unwrap_or_else(PoisonError::into_inner) = status;
         }
+    }
+
+    #[cfg(feature = "datahub")]
+    #[tokio::test]
+    async fn datahub_refresh_adopts_search_with_definitions() {
+        use crate::catalog::OpenedCatalogs;
+        use std::collections::BTreeMap;
+        use sutura_catalog_datahub::http::{Endpoint, HttpAspectReader, ReadBounds};
+        use sutura_catalog_datahub::test_support::{DEPLOYMENT_PROPERTY, FakeServer, Scripted, dataset_page};
+        use sutura_domain::identity::Secret;
+
+        let dataset = dataset_page();
+        let empty = serde_json::json!({"entities": []});
+        let server = FakeServer::start(vec![
+            Scripted::ok(&dataset),
+            Scripted::ok(&empty),
+            Scripted::ok(&empty),
+            Scripted::ok(&dataset),
+            Scripted::ok(&empty),
+            Scripted::ok(&empty),
+        ]);
+        let source = SourceName::parse("local").expect("source");
+        let reader = HttpAspectReader::new(
+            Endpoint::parse(&server.endpoint()).expect("endpoint"),
+            String::from(DEPLOYMENT_PROPERTY),
+            Secret::new(String::from("test-token")),
+            ReadBounds::parse(10, 1 << 20).expect("bounds"),
+            None,
+        );
+        let catalog = sutura_catalog_datahub::DataHubCatalog::new(
+            source.clone(),
+            DefinitionVersion::parse("test").expect("version"),
+            BTreeMap::from([(String::from("bigquery"), source)]),
+            reader,
+        );
+        let initial = catalog.load().expect("initial load");
+        let surface = FakeSurface::serving(initial, false);
+        let (coverage, _) = coverage();
+        let (skips, _) = skips();
+        let opened = OpenedCatalogs::Datahub(vec![catalog]);
+        super::drive(
+            opened,
+            Arc::<FakeSurface>::clone(&surface),
+            coverage,
+            skips,
+            Some(std::time::Duration::from_secs(1)),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while surface.paired.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("refresh paired the search registry");
+        assert_eq!(surface.paired.load(Ordering::SeqCst), 1);
+        drop(server.finish());
     }
 
     #[test]

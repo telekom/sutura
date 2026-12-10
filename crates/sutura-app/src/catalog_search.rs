@@ -257,6 +257,13 @@ pub fn search(
     use crate::catalog_search_merge::merge_pages;
     use std::collections::BTreeSet;
 
+    let all_names: Vec<_> = providers.iter().map(|provider| provider.name.clone()).collect();
+    let scoped = ownership.scoped(view, &all_names);
+    let providers: Vec<_> = providers
+        .iter()
+        .filter(|provider| view.is_everything() || !scoped.visible_for(&provider.name).is_empty())
+        .cloned()
+        .collect();
     let names: Vec<_> = providers.iter().map(|provider| provider.name.clone()).collect();
     if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
         return Err(SearchError::InvalidRequest);
@@ -295,7 +302,7 @@ pub fn search(
         return Err(SearchError::InvalidRequest);
     }
     let mut requests = Vec::new();
-    for provider in providers {
+    for provider in &providers {
         if let Some(after) = active.get(provider.name()) {
             let request = CatalogSearchRequest::new(
                 scoped_request.query().map(String::from),
@@ -428,11 +435,13 @@ impl SearchRegistry {
         if self.snapshot != view.pinned().digest().as_str() {
             return Err(SearchError::Unavailable);
         }
+        let names: Vec<_> = self.providers.iter().map(|provider| provider.name.clone()).collect();
+        let identities = self.ownership.scoped(view, &names);
         let providers = if let Some(selected) = catalogs {
-            if selected
-                .iter()
-                .any(|name| !self.providers.iter().any(|provider| provider.name() == name))
-            {
+            if selected.iter().any(|name| {
+                !self.providers.iter().any(|provider| provider.name() == name)
+                    || (!view.is_everything() && identities.visible_for(name).is_empty())
+            }) {
                 return Err(SearchError::InvalidRequest);
             }
             self.providers
