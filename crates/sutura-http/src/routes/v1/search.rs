@@ -59,7 +59,12 @@ enum SearchMerge {
 #[utoipa::path(
     post, path = "/catalog/search", operation_id = "search_catalog", tag = "catalog",
     request_body = SearchArgs,
-    responses((status = 200, description = "Catalog search page. not_loaded counts unmapped native rows scanned for this page, excluding hidden loaded rows.", body = serde_json::Value))
+    responses(
+        (status = 200, description = "Catalog search page. not_loaded counts unmapped native rows scanned for this page, excluding hidden loaded rows.", body = serde_json::Value),
+        (status = 400, description = "Invalid search input, catalog selection, or continuation.", body = crate::problem::ProblemBody),
+        (status = 403, description = "`insufficient_scope` denies this operation; `host_not_allowed` refuses the request host before credentials are read.", body = crate::problem::ProblemBody),
+        (status = 503, description = "Worth retrying: `identity_unavailable` means the verification key set could not be read; search may also be unavailable or at capacity.", body = crate::problem::ProblemBody),
+    )
 )]
 pub(crate) async fn search(
     axum::extract::State(state): axum::extract::State<crate::state::ServiceState>,
