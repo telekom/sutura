@@ -205,8 +205,17 @@ fn a_private_losing_description_cannot_match_or_leak_facets() {
         AudienceGrant::parse(BTreeSet::from([AudienceId::parse("restricted").expect("id")])).expect("grant"),
     );
     let private = model(restricted, "private keyword");
+    let different_table = Model::new(
+        ModelName::parse("orders").expect("name"),
+        source.clone(),
+        TableName::parse("other_orders").expect("table"),
+        Vec::<sutura_domain::catalog::Column>::new(),
+        Description::parse("other table").expect("description"),
+    );
     let mut ownership = SearchOwnership::default();
     ownership.record("public", [&public]).expect("serializes");
+    ownership.record("duplicate", [&public]).expect("serializes");
+    ownership.record("different", [&different_table]).expect("serializes");
     ownership.record("private", [&private]).expect("serializes");
     let definitions = Definitions::assemble(vec![public], Vec::new(), Vec::new()).expect("models");
     let capabilities = MetadataCapabilities::of(
@@ -221,6 +230,12 @@ fn a_private_losing_description_cannot_match_or_leak_facets() {
     )
     .expect("pinned");
     let view = ScopedView::granted_by(&pinned, GrantedAudiences::none());
+    let identities = ownership.scoped(
+        &view,
+        &[String::from("public"), String::from("duplicate"), String::from("different")],
+    );
+    assert_eq!(identities.visible_for("duplicate").len(), 1);
+    assert_eq!(identities.visible_for("different"), Vec::<ModelName>::new());
     let calls = Arc::new(AtomicUsize::new(0));
     let providers = vec![
         SearchProvider::new(
@@ -232,6 +247,7 @@ fn a_private_losing_description_cannot_match_or_leak_facets() {
             }),
         ),
         SearchProvider::new(String::from("private"), Arc::new(PrivateProvider(Arc::clone(&calls)))),
+        SearchProvider::new(String::from("different"), Arc::new(PrivateProvider(Arc::clone(&calls)))),
     ];
     let request = CatalogSearchRequest::new(
         Some(String::from("private")),

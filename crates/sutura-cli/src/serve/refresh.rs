@@ -28,12 +28,12 @@ use std::time::Duration;
 
 use sutura_app::surface::{Adopted, Surface};
 use sutura_domain::pinned::PinnedDefinitions;
-#[cfg(any(feature = "datahub", test))]
+#[cfg(test)]
 use sutura_domain::pinned::SemanticCatalog;
 use sutura_runtime::Gauge;
 
 use crate::catalog::OpenedCatalogs;
-#[cfg(any(feature = "datahub", test))]
+#[cfg(test)]
 use crate::catalog::load_each;
 
 /// What one look at a declared catalog decided.
@@ -54,7 +54,7 @@ pub(crate) enum Outcome {
 /// Generic in `K` for the reason `LocalService::start_composed` is: the catalog type is
 /// monomorphised per declared KIND at the composition root, and this module does not add a second
 /// way to erase it.
-#[cfg(any(feature = "datahub", test))]
+#[cfg(test)]
 pub(crate) struct Refresher<K> {
     catalogs: Vec<K>,
     surface: Arc<dyn Surface>,
@@ -63,7 +63,7 @@ pub(crate) struct Refresher<K> {
     skips: Gauge,
 }
 
-#[cfg(any(feature = "datahub", test))]
+#[cfg(test)]
 impl<K> Refresher<K>
 where
     K: SemanticCatalog,
@@ -86,7 +86,7 @@ where
     /// Re-reads every declared catalog, re-composes them, and offers the result to the surface.
     ///
     /// Blocking: the re-read does I/O and a changed bundle re-runs its anchors against the data
-    /// systems. [`spawn`] runs it on the blocking pool.
+    /// systems.
     pub(crate) fn poll_once(&self) -> Outcome {
         let next = load_each(&self.catalogs);
         // Pushed on a successful re-read regardless of what the surface then decides - this is what
@@ -105,7 +105,7 @@ where
 /// What every one of these already-open catalogs' last load dropped, merged - the `Refresher`'s
 /// own counterpart to `crate::catalog::load_status`, which runs over the type-erased
 /// [`OpenedCatalogs`] this module's `catalogs: Vec<K>` has already been un-erased from.
-#[cfg(any(feature = "datahub", test))]
+#[cfg(test)]
 fn merged_status<K>(catalogs: &[K]) -> sutura_domain::pinned::CatalogLoadStatus
 where
     K: SemanticCatalog,
@@ -208,17 +208,11 @@ pub(crate) fn drive(
         interval_seconds = interval.as_secs(),
         "this deployment's catalog will be polled and re-pinned on a declared interval"
     );
-    match catalogs {
-        #[cfg(feature = "datahub")]
-        OpenedCatalogs::Datahub(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
-        catalogs => {
-            let boot = super::files::object_bindings(surface.definitions().definitions());
-            spawn_poll(
-                move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
-                interval,
-            );
-        }
-    }
+    let boot = super::files::object_bindings(surface.definitions().definitions());
+    spawn_poll(
+        move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
+        interval,
+    );
 }
 
 /// One poll of an already-opened, still-type-erased [`OpenedCatalogs`] (the `Rdbms`/`Mixed` arms of
@@ -282,21 +276,6 @@ fn record_erased_status(
     if !per_catalog.is_empty() {
         surface.set_per_catalog_status(per_catalog);
     }
-}
-
-/// One kind's worth of the poll loop: polls on `interval`, each poll on the blocking pool.
-///
-/// The refresher is moved into the blocking task and handed back with its outcome, so nothing is
-/// shared or cloned to get a `'static` closure. A panic inside a poll ends the loop, loudly: a
-/// refresher that may have died half-way is not one to keep calling.
-#[cfg(feature = "datahub")]
-fn spawn<K>(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, skips: Gauge, interval: Duration)
-where
-    K: SemanticCatalog + Send + Sync + 'static,
-    K::Error: Send + Sync,
-{
-    let refresher = Refresher::new(catalogs, surface, coverage, skips);
-    spawn_poll(move || refresher.poll_once(), interval);
 }
 
 fn spawn_poll<F>(mut poll: F, interval: Duration)

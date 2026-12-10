@@ -8,7 +8,7 @@ use sutura_domain::catalog::{Audience, Model};
 use sutura_domain::model::{ModelName, ModelTable, ObjectKey, QualifiedTable, SourceName};
 use sutura_domain::pinned::view::ScopedView;
 
-type CatalogAudiences = BTreeMap<String, Option<Audience>>;
+type CatalogAudiences = BTreeMap<String, (Option<Audience>, PhysicalIdentity)>;
 type ModelAudiences = BTreeMap<ModelName, CatalogAudiences>;
 
 /// The catalog names that supplied each model name before composition.
@@ -18,7 +18,7 @@ pub struct SearchOwnership {
     generation: Sha256,
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum PhysicalIdentity {
     Qualified(SourceName, QualifiedTable),
     Object(SourceName, ObjectKey),
@@ -35,7 +35,7 @@ impl SearchOwnership {
             self.owners
                 .entry(model.name().clone())
                 .or_default()
-                .insert(String::from(catalog), model.audience().cloned());
+                .insert(String::from(catalog), (model.audience().cloned(), physical_identity(model)));
         }
         Ok(())
     }
@@ -56,19 +56,17 @@ impl SearchOwnership {
                     .owners
                     .get(model.name())?
                     .iter()
-                    .filter(|(_name, audience)| view.may_see_model_audience(audience.as_ref()))
-                    .map(|(name, _audience)| name.clone())
+                    .filter(|(_name, (audience, identity))| {
+                        view.may_see_model_audience(audience.as_ref()) && *identity == physical_identity(model)
+                    })
+                    .map(|(name, _contribution)| name.clone())
                     .collect();
                 (!visible.is_empty()).then(|| (model.name().clone(), visible))
             })
             .collect();
         let mut physical: BTreeMap<PhysicalIdentity, Vec<&ModelName>> = BTreeMap::new();
         for model in view.models() {
-            let identity = match (model.source(), model.table()) {
-                (Some(source), ModelTable::Qualified(table)) => PhysicalIdentity::Qualified(source.clone(), table.clone()),
-                (Some(source), ModelTable::ObjectStore { key, .. }) => PhysicalIdentity::Object(source.clone(), key.clone()),
-                _ => PhysicalIdentity::Name(model.name().clone()),
-            };
+            let identity = physical_identity(model);
             physical.entry(identity).or_default().push(model.name());
         }
         let mut identities = BTreeMap::new();
@@ -116,6 +114,14 @@ impl SearchOwnership {
             }
         }
         ScopedSearchIdentities { identities, allowed }
+    }
+}
+
+fn physical_identity(model: &Model) -> PhysicalIdentity {
+    match (model.source(), model.table()) {
+        (Some(source), ModelTable::Qualified(table)) => PhysicalIdentity::Qualified(source.clone(), table.clone()),
+        (Some(source), ModelTable::ObjectStore { key, .. }) => PhysicalIdentity::Object(source.clone(), key.clone()),
+        _ => PhysicalIdentity::Name(model.name().clone()),
     }
 }
 
