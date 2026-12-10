@@ -693,9 +693,51 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use super::SearchProvider;
+    use super::{ProviderResult, SearchProvider, fan_out};
     use sutura_domain::catalog::{CatalogSearch, CatalogSearchFilter, CatalogSearchPage, CatalogSearchRequest};
     use sutura_domain::warehouse::deadline::{Budget, Deadline};
+
+    struct Fake(bool);
+
+    impl CatalogSearch for Fake {
+        type Error = std::io::Error;
+
+        fn search(&self, _request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
+            if self.0 {
+                Ok(CatalogSearchPage::new(
+                    Vec::new(),
+                    sutura_domain::catalog::CatalogSearchFacetCounts::default(),
+                    None,
+                    true,
+                    0,
+                ))
+            } else {
+                Err(std::io::Error::other("provider unavailable"))
+            }
+        }
+    }
+
+    #[test]
+    fn failed_provider_does_not_hide_the_other_page() {
+        let first = SearchProvider::new(String::from("first"), Arc::new(Fake(false)));
+        let second = SearchProvider::new(String::from("second"), Arc::new(Fake(true)));
+        let request = CatalogSearchRequest::new(
+            None,
+            CatalogSearchFilter::default(),
+            10,
+            None,
+            vec![sutura_domain::model::ModelName::parse("visible").expect("name")],
+        )
+        .expect("valid request");
+        let deadline = Deadline::opened_at(
+            Instant::now(),
+            Budget::parse(Duration::from_secs(5)).expect("positive budget"),
+        );
+        let pages = fan_out(&[(&first, request.clone()), (&second, request)], deadline);
+        assert_eq!(pages.len(), 2);
+        assert!(matches!(pages[0].1, ProviderResult::Unavailable));
+        assert!(matches!(pages[1].1, ProviderResult::Page(_)));
+    }
 
     struct Paged(bool);
 
