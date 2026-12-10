@@ -191,7 +191,8 @@ fn mark_search_facets(client: &ureq::Agent, endpoint: &str, urn: &str) {
     let body = serde_json::json!([{
         "urn": urn,
         "globalTags": {"value": {"tags": [{"tag": TAG}]}},
-        "glossaryTerms": {"value": {"terms": [{"urn": TERM}]}},
+        "glossaryTerms": {"value": {"terms": [{"urn": TERM}],
+            "auditStamp": {"time": 0, "actor": "urn:li:corpuser:datahub"}}},
     }]);
     let (status, response) = send(
         client,
