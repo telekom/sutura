@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-app/tests/golden/federated_search.rs
+--- a/crates/sutura-app/src/catalog_search_merge.rs
++++ b/crates/sutura-app/src/catalog_search_merge.rs
+@@ -108,7 +108,7 @@
+             let mut merged = Vec::new();
+             loop {
+                 let mut progressed = false;
+-                for group in &mut groups {
++                for group in groups.iter_mut().rev() {
+                     if let Some(hit) = group.next() {
+                         merged.push(hit);
+                         progressed = true;

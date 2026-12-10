@@ -281,3 +281,90 @@ fn a_private_losing_description_cannot_match_or_leak_facets() {
     assert_eq!(page["per_catalog"].as_array().expect("catalogs").len(), 1);
     assert_eq!(page["per_catalog"][0]["catalog"], "public");
 }
+
+#[test]
+fn federated_order_facets_and_single_catalog_preserve_provider_results() {
+    use std::collections::BTreeMap;
+    use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+    use sutura_domain::catalog::{Definitions, Description, Model};
+    use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
+    use sutura_domain::model::{SourceName, TableName};
+    use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
+
+    struct Page(&'static [&'static str], u32);
+    impl CatalogSearch for Page {
+        type Error = std::io::Error;
+        fn search(&self, _request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
+            let hits = self
+                .0
+                .iter()
+                .map(|name| CatalogSearchHit::new(ModelName::parse(name).expect("name"), String::new()))
+                .collect();
+            let facets = CatalogSearchFacetCounts::new(
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::from([(String::from("domain"), self.1)]),
+                BTreeMap::new(),
+            );
+            Ok(CatalogSearchPage::new(hits, facets, None, true, 0))
+        }
+    }
+
+    let models: Vec<_> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|name| {
+            Model::discovery_only(
+                ModelName::parse(name).expect("name"),
+                TableName::parse(name).expect("table"),
+                Vec::<sutura_domain::catalog::Column>::new(),
+                Description::default(),
+            )
+        })
+        .collect();
+    let mut ownership = SearchOwnership::default();
+    ownership.record("first", [&models[0], &models[1]]).expect("ownership");
+    ownership.record("second", [&models[2], &models[3]]).expect("ownership");
+    let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("models");
+    let capabilities = MetadataCapabilities::of(
+        DefinitionCapabilities::of([DefinitionKind::Structure]),
+        KnowledgeCapabilities::none(),
+    );
+    let pinned = PinnedDefinitions::pin(
+        DefinitionVersion::parse("v1").expect("version"),
+        definitions,
+        Knowledge::none(),
+        ContributionManifest::single(SourceName::parse("metadata").expect("source"), Contribution::of(capabilities)),
+    )
+    .expect("pinned");
+    let view = ScopedView::everything(&pinned);
+    let providers = vec![
+        SearchProvider::new(String::from("first"), Arc::new(Page(&["b", "a"], 1))),
+        SearchProvider::new(String::from("second"), Arc::new(Page(&["d", "c"], 2))),
+    ];
+    let request = CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 10, None, Vec::new()).expect("request");
+    let codec = CursorCodec::generate().expect("entropy");
+    let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget"));
+    let run = |selected: &[SearchProvider], order| {
+        serde_json::to_value(search(selected, false, &ownership, &view, &request, order, &codec, None, deadline).expect("page"))
+            .expect("JSON")
+    };
+    let names = |page: &serde_json::Value| {
+        page["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .map(|hit| hit["hit"]["name"].as_str().expect("name").to_owned())
+            .collect::<Vec<_>>()
+    };
+    let grouped = run(&providers, MergeOrder::Grouped);
+    let interleaved = run(&providers, MergeOrder::Interleaved);
+    assert_eq!(names(&grouped), ["b", "a", "d", "c"]);
+    assert_eq!(names(&interleaved), ["b", "d", "a", "c"]);
+    assert_eq!(grouped["facets"]["domains"]["domain"], 3);
+    assert_eq!(grouped["per_catalog"][0]["counts"]["domains"]["domain"], 1);
+    assert_eq!(grouped["per_catalog"][1]["counts"]["domains"]["domain"], 2);
+    let single = run(&providers[1..], MergeOrder::Grouped);
+    assert_eq!(names(&single), ["d", "c"]);
+    assert_eq!(single["facets"]["domains"]["domain"], 2);
+    assert_eq!(single["facets"], single["per_catalog"][0]["counts"]);
+}
