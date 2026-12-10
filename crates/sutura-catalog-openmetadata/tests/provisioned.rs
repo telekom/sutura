@@ -178,20 +178,8 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "needs `just dev-up-openmetadata`; run `just openmetadata-acceptance`"]
-    fn the_provisioned_search_endpoint_accepts_native_search_shape() {
-        let Some(endpoint) = endpoint() else { return };
-        let client = agent();
-        let token = login(&client, &endpoint);
-        let golden = golden();
-        provision(
-            &client,
-            &endpoint,
-            &token,
-            &writable(golden.definitions()),
-            golden.definitions(),
-        );
+    fn assert_provisioned_native_search(endpoint: &str, client: &ureq::Agent, token: &Secret) {
+        let schema_fqn = format!("{SERVICE}.{DATABASE}.{SCHEMA}");
         for (name, description) in [
             ("omsearch_alpha", "omsearchmarker searchable alpha"),
             ("omsearch_beta", "omsearchmarker searchable beta"),
@@ -199,11 +187,12 @@ mod tests {
         ] {
             let body = serde_json::json!({
                 "name": name,
-                "databaseSchema": format!("{SERVICE}.{DATABASE}.{SCHEMA}"),
+                "databaseSchema": schema_fqn,
                 "description": description,
+                "tableType": "Regular",
                 "columns": [{"name":"id", "dataType":"INT", "constraint":"PRIMARY_KEY"}],
             });
-            let (status, text) = put(&client, &endpoint, "/api/v1/tables", &token, &body);
+            let (status, text) = put(client, endpoint, "/api/v1/tables", token, &body);
             assert!(
                 (200..300).contains(&status),
                 "the tier seeds searchable table `{name}`: {status} {text}"
@@ -211,7 +200,7 @@ mod tests {
         }
         let search_reader = HttpSnapshotReader::new(
             Endpoint::parse(&format!("http://{endpoint}")).expect("the loopback endpoint parses"),
-            token,
+            token.clone(),
             ReadBounds::parse(DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES).expect("default bounds"),
             None,
         )
@@ -243,9 +232,20 @@ mod tests {
         )
         .expect("valid search");
         let deadline = || Deadline::opened_at(Instant::now(), SearchBudget::parse(ANSWER_TIMEOUT).expect("positive budget"));
-        let first = provider
-            .search(&request, deadline())
-            .expect("native search returns the seeded first match");
+        let search_started = Instant::now();
+        let first = loop {
+            let page = provider
+                .search(&request, deadline())
+                .expect("native search endpoint answers while waiting for the indexed fixture");
+            if page.after().is_some() {
+                break page;
+            }
+            assert!(
+                search_started.elapsed() < ANSWER_TIMEOUT,
+                "both seeded matches become searchable before the bounded wait expires: {page:?}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        };
         assert_eq!(first.hits().len(), 1, "page size bounds each native response");
         assert!(
             ["omsearch_alpha", "omsearch_beta"].contains(&first.hits()[0].name().as_str()),
@@ -640,5 +640,8 @@ mod tests {
         let mut written: Vec<&str> = golden.definitions().metrics().keys().map(MetricName::as_str).collect();
         written.sort_unstable();
         assert_eq!(served, written, "every golden metric is served by the live metrics page");
+
+        // Add search rows only after all golden assertions, keeping both fixtures independent.
+        assert_provisioned_native_search(&endpoint, &agent, &token);
     }
 }

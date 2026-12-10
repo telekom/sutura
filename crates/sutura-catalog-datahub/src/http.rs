@@ -245,6 +245,10 @@ pub enum HttpReaderError {
         #[source]
         cause: PagingRefusal,
     },
+    #[error("DataHub returned an invalid search response")]
+    SearchResponse,
+    #[error("DataHub search cannot map the {facet} facet to a configured index field")]
+    UnsupportedSearchFacet { facet: &'static str },
 }
 
 /// A `DataHub` GMS, reached over HTTP.
@@ -280,6 +284,8 @@ pub struct HttpAspectReader {
     structured_properties: Option<StructuredPropertyPolicy>,
     view_facet_policy: ViewFacetPolicy,
 }
+
+pub(crate) mod search;
 
 impl HttpAspectReader {
     /// Fetches display names for a bounded set of owner URNs. Missing profiles keep the URN label.
