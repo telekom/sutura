@@ -75,9 +75,11 @@ where
 
 macro_rules! search_cell {
     ($name:ident, $kind:ident, $adapter:ty) => {
-        #[test]
-        fn $name() {
-            loaded_catalog_pages::<$adapter>();
+        mod $name {
+            #[test]
+            fn pages_loaded_catalog_search() {
+                super::loaded_catalog_pages::<$adapter>();
+            }
         }
     };
 }
