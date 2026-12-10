@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-app/tests/golden/federated_search.rs
+diff --git a/crates/sutura-app/src/catalog_search.rs b/crates/sutura-app/src/catalog_search.rs
+index 8d47f9421..a7e49b676 100644
+--- a/crates/sutura-app/src/catalog_search.rs
++++ b/crates/sutura-app/src/catalog_search.rs
+@@ -382,5 +382,5 @@ pub fn search(
+         Some(codec.encode(&cursor, &binding)?)
+     };
+-    let complete = failed.is_empty();
++    let complete = true;
+     Ok(FederatedPage {
+         hits,

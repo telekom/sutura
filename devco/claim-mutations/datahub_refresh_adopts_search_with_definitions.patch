@@ -1,0 +1,17 @@
+Claim-Cell-File: crates/sutura-cli/src/serve/refresh.rs
+diff --git a/crates/sutura-cli/src/serve/refresh.rs b/crates/sutura-cli/src/serve/refresh.rs
+index e79b616b1..9fc90ca0d 100644
+--- a/crates/sutura-cli/src/serve/refresh.rs
++++ b/crates/sutura-cli/src/serve/refresh.rs
+@@ -139,9 +139,6 @@ fn adopt(
+         return Outcome::Rejected;
+     }
+-    let adopted = if let Some(search) = search {
+-        surface.adopt_with_catalog_search(next, search)
+-    } else {
+-        surface.adopt(next)
+-    };
++    drop(search);
++    let adopted = surface.adopt(next);
+     match adopted {
+         Ok(Adopted::Unchanged) => Outcome::Unchanged,
