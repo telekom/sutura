@@ -64,6 +64,10 @@ impl DictionaryReader for Reader {
     }
 }
 
+#[expect(
+    clippy::map_err_ignore,
+    reason = "the Arc value carries catalog configuration and must not enter the error"
+)]
 pub(super) fn open(
     catalogs: &sutura_config::Catalogs,
     outbound: Option<&sutura_tls::Declared>,
@@ -94,6 +98,8 @@ pub(super) fn open(
                     precedence,
                     catalog,
                 } = entry;
+                let catalog = std::sync::Arc::try_unwrap(catalog)
+                    .map_err(|_| String::from("catalog was shared before description attachment"))?;
                 let catalog = match catalog {
                     MixedCatalog::Rdbms(catalog) => {
                         let settings = structural
@@ -109,7 +115,7 @@ pub(super) fn open(
                 replacement.push(super::MixedEntry {
                     name,
                     precedence,
-                    catalog,
+                    catalog: std::sync::Arc::new(catalog),
                 });
             }
             *entries = replacement;

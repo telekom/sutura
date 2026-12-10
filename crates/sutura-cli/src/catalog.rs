@@ -28,7 +28,7 @@ mod datahub;
 use datahub::open_one_datahub_catalog;
 #[cfg(feature = "rdbms")]
 mod descriptions;
-mod mixed;
+pub(crate) mod mixed;
 mod raw_sql;
 
 #[cfg(test)]
@@ -371,6 +371,7 @@ where
     // Populated only by the `Mixed` arm below - see `Surface::per_catalog_status`'s own doc for
     // why every other deployment shape leaves this empty.
     let mut mixed_per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus> = Vec::new();
+    let mut mixed_search = None;
     // Set only by the `Rdbms`/`Mixed` arms below - the other arms build through
     // `LocalService::start_composed`, which already attaches a correctly-model-counted status to
     // the service it returns (`sutura_app::surface::Surface::start_composed`'s own doc on
@@ -381,7 +382,29 @@ where
     tracing::info!(phase = "catalog_load_and_validation", "catalog startup phase started");
     let service = (|| {
         let service = match catalogs {
-            OpenedCatalogs::Markdown(catalogs) => start!(catalogs),
+            OpenedCatalogs::Markdown(catalogs) => {
+                let (bundle, ownership, providers) = mixed::load_markdown_with_ownership(catalogs)?;
+                let codec = sutura_app::catalog_search_cursor::CursorCodec::generate().map_err(|cause| flatten(&cause))?;
+                mixed_search = Some(sutura_app::catalog_search::SearchRegistry::new(
+                    providers,
+                    ownership,
+                    String::from(bundle.digest().as_str()),
+                    codec,
+                ));
+                let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
+                for catalog in catalogs {
+                    status.merge(&catalog.load_status());
+                }
+                manual_status = Some(status.with_model_count(bundle.definitions().models().len()));
+                LocalService::start_pinned(
+                    bundle,
+                    engines,
+                    sutura_runtime::TracingAuditSink::new(),
+                    broker,
+                    combiner,
+                    working_set_bytes,
+                )
+            }
             #[cfg(feature = "datahub")]
             OpenedCatalogs::Datahub(catalogs) => start!(catalogs),
             OpenedCatalogs::Okf(catalogs) => start!(catalogs),
@@ -406,7 +429,14 @@ where
                 )
             }
             OpenedCatalogs::Mixed(entries) => {
-                let (bundle, per_catalog) = mixed::load_mixed(entries)?;
+                let (bundle, per_catalog, ownership, providers) = mixed::load_mixed_with_ownership(entries)?;
+                let codec = sutura_app::catalog_search_cursor::CursorCodec::generate().map_err(|cause| flatten(&cause))?;
+                mixed_search = Some(sutura_app::catalog_search::SearchRegistry::new(
+                    providers,
+                    ownership,
+                    String::from(bundle.digest().as_str()),
+                    codec,
+                ));
                 // The composed bundle's own count, not a sum over `per_catalog` - precedence can drop a
                 // model one contributing catalog kept (a collision another catalog in the mix wins), so
                 // the sum can overstate what the composed bundle actually serves.
@@ -432,6 +462,9 @@ where
                 mixed::warn_degraded_and_attach_status(&service, mixed_per_catalog);
             }
             let mut service = service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings());
+            if let Some(search) = mixed_search {
+                service = service.with_catalog_search(search);
+            }
             if let Some(scope) = raw_sql::scope(settings) {
                 service = service.with_run_sql(scope);
             }

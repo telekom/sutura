@@ -143,6 +143,8 @@ pub enum Tool {
     /// Reading what this deployment defines. `GET /v1/catalog`, `sutura catalog`, and whatever an
     /// MCP transport would call it. [`Surface::definitions`](crate::surface::Surface::definitions).
     Catalog,
+    /// Searching visible catalog models.
+    SearchCatalog,
     /// Asking one certified question.
     /// [`Surface::answer`](crate::surface::Surface::answer).
     Query,
@@ -172,6 +174,7 @@ impl Tool {
         match self {
             Self::Catalog => "catalog",
             Self::Query => "query",
+            Self::SearchCatalog => "search_catalog",
             Self::RunSql => "run_sql",
         }
     }
@@ -191,6 +194,9 @@ impl Tool {
             Self::Catalog => {
                 "Returns every metric this deployment defines - grains, dimensions, filter values, \
                  the version and digest. Takes no arguments and cannot change what a question means."
+            }
+            Self::SearchCatalog => {
+                "Search visible catalog models across selected catalogs. The not_loaded count covers unmapped native rows scanned for this page. Requires the sutura:catalog.search scope."
             }
             Self::Query => {
                 "Answers one question. Takes a period, up to four dimensions, and filters - \

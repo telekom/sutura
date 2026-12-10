@@ -92,7 +92,7 @@ where
             self.skips.set(status.total() as u64);
             self.surface.set_catalog_status(status);
         }
-        adopt(next, self.surface.as_ref(), &self.coverage, &self.boot)
+        adopt(next, self.surface.as_ref(), &self.coverage, &self.boot, None)
     }
 }
 
@@ -115,6 +115,7 @@ fn adopt(
     surface: &dyn Surface,
     coverage: &Gauge,
     boot: &super::files::ObjectBindings,
+    search: Option<sutura_app::catalog_search::SearchRegistry>,
 ) -> Outcome {
     let next = match next {
         Ok(next) => next,
@@ -130,7 +131,12 @@ fn adopt(
         tracing::error!(error = %cause, "the refresh changes a file attachment; keeping the bundle already served");
         return Outcome::Rejected;
     }
-    match surface.adopt(next) {
+    let adopted = if let Some(search) = search {
+        surface.adopt_with_catalog_search(next, search)
+    } else {
+        surface.adopt(next)
+    };
+    match adopted {
         Ok(Adopted::Unchanged) => Outcome::Unchanged,
         Ok(Adopted::Rotated { previous, digest }) => {
             coverage.set(surface.definitions().definitions().metrics().len() as u64);
@@ -196,7 +202,13 @@ pub(crate) fn drive(
         "this deployment's catalog will be polled and re-pinned on a declared interval"
     );
     match catalogs {
-        OpenedCatalogs::Markdown(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
+        catalogs @ OpenedCatalogs::Markdown(_) => {
+            let boot = super::files::object_bindings(surface.definitions().definitions());
+            spawn_poll(
+                move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
+                interval,
+            );
+        }
         #[cfg(feature = "datahub")]
         OpenedCatalogs::Datahub(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
         OpenedCatalogs::Okf(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
@@ -236,12 +248,37 @@ fn poll_erased(
     skips: &Gauge,
     boot: &super::files::ObjectBindings,
 ) -> Outcome {
+    let search_load = match catalogs {
+        OpenedCatalogs::Mixed(entries) => Some(crate::catalog::mixed::load_mixed_with_ownership(entries)),
+        OpenedCatalogs::Markdown(entries) => Some(
+            crate::catalog::mixed::load_markdown_with_ownership(entries)
+                .map(|(bundle, ownership, providers)| (bundle, Vec::new(), ownership, providers)),
+        ),
+        _ => None,
+    };
+    if let Some(loaded) = search_load {
+        let Ok((bundle, per_catalog, ownership, providers)) = loaded else {
+            return adopt(loaded.map(|(bundle, _, _, _)| bundle), surface, coverage, boot, None);
+        };
+        let codec = match sutura_app::catalog_search_cursor::CursorCodec::generate() {
+            Ok(codec) => codec,
+            Err(cause) => {
+                tracing::error!(error = %cause, "could not refresh the catalog search key");
+                return Outcome::Rejected;
+            }
+        };
+        let search =
+            sutura_app::catalog_search::SearchRegistry::new(providers, ownership, String::from(bundle.digest().as_str()), codec);
+        let status = crate::catalog::load_status(catalogs).with_model_count(bundle.definitions().models().len());
+        record_erased_status(surface, skips, status, per_catalog);
+        return adopt(Ok(bundle), surface, coverage, boot, Some(search));
+    }
     let next = crate::catalog::load_with_per_catalog_status(catalogs).map(|(bundle, per_catalog)| {
         let status = crate::catalog::load_status(catalogs).with_model_count(bundle.definitions().models().len());
         record_erased_status(surface, skips, status, per_catalog);
         bundle
     });
-    adopt(next, surface, coverage, boot)
+    adopt(next, surface, coverage, boot, None)
 }
 
 fn record_erased_status(

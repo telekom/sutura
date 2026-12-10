@@ -58,6 +58,10 @@ mod bounds;
 // `sutura-http` depend on this crate and need the same selector, not a copy each.
 pub mod catalog_budget;
 pub mod catalog_lookup;
+pub mod catalog_search;
+pub mod catalog_search_cursor;
+pub mod catalog_search_identity;
+pub mod catalog_search_merge;
 
 // The application-facing interface a transport consumes, with the ports' generics erased: a
 // DRIVING port and its one implementor. The argument for it being here rather than in `sutura-http`

@@ -115,6 +115,30 @@ pub trait Surface: Send + Sync + 'static {
     /// [`Surface`] cannot be built from one and [`Self::adopt`] stores only a validated one.
     fn definitions(&self) -> Arc<PinnedDefinitions>;
 
+    /// Searches catalog providers over the caller's scoped snapshot.
+    fn search_catalog(
+        &self,
+        _context: &RequestContext,
+        _can_run_sql: bool,
+        _request: &sutura_domain::catalog::CatalogSearchRequest,
+        _order: crate::catalog_search_merge::MergeOrder,
+        _catalogs: Option<&[String]>,
+        _after: Option<&str>,
+        _deadline: Deadline,
+    ) -> Result<crate::catalog_search::FederatedPage, crate::catalog_search::SearchError> {
+        Err(crate::catalog_search::SearchError::Unavailable)
+    }
+
+    /// Adopts definitions and their search registry together.
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: crate::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        drop(search);
+        self.adopt(next)
+    }
+
     /// Replaces the served bundle with a freshly loaded one, or says why it did not.
     ///
     /// A bundle with the digest already served, over the schema set already served, is
@@ -509,6 +533,12 @@ pub enum ServiceNotStarted {
 /// ceiling out of its settings replaces it. Not a constructor argument, unlike every other field
 /// here: those are what a service cannot exist without, and an unbounded ledger is a real, working
 /// default rather than an omission this type should refuse to start without.
+#[derive(Clone)]
+struct ServingSnapshot {
+    definitions: Validated<PinnedDefinitions>,
+    search: Option<Arc<crate::catalog_search::SearchRegistry>>,
+}
+
 pub struct LocalService<W, S, B, C> {
     /// The bundle being served. Replaced whole by [`Surface::adopt`] and read only to clone out the
     /// `Arc` ([`Self::snapshot`]), so the lock is never held across a question.
@@ -516,7 +546,7 @@ pub struct LocalService<W, S, B, C> {
         clippy::disallowed_types,
         reason = "the read lock only clones one `Arc` and the write lock only stores one, and neither is held across an await point, so it cannot deadlock an executor - the argument `SpendLedger`'s std Mutex makes"
     )]
-    definitions: std::sync::RwLock<Validated<PinnedDefinitions>>,
+    definitions: std::sync::RwLock<ServingSnapshot>,
     /// What the catalog load that built or last refreshed [`Self::definitions`] dropped -
     /// `github.com/telekom/sutura#2138` part d. Same lock shape as `definitions` and the same
     /// argument: a read only clones the small [`sutura_domain::pinned::CatalogLoadStatus`] value, a
@@ -651,7 +681,10 @@ where
         // where this is narrower than that record asked for.
         let definitions = verify_and_validate(pinned, &warehouses).map_err(|cause| ServiceNotStarted::NotValidated { cause })?;
         #[expect(clippy::disallowed_types, reason = "see the field's own note")]
-        let definitions = std::sync::RwLock::new(definitions);
+        let definitions = std::sync::RwLock::new(ServingSnapshot {
+            definitions,
+            search: None,
+        });
         #[expect(clippy::disallowed_types, reason = "see the field's own note")]
         let catalog_status = std::sync::RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default());
         #[expect(clippy::disallowed_types, reason = "see the field's own note")]
@@ -670,38 +703,6 @@ where
             ceilings: Ceilings::DEFAULT,
             run_sql: RunSqlScope::EVERY_OPEN_SOURCE,
         })
-    }
-
-    /// Replaces the spend ledger, for a composition root that read a configured per-replica
-    /// ceiling out of its settings.
-    ///
-    /// A setter rather than a constructor argument, so every existing caller of [`Self::start`] and
-    /// [`Self::start_composed`] - most of which configure no ceiling at all - keeps its original
-    /// argument list. `docs/adr/0030` is the record; `governance.per_replica_spend_ceiling` absent
-    /// is the state every one of those callers is already in.
-    #[must_use]
-    pub fn with_spend_ledger(mut self, spend_ledger: SpendLedger) -> Self {
-        self.spend_ledger = spend_ledger;
-        self
-    }
-
-    /// Replaces the ceilings, for a composition root that read them out of its settings - the `top`
-    /// one is `github.com/telekom/sutura#777`, the federated one `github.com/telekom/sutura#828`, the
-    /// source one `github.com/telekom/sutura#1532`. [`Self::with_spend_ledger`]'s reason applies
-    /// unchanged: every existing caller of [`Self::start`] and [`Self::start_composed`] keeps
-    /// [`Ceilings::DEFAULT`], the behaviour every deployment already had.
-    #[must_use]
-    pub const fn with_ceilings(mut self, ceilings: Ceilings) -> Self {
-        self.ceilings = ceilings;
-        self
-    }
-
-    /// Replaces the raw tool's scope, for a composition root that read `tools.run_sql` - every open
-    /// source, not federating, until it does.
-    #[must_use]
-    pub fn with_run_sql(mut self, run_sql: RunSqlScope) -> Self {
-        self.run_sql = run_sql;
-        self
     }
 
     /// Sets the pre-flight a refreshed bundle must pass before [`Surface::adopt`] validates it - the
@@ -724,31 +725,33 @@ where
     C: DrillAcrossCombiner + Send + Sync + 'static,
     C::Error: Send + Sync,
 {
+    fn search_catalog(
+        &self,
+        context: &RequestContext,
+        can_run_sql: bool,
+        request: &sutura_domain::catalog::CatalogSearchRequest,
+        order: crate::catalog_search_merge::MergeOrder,
+        catalogs: Option<&[String]>,
+        after: Option<&str>,
+        deadline: Deadline,
+    ) -> Result<crate::catalog_search::FederatedPage, crate::catalog_search::SearchError> {
+        self.search_catalog_impl(context, can_run_sql, request, order, catalogs, after, deadline)
+    }
+
     fn definitions(&self) -> Arc<PinnedDefinitions> {
         self.snapshot().share()
     }
 
     fn adopt(&self, next: PinnedDefinitions) -> Result<Adopted, NotAdopted> {
-        let current = self.snapshot();
-        let bundle_changed = next.digest() != current.get().digest();
-        if bundle_changed && let Some(gate) = &self.adoption_gate {
-            gate(&next, &self.warehouses).map_err(|cause| NotAdopted::Preflight { cause })?;
-        }
-        // The snapshot key is both digests; the schema set derives from the bundle's own column
-        // types, so a bundle that changes only a type still rotates it.
-        let schemas = pin_schemas(&next, &self.warehouses).map_err(|cause| NotAdopted::NotValidated { cause })?;
-        if !bundle_changed && schemas.digest() == current.schemas().digest() {
-            return Ok(Adopted::Unchanged);
-        }
-        let validated = validate_with(next, schemas, &self.warehouses).map_err(|cause| NotAdopted::NotValidated { cause })?;
-        let digest = validated.get().digest().clone();
-        // One poller calls this; a second concurrent caller would at worst store a bundle that is
-        // itself fully validated, last writer winning - never a partial one.
-        *self.definitions.write().unwrap_or_else(PoisonError::into_inner) = validated;
-        Ok(Adopted::Rotated {
-            previous: current.get().digest().clone(),
-            digest,
-        })
+        self.adopt_snapshot(next, None)
+    }
+
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: crate::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        self.adopt_snapshot(next, Some(search))
     }
 
     fn answer(&self, context: &RequestContext, query: &Query, deadline: Deadline) -> Result<ToolOutcome, SurfaceFailure> {
@@ -979,17 +982,7 @@ where
     }
 }
 
-impl<W, S, B, C> LocalService<W, S, B, C> {
-    /// The bundle being served at this instant, as the proof that it was validated.
-    ///
-    /// The read lock covers one `Arc` clone and is released before this returns, so no caller holds
-    /// it across a question or an `.await`. A poisoned lock is still read: the only code that runs
-    /// under the write lock is one assignment of an already-built value, so what it guards is always
-    /// a whole bundle whether or not a writer panicked.
-    fn snapshot(&self) -> Validated<PinnedDefinitions> {
-        self.definitions.read().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-}
+mod search;
 
 mod debug;
 

@@ -61,6 +61,8 @@ pub const WORKER_MOUNT_PATH: &str = "/worker.WorkerService";
 pub mod base_paths {
     /// What this catalog defines.
     pub const CATALOG: &str = "/catalog";
+    /// Searches catalog models.
+    pub const CATALOG_SEARCH: &str = "/catalog/search";
     /// How much of the last catalog load or refresh was dropped, by reason -
     /// `github.com/telekom/sutura#2138` part d.
     pub const CATALOG_STATUS: &str = "/catalog/status";

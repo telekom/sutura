@@ -448,3 +448,23 @@ fn the_agent_route_answers_the_same_hosts_as_the_versioned_surface() {
     let agent = served.mcp_as_host("undeclared.example.com", Some(&token), &tools_list(1));
     assert_eq!(agent.status, 403, "{}", agent.body);
 }
+
+#[cfg(feature = "agent")]
+#[test]
+fn a_catalog_search_returns_identical_json_over_http_and_mcp() {
+    let settings = crate::harness::deployment(&example_root(), crate::harness::AGENT_LOOPBACK, crate::harness::SINGLE_USER);
+    let served = start_configured("search-surface-parity", &settings);
+    let args = serde_json::json!({"limit": 10});
+    let over_http = served.post("/v1/catalog/search", None, &args.to_string());
+    assert_eq!(over_http.status, 200, "{}", over_http.body);
+    drop(served.mcp(None, &initialize(1)));
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": args}
+    });
+    let over_mcp = served.mcp(None, &call.to_string());
+    let response = over_mcp.json();
+    let text = response["result"]["content"][0]["text"].as_str().expect("search result text");
+    assert_eq!(over_http.body, text);
+    assert!(over_http.json()["hits"].as_array().is_some_and(|hits| !hits.is_empty()));
+}
