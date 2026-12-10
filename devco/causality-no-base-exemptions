@@ -795,3 +795,4 @@ a_value_within_its_limit_is_kept_whole # a cell of http/structured_properties.rs
 a_cut_never_splits_a_character_and_stays_within_the_limit # a cell of http/structured_properties.rs, the module this change adds and http.rs declares; the base run restores http.rs without it, so the module is not compiled there and the cell has no base result
 a_limit_below_the_marker_serves_the_marker_alone # a cell of http/structured_properties.rs, the module this change adds and http.rs declares; the base run restores http.rs without it, so the module is not compiled there and the cell has no base result
 the_omission_entry_name_is_a_valid_property_name # a cell of http/structured_properties.rs, the module this change adds and http.rs declares; the base run restores http.rs without it, so the module is not compiled there and the cell has no base result
+search_freezes_only_the_accepted_native_urn_for_a_discovery_model # new DataHub search index and test module are absent on base
