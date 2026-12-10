@@ -81,6 +81,10 @@ mod shared;
 mod catalogs;
 
 #[cfg(test)]
+#[path = "golden/catalog_search.rs"]
+mod catalog_search;
+
+#[cfg(test)]
 #[path = "golden/dialects.rs"]
 mod dialects;
 

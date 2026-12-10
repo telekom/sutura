@@ -603,6 +603,22 @@ fn with_catalog_keys(yaml: &str) -> Result<Settings, SettingsLoadError> {
 }
 
 #[test]
+fn datahub_data_contract_search_can_select_a_separate_property() {
+    let settings = with_catalog_keys("data_contract_property: example.dataset_contract").expect("valid DataHub settings");
+    let catalog = settings.catalogs().each().next().expect("one catalog");
+    assert_eq!(catalog.metric_property(), Some("m"));
+    let shown = format!("{catalog:?}");
+    assert!(
+        shown.contains(r#"data_contract_property: Some(StructuredPropertyName("example.dataset_contract"))"#),
+        "{shown}"
+    );
+    for written in ["data_contract_property: ''", "data_contract_property: 'not qualified'"] {
+        let error = with_catalog_keys(written).expect_err("an unusable qualified property is refused");
+        assert!(format!("{error:?}").contains("data_contract_property"), "{error:?}");
+    }
+}
+
+#[test]
 fn datahub_structured_properties_default_on_with_the_policy_bounds_and_take_name_lists() {
     let shown = format!("{:?}", with_catalog_keys("owners: full").expect("defaults load").catalogs());
     assert!(

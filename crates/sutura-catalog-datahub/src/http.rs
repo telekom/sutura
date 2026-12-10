@@ -245,6 +245,10 @@ pub enum HttpReaderError {
         #[source]
         cause: PagingRefusal,
     },
+    #[error("DataHub returned an invalid search response")]
+    SearchResponse,
+    #[error("DataHub search cannot map the {facet} facet to a configured index field")]
+    UnsupportedSearchFacet { facet: &'static str },
 }
 
 /// A `DataHub` GMS, reached over HTTP.
@@ -260,6 +264,7 @@ pub struct HttpAspectReader {
     /// The qualified name of the structured property THIS DEPLOYMENT registered for the certified
     /// metric document - `docs/adr/0016` decision 7's *not ours to say*, so there is no default.
     property: String,
+    data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     token: Secret,
     bounds: ReadBounds,
     limits: PageLimits,
@@ -280,6 +285,8 @@ pub struct HttpAspectReader {
     structured_properties: Option<StructuredPropertyPolicy>,
     view_facet_policy: ViewFacetPolicy,
 }
+
+pub(crate) mod search;
 
 impl HttpAspectReader {
     /// Fetches display names for a bounded set of owner URNs. Missing profiles keep the URN label.
@@ -332,6 +339,7 @@ impl HttpAspectReader {
         Self {
             endpoint,
             property,
+            data_contract_property: None,
             token,
             bounds,
             limits: PageLimits::DEFAULT.with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY),
@@ -834,11 +842,13 @@ impl HttpAspectReader {
                     let (upstreams, siblings) = lineage::read(entity, &dataset, self.links, strict, skips)?;
                     dataset = dataset.with_lineage(upstreams, siblings);
                     if let Some(policy) = &self.structured_properties {
-                        dataset = dataset.with_structured_properties(structured_properties::harvest(
+                        dataset = structured_properties::attach(
+                            dataset,
                             entity,
                             policy,
                             &property_definitions,
-                        ));
+                            self.data_contract_property.as_ref(),
+                        );
                     }
                     dataset = dataset.with_view_facets(view_facets::harvest(entity, &self.view_facet_policy, &containers));
                     datasets.push(dataset);

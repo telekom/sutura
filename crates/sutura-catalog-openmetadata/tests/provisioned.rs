@@ -41,6 +41,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use std::time::Instant;
     use sutura_catalog_local::LocalCatalog;
     use sutura_catalog_openmetadata::document::Metric;
     use sutura_catalog_openmetadata::http::{
@@ -48,10 +49,13 @@ mod tests {
         ReadBounds,
     };
     use sutura_catalog_openmetadata::{OpenMetadataCatalog, SnapshotReader as _};
+    use sutura_domain::catalog::{CatalogSearch as _, CatalogSearchFilter, CatalogSearchRequest};
     use sutura_domain::catalog::{Column, Definitions, Description, InconsistentDefinitions, JoinKey, Model, Relationship};
     use sutura_domain::identity::Secret;
+    use sutura_domain::model::ModelName;
     use sutura_domain::model::{ColumnName, JoinType, MetricName, RelationshipName, SourceName, TableName};
     use sutura_domain::pinned::{DefinitionVersion, PinnedDefinitions, SemanticCatalog as _};
+    use sutura_domain::warehouse::deadline::{Budget as SearchBudget, Deadline};
 
     /// The page size the live read asks for. The golden has more than this of both entity kinds the
     /// reader lists, so the read spans several pages of each and the whole-corpus comparison below is
@@ -172,6 +176,106 @@ mod tests {
             let (status, body) = get(&agent, &endpoint, path, Some(&token));
             assert_eq!(status, 200, "`{path}` answers a reader the pinned release serves: {body}");
         }
+    }
+
+    fn assert_provisioned_native_search(endpoint: &str, client: &ureq::Agent, token: &Secret) {
+        let schema_fqn = format!("{SERVICE}.{DATABASE}.{SCHEMA}");
+        for (name, description) in [
+            ("omsearch_alpha", "omsearchmarker searchable alpha"),
+            ("omsearch_beta", "omsearchmarker searchable beta"),
+            ("omsearch_excluded", "unrelated searchable table"),
+        ] {
+            let body = serde_json::json!({
+                "name": name,
+                "databaseSchema": schema_fqn,
+                "description": description,
+                "tableType": "Regular",
+                "columns": [{"name":"id", "dataType":"INT", "constraint":"PRIMARY_KEY"}],
+            });
+            let (status, text) = put(client, endpoint, "/api/v1/tables", token, &body);
+            assert!(
+                (200..300).contains(&status),
+                "the tier seeds searchable table `{name}`: {status} {text}"
+            );
+        }
+        let search_reader = HttpSnapshotReader::new(
+            Endpoint::parse(&format!("http://{endpoint}")).expect("the loopback endpoint parses"),
+            token.clone(),
+            ReadBounds::parse(DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES).expect("default bounds"),
+            None,
+        )
+        .with_page_limits(PageLimits::parse(PAGE_SIZE, DEFAULT_MAX_ENTITIES).expect("test page size"));
+        let mut sources = BTreeMap::new();
+        drop(sources.insert(String::from(SERVICE), SourceName::parse(SOURCE).expect("source name")));
+        let catalog = OpenMetadataCatalog::new(
+            SourceName::parse(SOURCE).expect("source name"),
+            DefinitionVersion::parse(VERSION).expect("version"),
+            sources,
+            search_reader,
+        );
+        drop(
+            catalog
+                .load()
+                .expect("the provisioned catalog loads before search handle freeze"),
+        );
+        let provider = catalog.search_provider().expect("loaded catalog freezes its identity map");
+        let visible = ["omsearch_alpha", "omsearch_beta", "omsearch_excluded"]
+            .into_iter()
+            .map(|name| ModelName::parse(name).expect("valid fixture model name"))
+            .collect::<Vec<_>>();
+        let request = CatalogSearchRequest::new(
+            Some("omsearchmarker".into()),
+            CatalogSearchFilter::new(Some(sutura_domain::catalog::CatalogSearchSubtype::Table), None, None, None),
+            1,
+            None,
+            visible.clone(),
+        )
+        .expect("valid search");
+        let deadline = || Deadline::opened_at(Instant::now(), SearchBudget::parse(ANSWER_TIMEOUT).expect("positive budget"));
+        let search_started = Instant::now();
+        let first = loop {
+            let page = provider
+                .search(&request, deadline())
+                .expect("native search endpoint answers while waiting for the indexed fixture");
+            if page.after().is_some() {
+                break page;
+            }
+            assert!(
+                search_started.elapsed() < ANSWER_TIMEOUT,
+                "both seeded matches become searchable before the bounded wait expires: {page:?}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        assert_eq!(first.hits().len(), 1, "page size bounds each native response");
+        assert!(
+            ["omsearch_alpha", "omsearch_beta"].contains(&first.hits()[0].name().as_str()),
+            "first page names a seeded searchable table: {:?}",
+            first.hits()
+        );
+        assert!(first.after().is_some(), "the matching second seeded table has a continuation");
+        let next = CatalogSearchRequest::new(
+            Some("omsearchmarker".into()),
+            CatalogSearchFilter::new(Some(sutura_domain::catalog::CatalogSearchSubtype::Table), None, None, None),
+            1,
+            first.after().map(str::to_owned),
+            visible,
+        )
+        .expect("valid continuation request");
+        let second = provider
+            .search(&next, deadline())
+            .expect("native search returns the seeded second match");
+        assert_eq!(second.hits().len(), 1, "second page has one result");
+        assert!(
+            ["omsearch_alpha", "omsearch_beta"].contains(&second.hits()[0].name().as_str()),
+            "second page names a seeded searchable table: {:?}",
+            second.hits()
+        );
+        assert_ne!(
+            first.hits()[0].name(),
+            second.hits()[0].name(),
+            "pages advance to distinct identities"
+        );
+        assert!(second.complete(), "the exact total proves the second page is final");
     }
 
     #[test]
@@ -536,5 +640,8 @@ mod tests {
         let mut written: Vec<&str> = golden.definitions().metrics().keys().map(MetricName::as_str).collect();
         written.sort_unstable();
         assert_eq!(served, written, "every golden metric is served by the live metrics page");
+
+        // Add search rows only after all golden assertions, keeping both fixtures independent.
+        assert_provisioned_native_search(&endpoint, &agent, &token);
     }
 }

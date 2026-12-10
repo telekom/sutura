@@ -110,65 +110,47 @@ impl DatahubTier {
         (status, text)
     }
 
-    fn get(&self, path: &str, bearer: &str) -> (u16, String) {
-        let url = format!("http://{}/{path}", self.endpoint);
-        let mut response = self
-            .agent
-            .get(&url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .call()
-            .expect("the live DataHub answered, whatever it answered");
-        let status = response.status().as_u16();
-        let text = response.body_mut().read_to_string().expect("the answer is text");
-        (status, text)
-    }
+    /// Wait for the same filtered, decoded snapshot that the served catalog consumes.
+    fn wait_until_indexed(&self, pat: &str, names: &FixtureNames) {
+        use sutura_catalog_datahub::http::{
+            DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds, build_dataset_query,
+        };
+        use sutura_domain::identity::Secret;
 
-    /// Blocks until every `wanted` urn appears on `entity`'s PAGED list - the SAME surface and
-    /// query shape `sutura_catalog_datahub::http::HttpAspectReader::fetch` reads at boot, not a
-    /// read-by-urn - or panics naming what the index never caught up on.
-    ///
-    /// **Why this exists at all.** [`Self::provision`]'s writes above are synchronous
-    /// (`async=false`, every one asserted `200`), but the surface a served deployment reads to
-    /// build its catalog is search-backed and therefore only eventually consistent with those
-    /// writes - `crates/sutura-catalog-datahub/tests/provisioned.rs`'s
-    /// `one_response_carries_both` measured the same gap on a by-urn read vs. a paged one. A
-    /// served boot that starts the instant `provision` returns races that index: on a
-    /// sufficiently fast machine the race is always won, which is why this was GREEN locally and
-    /// refused at boot only on a slower hosted runner ("metrics declares kinds its own content
-    /// does not supply" - `Structure`/`Relationships` declared unconditionally by
-    /// `DataHubCatalog::capabilities`, absent because the paged reads that populate them raced
-    /// ahead of the index). This closes that race with a real check on the property the served
-    /// process depends on - never a sleep.
-    fn wait_until_indexed(&self, pat: &str, entity: &str, aspects: &[&str], wanted: &[String]) {
-        let query = aspects
-            .iter()
-            .map(|aspect| format!("aspects={aspect}"))
-            .collect::<Vec<_>>()
-            .join("&");
-        let path = format!("openapi/v3/entity/{entity}?{query}&count=1000");
+        let query = build_dataset_query(&["bigquery"], &[], &[], &[], &[], &[], &[])
+            .expect("the served fixture's platform query is valid");
+        let reader = HttpAspectReader::new(
+            Endpoint::parse(&format!("http://{}", self.endpoint)).expect("the tier endpoint parses"),
+            DEPLOYMENT_PROPERTY.to_owned(),
+            Secret::new(pat),
+            ReadBounds::parse(DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES).expect("default bounds"),
+            None,
+        )
+        .with_dataset_query(query);
+        let expected = [
+            Self::dataset_urn(&names.table(&names.orders)),
+            Self::dataset_urn(&names.table(&names.customers)),
+        ];
         let deadline = Instant::now() + INDEX_LAG_BUDGET;
         loop {
-            let (status, body) = self.get(&path, pat);
-            assert_eq!(status, 200, "the live DataHub answers the paged {entity} read: {body}");
-            let page: serde_json::Value = serde_json::from_str(&body).expect("the answer is json");
-            let entities = page["entities"].as_array().expect("the page lists entities");
-            let seen: Vec<&str> = entities.iter().filter_map(|item| item["urn"].as_str()).collect();
-            if wanted.iter().all(|want| {
-                entities.iter().any(|item| {
-                    item["urn"].as_str() == Some(want.as_str())
-                        && aspects
-                            .iter()
-                            .all(|aspect| item.get(*aspect).and_then(|value| value.get("value")).is_some())
-                })
-            }) {
+            let (snapshot, _) = reader.read_with_skips(false).expect("the fixture catalog can be read");
+            let datasets_ready = expected
+                .iter()
+                .all(|urn| snapshot.datasets().iter().any(|dataset| dataset.urn().as_str() == urn));
+            let relationship_ready = snapshot
+                .relationships()
+                .iter()
+                .any(|relation| relation.name() == names.relationship);
+            let metric_ready = snapshot
+                .metrics()
+                .iter()
+                .any(|metric| metric.name() == names.metric() && metric.sutura().is_some());
+            if datasets_ready && relationship_ready && metric_ready {
                 return;
             }
             assert!(
                 Instant::now() < deadline,
-                "the tier's {entity} list never indexed {wanted:?} with {aspects:?} within {INDEX_LAG_BUDGET:?} of \
-                 a synchronous write that already answered 200 - it had {seen:?}. Either the \
-                 search index is further behind than the ~2s this tier was measured at, or the \
-                 served binary's boot-time read races provisioning on this runner"
+                "the decoded fixture did not become ready: datasets={datasets_ready}, relationship={relationship_ready}, metric={metric_ready}"
             );
             std::thread::sleep(INDEX_POLL_INTERVAL);
         }
@@ -363,31 +345,7 @@ impl DatahubTier {
         );
         assert_eq!(status, 200, "the live DataHub rejects the certified metric document: {body}");
 
-        // Every write above answered `200` synchronously, but the served binary's boot-time
-        // catalog read pages the search-backed list surface, not these urns directly - wait for
-        // the SAME surface to catch up before handing control back to a caller about to boot
-        // that binary, so a slower (hosted) runner's index lag is a wait rather than a refusal.
-        self.wait_until_indexed(
-            &pat,
-            "dataset",
-            &["schemaMetadata", "datasetProperties"],
-            &[
-                Self::dataset_urn(&names.table(&names.orders)),
-                Self::dataset_urn(&names.table(&names.customers)),
-            ],
-        );
-        self.wait_until_indexed(
-            &pat,
-            "semanticModel",
-            &["semanticModelInfo"],
-            &[Self::relationship_urn(&names.relationship)],
-        );
-        self.wait_until_indexed(
-            &pat,
-            "metric",
-            &["metricInfo", "structuredProperties"],
-            &[Self::metric_urn(&names.orders, id)],
-        );
+        self.wait_until_indexed(&pat, names);
 
         println!(
             "e2e-datahub-adbc: provisioned the certified metric `{id}` under {DEPLOYMENT_PROPERTY} on {}",

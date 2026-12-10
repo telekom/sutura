@@ -122,7 +122,12 @@ pub(super) fn open_one_datahub_catalog(
         settings.exclude_urn_prefixes().to_vec(),
     )
     .map_err(|cause| format!("`catalogs.{}`'s scope filters: {cause}", settings.name()))?;
-    let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader)
+    let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader);
+    let reader = match settings.data_contract_property() {
+        Some(property) => reader.with_data_contract_property(property.clone()),
+        None => reader,
+    };
+    let reader = reader
         .with_view_facets(settings.view_facets())
         .with_dataset_query(dataset_query)
         .with_structured_properties(settings.structured_properties().cloned())

@@ -1,0 +1,6 @@
+---
+source: crates/sutura-app/tests/golden/catalog_search.rs
+expression: names.join("\n")
+---
+customers
+orders

@@ -23,6 +23,9 @@
 
 pub mod document;
 pub mod frontmatter;
+mod search;
+
+pub use search::search_loaded;
 
 use std::path::{Path, PathBuf};
 

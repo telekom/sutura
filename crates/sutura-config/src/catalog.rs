@@ -223,6 +223,7 @@ pub struct CatalogSettings {
     token_file: Option<PathBuf>,
     /// `catalog.kind: datahub` only - the deployment-chosen structured property name.
     metric_property: Option<String>,
+    data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     /// `DataHub` models are discoverable but cannot be planned for execution.
     metadata_only: bool,
     owners: OwnerPolicy,
@@ -357,6 +358,7 @@ impl CatalogSettings {
             endpoint: None,
             token_file: None,
             metric_property: None,
+            data_contract_property: None,
             metadata_only: false,
             owners: OwnerPolicy::Full,
             facets: FacetPolicy::ALL,
@@ -827,6 +829,18 @@ impl CatalogSettings {
     #[inline]
     pub fn metric_property(&self) -> Option<&str> {
         self.metric_property.as_deref()
+    }
+
+    /// Selects the dataset property that `has: data_contract` searches in `DataHub`.
+    #[must_use]
+    pub fn with_data_contract_property(mut self, name: Option<sutura_domain::catalog::StructuredPropertyName>) -> Self {
+        self.data_contract_property = name;
+        self
+    }
+
+    #[must_use]
+    pub const fn data_contract_property(&self) -> Option<&sutura_domain::catalog::StructuredPropertyName> {
+        self.data_contract_property.as_ref()
     }
 
     /// The declared read deadline in seconds, or `None` to use the reader's own recommended
