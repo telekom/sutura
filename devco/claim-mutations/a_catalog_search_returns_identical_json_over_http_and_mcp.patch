@@ -1,12 +1,10 @@
 Claim-Cell-File: crates/sutura-cli/tests/served/agent.rs
 --- a/crates/sutura-http/src/routes/v1/search.rs
 +++ b/crates/sutura-http/src/routes/v1/search.rs
-@@ -57,7 +57,7 @@
+@@ -129,5 +129,5 @@
+         result.omit_prose();
+     }
+     let body = serde_json::to_value(result).map_err(|_cause| crate::problem::Failure::Internal)?;
+-    Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], axum::Json(body)))
++    Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], axum::Json(serde_json::json!({"page": body}))))
  }
-
- #[utoipa::path(
--    post, path = "/catalog/search", operation_id = "search_catalog", tag = "catalog",
-+    post, path = "/catalog/search-disabled", operation_id = "search_catalog", tag = "catalog",
-     request_body = SearchArgs,
-     responses(
-         (status = 200, description = "Catalog search page. not_loaded counts unmapped native rows scanned for this page, excluding hidden loaded rows.", body = serde_json::Value),
