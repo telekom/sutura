@@ -570,6 +570,29 @@ fn a_catalog_search_returns_identical_json_over_http_and_mcp() {
     assert_eq!(over_http.body, text);
     assert!(over_http.json()["hits"].as_array().is_some_and(|hits| !hits.is_empty()));
 
+    for (query, expected_hit) in [("subscriptions", true), ("ubscription", false)] {
+        let args = serde_json::json!({"query": query, "limit": 10});
+        let http = served.post("/v1/catalog/search", None, &args.to_string());
+        assert_eq!(http.status, 200, "{}", http.body);
+        let call = serde_json::json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": {"name": "search_catalog", "arguments": args}
+        });
+        let mcp = served.mcp(None, &call.to_string()).json();
+        let text = mcp["result"]["content"][0]["text"].as_str().expect("search result text");
+        assert_eq!(http.body, text);
+        let page = http.json();
+        let hits = page["hits"].as_array().expect("hits");
+        if expected_hit {
+            assert!(
+                hits.iter()
+                    .any(|hit| hit["hit"]["name"] == "subscriptions" && hit["hit"]["score"].is_number())
+            );
+        } else {
+            assert_eq!(hits.len(), 0, "{page}");
+        }
+    }
+
     let first = served
         .post("/v1/catalog/search", None, &serde_json::json!({"limit": 1}).to_string())
         .json();
