@@ -85,3 +85,4 @@ crates/sutura-cli/tests/served/native_oracle_dictionary/relationships.rs::served
 crates/sutura-catalog-rdbms/tests/oracle_provisioned.rs::documented_oracle_relationships_load_from_a_bounded_second_view
 crates/sutura-cli/tests/served/native_oracle_dictionary/descriptions.rs::a_served_oracle_dictionary_layers_a_separate_read_only_description_table
 crates/sutura-catalog-rdbms/tests/oracle_provisioned.rs::oracle_uniqueness_checks_retry_every_target_until_the_complete_read_succeeds
+crates/sutura-catalog-datahub/tests/provisioned/search_live.rs::native_search_filters_loaded_dataset_subtype_labels

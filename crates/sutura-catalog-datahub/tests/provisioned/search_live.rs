@@ -358,6 +358,104 @@ fn assert_platform_table_filters(
     assert_eq!(urn, bare, "bare and URN platform filters select the same models");
 }
 
+#[test]
+#[ignore = "needs `just datahub-acceptance`"]
+fn native_search_filters_loaded_dataset_subtype_labels() {
+    use sutura_domain::catalog::CatalogSearchSubtype;
+    let Some(endpoint) = endpoint() else { return };
+    let client = agent(false);
+    let fixtures = [
+        ("catalog_subtype_topic", "Topic", CatalogSearchSubtype::Topic),
+        ("catalog_subtype_container", "Container", CatalogSearchSubtype::Container),
+        ("catalog_subtype_file", "File", CatalogSearchSubtype::File),
+        ("catalog_subtype_other", "CustomLabel", CatalogSearchSubtype::Other),
+    ];
+    for (name, label, _) in fixtures {
+        seed_dataset(&client, &endpoint, name, None);
+        mark_subtype(&client, &endpoint, name, label);
+    }
+    let source = SourceName::parse("local").expect("source");
+    let reader = HttpAspectReader::new(
+        Endpoint::parse(&format!("http://{endpoint}")).expect("endpoint"),
+        METRIC_PROPERTY.into(),
+        Secret::new(pat()),
+        ReadBounds::parse(30, 1 << 20).expect("bounds"),
+        None,
+    );
+    let catalog = DataHubCatalog::new(
+        source.clone(),
+        DefinitionVersion::parse("search-test").expect("version"),
+        [(String::from("bigquery"), source)].into(),
+        reader,
+    );
+    let mut captured = None;
+    for _ in 0..30 {
+        let bundle = catalog.load().expect("catalog loads");
+        let models: Vec<_> = fixtures
+            .iter()
+            .filter_map(|(name, label, subtype)| {
+                bundle
+                    .definitions()
+                    .models()
+                    .values()
+                    .find(|model| model.table_name().as_str() == *name)
+                    .filter(|model| {
+                        model
+                            .view_facets()
+                            .subtypes()
+                            .first()
+                            .is_some_and(|loaded| loaded.eq_ignore_ascii_case(label))
+                    })
+                    .map(|model| (model.name().clone(), *subtype))
+            })
+            .collect();
+        if models.len() == fixtures.len() {
+            captured = Some(models);
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let models = captured.expect("loaded datasets retain their seeded subtype labels");
+    let provider = catalog.search_provider().expect("search provider");
+    let visible: Vec<_> = models.iter().map(|(name, _)| name.clone()).collect();
+    for (name, subtype) in &models {
+        let request = CatalogSearchRequest::new(
+            Some("search_marker".into()),
+            CatalogSearchFilter::new(Some(*subtype), None, None, None),
+            10,
+            None,
+            visible.clone(),
+        )
+        .expect("request");
+        let mut found = false;
+        for _ in 0..30 {
+            let page = provider
+                .search(
+                    &request,
+                    Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget")),
+                )
+                .expect("search");
+            if page.hits().iter().any(|hit| hit.name() == name) {
+                found = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert!(found, "seeded dataset subtype {subtype:?} must be searchable");
+    }
+}
+
+fn mark_subtype(client: &ureq::Agent, endpoint: &str, name: &str, label: &str) {
+    let urn = format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,{name},PROD)");
+    let body = serde_json::json!([{ "urn": urn, "subTypes": {"value": {"typeNames": [label]}} }]);
+    let (status, response) = send(
+        client,
+        &format!("http://{endpoint}/openapi/v3/entity/dataset?async=false"),
+        Some(&body),
+    );
+    assert_eq!(status, 200, "the subtype fixture is accepted: {response}");
+}
+
 fn mark_as_view(client: &ureq::Agent, endpoint: &str, name: &str) {
     let urn = format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,{name},PROD)");
     let body = serde_json::json!([{
