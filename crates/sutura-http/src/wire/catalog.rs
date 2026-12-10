@@ -10,7 +10,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use sutura_app::catalog_budget::{
-    MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, MalformedNamesCursor, NamesCursor, fill_to_budget, omission_reserve,
+    MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, MalformedNamesCursor, fill_to_budget, omission_reserve,
 };
 use sutura_app::prompt::CatalogProse;
 use sutura_domain::catalog::{Lineage, Siblings};
@@ -119,22 +119,25 @@ pub struct MetricNameBody {
     model: String,
 }
 
-/// `GET /catalog?names=true`'s answer: a names-only, paged index of every metric this caller may
-/// see, closing the same gap [`CatalogBody::omitted_metrics`] leaves once it crosses
-/// [`MAX_OMITTED_NAMES`] - the HTTP-side mirror of `sutura-mcp`'s `describe_catalog(names: true)`
-/// (`github.com/telekom/sutura#2083`). No physical-schema half: this transport carries no model
-/// detail at all, so there is nothing for a model-names half to page through here.
+/// One model's name and table in the names-only index.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct ModelNameBody {
+    name: String,
+    table: String,
+}
+
+/// `GET /catalog?names=true`'s answer: a names-only, paged index of every model and metric this
+/// caller may see, matching `sutura-mcp`'s `describe_catalog(names: true)`.
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 pub struct CatalogNamesBody {
     provenance: ProvenanceBody,
-    /// This page's metric names, in the same order [`CatalogBody::metrics`] would list them - a
-    /// `BTreeMap` walk, so repeating `after` from one page always means the same resume point.
+    /// Model names are emitted first, in `BTreeMap` order, and share the same cursor and byte bound
+    /// with the metric names that follow.
+    model_names: Vec<ModelNameBody>,
     metric_names: Vec<MetricNameBody>,
-    /// The cursor to pass as `?after=` to continue this index - absent once every metric name
-    /// matching `model_prefix` (if any) has been returned. The same `metric:<name>` wire form
-    /// `sutura-mcp`'s `NamesCursor` round-trips - this transport carries no model-names half, so only
-    /// that one variant is ever produced or accepted here, but a cursor is not this route's own
-    /// format to invent (`github.com/telekom/sutura#2083` round 4).
+    /// The cursor to pass as `?after=` to continue this index - absent once every matching model
+    /// and metric name has been returned. It uses `model:<name>` for the model half and
+    /// `metric:<name>` for the metric half, matching `sutura-mcp`.
     #[serde(skip_serializing_if = "Option::is_none")]
     next: Option<String>,
 }
@@ -142,58 +145,31 @@ pub struct CatalogNamesBody {
 /// The real worst-case byte cost of this body's fixed envelope - the provenance plus a `next` cursor
 /// at [`sutura_domain::model::MAX_IDENTIFIER_LEN`], measured by serializing an actual empty-entries
 /// skeleton rather than guessed, since a guess drifts the moment this shape changes.
-fn envelope_reserve(view: &ScopedView<'_>) -> usize {
-    let skeleton = CatalogNamesBody {
-        provenance: bundle_body(view.pinned()),
-        metric_names: Vec::new(),
-        next: Some(NamesCursor::Metric("a".repeat(sutura_domain::model::MAX_IDENTIFIER_LEN)).to_string()),
-    };
-    serde_json::to_vec(&skeleton).map_or(0, |bytes| bytes.len())
-}
-
 impl CatalogNamesBody {
-    /// `after`, when given, must be a `metric:<name>` cursor this index itself returned - the same
-    /// [`NamesCursor`] wire form `sutura-mcp`'s mirror index uses, refused the same
-    /// [`MalformedNamesCursor`] way. This transport has no model-names half to page, so `model:` is
-    /// refused here exactly as any other malformed shape is.
+    /// `after`, when given, must be a cursor this index returned. It uses the same sequential model
+    /// then metric walk and [`sutura_app::catalog_budget::NamesCursor`] wire form as `sutura-mcp`.
     pub fn of(view: &ScopedView<'_>, after: Option<&str>, model_prefix: Option<&str>) -> Result<Self, MalformedNamesCursor> {
-        let after_name = after
-            .map(|raw| match NamesCursor::parse(raw)? {
-                NamesCursor::Metric(name) => Ok(name),
-                NamesCursor::Model(_) => Err(MalformedNamesCursor),
-            })
-            .transpose()?;
-        let provenance = bundle_body(view.pinned());
-        let budget = MAX_CATALOG_LISTING_BYTES.saturating_sub(envelope_reserve(view));
-        let candidates = view
-            .metrics()
-            .filter(|m| model_prefix.is_none_or(|prefix| m.model().as_str().starts_with(prefix)));
-        let cost = |m: &&sutura_domain::catalog::Metric| {
-            let entry = MetricNameBody {
-                name: String::from(m.name().as_str()),
-                model: String::from(m.model().as_str()),
-            };
-            serde_json::to_vec(&entry).map_or(0, |bytes| bytes.len()) + 1
-        };
-        let (page, next) = sutura_app::catalog_budget::paged_names(
-            candidates,
-            after_name.as_deref().filter(|name| !name.is_empty()),
-            None,
-            budget,
-            cost,
-            |m| m.name().as_str(),
-        );
-        let metric_names = page
+        let (model_page, metric_page, next) =
+            sutura_app::catalog_budget::names_index_page(view.models(), view.metrics(), after, model_prefix)?;
+        let model_names = model_page
             .into_iter()
-            .map(|m| MetricNameBody {
-                name: String::from(m.name().as_str()),
-                model: String::from(m.model().as_str()),
+            .map(|model| ModelNameBody {
+                name: String::from(model.name().as_str()),
+                table: model.table().to_string(),
+            })
+            .collect();
+        let metric_names = metric_page
+            .into_iter()
+            .map(|metric| MetricNameBody {
+                name: String::from(metric.name().as_str()),
+                model: String::from(metric.model().as_str()),
             })
             .collect();
         Ok(Self {
-            provenance,
+            provenance: bundle_body(view.pinned()),
+            model_names,
             metric_names,
-            next: next.map(|name| NamesCursor::Metric(name).to_string()),
+            next: next.map(|cursor| cursor.to_string()),
         })
     }
 }

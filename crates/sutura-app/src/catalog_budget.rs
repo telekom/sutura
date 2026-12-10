@@ -88,6 +88,107 @@ pub fn fill_to_budget<T, N>(
 /// name needs and sidesteps this ordering entirely.
 pub const MAX_CATALOG_LISTING_BYTES: usize = 128 * 1024;
 
+/// Shared byte allowance for the names-index envelope.
+///
+/// Entry costs include both MCP representations so transports page the same entries.
+pub const NAMES_INDEX_ENVELOPE_RESERVE: usize = 2048;
+
+fn json_string_content_len(value: &str) -> usize {
+    value
+        .chars()
+        .map(|character| match character {
+            '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+            character if character <= '\u{1f}' => 6,
+            character => character.len_utf8(),
+        })
+        .sum()
+}
+
+/// One shared page policy for the HTTP and agent-facing names indexes.
+pub type NamesIndexPage<'a> = (
+    Vec<&'a sutura_domain::catalog::Model>,
+    Vec<&'a sutura_domain::catalog::Metric>,
+    Option<NamesCursor>,
+);
+
+/// Applies the common names-index cursor and byte-budget rules.
+pub fn names_index_page<'a>(
+    models: impl Iterator<Item = &'a sutura_domain::catalog::Model>,
+    metrics: impl Iterator<Item = &'a sutura_domain::catalog::Metric>,
+    after: Option<&str>,
+    model_prefix: Option<&str>,
+) -> Result<NamesIndexPage<'a>, MalformedNamesCursor> {
+    let cursor = after.map(NamesCursor::parse).transpose()?;
+    let budget = MAX_CATALOG_LISTING_BYTES.saturating_sub(NAMES_INDEX_ENVELOPE_RESERVE);
+    let model_after = match &cursor {
+        Some(NamesCursor::Model(name)) => Some(name.as_str()),
+        _ => None,
+    };
+    let walk_models = !matches!(&cursor, Some(NamesCursor::Metric(_)));
+    let candidates = if walk_models {
+        models
+            .filter(|model| model_prefix.is_none_or(|prefix| model.name().as_str().starts_with(prefix)))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let model_cost = |model: &&sutura_domain::catalog::Model| {
+        let name = model.name().as_str();
+        let table = model.table().to_string();
+        let structured = 23 + json_string_content_len(name) + json_string_content_len(&table);
+        let table_text_len = if model.metadata_name().is_some() {
+            format!("{table:?}").len()
+        } else {
+            table.len()
+        };
+        structured + name.len() + table_text_len + 12
+    };
+    let (model_page, models_next) = paged_names(candidates.into_iter(), model_after, None, budget, model_cost, |model| {
+        model.name().as_str()
+    });
+    let models_spent = model_page.iter().map(model_cost).sum::<usize>();
+    let metric_after = match &cursor {
+        Some(NamesCursor::Metric(name)) => Some(name.as_str()),
+        _ => None,
+    };
+    let metric_candidates = if models_next.is_none() {
+        metrics
+            .filter(|metric| model_prefix.is_none_or(|prefix| metric.model().as_str().starts_with(prefix)))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let metric_cost = |metric: &&sutura_domain::catalog::Metric| {
+        let name = metric.name().as_str();
+        let model = metric.model().as_str();
+        let structured = 23 + json_string_content_len(name) + json_string_content_len(model);
+        structured + name.len() + model.len() + 12
+    };
+    let metric_budget = budget.saturating_sub(models_spent);
+    let first_metric_does_not_fit = models_spent > 0
+        && metric_candidates
+            .first()
+            .is_some_and(|metric| metric_cost(metric) > metric_budget);
+    let (metric_page, metrics_next) = if first_metric_does_not_fit {
+        (Vec::new(), Some(String::new()))
+    } else {
+        paged_names(
+            metric_candidates.into_iter(),
+            metric_after,
+            None,
+            metric_budget,
+            metric_cost,
+            |metric| metric.name().as_str(),
+        )
+    };
+    let next = match (models_next, metrics_next) {
+        (Some(name), _) => Some(NamesCursor::Model(name)),
+        (None, Some(name)) => Some(NamesCursor::Metric(name)),
+        (None, None) => None,
+    };
+    Ok((model_page, metric_page, next))
+}
+
 /// How many omitted names a listing keeps before it stops naming them and states the count instead.
 pub const MAX_OMITTED_NAMES: usize = 200;
 
