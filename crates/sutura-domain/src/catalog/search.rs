@@ -442,8 +442,8 @@ pub trait CatalogSearch: Send + Sync {
     }
 
     /// Caller-visible values for filter validation, independent of current matches or cursor.
-    fn known_filter_values(&self, _request: &CatalogSearchRequest, _field: &'static str) -> Vec<String> {
-        Vec::new()
+    fn known_filter_values(&self, _request: &CatalogSearchRequest, _field: &'static str) -> Option<Vec<String>> {
+        None
     }
 
     /// Distinct caller-visible loaded models on the requested platform, independent of query matches.

@@ -35,6 +35,7 @@ fn a_zero_hit_provider_does_not_cancel_a_platform_known_by_another_provider() {
     super::retain_valid_filter_refusals(
         vec![(String::from("unknown"), "platform", vec![String::from("hive")])],
         BTreeSet::from([String::from("oracle")]),
+        true,
         &request,
         &mut active,
         &mut pages,
@@ -43,6 +44,40 @@ fn a_zero_hit_provider_does_not_cancel_a_platform_known_by_another_provider() {
     assert!(active.is_empty());
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].1.facets(), &CatalogSearchFacetCounts::default());
+}
+
+#[test]
+fn an_unsupported_inventory_does_not_veto_a_mixed_provider_filter() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let request = CatalogSearchRequest::new(
+        None,
+        CatalogSearchFilter::new(None, Some("markdown".into()), None, None),
+        10,
+        None,
+        vec![sutura_domain::model::ModelName::parse("visible").unwrap()],
+    )
+    .unwrap();
+    let mut active = BTreeMap::from([
+        (String::from("datahub"), Some(String::from("next"))),
+        (String::from("local"), Some(String::from("next-local"))),
+    ]);
+    let mut pages = Vec::new();
+    super::retain_valid_filter_refusals(
+        vec![(String::from("datahub"), "platform", vec![String::from("hive")])],
+        BTreeSet::new(),
+        false,
+        &request,
+        &mut active,
+        &mut pages,
+    )
+    .unwrap();
+
+    assert_eq!(
+        active,
+        BTreeMap::from([(String::from("local"), Some(String::from("next-local")))])
+    );
+    assert_eq!(pages.len(), 1, "the locally unsupported provider contributes an empty page");
 }
 
 struct Fake(bool);
