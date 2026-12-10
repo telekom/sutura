@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-app/src/catalog_search.rs
+--- a/crates/sutura-app/src/catalog_search.rs
++++ b/crates/sutura-app/src/catalog_search.rs
+@@ -302,7 +302,7 @@
+         None,
+         visible,
+     )?;
+-    let identities = ownership.scoped_selected(view, precedence, &names);
++    let identities = scoped;
+     let provider_visibility: Vec<_> = names
+         .iter()
+         .map(|name| (name.clone(), identities.visible_for(name)))

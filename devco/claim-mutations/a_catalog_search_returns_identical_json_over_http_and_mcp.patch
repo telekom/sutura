@@ -1,11 +1,12 @@
 Claim-Cell-File: crates/sutura-cli/tests/served/agent.rs
-diff --git a/crates/sutura-http/src/routes/v1.rs b/crates/sutura-http/src/routes/v1.rs
-index 9df4421b5..331c33804 100644
---- a/crates/sutura-http/src/routes/v1.rs
-+++ b/crates/sutura-http/src/routes/v1.rs
-@@ -43,5 +43,4 @@ pub(crate) fn openapi_router() -> OpenApiRouter<ServiceState> {
-         // gap in the document.
-         .routes(routes!(catalog::catalog))
--        .routes(routes!(search::search))
-         .routes(routes!(query::ask))
-         .routes(routes!(run_sql::run_sql))
+--- a/crates/sutura-http/src/routes/v1/search.rs
++++ b/crates/sutura-http/src/routes/v1/search.rs
+@@ -57,7 +57,7 @@
+ }
+
+ #[utoipa::path(
+-    post, path = "/catalog/search", operation_id = "search_catalog", tag = "catalog",
++    post, path = "/catalog/search-disabled", operation_id = "search_catalog", tag = "catalog",
+     request_body = SearchArgs,
+     responses(
+         (status = 200, description = "Catalog search page. not_loaded counts unmapped native rows scanned for this page, excluding hidden loaded rows.", body = serde_json::Value),
