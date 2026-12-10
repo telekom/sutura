@@ -68,6 +68,7 @@ struct EmptyModelPrefix;
 /// catalog", which is the wrong answer to a narrower question the caller thought they asked. Refused
 /// as `400` by `crate::problem::rejected_query`, the same door a malformed `model` already used.
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CatalogQuery {
     /// The model's canonical name or exact raw discovery dataset name. A model's own name takes
@@ -81,11 +82,11 @@ pub(crate) struct CatalogQuery {
     /// Narrows the listing, or the `names` index, to metrics whose `model` starts with this prefix.
     /// Mutually exclusive with `model` and `metric`. Refused if given empty.
     model_prefix: Option<String>,
-    /// `true` switches this route to a names-only, paged index of every visible metric - see
+    /// `true` switches this route to a names-only, paged index of every visible model and metric - see
     /// [`CatalogNamesBody`]. Mutually exclusive with `model` and `metric`.
     names: Option<bool>,
-    /// Resumes a `names=true` index strictly after this metric name - the `next` cursor a previous
-    /// `names=true` call returned. Refused unless `names` is also `true`.
+    /// Resumes a `names=true` index strictly after the cursor a previous call returned. The cursor
+    /// identifies either the model or metric half. Refused unless `names` is also `true`.
     after: Option<String>,
 }
 

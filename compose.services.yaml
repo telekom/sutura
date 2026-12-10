@@ -585,7 +585,7 @@ services:
   # Docker Hub serves for the tag, read on the pin date), as `oracle` is: a permanent CI job earns a
   # pin a by-hand fixture does not. Re-pin when the tag moves.
   openmetadata-mysql:
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/openmetadata/db:1.13.6@sha256:4fdca3fb7ced05d04a0013b9e1d203669514e16baca572d51f7e0476f678afa4
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/openmetadata/db:1.12.15@sha256:70246b35384e9831a02ec272366e19a9852d53a490006579b1cf5bb537fc1f8e
     profiles:
       - openmetadata
     hostname: om-mysql
@@ -622,7 +622,7 @@ services:
   # The migration job: it creates the schema and the search indices, then exits. The server gates on
   # it having exited SUCCESSFULLY, so a failed migration is a server that never starts.
   openmetadata-migrate:
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/openmetadata/server:1.13.6@sha256:a6505716f264ea54c1bbd3cc4a82ccf052e3b172ec53bd17a5271323f0e61bab
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/openmetadata/server:1.12.15@sha256:2a2451100156e76c1da4c7fb875cb7cb5f8f65ced8482ad146dcd516f72f573b
     profiles:
       - openmetadata
     hostname: openmetadata-migrate
@@ -645,7 +645,7 @@ services:
     #   `nix/postgres-tier.nix`'s shape. Until then the instance is reached by the `ci-openmetadata-tier`
     #   CI job (`ci.yml`) through `nix run .#openmetadata-acceptance`, and NO nix check covers it:
     #   a green `just validate` says nothing about a live OpenMetadata.
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/openmetadata/server:1.13.6@sha256:a6505716f264ea54c1bbd3cc4a82ccf052e3b172ec53bd17a5271323f0e61bab
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/openmetadata/server:1.12.15@sha256:2a2451100156e76c1da4c7fb875cb7cb5f8f65ced8482ad146dcd516f72f573b
     profiles:
       - openmetadata
     hostname: openmetadata

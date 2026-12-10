@@ -258,11 +258,6 @@ mod tests {
         Nullable,
         /// A constraint has no name on the wire, so the reader synthesises `<origin>_<column>_fk`.
         RelationshipName,
-        /// Prose: the server HTML-escapes a backtick (`&#96;`) and an apostrophe (`&#39;`) in a MODEL's
-        /// description, and the reader returns the stored text. Measured on the pinned release: a
-        /// column's description keeps its apostrophe, and no golden column prose holds a backtick;
-        /// whether any other character is escaped is not measured.
-        DescriptionEscaping,
         /// A compound primary key: provisioned as a table-level `PRIMARY_KEY` constraint, which the
         /// reader does not read. Measured on the pinned release: the server refuses two columns each
         /// tagged `PRIMARY_KEY`, so the table-level constraint is the only wire form.
@@ -280,10 +275,10 @@ mod tests {
         Knowledge,
     }
 
-    const NOT_CARRIED: [NotCarried; 8] = [
+    // OpenMetadata 1.12.15 preserves the golden model prose, including backticks and apostrophes.
+    const NOT_CARRIED: [NotCarried; 7] = [
         NotCarried::Table,
         NotCarried::Nullable,
-        NotCarried::DescriptionEscaping,
         NotCarried::CompoundPrimaryKey,
         NotCarried::RelationshipName,
         NotCarried::Relationship("usage_subscription"),
@@ -294,15 +289,6 @@ mod tests {
     /// What the reader names a foreign key it harvests: `harvest_relationship`'s own `format!`.
     fn synthesised(origin_model: &str, origin_column: &str) -> String {
         format!("{origin_model}_{origin_column}_fk")
-    }
-
-    fn needs_escaping(prose: &str) -> bool {
-        prose.contains(['`', '\''])
-    }
-
-    /// The server's own spelling of `prose`, for the two characters measured.
-    fn escaped(prose: &str) -> String {
-        prose.replace('`', "&#96;").replace('\'', "&#39;")
     }
 
     fn one_key(relationship: &Relationship) -> Option<(&str, &str)> {
@@ -327,7 +313,6 @@ mod tests {
                     .values()
                     .flat_map(Model::columns)
                     .any(|column| column.nullable().is_some()),
-                Self::DescriptionEscaping => definitions.models().values().any(|model| needs_escaping(model.description())),
                 Self::CompoundPrimaryKey => definitions.models().values().any(|model| model.primary_key().len() > 1),
                 Self::RelationshipName => definitions.relationships().values().any(|relationship| {
                     one_key(relationship).is_some_and(|(origin, _)| {
@@ -381,12 +366,7 @@ mod tests {
                     model.source().cloned().expect("provisioned model is source-bound"),
                     table,
                     columns,
-                    Description::parse(&if rows.contains(&NotCarried::DescriptionEscaping) {
-                        escaped(model.description())
-                    } else {
-                        model.description().to_owned()
-                    })
-                    .expect("the golden model prose parses"),
+                    Description::parse(model.description()).expect("the golden model prose parses"),
                 )
                 .with_primary_key(
                     model

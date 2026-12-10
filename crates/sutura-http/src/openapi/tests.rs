@@ -36,6 +36,31 @@ fn the_document_describes_every_governed_route_when_every_switch_is_on() {
     }
 }
 
+#[test]
+fn the_catalog_document_places_the_names_query_and_both_response_shapes_on_its_route() {
+    let rendered = document_json(true).expect("the document serializes");
+    let parsed: serde_json::Value = serde_json::from_str(&rendered).expect("the document is JSON");
+    let catalog = &parsed["paths"][format!("{API_V1_PREFIX}{}", base_paths::CATALOG)]["get"];
+    let parameters = catalog["parameters"].as_array().expect("catalog query parameters are listed");
+    for name in ["model", "metric", "model_prefix", "names", "after"] {
+        assert!(
+            parameters
+                .iter()
+                .any(|parameter| parameter["name"] == name && parameter["in"] == "query"),
+            "GET catalog does not locate {name} in its query parameters: {parameters:?}"
+        );
+    }
+    let schemas = &catalog["responses"]["200"]["content"]["application/json"]["schema"]["oneOf"];
+    for schema in ["CatalogBody", "CatalogNamesBody"] {
+        assert!(
+            schemas.as_array().is_some_and(|schemas| schemas
+                .iter()
+                .any(|candidate| candidate["$ref"] == format!("#/components/schemas/{schema}"))),
+            "GET catalog 200 response does not include {schema}: {schemas}"
+        );
+    }
+}
+
 /// `#666`'s review, finding 2: an off deployment does not document a route every caller gets
 /// `403` from forever - the same absence `sutura_mcp`'s `tools/list` gives the raw tool when a
 /// deployment never turned it on.
