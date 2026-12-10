@@ -376,13 +376,13 @@ pub struct DataHubCatalog<R> {
 
 #[cfg(feature = "http")]
 #[derive(Debug, Clone)]
-struct LoadedSearchModel {
+pub(crate) struct LoadedSearchModel {
     name: ModelName,
     summary: String,
     facets: http::search::LoadedFacets,
 }
 #[cfg(feature = "http")]
-type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
+pub(crate) type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
 
 /// Bundle content and dropped rows.
 type AssembledOutcome = Result<(Content, LoadReport), DataHubError>;
@@ -921,64 +921,9 @@ where
 }
 
 #[cfg(feature = "http")]
-impl CatalogSearch for DataHubCatalog<http::HttpAspectReader> {
-    type Error = DataHubSearchError;
-
-    fn search(
-        &self,
-        request: &CatalogSearchRequest,
-        deadline: sutura_domain::warehouse::deadline::Deadline,
-    ) -> Result<CatalogSearchPage, Self::Error> {
-        self.search_provider()?.search(request, deadline)
-    }
-}
-
+mod search_provider;
 #[cfg(feature = "http")]
-#[derive(Debug, thiserror::Error)]
-pub enum DataHubSearchError {
-    #[error(transparent)]
-    Request(#[from] sutura_domain::catalog::CatalogSearchError),
-    #[error(transparent)]
-    Http(#[from] http::HttpReaderError),
-    #[error("catalog search requires a successful catalog load")]
-    NotLoaded,
-}
-
-#[cfg(feature = "http")]
-impl DataHubCatalog<http::HttpAspectReader> {
-    /// Freezes native search to the last successfully loaded set of exact dataset URNs.
-    pub fn search_provider(&self) -> Result<DataHubSearchProvider<http::HttpAspectReader>, DataHubSearchError> {
-        let loaded = self.loaded_search.read().clone().ok_or(DataHubSearchError::NotLoaded)?;
-        Ok(DataHubSearchProvider::from_loaded(self.reader.clone(), loaded))
-    }
-}
-
-#[cfg(feature = "http")]
-#[derive(Debug, Clone)]
-pub struct DataHubSearchProvider<R> {
-    reader: R,
-    loaded: Arc<LoadedSearchMap>,
-}
-
-#[cfg(feature = "http")]
-impl DataHubSearchProvider<http::HttpAspectReader> {
-    const fn from_loaded(reader: http::HttpAspectReader, loaded: Arc<LoadedSearchMap>) -> Self {
-        Self { reader, loaded }
-    }
-}
-
-#[cfg(feature = "http")]
-impl CatalogSearch for DataHubSearchProvider<http::HttpAspectReader> {
-    type Error = DataHubSearchError;
-
-    fn search(
-        &self,
-        request: &CatalogSearchRequest,
-        deadline: sutura_domain::warehouse::deadline::Deadline,
-    ) -> Result<CatalogSearchPage, Self::Error> {
-        http::search::search(&self.reader, request, deadline, &self.loaded).map_err(DataHubSearchError::from)
-    }
-}
+pub use search_provider::{DataHubSearchError, DataHubSearchProvider};
 
 #[cfg(test)]
 mod tests;
