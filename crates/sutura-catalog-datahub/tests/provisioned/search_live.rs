@@ -6,6 +6,7 @@ use sutura_catalog_datahub::DataHubCatalog;
 use sutura_catalog_datahub::http::{Endpoint, HttpAspectReader, ReadBounds};
 use sutura_domain::catalog::{
     CatalogSearch as _, CatalogSearchFacet, CatalogSearchFilter, CatalogSearchRequest, StructuredPropertyName,
+    StructuredPropertyPolicy,
 };
 use sutura_domain::identity::Secret;
 use sutura_domain::model::SourceName;
@@ -27,7 +28,7 @@ fn native_search_filters_on_the_configured_structured_property() {
         "urn": property_urn,
         "propertyDefinition": { "value": {
             "qualifiedName": CONTRACT_PROPERTY,
-            "displayName": CONTRACT_PROPERTY,
+            "displayName": "Dataset contract marker",
             "valueType": "urn:li:dataType:datahub.string",
             "cardinality": "SINGLE",
             "entityTypes": ["urn:li:entityType:datahub.metric", "urn:li:entityType:datahub.dataset"],
@@ -52,7 +53,8 @@ fn native_search_filters_on_the_configured_structured_property() {
         ReadBounds::parse(30, 1 << 20).expect("bounded reader"),
         None,
     )
-    .with_data_contract_property(StructuredPropertyName::parse(CONTRACT_PROPERTY).expect("valid property name"));
+    .with_data_contract_property(StructuredPropertyName::parse(CONTRACT_PROPERTY).expect("valid property name"))
+    .with_structured_properties(Some(StructuredPropertyPolicy::default()));
     let catalog = DataHubCatalog::new(
         source.clone(),
         DefinitionVersion::parse("search-test").expect("version"),
@@ -83,35 +85,89 @@ fn native_search_filters_on_the_configured_structured_property() {
     };
     assert_ne!(target_urn, excluded_urn);
     let visible = vec![target.clone(), excluded.clone()];
-    let request = CatalogSearchRequest::new(
-        None,
-        CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::DataContract)),
+    let provider = catalog.search_provider().expect("successful load enables frozen search");
+    let unfiltered = CatalogSearchRequest::new(
+        Some("search_marker".into()),
+        CatalogSearchFilter::default(),
         10,
         None,
-        visible,
+        visible.clone(),
     )
     .expect("bounded search request");
-    let provider = catalog.search_provider().expect("successful load enables frozen search");
-    let mut matched = false;
+    let mut both_searchable = false;
     for _ in 0..30 {
-        let deadline = Deadline::opened_at(
-            Instant::now(),
-            Budget::parse(Duration::from_secs(5)).expect("positive budget"),
-        );
         let page = provider
-            .search(&request, deadline)
-            .expect("native structured-property filter succeeds");
-        assert!(
-            !page.hits().iter().any(|hit| hit.name() == &excluded),
-            "the unmarked control is excluded"
-        );
-        if page.hits().iter().any(|hit| hit.name() == &target) {
-            matched = true;
+            .search(
+                &unfiltered,
+                Deadline::opened_at(
+                    Instant::now(),
+                    Budget::parse(Duration::from_secs(5)).expect("positive budget"),
+                ),
+            )
+            .expect("native marker search succeeds");
+        if page.hits().iter().any(|hit| hit.name() == &target) && page.hits().iter().any(|hit| hit.name() == &excluded) {
+            both_searchable = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    assert!(matched, "the marked dataset becomes searchable within the bounded wait");
+    assert!(
+        both_searchable,
+        "both controls match the same indexed marker without the contract filter"
+    );
+
+    let filter = CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::DataContract));
+    let mut matched_contract = false;
+    for _ in 0..30 {
+        let mut after = None;
+        let mut names = Vec::new();
+        let mut contract_count = 0;
+        let mut complete = false;
+        for _ in 0..10 {
+            let request = CatalogSearchRequest::new(
+                Some("search_marker".into()),
+                filter.clone(),
+                1,
+                after.clone(),
+                visible.clone(),
+            )
+            .expect("bounded search request");
+            let page = provider
+                .search(
+                    &request,
+                    Deadline::opened_at(
+                        Instant::now(),
+                        Budget::parse(Duration::from_secs(5)).expect("positive budget"),
+                    ),
+                )
+                .expect("native structured-property filter succeeds");
+            assert!(
+                !page.hits().iter().any(|hit| hit.name() == &excluded),
+                "the searchable unmarked control is excluded"
+            );
+            names.extend(page.hits().iter().map(|hit| hit.name().clone()));
+            contract_count += page
+                .facets()
+                .has()
+                .get(&CatalogSearchFacet::DataContract)
+                .copied()
+                .unwrap_or(0);
+            if page.complete() {
+                complete = true;
+                break;
+            }
+            after = Some(page.after().expect("an incomplete page has a cursor").to_owned());
+        }
+        if complete && names == [target.clone()] && contract_count == 1 {
+            matched_contract = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert!(
+        matched_contract,
+        "exhaustion returns only the marked dataset and its scoped data-contract count is one"
+    );
 }
 
 #[test]
@@ -300,9 +356,9 @@ fn seed_dataset(client: &ureq::Agent, endpoint: &str, name: &str, property: Opti
             "created": {"time": 0, "actor": "urn:li:corpuser:datahub"},
             "lastModified": {"time": 0, "actor": "urn:li:corpuser:datahub"},
             "hash": "",
-            "platformSchema": {"otherSchema": {"rawSchema": "{}"}},
+            "platformSchema": {"com.linkedin.schema.OtherSchema": {"rawSchema": "{}"}},
             "fields": [{"fieldPath": "search_marker", "nullable": false,
-                "type": {"type": {"stringType": {}}}, "nativeDataType": "STRING", "recursive": false}],
+                "type": {"type": {"com.linkedin.schema.StringType": {}}}, "nativeDataType": "STRING", "recursive": false}],
         }},
     });
     if let Some(properties) = properties {

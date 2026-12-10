@@ -4,7 +4,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use sutura_domain::catalog::{
     CatalogSearchFacet, CatalogSearchFacetCounts, CatalogSearchFacetCoverage, CatalogSearchHit, CatalogSearchPage,
-    CatalogSearchRequest, CatalogSearchSubtype, StructuredPropertyName,
+    CatalogSearchRequest, CatalogSearchSubtype,
 };
 use sutura_domain::warehouse::deadline::Deadline;
 
@@ -34,11 +34,10 @@ pub(crate) struct LoadedFacets {
     platform: Option<String>,
     domains: Vec<String>,
     presence: Vec<CatalogSearchFacet>,
-    properties: Vec<StructuredPropertyName>,
 }
 
 impl LoadedFacets {
-    pub(crate) fn from_model(model: &sutura_domain::catalog::Model, platform: &str) -> Self {
+    pub(crate) fn from_model(model: &sutura_domain::catalog::Model, dataset: &crate::document::DatasetAspect) -> Self {
         use CatalogSearchFacet as Facet;
         let subtype = model
             .view_facets()
@@ -53,6 +52,7 @@ impl LoadedFacets {
                 _ => CatalogSearchSubtype::Other,
             });
         let presence = [
+            (Facet::DataContract, dataset.data_contract()),
             (Facet::ViewDefinition, model.view_facets().view().is_some()),
             (Facet::Lineage, !model.lineage().is_empty()),
             (Facet::ColumnLineage, !model.lineage().columns().is_empty()),
@@ -67,23 +67,14 @@ impl LoadedFacets {
         .collect();
         Self {
             subtype: Some(subtype),
-            platform: Some(platform.to_owned()),
+            platform: Some(dataset.platform().to_owned()),
             domains: model.facets().domains().to_vec(),
             presence,
-            properties: model
-                .structured_properties()
-                .iter()
-                .map(|property| property.name().clone())
-                .collect(),
         }
     }
 }
 
-fn scoped_hits_and_counts(
-    models: Vec<&LoadedSearchModel>,
-    contract: Option<&StructuredPropertyName>,
-    matched_contract_filter: bool,
-) -> (Vec<CatalogSearchHit>, CatalogSearchFacetCounts) {
+fn scoped_hits_and_counts(models: Vec<&LoadedSearchModel>) -> (Vec<CatalogSearchHit>, CatalogSearchFacetCounts) {
     let mut subtypes = BTreeMap::new();
     let mut platforms = BTreeMap::new();
     let mut domains = BTreeMap::new();
@@ -101,18 +92,14 @@ fn scoped_hits_and_counts(
             for domain in &facets.domains {
                 *domains.entry(domain.clone()).or_insert(0) += 1;
             }
-            let mut has = facets.presence.clone();
-            if matched_contract_filter || contract.is_some_and(|name| facets.properties.contains(name)) {
-                has.push(CatalogSearchFacet::DataContract);
-            }
-            for facet in &has {
+            for facet in &facets.presence {
                 *presence.entry(*facet).or_insert(0) += 1;
             }
             CatalogSearchHit::new(model.name.clone(), model.summary.clone()).with_facets(
                 facets.subtype,
                 facets.platform.clone(),
                 facets.domains.first().cloned(),
-                has,
+                facets.presence.clone(),
             )
         })
         .collect();
@@ -194,18 +181,14 @@ pub(crate) fn search(
             return Err(HttpReaderError::SearchResponse);
         }
         if hits.len() > hits_before_page || next.is_none() {
+            let complete = next.is_none();
+            let (hits, facets) = scoped_hits_and_counts(hits);
             if deadline.remaining_at(Instant::now()).is_none() {
                 return Err(HttpReaderError::DeadlineSpent {
                     entity: "search",
                     budget_seconds: deadline.budget().seconds(),
                 });
             }
-            let complete = next.is_none();
-            let (hits, facets) = scoped_hits_and_counts(
-                hits,
-                reader.data_contract_property.as_ref(),
-                request.filters().has() == Some(CatalogSearchFacet::DataContract),
-            );
             let coverage = if complete && request.after().is_none() {
                 CatalogSearchFacetCoverage::Complete
             } else {
@@ -243,8 +226,11 @@ fn filters(reader: &HttpAspectReader, request: &CatalogSearchRequest) -> Result<
                 .ok_or(HttpReaderError::UnsupportedSearchFacet { facet: "data contract" })?;
             let field = property.as_str().replace('.', "_");
             and.push(json!({"field": format!("structuredProperties.{field}.keyword"), "condition": "EXISTS"}));
-        } else {
-            and.push(json!({"field": facet_field(facet).ok_or(HttpReaderError::UnsupportedSearchFacet { facet: "data contract" })?, "condition": "EXISTS"}));
+        } else if facet == CatalogSearchFacet::ViewDefinition {
+            // ViewProperties indexes its required materialized flag alongside the stored SQL.
+            and.push(json!({"field": "materialized", "condition": "EXISTS"}));
+        } else if let Some(field) = boolean_facet_field(facet) {
+            and.push(json!({"field": field, "condition": "EQUAL", "values": ["true"]}));
         }
     }
     Ok(if and.is_empty() {
@@ -264,10 +250,9 @@ const fn subtype_name(value: CatalogSearchSubtype) -> &'static str {
         CatalogSearchSubtype::Other => "Other",
     }
 }
-const fn facet_field(value: CatalogSearchFacet) -> Option<&'static str> {
+const fn boolean_facet_field(value: CatalogSearchFacet) -> Option<&'static str> {
     match value {
-        CatalogSearchFacet::DataContract => None,
-        CatalogSearchFacet::ViewDefinition => Some("viewProperties"),
+        CatalogSearchFacet::DataContract | CatalogSearchFacet::ViewDefinition => None,
         CatalogSearchFacet::Lineage => Some("hasUpstreams"),
         CatalogSearchFacet::ColumnLineage => Some("hasFineGrainedUpstreams"),
         CatalogSearchFacet::Domain => Some("hasDomain"),
@@ -379,7 +364,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 super::filters(&reader, &request).unwrap(),
-                vec![json!({"and": [{"field": field, "condition": "EXISTS"}]})],
+                vec![json!({"and": [{"field": field, "condition": "EQUAL", "values": ["true"]}]})],
                 "the {facet:?} presence filter uses its indexed boolean field"
             );
         }

@@ -123,6 +123,8 @@ pub struct DatasetAspect {
     lineage: Lineage,
     siblings: Siblings,
     structured_properties: Vec<StructuredProperty>,
+    #[cfg(feature = "http")]
+    data_contract: bool,
 }
 
 impl DatasetAspect {
@@ -148,6 +150,8 @@ impl DatasetAspect {
             lineage: Lineage::default(),
             siblings: Siblings::default(),
             structured_properties: Vec::new(),
+            #[cfg(feature = "http")]
+            data_contract: false,
         }
     }
 
@@ -190,6 +194,17 @@ impl DatasetAspect {
     pub fn with_structured_properties(mut self, properties: Vec<StructuredProperty>) -> Self {
         self.structured_properties = properties;
         self
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) const fn with_data_contract(mut self, present: bool) -> Self {
+        self.data_contract = present;
+        self
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) const fn data_contract(&self) -> bool {
+        self.data_contract
     }
 
     #[cfg(feature = "http")]
@@ -340,6 +355,8 @@ impl<'de> Deserialize<'de> for DatasetAspect {
             lineage: Lineage::default(),
             siblings: Siblings::default(),
             structured_properties: raw.structured_properties,
+            #[cfg(feature = "http")]
+            data_contract: false,
         })
     }
 }
@@ -792,6 +809,8 @@ mod security_carve_out {
             lineage: _lineage,         // names of upstream models, descriptive only
             siblings: _siblings,       // names of sibling models, descriptive only
             structured_properties: _structured_properties, // catalog display text, not security-relevant
+            #[cfg(feature = "http")]
+                data_contract: _data_contract,
         } = aspect;
     }
 
