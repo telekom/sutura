@@ -2879,11 +2879,11 @@ as one sequential stream (every model, in order, then every metric) - narrowed t
 <code>model_prefix</code>, paged onward past <code>MAX_OMITTED_NAMES</code> with a single <code>after</code> cursor that each page
 returns, verbatim, to continue - so every visible model's and metric's name is reachable, eventually,
 with no cap on how many pages the whole walk takes (<code>github.com/telekom/sutura#2083</code>). <code>GET
-/v1/catalog?names=true</code> is the same index over HTTP, metric-only: it carries no model-names half
-(this transport carries no physical schema at all - see above), so <code>?after=</code> pages only the metric
-pool, as the one <code>metric:&lt;name&gt;</code> cursor form both transports' <code>next</code> returns and both transports'
-<code>after</code> accept verbatim; a malformed <code>after</code> - anything that is not a cursor this index itself
-returned - is refused as <code>400</code>, not read as "start from the beginning". Each omitted metric carries its model alongside it: the
+/v1/catalog?names=true</code> is the same index over HTTP: it carries model names and tables first,
+then metric names and their models, under the same byte accounting and one sequential cursor. The
+<code>model:&lt;name&gt;</code> cursor pages models; <code>metric:&lt;name&gt;</code> pages metrics. Both transports accept the cursor
+a previous page returned verbatim; a malformed <code>after</code> - anything that is not a cursor this index
+itself returned - is refused as <code>400</code>, not read as "start from the beginning". Each omitted metric carries its model alongside it: the
 agent tool's structured half and <code>GET /v1/catalog</code>'s body give this as a <code>{"metric": ..., "model":
 ...}</code> object per entry, and the two text renderings (the agent tool's text half, this prompt) give
 the same pair as <code>"&lt;metric&gt; (model &lt;model&gt;)"</code>. A sentence points back at <code>describe_catalog(metric:

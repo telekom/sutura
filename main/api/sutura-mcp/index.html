@@ -3433,12 +3433,13 @@ scoped to one model or metric, so none of these arguments narrow them.</p>
 <h3 id="use-metriccontent"><code>use MetricContent</code><a class="headerlink" href="#use-metriccontent" title="Permanent link">&para;</a></h3>
 <p>One metric, as much of it as a caller needs to ask a valid question.</p>
 <h3 id="use-namesindexcontent"><code>use NamesIndexContent</code><a class="headerlink" href="#use-namesindexcontent" title="Permanent link">&para;</a></h3>
-<p>A names-only, paged index of every model this caller may see - <code>describe_catalog(names: true)</code>'s
+<p>A names-only, paged index of every model and metric this caller may see - <code>describe_catalog(names: true)</code>'s
 answer, <code>github.com/telekom/sutura#2083</code>'s first ask.</p>
 <p><strong>Why this exists beside <code>CatalogContent::omitted_models</code></strong>: that field is itself capped at
 <code>MAX_OMITTED_NAMES</code>, so a catalog with more omissions than that cap left the rest of them with
 no argument that could ever name them. This index has no such cap on how many PAGES it takes to
-walk it - only <code>Self::next</code> decides whether another page remains, via <code>paged_names</code>, so every
+walk it - only <code>Self::next</code> decides whether another page remains, via the shared page builder,
+so every
 visible model is reachable, eventually, by repeating the call with <code>after</code> set to the cursor each
 page returns.</p>
 <h3 id="use-malformedstatement"><code>use MalformedStatement</code><a class="headerlink" href="#use-malformedstatement" title="Permanent link">&para;</a></h3>
@@ -3636,12 +3637,13 @@ discovering, by some other means, which model this metric belongs to.</p>
 <h5 id="implements_21">Implements<a class="headerlink" href="#implements_21" title="Permanent link">&para;</a></h5>
 <p><code>Debug</code>, <code>Serialize</code></p>
 <h4 id="use-namesindexcontent_1"><code>use NamesIndexContent</code><a class="headerlink" href="#use-namesindexcontent_1" title="Permanent link">&para;</a></h4>
-<p>A names-only, paged index of every model this caller may see - <code>describe_catalog(names: true)</code>'s
+<p>A names-only, paged index of every model and metric this caller may see - <code>describe_catalog(names: true)</code>'s
 answer, <code>github.com/telekom/sutura#2083</code>'s first ask.</p>
 <p><strong>Why this exists beside <code>CatalogContent::omitted_models</code></strong>: that field is itself capped at
 <code>MAX_OMITTED_NAMES</code>, so a catalog with more omissions than that cap left the rest of them with
 no argument that could ever name them. This index has no such cap on how many PAGES it takes to
-walk it - only <code>Self::next</code> decides whether another page remains, via <code>paged_names</code>, so every
+walk it - only <code>Self::next</code> decides whether another page remains, via the shared page builder,
+so every
 visible model is reachable, eventually, by repeating the call with <code>after</code> set to the cursor each
 page returns.</p>
 <h3 id="module-raw">Module <code>raw</code><a class="headerlink" href="#module-raw" title="Permanent link">&para;</a></h3>
