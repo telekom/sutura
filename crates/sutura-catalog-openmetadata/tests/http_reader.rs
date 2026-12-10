@@ -202,6 +202,7 @@ mod tests {
             "size=1",
             "sort_field=id.keyword",
             "sort_order=asc",
+            "include_source_fields=fullyQualifiedName",
             "include_aggregations=false",
             "track_total_hits=true",
         ] {

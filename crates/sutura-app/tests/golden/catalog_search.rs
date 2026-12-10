@@ -57,7 +57,7 @@ where
 
     let first = expected.first().expect("the fixture has a model");
     let scoped = CatalogSearchRequest::new(
-        Some((*first).to_owned()),
+        None,
         CatalogSearchFilter::default(),
         1,
         None,
@@ -69,6 +69,20 @@ where
     assert_eq!(page.hits()[0].name().as_str(), *first);
     assert_eq!(page.facets().subtypes().values().sum::<u32>(), 1);
     assert!(page.complete());
+
+    let no_match = CatalogSearchRequest::new(
+        Some("no fixture contains this exact phrase".to_owned()),
+        CatalogSearchFilter::default(),
+        1,
+        None,
+        visible,
+    )
+    .expect("valid keyword request");
+    let page = search_loaded(models.values(), &no_match, deadline).expect("empty keyword page");
+    assert_eq!(page.hits(), []);
+    assert!(page.facets().subtypes().is_empty());
+    assert!(page.complete());
+    assert!(page.after().is_none());
     names
 }
 

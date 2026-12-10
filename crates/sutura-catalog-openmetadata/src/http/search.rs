@@ -33,12 +33,13 @@ pub(super) fn search_page(
         .agent
         .current()
         .get(&url)
-        .query("q", escape_query(request.query().unwrap_or("*")))
+        .query("q", escape_query(request.query()))
         .query("size", request.limit().to_string())
         // `id.keyword` is a keyword field and unique entity identity in the pinned table index.
         // Scores still describe native relevance, but result order is this stable identity order.
         .query("sort_field", "id.keyword")
         .query("sort_order", "asc")
+        .query("include_source_fields", "fullyQualifiedName")
         .query("include_aggregations", "false")
         .query("track_total_hits", "true");
     if let Some(cursor) = &cursor {
@@ -92,7 +93,7 @@ fn decode_cursor(raw: &str) -> Result<SearchCursor, HttpReaderError> {
         .map_err(|_bad_base64| HttpReaderError::SearchShape { field: "search cursor" })?;
     let cursor: SearchCursor =
         serde_json::from_slice(&bytes).map_err(|_bad_cursor| HttpReaderError::SearchShape { field: "search cursor" })?;
-    if cursor.sort.is_empty() {
+    if cursor.sort.len() != 1 || !cursor.sort.first().is_some_and(Value::is_string) {
         return Err(HttpReaderError::SearchShape {
             field: "search cursor sort",
         });
@@ -100,20 +101,31 @@ fn decode_cursor(raw: &str) -> Result<SearchCursor, HttpReaderError> {
     Ok(cursor)
 }
 
-fn escape_query(query: &str) -> String {
-    if query == "*" {
+fn escape_query(query: Option<&str>) -> String {
+    let Some(query) = query else {
         return String::from("*");
-    }
-    let escaped: String = query
-        .chars()
-        .flat_map(|ch| {
+    };
+    let mut escaped = String::new();
+    let mut word = String::new();
+    let flush_word = |word: &mut String, escaped: &mut String| {
+        if matches!(word.as_str(), "AND" | "OR" | "NOT") {
+            escaped.push('\\');
+        }
+        escaped.push_str(word);
+        word.clear();
+    };
+    for ch in query.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            word.push(ch);
+        } else {
+            flush_word(&mut word, &mut escaped);
             if "\\+-=&|><!(){}[]^\"~*?:/".contains(ch) {
-                vec!['\\', ch]
-            } else {
-                vec![ch]
+                escaped.push('\\');
             }
-        })
-        .collect();
+            escaped.push(ch);
+        }
+    }
+    flush_word(&mut word, &mut escaped);
     format!("*{escaped}*")
 }
 
@@ -194,6 +206,11 @@ fn parse_search_page(
         .pointer("/hits/hits")
         .and_then(Value::as_array)
         .ok_or(HttpReaderError::SearchShape { field: "hits.hits" })?;
+    if hits_value.len() > usize::from(request.limit()) {
+        return Err(HttpReaderError::SearchShape {
+            field: "hits.hits exceeds requested size",
+        });
+    }
     let visible: std::collections::BTreeSet<_> = request.visible_models().iter().collect();
     let mut hits = Vec::new();
     let mut not_loaded = 0u32;
@@ -212,7 +229,6 @@ fn parse_search_page(
             continue;
         };
         if !visible.contains(&model.name) {
-            not_loaded = not_loaded.saturating_add(1);
             continue;
         }
         let mut hit = CatalogSearchHit::new(model.name.clone(), model.summary.clone());
@@ -222,9 +238,7 @@ fn parse_search_page(
         hits.push(hit);
     }
 
-    // `not_loaded` counts only this provider page's backend hits excluded by exact loaded FQN or
-    // caller visibility. OpenMetadata totals and aggregations are global, so they never become
-    // caller-visible counts or facet data here.
+    // Backend totals drive pagination. Caller-visible counts use only the scanned page.
     let total = exact_total(value);
     let seen = cursor
         .map_or(0, |previous| previous.seen)
@@ -236,12 +250,28 @@ fn parse_search_page(
         return Err(HttpReaderError::SearchShape { field: "hits.total" });
     }
     let exhausted = total.is_some_and(|total| total == seen);
-    let sort = hits_value
-        .last()
-        .and_then(|hit| hit.get("sort"))
-        .and_then(Value::as_array)
-        .cloned()
-        .filter(|sort| !sort.is_empty());
+    let previous_id = cursor.and_then(|cursor| cursor.sort.first()).and_then(Value::as_str);
+    let mut last_id = previous_id;
+    let mut sort = None;
+    for hit in hits_value {
+        let values = hit
+            .get("sort")
+            .and_then(Value::as_array)
+            .filter(|values| values.len() == 1)
+            .ok_or(HttpReaderError::SearchShape {
+                field: "hits.hits[].sort",
+            })?;
+        let id = values.first().and_then(Value::as_str).ok_or(HttpReaderError::SearchShape {
+            field: "hits.hits[].sort[0]",
+        })?;
+        if last_id.is_some_and(|previous| id <= previous) {
+            return Err(HttpReaderError::SearchShape {
+                field: "hits.hits[].sort is not advancing",
+            });
+        }
+        last_id = Some(id);
+        sort = Some(values.clone());
+    }
     let complete = exhausted;
     let after = if complete {
         None
@@ -280,5 +310,72 @@ impl CatalogSearch for HttpSearchProvider {
 
     fn search(&self, request: &CatalogSearchRequest, deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
         self.reader.search_page(request, deadline, &self.loaded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use sutura_domain::catalog::{CatalogSearchFilter, CatalogSearchRequest};
+    use sutura_domain::model::ModelName;
+
+    use super::{LoadedSearchMap, SearchCursor, escape_query, parse_search_page};
+    use crate::http::LoadedSearchModel;
+
+    #[test]
+    fn only_absent_query_means_match_all_and_reserved_query_syntax_is_escaped() {
+        assert_eq!(escape_query(None), "*");
+        assert_eq!(escape_query(Some("*")), "*\\**");
+        assert_eq!(escape_query(Some("sales AND *")), "*sales \\AND \\**");
+    }
+
+    #[test]
+    fn a_hidden_loaded_hit_does_not_increase_the_missing_count() {
+        let loaded: LoadedSearchMap = BTreeMap::from([(
+            "warehouse.default.sales.orders".to_owned(),
+            LoadedSearchModel {
+                name: ModelName::parse("orders").expect("valid model"),
+                summary: String::new(),
+            },
+        )]);
+        let request =
+            CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 1, None, Vec::new()).expect("valid request");
+        let value = serde_json::json!({"hits":{"total":{"value":1,"relation":"eq"},"hits":[{
+            "_source":{"fullyQualifiedName":"warehouse.default.sales.orders"},
+            "sort":["id"]
+        }]}});
+        let page = parse_search_page(&value, &request, &loaded, None).expect("valid search page");
+        assert_eq!(page.hits(), []);
+        assert_eq!(page.not_loaded(), 0);
+    }
+
+    #[test]
+    fn search_page_rejects_oversized_and_nonadvancing_provider_pages() {
+        let name = ModelName::parse("orders").expect("valid model");
+        let loaded: LoadedSearchMap = BTreeMap::from([(
+            "warehouse.default.sales.orders".to_owned(),
+            LoadedSearchModel {
+                name: name.clone(),
+                summary: String::new(),
+            },
+        )]);
+        let request =
+            CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 1, None, vec![name]).expect("valid request");
+        let hit = serde_json::json!({
+            "_source":{"fullyQualifiedName":"warehouse.default.sales.orders"},
+            "sort":["same-id"]
+        });
+        let oversized = serde_json::json!({"hits":{"total":{"value":2,"relation":"eq"},"hits":[hit.clone(),hit]}});
+        let error = parse_search_page(&oversized, &request, &loaded, None).unwrap_err();
+        assert!(matches!(error, crate::http::HttpReaderError::SearchShape { .. }));
+
+        let page = serde_json::json!({"hits":{"total":{"value":3,"relation":"eq"},"hits":[hit]}});
+        let cursor = SearchCursor {
+            sort: vec![serde_json::Value::String(String::from("same-id"))],
+            seen: 1,
+        };
+        let error = parse_search_page(&page, &request, &loaded, Some(&cursor)).unwrap_err();
+        assert!(matches!(error, crate::http::HttpReaderError::SearchShape { .. }));
     }
 }
