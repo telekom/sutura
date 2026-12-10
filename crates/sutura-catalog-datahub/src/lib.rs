@@ -111,8 +111,9 @@ pub mod scope;
 pub mod test_support;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
@@ -126,7 +127,10 @@ use sutura_domain::capabilities::{DeclarableKind, DefinitionCapabilities, Defini
 pub use sutura_domain::catalog::{
     Audience, DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey,
 };
-use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
+use sutura_domain::catalog::{
+    CatalogSearch, CatalogSearchPage, CatalogSearchRequest, Definitions, DefinitionsByteBound, InconsistentDefinitions,
+    InvalidDescription,
+};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::KnowledgeCapabilities;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeInput};
@@ -353,6 +357,7 @@ pub struct DataHubCatalog<R> {
     /// a dotted bucket remains part of the full browse path for a direct `platforms` mapping.
     platform_instances: PlatformInstances,
     reader: R,
+    loaded_search: LoadedSearchState,
     definitions_bound: DefinitionsByteBound,
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
     /// degrade and report (`github.com/telekom/sutura#2138` part a).
@@ -365,6 +370,14 @@ pub struct DataHubCatalog<R> {
     /// [`Self::last_report`].
     last_report: Mutex<Option<LoadReport>>,
 }
+
+#[derive(Debug, Clone)]
+struct LoadedSearchModel {
+    name: ModelName,
+    summary: String,
+}
+type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
+type LoadedSearchState = Arc<RwLock<Option<Arc<LoadedSearchMap>>>>;
 
 /// A bundle's two halves (its [`Content`] and the [`LoadReport`] of what was dropped reaching it),
 /// or the first refusal in `strict` mode.
@@ -381,7 +394,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// on that platform reads from. A model on a platform with no entry is refused at load (see
     /// [`DataHubError::UnknownPlatform`]) rather than guessed, which is what makes opening the model's
     /// data system the deployment's decision rather than this adapter's.
-    pub const fn new(name: SourceName, version: DefinitionVersion, sources: BTreeMap<String, SourceName>, reader: R) -> Self {
+    pub fn new(name: SourceName, version: DefinitionVersion, sources: BTreeMap<String, SourceName>, reader: R) -> Self {
         Self {
             name,
             version,
@@ -392,6 +405,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             database_sources: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
             reader,
+            loaded_search: Arc::new(RwLock::new(None)),
             definitions_bound: DefinitionsByteBound::DEFAULT,
             strict: false,
             scope_filters: scope::ScopeFilters::empty(),
@@ -850,13 +864,32 @@ where
         // produced for it, so a load that kept its models still pins `Structure` unconditional and
         // a genuine `Structure` regression is still an `Unprovided` refusal.
         let capabilities = Self::pin_capabilities(&definitions, &knowledge);
-        PinnedDefinitions::pin(
+        let loaded = snapshot
+            .datasets()
+            .iter()
+            .filter_map(|dataset| {
+                let model = definitions.models().values().find(|model| {
+                    model.table().as_metadata_only_name().is_none()
+                        && model.name().as_str() == model_name(dataset.platform(), dataset.table())
+                })?;
+                Some((
+                    dataset.urn().as_str().to_owned(),
+                    LoadedSearchModel {
+                        name: model.name().clone(),
+                        summary: model.description().to_owned(),
+                    },
+                ))
+            })
+            .collect();
+        let pinned = PinnedDefinitions::pin(
             self.version.clone(),
             definitions,
             knowledge,
             ContributionManifest::single(self.name.clone(), Contribution::of(capabilities)),
         )
-        .map_err(|cause| DataHubError::Digest { cause })
+        .map_err(|cause| DataHubError::Digest { cause })?;
+        *self.loaded_search.write() = Some(Arc::new(loaded));
+        Ok(pinned)
     }
 
     fn definitions_bound(&self) -> DefinitionsByteBound {
@@ -872,6 +905,63 @@ where
             sutura_domain::pinned::CatalogLoadStatus::default,
             sutura_domain::pinned::CatalogLoadStatus::from,
         )
+    }
+}
+
+impl CatalogSearch for DataHubCatalog<http::HttpAspectReader> {
+    type Error = DataHubSearchError;
+
+    fn search(
+        &self,
+        request: &CatalogSearchRequest,
+        deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<CatalogSearchPage, Self::Error> {
+        self.search_provider()?.search(request, deadline)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DataHubSearchError {
+    #[error(transparent)]
+    Request(#[from] sutura_domain::catalog::CatalogSearchError),
+    #[error(transparent)]
+    Http(#[from] http::HttpReaderError),
+    #[error("catalog search requires a successful catalog load")]
+    NotLoaded,
+}
+
+impl DataHubCatalog<http::HttpAspectReader> {
+    /// Freezes native search to the last successfully loaded set of exact dataset URNs.
+    pub fn search_provider(&self) -> Result<DataHubSearchProvider<http::HttpAspectReader>, DataHubSearchError> {
+        let loaded = self.loaded_search.read().clone().ok_or(DataHubSearchError::NotLoaded)?;
+        Ok(DataHubSearchProvider::from_loaded(self.reader.clone(), (*loaded).clone()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DataHubSearchProvider<R> {
+    reader: R,
+    loaded: Arc<BTreeMap<String, LoadedSearchModel>>,
+}
+
+impl DataHubSearchProvider<http::HttpAspectReader> {
+    fn from_loaded(reader: http::HttpAspectReader, loaded: BTreeMap<String, LoadedSearchModel>) -> Self {
+        Self {
+            reader,
+            loaded: Arc::new(loaded),
+        }
+    }
+}
+
+impl CatalogSearch for DataHubSearchProvider<http::HttpAspectReader> {
+    type Error = DataHubSearchError;
+
+    fn search(
+        &self,
+        request: &CatalogSearchRequest,
+        deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<CatalogSearchPage, Self::Error> {
+        http::search::search(&self.reader, request, deadline, &self.loaded).map_err(DataHubSearchError::from)
     }
 }
 
