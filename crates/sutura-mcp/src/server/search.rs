@@ -18,7 +18,7 @@ pub(super) async fn call<S>(
     can_run_sql: bool,
     input: sutura_app::catalog_search::SearchInput,
     prose: sutura_app::prompt::CatalogProse,
-) -> CallToolResult
+) -> Result<CallToolResult, rmcp::ErrorData>
 where
     S: Surface,
 {
@@ -26,7 +26,7 @@ where
     let search = async {
         let slot = match turn.admit().await {
             Ok(slot) => slot,
-            Err(shed) => return outcome::at_capacity(&shed),
+            Err(shed) => return Ok(outcome::at_capacity(&shed)),
         };
         let service = Arc::clone(service);
         let working = sutura_runtime::spawn_carrying_span(move || {
@@ -56,16 +56,17 @@ where
                     Ok(value) => {
                         let mut result = CallToolResult::success(vec![rmcp::model::ContentBlock::text(value.to_string())]);
                         result.structured_content = Some(value);
-                        result
+                        Ok(result)
                     }
-                    Err(_cause) => outcome::failed("this deployment could not answer"),
+                    Err(_cause) => Ok(outcome::failed("this deployment could not answer")),
                 }
             }
-            Ok(Err(_cause)) => outcome::failed("this deployment could not answer"),
-            Err(_cause) => outcome::failed("this deployment could not answer"),
+            Ok(Err(cause)) if cause.is_invalid_request() => Err(super::RenderedCause::outer_only(&cause).into_error_data()),
+            Ok(Err(_cause)) => Ok(outcome::failed("this deployment could not answer")),
+            Err(_cause) => Ok(outcome::failed("this deployment could not answer")),
         }
     };
     tokio::time::timeout(reply.duration(), search)
         .await
-        .unwrap_or_else(|_elapsed| outcome::outran_its_deadline(reply))
+        .unwrap_or_else(|_elapsed| Ok(outcome::outran_its_deadline(reply)))
 }

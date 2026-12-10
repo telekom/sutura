@@ -505,6 +505,12 @@ pub enum ServiceNotStarted {
     },
 }
 
+#[derive(Clone)]
+struct ServingSnapshot {
+    definitions: Validated<PinnedDefinitions>,
+    search: Option<Arc<crate::catalog_search::SearchRegistry>>,
+}
+
 /// The one implementation: a validated bundle, the data systems this process opened, and one audit
 /// sink, behind the ports.
 ///
@@ -533,12 +539,6 @@ pub enum ServiceNotStarted {
 /// ceiling out of its settings replaces it. Not a constructor argument, unlike every other field
 /// here: those are what a service cannot exist without, and an unbounded ledger is a real, working
 /// default rather than an omission this type should refuse to start without.
-#[derive(Clone)]
-struct ServingSnapshot {
-    definitions: Validated<PinnedDefinitions>,
-    search: Option<Arc<crate::catalog_search::SearchRegistry>>,
-}
-
 pub struct LocalService<W, S, B, C> {
     /// The bundle being served. Replaced whole by [`Surface::adopt`] and read only to clone out the
     /// `Arc` ([`Self::snapshot`]), so the lock is never held across a question.

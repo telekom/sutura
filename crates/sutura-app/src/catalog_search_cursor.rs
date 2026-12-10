@@ -38,14 +38,17 @@ pub enum CursorError {
     Entropy(#[from] getrandom::Error),
 }
 
+pub(crate) type ProviderVisibility = Vec<(String, Vec<ModelName>)>;
+
 /// Canonical request data authenticated with every cursor. `visible_models` is the current scoped
 /// snapshot, and catalog names must be passed in precedence order.
 #[expect(clippy::map_err_ignore, reason = "cursor inputs receive one uniform refusal")]
-pub fn request_binding(
+pub(crate) fn request_binding(
     snapshot: &str,
     generation: &[u8; 32],
     can_run_sql: bool,
     catalogs: &[String],
+    provider_visibility: &ProviderVisibility,
     request: &CatalogSearchRequest,
     order: MergeOrder,
 ) -> Result<Vec<u8>, CursorError> {
@@ -55,6 +58,7 @@ pub fn request_binding(
         generation: &'a [u8; 32],
         can_run_sql: bool,
         catalogs: &'a [String],
+        provider_visibility: &'a ProviderVisibility,
         query: Option<&'a str>,
         filters: &'a sutura_domain::catalog::CatalogSearchFilter,
         limit: u16,
@@ -66,6 +70,7 @@ pub fn request_binding(
         generation,
         can_run_sql,
         catalogs,
+        provider_visibility,
         query: request.query(),
         filters: request.filters(),
         limit: request.limit(),

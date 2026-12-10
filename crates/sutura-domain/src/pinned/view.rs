@@ -4,7 +4,7 @@
 //! cannot live there. [`ScopedView`] borrows the bundle instead. Mapping a claim to a
 //! [`GrantedAudiences`] is deployment policy, done above this crate.
 
-use crate::catalog::{GrantedAudiences, Metric, Model};
+use crate::catalog::{Audience, GrantedAudiences, Metric, Model};
 use crate::model::{MetricName, ModelName};
 use crate::pinned::PinnedDefinitions;
 
@@ -149,11 +149,18 @@ impl<'a> ScopedView<'a> {
         }
     }
 
-    fn visible_model(&self, model: &Model) -> bool {
+    /// Whether this caller may see a model with this audience. A caller must also check that the
+    /// model is present in this view before exposing a catalog contribution under its name.
+    #[must_use]
+    pub fn may_see_model_audience(&self, audience: Option<&Audience>) -> bool {
         match &self.scope {
             Scope::Everything => true,
-            Scope::Granted(granted) => model.audience().is_some_and(|audience| audience.visible_to(granted.as_set())),
+            Scope::Granted(granted) => audience.is_some_and(|value| value.visible_to(granted.as_set())),
         }
+    }
+
+    fn visible_model(&self, model: &Model) -> bool {
+        self.may_see_model_audience(model.audience())
     }
 }
 

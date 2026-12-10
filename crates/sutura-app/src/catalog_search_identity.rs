@@ -4,14 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest as _, Sha256};
 
-use sutura_domain::catalog::Model;
+use sutura_domain::catalog::{Audience, Model};
 use sutura_domain::model::{ModelName, ModelTable, ObjectKey, QualifiedTable, SourceName};
 use sutura_domain::pinned::view::ScopedView;
+
+type CatalogAudiences = BTreeMap<String, Option<Audience>>;
+type ModelAudiences = BTreeMap<ModelName, CatalogAudiences>;
 
 /// The catalog names that supplied each model name before composition.
 #[derive(Debug, Default)]
 pub struct SearchOwnership {
-    owners: BTreeMap<ModelName, BTreeSet<String>>,
+    owners: ModelAudiences,
     generation: Sha256,
 }
 
@@ -32,7 +35,7 @@ impl SearchOwnership {
             self.owners
                 .entry(model.name().clone())
                 .or_default()
-                .insert(String::from(catalog));
+                .insert(String::from(catalog), model.audience().cloned());
         }
         Ok(())
     }
@@ -46,6 +49,19 @@ impl SearchOwnership {
     /// Build the resolver once from this caller's view, never from unscoped definitions.
     #[must_use]
     pub fn scoped(&self, view: &ScopedView<'_>, precedence: &[String]) -> ScopedSearchIdentities {
+        let allowed: BTreeMap<ModelName, BTreeSet<String>> = view
+            .models()
+            .filter_map(|model| {
+                let visible: BTreeSet<_> = self
+                    .owners
+                    .get(model.name())?
+                    .iter()
+                    .filter(|(_name, audience)| view.may_see_model_audience(audience.as_ref()))
+                    .map(|(name, _audience)| name.clone())
+                    .collect();
+                (!visible.is_empty()).then(|| (model.name().clone(), visible))
+            })
+            .collect();
         let mut physical: BTreeMap<PhysicalIdentity, Vec<&ModelName>> = BTreeMap::new();
         for model in view.models() {
             let identity = match (model.source(), model.table()) {
@@ -59,7 +75,7 @@ impl SearchOwnership {
         for names in physical.into_values() {
             let owners: BTreeSet<_> = names
                 .iter()
-                .filter_map(|name| self.owners.get(*name))
+                .filter_map(|name| allowed.get(*name))
                 .flat_map(|catalogs| catalogs.iter())
                 .collect();
             let Some(preferred) = precedence.iter().find(|catalog| owners.contains(catalog)) else {
@@ -67,7 +83,7 @@ impl SearchOwnership {
             };
             let Some(canonical) = names
                 .iter()
-                .filter(|name| self.owners.get(**name).is_some_and(|catalogs| catalogs.contains(preferred)))
+                .filter(|name| allowed.get(**name).is_some_and(|catalogs| catalogs.contains(preferred)))
                 .min()
                 .map(|name| (*name).clone())
             else {
@@ -88,7 +104,7 @@ impl SearchOwnership {
                     || names
                         .iter()
                         .filter(|name| {
-                            self.owners
+                            allowed
                                 .get(**name)
                                 .is_some_and(|catalogs| precedence.iter().any(|catalog| catalogs.contains(catalog)))
                         })
@@ -99,14 +115,6 @@ impl SearchOwnership {
                 identities.insert(name.clone(), resolved.clone());
             }
         }
-        let allowed = view
-            .models()
-            .filter_map(|model| {
-                self.owners
-                    .get(model.name())
-                    .map(|owners| (model.name().clone(), owners.clone()))
-            })
-            .collect();
         ScopedSearchIdentities { identities, allowed }
     }
 }
@@ -129,6 +137,16 @@ pub struct ScopedSearchIdentities {
 }
 
 impl ScopedSearchIdentities {
+    /// The composed model names this catalog may expose to this caller.
+    #[must_use]
+    pub fn visible_for(&self, catalog: &str) -> Vec<ModelName> {
+        self.allowed
+            .iter()
+            .filter(|(_name, owners)| owners.contains(catalog))
+            .map(|(name, _owners)| name.clone())
+            .collect()
+    }
+
     /// The boolean says whether an identity can occur in more than one catalog.
     #[must_use]
     pub(crate) fn resolve(&self, catalog: &str, name: &ModelName) -> Option<ResolvedIdentity> {

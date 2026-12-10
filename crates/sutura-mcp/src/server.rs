@@ -535,7 +535,7 @@ where
                     .map_err(|cause| RenderedCause::outer_only(&cause).into_error_data())?;
                 let turn = Turn::of(&self.admission, &context);
                 tokio::select! {
-                    result = search::call(&self.service, turn, self.reply, asked.context().clone(), asked.permitted().includes(Capability::RunSql), input, self.prose) => result,
+                    result = search::call(&self.service, turn, self.reply, asked.context().clone(), asked.permitted().includes(Capability::RunSql), input, self.prose) => result?,
                     () = context.ct.cancelled() => return Err(ErrorData::internal_error("the peer cancelled this tool call", None)),
                 }
             }

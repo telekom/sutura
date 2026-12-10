@@ -27,10 +27,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sutura_app::surface::{Adopted, Surface};
-use sutura_domain::pinned::{PinnedDefinitions, SemanticCatalog};
+use sutura_domain::pinned::PinnedDefinitions;
+#[cfg(any(feature = "datahub", test))]
+use sutura_domain::pinned::SemanticCatalog;
 use sutura_runtime::Gauge;
 
-use crate::catalog::{OpenedCatalogs, load_each};
+use crate::catalog::OpenedCatalogs;
+#[cfg(any(feature = "datahub", test))]
+use crate::catalog::load_each;
 
 /// What one look at a declared catalog decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +54,7 @@ pub(crate) enum Outcome {
 /// Generic in `K` for the reason `LocalService::start_composed` is: the catalog type is
 /// monomorphised per declared KIND at the composition root, and this module does not add a second
 /// way to erase it.
+#[cfg(any(feature = "datahub", test))]
 pub(crate) struct Refresher<K> {
     catalogs: Vec<K>,
     surface: Arc<dyn Surface>,
@@ -58,6 +63,7 @@ pub(crate) struct Refresher<K> {
     skips: Gauge,
 }
 
+#[cfg(any(feature = "datahub", test))]
 impl<K> Refresher<K>
 where
     K: SemanticCatalog,
@@ -99,6 +105,7 @@ where
 /// What every one of these already-open catalogs' last load dropped, merged - the `Refresher`'s
 /// own counterpart to `crate::catalog::load_status`, which runs over the type-erased
 /// [`OpenedCatalogs`] this module's `catalogs: Vec<K>` has already been un-erased from.
+#[cfg(any(feature = "datahub", test))]
 fn merged_status<K>(catalogs: &[K]) -> sutura_domain::pinned::CatalogLoadStatus
 where
     K: SemanticCatalog,
@@ -202,32 +209,9 @@ pub(crate) fn drive(
         "this deployment's catalog will be polled and re-pinned on a declared interval"
     );
     match catalogs {
-        catalogs @ OpenedCatalogs::Markdown(_) => {
-            let boot = super::files::object_bindings(surface.definitions().definitions());
-            spawn_poll(
-                move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
-                interval,
-            );
-        }
         #[cfg(feature = "datahub")]
         OpenedCatalogs::Datahub(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
-        OpenedCatalogs::Okf(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
-        #[cfg(feature = "openmetadata")]
-        OpenedCatalogs::Openmetadata(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
-        #[cfg(feature = "cube")]
-        OpenedCatalogs::Cube(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
-        #[cfg(feature = "openapi")]
-        OpenedCatalogs::OpenApi(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
-        OpenedCatalogs::DataContract(catalogs) => spawn(catalogs, surface, coverage, skips, interval),
-        #[cfg(feature = "rdbms")]
-        catalogs @ OpenedCatalogs::Rdbms(_) => {
-            let boot = super::files::object_bindings(surface.definitions().definitions());
-            spawn_poll(
-                move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
-                interval,
-            );
-        }
-        catalogs @ OpenedCatalogs::Mixed(_) => {
+        catalogs => {
             let boot = super::files::object_bindings(surface.definitions().definitions());
             spawn_poll(
                 move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
@@ -248,37 +232,43 @@ fn poll_erased(
     skips: &Gauge,
     boot: &super::files::ObjectBindings,
 ) -> Outcome {
-    let search_load = match catalogs {
-        OpenedCatalogs::Mixed(entries) => Some(crate::catalog::mixed::load_mixed_with_ownership(entries)),
-        OpenedCatalogs::Markdown(entries) => Some(
-            crate::catalog::mixed::load_markdown_with_ownership(entries)
-                .map(|(bundle, ownership, providers)| (bundle, Vec::new(), ownership, providers)),
-        ),
-        _ => None,
+    let loaded = match catalogs {
+        OpenedCatalogs::Mixed(entries) => crate::catalog::mixed::load_mixed_with_ownership(entries),
+        OpenedCatalogs::Markdown(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        OpenedCatalogs::Okf(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        OpenedCatalogs::DataContract(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "cube")]
+        OpenedCatalogs::Cube(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "openapi")]
+        OpenedCatalogs::OpenApi(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "openmetadata")]
+        OpenedCatalogs::Openmetadata(entries) => {
+            crate::catalog::mixed::load_openmetadata_with_ownership(entries).map(without_status)
+        }
+        #[cfg(feature = "rdbms")]
+        OpenedCatalogs::Rdbms(entries) => crate::catalog::load_rdbms_with_ownership(entries).map(without_status),
+        #[cfg(feature = "datahub")]
+        OpenedCatalogs::Datahub(entries) => crate::catalog::mixed::load_datahub_with_ownership(entries).map(without_status),
     };
-    if let Some(loaded) = search_load {
-        let Ok((bundle, per_catalog, ownership, providers)) = loaded else {
-            return adopt(loaded.map(|(bundle, _, _, _)| bundle), surface, coverage, boot, None);
-        };
-        let codec = match sutura_app::catalog_search_cursor::CursorCodec::generate() {
-            Ok(codec) => codec,
-            Err(cause) => {
-                tracing::error!(error = %cause, "could not refresh the catalog search key");
-                return Outcome::Rejected;
-            }
-        };
-        let search =
-            sutura_app::catalog_search::SearchRegistry::new(providers, ownership, String::from(bundle.digest().as_str()), codec);
-        let status = crate::catalog::load_status(catalogs).with_model_count(bundle.definitions().models().len());
-        record_erased_status(surface, skips, status, per_catalog);
-        return adopt(Ok(bundle), surface, coverage, boot, Some(search));
-    }
-    let next = crate::catalog::load_with_per_catalog_status(catalogs).map(|(bundle, per_catalog)| {
-        let status = crate::catalog::load_status(catalogs).with_model_count(bundle.definitions().models().len());
-        record_erased_status(surface, skips, status, per_catalog);
-        bundle
-    });
-    adopt(next, surface, coverage, boot, None)
+    let Ok((bundle, per_catalog, ownership, providers)) = loaded else {
+        return adopt(loaded.map(|(bundle, _, _, _)| bundle), surface, coverage, boot, None);
+    };
+    let codec = match sutura_app::catalog_search_cursor::CursorCodec::generate() {
+        Ok(codec) => codec,
+        Err(cause) => {
+            tracing::error!(error = %cause, "could not refresh the catalog search key");
+            return Outcome::Rejected;
+        }
+    };
+    let search =
+        sutura_app::catalog_search::SearchRegistry::new(providers, ownership, String::from(bundle.digest().as_str()), codec);
+    let status = crate::catalog::load_status(catalogs).with_model_count(bundle.definitions().models().len());
+    record_erased_status(surface, skips, status, per_catalog);
+    adopt(Ok(bundle), surface, coverage, boot, Some(search))
+}
+
+fn without_status((bundle, ownership, providers): crate::catalog::mixed::SearchParts) -> crate::catalog::mixed::MixedSearchParts {
+    (bundle, Vec::new(), ownership, providers)
 }
 
 fn record_erased_status(
@@ -299,6 +289,7 @@ fn record_erased_status(
 /// The refresher is moved into the blocking task and handed back with its outcome, so nothing is
 /// shared or cloned to get a `'static` closure. A panic inside a poll ends the loop, loudly: a
 /// refresher that may have died half-way is not one to keep calling.
+#[cfg(feature = "datahub")]
 fn spawn<K>(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, skips: Gauge, interval: Duration)
 where
     K: SemanticCatalog + Send + Sync + 'static,

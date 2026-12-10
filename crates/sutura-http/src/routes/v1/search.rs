@@ -111,7 +111,15 @@ pub(crate) async fn search(
     })
     .await
     .map_err(|_cause| crate::problem::Failure::Internal)?
-    .map_err(|_cause| crate::problem::Failure::Unavailable)?;
+    .map_err(|cause| {
+        if cause.is_invalid_request() {
+            crate::problem::Failure::NotAQuestion {
+                detail: crate::problem::Detail::of(&cause),
+            }
+        } else {
+            crate::problem::Failure::Unavailable
+        }
+    })?;
     if omit_prose {
         result.omit_prose();
     }

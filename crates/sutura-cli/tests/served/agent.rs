@@ -141,6 +141,7 @@ fn a_single_user_loopback_agent_surface_with_no_inbound_identity_answers_as_the_
         vec![
             String::from("describe_catalog_status"),
             String::from("describe_catalog"),
+            String::from("search_catalog"),
             String::from("ask_metric"),
             String::from("run_sql")
         ],
@@ -567,4 +568,14 @@ fn a_catalog_search_returns_identical_json_over_http_and_mcp() {
     let text = response["result"]["content"][0]["text"].as_str().expect("search result text");
     assert_eq!(over_http.body, text);
     assert!(over_http.json()["hits"].as_array().is_some_and(|hits| !hits.is_empty()));
+
+    let invalid = serde_json::json!({"after": "invalid"});
+    let rejected = served.post("/v1/catalog/search", None, &invalid.to_string());
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": invalid}
+    });
+    let rejected = served.mcp(None, &call.to_string()).json();
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
 }

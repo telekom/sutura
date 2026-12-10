@@ -103,6 +103,15 @@ pub fn fan_out(requests: &[(&SearchProvider, CatalogSearchRequest)], deadline: D
                     if deadline.remaining_at(Instant::now()).is_none() {
                         return ProviderResult::DeadlineExceeded;
                     }
+                    if request.visible_models().is_empty() {
+                        return ProviderResult::Page(CatalogSearchPage::new(
+                            Vec::new(),
+                            sutura_domain::catalog::CatalogSearchFacetCounts::default(),
+                            None,
+                            true,
+                            0,
+                        ));
+                    }
                     let result = provider.search.search(request, deadline);
                     if deadline.remaining_at(Instant::now()).is_none() {
                         return ProviderResult::DeadlineExceeded;
@@ -217,6 +226,21 @@ pub enum SearchError {
     Facets(#[from] FacetOverflow),
 }
 
+impl SearchError {
+    /// Whether the caller can correct this request or cursor.
+    #[must_use]
+    pub const fn is_invalid_request(&self) -> bool {
+        matches!(
+            self,
+            Self::InvalidRequest
+                | Self::BadRequest(_)
+                | Self::Cursor(
+                    crate::catalog_search_cursor::CursorError::Invalid | crate::catalog_search_cursor::CursorError::TooLarge
+                )
+        )
+    }
+}
+
 /// Search one caller-scoped snapshot. `providers` is the selected set in precedence order.
 pub fn search(
     providers: &[SearchProvider],
@@ -245,11 +269,17 @@ pub fn search(
         None,
         visible,
     )?;
+    let identities = ownership.scoped(view, &names);
+    let provider_visibility: Vec<_> = names
+        .iter()
+        .map(|name| (name.clone(), identities.visible_for(name)))
+        .collect();
     let binding = request_binding(
         view.pinned().digest().as_str(),
         &ownership.generation(),
         can_run_sql,
         &names,
+        &provider_visibility,
         &scoped_request,
         order,
     )?;
@@ -272,7 +302,7 @@ pub fn search(
                 scoped_request.filters().clone(),
                 scoped_request.limit(),
                 after.clone(),
-                scoped_request.visible_models().to_vec(),
+                identities.visible_for(provider.name()),
             )?;
             requests.push((provider, request));
         }
@@ -331,7 +361,6 @@ pub fn search(
             }
         })
         .collect();
-    let identities = ownership.scoped(view, &names);
     let hits = merge_pages(
         pages.into_iter().map(|(name, page)| (name, page.hits().to_vec())).collect(),
         &names,
@@ -461,8 +490,14 @@ mod tests {
     fn failed_provider_does_not_hide_the_other_page() {
         let first = SearchProvider::new(String::from("first"), Arc::new(Fake(false)));
         let second = SearchProvider::new(String::from("second"), Arc::new(Fake(true)));
-        let request =
-            CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 10, None, Vec::new()).expect("valid request");
+        let request = CatalogSearchRequest::new(
+            None,
+            CatalogSearchFilter::default(),
+            10,
+            None,
+            vec![sutura_domain::model::ModelName::parse("visible").expect("name")],
+        )
+        .expect("valid request");
         let deadline = Deadline::opened_at(
             Instant::now(),
             Budget::parse(Duration::from_secs(5)).expect("positive budget"),
