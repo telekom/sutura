@@ -246,6 +246,8 @@ fn native_search_matches_a_column_and_pages_view_subtypes() {
     }
     assert!(both_found, "the seeded column text matches both view rows");
 
+    assert_platform_table_filters(&provider, &visible, &control);
+
     let first_page_request = CatalogSearchRequest::new(Some("search_marker".into()), filter.clone(), 1, None, visible.clone())
         .expect("bounded search request");
     let first_page = provider
@@ -317,6 +319,43 @@ fn native_search_matches_a_column_and_pages_view_subtypes() {
         negative_page.hits().is_empty(),
         "the seeded nonmatching text returns no views"
     );
+}
+
+fn assert_platform_table_filters(
+    provider: &sutura_catalog_datahub::DataHubSearchProvider<HttpAspectReader>,
+    visible: &[sutura_domain::model::ModelName],
+    control: &sutura_domain::model::ModelName,
+) {
+    let search_platform_table = |platform: &str| {
+        let request = CatalogSearchRequest::new(
+            Some("search_marker".into()),
+            CatalogSearchFilter::new(
+                Some(sutura_domain::catalog::CatalogSearchSubtype::Table),
+                Some(platform.to_owned()),
+                None,
+                None,
+            ),
+            10,
+            None,
+            visible.to_vec(),
+        )
+        .expect("bounded platform and subtype search");
+        let page = provider
+            .search(
+                &request,
+                Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget")),
+            )
+            .expect("platform and subtype search succeeds");
+        page.hits().iter().map(|hit| hit.name().clone()).collect::<Vec<_>>()
+    };
+    let bare = search_platform_table("bigquery");
+    let urn = search_platform_table("urn:li:dataPlatform:bigquery");
+    assert_eq!(
+        bare,
+        std::slice::from_ref(control),
+        "an unlabeled loaded table remains searchable"
+    );
+    assert_eq!(urn, bare, "bare and URN platform filters select the same models");
 }
 
 fn mark_as_view(client: &ureq::Agent, endpoint: &str, name: &str) {
