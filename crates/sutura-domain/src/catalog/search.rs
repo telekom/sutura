@@ -83,6 +83,17 @@ pub const MAX_CATALOG_SEARCH_QUERY_BYTES: usize = 256;
 /// Maximum number of hits in one catalog-local page.
 pub const MAX_CATALOG_SEARCH_PAGE_SIZE: u16 = 100;
 
+const MAX_FILTER_BYTES: usize = 256;
+const MAX_PROVIDER_CURSOR_BYTES: usize = 4096;
+
+fn valid_text(value: &str, max_bytes: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
+}
+
+const fn valid_provider_cursor(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_PROVIDER_CURSOR_BYTES
+}
+
 /// One catalog-local request. `visible_models` is the caller's already-scoped, loaded name set;
 /// providers must apply it before producing hit or facet data.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -104,11 +115,15 @@ impl CatalogSearchRequest {
         visible_models: Vec<ModelName>,
     ) -> Result<Self, CatalogSearchError> {
         if query
-            .as_ref()
-            .is_some_and(|q| q.trim().is_empty() || q.len() > MAX_CATALOG_SEARCH_QUERY_BYTES)
+            .as_deref()
+            .is_some_and(|value| !valid_text(value, MAX_CATALOG_SEARCH_QUERY_BYTES))
+            || [filters.platform(), filters.domain()]
+                .into_iter()
+                .flatten()
+                .any(|value| !valid_text(value, MAX_FILTER_BYTES))
             || limit == 0
             || limit > MAX_CATALOG_SEARCH_PAGE_SIZE
-            || after.as_ref().is_some_and(|cursor| cursor.len() > 4096)
+            || after.as_deref().is_some_and(|cursor| !valid_provider_cursor(cursor))
         {
             return Err(CatalogSearchError::BadRequest);
         }
@@ -309,6 +324,15 @@ impl CatalogSearchPage {
             not_loaded,
         }
     }
+    /// Checks the provider's page size and continuation before merge or serialization.
+    #[must_use]
+    pub fn fits_request(&self, request: &CatalogSearchRequest) -> bool {
+        self.hits.len() <= usize::from(request.limit())
+            && self.after.as_deref().map_or(self.complete, |cursor| {
+                !self.complete && valid_provider_cursor(cursor) && request.after() != Some(cursor)
+            })
+    }
+
     #[must_use]
     pub fn hits(&self) -> &[CatalogSearchHit] {
         &self.hits
@@ -352,4 +376,22 @@ pub trait CatalogSearch: Send + Sync {
     /// Searches this catalog. Implementations must not pass caller syntax to a backing service and
     /// must apply `visible_models` before returning names, facet values, or counts.
     fn search(&self, request: &CatalogSearchRequest, deadline: Deadline) -> Result<CatalogSearchPage, Self::Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CatalogSearchFacetCounts, CatalogSearchFilter, CatalogSearchPage, CatalogSearchRequest};
+
+    #[test]
+    fn search_refuses_unbounded_terms_and_repeated_provider_cursors() {
+        let filter = CatalogSearchFilter::new(None, Some("x".repeat(257)), None, None);
+        assert_eq!(
+            CatalogSearchRequest::new(None, filter, 1, None, Vec::new()).expect_err("oversize filter"),
+            super::CatalogSearchError::BadRequest
+        );
+        let request = CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 1, Some("page".into()), Vec::new())
+            .expect("valid continuation");
+        let page = CatalogSearchPage::new(Vec::new(), CatalogSearchFacetCounts::default(), Some("page".into()), false, 0);
+        assert!(!page.fits_request(&request));
+    }
 }
