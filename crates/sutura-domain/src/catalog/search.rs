@@ -295,6 +295,18 @@ impl CatalogSearchFacetCounts {
     }
 }
 
+/// Which visible matches a provider's facet counts describe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogSearchFacetCoverage {
+    /// Counts include all scoped matches for the request.
+    Complete,
+    /// Counts cover only the visible rows in this page.
+    Page,
+    /// The provider did not measure scoped counts.
+    Unavailable,
+}
+
 /// One page of a catalog-local search. `complete` says whether the provider exhausted its result
 /// set; a cursor is opaque to the caller and must remain scoped to this catalog.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -302,6 +314,7 @@ impl CatalogSearchFacetCounts {
 pub struct CatalogSearchPage {
     hits: Vec<CatalogSearchHit>,
     facets: CatalogSearchFacetCounts,
+    facet_coverage: CatalogSearchFacetCoverage,
     after: Option<String>,
     complete: bool,
     not_loaded: u32,
@@ -319,11 +332,23 @@ impl CatalogSearchPage {
         Self {
             hits,
             facets,
+            facet_coverage: CatalogSearchFacetCoverage::Complete,
             after,
             complete,
             not_loaded,
         }
     }
+    #[must_use]
+    pub const fn with_facet_coverage(mut self, coverage: CatalogSearchFacetCoverage) -> Self {
+        self.facet_coverage = coverage;
+        self
+    }
+
+    #[must_use]
+    pub const fn facet_coverage(&self) -> CatalogSearchFacetCoverage {
+        self.facet_coverage
+    }
+
     /// Checks the provider's page size and continuation before merge or serialization.
     #[must_use]
     pub fn fits_request(&self, request: &CatalogSearchRequest) -> bool {
