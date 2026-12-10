@@ -1,0 +1,14 @@
+Claim-Cell-File: crates/sutura-catalog-datahub/src/http/search.rs
+diff --git a/crates/sutura-catalog-datahub/src/http/search.rs b/crates/sutura-catalog-datahub/src/http/search.rs
+index b4d0df559..f802d18c3 100644
+--- a/crates/sutura-catalog-datahub/src/http/search.rs
++++ b/crates/sutura-catalog-datahub/src/http/search.rs
+@@ -175,7 +175,7 @@ pub(crate) fn search(
+                 .and_then(Value::as_str)
+                 .ok_or(HttpReaderError::SearchResponse)?;
+             match loaded.get(urn) {
+-                Some(model) if visible.contains(&model.name) => {
++                Some(model) if !visible.is_empty() => {
+                     hits.push(model);
+                 }
+                 Some(_) => {}

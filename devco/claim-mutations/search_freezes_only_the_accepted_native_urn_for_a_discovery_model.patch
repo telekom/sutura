@@ -1,0 +1,28 @@
+Claim-Cell-File: crates/sutura-catalog-datahub/src/tests/search_bindings.rs
+diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
+index a87ddd526..2fbf6d94f 100644
+--- a/crates/sutura-catalog-datahub/src/lib.rs
++++ b/crates/sutura-catalog-datahub/src/lib.rs
+@@ -632,12 +632,14 @@ impl<R: AspectReader> DataHubCatalog<R> {
+             };
+             #[cfg(feature = "http")]
+-            drop(loaded.insert(
+-                dataset.urn().as_str().to_owned(),
+-                LoadedSearchModel {
+-                    name: model.name().clone(),
+-                    summary: model.description().chars().take(240).collect(),
+-                    facets: http::search::LoadedFacets::from_model(&model, dataset.platform()),
+-                },
+-            ));
++            if model.source().is_some() {
++                drop(loaded.insert(
++                    dataset.urn().as_str().to_owned(),
++                    LoadedSearchModel {
++                        name: model.name().clone(),
++                        summary: model.description().chars().take(240).collect(),
++                        facets: http::search::LoadedFacets::from_model(&model, dataset.platform()),
++                    },
++                ));
++            }
+             models.push(model);
+         }

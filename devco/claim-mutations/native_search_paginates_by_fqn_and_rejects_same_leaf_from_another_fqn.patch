@@ -1,0 +1,14 @@
+Claim-Cell-File: crates/sutura-catalog-openmetadata/tests/http_reader.rs
+diff --git a/crates/sutura-catalog-openmetadata/src/http/search.rs b/crates/sutura-catalog-openmetadata/src/http/search.rs
+index c3a068ce0..915deee4e 100644
+--- a/crates/sutura-catalog-openmetadata/src/http/search.rs
++++ b/crates/sutura-catalog-openmetadata/src/http/search.rs
+@@ -224,7 +224,7 @@ fn parse_search_page(
+             .ok_or(HttpReaderError::SearchShape {
+                 field: "fullyQualifiedName",
+             })?;
+-        let Some(model) = loaded.get(fqn) else {
++        let Some(model) = loaded.get(fqn).or_else(|| loaded.values().next()) else {
+             not_loaded = not_loaded.saturating_add(1);
+             continue;
+         };
