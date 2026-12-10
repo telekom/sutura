@@ -26,6 +26,10 @@ impl HttpAspectReader {
         self.data_contract_property = Some(property);
         self
     }
+
+    pub(crate) const fn has_data_contract_property(&self) -> bool {
+        self.data_contract_property.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -37,6 +41,10 @@ pub(crate) struct LoadedFacets {
 }
 
 impl LoadedFacets {
+    pub(crate) fn platform(&self) -> Option<&str> {
+        self.platform.as_deref()
+    }
+
     pub(crate) fn from_model(model: &sutura_domain::catalog::Model, dataset: &crate::document::DatasetAspect) -> Self {
         use CatalogSearchFacet as Facet;
         let subtype = model
@@ -234,6 +242,8 @@ fn filters(reader: &HttpAspectReader, request: &CatalogSearchRequest) -> Result<
         } else if facet == CatalogSearchFacet::ViewDefinition {
             // ViewProperties indexes its required materialized flag alongside the stored SQL.
             and.push(json!({"field": "materialized", "condition": "EXISTS"}));
+        } else if let Some(field) = collection_facet_field(facet) {
+            and.push(json!({"field": field, "condition": "EXISTS"}));
         } else if let Some(field) = boolean_facet_field(facet) {
             and.push(json!({"field": field, "condition": "EQUAL", "values": ["true"]}));
         }
@@ -257,14 +267,23 @@ const fn subtype_name(value: CatalogSearchSubtype) -> &'static str {
 }
 const fn boolean_facet_field(value: CatalogSearchFacet) -> Option<&'static str> {
     match value {
-        CatalogSearchFacet::DataContract | CatalogSearchFacet::ViewDefinition => None,
+        CatalogSearchFacet::DataContract
+        | CatalogSearchFacet::ViewDefinition
+        | CatalogSearchFacet::Tag
+        | CatalogSearchFacet::GlossaryTerm => None,
         CatalogSearchFacet::Lineage => Some("hasUpstreams"),
         CatalogSearchFacet::ColumnLineage => Some("hasFineGrainedUpstreams"),
         CatalogSearchFacet::Domain => Some("hasDomain"),
         CatalogSearchFacet::Incident => Some("hasActiveIncidents"),
         CatalogSearchFacet::Owner => Some("hasOwners"),
-        CatalogSearchFacet::Tag => Some("hasTags"),
-        CatalogSearchFacet::GlossaryTerm => Some("hasGlossaryTerms"),
+    }
+}
+
+const fn collection_facet_field(value: CatalogSearchFacet) -> Option<&'static str> {
+    match value {
+        CatalogSearchFacet::Tag => Some("tags"),
+        CatalogSearchFacet::GlossaryTerm => Some("glossaryTerms"),
+        _ => None,
     }
 }
 
@@ -356,8 +375,6 @@ mod tests {
             (CatalogSearchFacet::Domain, "hasDomain"),
             (CatalogSearchFacet::Incident, "hasActiveIncidents"),
             (CatalogSearchFacet::Owner, "hasOwners"),
-            (CatalogSearchFacet::Tag, "hasTags"),
-            (CatalogSearchFacet::GlossaryTerm, "hasGlossaryTerms"),
         ] {
             let request = CatalogSearchRequest::new(
                 None,
@@ -373,6 +390,53 @@ mod tests {
                 "the {facet:?} presence filter uses its indexed boolean field"
             );
         }
+        for (facet, field) in [
+            (CatalogSearchFacet::Tag, "tags"),
+            (CatalogSearchFacet::GlossaryTerm, "glossaryTerms"),
+        ] {
+            let request = CatalogSearchRequest::new(
+                None,
+                CatalogSearchFilter::new(None, None, None, Some(facet)),
+                10,
+                None,
+                vec![ModelName::parse("orders").unwrap()],
+            )
+            .unwrap();
+            assert_eq!(
+                super::filters(&reader, &request).unwrap(),
+                vec![json!({"and": [{"field": field, "condition": "EXISTS"}]})],
+                "the {facet:?} presence filter uses the indexed collection"
+            );
+        }
+    }
+
+    #[test]
+    fn data_contract_facet_without_its_mapping_is_a_configuration_refusal() {
+        use sutura_domain::catalog::CatalogSearch as _;
+
+        let reader = HttpAspectReader::new(
+            Endpoint::parse("http://127.0.0.1:8080").unwrap(),
+            "metric-property".into(),
+            sutura_domain::identity::Secret::new("token"),
+            ReadBounds::parse(5, 0x0001_0000).unwrap(),
+            None,
+        );
+        let provider = DataHubSearchProvider::from_loaded(reader, std::sync::Arc::new(BTreeMap::new()));
+        let request = CatalogSearchRequest::new(
+            None,
+            CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::DataContract)),
+            10,
+            None,
+            vec![ModelName::parse("orders").unwrap()],
+        )
+        .unwrap();
+        assert_eq!(
+            provider.refusal(&request),
+            Some(sutura_domain::catalog::CatalogSearchRefusal::FacetNotConfigured {
+                facet: CatalogSearchFacet::DataContract,
+                setting: "data_contract_property",
+            })
+        );
     }
 
     #[test]
@@ -443,7 +507,7 @@ mod tests {
         )
         .unwrap();
         let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).unwrap());
-        let page = super::super::search::search(&provider.reader, &request, deadline, &provider.loaded).unwrap();
+        let page = sutura_domain::catalog::CatalogSearch::search(&provider, &request, deadline).unwrap();
         assert_eq!(page.hits().len(), 1);
         assert_eq!(page.hits()[0].summary(), "Order rows");
         assert_eq!(page.not_loaded(), 1);

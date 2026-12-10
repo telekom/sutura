@@ -196,7 +196,7 @@ impl Tool {
                  the version and digest. Takes no arguments and cannot change what a question means."
             }
             Self::SearchCatalog => {
-                "Search visible catalog models across selected catalogs. The not_loaded count covers unmapped native rows scanned for this page. Requires the sutura:catalog.search scope."
+                "Search visible catalog models across selected catalogs. The not_loaded count covers unmapped native rows scanned for this page. DataHub DataContract searches require the data_contract_property catalog setting. Requires the sutura:catalog.search scope."
             }
             Self::Query => {
                 "Answers one question. Takes a period, up to four dimensions, and filters - \

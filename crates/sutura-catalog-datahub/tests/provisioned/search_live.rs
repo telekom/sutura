@@ -44,6 +44,7 @@ fn native_search_filters_on_the_configured_structured_property() {
 
     let target_urn = seed_dataset(&client, &endpoint, "catalog_search_property_hit", Some(&property_urn));
     let excluded_urn = seed_dataset(&client, &endpoint, "catalog_search_property_miss", None);
+    mark_search_facets(&client, &endpoint, &target_urn);
 
     let source = SourceName::parse("local").expect("source name");
     let reader = HttpAspectReader::new(
@@ -74,7 +75,16 @@ fn native_search_filters_on_the_configured_structured_property() {
             .models()
             .values()
             .find(|model| model.table_name().as_str() == "catalog_search_property_miss");
-        if let (Some(target), Some(excluded)) = (target, excluded) {
+        if let (Some(target), Some(excluded)) = (target, excluded)
+            && target
+                .structured_properties()
+                .iter()
+                .any(|property| property.name().as_str() == CONTRACT_PROPERTY)
+            && !excluded
+                .structured_properties()
+                .iter()
+                .any(|property| property.name().as_str() == CONTRACT_PROPERTY)
+        {
             names = Some((target.name().clone(), excluded.name().clone()));
             break;
         }
@@ -86,6 +96,7 @@ fn native_search_filters_on_the_configured_structured_property() {
     assert_ne!(target_urn, excluded_urn);
     let visible = vec![target.clone(), excluded.clone()];
     let provider = catalog.search_provider().expect("successful load enables frozen search");
+    assert_presence_facets(&provider, &visible, &target, &excluded);
     let unfiltered = CatalogSearchRequest::new(
         Some("search_marker".into()),
         CatalogSearchFilter::default(),
@@ -168,6 +179,55 @@ fn native_search_filters_on_the_configured_structured_property() {
         matched_contract,
         "exhaustion returns only the marked dataset and its scoped data-contract count is one"
     );
+}
+
+fn mark_search_facets(client: &ureq::Agent, endpoint: &str, urn: &str) {
+    const TAG: &str = "urn:li:tag:catalog_search_presence_marker";
+    const TERM: &str = "urn:li:glossaryTerm:CatalogSearchPresenceMarker";
+    let body = serde_json::json!([{
+        "urn": urn,
+        "globalTags": {"value": {"tags": [{"tag": TAG}]}},
+        "glossaryTerms": {"value": {"terms": [{"urn": TERM}]}},
+    }]);
+    let (status, response) = send(
+        client,
+        &format!("http://{endpoint}/openapi/v3/entity/dataset?async=false"),
+        Some(&body),
+    );
+    assert_eq!(status, 200, "the presence fixture aspects are accepted: {response}");
+}
+
+fn assert_presence_facets(
+    provider: &sutura_catalog_datahub::DataHubSearchProvider<HttpAspectReader>,
+    visible: &[sutura_domain::model::ModelName],
+    target: &sutura_domain::model::ModelName,
+    excluded: &sutura_domain::model::ModelName,
+) {
+    for facet in [CatalogSearchFacet::Tag, CatalogSearchFacet::GlossaryTerm] {
+        let request = CatalogSearchRequest::new(
+            None,
+            CatalogSearchFilter::new(None, None, None, Some(facet)),
+            10,
+            None,
+            visible.to_vec(),
+        )
+        .expect("bounded presence request");
+        let mut matched = false;
+        for _ in 0..30 {
+            let deadline = Deadline::opened_at(
+                Instant::now(),
+                Budget::parse(Duration::from_secs(5)).expect("positive budget"),
+            );
+            let page = provider.search(&request, deadline).expect("native presence filter succeeds");
+            if page.hits().iter().any(|hit| hit.name() == target) {
+                assert!(!page.hits().iter().any(|hit| hit.name() == excluded));
+                matched = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert!(matched, "native {facet:?} presence filter finds the seeded target");
+    }
 }
 
 #[test]
