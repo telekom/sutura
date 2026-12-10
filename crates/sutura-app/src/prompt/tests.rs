@@ -16,7 +16,6 @@ mod physical_schema;
 mod refusal_corpus;
 mod row_ceilings;
 mod run_sql;
-mod search_catalog;
 mod tool_audience;
 
 use std::collections::BTreeSet;
