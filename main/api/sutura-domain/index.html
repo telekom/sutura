@@ -3888,6 +3888,38 @@ what it can see. There is no <code>Deserialize</code> here, the same shape as
 reordered chain would break - and <code>as_slice</code> is the only way to lend the hops. A caller that
 wants hop 1 or the hop pairs walks the slice with <code>split_first</code> or <code>windows</code>, which is also what
 keeps the crate's no-indexing rule honest.</p>
+<h3 id="use-catalogsearch"><code>use CatalogSearch</code><a class="headerlink" href="#use-catalogsearch" title="Permanent link">&para;</a></h3>
+<p>Optional native search port implemented by catalog adapters that support discovery search.</p>
+<h3 id="use-catalogsearcherror"><code>use CatalogSearchError</code><a class="headerlink" href="#use-catalogsearcherror" title="Permanent link">&para;</a></h3>
+<p>Search-provider failures. Expected unsupported capability is represented by not implementing
+<code>CatalogSearch</code>; operational failures remain errors so a caller cannot mistake them for an
+empty result.</p>
+<h3 id="use-catalogsearchfacet"><code>use CatalogSearchFacet</code><a class="headerlink" href="#use-catalogsearchfacet" title="Permanent link">&para;</a></h3>
+<p>A catalog field whose presence may be selected without accepting native query syntax.</p>
+<h3 id="use-catalogsearchfacetcounts"><code>use CatalogSearchFacetCounts</code><a class="headerlink" href="#use-catalogsearchfacetcounts" title="Permanent link">&para;</a></h3>
+<p>Counts for the complete catalog-local matching set, computed after caller visibility and loaded
+model filtering. Keys are values of the closed facet types or catalog-provided labels.</p>
+<h3 id="use-catalogsearchfacetcoverage"><code>use CatalogSearchFacetCoverage</code><a class="headerlink" href="#use-catalogsearchfacetcoverage" title="Permanent link">&para;</a></h3>
+<p>Which visible matches a provider's facet counts describe.</p>
+<h3 id="use-catalogsearchfilter"><code>use CatalogSearchFilter</code><a class="headerlink" href="#use-catalogsearchfilter" title="Permanent link">&para;</a></h3>
+<p>The allowlisted filters for one catalog search.</p>
+<h3 id="use-catalogsearchhit"><code>use CatalogSearchHit</code><a class="headerlink" href="#use-catalogsearchhit" title="Permanent link">&para;</a></h3>
+<p>A hit that names only a model this catalog loaded and the caller may see.</p>
+<h3 id="use-catalogsearchpage"><code>use CatalogSearchPage</code><a class="headerlink" href="#use-catalogsearchpage" title="Permanent link">&para;</a></h3>
+<p>One page of a catalog-local search. <code>complete</code> says whether the provider exhausted its result
+set; a cursor is opaque to the caller and must remain scoped to this catalog.</p>
+<h3 id="use-catalogsearchrequest"><code>use CatalogSearchRequest</code><a class="headerlink" href="#use-catalogsearchrequest" title="Permanent link">&para;</a></h3>
+<p>One catalog-local request. <code>visible_models</code> is the caller's already-scoped, loaded name set;
+providers must apply it before producing hit or facet data.</p>
+<h3 id="use-catalogsearchscore"><code>use CatalogSearchScore</code><a class="headerlink" href="#use-catalogsearchscore" title="Permanent link">&para;</a></h3>
+<p>A catalog-local relevance score. Ordering across different catalogs is intentionally undefined.</p>
+<h3 id="use-catalogsearchsubtype"><code>use CatalogSearchSubtype</code><a class="headerlink" href="#use-catalogsearchsubtype" title="Permanent link">&para;</a></h3>
+<p>A constrained subtype filter. <code>Other</code> keeps unknown source values searchable only as the
+unclassified group, never by passing arbitrary source syntax through this port.</p>
+<h3 id="use-max_catalog_search_page_size"><code>use MAX_CATALOG_SEARCH_PAGE_SIZE</code><a class="headerlink" href="#use-max_catalog_search_page_size" title="Permanent link">&para;</a></h3>
+<p>Maximum number of hits in one catalog-local page.</p>
+<h3 id="use-max_catalog_search_query_bytes"><code>use MAX_CATALOG_SEARCH_QUERY_BYTES</code><a class="headerlink" href="#use-max_catalog_search_query_bytes" title="Permanent link">&para;</a></h3>
+<p>Maximum free-text bytes accepted by this catalog search contract.</p>
 <h3 id="use-invalidstructuredpropertyname"><code>use InvalidStructuredPropertyName</code><a class="headerlink" href="#use-invalidstructuredpropertyname" title="Permanent link">&para;</a></h3>
 <p>Why a written property name is not a <code>StructuredPropertyName</code>.</p>
 <h3 id="use-invalidstructuredpropertypolicy"><code>use InvalidStructuredPropertyPolicy</code><a class="headerlink" href="#use-invalidstructuredpropertypolicy" title="Permanent link">&para;</a></h3>
