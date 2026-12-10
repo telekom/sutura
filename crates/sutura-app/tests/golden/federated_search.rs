@@ -118,6 +118,7 @@ fn federated_search_reports_failed_catalog_beside_successful_hits() {
     let view = ScopedView::everything(&pinned);
     let mut ownership = SearchOwnership::default();
     ownership.record("good", view.models()).expect("serializes");
+    ownership.record("failed", view.models()).expect("serializes");
     let providers = vec![
         SearchProvider::new(
             String::from("failed"),
