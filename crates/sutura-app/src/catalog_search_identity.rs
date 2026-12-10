@@ -49,6 +49,15 @@ impl SearchOwnership {
     /// Build the resolver once from this caller's view, never from unscoped definitions.
     #[must_use]
     pub fn scoped(&self, view: &ScopedView<'_>, precedence: &[String]) -> ScopedSearchIdentities {
+        self.scoped_selected(view, precedence, precedence)
+    }
+
+    pub(crate) fn scoped_selected(
+        &self,
+        view: &ScopedView<'_>,
+        precedence: &[String],
+        selected: &[String],
+    ) -> ScopedSearchIdentities {
         let allowed: BTreeMap<ModelName, BTreeSet<String>> = view
             .models()
             .filter_map(|model| {
@@ -89,7 +98,7 @@ impl SearchOwnership {
                 .filter_map(|name| allowed.get(*name))
                 .flat_map(|catalogs| catalogs.iter())
                 .collect();
-            let Some(preferred) = precedence.iter().find(|catalog| owners.contains(catalog)) else {
+            let Some(preferred) = selected.iter().find(|catalog| owners.contains(catalog)) else {
                 continue;
             };
             let Some(canonical) = names
@@ -101,7 +110,7 @@ impl SearchOwnership {
                 continue;
             };
             let Some(model) = view.model(&canonical) else { continue };
-            let hidden_catalogs = precedence
+            let hidden_catalogs = selected
                 .iter()
                 .filter(|catalog| *catalog != preferred && owners.contains(catalog))
                 .cloned()
@@ -111,13 +120,13 @@ impl SearchOwnership {
                 preferred: preferred.clone(),
                 hidden_catalogs,
                 summary: model.description().chars().take(240).collect(),
-                may_repeat: precedence.iter().filter(|catalog| owners.contains(*catalog)).count() > 1
+                may_repeat: selected.iter().filter(|catalog| owners.contains(*catalog)).count() > 1
                     || names
                         .iter()
                         .filter(|name| {
                             allowed
                                 .get(**name)
-                                .is_some_and(|catalogs| precedence.iter().any(|catalog| catalogs.contains(catalog)))
+                                .is_some_and(|catalogs| selected.iter().any(|catalog| catalogs.contains(catalog)))
                         })
                         .count()
                         > 1,

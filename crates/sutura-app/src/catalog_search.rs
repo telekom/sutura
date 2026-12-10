@@ -302,7 +302,7 @@ fn search_with_precedence(
         None,
         visible,
     )?;
-    let identities = scoped;
+    let identities = ownership.scoped_selected(view, precedence, &names);
     let provider_visibility: Vec<_> = names
         .iter()
         .map(|name| (name.clone(), identities.visible_for(name)))
@@ -650,6 +650,20 @@ mod tests {
             .collect();
         assert_eq!(names, ["a", "c", "b"]);
         assert!(second.after.is_none());
+        let registry = super::SearchRegistry::new(providers, ownership, pinned.digest().as_str().to_owned(), codec);
+        let lower = registry
+            .search(
+                &view,
+                &request,
+                MergeOrder::Grouped,
+                false,
+                Some(&[String::from("second")]),
+                None,
+                deadline,
+            )
+            .expect("lower-only page");
+        let names: Vec<_> = lower.hits.iter().map(|hit| hit.hit().name().as_str()).collect();
+        assert_eq!(names, ["a", "c"]);
     }
 
     #[test]
