@@ -29,7 +29,7 @@ fn expected_models(kind: &str) -> &'static [&'static str] {
     }
 }
 
-fn loaded_catalog_pages<C>()
+fn loaded_catalog_pages<C>() -> Vec<String>
 where
     C: CatalogUnderTest,
 {
@@ -54,8 +54,6 @@ where
         after = page.after().map(str::to_owned);
     }
     assert!(after.is_none());
-    assert_eq!(names, expected);
-    settings(C::NAME).bind(|| insta::assert_snapshot!("catalog_search", names.join("\n")));
 
     let first = expected.first().expect("the fixture has a model");
     let scoped = CatalogSearchRequest::new(
@@ -71,6 +69,7 @@ where
     assert_eq!(page.hits()[0].name().as_str(), *first);
     assert_eq!(page.facets().subtypes().values().sum::<u32>(), 1);
     assert!(page.complete());
+    names
 }
 
 macro_rules! search_cell {
@@ -78,7 +77,10 @@ macro_rules! search_cell {
         mod $name {
             #[test]
             fn pages_loaded_catalog_search() {
-                super::loaded_catalog_pages::<$adapter>();
+                let names = super::loaded_catalog_pages::<$adapter>();
+                let kind = <$adapter as super::CatalogUnderTest>::NAME;
+                assert_eq!(names, super::expected_models(kind));
+                super::settings(kind).bind(|| insta::assert_snapshot!("catalog_search", names.join("\n")));
             }
         }
     };
