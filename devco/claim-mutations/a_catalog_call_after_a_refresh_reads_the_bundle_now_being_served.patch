@@ -54,15 +54,6 @@ Claim-Cell-File: crates/sutura-mcp/src/server/tests/refresh.rs
                      self.operator_instructions.as_deref(),
 --- a/crates/sutura-mcp/src/server/describe.rs
 +++ b/crates/sutura-mcp/src/server/describe.rs
-@@ -7,8 +7,6 @@
-
- use rmcp::ErrorData;
- use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode};
--
--use sutura_app::surface::Surface;
-
- use super::{MalformedQuestion, RenderedCause, invalid};
- use crate::wire::{CatalogContent, CatalogStatusContent, DescribeCatalogArgs, NamesIndexContent};
 @@ -64,8 +62,8 @@
      pub(super) after: Option<&'a str>,
  }
