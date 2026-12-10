@@ -193,10 +193,10 @@ fn every_operation_describes_the_host_refusal_in_its_403() {
             read += 1;
         }
     }
-    // Five: `describe_catalog_status`, `describe_catalog_status_detail`, `describe_catalog`,
-    // `ask_metric` and `run_sql` - every governed operation `Capability::every()` declares a route
+    // Six: `describe_catalog_status`, `describe_catalog_status_detail`, `describe_catalog`,
+    // `search_catalog`, `ask_metric` and `run_sql` - every governed operation `Capability::every()` declares a route
     // for, `RunRemoteLeg` excluded as `both_transports_describe_the_same_tools` above explains.
-    assert_eq!(read, 5, "the governed operations this document describes");
+    assert_eq!(read, 6, "the governed operations this document describes");
 }
 
 #[test]
@@ -216,8 +216,8 @@ fn every_operation_declares_identity_unavailable_in_its_503() {
             read += 1;
         }
     }
-    // Five, for the same reason `every_operation_describes_the_host_refusal_in_its_403` above is.
-    assert_eq!(read, 5, "the governed operations this document describes");
+    // Six, for the same reason `every_operation_describes_the_host_refusal_in_its_403` above is.
+    assert_eq!(read, 6, "the governed operations this document describes");
 }
 
 #[test]
