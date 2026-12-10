@@ -19,7 +19,7 @@ fn native_search_returns_only_the_loaded_dataset_by_exact_urn() {
     let source = SourceName::parse("local").expect("source name");
     let sources = [(String::from("bigquery"), source.clone())].into();
     let reader = HttpAspectReader::new(
-        Endpoint::parse(&endpoint).expect("provisioned endpoint"),
+        Endpoint::parse(&format!("http://{endpoint}")).expect("provisioned loopback endpoint"),
         String::from("sutura"),
         Secret::new(pat()),
         ReadBounds::parse(30, 1 << 20).expect("bounded reader"),
