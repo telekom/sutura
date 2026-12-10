@@ -324,7 +324,7 @@ def main() -> None:
             pass
 
     print(
-        "healthcheck: the sutura server, its two operations and the chat client are all up"
+        "healthcheck: the sutura server, its OpenAPI operations and the chat client are all up"
     )
 
 

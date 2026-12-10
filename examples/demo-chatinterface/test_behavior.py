@@ -536,7 +536,7 @@ class DemoBehavior(unittest.TestCase):
         )
         self.assertEqual(
             output,
-            "healthcheck: the sutura server, its two operations and the chat client are all up\n",
+            "healthcheck: the sutura server, its OpenAPI operations and the chat client are all up\n",
         )
         self.assertEqual(authorization, [None])
         self.assertIn("/api/v1/auths/signin", webui_paths)
