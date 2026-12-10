@@ -570,6 +570,23 @@ fn a_catalog_search_returns_identical_json_over_http_and_mcp() {
     assert_eq!(over_http.body, text);
     assert!(over_http.json()["hits"].as_array().is_some_and(|hits| !hits.is_empty()));
 
+    let first = served
+        .post("/v1/catalog/search", None, &serde_json::json!({"limit": 1}).to_string())
+        .json();
+    let after = first["after"].as_str().expect("continuation");
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": {"limit": 1, "after": after}}
+    });
+    let continued = served.mcp(None, &call.to_string()).json();
+    assert!(continued["result"]["content"][0]["text"].as_str().is_some(), "{continued}");
+    let changed = serde_json::json!({
+        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": {"limit": 1, "after": after, "catalogs": ["unknown"]}}
+    });
+    let rejected = served.mcp(None, &changed.to_string()).json();
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+
     let invalid = serde_json::json!({"after": "invalid"});
     let rejected = served.post("/v1/catalog/search", None, &invalid.to_string());
     assert_eq!(rejected.status, 400, "{}", rejected.body);

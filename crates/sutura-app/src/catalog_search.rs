@@ -253,12 +253,38 @@ pub fn search(
     after: Option<&str>,
     deadline: Deadline,
 ) -> Result<FederatedPage, SearchError> {
+    let precedence = providers.iter().map(|provider| provider.name.clone()).collect::<Vec<_>>();
+    search_with_precedence(
+        providers,
+        can_run_sql,
+        ownership,
+        view,
+        request,
+        order,
+        codec,
+        after,
+        deadline,
+        &precedence,
+    )
+}
+
+fn search_with_precedence(
+    providers: &[SearchProvider],
+    can_run_sql: bool,
+    ownership: &crate::catalog_search_identity::SearchOwnership,
+    view: &sutura_domain::pinned::view::ScopedView<'_>,
+    request: &CatalogSearchRequest,
+    order: crate::catalog_search_merge::MergeOrder,
+    codec: &crate::catalog_search_cursor::CursorCodec,
+    after: Option<&str>,
+    deadline: Deadline,
+    precedence: &[String],
+) -> Result<FederatedPage, SearchError> {
     use crate::catalog_search_cursor::{SearchCursor, request_binding};
     use crate::catalog_search_merge::merge_pages;
     use std::collections::BTreeSet;
 
-    let all_names: Vec<_> = providers.iter().map(|provider| provider.name.clone()).collect();
-    let scoped = ownership.scoped(view, &all_names);
+    let scoped = ownership.scoped(view, precedence);
     let providers: Vec<_> = providers
         .iter()
         .filter(|provider| view.is_everything() || !scoped.visible_for(&provider.name).is_empty())
@@ -276,7 +302,7 @@ pub fn search(
         None,
         visible,
     )?;
-    let identities = ownership.scoped(view, &names);
+    let identities = scoped;
     let provider_visibility: Vec<_> = names
         .iter()
         .map(|name| (name.clone(), identities.visible_for(name)))
@@ -452,7 +478,7 @@ impl SearchRegistry {
         } else {
             self.providers.clone()
         };
-        search(
+        search_with_precedence(
             &providers,
             can_run_sql,
             &self.ownership,
@@ -462,6 +488,7 @@ impl SearchRegistry {
             &self.codec,
             after,
             deadline,
+            &names,
         )
     }
 }
@@ -623,5 +650,69 @@ mod tests {
             .collect();
         assert_eq!(names, ["a", "c", "b"]);
         assert!(second.after.is_none());
+    }
+
+    #[test]
+    fn selected_provider_cannot_claim_an_unbound_losing_name() {
+        use crate::catalog_search_cursor::CursorCodec;
+        use crate::catalog_search_identity::SearchOwnership;
+        use crate::catalog_search_merge::MergeOrder;
+        use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+        use sutura_domain::catalog::{Definitions, Description, Model};
+        use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
+        use sutura_domain::model::{ModelName, SourceName, TableName};
+        use sutura_domain::pinned::view::ScopedView;
+        use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
+
+        let models: Vec<_> = ["a", "c"]
+            .into_iter()
+            .map(|name| {
+                Model::discovery_only(
+                    ModelName::parse(name).expect("name"),
+                    TableName::parse(name).expect("table"),
+                    Vec::<sutura_domain::catalog::Column>::new(),
+                    Description::default(),
+                )
+            })
+            .collect();
+        let mut ownership = SearchOwnership::default();
+        ownership.record("first", [&models[0]]).expect("ownership");
+        ownership.record("second", &models).expect("ownership");
+        let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("models");
+        let capabilities = MetadataCapabilities::of(
+            DefinitionCapabilities::of([DefinitionKind::Structure]),
+            KnowledgeCapabilities::none(),
+        );
+        let pinned = PinnedDefinitions::pin(
+            DefinitionVersion::parse("v1").expect("version"),
+            definitions,
+            Knowledge::none(),
+            ContributionManifest::single(SourceName::parse("metadata").expect("source"), Contribution::of(capabilities)),
+        )
+        .expect("pinned");
+        let registry = super::SearchRegistry::new(
+            vec![
+                SearchProvider::new(String::from("first"), Arc::new(Paged(true))),
+                SearchProvider::new(String::from("second"), Arc::new(Paged(false))),
+            ],
+            ownership,
+            pinned.digest().as_str().to_owned(),
+            CursorCodec::new([7; 32]),
+        );
+        let request = CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 10, None, Vec::new()).expect("request");
+        let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget"));
+        let page = registry
+            .search(
+                &ScopedView::everything(&pinned),
+                &request,
+                MergeOrder::Grouped,
+                false,
+                Some(&[String::from("second")]),
+                None,
+                deadline,
+            )
+            .expect("page");
+        let names: Vec<_> = page.hits.iter().map(|hit| hit.hit().name().as_str()).collect();
+        assert_eq!(names, ["c"]);
     }
 }
