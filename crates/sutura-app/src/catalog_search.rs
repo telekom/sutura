@@ -62,7 +62,7 @@ type InvalidFilterRefusal = (String, &'static str, Vec<String>);
 trait ErasedSearch: Send + Sync {
     fn search(&self, request: &CatalogSearchRequest, deadline: Deadline) -> Result<CatalogSearchPage, ProviderError>;
     fn refusal(&self, request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal>;
-    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Vec<String>;
+    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Option<Vec<String>>;
 }
 
 impl<P: CatalogSearch> ErasedSearch for P {
@@ -74,7 +74,7 @@ impl<P: CatalogSearch> ErasedSearch for P {
         CatalogSearch::refusal(self, request)
     }
 
-    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Vec<String> {
+    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Option<Vec<String>> {
         CatalogSearch::known_filter_values(self, request, field)
     }
 }
@@ -256,15 +256,24 @@ struct CollectedSearchResults {
     failed: Vec<ProviderFailure>,
 }
 
+struct KnownFilterValues {
+    values: std::collections::BTreeSet<String>,
+    authoritative: bool,
+}
+
 fn collect_known_filter_values(
     providers: &[SearchProvider],
     request: &CatalogSearchRequest,
     identities: &crate::catalog_search_identity::ScopedSearchIdentities,
-) -> Result<std::collections::BTreeSet<String>, SearchError> {
+) -> Result<KnownFilterValues, SearchError> {
     let mut values = std::collections::BTreeSet::new();
     if request.filters().platform().is_none() {
-        return Ok(values);
+        return Ok(KnownFilterValues {
+            values,
+            authoritative: true,
+        });
     }
+    let mut authoritative = true;
     for provider in providers {
         let visible = identities.visible_for(provider.name());
         let inventory_request = CatalogSearchRequest::new(
@@ -274,15 +283,12 @@ fn collect_known_filter_values(
             None,
             visible,
         )?;
-        values.extend(
-            provider
-                .search
-                .known_filter_values(&inventory_request, "platform")
-                .iter()
-                .map(|value| canonical_filter_value("platform", value).to_owned()),
-        );
+        match provider.search.known_filter_values(&inventory_request, "platform") {
+            Some(known) => values.extend(known.iter().map(|value| canonical_filter_value("platform", value).to_owned())),
+            None => authoritative = false,
+        }
     }
-    Ok(values)
+    Ok(KnownFilterValues { values, authoritative })
 }
 
 fn collect_configuration_refusals(
@@ -316,7 +322,7 @@ fn collect_configuration_refusals(
 
 fn collect_provider_results(
     results: Vec<(String, ProviderResult)>,
-    known_values: std::collections::BTreeSet<String>,
+    known_values: KnownFilterValues,
     request: &CatalogSearchRequest,
     active: &mut std::collections::BTreeMap<String, Option<String>>,
 ) -> Result<CollectedSearchResults, SearchError> {
@@ -352,7 +358,14 @@ fn collect_provider_results(
             },
         }
     }
-    retain_valid_filter_refusals(invalid_filters, known_values, request, active, &mut collected.pages)?;
+    retain_valid_filter_refusals(
+        invalid_filters,
+        known_values.values,
+        known_values.authoritative,
+        request,
+        active,
+        &mut collected.pages,
+    )?;
     Ok(collected)
 }
 
@@ -538,6 +551,7 @@ fn search_with_precedence(
 fn retain_valid_filter_refusals(
     refusals: Vec<InvalidFilterRefusal>,
     known_values: std::collections::BTreeSet<String>,
+    authoritative: bool,
     request: &CatalogSearchRequest,
     active: &mut std::collections::BTreeMap<String, Option<String>>,
     pages: &mut Vec<(String, CatalogSearchPage)>,
@@ -559,7 +573,7 @@ fn retain_valid_filter_refusals(
         "platform" => request.filters().platform(),
         _ => None,
     };
-    if requested.is_none_or(|value| !allowed.contains(canonical_filter_value(field, value))) {
+    if authoritative && requested.is_none_or(|value| !allowed.contains(canonical_filter_value(field, value))) {
         return Err(SearchError::InvalidFilter {
             field,
             allowed_values: allowed.into_iter().take(32).collect(),

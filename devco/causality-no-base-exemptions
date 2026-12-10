@@ -805,5 +805,6 @@ data_contract_facet_without_its_mapping_is_a_configuration_refusal # adapter cel
 bare_and_urn_platform_values_compare_as_the_same_filter # references the new catalog filter canonicalization helper
 
 a_zero_hit_provider_does_not_cancel_a_platform_known_by_another_provider # exercises the new preflight known-filter-values contract, absent on base
+an_unsupported_inventory_does_not_veto_a_mixed_provider_filter # tests the new authoritative-inventory distinction; the base port cannot represent unsupported inventories
 
 unconfigured_facet_refusal_persists_while_a_healthy_provider_pages # extends the new typed catalog-search refusal contract, absent on the base tree

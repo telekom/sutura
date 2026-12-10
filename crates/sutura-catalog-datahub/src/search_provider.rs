@@ -8,9 +8,9 @@ impl CatalogSearch for DataHubCatalog<http::HttpAspectReader> {
         self.search_provider().ok()?.refusal(request)
     }
 
-    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Vec<String> {
-        self.search_provider()
-            .map_or_default(|provider| CatalogSearch::known_filter_values(&provider, request, field))
+    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Option<Vec<String>> {
+        let provider = self.search_provider().ok()?;
+        CatalogSearch::known_filter_values(&provider, request, field)
     }
 
     fn search(
@@ -93,11 +93,11 @@ impl CatalogSearch for DataHubSearchProvider<http::HttpAspectReader> {
         .then(|| CatalogSearchRefusal::invalid_filter("platform", known))
     }
 
-    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Vec<String> {
+    fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Option<Vec<String>> {
         if field != "platform" {
-            return Vec::new();
+            return None;
         }
-        self.visible_platforms(request).into_iter().collect()
+        Some(self.visible_platforms(request).into_iter().collect())
     }
 
     fn search(
