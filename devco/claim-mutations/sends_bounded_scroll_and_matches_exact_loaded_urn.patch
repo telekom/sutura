@@ -1,0 +1,17 @@
+Claim-Cell-File: crates/sutura-catalog-datahub/src/http/search.rs
+--- a/crates/sutura-catalog-datahub/src/http/search.rs
++++ b/crates/sutura-catalog-datahub/src/http/search.rs
+@@ -162,12 +162,7 @@
+                 .and_then(Value::as_str)
+                 .ok_or(HttpReaderError::SearchResponse)?;
+             match loaded.get(urn) {
+-                Some(model)
+-                    if visible.contains(&model.name)
+-                        && request.filters().has().is_none_or(|facet| {
+-                            facet != CatalogSearchFacet::DataContract || model.facets.presence.contains(&facet)
+-                        }) =>
+-                {
++                Some(model) if visible.contains(&model.name) => {
+                     hits.push(model);
+                 }
+                 Some(_) => {}
