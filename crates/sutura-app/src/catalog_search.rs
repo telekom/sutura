@@ -63,6 +63,7 @@ trait ErasedSearch: Send + Sync {
     fn search(&self, request: &CatalogSearchRequest, deadline: Deadline) -> Result<CatalogSearchPage, ProviderError>;
     fn refusal(&self, request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal>;
     fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Vec<String>;
+    fn loaded_platform_count(&self, platform: &str, visible: &[sutura_domain::model::ModelName]) -> Option<u32>;
 }
 
 impl<P: CatalogSearch> ErasedSearch for P {
@@ -76,6 +77,10 @@ impl<P: CatalogSearch> ErasedSearch for P {
 
     fn known_filter_values(&self, request: &CatalogSearchRequest, field: &'static str) -> Vec<String> {
         CatalogSearch::known_filter_values(self, request, field)
+    }
+
+    fn loaded_platform_count(&self, platform: &str, visible: &[sutura_domain::model::ModelName]) -> Option<u32> {
+        CatalogSearch::loaded_platform_count(self, platform, visible)
     }
 }
 
@@ -199,6 +204,8 @@ pub struct CatalogFacets {
     catalog: String,
     counts: sutura_domain::catalog::CatalogSearchFacetCounts,
     coverage: sutura_domain::catalog::CatalogSearchFacetCoverage,
+    /// Caller-visible loaded models on the requested platform, independent of search matches.
+    loaded_platform_count: Option<u32>,
 }
 
 /// One federated page. `complete` is false if any selected provider failed.
@@ -262,6 +269,9 @@ fn collect_known_filter_values(
     identities: &crate::catalog_search_identity::ScopedSearchIdentities,
 ) -> Result<std::collections::BTreeSet<String>, SearchError> {
     let mut values = std::collections::BTreeSet::new();
+    if request.filters().platform().is_none() {
+        return Ok(values);
+    }
     for provider in providers {
         let visible = identities.visible_for(provider.name());
         let inventory_request = CatalogSearchRequest::new(
@@ -280,6 +290,35 @@ fn collect_known_filter_values(
         );
     }
     Ok(values)
+}
+
+fn collect_configuration_refusals(
+    providers: &[SearchProvider],
+    request: &CatalogSearchRequest,
+    identities: &crate::catalog_search_identity::ScopedSearchIdentities,
+) -> Result<Vec<ProviderFailure>, SearchError> {
+    let mut failures = Vec::new();
+    for provider in providers {
+        let visible = identities.visible_for(provider.name());
+        if visible.is_empty() {
+            continue;
+        }
+        let request = CatalogSearchRequest::new(
+            request.query().map(String::from),
+            request.filters().clone(),
+            request.limit(),
+            None,
+            visible,
+        )?;
+        if let Some(refusal @ CatalogSearchRefusal::FacetNotConfigured { setting, .. }) = provider.search.refusal(&request) {
+            failures.push(ProviderFailure {
+                catalog: provider.name().to_owned(),
+                reason: refusal.reason(),
+                setting: Some(setting),
+            });
+        }
+    }
+    Ok(failures)
 }
 
 fn collect_provider_results(
@@ -311,13 +350,8 @@ fn collect_provider_results(
                 setting: None,
             }),
             ProviderResult::Refused(refusal) => match refusal {
-                CatalogSearchRefusal::FacetNotConfigured { setting, .. } => {
+                CatalogSearchRefusal::FacetNotConfigured { .. } => {
                     active.remove(&name);
-                    collected.failed.push(ProviderFailure {
-                        catalog: name,
-                        reason: refusal.reason(),
-                        setting: Some(setting),
-                    });
                 }
                 CatalogSearchRefusal::InvalidFilter { field, allowed_values } => {
                     invalid_filters.push((name, field, allowed_values));
@@ -445,9 +479,11 @@ fn search_with_precedence(
         }
     }
     let known_values = collect_known_filter_values(&providers, &scoped_request, &identities)?;
+    let configuration_refusals = collect_configuration_refusals(&providers, &scoped_request, &identities)?;
     let collected = collect_provider_results(fan_out(&requests, deadline), known_values, request, &mut active)?;
     let pages = collected.pages;
-    let failed = collected.failed;
+    let mut failed = collected.failed;
+    failed.extend(configuration_refusals);
     let facets = sum_facets(pages.iter().map(|(_, page)| page))?;
     let not_loaded = pages
         .iter()
@@ -477,6 +513,12 @@ fn search_with_precedence(
                 catalog: name.clone(),
                 counts,
                 coverage,
+                loaded_platform_count: request.filters().platform().and_then(|platform| {
+                    providers
+                        .iter()
+                        .find(|provider| provider.name() == name)
+                        .and_then(|provider| provider.search.loaded_platform_count(platform, &identities.visible_for(name)))
+                }),
             }
         })
         .collect();
@@ -633,358 +675,4 @@ impl SearchRegistry {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
-
-    use super::{ProviderResult, SearchProvider, fan_out};
-    use sutura_domain::catalog::{
-        CatalogSearch, CatalogSearchFacet, CatalogSearchFilter, CatalogSearchPage, CatalogSearchRefusal, CatalogSearchRequest,
-    };
-    use sutura_domain::warehouse::deadline::{Budget, Deadline};
-
-    #[test]
-    fn bare_and_urn_platform_values_compare_as_the_same_filter() {
-        assert_eq!(super::canonical_filter_value("platform", "oracle"), "oracle");
-        assert_eq!(
-            super::canonical_filter_value("platform", "urn:li:dataPlatform:oracle"),
-            "oracle"
-        );
-    }
-
-    #[test]
-    fn a_zero_hit_provider_does_not_cancel_a_platform_known_by_another_provider() {
-        use std::collections::{BTreeMap, BTreeSet};
-        use sutura_domain::catalog::CatalogSearchFacetCounts;
-        use sutura_domain::model::ModelName;
-
-        let request = CatalogSearchRequest::new(
-            None,
-            CatalogSearchFilter::new(None, Some("oracle".into()), None, None),
-            10,
-            None,
-            vec![ModelName::parse("orders").unwrap()],
-        )
-        .unwrap();
-        let mut active = BTreeMap::from([(String::from("unknown"), Some(String::from("next")))]);
-        let mut pages = Vec::new();
-        super::retain_valid_filter_refusals(
-            vec![(String::from("unknown"), "platform", vec![String::from("hive")])],
-            BTreeSet::from([String::from("oracle")]),
-            &request,
-            &mut active,
-            &mut pages,
-        )
-        .unwrap();
-        assert!(active.is_empty());
-        assert_eq!(pages.len(), 1);
-        assert_eq!(pages[0].1.facets(), &CatalogSearchFacetCounts::default());
-    }
-
-    struct Fake(bool);
-
-    impl CatalogSearch for Fake {
-        type Error = std::io::Error;
-
-        fn search(&self, _request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
-            if self.0 {
-                Ok(CatalogSearchPage::new(
-                    Vec::new(),
-                    sutura_domain::catalog::CatalogSearchFacetCounts::default(),
-                    None,
-                    true,
-                    0,
-                ))
-            } else {
-                Err(std::io::Error::other("provider unavailable"))
-            }
-        }
-    }
-
-    #[test]
-    fn failed_provider_does_not_hide_the_other_page() {
-        let first = SearchProvider::new(String::from("first"), Arc::new(Fake(false)));
-        let second = SearchProvider::new(String::from("second"), Arc::new(Fake(true)));
-        let request = CatalogSearchRequest::new(
-            None,
-            CatalogSearchFilter::default(),
-            10,
-            None,
-            vec![sutura_domain::model::ModelName::parse("visible").expect("name")],
-        )
-        .expect("valid request");
-        let deadline = Deadline::opened_at(
-            Instant::now(),
-            Budget::parse(Duration::from_secs(5)).expect("positive budget"),
-        );
-        let pages = fan_out(&[(&first, request.clone()), (&second, request)], deadline);
-        assert_eq!(pages.len(), 2);
-        assert!(matches!(pages[0].1, ProviderResult::Unavailable));
-        assert!(matches!(pages[1].1, ProviderResult::Page(_)));
-    }
-
-    struct MissingFacetMapping;
-
-    impl CatalogSearch for MissingFacetMapping {
-        type Error = std::io::Error;
-
-        fn refusal(&self, _request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal> {
-            Some(CatalogSearchRefusal::FacetNotConfigured {
-                facet: CatalogSearchFacet::DataContract,
-                setting: "data_contract_property",
-            })
-        }
-
-        fn search(&self, _request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
-            Err(std::io::Error::other("preflight should stop before I/O"))
-        }
-    }
-
-    #[test]
-    fn unconfigured_facet_has_a_named_failure_and_no_cursor() {
-        use crate::catalog_search_cursor::CursorCodec;
-        use crate::catalog_search_identity::SearchOwnership;
-        use crate::catalog_search_merge::MergeOrder;
-        use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-        use sutura_domain::catalog::{Definitions, Description, Model};
-        use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
-        use sutura_domain::model::{ModelName, SourceName, TableName};
-        use sutura_domain::pinned::view::ScopedView;
-        use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
-
-        let source = SourceName::parse("metadata").expect("source");
-        let model = Model::discovery_only(
-            ModelName::parse("orders").expect("model"),
-            TableName::parse("orders").expect("table"),
-            Vec::<sutura_domain::catalog::Column>::new(),
-            Description::default(),
-        );
-        let mut ownership = SearchOwnership::default();
-        ownership.record("warehouse", [&model]).expect("owner");
-        let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new()).expect("definitions");
-        let capabilities = MetadataCapabilities::of(
-            DefinitionCapabilities::of([DefinitionKind::Structure]),
-            KnowledgeCapabilities::none(),
-        );
-        let pinned = PinnedDefinitions::pin(
-            DefinitionVersion::parse("v1").expect("version"),
-            definitions,
-            Knowledge::none(),
-            ContributionManifest::single(source, Contribution::of(capabilities)),
-        )
-        .expect("pin");
-        let view = ScopedView::everything(&pinned);
-        let providers = vec![SearchProvider::new(String::from("warehouse"), Arc::new(MissingFacetMapping))];
-        let request = CatalogSearchRequest::new(
-            None,
-            CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::DataContract)),
-            10,
-            None,
-            Vec::new(),
-        )
-        .expect("request");
-        let page = super::search(
-            &providers,
-            false,
-            &ownership,
-            &view,
-            &request,
-            MergeOrder::Grouped,
-            &CursorCodec::new([9; 32]),
-            None,
-            Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget")),
-        )
-        .expect("a provider limitation is reported in the page");
-        let failure = page.failed.first().expect("configuration failure is named");
-        assert_eq!(failure.reason, "facet_not_configured");
-        assert_eq!(failure.setting, Some("data_contract_property"));
-        assert!(page.after.is_none());
-        assert!(!page.complete);
-    }
-
-    struct Paged(bool);
-
-    impl CatalogSearch for Paged {
-        type Error = std::io::Error;
-
-        fn search(&self, request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
-            use sutura_domain::catalog::CatalogSearchHit;
-            use sutura_domain::model::ModelName;
-            let (names, after, complete) = match (self.0, request.after()) {
-                (true, None) => (vec!["a"], Some(String::from("next")), false),
-                (true, Some(_)) => (vec!["b"], None, true),
-                (false, _) => (vec!["a", "c"], None, true),
-            };
-            let hits = names
-                .into_iter()
-                .map(|name| CatalogSearchHit::new(ModelName::parse(name).expect("fixture name"), String::new()))
-                .collect();
-            Ok(CatalogSearchPage::new(
-                hits,
-                sutura_domain::catalog::CatalogSearchFacetCounts::default(),
-                after,
-                complete,
-                0,
-            ))
-        }
-    }
-
-    #[test]
-    fn one_cursor_walks_all_catalogs_without_repeating_a_duplicate() {
-        use crate::catalog_search_cursor::CursorCodec;
-        use crate::catalog_search_identity::SearchOwnership;
-        use crate::catalog_search_merge::MergeOrder;
-        use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-        use sutura_domain::catalog::{Definitions, Description, Model};
-        use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
-        use sutura_domain::model::{ModelName, QualifiedTable, SourceName};
-        use sutura_domain::pinned::view::ScopedView;
-        use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
-        let source = SourceName::parse("metadata").expect("source");
-        let models: Vec<_> = ["a", "b", "c"]
-            .into_iter()
-            .map(|name| {
-                Model::new(
-                    ModelName::parse(name).expect("name"),
-                    source.clone(),
-                    QualifiedTable::parse(name).expect("table"),
-                    Vec::<sutura_domain::catalog::Column>::new(),
-                    Description::parse("").expect("description"),
-                )
-            })
-            .collect();
-        let mut ownership = SearchOwnership::default();
-        ownership.record("first", [&models[0], &models[1]]).expect("serializes");
-        ownership.record("second", [&models[0], &models[2]]).expect("serializes");
-        let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("models assemble");
-        let capabilities = MetadataCapabilities::of(
-            DefinitionCapabilities::of([DefinitionKind::Structure]),
-            KnowledgeCapabilities::none(),
-        );
-        let pinned = PinnedDefinitions::pin(
-            DefinitionVersion::parse("v1").expect("version"),
-            definitions,
-            Knowledge::none(),
-            ContributionManifest::single(source, Contribution::of(capabilities)),
-        )
-        .expect("pinned");
-        let view = ScopedView::everything(&pinned);
-        let providers = vec![
-            SearchProvider::new(String::from("first"), Arc::new(Paged(true))),
-            SearchProvider::new(String::from("second"), Arc::new(Paged(false))),
-        ];
-        let request = CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 10, None, Vec::new()).expect("request");
-        let codec = CursorCodec::new([7; 32]);
-        let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget"));
-        let first = super::search(
-            &providers,
-            false,
-            &ownership,
-            &view,
-            &request,
-            MergeOrder::Grouped,
-            &codec,
-            None,
-            deadline,
-        )
-        .expect("first page");
-        let second = super::search(
-            &providers,
-            false,
-            &ownership,
-            &view,
-            &request,
-            MergeOrder::Grouped,
-            &codec,
-            first.after.as_deref(),
-            deadline,
-        )
-        .expect("second page");
-        let names: Vec<_> = first
-            .hits
-            .iter()
-            .chain(&second.hits)
-            .map(|hit| hit.hit().name().as_str())
-            .collect();
-        assert_eq!(names, ["a", "c", "b"]);
-        assert!(second.after.is_none());
-        let registry = super::SearchRegistry::new(providers, ownership, pinned.digest().as_str().to_owned(), codec);
-        let lower = registry
-            .search(
-                &view,
-                &request,
-                MergeOrder::Grouped,
-                false,
-                Some(&[String::from("second")]),
-                None,
-                deadline,
-            )
-            .expect("lower-only page");
-        let names: Vec<_> = lower.hits.iter().map(|hit| hit.hit().name().as_str()).collect();
-        assert_eq!(names, ["a", "c"]);
-    }
-
-    #[test]
-    fn selected_provider_cannot_claim_an_unbound_losing_name() {
-        use crate::catalog_search_cursor::CursorCodec;
-        use crate::catalog_search_identity::SearchOwnership;
-        use crate::catalog_search_merge::MergeOrder;
-        use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-        use sutura_domain::catalog::{Definitions, Description, Model};
-        use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
-        use sutura_domain::model::{ModelName, SourceName, TableName};
-        use sutura_domain::pinned::view::ScopedView;
-        use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
-
-        let models: Vec<_> = ["a", "c"]
-            .into_iter()
-            .map(|name| {
-                Model::discovery_only(
-                    ModelName::parse(name).expect("name"),
-                    TableName::parse(name).expect("table"),
-                    Vec::<sutura_domain::catalog::Column>::new(),
-                    Description::default(),
-                )
-            })
-            .collect();
-        let mut ownership = SearchOwnership::default();
-        ownership.record("first", [&models[0]]).expect("ownership");
-        ownership.record("second", &models).expect("ownership");
-        let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("models");
-        let capabilities = MetadataCapabilities::of(
-            DefinitionCapabilities::of([DefinitionKind::Structure]),
-            KnowledgeCapabilities::none(),
-        );
-        let pinned = PinnedDefinitions::pin(
-            DefinitionVersion::parse("v1").expect("version"),
-            definitions,
-            Knowledge::none(),
-            ContributionManifest::single(SourceName::parse("metadata").expect("source"), Contribution::of(capabilities)),
-        )
-        .expect("pinned");
-        let registry = super::SearchRegistry::new(
-            vec![
-                SearchProvider::new(String::from("first"), Arc::new(Paged(true))),
-                SearchProvider::new(String::from("second"), Arc::new(Paged(false))),
-            ],
-            ownership,
-            pinned.digest().as_str().to_owned(),
-            CursorCodec::new([7; 32]),
-        );
-        let request = CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 10, None, Vec::new()).expect("request");
-        let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget"));
-        let page = registry
-            .search(
-                &ScopedView::everything(&pinned),
-                &request,
-                MergeOrder::Grouped,
-                false,
-                Some(&[String::from("second")]),
-                None,
-                deadline,
-            )
-            .expect("page");
-        let names: Vec<_> = page.hits.iter().map(|hit| hit.hit().name().as_str()).collect();
-        assert_eq!(names, ["c"]);
-    }
-}
+mod tests;

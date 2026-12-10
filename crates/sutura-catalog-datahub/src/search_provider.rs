@@ -13,6 +13,10 @@ impl CatalogSearch for DataHubCatalog<http::HttpAspectReader> {
             .map_or_default(|provider| CatalogSearch::known_filter_values(&provider, request, field))
     }
 
+    fn loaded_platform_count(&self, platform: &str, visible: &[sutura_domain::model::ModelName]) -> Option<u32> {
+        self.search_provider().ok()?.loaded_platform_count(platform, visible)
+    }
+
     fn search(
         &self,
         request: &CatalogSearchRequest,
@@ -98,6 +102,24 @@ impl CatalogSearch for DataHubSearchProvider<http::HttpAspectReader> {
             return Vec::new();
         }
         self.visible_platforms(request).into_iter().collect()
+    }
+
+    fn loaded_platform_count(&self, platform: &str, visible: &[sutura_domain::model::ModelName]) -> Option<u32> {
+        let platform = platform.strip_prefix("urn:li:dataPlatform:").unwrap_or(platform);
+        let visible: std::collections::BTreeSet<_> = visible.iter().collect();
+        let names: std::collections::BTreeSet<_> = self
+            .loaded
+            .values()
+            .filter(|model| {
+                visible.contains(&model.name)
+                    && model
+                        .facets
+                        .platform()
+                        .is_some_and(|value| value.strip_prefix("urn:li:dataPlatform:").unwrap_or(value) == platform)
+            })
+            .map(|model| &model.name)
+            .collect();
+        u32::try_from(names.len()).ok()
     }
 
     fn search(

@@ -84,6 +84,10 @@ fn native_search_filters_on_the_configured_structured_property() {
                 .structured_properties()
                 .iter()
                 .any(|property| property.name().as_str() == CONTRACT_PROPERTY)
+            && target.tags().next().is_some()
+            && !target.terms().is_empty()
+            && excluded.tags().next().is_none()
+            && excluded.terms().is_empty()
         {
             names = Some((target.name().clone(), excluded.name().clone()));
             break;

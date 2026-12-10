@@ -177,7 +177,10 @@ pub(crate) fn search(
                             .subtype()
                             .is_none_or(|subtype| model.facets.subtype == Some(subtype))
                         && request.filters().has().is_none_or(|facet| {
-                            facet != CatalogSearchFacet::DataContract || model.facets.presence.contains(&facet)
+                            !matches!(
+                                facet,
+                                CatalogSearchFacet::DataContract | CatalogSearchFacet::Tag | CatalogSearchFacet::GlossaryTerm
+                            ) || model.facets.presence.contains(&facet)
                         }) =>
                 {
                     hits.push(model);
@@ -574,6 +577,13 @@ mod tests {
             ),
         ]);
         let provider = DataHubSearchProvider::from_loaded(reader, std::sync::Arc::new(loaded));
+        let visible = [ModelName::parse("orders").unwrap()];
+        for platform in ["hive", "urn:li:dataPlatform:hive"] {
+            assert_eq!(
+                sutura_domain::catalog::CatalogSearch::loaded_platform_count(&provider, platform, &visible),
+                Some(1)
+            );
+        }
         let request = CatalogSearchRequest::new(
             Some("orders OR *".into()),
             CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::DataContract)),
@@ -608,5 +618,79 @@ mod tests {
         );
         let body: Value = serde_json::from_str(requests[1].body()).unwrap();
         assert_eq!(body["variables"]["input"]["scrollId"], "opaque-scroll");
+    }
+
+    #[test]
+    fn stale_tag_index_hit_is_filtered_before_the_next_native_page() {
+        let stale_urn = "urn:li:dataset:(urn:li:dataPlatform:hive,db.stale,PROD)";
+        let marked_urn = "urn:li:dataset:(urn:li:dataPlatform:hive,db.marked,PROD)";
+        let tag_first = json!({"data":{"scrollAcrossEntities":{"nextScrollId":"tag-next","searchResults":[
+            {"entity":{"urn": stale_urn}}
+        ]}}});
+        let tag_second = json!({"data":{"scrollAcrossEntities":{"nextScrollId":null,"searchResults":[
+            {"entity":{"urn": marked_urn}}
+        ]}}});
+        let term_first = json!({"data":{"scrollAcrossEntities":{"nextScrollId":"term-next","searchResults":[
+            {"entity":{"urn": stale_urn}}
+        ]}}});
+        let term_second = json!({"data":{"scrollAcrossEntities":{"nextScrollId":null,"searchResults":[
+            {"entity":{"urn": marked_urn}}
+        ]}}});
+        let server = FakeServer::start(vec![
+            Scripted::ok(&tag_first),
+            Scripted::ok(&tag_second),
+            Scripted::ok(&term_first),
+            Scripted::ok(&term_second),
+        ]);
+        let reader = HttpAspectReader::new(
+            Endpoint::parse(&server.endpoint()).unwrap(),
+            "metric-property".into(),
+            sutura_domain::identity::Secret::new("token"),
+            ReadBounds::parse(5, 0x0001_0000).unwrap(),
+            None,
+        );
+        let loaded = BTreeMap::from([
+            (
+                stale_urn.into(),
+                LoadedSearchModel {
+                    name: ModelName::parse("stale").unwrap(),
+                    summary: "Stale tag index row".into(),
+                    facets: super::LoadedFacets::default(),
+                },
+            ),
+            (
+                marked_urn.into(),
+                LoadedSearchModel {
+                    name: ModelName::parse("marked").unwrap(),
+                    summary: "Loaded tag row".into(),
+                    facets: super::LoadedFacets {
+                        presence: vec![CatalogSearchFacet::Tag, CatalogSearchFacet::GlossaryTerm],
+                        ..Default::default()
+                    },
+                },
+            ),
+        ]);
+        let provider = DataHubSearchProvider::from_loaded(reader, std::sync::Arc::new(loaded));
+        for facet in [CatalogSearchFacet::Tag, CatalogSearchFacet::GlossaryTerm] {
+            let request = CatalogSearchRequest::new(
+                None,
+                CatalogSearchFilter::new(None, None, None, Some(facet)),
+                1,
+                None,
+                vec![ModelName::parse("stale").unwrap(), ModelName::parse("marked").unwrap()],
+            )
+            .unwrap();
+            let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).unwrap());
+            let page = sutura_domain::catalog::CatalogSearch::search(&provider, &request, deadline).unwrap();
+            assert_eq!(page.hits().len(), 1);
+            assert_eq!(page.hits()[0].name().as_str(), "marked");
+            assert_eq!(page.facets().has().get(&facet), Some(&1));
+        }
+        let requests = server.finish();
+        assert_eq!(requests.len(), 4);
+        let tag_second: Value = serde_json::from_str(requests[1].body()).unwrap();
+        assert_eq!(tag_second["variables"]["input"]["scrollId"], "tag-next");
+        let term_second: Value = serde_json::from_str(requests[3].body()).unwrap();
+        assert_eq!(term_second["variables"]["input"]["scrollId"], "term-next");
     }
 }

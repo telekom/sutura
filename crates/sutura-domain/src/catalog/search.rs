@@ -446,6 +446,11 @@ pub trait CatalogSearch: Send + Sync {
         Vec::new()
     }
 
+    /// Distinct caller-visible loaded models on the requested platform, independent of query matches.
+    fn loaded_platform_count(&self, _platform: &str, _visible: &[ModelName]) -> Option<u32> {
+        None
+    }
+
     /// Searches this catalog. Implementations must not pass caller syntax to a backing service and
     /// must apply `visible_models` before returning names, facet values, or counts.
     fn search(&self, request: &CatalogSearchRequest, deadline: Deadline) -> Result<CatalogSearchPage, Self::Error>;
