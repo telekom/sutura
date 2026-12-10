@@ -13,10 +13,20 @@ use sutura_domain::warehouse::deadline::Deadline;
 
 use super::{HttpReaderError, HttpSearchProvider, HttpSnapshotReader, LoadedSearchMap};
 
-#[derive(Serialize, Deserialize)]
+const MAX_SCANNED: usize = 100_000;
+
+#[derive(Debug, Serialize, Deserialize)]
 struct SearchCursor {
-    sort: Vec<Value>,
+    sort: String,
     seen: u64,
+}
+
+#[derive(Debug)]
+struct ParsedPage {
+    hits: Vec<CatalogSearchHit>,
+    not_loaded: u32,
+    next: Option<SearchCursor>,
+    scanned: usize,
 }
 
 pub(super) fn search_page(
@@ -25,9 +35,47 @@ pub(super) fn search_page(
     deadline: Deadline,
     loaded: &LoadedSearchMap,
 ) -> Result<CatalogSearchPage, HttpReaderError> {
-    let remaining = deadline.remaining_at(Instant::now()).ok_or(HttpReaderError::SearchDeadline)?;
-    let cursor = request.after().map(decode_cursor).transpose()?;
+    if request.visible_models().is_empty() {
+        return Ok(
+            CatalogSearchPage::new(Vec::new(), CatalogSearchFacetCounts::default(), None, true, 0)
+                .with_facet_coverage(CatalogSearchFacetCoverage::Unavailable),
+        );
+    }
     let filter = search_filter(request.filters())?;
+    let mut cursor = request.after().map(decode_cursor).transpose()?;
+    let mut not_loaded = 0u32;
+    let mut scanned = 0usize;
+    loop {
+        let value = fetch_page(reader, request, deadline, filter.as_deref(), cursor.as_ref())?;
+        let page = parse_search_page(&value, request, loaded, cursor.as_ref())?;
+        scanned = scanned
+            .checked_add(page.scanned)
+            .ok_or(HttpReaderError::SearchShape { field: "hits.hits" })?;
+        if scanned > MAX_SCANNED {
+            return Err(HttpReaderError::SearchCannotProveComplete);
+        }
+        not_loaded = not_loaded.saturating_add(page.not_loaded);
+        let complete = page.next.is_none();
+        if !page.hits.is_empty() || complete {
+            let after = page.next.as_ref().map(encode_cursor).transpose()?;
+            deadline.remaining_at(Instant::now()).ok_or(HttpReaderError::SearchDeadline)?;
+            return Ok(
+                CatalogSearchPage::new(page.hits, CatalogSearchFacetCounts::default(), after, complete, not_loaded)
+                    .with_facet_coverage(CatalogSearchFacetCoverage::Unavailable),
+            );
+        }
+        cursor = page.next;
+    }
+}
+
+fn fetch_page(
+    reader: &HttpSnapshotReader,
+    request: &CatalogSearchRequest,
+    deadline: Deadline,
+    filter: Option<&str>,
+    cursor: Option<&SearchCursor>,
+) -> Result<Value, HttpReaderError> {
+    let remaining = deadline.remaining_at(Instant::now()).ok_or(HttpReaderError::SearchDeadline)?;
     let url = format!("{}/api/v1/search/query", reader.endpoint.as_str());
     let mut outbound = reader
         .agent
@@ -42,11 +90,8 @@ pub(super) fn search_page(
         .query("include_source_fields", "fullyQualifiedName")
         .query("include_aggregations", "false")
         .query("track_total_hits", "true");
-    if let Some(cursor) = &cursor {
-        for value in &cursor.sort {
-            let raw = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-            outbound = outbound.query("search_after", raw);
-        }
+    if let Some(cursor) = cursor {
+        outbound = outbound.query("search_after", &cursor.sort);
     }
     if let Some(filter) = filter {
         outbound = outbound.query("query_filter", filter);
@@ -84,7 +129,7 @@ pub(super) fn search_page(
         });
     }
     let value: Value = serde_json::from_str(&text).map_err(|cause| HttpReaderError::NotADocument { entity: "search", cause })?;
-    parse_search_page(&value, request, loaded, cursor.as_ref())
+    Ok(value)
 }
 
 fn decode_cursor(raw: &str) -> Result<SearchCursor, HttpReaderError> {
@@ -93,7 +138,7 @@ fn decode_cursor(raw: &str) -> Result<SearchCursor, HttpReaderError> {
         .map_err(|_bad_base64| HttpReaderError::SearchShape { field: "search cursor" })?;
     let cursor: SearchCursor =
         serde_json::from_slice(&bytes).map_err(|_bad_cursor| HttpReaderError::SearchShape { field: "search cursor" })?;
-    if cursor.sort.len() != 1 || !cursor.sort.first().is_some_and(Value::is_string) {
+    if cursor.sort.is_empty() {
         return Err(HttpReaderError::SearchShape {
             field: "search cursor sort",
         });
@@ -201,7 +246,7 @@ fn parse_search_page(
     request: &CatalogSearchRequest,
     loaded: &LoadedSearchMap,
     cursor: Option<&SearchCursor>,
-) -> Result<CatalogSearchPage, HttpReaderError> {
+) -> Result<ParsedPage, HttpReaderError> {
     let hits_value = value
         .pointer("/hits/hits")
         .and_then(Value::as_array)
@@ -238,7 +283,7 @@ fn parse_search_page(
         hits.push(hit);
     }
 
-    // Backend totals drive pagination. Caller-visible counts use only the scanned page.
+    // Backend totals drive pagination. Caller-visible counts use only unmapped scanned rows.
     let total = exact_total(value);
     let seen = cursor
         .map_or(0, |previous| previous.seen)
@@ -250,9 +295,8 @@ fn parse_search_page(
         return Err(HttpReaderError::SearchShape { field: "hits.total" });
     }
     let exhausted = total.is_some_and(|total| total == seen);
-    let previous_id = cursor.and_then(|cursor| cursor.sort.first()).and_then(Value::as_str);
+    let previous_id = cursor.map(|cursor| cursor.sort.as_str());
     let mut last_id = previous_id;
-    let mut sort = None;
     for hit in hits_value {
         let values = hit
             .get("sort")
@@ -261,39 +305,48 @@ fn parse_search_page(
             .ok_or(HttpReaderError::SearchShape {
                 field: "hits.hits[].sort",
             })?;
-        let id = values.first().and_then(Value::as_str).ok_or(HttpReaderError::SearchShape {
-            field: "hits.hits[].sort[0]",
-        })?;
+        let id = values
+            .first()
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or(HttpReaderError::SearchShape {
+                field: "hits.hits[].sort[0]",
+            })?;
         if last_id.is_some_and(|previous| id <= previous) {
             return Err(HttpReaderError::SearchShape {
                 field: "hits.hits[].sort is not advancing",
             });
         }
         last_id = Some(id);
-        sort = Some(values.clone());
     }
-    let complete = exhausted;
-    let after = if complete {
+    let next = if exhausted {
         None
     } else {
-        let sort = sort.ok_or(HttpReaderError::SearchCannotProveComplete)?;
-        let next = SearchCursor { sort, seen };
-        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-            serde_json::to_vec(&next).map_err(|_not_serializable| HttpReaderError::SearchShape { field: "search cursor" })?,
-        );
-        if encoded.len() > 4096 {
-            return Err(HttpReaderError::SearchShape {
-                field: "search cursor size",
-            });
-        }
-        Some(encoded)
+        let sort = last_id
+            .filter(|id| Some(*id) != previous_id)
+            .ok_or(HttpReaderError::SearchCannotProveComplete)?;
+        Some(SearchCursor {
+            sort: sort.to_owned(),
+            seen,
+        })
     };
-    // OpenMetadata's response aggregations are global, not scoped to the loaded FQNs and caller
-    // visibility. This provider returns empty facet counts rather than exposing those totals.
-    Ok(
-        CatalogSearchPage::new(hits, CatalogSearchFacetCounts::default(), after, complete, not_loaded)
-            .with_facet_coverage(CatalogSearchFacetCoverage::Unavailable),
-    )
+    Ok(ParsedPage {
+        hits,
+        not_loaded,
+        next,
+        scanned: hits_value.len(),
+    })
+}
+
+fn encode_cursor(cursor: &SearchCursor) -> Result<String, HttpReaderError> {
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(cursor).map_err(|_not_serializable| HttpReaderError::SearchShape { field: "search cursor" })?);
+    if encoded.len() > 4096 {
+        return Err(HttpReaderError::SearchShape {
+            field: "search cursor size",
+        });
+    }
+    Ok(encoded)
 }
 
 fn exact_total(value: &Value) -> Option<u64> {
@@ -331,26 +384,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_loaded_hit_does_not_increase_the_missing_count() {
-        let loaded: LoadedSearchMap = BTreeMap::from([(
-            "warehouse.default.sales.orders".to_owned(),
-            LoadedSearchModel {
-                name: ModelName::parse("orders").expect("valid model"),
-                summary: String::new(),
-            },
-        )]);
-        let request =
-            CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 1, None, Vec::new()).expect("valid request");
-        let value = serde_json::json!({"hits":{"total":{"value":1,"relation":"eq"},"hits":[{
-            "_source":{"fullyQualifiedName":"warehouse.default.sales.orders"},
-            "sort":["id"]
-        }]}});
-        let page = parse_search_page(&value, &request, &loaded, None).expect("valid search page");
-        assert_eq!(page.hits(), []);
-        assert_eq!(page.not_loaded(), 0);
-    }
-
-    #[test]
     fn search_page_rejects_oversized_and_nonadvancing_provider_pages() {
         let name = ModelName::parse("orders").expect("valid model");
         let loaded: LoadedSearchMap = BTreeMap::from([(
@@ -372,7 +405,7 @@ mod tests {
 
         let page = serde_json::json!({"hits":{"total":{"value":3,"relation":"eq"},"hits":[hit]}});
         let cursor = SearchCursor {
-            sort: vec![serde_json::Value::String(String::from("same-id"))],
+            sort: String::from("same-id"),
             seen: 1,
         };
         let error = parse_search_page(&page, &request, &loaded, Some(&cursor)).unwrap_err();

@@ -842,11 +842,13 @@ impl HttpAspectReader {
                     let (upstreams, siblings) = lineage::read(entity, &dataset, self.links, strict, skips)?;
                     dataset = dataset.with_lineage(upstreams, siblings);
                     if let Some(policy) = &self.structured_properties {
-                        dataset = dataset.with_structured_properties(structured_properties::harvest(
+                        dataset = structured_properties::attach(
+                            dataset,
                             entity,
                             policy,
                             &property_definitions,
-                        ));
+                            self.data_contract_property.as_ref(),
+                        );
                     }
                     dataset = dataset.with_view_facets(view_facets::harvest(entity, &self.view_facet_policy, &containers));
                     datasets.push(dataset);

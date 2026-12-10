@@ -636,7 +636,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 LoadedSearchModel {
                     name: model.name().clone(),
                     summary: model.description().chars().take(240).collect(),
-                    facets: http::search::LoadedFacets::from_model(&model, dataset.platform()),
+                    facets: http::search::LoadedFacets::from_model(&model, dataset),
                 },
             ));
             models.push(model);

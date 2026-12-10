@@ -122,8 +122,31 @@ fn served(policy: &StructuredPropertyPolicy, urn: &str, definition: Option<&Defi
     identities.into_iter().flatten().any(|name| policy.allows(name))
 }
 
+pub(super) fn attach(
+    dataset: crate::document::DatasetAspect,
+    entity: &Value,
+    policy: &StructuredPropertyPolicy,
+    definitions: &Definitions,
+    contract: Option<&StructuredPropertyName>,
+) -> crate::document::DatasetAspect {
+    let has_contract = contract.is_some_and(|wanted| {
+        assignments(entity).any(|(urn, property)| {
+            let definition = definitions.get(urn);
+            definition.and_then(|definition| definition.qualified.as_ref()) == Some(wanted)
+                && served(policy, urn, definition)
+                && property
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .is_some_and(|values| values.iter().any(|value| text(value).is_some_and(|text| !text.is_empty())))
+        })
+    });
+    dataset
+        .with_structured_properties(harvest(entity, policy, definitions))
+        .with_data_contract(has_contract)
+}
+
 /// The properties `entity` carries that the policy serves, named and bounded.
-pub(super) fn harvest(entity: &Value, policy: &StructuredPropertyPolicy, definitions: &Definitions) -> Vec<StructuredProperty> {
+fn harvest(entity: &Value, policy: &StructuredPropertyPolicy, definitions: &Definitions) -> Vec<StructuredProperty> {
     let named = assignments(entity)
         .filter_map(|(urn, property)| {
             let definition = definitions.get(urn);

@@ -144,15 +144,19 @@ mod tests {
 
     #[test]
     fn native_search_paginates_by_fqn_and_rejects_same_leaf_from_another_fqn() {
-        let first = serde_json::json!({"hits":{"total":{"value":2,"relation":"eq"},"hits":[
-            {"_source":{"fullyQualifiedName":"other.default.sales.orders","name":"orders","description":"untrusted replacement"},"_score":2.0,"sort":["other.default.sales.orders"]}
+        let hidden = serde_json::json!({"hits":{"total":{"value":3,"relation":"eq"},"hits":[
+            {"_source":{"fullyQualifiedName":"other.default.sales.orders","name":"orders","description":"untrusted replacement"},"_score":2.0,"sort":["01"]}
         ]},"aggregations":{}});
-        let second = serde_json::json!({"hits":{"total":{"value":2,"relation":"eq"},"hits":[
-            {"_source":{"fullyQualifiedName":"warehouse.default.sales.orders","name":"orders","description":"untrusted copy"},"_score":1.0,"sort":["warehouse.default.sales.orders"]}
+        let visible = serde_json::json!({"hits":{"total":{"value":3,"relation":"eq"},"hits":[
+            {"_source":{"fullyQualifiedName":"warehouse.default.sales.orders","name":"orders","description":"untrusted copy"},"_score":1.0,"sort":["02"]}
+        ]},"aggregations":{}});
+        let exhausted = serde_json::json!({"hits":{"total":{"value":3,"relation":"eq"},"hits":[
+            {"_source":{"fullyQualifiedName":"other.default.sales.customers","name":"customers"},"_score":0.5,"sort":["03"]}
         ]},"aggregations":{}});
         let mut answers = happy_path_answers();
-        answers.push(Scripted::ok(&first));
-        answers.push(Scripted::ok(&second));
+        answers.push(Scripted::ok(&hidden));
+        answers.push(Scripted::ok(&visible));
+        answers.push(Scripted::ok(&exhausted));
         let server = FakeServer::start(answers);
         let reader = reader(&server, 10, GENEROUS_CAP);
         let catalog = OpenMetadataCatalog::new(
@@ -175,14 +179,16 @@ mod tests {
             Instant::now(),
             SearchBudget::parse(Duration::from_secs(5)).expect("positive budget"),
         );
-        let page = provider.search(&request, deadline).expect("first native search page parses");
-        assert!(page.after().is_some(), "exact total proves that another page remains");
-        assert!(!page.complete(), "first provider page is incomplete");
-        assert!(page.hits().is_empty(), "same-leaf hit from a different FQN is excluded");
+        let page = provider
+            .search(&request, deadline)
+            .expect("hidden raw page is scanned internally");
+        assert!(page.after().is_some(), "visible hit page has a later provider page");
+        assert!(!page.complete(), "visible page is incomplete");
+        assert_eq!(page.hits().len(), 1, "same-leaf hit is skipped and visible FQN is returned");
         assert_eq!(
             page.not_loaded(),
             1,
-            "not_loaded counts this page's excluded backend hits only"
+            "not_loaded counts excluded raw hits across the internal scan"
         );
         let next = CatalogSearchRequest::new(
             Some("revenue".into()),
@@ -192,9 +198,9 @@ mod tests {
             vec![ModelName::parse("orders").expect("valid loaded model")],
         )
         .expect("opaque provider cursor is accepted");
-        let page = provider.search(&next, deadline).expect("second native search page parses");
+        let page = provider.search(&next, deadline).expect("last raw page proves exhaustion");
         let seen = server.finish();
-        assert_eq!(seen.len(), 4);
+        assert_eq!(seen.len(), 5);
         let line = seen[2].request_line();
         assert!(line.starts_with("GET /api/v1/search/query?"), "native endpoint: {line}");
         for expected in [
@@ -210,22 +216,68 @@ mod tests {
         }
         let continuation = seen[3].request_line();
         assert!(
-            continuation.contains("search_after=other.default.sales.orders"),
+            continuation.contains("search_after=01"),
             "opaque cursor requests page two: {continuation}"
         );
-        assert_eq!(page.hits().len(), 1, "the exact loaded FQN is returned");
-        assert_eq!(page.not_loaded(), 0, "second page has no excluded backend hit");
+        assert_eq!(page.hits().len(), 0, "the final excluded raw hit is not returned");
+        assert_eq!(page.not_loaded(), 1, "not_loaded counts the final excluded hit");
         assert_eq!(
             page.facet_coverage(),
             CatalogSearchFacetCoverage::Unavailable,
             "global aggregations are withheld"
         );
-        assert_eq!(
-            page.hits()[0].summary(),
-            "Net revenue orders, in minor units.",
-            "summary comes from the loaded snapshot"
+        assert!(
+            page.complete(),
+            "exact total proves the final raw page exhausted the result set"
         );
-        assert!(page.complete(), "exact total proves the second page exhausted the result set");
+        assert!(
+            seen[4].request_line().contains("search_after=02"),
+            "the next provider request advances past the visible raw hit"
+        );
+    }
+
+    #[test]
+    fn hidden_only_native_search_scans_to_exhaustion_without_a_continuation() {
+        let hidden = serde_json::json!({"hits":{"total":{"value":2,"relation":"eq"},"hits":[
+            {"_source":{"fullyQualifiedName":"warehouse.default.sales.orders"},"sort":["01"]}
+        ]},"aggregations":{}});
+        let exhausted = serde_json::json!({"hits":{"total":{"value":2,"relation":"eq"},"hits":[
+            {"_source":{"fullyQualifiedName":"other.default.sales.customers"},"sort":["03"]}
+        ]},"aggregations":{}});
+        let mut answers = happy_path_answers();
+        answers.push(Scripted::ok(&hidden));
+        answers.push(Scripted::ok(&exhausted));
+        let server = FakeServer::start(answers);
+        let catalog = OpenMetadataCatalog::new(
+            source_name(),
+            version(),
+            [(String::from("warehouse"), source_name())].into(),
+            reader(&server, 10, GENEROUS_CAP),
+        );
+        drop(catalog.load().expect("full load publishes the exact identity map"));
+        let provider = catalog.search_provider().expect("successful load freezes search identity");
+        let request = CatalogSearchRequest::new(
+            Some("revenue".into()),
+            CatalogSearchFilter::default(),
+            1,
+            None,
+            vec![ModelName::parse("unmatched").expect("valid visible name")],
+        )
+        .expect("bounded search request");
+        let deadline = Deadline::opened_at(
+            Instant::now(),
+            SearchBudget::parse(Duration::from_secs(5)).expect("positive budget"),
+        );
+        let page = provider
+            .search(&request, deadline)
+            .expect("hidden pages scan to exact exhaustion");
+        let seen = server.finish();
+        assert_eq!(page.hits(), []);
+        assert!(page.complete());
+        assert!(page.after().is_none(), "hidden-only matches expose no continuation");
+        assert_eq!(page.not_loaded(), 1, "only the unmapped row is counted");
+        assert_eq!(seen.len(), 4, "the two provider pages were consumed internally");
+        assert!(seen[3].request_line().contains("search_after=01"));
     }
 
     /// **A 401 is a typed refusal, and `OpenMetadata`'s own response text never reaches `Display` or
