@@ -60,10 +60,15 @@ enum SearchMerge {
     post, path = "/catalog/search", operation_id = "search_catalog", tag = "catalog",
     request_body = SearchArgs,
     responses(
-        (status = 200, description = "Catalog search page. not_loaded counts unmapped native rows scanned for this page, excluding hidden loaded rows.", body = serde_json::Value),
+        (status = 200, description = "A page with `hits`, aggregate `facets` and `facet_coverage`, `per_catalog` facets, `failed` providers, `complete`, `not_loaded`, and an optional opaque `after` cursor. `not_loaded` counts unmapped native rows scanned for this page, excluding hidden loaded rows.", body = serde_json::Value),
         (status = 400, description = "Invalid search input, catalog selection, or continuation.", body = crate::problem::ProblemBody),
+        (status = 401, description = "No valid bearer token was presented.", body = crate::problem::ProblemBody),
         (status = 403, description = "`insufficient_scope` denies this operation; `host_not_allowed` refuses the request host before credentials are read.", body = crate::problem::ProblemBody),
-        (status = 503, description = "Worth retrying: `identity_unavailable` means the verification key set could not be read; search may also be unavailable or at capacity.", body = crate::problem::ProblemBody),
+        (status = 408, description = "The request exceeded this service's time bound.", body = crate::problem::ProblemBody),
+        (status = 413, description = "The request body is larger than this service will read.", body = crate::problem::ProblemBody),
+        (status = 429, description = "Too many requests from this address.", body = crate::problem::ProblemBody),
+        (status = 500, description = "Something on our side went wrong. The body carries no detail.", body = crate::problem::ProblemBody),
+        (status = 503, description = "Worth retrying: `identity_unavailable` means the verification key set could not be read; search may also be unavailable, at capacity, or lack randomness.", body = crate::problem::ProblemBody),
     )
 )]
 pub(crate) async fn search(
