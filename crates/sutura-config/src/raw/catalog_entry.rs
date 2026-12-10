@@ -57,6 +57,9 @@ pub(crate) struct RawCatalog {
     /// decision 7's *not ours to say*, so there is no default and no adapter-chosen constant.
     #[serde(default)]
     pub(crate) metric_property: Option<String>,
+    /// `catalog.kind: datahub`'s qualified dataset property for the data-contract search filter.
+    #[serde(default)]
+    pub(crate) data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     /// Keep `DataHub` datasets available for discovery without creating executable model bindings.
     #[serde(default)]
     pub(crate) metadata_only: bool,

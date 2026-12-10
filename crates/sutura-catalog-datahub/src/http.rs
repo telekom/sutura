@@ -264,6 +264,7 @@ pub struct HttpAspectReader {
     /// The qualified name of the structured property THIS DEPLOYMENT registered for the certified
     /// metric document - `docs/adr/0016` decision 7's *not ours to say*, so there is no default.
     property: String,
+    data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     token: Secret,
     bounds: ReadBounds,
     limits: PageLimits,
@@ -338,6 +339,7 @@ impl HttpAspectReader {
         Self {
             endpoint,
             property,
+            data_contract_property: None,
             token,
             bounds,
             limits: PageLimits::DEFAULT.with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY),

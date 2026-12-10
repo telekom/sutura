@@ -24,6 +24,7 @@ mod bound_identifier_cells;
 mod object_store;
 mod report_bounds;
 mod scope_filters;
+#[cfg(feature = "http")]
 mod search_bindings;
 mod skip_and_report;
 mod wide_column_names;

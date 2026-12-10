@@ -111,9 +111,12 @@ pub mod scope;
 pub mod test_support;
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "http")]
 use std::sync::Arc;
 
-use parking_lot::{Mutex, RwLock};
+use parking_lot::Mutex;
+#[cfg(feature = "http")]
+use parking_lot::RwLock;
 
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
@@ -127,10 +130,9 @@ use sutura_domain::capabilities::{DeclarableKind, DefinitionCapabilities, Defini
 pub use sutura_domain::catalog::{
     Audience, DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey,
 };
-use sutura_domain::catalog::{
-    CatalogSearch, CatalogSearchPage, CatalogSearchRequest, Definitions, DefinitionsByteBound, InconsistentDefinitions,
-    InvalidDescription,
-};
+#[cfg(feature = "http")]
+use sutura_domain::catalog::{CatalogSearch, CatalogSearchPage, CatalogSearchRequest};
+use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::KnowledgeCapabilities;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeInput};
@@ -357,6 +359,7 @@ pub struct DataHubCatalog<R> {
     /// a dotted bucket remains part of the full browse path for a direct `platforms` mapping.
     platform_instances: PlatformInstances,
     reader: R,
+    #[cfg(feature = "http")]
     loaded_search: RwLock<Option<Arc<LoadedSearchMap>>>,
     definitions_bound: DefinitionsByteBound,
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
@@ -371,15 +374,18 @@ pub struct DataHubCatalog<R> {
     last_report: Mutex<Option<LoadReport>>,
 }
 
+#[cfg(feature = "http")]
 #[derive(Debug, Clone)]
 struct LoadedSearchModel {
     name: ModelName,
     summary: String,
+    facets: http::search::LoadedFacets,
 }
+#[cfg(feature = "http")]
 type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
 
-/// Bundle content, dropped rows and the exact native identities of accepted models.
-type AssembledOutcome = Result<(Content, LoadReport, LoadedSearchMap), DataHubError>;
+/// Bundle content and dropped rows.
+type AssembledOutcome = Result<(Content, LoadReport), DataHubError>;
 
 #[expect(
     clippy::multiple_inherent_impl,
@@ -403,6 +409,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             database_sources: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
             reader,
+            #[cfg(feature = "http")]
             loaded_search: RwLock::new(None),
             definitions_bound: DefinitionsByteBound::DEFAULT,
             strict: false,
@@ -593,7 +600,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// seeds the returned [`LoadReport`] with whatever [`AspectReader::read_with_skips`] already
     /// localised below the snapshot - the domain-level skips this method finds itself are appended
     /// to the same list, one report either way.
-    fn assemble(&self, snapshot: &Snapshot, reader_skips: Vec<Skip>) -> AssembledOutcome {
+    fn assemble(
+        &self,
+        snapshot: &Snapshot,
+        reader_skips: Vec<Skip>,
+        #[cfg(feature = "http")] loaded: &mut LoadedSearchMap,
+    ) -> AssembledOutcome {
         let mut skips = reader_skips;
 
         // Non-strict only, and computed before any dataset converts: a model name two or more
@@ -605,7 +617,6 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let duplicate_models = self.duplicate_model_names(snapshot);
 
         let mut models = Vec::with_capacity(snapshot.datasets().len());
-        let mut loaded = LoadedSearchMap::new();
         for dataset in snapshot.datasets() {
             // `#2138` part c: a dataset a declared scope filter excludes is never offered as a
             // model candidate at all, in either mode - see `Self::in_scope`'s own note. It is
@@ -619,11 +630,13 @@ impl<R: AspectReader> DataHubCatalog<R> {
             let Some(model) = self.convert_model(dataset, &duplicate_models, &mut skips)? else {
                 continue;
             };
+            #[cfg(feature = "http")]
             drop(loaded.insert(
                 dataset.urn().as_str().to_owned(),
                 LoadedSearchModel {
                     name: model.name().clone(),
                     summary: model.description().chars().take(240).collect(),
+                    facets: http::search::LoadedFacets::from_model(&model, dataset.platform()),
                 },
             ));
             models.push(model);
@@ -789,7 +802,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         // produced any.
         let knowledge =
             Knowledge::assemble(&definitions, KnowledgeInput::none()).map_err(|cause| DataHubError::Knowledge { cause })?;
-        Ok(((definitions, knowledge), LoadReport::new(skips), loaded))
+        Ok(((definitions, knowledge), LoadReport::new(skips)))
     }
 }
 
@@ -856,7 +869,14 @@ where
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
         let (snapshot, reader_skips) = self.reader.read_with_skips(self.strict)?;
-        let ((definitions, knowledge), report, loaded) = self.assemble(&snapshot, reader_skips)?;
+        #[cfg(feature = "http")]
+        let mut loaded = LoadedSearchMap::new();
+        let ((definitions, knowledge), report) = self.assemble(
+            &snapshot,
+            reader_skips,
+            #[cfg(feature = "http")]
+            &mut loaded,
+        )?;
         self.report_load(report);
         // `github.com/telekom/sutura#2142`/`#2151`: the static `<Self as
         // SemanticCatalog>::capabilities` is this adapter's aspirational declaration, not a
@@ -877,7 +897,10 @@ where
             ContributionManifest::single(self.name.clone(), Contribution::of(capabilities)),
         )
         .map_err(|cause| DataHubError::Digest { cause })?;
-        *self.loaded_search.write() = Some(Arc::new(loaded));
+        #[cfg(feature = "http")]
+        {
+            *self.loaded_search.write() = Some(Arc::new(loaded));
+        }
         Ok(pinned)
     }
 
@@ -897,6 +920,7 @@ where
     }
 }
 
+#[cfg(feature = "http")]
 impl CatalogSearch for DataHubCatalog<http::HttpAspectReader> {
     type Error = DataHubSearchError;
 
@@ -909,6 +933,7 @@ impl CatalogSearch for DataHubCatalog<http::HttpAspectReader> {
     }
 }
 
+#[cfg(feature = "http")]
 #[derive(Debug, thiserror::Error)]
 pub enum DataHubSearchError {
     #[error(transparent)]
@@ -919,6 +944,7 @@ pub enum DataHubSearchError {
     NotLoaded,
 }
 
+#[cfg(feature = "http")]
 impl DataHubCatalog<http::HttpAspectReader> {
     /// Freezes native search to the last successfully loaded set of exact dataset URNs.
     pub fn search_provider(&self) -> Result<DataHubSearchProvider<http::HttpAspectReader>, DataHubSearchError> {
@@ -927,18 +953,21 @@ impl DataHubCatalog<http::HttpAspectReader> {
     }
 }
 
+#[cfg(feature = "http")]
 #[derive(Debug, Clone)]
 pub struct DataHubSearchProvider<R> {
     reader: R,
     loaded: Arc<LoadedSearchMap>,
 }
 
+#[cfg(feature = "http")]
 impl DataHubSearchProvider<http::HttpAspectReader> {
     const fn from_loaded(reader: http::HttpAspectReader, loaded: Arc<LoadedSearchMap>) -> Self {
         Self { reader, loaded }
     }
 }
 
+#[cfg(feature = "http")]
 impl CatalogSearch for DataHubSearchProvider<http::HttpAspectReader> {
     type Error = DataHubSearchError;
 
