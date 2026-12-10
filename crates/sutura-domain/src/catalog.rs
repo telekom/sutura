@@ -50,6 +50,7 @@ mod precedence;
 mod prefilter_eligibility;
 mod raw_prefilter;
 mod relationship;
+mod search;
 mod structured_property;
 mod text;
 mod unlinked;
@@ -58,6 +59,11 @@ pub use platform_instance::{InvalidPlatformInstanceKey, PlatformInstanceKey};
 pub use prefilter_eligibility::{PrefilterIneligible, eligible, preserves};
 pub use raw_prefilter::{PrefilterCapability, RawPrefilter};
 pub use relationship::{InvalidComparison, InvalidJoinKeys, InvalidViaChain, JoinKey, JoinKeys, Relationship, ViaChain};
+pub use search::{
+    CatalogSearch, CatalogSearchError, CatalogSearchFacet, CatalogSearchFacetCounts, CatalogSearchFilter, CatalogSearchHit,
+    CatalogSearchPage, CatalogSearchRequest, CatalogSearchScore, CatalogSearchSubtype, MAX_CATALOG_SEARCH_PAGE_SIZE,
+    MAX_CATALOG_SEARCH_QUERY_BYTES,
+};
 pub use structured_property::{
     InvalidStructuredPropertyName, InvalidStructuredPropertyPolicy, MAX_STRUCTURED_PROPERTY_NAME_BYTES, StructuredProperty,
     StructuredPropertyName, StructuredPropertyPolicy,
