@@ -552,24 +552,25 @@ mod tests {
         use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
         use sutura_domain::catalog::{Definitions, Description, Model};
         use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
-        use sutura_domain::model::{ModelName, SourceName, TableName};
+        use sutura_domain::model::{ModelName, QualifiedTable, SourceName};
         use sutura_domain::pinned::view::ScopedView;
         use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
         let source = SourceName::parse("metadata").expect("source");
         let models: Vec<_> = ["a", "b", "c"]
             .into_iter()
             .map(|name| {
-                Model::discovery_only(
+                Model::new(
                     ModelName::parse(name).expect("name"),
-                    TableName::parse(name).expect("table"),
+                    source.clone(),
+                    QualifiedTable::parse(name).expect("table"),
                     Vec::<sutura_domain::catalog::Column>::new(),
                     Description::parse("").expect("description"),
                 )
             })
             .collect();
         let mut ownership = SearchOwnership::default();
-        ownership.record("first", &models).expect("serializes");
-        ownership.record("second", &models).expect("serializes");
+        ownership.record("first", [&models[0], &models[1]]).expect("serializes");
+        ownership.record("second", [&models[0], &models[2]]).expect("serializes");
         let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("models assemble");
         let capabilities = MetadataCapabilities::of(
             DefinitionCapabilities::of([DefinitionKind::Structure]),

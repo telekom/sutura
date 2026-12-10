@@ -215,10 +215,7 @@ pub(crate) fn drive(
     );
 }
 
-/// One poll of an already-opened, still-type-erased [`OpenedCatalogs`] (the `Rdbms`/`Mixed` arms of
-/// [`drive`], which hold no monomorphic `Vec<K>` to run [`Refresher::poll_once`] over) - the status
-/// push `poll_once` does, through `crate::catalog::load_status` rather than `merged_status`, since
-/// there is no single `K` here to call it over.
+/// Poll an already-opened, type-erased catalog and publish its status and search registry.
 fn poll_erased(
     catalogs: &OpenedCatalogs,
     surface: &dyn Surface,
