@@ -15,6 +15,14 @@ use crate::harness::{
     settings_declaring_inbound, settings_over, start_configured, v1, written,
 };
 
+#[cfg(all(unix, feature = "agent"))]
+#[expect(
+    dead_code,
+    reason = "this suite only uses the shared stdio client, not its MCP-only fixtures"
+)]
+#[path = "../mcp/harness.rs"]
+mod mcp_harness;
+
 // --------------------------------------------------------------------------- agent surface ---
 // Every cell below needs the `agent` feature COMPILED IN, which is why they are cfg-gated: `just
 // test` runs --all-features so they run there, and a default-features build has no `/mcp` at all.
@@ -338,6 +346,98 @@ fn a_caller_reads_the_same_knowledge_over_http_as_over_mcp() {
         "the glossary did not reach HTTP: {http_knowledge}"
     );
     assert_eq!(http_knowledge, mcp_knowledge, "the two transports read different knowledge");
+}
+
+// Add enough long, unanchored metrics to the example to get a real continuation cursor.
+#[cfg(all(unix, feature = "agent"))]
+fn catalog_large_enough_to_page(case: &str) -> std::path::PathBuf {
+    fn copy_catalog(source: &std::path::Path, target: &std::path::Path) {
+        std::fs::create_dir_all(target).expect("the fixture directory is writable");
+        for entry in std::fs::read_dir(source).expect("the example directory is readable") {
+            let entry = entry.expect("an example document is readable");
+            let destination = target.join(entry.file_name());
+            if entry.file_type().expect("the entry has a type").is_dir() {
+                copy_catalog(&entry.path(), &destination);
+            } else {
+                std::fs::copy(entry.path(), destination).expect("an example document copies");
+            }
+        }
+    }
+
+    let source = example_root().join("catalog");
+    let catalog = crate::harness::derived_beside(&crate::harness::config_path(case));
+    copy_catalog(&source, &catalog);
+    let metric =
+        std::fs::read_to_string(source.join("metrics/mean_subscription_mrr.md")).expect("the example metric is readable");
+    let template = metric.split("---").nth(1).expect("the example metric has frontmatter");
+    let padding = "x".repeat(55);
+    for index in 0..1000 {
+        let name = format!("p{index:04}{padding}");
+        let frontmatter = template.replace("name: mean_subscription_mrr", &format!("name: {name}"));
+        std::fs::write(
+            catalog.join("metrics").join(format!("{name}.md")),
+            format!("---{frontmatter}---\nTest metric.\n"),
+        )
+        .expect("a fixture metric is writable");
+    }
+    catalog
+}
+
+/// Single-user loopback and stdio both see the whole bundle, unlike a scoped bearer caller.
+#[cfg(all(unix, feature = "agent"))]
+#[test]
+fn catalog_names_agree_across_http_served_mcp_and_cli_stdio() {
+    let case = "agent-catalog-parity";
+    let catalog = catalog_large_enough_to_page(case);
+    let data = example_root().join("data");
+    let settings = settings_over(
+        &catalog,
+        &data,
+        AGENT_LOOPBACK,
+        crate::harness::SINGLE_USER,
+        &files_source(LOCAL_SOURCE, &data),
+    );
+    let served = start_configured(case, &settings);
+    let mut stdio = mcp_harness::spawn_configured(&crate::harness::config_path(case));
+    drop(stdio.initialize());
+    drop(served.mcp(None, &initialize(1)));
+
+    let mut compare = |query: &str, args: serde_json::Value| {
+        let over_http = served.get(&format!("/v1/catalog?{query}"), None);
+        assert_eq!(over_http.status, 200, "{}", over_http.body);
+        let http = over_http.json();
+        let over_mcp = served.mcp(
+            None,
+            &serde_json::json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "describe_catalog", "arguments": args}
+            })
+            .to_string(),
+        );
+        let mcp = over_mcp.json();
+        let cli = stdio.call(sutura_app::Capability::DescribeCatalog, &args);
+        assert!(http["model_names"].is_array(), "HTTP omitted model names for {query}: {http}");
+        assert_eq!(http, mcp["result"]["structuredContent"], "served MCP disagrees for {query}");
+        assert_eq!(http, cli["structuredContent"], "CLI stdio disagrees for {query}");
+        http
+    };
+
+    let first = compare("names=true", serde_json::json!({"names": true}));
+    let cursor = first["next"].as_str().expect("the fixture exceeds one page");
+    assert!(
+        first["model_names"].as_array().is_some_and(|models| !models.is_empty()),
+        "the first page includes model names"
+    );
+    let second = compare(
+        &format!("names=true&after={cursor}"),
+        serde_json::json!({"names": true, "after": cursor}),
+    );
+    assert!(second.get("next").is_none(), "the fixture occupies two pages");
+    drop(compare(
+        "names=true&model_prefix=daily&after=model:customers",
+        serde_json::json!({"names": true, "model_prefix": "daily", "after": "model:customers"}),
+    ));
+    assert!(stdio.close().success(), "the CLI stdio process did not exit cleanly");
 }
 
 /// `telekom/sutura#2081`'s own regression, over `GET /v1/catalog`: the up-front omission reserve
