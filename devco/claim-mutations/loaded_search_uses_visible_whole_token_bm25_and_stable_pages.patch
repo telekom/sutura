@@ -1,0 +1,18 @@
+Claim-Cell-File: crates/sutura-catalog-local/src/search.rs
+--- a/crates/sutura-catalog-local/src/search.rs
++++ b/crates/sutura-catalog-local/src/search.rs
+@@ -111,13 +111,7 @@
+             matched.push((model, subtype, source, facets, score));
+         }
+     }
+-    matched.sort_unstable_by(|left, right| match (left.4, right.4) {
+-        (Some(left_score), Some(right_score)) => right_score
+-            .get()
+-            .total_cmp(&left_score.get())
+-            .then_with(|| left.0.name().cmp(right.0.name())),
+-        _ => left.0.name().cmp(right.0.name()),
+-    });
++    matched.sort_unstable_by(|left, right| left.0.name().cmp(right.0.name()));
+     if start > matched.len() {
+         return Err(CatalogSearchError::BadRequest);
+     }
