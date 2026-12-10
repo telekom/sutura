@@ -338,8 +338,8 @@ fn federated_order_facets_and_single_catalog_preserve_provider_results() {
     .expect("pinned");
     let view = ScopedView::everything(&pinned);
     let providers = vec![
-        SearchProvider::new(String::from("first"), Arc::new(Page(&["b", "a"], 2))),
-        SearchProvider::new(String::from("second"), Arc::new(Page(&["d", "c"], 3))),
+        SearchProvider::new(String::from("first"), Arc::new(Page(&["b", "a"], 1))),
+        SearchProvider::new(String::from("second"), Arc::new(Page(&["d", "c"], 2))),
     ];
     let request = CatalogSearchRequest::new(None, CatalogSearchFilter::default(), 10, None, Vec::new()).expect("request");
     let codec = CursorCodec::generate().expect("entropy");
@@ -360,10 +360,11 @@ fn federated_order_facets_and_single_catalog_preserve_provider_results() {
     let interleaved = run(&providers, MergeOrder::Interleaved);
     assert_eq!(names(&grouped), ["b", "a", "d", "c"]);
     assert_eq!(names(&interleaved), ["b", "d", "a", "c"]);
-    assert_eq!(grouped["facets"]["domains"]["domain"], 5);
-    assert_eq!(grouped["per_catalog"][0]["counts"]["domains"]["domain"], 2);
-    assert_eq!(grouped["per_catalog"][1]["counts"]["domains"]["domain"], 3);
+    assert_eq!(grouped["facets"]["domains"]["domain"], 3);
+    assert_eq!(grouped["per_catalog"][0]["counts"]["domains"]["domain"], 1);
+    assert_eq!(grouped["per_catalog"][1]["counts"]["domains"]["domain"], 2);
     let single = run(&providers[1..], MergeOrder::Grouped);
     assert_eq!(names(&single), ["d", "c"]);
+    assert_eq!(single["facets"]["domains"]["domain"], 2);
     assert_eq!(single["facets"], single["per_catalog"][0]["counts"]);
 }
