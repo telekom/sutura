@@ -245,7 +245,7 @@ mod tests {
                 },
             ),
         ]);
-        let provider = DataHubSearchProvider::from_loaded(reader, loaded);
+        let provider = DataHubSearchProvider::from_loaded(reader, std::sync::Arc::new(loaded));
         let request = CatalogSearchRequest::new(
             Some("orders OR *".into()),
             CatalogSearchFilter::default(),

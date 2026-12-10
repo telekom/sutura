@@ -357,7 +357,7 @@ pub struct DataHubCatalog<R> {
     /// a dotted bucket remains part of the full browse path for a direct `platforms` mapping.
     platform_instances: PlatformInstances,
     reader: R,
-    loaded_search: LoadedSearchState,
+    loaded_search: RwLock<Option<Arc<LoadedSearchMap>>>,
     definitions_bound: DefinitionsByteBound,
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
     /// degrade and report (`github.com/telekom/sutura#2138` part a).
@@ -377,11 +377,9 @@ struct LoadedSearchModel {
     summary: String,
 }
 type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
-type LoadedSearchState = Arc<RwLock<Option<Arc<LoadedSearchMap>>>>;
 
-/// A bundle's two halves (its [`Content`] and the [`LoadReport`] of what was dropped reaching it),
-/// or the first refusal in `strict` mode.
-type AssembledOutcome = Result<(Content, LoadReport), DataHubError>;
+/// Bundle content, dropped rows and the exact native identities of accepted models.
+type AssembledOutcome = Result<(Content, LoadReport, LoadedSearchMap), DataHubError>;
 
 #[expect(
     clippy::multiple_inherent_impl,
@@ -394,7 +392,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// on that platform reads from. A model on a platform with no entry is refused at load (see
     /// [`DataHubError::UnknownPlatform`]) rather than guessed, which is what makes opening the model's
     /// data system the deployment's decision rather than this adapter's.
-    pub fn new(name: SourceName, version: DefinitionVersion, sources: BTreeMap<String, SourceName>, reader: R) -> Self {
+    pub const fn new(name: SourceName, version: DefinitionVersion, sources: BTreeMap<String, SourceName>, reader: R) -> Self {
         Self {
             name,
             version,
@@ -405,7 +403,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             database_sources: BTreeMap::new(),
             platform_instances: BTreeMap::new(),
             reader,
-            loaded_search: Arc::new(RwLock::new(None)),
+            loaded_search: RwLock::new(None),
             definitions_bound: DefinitionsByteBound::DEFAULT,
             strict: false,
             scope_filters: scope::ScopeFilters::empty(),
@@ -607,6 +605,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let duplicate_models = self.duplicate_model_names(snapshot);
 
         let mut models = Vec::with_capacity(snapshot.datasets().len());
+        let mut loaded = LoadedSearchMap::new();
         for dataset in snapshot.datasets() {
             // `#2138` part c: a dataset a declared scope filter excludes is never offered as a
             // model candidate at all, in either mode - see `Self::in_scope`'s own note. It is
@@ -620,6 +619,13 @@ impl<R: AspectReader> DataHubCatalog<R> {
             let Some(model) = self.convert_model(dataset, &duplicate_models, &mut skips)? else {
                 continue;
             };
+            drop(loaded.insert(
+                dataset.urn().as_str().to_owned(),
+                LoadedSearchModel {
+                    name: model.name().clone(),
+                    summary: model.description().chars().take(240).collect(),
+                },
+            ));
             models.push(model);
         }
 
@@ -783,7 +789,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         // produced any.
         let knowledge =
             Knowledge::assemble(&definitions, KnowledgeInput::none()).map_err(|cause| DataHubError::Knowledge { cause })?;
-        Ok(((definitions, knowledge), LoadReport::new(skips)))
+        Ok(((definitions, knowledge), LoadReport::new(skips), loaded))
     }
 }
 
@@ -850,7 +856,7 @@ where
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
         let (snapshot, reader_skips) = self.reader.read_with_skips(self.strict)?;
-        let ((definitions, knowledge), report) = self.assemble(&snapshot, reader_skips)?;
+        let ((definitions, knowledge), report, loaded) = self.assemble(&snapshot, reader_skips)?;
         self.report_load(report);
         // `github.com/telekom/sutura#2142`/`#2151`: the static `<Self as
         // SemanticCatalog>::capabilities` is this adapter's aspirational declaration, not a
@@ -864,23 +870,6 @@ where
         // produced for it, so a load that kept its models still pins `Structure` unconditional and
         // a genuine `Structure` regression is still an `Unprovided` refusal.
         let capabilities = Self::pin_capabilities(&definitions, &knowledge);
-        let loaded = snapshot
-            .datasets()
-            .iter()
-            .filter_map(|dataset| {
-                let model = definitions.models().values().find(|model| {
-                    model.table().as_metadata_only_name().is_none()
-                        && model.name().as_str() == model_name(dataset.platform(), dataset.table())
-                })?;
-                Some((
-                    dataset.urn().as_str().to_owned(),
-                    LoadedSearchModel {
-                        name: model.name().clone(),
-                        summary: model.description().to_owned(),
-                    },
-                ))
-            })
-            .collect();
         let pinned = PinnedDefinitions::pin(
             self.version.clone(),
             definitions,
@@ -934,22 +923,19 @@ impl DataHubCatalog<http::HttpAspectReader> {
     /// Freezes native search to the last successfully loaded set of exact dataset URNs.
     pub fn search_provider(&self) -> Result<DataHubSearchProvider<http::HttpAspectReader>, DataHubSearchError> {
         let loaded = self.loaded_search.read().clone().ok_or(DataHubSearchError::NotLoaded)?;
-        Ok(DataHubSearchProvider::from_loaded(self.reader.clone(), (*loaded).clone()))
+        Ok(DataHubSearchProvider::from_loaded(self.reader.clone(), loaded))
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct DataHubSearchProvider<R> {
     reader: R,
-    loaded: Arc<BTreeMap<String, LoadedSearchModel>>,
+    loaded: Arc<LoadedSearchMap>,
 }
 
 impl DataHubSearchProvider<http::HttpAspectReader> {
-    fn from_loaded(reader: http::HttpAspectReader, loaded: BTreeMap<String, LoadedSearchModel>) -> Self {
-        Self {
-            reader,
-            loaded: Arc::new(loaded),
-        }
+    const fn from_loaded(reader: http::HttpAspectReader, loaded: Arc<LoadedSearchMap>) -> Self {
+        Self { reader, loaded }
     }
 }
 
