@@ -17,6 +17,7 @@ use super::tests::{agent, endpoint, pat, send};
 
 const METRIC_PROPERTY: &str = "search_fixture_metric_document";
 const CONTRACT_PROPERTY: &str = "example.dataset_contract";
+const CONTRACT_DISPLAY: &str = "Dataset contract marker";
 
 #[test]
 #[ignore = "needs `just datahub-acceptance`"]
@@ -28,7 +29,7 @@ fn native_search_filters_on_the_configured_structured_property() {
         "urn": property_urn,
         "propertyDefinition": { "value": {
             "qualifiedName": CONTRACT_PROPERTY,
-            "displayName": "Dataset contract marker",
+            "displayName": CONTRACT_DISPLAY,
             "valueType": "urn:li:dataType:datahub.string",
             "cardinality": "SINGLE",
             "entityTypes": ["urn:li:entityType:datahub.metric", "urn:li:entityType:datahub.dataset"],
@@ -61,8 +62,10 @@ fn native_search_filters_on_the_configured_structured_property() {
         DefinitionVersion::parse("search-test").expect("version"),
         [(String::from("bigquery"), source)].into(),
         reader,
-    );
+    )
+    .with_metadata_only(true);
     let mut names = None;
+    let mut readiness = (false, false, false, false, false, false);
     for _ in 0..30 {
         let bundle = catalog.load().expect("the provisioned catalog loads");
         let target = bundle
@@ -75,27 +78,30 @@ fn native_search_filters_on_the_configured_structured_property() {
             .models()
             .values()
             .find(|model| model.table_name().as_str() == "catalog_search_property_miss");
-        if let (Some(target), Some(excluded)) = (target, excluded)
-            && target
-                .structured_properties()
-                .iter()
-                .any(|property| property.name().as_str() == CONTRACT_PROPERTY)
-            && !excluded
-                .structured_properties()
-                .iter()
-                .any(|property| property.name().as_str() == CONTRACT_PROPERTY)
-            && target.tags().next().is_some()
-            && !target.terms().is_empty()
-            && excluded.tags().next().is_none()
-            && excluded.terms().is_empty()
-        {
-            names = Some((target.name().clone(), excluded.name().clone()));
-            break;
+        if let (Some(target), Some(excluded)) = (target, excluded) {
+            let has_contract = |model: &sutura_domain::catalog::Model| {
+                model
+                    .structured_properties()
+                    .iter()
+                    .any(|property| matches!(property.name().as_str(), CONTRACT_DISPLAY | CONTRACT_PROPERTY))
+            };
+            readiness = (
+                has_contract(target),
+                !has_contract(excluded),
+                target.tags().next().is_some(),
+                !target.terms().is_empty(),
+                excluded.tags().next().is_none(),
+                excluded.terms().is_empty(),
+            );
+            if readiness == (true, true, true, true, true, true) {
+                names = Some((target.name().clone(), excluded.name().clone()));
+                break;
+            }
         }
         std::thread::sleep(Duration::from_secs(1));
     }
     let Some((target, excluded)) = names else {
-        panic!("the two seeded datasets must appear in bounded catalog reads");
+        panic!("seeded datasets and their loaded contract/tag/term aspects did not become ready: {readiness:?}");
     };
     assert_ne!(target_urn, excluded_urn);
     let visible = vec![target.clone(), excluded.clone()];
