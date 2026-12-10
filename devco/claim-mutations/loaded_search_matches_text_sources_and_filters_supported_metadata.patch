@@ -1,10 +1,13 @@
 Claim-Cell-File: crates/sutura-app/tests/golden/catalog_search.rs
 --- a/crates/sutura-catalog-local/src/search.rs
 +++ b/crates/sutura-catalog-local/src/search.rs
-@@ -142,6 +142,5 @@ fn model_matches_text(model: &Model, needle: &str) -> bool {
-                 || column.terms().any(contains)
-         })
--        || model.tags().any(contains)
-         || model.terms().iter().any(|term| contains(term))
-         || model.owners().iter().any(|owner| contains(owner))
- }
+@@ -229,9 +229,6 @@
+             visit(term);
+         }
+     }
+-    for tag in model.tags() {
+-        visit(tag);
+-    }
+     for term in model.terms() {
+         visit(term);
+     }
