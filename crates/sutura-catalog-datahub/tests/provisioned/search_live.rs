@@ -58,9 +58,9 @@ fn native_search_filters_on_the_configured_structured_property() {
     .with_data_contract_property(StructuredPropertyName::parse(CONTRACT_PROPERTY).expect("valid property name"))
     .with_structured_properties(Some(StructuredPropertyPolicy::default()));
     let catalog = DataHubCatalog::new(
-        source.clone(),
+        source,
         DefinitionVersion::parse("search-test").expect("version"),
-        [(String::from("bigquery"), source)].into(),
+        std::collections::BTreeMap::new(),
         reader,
     )
     .with_metadata_only(true);
@@ -68,17 +68,18 @@ fn native_search_filters_on_the_configured_structured_property() {
     let mut readiness = (false, false, false, false, false, false);
     for _ in 0..30 {
         let bundle = catalog.load().expect("the provisioned catalog loads");
-        let target = bundle
-            .definitions()
-            .models()
-            .values()
-            .find(|model| model.table_name().as_str() == "catalog_search_property_hit");
-        let excluded = bundle
-            .definitions()
-            .models()
-            .values()
-            .find(|model| model.table_name().as_str() == "catalog_search_property_miss");
+        let target = bundle.definitions().models().values().find(|model| {
+            model
+                .metadata_name()
+                .is_some_and(|name| name.as_str() == "catalog_search_property_hit")
+        });
+        let excluded = bundle.definitions().models().values().find(|model| {
+            model
+                .metadata_name()
+                .is_some_and(|name| name.as_str() == "catalog_search_property_miss")
+        });
         if let (Some(target), Some(excluded)) = (target, excluded) {
+            assert!(target.source().is_none() && excluded.source().is_none());
             let has_contract = |model: &sutura_domain::catalog::Model| {
                 model
                     .structured_properties()
