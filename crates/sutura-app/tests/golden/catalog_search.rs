@@ -204,7 +204,7 @@ where
     assert!(page.complete());
 
     let no_match = CatalogSearchRequest::new(
-        Some("no fixture contains this exact phrase".to_owned()),
+        Some("unmatched_keyword_7q2f".to_owned()),
         CatalogSearchFilter::default(),
         1,
         None,
