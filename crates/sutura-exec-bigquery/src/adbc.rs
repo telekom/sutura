@@ -713,10 +713,10 @@ fn run_to_deadline<S>(
 where
     S: Statement + Clone + Send + 'static,
 {
-    let mut canceller = stmt.clone();
+    let canceller = stmt.clone();
     race_to_deadline(
         move || execute_to_completion(&mut stmt),
-        move || canceller.cancel(),
+        move || canceller.get_cancel_handle().try_cancel(),
         keep_alive,
         deadline,
         now,

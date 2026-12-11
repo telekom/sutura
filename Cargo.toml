@@ -218,28 +218,28 @@ bzip2 = "0.6"
 # argument and the cost. `-ord`/`-select` order a federated `top` on typed values. The major is the
 # ENGINE's: `datafusion` resolves all four at it (`adbc_core` two), so no lock entry is new.
 # `devco/arrow-majors-allow` names the one major; `cargo xtask check-arrow` fails on a stale row.
-arrow-array = "59"
-arrow-schema = "59"
-arrow-ord = "59"
-arrow-select = "59"
-arrow-flight = { version = "59", default-features = false }
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
+arrow-ord = "60.2.0"
+arrow-select = "60.2.0"
+arrow-flight = { version = "60.2.0", default-features = false }
 # `sutura-flight`'s server and `sutura-exec-node`'s client, no TLS feature (the client brings its
 # own rustls). `arrow-flight` already builds it with these features: the graph keeps one `tonic`.
 tonic = { version = "0.14", default-features = false, features = ["transport", "codegen"] }
 # `sutura-flight` DEV-dependencies, already in the graph under `arrow-flight`: its peer-IPC cells build
 # a malformed message with `arrow-ipc`'s FlatBuffers builders, and name `lz4`/`zstd` for the codecs.
-arrow-ipc = { version = "59", default-features = false, features = ["lz4", "zstd"] }
+arrow-ipc = { version = "60.2.0", default-features = false, features = ["lz4", "zstd"] }
 flatbuffers = { version = "25", default-features = false }
 # `i256`, for the wide-decimal rows of the interior's value-mapping table. A DEV-dependency of
 # `sutura-domain` only: `arrow-array` re-exports the type privately, so a test constructing a
 # `Decimal256Array` has to name the crate that owns it. Already in the graph as `arrow-array`'s own
 # dependency, so this is a new edge and not a new crate.
-arrow-buffer = "59"
+arrow-buffer = "60.2.0"
 # rustls itself, for the loopback TLS fixtures (`sutura-http-client`'s `tls-test` and
 # `sutura-cli`'s served cells). No shipped adapter builds a `ClientConfig` with it since the `rdbms`
 # catalog reader moved to the ADBC connector (`telekom/sutura#913`); `tls12` matches
 # `tokio-rustls`'s own pin below.
-rustls = { version = "0.23", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "tls12"] }
 # `CertificateDer`/`PrivateKeyDer`/the `PemObject` reader, with no crypto provider and no TLS
 # implementation attached - `rustls` itself re-exports this crate verbatim as `rustls::pki_types`.
 # Already resolved at this version via `rustls-native-certs`, so `sutura-tls` depending on it adds no
@@ -339,7 +339,7 @@ polyglot-sql = { version = "0.14.4", default-features = false, features = [
 # What is ON: `parquet`, for the Parquet attach affordance; `datetime_expressions`, for the date
 # truncation every plan needs for its time bucket; and `compression`, for a compressed CSV or NDJSON
 # source. CSV and NDJSON themselves need no feature - they are unconditional.
-datafusion = { version = "55.0.0", default-features = false, features = [
+datafusion = { version = "56.0.0", default-features = false, features = [
   "parquet",
   "datetime_expressions",
   "compression",
@@ -348,7 +348,7 @@ datafusion = { version = "55.0.0", default-features = false, features = [
 # decides on. WITHOUT its `sql` feature, which is `datafusion/sql` and would undo the property the
 # entry above states. Its `datafusion` requirement is `^55` with default features off, so it adds
 # no second engine.
-datafusion-federation = { version = "0.5.9", default-features = false }
+datafusion-federation = { version = "0.6.3", default-features = false }
 
 # The runtime the in-process engine is driven from, and `rt` is the ONLY feature. The engine is
 # async from the first table lookup to the last batch collected, and `futures::executor::block_on`

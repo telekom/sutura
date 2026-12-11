@@ -30,12 +30,12 @@ sutura-tls = { workspace = true }
 rustls-native-certs = { workspace = true }
 thiserror = { workspace = true }
 # The driver manager, its trait surface and Arrow: the vendored ClickHouse driver's one interface.
-adbc_core = "0.24"
-adbc_driver_manager = "0.24"
-arrow-array = "59"
+adbc_core = "0.25"
+adbc_driver_manager = "0.25"
+arrow-array = "60.2.0"
 # `i256`, the native of the `Decimal256` slot a decimal sum arrives in, to put its scale back.
 arrow-buffer = { workspace = true }
-arrow-schema = "59"
+arrow-schema = "60.2.0"
 sutura-adbc = { workspace = true }
 
 [features]

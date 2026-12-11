@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.94.0"
 name = "datafusion-physical-plan"
-version = "55.1.0"
+version = "56.0.0"
 authors = ["Apache DataFusion <dev@datafusion.apache.org>"]
 build = false
 autolib = false
@@ -53,18 +53,18 @@ name = "datafusion_physical_plan"
 path = "src/lib.rs"
 
 [dependencies.arrow]
-version = "59.2.0"
+version = "60.2.0"
 features = [
     "prettyprint",
     "chrono-tz",
 ]
 
 [dependencies.arrow-data]
-version = "59.2.0"
+version = "60.2.0"
 default-features = false
 
 [dependencies.arrow-ipc]
-version = "59.2.0"
+version = "60.2.0"
 features = [
     "lz4",
     "zstd",
@@ -74,11 +74,15 @@ features = [
 default-features = false
 
 [dependencies.arrow-ord]
-version = "59.2.0"
+version = "60.2.0"
 default-features = false
 
 [dependencies.arrow-schema]
-version = "59.2.0"
+version = "60.2.0"
+default-features = false
+
+[dependencies.arrow-select]
+version = "60.2.0"
 default-features = false
 
 [dependencies.async-trait]
@@ -88,43 +92,46 @@ version = "0.1.89"
 version = "1.11"
 
 [dependencies.datafusion-common]
-version = "55.1.0"
+version = "56.0.0"
 default-features = false
 
 [dependencies.datafusion-common-runtime]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.datafusion-execution]
-version = "55.1.0"
+version = "56.0.0"
 default-features = false
 
 [dependencies.datafusion-expr]
-version = "55.1.0"
+version = "56.0.0"
 default-features = false
 
+[dependencies.datafusion-expr-common]
+version = "56.0.0"
+
 [dependencies.datafusion-functions]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.datafusion-functions-aggregate-common]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.datafusion-functions-window-common]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.datafusion-physical-expr]
-version = "55.1.0"
+version = "56.0.0"
 default-features = true
 
 [dependencies.datafusion-physical-expr-common]
-version = "55.1.0"
+version = "56.0.0"
 default-features = false
 
 [dependencies.datafusion-proto-common]
-version = "55.1.0"
+version = "56.0.0"
 optional = true
 
 [dependencies.datafusion-proto-models]
-version = "55.1.0"
+version = "56.0.0"
 optional = true
 
 [dependencies.futures]
@@ -151,10 +158,14 @@ version = "^0.4"
 version = "0.2"
 
 [dependencies.parking_lot]
-version = "0.12"
+version = "0.13"
 
 [dependencies.pin-project-lite]
 version = "^0.2.7"
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
 
 [dependencies.serde_json]
 version = "1"
@@ -169,7 +180,7 @@ features = [
 ]
 
 [dev-dependencies.arrow-data]
-version = "59.2.0"
+version = "60.2.0"
 default-features = false
 
 [dev-dependencies.criterion]
@@ -177,10 +188,10 @@ version = "0.8"
 features = ["async_futures"]
 
 [dev-dependencies.datafusion-functions-aggregate]
-version = "55.1.0"
+version = "56.0.0"
 
 [dev-dependencies.datafusion-functions-window]
-version = "55.1.0"
+version = "56.0.0"
 
 [dev-dependencies.insta]
 version = "1.47.2"

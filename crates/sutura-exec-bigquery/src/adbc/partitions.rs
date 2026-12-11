@@ -230,10 +230,10 @@ where
     S: Statement + Clone + Send + 'static,
 {
     let mut stmt = stmt;
-    let mut canceller = stmt.clone();
+    let canceller = stmt.clone();
     race_to_deadline(
         move || execute_partitions_now(&mut stmt),
-        move || canceller.cancel(),
+        move || canceller.get_cancel_handle().try_cancel(),
         keep_alive,
         deadline,
         now,
@@ -297,10 +297,10 @@ pub(crate) fn read_partition_to_deadline<C>(
 where
     C: Connection + Clone + Send + 'static,
 {
-    let mut canceller = conn.clone();
+    let canceller = conn.clone();
     race_to_deadline(
         move || read_partition_to_completion(&conn, &descriptor),
-        move || canceller.cancel(),
+        move || canceller.get_cancel_handle().try_cancel(),
         keep_alive,
         deadline,
         now,

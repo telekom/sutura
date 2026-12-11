@@ -29,7 +29,7 @@
 //!   partitions are read, as `CombineError::Execute` and not `CombineError::Build`; no cell carries
 //!   such a column.
 //! - A leg nothing above reads: a LEFT granted leg none of whose columns is read above its join is
-//!   removed from the plan, count included, by `datafusion-optimizer` 55.1.0's default
+//!   removed from the plan, count included, by `datafusion-optimizer` 56.0.0's default
 //!   `EliminateJoin` rule. It replaces a RIGHT join with its probe side when no build-side column is
 //!   read above the join and the build side is unique on the join keys, which the group by the link
 //!   columns makes it. An ambiguous link on that leg would then be answered, not refused, and

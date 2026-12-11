@@ -2,7 +2,7 @@
 edition = "2024"
 rust-version = "1.94.0"
 name = "datafusion-sql"
-version = "55.1.0"
+version = "56.0.0"
 build = false
 autolib = false
 autobins = false
@@ -41,11 +41,15 @@ name = "datafusion_sql"
 path = "src/lib.rs"
 
 [dependencies.arrow]
-version = "59.2.0"
+version = "60.2.0"
 features = [
     "prettyprint",
     "chrono-tz",
 ]
+
+[dependencies.arrow-schema]
+version = "60.2.0"
+default-features = false
 
 [dependencies.bigdecimal]
 version = "0.4.8"
@@ -55,17 +59,17 @@ version = "0.4.45"
 default-features = false
 
 [dependencies.datafusion-common]
-version = "55.1.0"
+version = "56.0.0"
 features = ["sql"]
 default-features = false
 
 [dependencies.datafusion-expr]
-version = "55.1.0"
+version = "56.0.0"
 features = ["sql"]
 default-features = false
 
 [dependencies.datafusion-functions-nested]
-version = "55.1.0"
+version = "56.0.0"
 features = ["sql"]
 default-features = false
 
@@ -83,7 +87,7 @@ optional = true
 version = "1.12"
 
 [dependencies.sqlparser]
-version = "0.62.0"
+version = "0.63.0"
 features = [
     "std",
     "visitor",

@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Execution plan for reading in-memory batches of data
 
@@ -159,6 +146,23 @@ pub trait LazyBatchGenerator: Send + Sync + fmt::Debug + fmt::Display {
 
     /// Returns a new instance with the state reset.
     fn reset_state(&self) -> Arc<RwLock<dyn LazyBatchGenerator>>;
+
+    /// Encode this generator using the built-in generate-series wire format.
+    ///
+    /// The returned node carries the generator's arguments and batch size;
+    /// [`LazyMemoryExec`] supplies its output schema. The current wire format
+    /// only represents a single generate-series generator. Returning `Some(node)`
+    /// opts into reconstruction as a built-in series generator: its rows, batch
+    /// boundaries, and schema must match this generator after `reset_state()`.
+    /// The payload must describe the initial state, not the current cursor.
+    /// Returning `Ok(None)` leaves serialization to the execution plan's extension
+    /// codec. Returning `Err` stops serialization without extension fallback.
+    #[cfg(feature = "proto")]
+    fn try_to_proto(
+        &self,
+    ) -> Result<Option<datafusion_proto_models::protobuf::GenerateSeriesNode>> {
+        Ok(None)
+    }
 }
 
 /// Execution plan for lazy in-memory batches of data
@@ -381,6 +385,29 @@ impl ExecutionPlan for LazyMemoryExec {
 
     fn metrics(&self) -> Option<MetricsSet> {
         Some(self.metrics.clone_inner())
+    }
+
+    #[cfg(feature = "proto")]
+    fn try_to_proto(
+        &self,
+        _ctx: &crate::proto::ExecutionPlanEncodeCtx<'_>,
+    ) -> Result<Option<datafusion_proto_models::protobuf::PhysicalPlanNode>> {
+        use datafusion_proto_models::protobuf;
+
+        // Preserve the existing single-generator wire format. Multiple
+        // generators still require a plan extension codec.
+        let [generator] = self.batch_generators.as_slice() else {
+            return Ok(None);
+        };
+        let Some(mut node) = generator.read().try_to_proto()? else {
+            return Ok(None);
+        };
+        node.schema = Some(self.schema.as_ref().try_into()?);
+        Ok(Some(protobuf::PhysicalPlanNode {
+            physical_plan_type: Some(
+                protobuf::physical_plan_node::PhysicalPlanType::GenerateSeries(node),
+            ),
+        }))
     }
 
     fn reset_state(self: Arc<Self>) -> Result<Arc<dyn ExecutionPlan>> {
@@ -805,188 +832,6 @@ mod lazy_memory_tests {
             .unwrap();
         assert!(bool_child.value(0));
         assert!(!bool_child.value(1));
-
-        Ok(())
-    }
-
-    /// Regression for the Union reconstruction path at the `MemoryStream`
-    /// producer boundary: a declared nullable Union child vs a stricter
-    /// non-nullable runtime child.
-    #[tokio::test]
-    async fn test_memory_stream_emitted_batch_matches_declared_schema_union() -> Result<()>
-    {
-        use arrow::array::{Array, ArrayRef, Float64Array, Int32Array, UnionArray};
-        use arrow::buffer::ScalarBuffer;
-        use arrow::datatypes::{DataType, Field, Schema, UnionFields, UnionMode};
-        use futures::StreamExt;
-
-        let declared_union_fields = UnionFields::try_new(
-            vec![0_i8, 1],
-            vec![
-                Field::new("i", DataType::Int32, true),
-                Field::new("f", DataType::Float64, true),
-            ],
-        )?;
-        let declared_schema = Arc::new(Schema::new(vec![Field::new(
-            "u",
-            DataType::Union(declared_union_fields, UnionMode::Dense),
-            false,
-        )]));
-
-        let source_union_fields = UnionFields::try_new(
-            vec![0_i8, 1],
-            vec![
-                Field::new("i", DataType::Int32, false),
-                Field::new("f", DataType::Float64, false),
-            ],
-        )?;
-        let source_schema = Arc::new(Schema::new(vec![Field::new(
-            "u",
-            DataType::Union(source_union_fields.clone(), UnionMode::Dense),
-            false,
-        )]));
-
-        let type_ids = ScalarBuffer::from(vec![0_i8, 1, 0]);
-        let offsets = ScalarBuffer::from(vec![0_i32, 0, 1]);
-        let union_array: ArrayRef = Arc::new(UnionArray::try_new(
-            source_union_fields,
-            type_ids,
-            Some(offsets),
-            vec![
-                Arc::new(Int32Array::from(vec![10, 20])),
-                Arc::new(Float64Array::from(vec![1.5])),
-            ],
-        )?);
-        let stricter_batch = RecordBatch::try_new(source_schema, vec![union_array])?;
-
-        assert!(declared_schema.contains(stricter_batch.schema().as_ref()));
-
-        let mut stream = MemoryStream::try_new(
-            vec![stricter_batch],
-            Arc::clone(&declared_schema),
-            None,
-        )?;
-
-        assert_eq!(stream.schema(), declared_schema);
-
-        let emitted_batch = stream.next().await.unwrap()?;
-        assert_eq!(emitted_batch.schema(), stream.schema());
-        assert_eq!(emitted_batch.schema(), declared_schema);
-
-        let union_col = emitted_batch
-            .column(0)
-            .as_any()
-            .downcast_ref::<UnionArray>()
-            .unwrap();
-        assert_eq!(union_col.len(), 3);
-        assert_eq!(union_col.type_id(0), 0);
-        assert_eq!(union_col.type_id(1), 1);
-        assert_eq!(union_col.type_id(2), 0);
-        let i_child = union_col
-            .child(0)
-            .as_any()
-            .downcast_ref::<Int32Array>()
-            .unwrap();
-        assert_eq!(i_child.values(), &[10, 20]);
-
-        Ok(())
-    }
-
-    /// Regression for a contained `Map<.., Struct>` whose runtime nested field
-    /// is non-nullable while the declared nested field is nullable.
-    #[tokio::test]
-    async fn test_memory_stream_emitted_batch_matches_declared_schema_map_of_struct()
-    -> Result<()> {
-        use arrow::array::{
-            Array, ArrayRef, Int32Array, MapArray, StringArray, StructArray,
-        };
-        use arrow::buffer::OffsetBuffer;
-        use arrow::datatypes::{DataType, Field, Fields, Schema};
-        use futures::StreamExt;
-
-        fn map_field(value_child_nullable: bool) -> Field {
-            let value_struct = DataType::Struct(Fields::from(vec![Field::new(
-                "v",
-                DataType::Int32,
-                value_child_nullable,
-            )]));
-            let entries = Field::new(
-                "entries",
-                DataType::Struct(Fields::from(vec![
-                    Field::new("keys", DataType::Utf8, false),
-                    Field::new("values", value_struct, true),
-                ])),
-                false,
-            );
-            Field::new("m", DataType::Map(Arc::new(entries), false), true)
-        }
-
-        let declared_schema = Arc::new(Schema::new(vec![map_field(true)]));
-        let source_schema = Arc::new(Schema::new(vec![map_field(false)]));
-
-        let value_fields = Fields::from(vec![Field::new("v", DataType::Int32, false)]);
-        let values_struct = StructArray::new(
-            value_fields,
-            vec![Arc::new(Int32Array::from(vec![1, 2, 3])) as ArrayRef],
-            None,
-        );
-        let entries = StructArray::new(
-            Fields::from(vec![
-                Field::new("keys", DataType::Utf8, false),
-                Field::new("values", values_struct.data_type().clone(), true),
-            ]),
-            vec![
-                Arc::new(StringArray::from(vec!["a", "b", "c"])) as ArrayRef,
-                Arc::new(values_struct) as ArrayRef,
-            ],
-            None,
-        );
-        let DataType::Map(source_entries_field, _) = source_schema.field(0).data_type()
-        else {
-            unreachable!("map field")
-        };
-        let map_array: ArrayRef = Arc::new(MapArray::try_new(
-            Arc::clone(source_entries_field),
-            OffsetBuffer::new(vec![0, 2, 3].into()),
-            entries,
-            None,
-            false,
-        )?);
-        let stricter_batch = RecordBatch::try_new(source_schema, vec![map_array])?;
-
-        // The stricter batch is accepted by `MemTable::try_new`-style checks.
-        assert!(declared_schema.contains(stricter_batch.schema().as_ref()));
-
-        let mut stream = MemoryStream::try_new(
-            vec![stricter_batch],
-            Arc::clone(&declared_schema),
-            None,
-        )?;
-
-        assert_eq!(stream.schema(), declared_schema);
-
-        let emitted_batch = stream.next().await.unwrap()?;
-        assert_eq!(emitted_batch.schema(), stream.schema());
-        assert_eq!(emitted_batch.schema(), declared_schema);
-
-        let map_col = emitted_batch
-            .column(0)
-            .as_any()
-            .downcast_ref::<MapArray>()
-            .unwrap();
-        assert_eq!(map_col.len(), 2);
-        let values = map_col
-            .values()
-            .as_any()
-            .downcast_ref::<StructArray>()
-            .unwrap();
-        assert!(values.fields()[0].is_nullable());
-        let ints = values
-            .column(0)
-            .as_any()
-            .downcast_ref::<Int32Array>()
-            .unwrap();
-        assert_eq!(ints.values(), &[1, 2, 3]);
 
         Ok(())
     }

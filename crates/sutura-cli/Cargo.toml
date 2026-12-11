@@ -309,7 +309,7 @@ mimalloc = { workspace = true }
 sha2 = { workspace = true }
 # The served ClickHouse stand-in emits the ArrowStream response the production ADBC path reads.
 arrow-array = { workspace = true }
-arrow-ipc = "59"
+arrow-ipc = "60.2.0"
 arrow-schema = { workspace = true }
 # The served Oracle cell provisions its own table through the same driver as the adapter.
 oracledb = { workspace = true }

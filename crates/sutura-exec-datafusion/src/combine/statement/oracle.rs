@@ -60,7 +60,6 @@ impl VisitorMut for Oracle {
             kind: CastKind::Cast,
             expr,
             data_type,
-            array: false,
             format: None,
         } = expression
         {

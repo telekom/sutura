@@ -348,7 +348,7 @@ fn distinct_key(column: Expr, float: bool) -> Result<Expr, CombineError> {
 
 /// A leaf's total, accumulated wide enough that no total this workspace can produce wraps.
 ///
-/// **`DataFusion`'s sum accumulator adds with WRAPPING arithmetic**, measured in the pinned 55.1.0
+/// **`DataFusion`'s sum accumulator adds with WRAPPING arithmetic**, measured in the pinned 56.0.0
 /// source: both the scalar and the grouped accumulator use `add_wrapping`, and `arrow`'s own
 /// `sum` kernel documents that an overflow wraps rather than erroring. So the accumulator's WIDTH is
 /// the bound, and the hand-written combine's `checked_add`-and-refuse is not available.
