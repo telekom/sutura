@@ -6,7 +6,7 @@
 //! arm count, and no arm's rows are collected before the join.
 //!
 //! **The join is FULL on every key and the bucket, with a null equal to a null** (`NullEquality::
-//! NullEqualsNull`, `datafusion-expr` 55.1.0's `join_detailed`). Two arms that each group a row under
+//! NullEqualsNull`, `datafusion-expr` 56.0.0's `join_detailed`). Two arms that each group a row under
 //! a null key - a LEFT lookup that found nothing - are one group, not two rows. FULL keeps a group only
 //! one arm carries, and the other arm's measure answers null there: "no rows" stays visible, and a
 //! ratio arm cannot fail the answer by dividing an invented zero.

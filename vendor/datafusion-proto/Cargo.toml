@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.94.0"
 name = "datafusion-proto"
-version = "55.1.0"
+version = "56.0.0"
 authors = ["Apache DataFusion <dev@datafusion.apache.org>"]
 build = false
 autolib = false
@@ -56,85 +56,86 @@ name = "datafusion_proto"
 path = "src/lib.rs"
 
 [dependencies.arrow]
-version = "59.2.0"
+version = "60.2.0"
 features = [
     "prettyprint",
     "chrono-tz",
 ]
 
 [dependencies.datafusion-catalog]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.datafusion-catalog-listing]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.datafusion-common]
-version = "55.1.0"
+version = "56.0.0"
 default-features = false
 
 [dependencies.datafusion-datasource]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 default-features = false
 
 [dependencies.datafusion-datasource-arrow]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 default-features = false
 
 [dependencies.datafusion-datasource-avro]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 optional = true
 default-features = false
 
 [dependencies.datafusion-datasource-csv]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 default-features = false
 
 [dependencies.datafusion-datasource-json]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 default-features = false
 
 [dependencies.datafusion-datasource-parquet]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 optional = true
 default-features = false
 
 [dependencies.datafusion-execution]
-version = "55.1.0"
+version = "56.0.0"
 default-features = false
 
 [dependencies.datafusion-expr]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 default-features = false
 
 [dependencies.datafusion-functions-table]
-version = "55.1.0"
+version = "56.0.0"
+features = ["proto"]
 
 [dependencies.datafusion-physical-expr]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 default-features = false
 
 [dependencies.datafusion-physical-expr-common]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 default-features = false
 
 [dependencies.datafusion-physical-plan]
-version = "55.1.0"
+version = "56.0.0"
 features = ["proto"]
 
 [dependencies.datafusion-proto-common]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.datafusion-proto-models]
-version = "55.1.0"
+version = "56.0.0"
 
 [dependencies.object_store]
 version = "0.13.2"
@@ -155,7 +156,7 @@ optional = true
 version = "0.1.89"
 
 [dev-dependencies.datafusion]
-version = "55.1.0"
+version = "56.0.0"
 features = [
     "sql",
     "datetime_expressions",
@@ -165,13 +166,13 @@ features = [
 default-features = false
 
 [dev-dependencies.datafusion-functions]
-version = "55.1.0"
+version = "56.0.0"
 
 [dev-dependencies.datafusion-functions-aggregate]
-version = "55.1.0"
+version = "56.0.0"
 
 [dev-dependencies.datafusion-functions-window-common]
-version = "55.1.0"
+version = "56.0.0"
 
 [dev-dependencies.doc-comment]
 version = "0.3"

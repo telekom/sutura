@@ -28,4 +28,4 @@
 # the other - does not compile, or is undefined behaviour if forced across the C data interface. The
 # test is whether any first-party crate NAMES the type.
 
-59 2026-09-21 the engine's major, and the target every other Arrow consumer conforms to - and since docs/adr/0039 the major sutura-domain itself names: warehouse::arrow holds the one Arrow-to-Value decode, so arrow-array 59 is FIRST-PARTY vocabulary now rather than only a dependency's. adbc_core 0.24.0 resolves the same major, which is what lets a BigQuery driver's batch reach the interior with no conversion.
+60 2026-12-10 the DataFusion 56 engine and sutura-domain Arrow vocabulary. The ADBC 0.25, Oracle and ClickHouse drivers now resolve Arrow 60 too, so a BigQuery batch reaches the interior without a conversion and the lock contains one Arrow major.

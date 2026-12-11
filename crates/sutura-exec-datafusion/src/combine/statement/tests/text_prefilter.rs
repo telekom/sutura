@@ -104,10 +104,10 @@ fn raw_predicates(sql: &str, table: StatementTable) -> Vec<Option<Expr>> {
         .iter()
         .map(|field| {
             let mut metadata = field.metadata().clone();
-            if let Some(encoded) = metadata.get_mut("sutura:text_policy") {
-                let mut policy: serde_json::Value = serde_json::from_str(encoded).expect("a fixture policy");
+            if let Some(encoded) = metadata.get("sutura:text_policy").cloned() {
+                let mut policy: serde_json::Value = serde_json::from_str(&encoded).expect("a fixture policy");
                 drop(policy.as_object_mut().expect("a policy object").remove("raw_prefilter"));
-                *encoded = policy.to_string();
+                metadata.insert("sutura:text_policy", policy.to_string());
             }
             field.as_ref().clone().with_metadata(metadata)
         })

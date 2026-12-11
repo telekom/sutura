@@ -67,6 +67,8 @@ fn scan_conf(schema: Schema, constraints: Option<Constraints>) -> FileScanExecCo
         batch_size: None,
         projection_exprs: None,
         output_partitioning: None,
+        file_compression_type: None,
+        preserve_order: None,
     }
 }
 
@@ -136,8 +138,7 @@ fn a_node_refuses_a_bounded_window_stage_without_expressions() {
 #[test]
 fn a_node_refuses_a_literal_whose_decimal_value_is_the_wrong_length() {
     // A `Decimal32Value` with 3 value bytes rather than the 4 `i32::from_be_bytes` needs. The
-    // registry crate's `vec_to_array` unwraps that length check, which `panic = "abort"` turns
-    // into a stopped process.
+    // The protobuf decoder must report a wrong-width decimal as a refusal rather than panicking.
     let value = ScalarValue {
         value: Some(ScalarValueKind::Decimal32Value(Decimal32 {
             value: vec![0, 0, 0],
@@ -155,7 +156,7 @@ fn a_node_refuses_a_literal_whose_decimal_value_is_the_wrong_length() {
 #[test]
 fn a_node_refuses_a_literal_whose_list_value_column_is_not_a_list() {
     // A `ListValue` whose IPC batch's one column genuinely decodes as an `Int32Array`, not a list
-    // array. The registry crate's `as_list` downcast unwraps that mismatch.
+    // array. The protobuf decoder must report the type mismatch rather than downcasting unchecked.
     let arrow_schema = datafusion::arrow::datatypes::Schema::new(vec![datafusion::arrow::datatypes::Field::new(
         "col0",
         datafusion::arrow::datatypes::DataType::Int32,
@@ -195,9 +196,7 @@ fn a_node_refuses_a_literal_whose_list_value_column_is_not_a_list() {
 
 #[test]
 fn a_node_refuses_a_file_scan_whose_constraint_mode_is_unset() {
-    // A `Constraint` naming neither `PrimaryKey` nor `Unique`. The registry crate's borrowed
-    // `From<&Constraint>`, which the owned and `Constraints` impls both delegate to, unwraps that
-    // oneof.
+    // A `Constraint` naming neither `PrimaryKey` nor `Unique` must be refused as an invalid plan.
     let plan = PhysicalPlanNode {
         physical_plan_type: Some(PhysicalPlanType::CsvScan(CsvScanExecNode {
             base_conf: Some(scan_conf(
@@ -213,6 +212,7 @@ fn a_node_refuses_a_file_scan_whose_constraint_mode_is_unset() {
             truncate_rows: false,
             optional_escape: None,
             optional_comment: None,
+            terminator: None,
         })),
     };
     let refused = refused(&plan);
@@ -236,8 +236,7 @@ fn a_node_refuses_a_parquet_scan_whose_projection_is_out_of_bounds() {
 #[test]
 fn a_node_refuses_a_parquet_scan_whose_global_options_fail_to_convert() {
     // `TableParquetOptions.global`'s default `writer_version` is the empty string, which fails to
-    // parse. The registry crate unwraps that `Result` a second time, after a first `.unwrap()`
-    // that only strips the `Option`. Its `base_conf` leaves `constraints` unset: `ParquetSource`
+    // parse. `base_conf` leaves `constraints` unset: `ParquetSource`
     // reads `parquet_options` before `FileScanConfig::try_from_proto`, so this is isolated from the
     // constraint-mode site above.
     let plan = PhysicalPlanNode {
@@ -249,6 +248,9 @@ fn a_node_refuses_a_parquet_scan_whose_global_options_fail_to_convert() {
                 column_specific_options: vec![],
                 key_value_metadata: HashMap::default(),
             }),
+            metadata_size_hint: None,
+            reverse_row_groups: false,
+            sort_order_for_reorder: None,
         })),
     };
     let refused = refused(&plan);
@@ -260,8 +262,7 @@ fn a_node_refuses_a_parquet_scan_whose_global_options_fail_to_convert() {
 
 #[test]
 fn a_node_refuses_a_schema_whose_union_field_has_too_many_children() {
-    // A `Union` field with 129 children and no explicit `type_ids`. The registry crate's
-    // `UnionFields::from_fields` falls back to index-based ids and `expect`s at most 128 fields.
+    // A `Union` field with 129 children and no explicit `type_ids` must be refused without panic.
     // Arrow's own error names `UnionFields`, so the cell reads the decoder's context instead.
     let union_types: Vec<Field> = (0..129)
         .map(|i| Field {
@@ -306,11 +307,11 @@ fn a_node_refuses_a_schema_whose_union_field_has_too_many_children() {
 /// Cell E (arrow-rs#10959's `compression.rs` hunks): a `ListValue`'s IPC-compressed data buffer
 /// whose own declared uncompressed-length prefix understates the bytes the decompressor actually
 /// produces by one. The length prefix is otherwise honest (unlike cell F's implausible bomb), so
-/// this exercises the registry 59.2.0 mismatch check itself rather than an allocation bound.
+/// this exercises the registry 60.2.0 mismatch check itself rather than an allocation bound.
 ///
 /// Corrupted field: the LZ4 frame's 8-byte little-endian uncompressed-length prefix, decremented by
 /// one below the length the frame actually decompresses to.
-/// Registry 59.2.0 behaviour: `arrow-ipc-59.2.0/src/compression.rs`'s `decompress_lz4` decompresses
+/// Registry 60.2.0 behaviour: `arrow-ipc-60.2.0/src/compression.rs`'s `decompress_lz4` decompresses
 /// successfully, then its own `if ret.len() != decompressed_size` check returns
 /// `Err(ArrowError::IpcError("Expected compressed length of {decompressed_size} got {}"))`- this
 /// cell's planned fragment names the future fix's own wording instead, so it is red against that
