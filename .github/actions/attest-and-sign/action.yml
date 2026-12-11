@@ -111,6 +111,10 @@ runs:
     # own digests. `--recursive` would sign each child a second time under the list's certificate
     # and leave two signatures per leaf differing in nothing a verifier reads.
     #
+    # REKOR V2, by a pinned signing config: the public-good TUF config still names only the v1
+    # log, whose outages failed a release. The trusted root already carries the v2 log's key, so
+    # verifiers need nothing new. Regenerate with `cosign signing-config create`.
+    #
     # Its own `cosign login` rather than reusing the push step's session: that step logs out when
     # it finishes, deliberately, and a step depending on another step's ambient credentials is a
     # step that breaks when somebody reorders them.
@@ -123,6 +127,7 @@ runs:
         REGISTRY_USERNAME: ${{ inputs.registry-username }}
         REGISTRY_TOKEN: ${{ inputs.registry-token }}
         WANT_LEAVES: ${{ inputs.expected-leaves }}
+        SIGNING_CONFIG: ${{ github.action_path }}/sigstore-signing-config.json
         LIST_NAMES: ${{ inputs.list-names }}
       run: |
         set -eu
@@ -146,7 +151,7 @@ runs:
         for refs in leaves.txt lists.txt; do
           while read -r kind name ref; do
             printf '\n=== signing %s %s ===\n' "$kind" "$name"
-            cosign sign --yes "$ref"
+            cosign sign --yes --signing-config "$SIGNING_CONFIG" "$ref"
             signed=$((signed + 1))
           done < "$refs"
         done
@@ -169,7 +174,7 @@ runs:
             exit 1
           fi
           printf '\n=== attesting %s with %s ===\n' "$key" "$sbom"
-          cosign attest --yes --type cyclonedx --predicate "$sbom" "$ref"
+          cosign attest --yes --signing-config "$SIGNING_CONFIG" --type cyclonedx --predicate "$sbom" "$ref"
           attested=$((attested + 1))
         done < leaves.txt
         if [ "$attested" -ne "$WANT_LEAVES" ]; then
@@ -225,6 +230,7 @@ runs:
       shell: bash
       env:
         ASSETS: ${{ inputs.assets-dir }}
+        SIGNING_CONFIG: ${{ github.action_path }}/sigstore-signing-config.json
       run: |
         set -eu
         # Sorted, so the log reads the same way twice and a diff between two releases' logs is
@@ -237,7 +243,7 @@ runs:
         fi
         printf 'signing %s asset(s)\n' "$count"
         while read -r asset; do
-          nix run .#cosign -- sign-blob --yes --bundle "${asset}.sigstore.json" "$asset"
+          nix run .#cosign -- sign-blob --yes --signing-config "$SIGNING_CONFIG" --bundle "${asset}.sigstore.json" "$asset"
           if [ ! -s "${asset}.sigstore.json" ]; then
             echo "::error::no bundle written for ${asset}"
             exit 1
