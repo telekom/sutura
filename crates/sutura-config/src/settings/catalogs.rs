@@ -72,7 +72,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 });
             }
         }
-        if kind != CatalogKind::Rdbms && kind != CatalogKind::Datahub && raw_catalog.audience.is_some() {
+        if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Datahub | CatalogKind::Entropy) && raw_catalog.audience.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::AudienceOnOtherKind {
                     name: settings.name().clone(),
@@ -164,10 +164,12 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                     let entropy = EntropySettings::parse(raw_catalog, sources).map_err(refuse)?;
                     let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
                     let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
+                    let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
                     settings
                         .with_entropy(endpoint, metric_property, entropy)
                         .map_err(|cause| SettingsError::Catalog { cause })?
                         .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+                        .with_datahub_audience(audience)
                 }
                 CatalogKind::Foundry => {
                     let foundry = FoundrySettings::parse(raw_catalog.foundry.as_ref(), raw_catalog.token_file.as_deref())

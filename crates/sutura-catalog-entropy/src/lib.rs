@@ -1,0 +1,14 @@
+#![forbid(unsafe_code)]
+//! Entropy Data marketplace catalog.
+
+pub mod catalog;
+pub mod document;
+pub mod http;
+pub mod model;
+
+#[cfg(test)]
+mod document_tests;
+
+mod metrics;
+
+mod relationships;

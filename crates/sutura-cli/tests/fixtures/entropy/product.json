@@ -1,0 +1,21 @@
+{
+  "kind": "DataProduct",
+  "apiVersion": "v1.0.0",
+  "id": "subscriptions",
+  "name": "Subscriptions",
+  "owner": "fixture-team",
+  "team": {
+    "name": "fixture-team"
+  },
+  "outputPorts": [
+    {
+      "name": "monthly",
+      "type": "duckdb",
+      "contractId": "monthly",
+      "server": {
+        "database": "warehouse"
+      }
+    }
+  ],
+  "status": "active"
+}

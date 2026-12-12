@@ -104,6 +104,9 @@ pr-title
 
 [advisory]
 
+# Hosted Entropy Community Edition compatibility is reported independently of ci-aggregate.
+entropy-live.yml:public-api
+
 # Feasibility only: records whether public XE 18.4 exposes a real 10G-only account.
 oracle-legacy-probe.yml:oracle-legacy-probe
 oracle-legacy-probe.yml:oracle-native-probe

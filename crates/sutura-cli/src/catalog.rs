@@ -28,6 +28,8 @@ mod datahub;
 use datahub::open_one_datahub_catalog;
 #[cfg(feature = "rdbms")]
 mod descriptions;
+#[cfg(feature = "entropy")]
+mod entropy;
 pub(crate) mod mixed;
 mod raw_sql;
 
@@ -65,6 +67,8 @@ pub(crate) type Started<W, B> = LocalService<W, sutura_runtime::TracingAuditSink
 /// not one generic catalog type the way `OpenedSources` is one generic `Warehouse`.
 #[derive(Debug)]
 pub(crate) enum OpenedCatalogs {
+    #[cfg(feature = "entropy")]
+    Entropy(Vec<sutura_catalog_entropy::catalog::EntropyCatalog>),
     Markdown(Vec<LocalCatalog>),
     #[cfg(feature = "datahub")]
     Datahub(Vec<sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>>),
@@ -179,8 +183,15 @@ fn open_catalog_without_descriptions(
             "catalog.kind: openapi names an EXPERIMENTAL metadata adapter this binary was not built to link - \
              build sutura-cli with --features openapi, or declare markdown catalogs",
         )),
+        #[cfg(feature = "entropy")]
+        sutura_config::CatalogKind::Entropy => catalogs
+            .each()
+            .map(|entry| entropy::open(entry, outbound))
+            .collect::<Result<Vec<_>, _>>()
+            .map(OpenedCatalogs::Entropy),
+        #[cfg(not(feature = "entropy"))]
         sutura_config::CatalogKind::Entropy => Err(String::from(
-            "catalog.kind: entropy is declarable, and no build links its reader yet",
+            "catalog.kind: entropy requires a binary built with the entropy feature",
         )),
         sutura_config::CatalogKind::Foundry => foundry::open_foundry_catalogs(catalogs, outbound),
         // `Rdbms` is openable behind the `rdbms` feature; a build without it gets the not-linked
@@ -214,6 +225,8 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
         #[cfg(feature = "foundry")]
         OpenedCatalogs::Foundry(catalogs) => load_each(catalogs),
         OpenedCatalogs::DataContract(catalogs) => load_each(catalogs),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(catalogs) => load_each(catalogs),
         #[cfg(feature = "rdbms")]
         OpenedCatalogs::Rdbms(catalogs) => load_rdbms_only(catalogs),
         OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries).map(|(bundle, _per_catalog)| bundle),
@@ -234,6 +247,24 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
 pub(crate) fn load_with_per_catalog_status(catalogs: &OpenedCatalogs) -> mixed::MixedLoadWithStatus {
     match catalogs {
         OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(entries) => {
+            let bound = DefinitionsByteBound::composed(entries.iter().map(SemanticCatalog::definitions_bound));
+            let bundles = load_bundles(entries)?;
+            let statuses = entries
+                .iter()
+                .zip(&bundles)
+                .map(|(entry, bundle)| {
+                    let models = bundle.definitions().models().len();
+                    sutura_domain::pinned::PerCatalogStatus::new(
+                        entry.name().to_string(),
+                        entry.load_status().with_model_count(models),
+                    )
+                })
+                .collect();
+            let bundle = assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))?;
+            Ok((bundle, statuses))
+        }
         other => load(other).map(|bundle| (bundle, Vec::new())),
     }
 }
@@ -316,6 +347,8 @@ pub(crate) fn load_status(catalogs: &OpenedCatalogs) -> sutura_domain::pinned::C
         #[cfg(feature = "foundry")]
         OpenedCatalogs::Foundry(catalogs) => merged(catalogs),
         OpenedCatalogs::DataContract(catalogs) => merged(catalogs),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(catalogs) => merged(catalogs),
         #[cfg(feature = "rdbms")]
         OpenedCatalogs::Rdbms(catalogs) => merged(catalogs),
         OpenedCatalogs::Mixed(entries) => {
@@ -408,6 +441,8 @@ where
             #[cfg(feature = "foundry")]
             OpenedCatalogs::Foundry(entries) => single!(mixed::load_local_with_ownership(entries)),
             OpenedCatalogs::DataContract(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "entropy")]
+            OpenedCatalogs::Entropy(entries) => single!(mixed::load_local_with_ownership(entries)),
             #[cfg(feature = "rdbms")]
             OpenedCatalogs::Rdbms(entries) => single!(load_rdbms_with_ownership(entries)),
             OpenedCatalogs::Mixed(entries) => mixed::load_mixed_with_ownership(entries),
@@ -457,11 +492,18 @@ where
     C: SemanticCatalog,
 {
     let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
-    let bundles = catalogs
+    let bundles = load_bundles(catalogs)?;
+    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+}
+
+fn load_bundles<C>(catalogs: &[C]) -> Result<Vec<PinnedDefinitions>, String>
+where
+    C: SemanticCatalog,
+{
+    catalogs
         .iter()
         .map(|catalog| catalog.load().map_err(|cause| flatten(&cause)))
-        .collect::<Result<Vec<_>, String>>()?;
-    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+        .collect()
 }
 
 /// Logs the resolved `max_definitions_bytes` bound a catalog opens with - `github.com/telekom/sutura#2071`

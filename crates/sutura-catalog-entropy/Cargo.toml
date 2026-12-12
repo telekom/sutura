@@ -1,0 +1,23 @@
+[package]
+name = "sutura-catalog-entropy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Read Entropy Data products and contracts as a semantic catalog."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sutura-domain = { workspace = true }
+sutura-http-client = { workspace = true }
+thiserror = { workspace = true }
+ureq = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+sutura-http-client = { workspace = true, features = ["test"] }

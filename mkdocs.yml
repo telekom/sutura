@@ -229,6 +229,7 @@ nav:
       - Semantics:
           - Metadata platforms:
               - DataHub: integrations/catalogs/datahub.md
+              - Entropy Data: integrations/catalogs/entropy.md
               - OpenMetadata: integrations/catalogs/openmetadata.md
               - OpenAPI (experimental): integrations/catalogs/openapi.md
               - Foundry: integrations/catalogs/foundry.md

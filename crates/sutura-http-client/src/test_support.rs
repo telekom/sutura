@@ -50,6 +50,7 @@ pub struct Scripted {
     status: u16,
     body: Vec<u8>,
     delay: Duration,
+    header: Option<(&'static str, &'static str)>,
 }
 
 impl Scripted {
@@ -59,6 +60,7 @@ impl Scripted {
             status: 200,
             body: body.to_string().into_bytes(),
             delay: Duration::ZERO,
+            header: None,
         }
     }
 
@@ -68,6 +70,7 @@ impl Scripted {
             status,
             body: body.as_bytes().to_vec(),
             delay: Duration::ZERO,
+            header: None,
         }
     }
 
@@ -77,7 +80,14 @@ impl Scripted {
             status: 200,
             body: body.to_string().into_bytes(),
             delay,
+            header: None,
         }
+    }
+
+    #[must_use]
+    pub const fn with_header(mut self, name: &'static str, value: &'static str) -> Self {
+        self.header = Some((name, value));
+        self
     }
 
     /// The status this scripted answer is served with - public so a TLS loopback variant of the
@@ -104,6 +114,7 @@ impl Scripted {
             status,
             body,
             delay: Duration::ZERO,
+            header: None,
         }
     }
 }
@@ -178,7 +189,7 @@ impl FakeServer {
                 if !answer.delay.is_zero() {
                     thread::sleep(answer.delay);
                 }
-                write_response(&mut stream, answer.status, &answer.body);
+                write_response(&mut stream, &answer);
             }
             drop(listener);
             drop(sent.send(requests));
@@ -262,12 +273,18 @@ pub(crate) fn read_request(stream: &mut impl std::io::Read) -> CapturedRequest {
     }
 }
 
-fn write_response(stream: &mut TcpStream, status: u16, body: &[u8]) {
+fn write_response(stream: &mut TcpStream, answer: &Scripted) {
+    let status = answer.status;
+    let body = &answer.body;
     let head = format!(
-        "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
     drop(stream.write_all(head.as_bytes()));
+    if let Some((name, value)) = answer.header {
+        drop(write!(stream, "{name}: {value}\r\n"));
+    }
+    drop(stream.write_all(b"\r\n"));
     drop(stream.write_all(body));
     drop(stream.flush());
 }

@@ -956,10 +956,9 @@ fn the_composed_warehouse_preserves_known_source_rows_and_materialization_bytes(
     }
 }
 
-/// A `catalog.kind: entropy` entry loads, and every build refuses to open it by name: no build links
-/// its reader yet, so there is no feature to name as the remedy.
+/// The same Entropy declaration reaches credential loading in a linked build.
 #[test]
-fn a_declared_entropy_catalog_is_refused_by_every_build_naming_it() {
+fn a_declared_entropy_catalog_reaches_the_linked_reader() {
     let overlay = "security:\n  identity: single-user\n  single_user_because: a composition-root test\n\
          sources:\n  analytics:\n    kind: duckdb\n    database_file: /srv/sutura/warehouse.duckdb\n    \
          posture: shared-service-user\n\
@@ -971,7 +970,12 @@ fn a_declared_entropy_catalog_is_refused_by_every_build_naming_it() {
         &sutura_config::Sources::defaults(sutura_config::Environment::Development).with_overlay(overlay),
     )
     .expect("the settings tree is well-formed; the refusal is the composition root's");
-    let err = crate::catalog::open_catalog(settings.catalogs(), None).expect_err("no build opens an entropy catalog");
-    assert!(err.contains("catalog.kind: entropy"), "{err}");
-    assert!(err.contains("no build links its reader"), "{err}");
+    let err = crate::catalog::open_catalog(settings.catalogs(), None).expect_err("the fixture credential is absent");
+    #[cfg(feature = "entropy")]
+    assert!(err.contains("catalogs.marketplace.api_key_file"), "{err}");
+    #[cfg(not(feature = "entropy"))]
+    assert!(
+        err.contains("catalog.kind: entropy requires a binary built with the entropy feature"),
+        "{err}"
+    );
 }

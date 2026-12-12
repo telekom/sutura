@@ -1,0 +1,35 @@
+name: entropy-live
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/entropy-live.yml"
+      - "nix/entropy-live.sh"
+      - "crates/sutura-catalog-entropy/**"
+      - "crates/sutura-cli/tests/served/entropy.rs"
+      - "crates/sutura-cli/tests/fixtures/entropy/**"
+      - "crates/sutura-cli/src/catalog/entropy.rs"
+
+permissions:
+  contents: read
+
+jobs:
+  public-api:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: rust-mcp-16core
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/reclaim-disk
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+        with:
+          extra_nix_config: |
+            fallback = true
+            system-features = nixos-test benchmark big-parallel kvm
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+
+      - name: Run the served fixture against Entropy Community Edition
+        run: bash nix/entropy-live.sh

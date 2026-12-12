@@ -50,6 +50,8 @@ pub struct EntropyOidc {
 pub struct EntropyBinding {
     server: ServerMatch,
     source: SourceName,
+    source_kind: crate::sources::SourceKind,
+    postgres_database: Option<String>,
 }
 
 /// A binding's `match:`: a server `type` and at least one field that picks its servers out.
@@ -207,17 +209,34 @@ impl EntropyOidc {
 impl EntropyBinding {
     fn parse(raw: &RawEntropyBinding, sources: &SourceRegistry) -> Result<Self, InvalidBinding> {
         let server = ServerMatch::parse(&raw.server)?;
-        let source = SourceName::parse(raw.source.trim())
-            .ok()
-            .filter(|alias| sources.get(alias).is_some())
-            .ok_or_else(|| InvalidBinding::UnknownSource {
-                source_alias: raw.source.clone(),
-            })?;
-        Ok(Self { server, source })
+        let unknown = || InvalidBinding::UnknownSource {
+            source_alias: raw.source.clone(),
+        };
+        let source = SourceName::parse(raw.source.trim()).map_err(|_cause| unknown())?;
+        let configured = sources.get(&source).ok_or_else(unknown)?;
+        let postgres_database = match configured.placement() {
+            crate::SourcePlacement::Postgres { database, .. } => Some(database.clone()),
+            _ => None,
+        };
+        let source_kind = configured.kind();
+        Ok(Self {
+            server,
+            source,
+            source_kind,
+            postgres_database,
+        })
     }
 
     pub const fn server(&self) -> &ServerMatch {
         &self.server
+    }
+
+    pub const fn source_kind(&self) -> crate::sources::SourceKind {
+        self.source_kind
+    }
+
+    pub fn postgres_database(&self) -> Option<&str> {
+        self.postgres_database.as_deref()
     }
 
     pub const fn source(&self) -> &SourceName {
@@ -226,6 +245,14 @@ impl EntropyBinding {
 }
 
 impl ServerMatch {
+    pub fn kind(&self) -> &str {
+        &self.kind.0
+    }
+
+    pub fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.fields.iter().map(|(name, value)| (name.0.as_str(), value.0.as_str()))
+    }
+
     fn parse(raw: &BTreeMap<String, String>) -> Result<Self, InvalidBinding> {
         let mut kind = None;
         let mut fields = BTreeMap::new();

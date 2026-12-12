@@ -30,16 +30,12 @@
 
 use std::collections::BTreeMap;
 
-use serde::ser::SerializeMap as _;
-use serde::{Deserialize, Serialize, ser};
+use serde::Deserialize;
 
-use sutura_domain::catalog::{
-    Description, Dimension, DimensionValue, InvalidViaChain, Lineage, Siblings, StructuredProperty, ViaChain, ViewFacets,
-};
-use sutura_domain::measure::{Measure, RequiredFilter};
-use sutura_domain::model::{ColumnName, DimensionName, Grain, RelationshipName};
+use sutura_domain::catalog::{Lineage, Siblings, StructuredProperty, ViewFacets};
 
-mod anchor;
+pub use sutura_domain::catalog::metric_document::{SuturaAnchor, SuturaContent, SuturaDimension, ViaDoc};
+
 mod column_metadata;
 mod facets;
 mod metric;
@@ -47,7 +43,6 @@ mod metric_content;
 mod urn;
 pub use metric_content::SuturaProperty;
 
-pub use anchor::SuturaAnchor;
 pub use column_metadata::ColumnMetadata;
 pub use facets::{DatasetFacets, ForeignKeyAspect};
 pub use metric::{InvalidMetricUrn, MetricAspect, MetricUrn};
@@ -474,300 +469,6 @@ pub enum Cardinality {
     NN,
 }
 
-/// What a metric needs to be certified, in the JSON document a deployment's `sutura` property
-/// carries.
-///
-/// [`SuturaProperty`] is why the deployment's view is one scalar and this is the reader's decoded
-/// statement of what that scalar means.
-///
-/// **Everything a markdown metric can carry arrives here, over the domain's own closed
-/// vocabularies.** The `measure` is the `sutura-domain` [`Measure`] type itself - the closed set,
-/// written exactly as this repository writes it - the `grains` and `required_filters` are the
-/// closed `Grain` and `RequiredFilter` enums, and a `dimension` and an `anchor` mirror the markdown
-/// document's shapes. `deny_unknown_fields` sits on this document, on the measure and on the term
-/// inside it, on a filter, on a dimension, on the anchor and on the range inside the anchor, and
-/// refuses a property this adapter does not recognise rather than guessing. An aggregate out of the
-/// closed set, an unknown operator, an unparseable value, an unknown grain, an unknown key at any of
-/// those levels - all fail the decode before the conversion sees them, naming the key.
-///
-/// **The range is where that used to stop**, which is worth recording because the claim read *at
-/// every depth* while it was one depth short: `sutura_domain::calendar::TimeRangeInput` carried no
-/// `deny_unknown_fields`, so a key written INSIDE the range object was discarded in silence rather
-/// than named, and the metric was certified from a document nobody had read in full. The attribute
-/// is on that domain shape now, which closes the same hole on the markdown catalog and question
-/// paths that decode the same type, and
-/// `a_key_inside_an_anchor_range_is_refused_through_the_load_path` is what holds it here.
-///
-/// Physical columns enter through a raw DTO so the resolved source dialect can parse them without
-/// widening the domain's default serde limit. The model and time column are parsed during conversion.
-///
-/// The original issue #202 scope carried the measure, the time column and the grains, and this
-/// container of the rest of a metric is the closure of that scope: definitional filters, dimensions
-/// with their allowlists, an anchor and prose all arrive the same way a markdown document carries
-/// them, because `docs/adr/0011` closes the route by which any OTHER source could add them to a
-/// metric this adapter defines. The one absence that stays is `cardinality`, which `DataHub`
-/// carries but this adapter refuses to represent (see the crate header).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SuturaContent {
-    /// The model the metric measures - a `model` this snapshot also carries, so a metric naming a
-    /// model that is absent is refused by `Definitions::assemble` as `UnknownModel`.
-    model: String,
-    /// The closed-vocabulary measure. This is what a certified metric is built from; `expression`
-    /// is the promotion candidate's other half.
-    measure: Measure,
-    /// The column the metric is asked along.
-    time_column: String,
-    /// The grains the metric may be asked at. Non-empty, enforced by `Definitions::assemble`.
-    grains: Vec<Grain>,
-    /// Prose about the metric, exactly as a markdown metric carries it.
-    #[serde(default)]
-    description: String,
-    /// Predicates that are part of what the metric MEANS, applied to every question about it.
-    #[serde(default)]
-    required_filters: Vec<RequiredFilter>,
-    /// The dimensions the metric may be grouped by, named the way a markdown metric names them.
-    ///
-    /// A sequence rather than a map, and for the same reason the markdown document's is: a map made
-    /// of two entries under one name would silently keep the last, where a sequence survives to
-    /// `Definitions::assemble` to be refused.
-    #[serde(default)]
-    dimensions: Vec<SuturaDimension>,
-    /// The number this metric is expected to produce, so the anchor mechanism can re-run it.
-    #[serde(default)]
-    anchor: Option<SuturaAnchor>,
-}
-
-impl SuturaContent {
-    /// The certified content of a metric, with the optional shapes defaulted to absent.
-    pub const fn new(model: String, measure: Measure, time_column: String, grains: Vec<Grain>) -> Self {
-        Self {
-            model,
-            measure,
-            time_column,
-            grains,
-            description: String::new(),
-            required_filters: Vec::new(),
-            dimensions: Vec::new(),
-            anchor: None,
-        }
-    }
-
-    /// The certified content of a metric in full, optional shapes included.
-    pub const fn full(
-        model: String,
-        measure: Measure,
-        time_column: String,
-        grains: Vec<Grain>,
-        description: String,
-        required_filters: Vec<RequiredFilter>,
-        dimensions: Vec<SuturaDimension>,
-        anchor: Option<SuturaAnchor>,
-    ) -> Self {
-        Self {
-            model,
-            measure,
-            time_column,
-            grains,
-            description,
-            required_filters,
-            dimensions,
-            anchor,
-        }
-    }
-
-    #[inline]
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
-    #[inline]
-    pub const fn measure(&self) -> &Measure {
-        &self.measure
-    }
-
-    #[inline]
-    pub fn time_column(&self) -> &str {
-        &self.time_column
-    }
-
-    #[inline]
-    pub fn grains(&self) -> &[Grain] {
-        &self.grains
-    }
-
-    #[inline]
-    pub fn description(&self) -> &str {
-        &self.description
-    }
-
-    #[inline]
-    pub fn required_filters(&self) -> &[RequiredFilter] {
-        &self.required_filters
-    }
-
-    #[inline]
-    pub fn dimensions(&self) -> &[SuturaDimension] {
-        &self.dimensions
-    }
-
-    /// The certified number, when the deployment declared one.
-    #[inline]
-    pub const fn anchor(&self) -> Option<&SuturaAnchor> {
-        self.anchor.as_ref()
-    }
-}
-
-/// One dimension, spelled exactly as a markdown metric's dimension is.
-///
-/// A list entry with its own `name`, so a deployment declaring one name twice survives to
-/// `Definitions::assemble` to be refused rather than silently collapsing.
-///
-/// **`via` is the same scalar-or-seq shape the markdown document spells, in and out.** The custom
-/// `Serialize` writes a scalar when the chain has one hop and a sequence otherwise, and the input
-/// side accepts both, so a stored chain reads the same as a stored hop.
-///
-/// **The byte-stability that buys holds in ONE direction.** A deployment that stored a scalar gets a
-/// scalar back, which is the case that matters because it is what every document in the field already
-/// holds. A deployment that stored a one-element SEQUENCE gets a scalar back instead - same meaning,
-/// different bytes - because the writer is keyed on the chain's length rather than on what was read.
-/// Round-tripping is therefore idempotent but not byte-preserving, and nothing here records the
-/// original spelling to make it so.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SuturaDimension {
-    name: DimensionName,
-    column: ColumnName,
-    #[serde(default)]
-    via: Option<ViaDoc>,
-    /// The values a filter may use. Absent means "group by this, do not filter on it".
-    #[serde(default)]
-    allowed_values: Option<std::collections::BTreeSet<DimensionValue>>,
-    #[serde(default)]
-    description: Description,
-}
-
-impl Serialize for SuturaDimension {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        // `serialize_with` takes `&Option<&T>` by serde's contract, and that shape makes
-        // `ref_option_ref` fire on any derive that carries the field - the lint reads macro
-        // output, so no attribute can reach it. The map is therefore written by hand: field order
-        // and the scalar-or-seq `via` shape are what the recorded fixtures hold byte-stable, and
-        // `serialize_via` writes the one field whose shape serde cannot be told.
-        let via = self.via.as_ref().map(|doc| match doc {
-            ViaDoc::Chain(hops) => hops.as_slice(),
-            ViaDoc::One(name) => std::slice::from_ref(name),
-        });
-        let mut map = serializer.serialize_map(Some(if via.is_some() { 5 } else { 4 }))?;
-        map.serialize_entry(&"name", &self.name)?;
-        map.serialize_entry(&"column", &self.column)?;
-        if let Some(hops) = via {
-            map.serialize_key(&"via")?;
-            serialize_via(hops, &mut map)?;
-        }
-        map.serialize_entry(&"allowed_values", &self.allowed_values)?;
-        map.serialize_entry(&"description", &Some(&self.description))?;
-        map.end()
-    }
-}
-
-/// The wire shape for a chain: one name, or the sequence of them.
-///
-/// An empty slice means `via` was absent on the value being written, and serializes as nothing -
-/// the same `skip_serializing_if` outcome the other borrowed fields get from serde.
-fn serialize_via<M>(hops: &[RelationshipName], map: &mut M) -> Result<(), M::Error>
-where
-    M: ser::SerializeMap,
-{
-    match hops {
-        [only] => map.serialize_value(only),
-        hops => map.serialize_value(hops),
-    }
-}
-
-/// The hops a dimension is reached through, as the property spells them.
-///
-/// One name, or a sequence of them. The same untagged shape the markdown adapter's `via:` takes, so
-/// the two adapters agree on what a stored chain means - #266's one-content-one-meaning rule, at
-/// this field.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(untagged)]
-pub enum ViaDoc {
-    One(RelationshipName),
-    Chain(Vec<RelationshipName>),
-}
-
-impl ViaDoc {
-    fn last_relationship(&self) -> Option<&RelationshipName> {
-        match self {
-            Self::One(name) => Some(name),
-            Self::Chain(names) => names.last(),
-        }
-    }
-}
-
-impl TryFrom<ViaDoc> for ViaChain {
-    type Error = InvalidViaChain;
-
-    /// One name is a one-hop chain; the sequence is the chain as spelled.
-    ///
-    /// The match arms name the enum explicitly rather than `Self`: `Self` here is `ViaChain`, the
-    /// target, and the lint that asks for it cannot see past the impl's target type.
-    #[expect(
-        clippy::use_self,
-        reason = "Self in this impl is ViaChain, the conversion's target, not the ViaDoc the arms \
-                  match on; the suggested rewrite does not compile"
-    )]
-    fn try_from(doc: ViaDoc) -> Result<Self, Self::Error> {
-        match doc {
-            ViaDoc::One(name) => ViaChain::of(vec![name]),
-            ViaDoc::Chain(hops) => ViaChain::of(hops),
-        }
-    }
-}
-
-impl SuturaDimension {
-    /// A dimension, in the order `Definitions::assemble` wants it.
-    pub fn new(
-        name: DimensionName,
-        column: ColumnName,
-        via: Option<ViaChain>,
-        allowed_values: Option<std::collections::BTreeSet<DimensionValue>>,
-        description: Description,
-    ) -> Self {
-        Self {
-            name,
-            column,
-            via: via.map(|chain| ViaDoc::Chain(chain.as_slice().to_vec())),
-            allowed_values,
-            description,
-        }
-    }
-
-    /// The dimension's name.
-    pub const fn name(&self) -> &DimensionName {
-        &self.name
-    }
-
-    /// Into the domain type `Definitions::assemble` holds.
-    ///
-    /// `via` is decoded from the string `DataHub` returns, and an empty `ViaDoc::Chain` survives
-    /// that decode, so the refusal of `ViaChain::try_from` is returned rather than panicked on.
-    pub fn into_domain(self) -> Result<Dimension, InvalidViaChain> {
-        let via = self.via.map(ViaChain::try_from).transpose()?;
-        Ok(Dimension::new(
-            self.name,
-            self.column,
-            via,
-            self.allowed_values,
-            self.description,
-        ))
-    }
-}
-
 /// The security carve-out `crate::convert`'s `convert_model`, `convert_relationship` and
 /// `convert_metric` doc comments state in prose ("no field read here is security-relevant today")
 /// held here as a mechanism instead: an exhaustive destructure with no `..` rest pattern, over
@@ -781,12 +482,7 @@ impl SuturaDimension {
 /// are private to that module and this one cannot name them.
 #[cfg(test)]
 mod security_carve_out {
-    use sutura_domain::measure::{AggregatedColumn, Term};
-    use sutura_domain::model::Aggregate;
-
-    use super::{
-        BTreeMap, Cardinality, ColumnName, DatasetAspect, Grain, Measure, RelationshipAspect, SuturaContent, SuturaDimension,
-    };
+    use super::{BTreeMap, Cardinality, DatasetAspect, RelationshipAspect};
 
     #[test]
     fn dataset_aspect_fields_are_accounted_for() {
@@ -814,30 +510,6 @@ mod security_carve_out {
         } = aspect;
     }
 
-    #[test]
-    fn sutura_content_fields_are_accounted_for() {
-        let content = SuturaContent::new(
-            String::new(),
-            Measure::Simple(Term::Aggregate(AggregatedColumn::new(
-                Aggregate::Sum,
-                ColumnName::parse("c").expect("a test column is a column"),
-            ))),
-            String::new(),
-            vec![Grain::Day],
-        );
-        let SuturaContent {
-            model: _model,                       // a model name, not security-relevant
-            measure: _measure,                   // the closed measure vocabulary, not security-relevant
-            time_column: _time_column,           // a column name, not security-relevant
-            grains: _grains,                     // the closed grain vocabulary, not security-relevant
-            description: _description,           // prose, not security-relevant
-            required_filters: _required_filters, // definitional filters, not audience -
-            // `Audience` is a separate declaration `Metric::new` takes with no default
-            dimensions: _dimensions, // dimension allowlists, not security-relevant
-            anchor: _anchor,         // an expected value, not security-relevant
-        } = content;
-    }
-
     /// [`RelationshipAspect`] is what `convert_relationship` reads to build a
     /// [`Relationship`](sutura_domain::catalog::Relationship) - two endpoints, their columns and a
     /// cardinality, none of which carries an audience or a security grant; a join licenses no
@@ -862,31 +534,5 @@ mod security_carve_out {
             to_column: _to_column,     // a column name, not security-relevant
             cardinality: _cardinality, // the closed cardinality vocabulary, not security-relevant
         } = relationship;
-    }
-
-    /// [`SuturaDimension`] is one entry of [`SuturaContent::dimensions`] - already covered as a
-    /// whole field above, but destructured exhaustively here in its own right because
-    /// `allowed_values` is the one place a metric's dimension carries a value-level restriction;
-    /// it narrows what a question may filter to, not who may ask it, so it stays non-security the
-    /// same way `required_filters` does.
-    #[test]
-    fn sutura_dimension_fields_are_accounted_for() {
-        use sutura_domain::catalog::Description;
-        use sutura_domain::model::{ColumnName as DomainColumnName, DimensionName};
-
-        let dimension = SuturaDimension::new(
-            DimensionName::parse("d").expect("a test dimension name is a dimension name"),
-            DomainColumnName::parse("c").expect("a test column is a column"),
-            None,
-            None,
-            Description::default(),
-        );
-        let SuturaDimension {
-            name: _name,                     // a dimension name, not security-relevant
-            column: _column,                 // a column name, not security-relevant
-            via: _via,                       // a relationship chain, not security-relevant
-            allowed_values: _allowed_values, // a value-level filter restriction, not an audience
-            description: _description,       // prose, not security-relevant
-        } = dimension;
     }
 }

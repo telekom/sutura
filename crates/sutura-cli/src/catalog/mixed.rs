@@ -295,7 +295,7 @@ pub(crate) fn open_mixed_catalogs(
                 }
                 sutura_config::CatalogKind::Entropy => {
                     return Err(String::from(
-                        "catalog.kind: entropy is declarable, and no build links its reader yet",
+                        "catalog.kind: entropy cannot be combined with another catalog kind",
                     ));
                 }
             };

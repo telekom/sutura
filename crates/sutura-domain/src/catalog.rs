@@ -44,6 +44,7 @@ pub use lineage::{
     ColumnLineage, Confidence, InvalidConfidence, Lineage, LineageField, LineageKind, Sibling, Siblings, UpstreamModel,
 };
 mod metric;
+pub mod metric_document;
 mod pattern;
 mod platform_instance;
 mod precedence;

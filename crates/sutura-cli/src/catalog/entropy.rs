@@ -1,0 +1,101 @@
+use sutura_catalog_entropy::catalog::{Backend, Binding, EntropyCatalog};
+use sutura_catalog_entropy::http::{Credential, Reader};
+use sutura_config::catalog::EntropyAuth;
+use sutura_http_client::delegation::{ClientCredentials, ExchangeClient, Scope, TokenEndpoint};
+use sutura_http_client::{DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, ReadBounds, rotating_agent};
+
+pub(super) fn open(
+    settings: &sutura_config::CatalogSettings,
+    outbound: Option<&sutura_tls::Declared>,
+) -> Result<EntropyCatalog, String> {
+    let name = settings.name();
+    let setting = format!("catalogs.{name}");
+    let entropy = settings
+        .entropy()
+        .ok_or_else(|| format!("{setting} requires Entropy settings"))?;
+    let endpoint =
+        Endpoint::parse(settings.endpoint().unwrap_or_default()).map_err(|cause| format!("{setting}.endpoint: {cause}"))?;
+    let bounds = ReadBounds::parse(
+        settings.deadline_seconds().unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+        settings.max_response_bytes().unwrap_or(DEFAULT_MAX_RESPONSE_BYTES),
+    )
+    .map_err(|cause| format!("{setting}: {cause}"))?;
+    let (agent, rotation) =
+        rotating_agent(bounds, outbound.cloned()).map_err(|cause| format!("Entropy outbound TLS: {cause}"))?;
+    let credential = match entropy.auth() {
+        EntropyAuth::ApiKey { file } => {
+            Credential::ApiKey(crate::password_file::read_key(&format!("{setting}.api_key_file"), file)?)
+        }
+        EntropyAuth::Oidc(oidc) => {
+            let endpoint =
+                TokenEndpoint::parse(oidc.token_endpoint()).map_err(|cause| format!("{setting}.oidc.token_endpoint: {cause}"))?;
+            let scope = oidc
+                .scope()
+                .map(Scope::parse)
+                .transpose()
+                .map_err(|cause| format!("{setting}.oidc.scope: {cause}"))?;
+            let secret =
+                crate::password_file::read_key(&format!("{setting}.oidc.client_secret_file"), oidc.client_secret_file())?;
+            let client =
+                ExchangeClient::new(oidc.client_id(), secret).map_err(|cause| format!("{setting}.oidc.client_id: {cause}"))?;
+            Credential::Client(Box::new(ClientCredentials::new(
+                endpoint,
+                client,
+                scope,
+                agent.clone(),
+                bounds,
+            )))
+        }
+    };
+    let bindings = entropy
+        .bindings()
+        .iter()
+        .map(|binding| {
+            let kind = binding.server().kind();
+            if kind != binding.source_kind().as_str() {
+                return Err(format!(
+                    "{setting}: server type {kind:?} does not match source {} ({})",
+                    binding.source(),
+                    binding.source_kind().as_str()
+                ));
+            }
+            let (backend, declared_kind) = match kind {
+                "bigquery" => (Backend::BigQuery, "bigquery"),
+                "postgres" => (Backend::Postgres, "postgres"),
+                "postgresql" => (Backend::Postgres, "postgresql"),
+                "duckdb" => (Backend::Duckdb, "duckdb"),
+                _ => return Err(format!("{setting}: Entropy cannot query server type {kind:?}")),
+            };
+            let fields: std::collections::BTreeMap<_, _> = binding
+                .server()
+                .fields()
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect();
+            if let Some(database) = binding.postgres_database()
+                && fields.get("database").map(String::as_str) != Some(database)
+            {
+                return Err(format!(
+                    "{setting}: a PostgreSQL binding must match its source's configured database"
+                ));
+            }
+            Binding::new(backend, declared_kind.to_owned(), fields, binding.source().clone())
+                .map_err(|cause| format!("{setting}: {cause}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::rotation::drive_rotation("security.outbound.transport_anchors (entropy reader)", rotation);
+    Ok(EntropyCatalog::new(
+        name.clone(),
+        settings.version().clone(),
+        Reader::new(endpoint, agent, credential, bounds),
+        bindings,
+        settings.max_definitions_bytes(),
+        settings
+            .metric_property()
+            .ok_or_else(|| format!("{setting}.metric_property is required"))?
+            .to_owned(),
+        settings
+            .audience()
+            .cloned()
+            .ok_or_else(|| format!("{setting}.audience is required"))?,
+    ))
+}

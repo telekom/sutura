@@ -14,6 +14,7 @@ members = [
   "crates/sutura-domain",
   # Declaring source: conformance is against its declaration; see docs/adr/0016.
   "crates/sutura-catalog-datahub",
+  "crates/sutura-catalog-entropy",
   "crates/sutura-catalog-local",
   # Declaring source: capabilities and limits are in docs/adr/0011.
   "crates/sutura-catalog-rdbms",
@@ -43,10 +44,7 @@ members = [
   # so it is in no artefact's closure.
   "crates/sutura-conformance",
   "crates/sutura-exec-duckdb",
-  # The first cloud data source: renders through `sutura-sql` in the fourth dialect and pushes down.
-  # NOTHING LINKS IT, and that is recorded rather than incidental - its `JobTransport` port has no
-  # implementor that speaks to the endpoint, because no test in this repository can verify one.
-  # `.agents/skills/sutura/query-surface`'s built-and-not-wired inventory and `docs/adr/0017` carry the argument.
+  # BigQuery renders GoogleSQL and pushes execution to the declared source.
   "crates/sutura-exec-bigquery",
   "crates/sutura-exec-foundry",
   "crates/sutura-exec-datafusion",
@@ -125,6 +123,7 @@ repository = "https://github.com/telekom/sutura"
 sutura-domain = { path = "crates/sutura-domain" }
 sutura-catalog-local = { path = "crates/sutura-catalog-local" }
 sutura-catalog-datahub = { path = "crates/sutura-catalog-datahub" }
+sutura-catalog-entropy = { path = "crates/sutura-catalog-entropy" }
 sutura-catalog-rdbms = { path = "crates/sutura-catalog-rdbms" }
 sutura-catalog-okf = { path = "crates/sutura-catalog-okf" }
 sutura-catalog-datacontract = { path = "crates/sutura-catalog-datacontract" }
