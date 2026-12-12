@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::catalog_search_cursor::RetryableFailure;
+
 use sutura_domain::catalog::{
     CatalogSearch, CatalogSearchFacetCoverage, CatalogSearchPage, CatalogSearchRefusal, CatalogSearchRequest,
 };
@@ -260,7 +262,7 @@ pub enum SearchError {
 #[derive(Default)]
 struct CollectedSearchResults {
     pages: Vec<(String, CatalogSearchPage)>,
-    failed: Vec<ProviderFailure>,
+    failed: Vec<(String, RetryableFailure)>,
 }
 
 struct KnownFilterValues {
@@ -345,16 +347,8 @@ fn collect_provider_results(
                 }
                 collected.pages.push((name, page));
             }
-            ProviderResult::Unavailable => collected.failed.push(ProviderFailure {
-                catalog: name,
-                reason: "unavailable",
-                setting: None,
-            }),
-            ProviderResult::DeadlineExceeded => collected.failed.push(ProviderFailure {
-                catalog: name,
-                reason: "deadline_exceeded",
-                setting: None,
-            }),
+            ProviderResult::Unavailable => collected.failed.push((name, RetryableFailure::Unavailable)),
+            ProviderResult::DeadlineExceeded => collected.failed.push((name, RetryableFailure::DeadlineExceeded)),
             ProviderResult::Refused(refusal) => match refusal {
                 CatalogSearchRefusal::FacetNotConfigured { .. } => {
                     active.remove(&name);
@@ -494,8 +488,28 @@ fn search_with_precedence(
     let known_values = collect_known_filter_values(&providers, &scoped_request, &identities)?;
     let configuration_refusals = collect_configuration_refusals(&providers, &scoped_request, &identities)?;
     let collected = collect_provider_results(fan_out(&requests, deadline), known_values, request, &mut active)?;
+    for (name, _) in &collected.pages {
+        cursor.clear_failures(name);
+    }
+    let mut failed: Vec<_> = cursor
+        .retired()
+        .map(|(name, cause)| ProviderFailure {
+            catalog: String::from(name),
+            reason: cause.code(),
+            setting: None,
+        })
+        .collect();
+    for (name, cause) in collected.failed {
+        if active.contains_key(&name) && cursor.record_failure(&name, cause) {
+            active.remove(&name);
+        }
+        failed.push(ProviderFailure {
+            catalog: name,
+            reason: cause.code(),
+            setting: None,
+        });
+    }
     let pages = collected.pages;
-    let mut failed = collected.failed;
     failed.extend(configuration_refusals);
     let facets = sum_facets(pages.iter().map(|(_, page)| page))?;
     let not_loaded = pages
