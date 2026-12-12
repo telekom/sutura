@@ -158,6 +158,7 @@ fn expected_models(kind: &str) -> &'static [&'static str] {
             "fct_usage_daily",
         ],
         "openapi" => &["customer", "region", "subscription"],
+        "foundry-catalog" => &["Aircraft", "Airport", "Employee", "Flight"],
         _ => panic!("write the search oracle for {kind}"),
     }
 }
@@ -283,4 +284,9 @@ fn openapi() {
 #[test]
 fn wren() {
     assert_catalog_search!(wren);
+}
+
+#[test]
+fn foundry() {
+    assert_catalog_search!(foundry);
 }

@@ -12,7 +12,8 @@ use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
     CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EnvironmentToken, FacetPolicy,
-    InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances, PlatformScope, RdbmsSettings, TagUrn,
+    FoundrySettings, InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances, PlatformScope,
+    RdbmsSettings, TagUrn,
 };
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
@@ -63,6 +64,13 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 },
             });
         }
+        if kind != CatalogKind::Foundry && raw_catalog.foundry.is_some() {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::FoundryOnOtherKind {
+                    name: settings.name().clone(),
+                },
+            });
+        }
         if kind != CatalogKind::Datahub && raw_catalog.platforms.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::PlatformsOnOtherKind {
@@ -109,28 +117,42 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         if kind != CatalogKind::Datahub {
             refuse_datahub_only_keys(&settings, raw_catalog)?;
         }
-        let settings = match kind {
-            CatalogKind::Markdown | CatalogKind::Okf | CatalogKind::DataContract => settings,
-            CatalogKind::Rdbms => {
-                let rdbms =
-                    RdbmsSettings::parse(settings.name(), raw_catalog, sources).map_err(|cause| SettingsError::Catalog {
-                        cause: InvalidCatalogSettings::Rdbms {
-                            name: settings.name().clone(),
-                            cause,
-                        },
-                    })?;
-                settings.with_rdbms(rdbms)
-            }
-            CatalogKind::Datahub => datahub_settings(settings, raw_catalog, sources)?,
-            CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
-                let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
-                let token_file = raw_catalog.token_file.clone().unwrap_or_default();
-                settings
-                    .with_http_reader(endpoint, PathBuf::from(token_file))
-                    .map_err(|cause| SettingsError::Catalog { cause })?
-                    .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
-            }
-        };
+        let settings =
+            match kind {
+                CatalogKind::Markdown | CatalogKind::Okf | CatalogKind::DataContract => settings,
+                CatalogKind::Rdbms => {
+                    let rdbms =
+                        RdbmsSettings::parse(settings.name(), raw_catalog, sources).map_err(|cause| SettingsError::Catalog {
+                            cause: InvalidCatalogSettings::Rdbms {
+                                name: settings.name().clone(),
+                                cause,
+                            },
+                        })?;
+                    settings.with_rdbms(rdbms)
+                }
+                CatalogKind::Datahub => datahub_settings(settings, raw_catalog, sources)?,
+                CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
+                    let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
+                    let token_file = raw_catalog.token_file.clone().unwrap_or_default();
+                    settings
+                        .with_http_reader(endpoint, PathBuf::from(token_file))
+                        .map_err(|cause| SettingsError::Catalog { cause })?
+                        .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+                }
+                CatalogKind::Foundry => {
+                    let foundry = FoundrySettings::parse(raw_catalog.foundry.as_ref(), raw_catalog.token_file.as_deref())
+                        .map_err(|cause| SettingsError::Catalog {
+                            cause: InvalidCatalogSettings::Foundry {
+                                name: settings.name().clone(),
+                                cause,
+                            },
+                        })?;
+                    settings
+                        .with_foundry(raw_catalog.endpoint.clone().unwrap_or_default(), foundry)
+                        .map_err(|cause| SettingsError::Catalog { cause })?
+                        .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+                }
+            };
         // Every kind, not `datahub` alone - `#975`. Applied after the kind-specific step above so
         // a `datahub` entry's own refusal (an unusable endpoint, say) is reported first; a zero
         // interval is refused either way.
@@ -239,7 +261,8 @@ pub(super) const fn datahub_identifier_dialect(kind: crate::sources::SourceKind)
         | crate::sources::SourceKind::ClickHouse
         | crate::sources::SourceKind::Duckdb
         | crate::sources::SourceKind::Cube
-        | crate::sources::SourceKind::Node => sutura_domain::model::IdentifierDialect::Conservative,
+        | crate::sources::SourceKind::Node
+        | crate::sources::SourceKind::Foundry => sutura_domain::model::IdentifierDialect::Conservative,
     }
 }
 

@@ -1,6 +1,7 @@
 use super::{
     DataHubPlatform, InvalidDataHubPlatform, InvalidDefinitionsByteBound, InvalidDomainUrn, InvalidEnvironmentToken,
-    InvalidPlatformInstanceKey, InvalidPlatformScope, InvalidRdbmsCatalog, InvalidTagUrn, PlatformInstanceKey, SourceName,
+    InvalidFoundryCatalog, InvalidPlatformInstanceKey, InvalidPlatformScope, InvalidRdbmsCatalog, InvalidTagUrn,
+    PlatformInstanceKey, SourceName,
 };
 
 /// Why a catalog configuration is not usable.
@@ -62,6 +63,16 @@ pub enum InvalidCatalogSettings {
     /// A catalog of another kind wrote the `DataHub` audience key.
     #[error("`catalogs.{name}.audience` is read only when `kind` is `datahub` or `rdbms`")]
     AudienceOnOtherKind { name: SourceName },
+    /// A `catalog.kind: foundry` entry's own keys are not usable.
+    #[error("`catalogs.{name}` is `kind: foundry` and is not usable")]
+    Foundry {
+        name: SourceName,
+        #[source]
+        cause: InvalidFoundryCatalog,
+    },
+    /// A catalog of another kind wrote the `foundry:` block, which nothing would read.
+    #[error("`catalogs.{name}.foundry` is read only when `kind` is `foundry` - remove it, or write `kind: foundry`")]
+    FoundryOnOtherKind { name: SourceName },
     /// A `catalog.kind: datahub` entry maps a platform to a source nobody declared under `sources:`.
     #[error("`catalogs.{name}.platforms.{platform}` names source `{source_alias}`, which `sources:` does not declare")]
     UnknownPlatformSource {
