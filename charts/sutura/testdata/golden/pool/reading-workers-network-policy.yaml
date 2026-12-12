@@ -733,6 +733,8 @@ spec:
       labels:
         app.kubernetes.io/name: sutura
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: 66af5c728c8e996118e5d370f5b02bdb2c662125f5c3179a7411f83702db2e9f
     spec:
       securityContext:
         fsGroup: 65532
@@ -873,6 +875,8 @@ spec:
         app.kubernetes.io/name: sutura-reading-worker
         app.kubernetes.io/instance: test-release
         app.kubernetes.io/component: "finance"
+      annotations:
+        checksum/config: 66af5c728c8e996118e5d370f5b02bdb2c662125f5c3179a7411f83702db2e9f
     spec:
       securityContext:
         fsGroup: 65532
@@ -1004,6 +1008,8 @@ spec:
         app.kubernetes.io/name: sutura-reading-worker
         app.kubernetes.io/instance: test-release
         app.kubernetes.io/component: "orders"
+      annotations:
+        checksum/config: 66af5c728c8e996118e5d370f5b02bdb2c662125f5c3179a7411f83702db2e9f
     spec:
       securityContext:
         fsGroup: 65532
@@ -1224,6 +1230,8 @@ spec:
       labels:
         app.kubernetes.io/name: sutura-worker
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: 66af5c728c8e996118e5d370f5b02bdb2c662125f5c3179a7411f83702db2e9f
     spec:
       securityContext:
         fsGroup: 65532

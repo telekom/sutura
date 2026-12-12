@@ -116,13 +116,18 @@ impl ClientCredentials {
     pub fn bearer(&self) -> Result<Secret, ClientCredentialsFailed> {
         let scope = self.scope.as_ref().map(|scope| ("scope", scope.0.as_str()));
         let form: Vec<_> = core::iter::once(("grant_type", "client_credentials")).chain(scope).collect();
-        let (status, text) =
-            super::post(&self.agent, &self.endpoint, self.bounds, Some(&basic(&self.client)), &form).map_err(|unsent| {
-                match unsent {
-                    Unsent::Unreachable(cause) => ClientCredentialsFailed::Unreachable { cause: Box::new(cause) },
-                    Unsent::TooLarge(cap) => ClientCredentialsFailed::TooLarge { cap },
-                }
-            })?;
+        let (status, text) = super::post_with_authorization(
+            &self.agent,
+            &self.endpoint,
+            self.bounds.timeout(),
+            self.bounds.max_response_bytes(),
+            Some(&basic(&self.client)),
+            &form,
+        )
+        .map_err(|unsent| match unsent {
+            Unsent::Unreachable(cause) => ClientCredentialsFailed::Unreachable { cause: Box::new(cause) },
+            Unsent::TooLarge(cap) => ClientCredentialsFailed::TooLarge { cap },
+        })?;
         #[expect(
             clippy::disallowed_methods,
             reason = "the answer is read here and nowhere else; no error built from it carries the token"

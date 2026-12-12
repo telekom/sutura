@@ -268,6 +268,9 @@ pub(crate) struct RawCatalog {
     /// Absent leaves native comment text untouched.
     #[serde(default)]
     pub(crate) sanitize_control_characters: bool,
+    /// `catalog.kind: foundry` only: the ontology and the client-credentials grant.
+    #[serde(default)]
+    pub(crate) foundry: Option<crate::catalog::foundry::RawFoundry>,
     /// `catalog.kind: entropy` only, like the two keys below it: the API key FILE, never the key.
     /// `parse_catalogs` refuses each on any other kind.
     #[serde(default)]

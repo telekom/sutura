@@ -479,6 +479,26 @@ so every pod mounting one runs in it as `fsGroup` - the image's own group is not
 {{- end -}}
 
 {{/*
+The pod template's annotations: the checksum of the ConfigMap the pod mounts, merged with
+`podAnnotations`. A values-only change to `config.base` or `config.environment` rewrites the
+ConfigMap but leaves the running pod on the old settings, because the pod reads the mount once at
+start; the checksum changes the pod template, so the Deployment rolls. The operator's pod mounts no
+ConfigMap and is not hashed. Secrets mounted from outside the chart cannot be hashed by the chart
+and still need a restart.
+*/}}
+{{- define "sutura.configChecksum" -}}
+{{- printf "%s" (include (print $.Template.BasePath "/configmap.yaml") . | sha256sum) -}}
+{{- end -}}
+
+{{- define "sutura.podAnnotations" -}}
+{{- $annotations := dict "checksum/config" (include "sutura.configChecksum" .) -}}
+{{- range $key, $value := .Values.podAnnotations -}}
+{{- $_ := set $annotations $key $value -}}
+{{- end -}}
+{{- toYaml $annotations -}}
+{{- end -}}
+
+{{/*
 The operator's tag: an explicit `workerPool.operator.image.tag`, else the app version with
 `-operator`, then `-musl` when `image.variant` is `musl`.
 */}}

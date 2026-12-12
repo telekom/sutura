@@ -46,6 +46,8 @@ spec:
         app.kubernetes.io/name: {{ $name }}-reading-worker
         app.kubernetes.io/instance: {{ $.Release.Name }}
         app.kubernetes.io/component: {{ $group | quote }}
+      annotations:
+        {{- include "sutura.podAnnotations" $ | nindent 8 }}
     spec:
       {{- with $.Values.hostAliases }}
       hostAliases:

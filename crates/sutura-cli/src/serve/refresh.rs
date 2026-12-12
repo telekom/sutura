@@ -232,6 +232,8 @@ fn poll_erased(
         OpenedCatalogs::Cube(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
         #[cfg(feature = "openapi")]
         OpenedCatalogs::OpenApi(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "foundry")]
+        OpenedCatalogs::Foundry(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
         #[cfg(feature = "openmetadata")]
         OpenedCatalogs::Openmetadata(entries) => {
             crate::catalog::mixed::load_openmetadata_with_ownership(entries).map(without_status)
@@ -628,6 +630,19 @@ pub(crate) mod tests {
 
         fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
             *self.per_catalog.write().unwrap_or_else(PoisonError::into_inner) = status;
+        }
+
+        fn catalog_dials(&self, _context: &sutura_domain::identity::RequestContext) -> bool {
+            false
+        }
+
+        fn hidden_models(
+            &self,
+            _context: &sutura_domain::identity::RequestContext,
+            _pinned: &sutura_domain::pinned::PinnedDefinitions,
+            _deadline: sutura_domain::warehouse::deadline::Deadline,
+        ) -> Result<sutura_domain::visibility::HiddenModels, sutura_app::surface::SurfaceFailure> {
+            Ok(sutura_domain::visibility::HiddenModels::none())
         }
     }
 

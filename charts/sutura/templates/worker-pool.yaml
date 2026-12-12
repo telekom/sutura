@@ -7,6 +7,9 @@ is installed.
 */}}
 {{- if .Values.workerPool.enabled }}
 {{- include "sutura.requireWorkerPool" . }}
+{{- if .Values.readingWorkers.groups }}
+{{- include "sutura.requireReadingWorkers" . }}
+{{- end }}
 {{- $fullname := include "sutura.fullname" . }}
 {{- $name := include "sutura.name" . }}
 {{- $base := .Values.config.base | default dict }}
@@ -242,6 +245,8 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}-worker
         app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        {{- include "sutura.podAnnotations" . | nindent 8 }}
     spec:
       {{- with .Values.hostAliases }}
       hostAliases:

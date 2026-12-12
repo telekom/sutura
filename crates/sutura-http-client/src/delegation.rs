@@ -72,6 +72,15 @@ impl TokenEndpoint {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether this endpoint is on `origin`: the same scheme, host and port as written, then a path.
+    /// A host written in another case, or a default port written out on one side only, is not.
+    #[must_use]
+    pub fn is_on(&self, origin: &Endpoint) -> bool {
+        self.0
+            .strip_prefix(origin.as_str().trim_end_matches('/'))
+            .is_some_and(|path| path.starts_with('/'))
+    }
 }
 
 /// Why a declared client identifier is unusable.
@@ -85,9 +94,10 @@ pub enum UnusableClientId {
 /// This deployment's client at the identity provider and its secret: `client_secret_post` for an
 /// exchange, `client_secret_basic` for [`ClientCredentials`].
 ///
-/// **The most sensitive value in the deployment**: whoever holds it can obtain a pool-audience
-/// token for any subject whose inbound token they also hold, or the deployment's own token. `Debug` prints the identifier and `Secret`'s redaction; there is no
-/// `Display`.
+/// **The most sensitive value in the deployment**: in a delegation exchange, whoever holds it can
+/// obtain a pool-audience token for any subject whose inbound token they also hold; in a
+/// [`crate::token::ClientCredentials`] grant, the deployment's own token. `Debug` prints the
+/// identifier and `Secret`'s redaction; there is no `Display`.
 #[derive(Debug, Clone)]
 pub struct ExchangeClient {
     id: String,
@@ -107,6 +117,14 @@ impl ExchangeClient {
             secret,
         })
     }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) const fn secret(&self) -> &Secret {
+        &self.secret
+    }
 }
 
 /// Which request an [`OverHttp`] sends its endpoint.
@@ -124,7 +142,7 @@ pub enum Grant {
 }
 
 /// An answer's status and its body, read into a [`Secret`].
-type Answer = (u16, Secret);
+pub(crate) type Answer = (u16, Secret);
 
 /// [`DelegationExchange`] over HTTP.
 #[derive(Debug)]
@@ -161,7 +179,7 @@ impl OverHttp {
     }
 
     fn send(&self, form: &[(&str, &str)]) -> Result<Answer, DelegationFailed> {
-        post(&self.agent, &self.endpoint, self.bounds, None, form).map_err(|unsent| match unsent {
+        post(&self.agent, &self.endpoint, self.bounds, form).map_err(|unsent| match unsent {
             Unsent::Unreachable(cause) => DelegationFailed::Unreachable { cause: Box::new(cause) },
             Unsent::TooLarge(cap) => DelegationFailed::TooLarge { cap },
         })
@@ -169,17 +187,38 @@ impl OverHttp {
 }
 
 /// Why [`post`] has no answer to check.
-enum Unsent {
+pub(crate) enum Unsent {
     Unreachable(ureq::Error),
     TooLarge(u64),
 }
 
-/// Posts `form`, with `authorization` as that header when given, and reads the answer, bounded, into
-/// a [`Secret`]: a token endpoint's answer can carry tokens beside the one asked for.
+/// Posts `form` and reads the answer, bounded, into a [`Secret`]: a token endpoint's answer can
+/// carry tokens beside the one asked for.
 fn post(
     agent: &sutura_tls::Rotating<ureq::Agent>,
     endpoint: &TokenEndpoint,
     bounds: ReadBounds,
+    form: &[(&str, &str)],
+) -> Result<Answer, Unsent> {
+    post_capped(agent, endpoint, bounds.timeout(), bounds.max_response_bytes(), form)
+}
+
+/// [`post`] inside `timeout`, reading at most `cap` bytes.
+pub(crate) fn post_capped(
+    agent: &sutura_tls::Rotating<ureq::Agent>,
+    endpoint: &TokenEndpoint,
+    timeout: core::time::Duration,
+    cap: u64,
+    form: &[(&str, &str)],
+) -> Result<Answer, Unsent> {
+    post_with_authorization(agent, endpoint, timeout, cap, None, form)
+}
+
+fn post_with_authorization(
+    agent: &sutura_tls::Rotating<ureq::Agent>,
+    endpoint: &TokenEndpoint,
+    timeout: core::time::Duration,
+    cap: u64,
     authorization: Option<&Secret>,
     form: &[(&str, &str)],
 ) -> Result<Answer, Unsent> {
@@ -187,18 +226,17 @@ fn post(
         .current()
         .post(endpoint.as_str())
         .config()
-        .timeout_global(Some(Budget::socket(bounds.timeout())))
+        .timeout_global(Some(Budget::socket(timeout)))
         .build();
     if let Some(value) = authorization {
         #[expect(
             clippy::disallowed_methods,
-            reason = "the client's own credential, into the one header that carries it over the declared endpoint"
+            reason = "the authorization value goes directly into the header"
         )]
         let with = request.header("authorization", value.expose_secret());
         request = with;
     }
     let mut response = request.send_form(form.iter().copied()).map_err(Unsent::Unreachable)?;
-    let cap = bounds.max_response_bytes();
     let text = Secret::new(
         response
             .body_mut()
@@ -288,7 +326,7 @@ fn refusal(status: u16, body: Option<&serde_json::Value>) -> DelegationFailed {
 
 /// The RFC 6749 `error` code, kept only in its registered shape - `[a-z_]`, at most 64 bytes - which
 /// no token can be.
-fn registered(error: Option<&str>) -> Option<String> {
+pub(crate) fn registered(error: Option<&str>) -> Option<String> {
     error
         .filter(|code| code.len() <= 64 && code.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_'))
         .map(String::from)
@@ -353,7 +391,7 @@ mod client_credentials;
 mod linked;
 mod pool;
 pub use client_credentials::{ClientCredentials, ClientCredentialsFailed, Scope, UnusableScope};
-pub use linked::BrokeredLogin;
+pub use linked::{BrokeredLogin, StoredAnswer};
 pub use pool::{GOOGLE_STS, GoogleSts};
 
 #[cfg(test)]

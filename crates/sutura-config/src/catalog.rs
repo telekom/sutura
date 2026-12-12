@@ -16,6 +16,7 @@ use sutura_domain::pinned::DefinitionVersion;
 
 mod collection;
 mod facet_policy;
+pub(crate) mod foundry;
 mod invalid;
 mod links;
 mod owner_policy;
@@ -36,6 +37,7 @@ pub use crate::catalog::entropy::{
     ServerMatch,
 };
 pub use crate::catalog::environment::{EnvironmentToken, InvalidEnvironmentToken};
+pub use crate::catalog::foundry::{FoundryAuth, FoundrySettings, InvalidFoundryCatalog};
 // `DataHubPlatform` and `PlatformInstanceKey` live in `sutura-domain`, not here - this crate and
 // the `sutura-catalog-datahub` adapter both read and write the same `platforms:`/
 // `platform_instances:` maps, and the type must be the SAME one on both sides of that boundary
@@ -46,6 +48,7 @@ pub use crate::catalog::rdbms::{
     InvalidDocumentationSchema, InvalidRdbmsCatalog, LiveRowPredicate, MissingEndpointPolicy, OracleCatalogConnection,
     PostgresCatalogConnection, PredicateOperator, RdbmsSettings,
 };
+pub use crate::client_credentials::ClientCredentialsSettings;
 pub(crate) use rdbms::RawColumnRule;
 pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
 
@@ -115,6 +118,12 @@ pub enum CatalogKind {
     /// **Openable behind `sutura-cli`'s default-off `cube` feature; a build without it refuses this
     /// kind by name**, the stand [`Self::Openmetadata`] makes. It takes the same reader fields.
     Cube,
+    /// **Experimental.** A Foundry ontology's metadata API, decided by `sutura-catalog-foundry` over
+    /// its `OntologyReader` port, with the `foundry:` block's own keys ([`FoundrySettings`]).
+    ///
+    /// Openable behind `sutura-cli`'s default-off `foundry` feature, which no release turns on; a
+    /// build without it refuses this kind by name.
+    Foundry,
     /// EXPERIMENTAL: an HTTP metadata API that a pinned `OpenAPI` document and a mapping file in
     /// `dir` describe, decided by `sutura-catalog-openapi` over its `AnswerReader` port.
     ///
@@ -144,6 +153,7 @@ impl CatalogKind {
         "openmetadata",
         "rdbms",
         "cube",
+        "foundry",
         "openapi",
         "entropy",
     ];
@@ -158,6 +168,7 @@ impl CatalogKind {
             "openmetadata" => Ok(Self::Openmetadata),
             "rdbms" => Ok(Self::Rdbms),
             "cube" => Ok(Self::Cube),
+            "foundry" => Ok(Self::Foundry),
             "openapi" => Ok(Self::OpenApi),
             "entropy" => Ok(Self::Entropy),
             other => Err(UnknownCatalogKind {
@@ -178,6 +189,7 @@ impl CatalogKind {
             Self::Openmetadata => "openmetadata",
             Self::Rdbms => "rdbms",
             Self::Cube => "cube",
+            Self::Foundry => "foundry",
             Self::OpenApi => "openapi",
             Self::Entropy => "entropy",
         }
@@ -205,7 +217,7 @@ impl CatalogKind {
             Self::Okf | Self::DataContract => CatalogPrecedence::new(10),
             Self::Rdbms => CatalogPrecedence::new(20),
             Self::OpenApi => CatalogPrecedence::new(30),
-            Self::Datahub | Self::Openmetadata | Self::Cube | Self::Entropy => CatalogPrecedence::new(40),
+            Self::Datahub | Self::Openmetadata | Self::Cube | Self::Entropy | Self::Foundry => CatalogPrecedence::new(40),
         }
     }
 }
@@ -321,6 +333,8 @@ pub struct CatalogSettings {
     /// [`CatalogKind::default_precedence`] for the entry's kind; [`Self::with_precedence`]
     /// overrides it when `catalogs[].precedence` is written.
     precedence: CatalogPrecedence,
+    /// `catalog.kind: foundry` only, all or nothing. `None` for every other kind.
+    foundry: Option<FoundrySettings>,
 }
 
 impl CatalogSettings {
@@ -354,7 +368,7 @@ impl CatalogSettings {
                 name: "catalogs[].data_dir",
             });
         }
-        if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Entropy) {
+        if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Entropy | CatalogKind::Foundry) {
             if dir.is_none() {
                 return Err(InvalidCatalogSettings::EmptyPath { name: "catalogs[].dir" });
             }
@@ -402,6 +416,7 @@ impl CatalogSettings {
             rdbms: None,
             entropy: None,
             precedence: kind.default_precedence(),
+            foundry: None,
         })
     }
 
@@ -510,6 +525,33 @@ impl CatalogSettings {
     #[inline]
     pub const fn entropy(&self) -> Option<&EntropySettings> {
         self.entropy.as_ref()
+    }
+
+    /// Adds the Foundry reader settings.
+    pub fn with_foundry(mut self, endpoint: String, foundry: FoundrySettings) -> Result<Self, InvalidCatalogSettings> {
+        if endpoint.trim().is_empty() {
+            return Err(InvalidCatalogSettings::MissingForReader {
+                kind: self.kind.as_str(),
+                field: "endpoint",
+            });
+        }
+        if endpoint.contains('@') {
+            return Err(InvalidCatalogSettings::CredentialsInEndpoint { name: self.name });
+        }
+        self.endpoint = Some(endpoint);
+        self.foundry = Some(foundry);
+        Ok(self)
+    }
+
+    /// The foundry-only settings, `Some` exactly for a `kind: foundry` entry read from settings.
+    #[inline]
+    pub const fn foundry(&self) -> Option<&FoundrySettings> {
+        self.foundry.as_ref()
+    }
+
+    /// The foundry-only settings, to adopt the same-alias source's exclusions at load.
+    pub(crate) const fn foundry_mut(&mut self) -> Option<&mut FoundrySettings> {
+        self.foundry.as_mut()
     }
 
     /// Adds the three `catalog.kind: datahub`-only fields to an already-parsed entry.
@@ -841,13 +883,13 @@ impl CatalogSettings {
         self.kind
     }
 
-    /// The declared catalog directory. Required for every kind except `rdbms` and `entropy`.
+    /// The declared catalog directory. Required for every kind except `rdbms`, `entropy`, and `foundry`.
     #[inline]
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
     }
 
-    /// The declared data directory. Required for every kind except `rdbms` and `entropy`.
+    /// The declared data directory. Required for every kind except `rdbms`, `entropy`, and `foundry`.
     #[inline]
     pub fn data_dir(&self) -> Option<&Path> {
         self.data_dir.as_deref()

@@ -275,6 +275,8 @@ spec:
       labels:
         app.kubernetes.io/name: sutura
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: 9cff526be587a37072f63421c2343a4a074c9c0283ae4cb099b2b2a61338a34f
     spec:
       securityContext:
         fsGroup: 65532
@@ -496,6 +498,8 @@ spec:
       labels:
         app.kubernetes.io/name: sutura-worker
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: 9cff526be587a37072f63421c2343a4a074c9c0283ae4cb099b2b2a61338a34f
     spec:
       securityContext:
         fsGroup: 65532
