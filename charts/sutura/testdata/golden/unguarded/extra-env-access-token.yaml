@@ -86,6 +86,8 @@ spec:
       labels:
         app.kubernetes.io/name: sutura
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: 16e2a6b86e9e977c1f2b95d072c0f2e446e1347ba86ad8774a9c676f6a96276c
     spec:
       securityContext:
         runAsNonRoot: true

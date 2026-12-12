@@ -165,6 +165,8 @@ does not resolve endpoint hostnames against the declared ranges.
 Set every option in `values.yaml`.
 Each section has a one-line comment.
 The chart passes `config.base` and `config.environment` to sutura as its settings files.
+A values-only change to either rewrites the ConfigMap and rolls the serving, worker and reading-worker pods, because each pod template carries a `checksum/config` annotation of the ConfigMap it mounts; the operator's pod mounts none and is not hashed.
+A Secret mounted from outside the chart cannot be hashed by the chart, so a change to its contents still needs a `kubectl rollout restart`.
 The chart refuses an `extraEnv` name that sutura reads as a `security` setting, in any letter case, with `__`, `.` or `[` after `SUTURA__SECURITY`.
 Set that setting in `config.environment`, or with `security.accessToken`, `security.metricsToken` or `security.inbound.keySetSecretName`.
 The chart also refuses an `extraEnv` name that sutura reads as a variable the chart sets itself, such as `SUTURA_ENVIRONMENT`.
