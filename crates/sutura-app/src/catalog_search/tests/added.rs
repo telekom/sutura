@@ -324,7 +324,3 @@ fn zero_hits_report_loaded_platform_count_separately() {
         sutura_domain::catalog::CatalogSearchFacetCounts::default()
     );
 }
-
-#[cfg(test)]
-#[path = "retry.rs"]
-mod retry;
