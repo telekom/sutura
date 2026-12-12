@@ -5145,6 +5145,7 @@ version = "0.32.2"
 dependencies = [
  "schemars",
  "serde",
+ "serde_json",
  "sutura-app",
  "sutura-domain",
  "utoipa",
