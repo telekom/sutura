@@ -43,10 +43,7 @@ members = [
   # so it is in no artefact's closure.
   "crates/sutura-conformance",
   "crates/sutura-exec-duckdb",
-  # The first cloud data source: renders through `sutura-sql` in the fourth dialect and pushes down.
-  # NOTHING LINKS IT, and that is recorded rather than incidental - its `JobTransport` port has no
-  # implementor that speaks to the endpoint, because no test in this repository can verify one.
-  # `.agents/skills/sutura/query-surface`'s built-and-not-wired inventory and `docs/adr/0017` carry the argument.
+  # BigQuery renders GoogleSQL and pushes execution to the declared source.
   "crates/sutura-exec-bigquery",
   "crates/sutura-exec-foundry",
   "crates/sutura-exec-datafusion",
@@ -97,6 +94,7 @@ members = [
   # sutura-cli is the composition root; check-boundaries excludes these from domain and app.
   "crates/sutura-config",
   "crates/sutura-runtime",
+  "crates/sutura-search-wire",
   "crates/sutura-http",
   # The Arrow Flight `DoExchange` framing for a typed remote leg. It is a transport adapter over
   # the domain wire shape; `sutura-exec-node` sends through its outbound half.
@@ -171,6 +169,7 @@ sutura-http-client = { path = "crates/sutura-http-client" }
 sutura-bounded-read = { path = "crates/sutura-bounded-read" }
 sutura-config = { path = "crates/sutura-config" }
 sutura-runtime = { path = "crates/sutura-runtime" }
+sutura-search-wire = { path = "crates/sutura-search-wire" }
 sutura-http = { path = "crates/sutura-http" }
 # The agent surface, now that a composition root links it: `sutura mcp` on `sutura-cli` is what the
 # earlier absence of this entry deferred, and the absent-crate comment below it records the previous

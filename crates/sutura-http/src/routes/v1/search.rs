@@ -2,66 +2,7 @@
 
 use sutura_app::question::QuestionMeter as _;
 
-/// Search loaded models across selected catalogs.
-#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "this wire type describes the shared search request in the transport schema"
-)]
-pub(crate) struct SearchArgs {
-    query: Option<String>,
-    filters: Option<SearchFilters>,
-    limit: Option<u16>,
-    catalogs: Option<Vec<String>>,
-    merge: Option<SearchMerge>,
-    after: Option<String>,
-}
-
-#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "this wire type describes the shared search request in the transport schema"
-)]
-struct SearchFilters {
-    subtype: Option<SearchSubtype>,
-    platform: Option<String>,
-    domain: Option<String>,
-    has: Option<SearchFacet>,
-}
-
-#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-enum SearchSubtype {
-    Table,
-    View,
-    Topic,
-    Container,
-    File,
-    Other,
-}
-
-#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-enum SearchFacet {
-    DataContract,
-    ViewDefinition,
-    Lineage,
-    ColumnLineage,
-    Domain,
-    Incident,
-    Owner,
-    Tag,
-    GlossaryTerm,
-}
-
-#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-enum SearchMerge {
-    Grouped,
-    Interleaved,
-}
+pub(crate) use sutura_search_wire::SearchArgs;
 
 #[utoipa::path(
     post, path = "/catalog/search", operation_id = "search_catalog", tag = "catalog",
@@ -82,7 +23,7 @@ pub(crate) async fn search(
     axum::extract::State(state): axum::extract::State<crate::state::ServiceState>,
     axum::Extension(asked): axum::Extension<sutura_app::Asked>,
     axum::Extension(deadline): axum::Extension<sutura_domain::warehouse::deadline::Deadline>,
-    body: Result<axum::Json<sutura_app::catalog_search::SearchWire>, axum::extract::rejection::JsonRejection>,
+    body: Result<axum::Json<SearchArgs>, axum::extract::rejection::JsonRejection>,
 ) -> Result<([(axum::http::HeaderName, &'static str); 1], axum::Json<serde_json::Value>), crate::problem::Failure> {
     let axum::Json(body) = body.map_err(|cause| crate::problem::rejected(&cause))?;
     let input = body.into_input().map_err(|cause| crate::problem::Failure::NotAQuestion {

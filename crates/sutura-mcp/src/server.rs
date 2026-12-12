@@ -536,7 +536,7 @@ where
             }
             Capability::SearchCatalog => {
                 let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
-                let wire: sutura_app::catalog_search::SearchWire =
+                let wire: crate::wire::search::SearchArgs =
                     serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
                 let input = wire
                     .into_input()

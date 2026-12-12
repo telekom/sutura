@@ -1,0 +1,23 @@
+[package]
+name = "sutura-search-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The shared HTTP and MCP catalog search request."
+
+[features]
+http = ["dep:utoipa"]
+mcp = ["dep:schemars"]
+
+[dependencies]
+schemars = { workspace = true, optional = true }
+serde = { workspace = true }
+sutura-app = { workspace = true }
+sutura-domain = { workspace = true }
+utoipa = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -8,31 +8,6 @@ use sutura_domain::catalog::{
 };
 use sutura_domain::warehouse::deadline::Deadline;
 
-/// The search request both transports accept. Transport schema declarations describe this shape.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SearchWire {
-    query: Option<String>,
-    filters: Option<sutura_domain::catalog::CatalogSearchFilter>,
-    limit: Option<u16>,
-    catalogs: Option<Vec<String>>,
-    merge: Option<crate::catalog_search_merge::MergeOrder>,
-    after: Option<String>,
-}
-
-impl SearchWire {
-    pub fn into_input(self) -> Result<SearchInput, sutura_domain::catalog::CatalogSearchError> {
-        SearchInput::new(
-            self.query,
-            self.filters.unwrap_or_default(),
-            self.limit,
-            self.catalogs,
-            self.merge,
-            self.after,
-        )
-    }
-}
-
 /// A validated search request with its transport-independent pagination options.
 #[derive(Debug)]
 pub struct SearchInput {
@@ -43,7 +18,7 @@ pub struct SearchInput {
 }
 
 impl SearchInput {
-    fn new(
+    pub fn new(
         query: Option<String>,
         filters: sutura_domain::catalog::CatalogSearchFilter,
         limit: Option<u16>,
