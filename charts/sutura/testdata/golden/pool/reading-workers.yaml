@@ -496,6 +496,8 @@ spec:
       labels:
         app.kubernetes.io/name: sutura
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: e937be58cc6ce270b5aac3e2ed5489cee08e77c68c6e105748537b106450474e
     spec:
       securityContext:
         fsGroup: 65532
@@ -650,6 +652,8 @@ spec:
         app.kubernetes.io/name: sutura-reading-worker
         app.kubernetes.io/instance: test-release
         app.kubernetes.io/component: "finance"
+      annotations:
+        checksum/config: e937be58cc6ce270b5aac3e2ed5489cee08e77c68c6e105748537b106450474e
     spec:
       hostAliases:
         - hostnames:
@@ -795,6 +799,8 @@ spec:
         app.kubernetes.io/name: sutura-reading-worker
         app.kubernetes.io/instance: test-release
         app.kubernetes.io/component: "orders"
+      annotations:
+        checksum/config: e937be58cc6ce270b5aac3e2ed5489cee08e77c68c6e105748537b106450474e
     spec:
       hostAliases:
         - hostnames:
@@ -1035,6 +1041,8 @@ spec:
       labels:
         app.kubernetes.io/name: sutura-worker
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: e937be58cc6ce270b5aac3e2ed5489cee08e77c68c6e105748537b106450474e
     spec:
       hostAliases:
         - hostnames:
