@@ -536,13 +536,10 @@ where
             }
             Capability::SearchCatalog => {
                 let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
-                let wire: crate::wire::search::SearchArgs =
+                let wire: sutura_app::catalog_search::SearchWire =
                     serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
-                let value = serde_json::to_value(wire).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
-                let input: sutura_app::catalog_search::SearchInput =
-                    serde_json::from_value(value).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
-                input
-                    .request()
+                let input = wire
+                    .into_input()
                     .map_err(|cause| RenderedCause::outer_only(&cause).into_error_data())?;
                 let turn = Turn::of(&self.admission, &context);
                 tokio::select! {

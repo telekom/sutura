@@ -3,11 +3,14 @@
 use sutura_app::question::QuestionMeter as _;
 
 /// Search loaded models across selected catalogs.
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "this wire type describes the shared search request in the transport schema"
+)]
 pub(crate) struct SearchArgs {
     query: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     filters: Option<SearchFilters>,
     limit: Option<u16>,
     catalogs: Option<Vec<String>>,
@@ -15,8 +18,12 @@ pub(crate) struct SearchArgs {
     after: Option<String>,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "this wire type describes the shared search request in the transport schema"
+)]
 struct SearchFilters {
     subtype: Option<SearchSubtype>,
     platform: Option<String>,
@@ -24,7 +31,7 @@ struct SearchFilters {
     has: Option<SearchFacet>,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum SearchSubtype {
     Table,
@@ -35,7 +42,7 @@ enum SearchSubtype {
     Other,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum SearchFacet {
     DataContract,
@@ -49,7 +56,7 @@ enum SearchFacet {
     GlossaryTerm,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum SearchMerge {
     Grouped,
@@ -75,15 +82,10 @@ pub(crate) async fn search(
     axum::extract::State(state): axum::extract::State<crate::state::ServiceState>,
     axum::Extension(asked): axum::Extension<sutura_app::Asked>,
     axum::Extension(deadline): axum::Extension<sutura_domain::warehouse::deadline::Deadline>,
-    body: Result<axum::Json<SearchArgs>, axum::extract::rejection::JsonRejection>,
+    body: Result<axum::Json<sutura_app::catalog_search::SearchWire>, axum::extract::rejection::JsonRejection>,
 ) -> Result<([(axum::http::HeaderName, &'static str); 1], axum::Json<serde_json::Value>), crate::problem::Failure> {
     let axum::Json(body) = body.map_err(|cause| crate::problem::rejected(&cause))?;
-    let value = serde_json::to_value(body).map_err(|_cause| crate::problem::Failure::Internal)?;
-    let input: sutura_app::catalog_search::SearchInput =
-        serde_json::from_value(value).map_err(|cause| crate::problem::Failure::NotAQuestion {
-            detail: crate::problem::Detail::of(&cause),
-        })?;
-    input.request().map_err(|cause| crate::problem::Failure::NotAQuestion {
+    let input = body.into_input().map_err(|cause| crate::problem::Failure::NotAQuestion {
         detail: crate::problem::Detail::of(&cause),
     })?;
     let wait = sutura_app::question::AdmissionWait::start(state.metrics());
@@ -101,20 +103,15 @@ pub(crate) async fn search(
     let can_run_sql = asked.permitted().includes(sutura_app::Capability::RunSql);
     let context = asked.context().clone();
     let mut result = sutura_runtime::spawn_carrying_span(move || {
-        let result = input
-            .request()
-            .map_err(sutura_app::catalog_search::SearchError::from)
-            .and_then(|request| {
-                surface.search_catalog(
-                    &context,
-                    can_run_sql,
-                    &request,
-                    input.order(),
-                    input.catalogs(),
-                    input.after(),
-                    deadline,
-                )
-            });
+        let result = surface.search_catalog(
+            &context,
+            can_run_sql,
+            input.request(),
+            input.order(),
+            input.catalogs(),
+            input.after(),
+            deadline,
+        );
         drop(slot);
         drop(slot_guard);
         result
