@@ -2,6 +2,8 @@
 //! entry's configured `catalogs.<name>.precedence` weight - see `catalog.rs`'s module header for
 //! why a deployment may mix kinds at all and how a collision between two contributors resolves.
 
+#[cfg(feature = "foundry")]
+use super::foundry::open_one as open_one_foundry_catalog;
 #[cfg(feature = "cube")]
 use super::open_one_cube_catalog;
 #[cfg(feature = "datahub")]
@@ -75,6 +77,8 @@ pub(crate) enum MixedCatalog {
     Cube(sutura_catalog_cube::CubeCatalog<sutura_catalog_cube::http::HttpMetaReader>),
     #[cfg(feature = "openapi")]
     OpenApi(Box<crate::openapi::OpenApiSource>),
+    #[cfg(feature = "foundry")]
+    Foundry(sutura_catalog_foundry::FoundryCatalog<sutura_catalog_foundry::http::HttpOntologyReader>),
     #[cfg(feature = "rdbms")]
     Rdbms(native::Rdbms),
 }
@@ -114,6 +118,8 @@ impl MixedCatalog {
             Self::Cube(catalog) => catalog.definitions_bound(),
             #[cfg(feature = "openapi")]
             Self::OpenApi(catalog) => catalog.definitions_bound(),
+            #[cfg(feature = "foundry")]
+            Self::Foundry(catalog) => catalog.definitions_bound(),
             #[cfg(feature = "rdbms")]
             Self::Rdbms(catalog) => catalog.definitions_bound(),
         }
@@ -135,6 +141,8 @@ impl MixedCatalog {
             Self::Cube(catalog) => catalog.load_status(),
             #[cfg(feature = "openapi")]
             Self::OpenApi(catalog) => catalog.load_status(),
+            #[cfg(feature = "foundry")]
+            Self::Foundry(catalog) => catalog.load_status(),
             #[cfg(feature = "rdbms")]
             Self::Rdbms(catalog) => catalog.load_status(),
         }
@@ -176,6 +184,11 @@ impl MixedCatalog {
                 .map_err(|cause| flatten(&cause)),
             #[cfg(feature = "openapi")]
             Self::OpenApi(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
+            #[cfg(feature = "foundry")]
+            Self::Foundry(catalog) => catalog
                 .load()
                 .map(|bundle| (Loaded::Linked(bundle), None))
                 .map_err(|cause| flatten(&cause)),
@@ -243,6 +256,15 @@ pub(crate) fn open_mixed_catalogs(
                     return Err(String::from(
                         "catalog.kind: openapi names an EXPERIMENTAL metadata adapter this binary was not built to link - \
                          build sutura-cli with --features openapi, or declare markdown catalogs",
+                    ));
+                }
+                #[cfg(feature = "foundry")]
+                sutura_config::CatalogKind::Foundry => MixedCatalog::Foundry(open_one_foundry_catalog(settings, outbound)?),
+                #[cfg(not(feature = "foundry"))]
+                sutura_config::CatalogKind::Foundry => {
+                    return Err(String::from(
+                        "catalog.kind: foundry names an EXPERIMENTAL metadata adapter this binary was not built to link - \
+                         build sutura-cli with --features foundry, or declare markdown catalogs",
                     ));
                 }
                 #[cfg(feature = "rdbms")]

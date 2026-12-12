@@ -12,12 +12,17 @@
 //! field is an escape hatch, and an escape hatch on the query path is the thing being defended
 //! against.
 
+mod exclusion;
 mod object_key;
 mod qualified;
 mod table_location;
 
+pub use exclusion::{ApiNamePattern, DEFAULT_EXCLUSION, InvalidApiNamePattern, ObjectTypeExclusions};
 pub use object_key::{InvalidObjectKey, ObjectKey};
-pub use qualified::{DatasetName, InvalidQualifiedTable, ProjectName, Qualification, QualifiedTable, TableQualifier};
+pub use qualified::{
+    DatasetName, InvalidQualifiedTable, ObjectPath, ProjectName, Qualification, QualifiedTable, ResourceId, TableQualifier,
+    fitted,
+};
 pub use table_location::{
     ExecutableModelTable, MAX_METADATA_COLUMN_LEN, MAX_METADATA_NAME_LEN, MetadataColumn, MetadataColumnName, MetadataName,
     MetadataNameError, ModelTable, NonExecutableModelTable,
