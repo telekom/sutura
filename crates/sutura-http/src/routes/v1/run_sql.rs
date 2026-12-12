@@ -165,5 +165,5 @@ pub(crate) async fn run_sql(
             return Err(Failure::Internal);
         }
     };
-    Ok(RunSqlOutcome::from(&outcome))
+    Ok(RunSqlOutcome::from(outcome))
 }

@@ -12,7 +12,7 @@ use sutura_runtime::AtCapacity;
 use crate::wire::{OutcomeContent, RawContent};
 
 /// A raw answer or refusal, as one result shape - [`produced`]'s shape, over [`RawContent`].
-pub(super) fn raw_produced(outcome: &sutura_domain::raw::RawOutcome) -> CallToolResult {
+pub(super) fn raw_produced(outcome: sutura_domain::raw::RawOutcome) -> CallToolResult {
     let content = RawContent::from(outcome);
     let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
     result.structured_content = serde_json::to_value(&content).ok();

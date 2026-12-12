@@ -261,7 +261,16 @@ fn planned_suites<'a>(
 
 fn select_changed<'a>(suites: &'a [Suite], base: &str, tested: Option<&str>) -> Option<SuiteSelection<'a>> {
     let metadata = graph()?;
-    let topic = affected_suites(suites, &changed_paths(base)?, base, &metadata)?;
+    let paths = changed_paths(base)?;
+    let topic = match affected_suites(suites, &paths, base, &metadata) {
+        Some(topic) => topic,
+        None if tested
+            .is_some_and(|commit| tree(commit).is_some_and(|tested_tree| tree("HEAD").as_ref() == Some(&tested_tree))) =>
+        {
+            suites.iter().collect()
+        }
+        None => return None,
+    };
     let since_pr = match tested {
         Some(commit) => Some(changes_since_tested(suites, commit, &metadata)?),
         None => None,

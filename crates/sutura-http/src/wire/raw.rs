@@ -113,23 +113,23 @@ impl RunSqlOutcome {
     }
 }
 
-impl From<&RawOutcome> for RunSqlOutcome {
-    fn from(outcome: &RawOutcome) -> Self {
-        match *outcome {
+impl From<RawOutcome> for RunSqlOutcome {
+    fn from(outcome: RawOutcome) -> Self {
+        match outcome {
             RawOutcome::Rows {
-                ref columns,
-                ref rows,
-                ref executed_as,
+                columns,
+                rows,
+                executed_as,
             } => Self {
                 status: StatusCode::OK,
                 body: RawOutcomeBody::Rows {
-                    columns: columns.clone(),
-                    rows: rows.clone(),
+                    columns,
+                    rows,
                     executed_as: executed_as.as_ref().map_or_default(super::legs),
                 },
             },
-            RawOutcome::Refusal { ref reason } => {
-                let status = refused_status(reason);
+            RawOutcome::Refusal { reason } => {
+                let status = refused_status(&reason);
                 Self {
                     status,
                     body: RawOutcomeBody::Refusal {
@@ -191,16 +191,25 @@ impl IntoResponse for RunSqlOutcome {
 mod tests {
     use sutura_domain::raw::{RawOutcome, RawRefusalReason};
 
-    use super::RunSqlOutcome;
+    use super::{RawOutcomeBody, RunSqlOutcome};
 
     #[test]
     fn a_raw_answer_is_two_hundred_and_shares_no_discriminant_with_a_certified_one() {
-        let outcome = RunSqlOutcome::from(&RawOutcome::Rows {
-            columns: vec![String::from("n")],
-            rows: vec![vec![String::from("1")]],
+        let columns = vec![String::from("n")];
+        let rows = vec![vec![String::from("1")]];
+        let columns_ptr = columns.as_ptr();
+        let rows_ptr = rows.as_ptr();
+        let outcome = RunSqlOutcome::from(RawOutcome::Rows {
+            columns,
+            rows,
             executed_as: None,
         });
         assert_eq!(outcome.status(), axum::http::StatusCode::OK);
+        assert!(matches!(outcome.body(), RawOutcomeBody::Rows { .. }));
+        if let RawOutcomeBody::Rows { columns, rows, .. } = outcome.body() {
+            assert_eq!(columns.as_ptr(), columns_ptr);
+            assert_eq!(rows.as_ptr(), rows_ptr);
+        }
         let rendered = serde_json::to_string(outcome.body()).expect("a raw body serializes");
         assert!(rendered.contains(r#""outcome":"raw_rows""#), "{rendered}");
         assert!(!rendered.contains(r#""outcome":"answer""#), "{rendered}");
@@ -243,7 +252,7 @@ mod tests {
                 axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             ),
         ] {
-            let outcome = RunSqlOutcome::from(&RawOutcome::Refusal { reason });
+            let outcome = RunSqlOutcome::from(RawOutcome::Refusal { reason });
             assert_eq!(outcome.status(), status, "{outcome:?}");
         }
     }

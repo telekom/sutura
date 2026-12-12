@@ -967,7 +967,7 @@ where
         answered
     });
     match working.await {
-        Ok(Ok(ref outcome)) => outcome::raw_produced(outcome),
+        Ok(Ok(outcome)) => outcome::raw_produced(outcome),
         Ok(Err(failure)) => outcome::could_not_answer(&failure),
         Err(error) => {
             tracing::error!(error = %error, "the blocking task running a raw statement did not finish");
