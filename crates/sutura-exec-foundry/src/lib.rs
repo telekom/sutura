@@ -72,7 +72,7 @@ pub struct SqlRequest {
     /// Reaching this response boundary is refused because the service may have truncated its answer.
     #[serde(rename = "rowLimit")]
     row_limit: usize,
-    /// Named values for the `@p0…` placeholders [`from_query`] rewrites the generated `?` markers
+    /// Named values for the `@p0…` placeholders [`SqlRequest::from_query`] rewrites the generated `?` markers
     /// into. `None` when the statement carries no parameters.
     #[serde(skip_serializing_if = "Option::is_none")]
     parameters: Option<Parameters>,

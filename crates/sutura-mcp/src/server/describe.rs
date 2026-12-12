@@ -29,7 +29,7 @@ pub(super) fn catalog(request: CallToolRequestParams) -> Result<DescribeCatalogA
 /// **No data system and no slot**: it reads the validated bundle being served, taken once for this
 /// call, so a refresh that lands while it renders does not change what it renders. The same judgement
 /// `sutura_http::routes::v1::catalog` makes, for the same reason. It is `async` only for
-/// [`hidden_for`], which dials a source that narrows the catalog per caller and nothing else.
+/// [`super::catalog::hidden_for`], which dials a source that narrows the catalog per caller and nothing else.
 ///
 /// **The view is the caller's at this door - `docs/adr/0028`.** A caller sees only the metrics its
 /// mapped audiences name, mirrored from `sutura_http::routes::v1::catalog`'s `CatalogBody::of(&view, …)`.
@@ -54,7 +54,7 @@ pub(super) fn catalog(request: CallToolRequestParams) -> Result<DescribeCatalogA
 /// [`super::not_granted`] already are: every refusal this handler can make before a `Surface` call is
 /// reached shares that absence.
 /// `names`'s own narrowing and paging knobs, bundled into one argument rather than four of
-/// [`describe`]'s own parameters - `clippy.toml`'s `too-many-arguments-threshold` is 10, and
+/// [`super::catalog::describe`]'s own parameters - `clippy.toml`'s `too-many-arguments-threshold` is 10, and
 /// `describe` already spends seven on `service`/`context`/`prose`/`operator_instructions`/
 /// `list_physical_schema`/`model`/`metric`; a fifth and sixth standalone parameter for the metrics
 /// cursor would cross it for real, not by a stale `#[expect]` that never fired.
@@ -155,7 +155,7 @@ pub(super) fn empty_model_prefix() -> ErrorData {
 ///
 /// **No arguments, no `Surface::definitions` call, no caller-scoped view.** The counts this answers
 /// are a fact about the deployment's last load or refresh, not about any one caller's grant, so
-/// unlike [`describe`] this never consults `context` - a count of what was dropped does not vary by
+/// unlike [`super::catalog::describe`] this never consults `context` - a count of what was dropped does not vary by
 /// who is asking, and `Capability::DescribeCatalogStatus`'s own scope is what decides whether this
 /// caller may ask for it at all.
 ///
