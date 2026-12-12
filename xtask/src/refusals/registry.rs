@@ -1,9 +1,8 @@
 //! The enrolled subjects themselves, kept apart from the gate that reads them.
 //!
-//! Widening [`ENROLLED`] is a diff here and nowhere else - see `crate::refusals`'s own module doc
-//! for the direction this list does NOT hold: a refusal-shaped enum nobody enrols is subject to
-//! nothing. The `const _` assertion below is the one property enrolling a subject cannot violate
-//! silently: two subjects sharing an allow file would share their exceptions.
+//! [`ENROLLED`] declares the subjects; the falsifier seed and explicit test censuses also track it.
+//! A refusal-shaped enum nobody enrols is subject to nothing: see `crate::refusals`'s module doc.
+//! The `const _` assertion prevents two subjects from sharing an allow file and its exceptions.
 
 use super::declared::{Subject, variants};
 
@@ -229,8 +228,8 @@ const CATALOG_SEARCH: Subject = Subject {
     variants: variants(2),
 };
 
-/// Every enum this gate reads. Widening it is a diff here and nowhere else; see `crate::refusals`'s
-/// module doc for the direction this list does NOT hold.
+/// Every enum this gate reads. The falsifier seed and explicit test censuses must agree with it.
+/// A refusal-shaped enum nobody enrols is outside this check.
 pub(super) const ENROLLED: [&Subject; 10] = [
     &QUERY,
     &STARTUP,
