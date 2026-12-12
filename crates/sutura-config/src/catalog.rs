@@ -16,14 +16,13 @@ use sutura_domain::pinned::DefinitionVersion;
 
 mod collection;
 mod facet_policy;
-mod foundry;
+pub(crate) mod foundry;
 mod invalid;
 mod links;
 mod owner_policy;
 mod platform_scope;
 pub use collection::Catalogs;
 pub use facet_policy::FacetPolicy;
-pub use foundry::{ClientCredentialsSettings, FoundryAuth, FoundrySettings, InvalidFoundryCatalog};
 pub use invalid::InvalidCatalogSettings;
 pub use links::LinkPolicy;
 pub use owner_policy::{InvalidOwnerPolicy, OwnerPolicy};
@@ -205,7 +204,7 @@ impl CatalogKind {
             Self::Okf | Self::DataContract => CatalogPrecedence::new(10),
             Self::Rdbms => CatalogPrecedence::new(20),
             Self::OpenApi => CatalogPrecedence::new(30),
-            Self::Datahub | Self::Openmetadata | Self::Cube => CatalogPrecedence::new(40),
+            Self::Datahub | Self::Openmetadata | Self::Cube | Self::Foundry => CatalogPrecedence::new(40),
         }
     }
 }
@@ -901,7 +900,6 @@ impl CatalogSettings {
         self.max_response_bytes
     }
 }
-
 
 #[cfg(test)]
 mod tests;

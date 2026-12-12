@@ -4593,7 +4593,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-catalog-foundry"
-version = "0.19.0"
+version = "0.32.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4916,7 +4916,7 @@ dependencies = [
 
 [[package]]
 name = "sutura-exec-foundry"
-version = "0.19.0"
+version = "0.32.2"
 dependencies = [
  "arrow-array",
  "arrow-buffer",

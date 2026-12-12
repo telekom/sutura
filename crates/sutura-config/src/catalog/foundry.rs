@@ -10,7 +10,6 @@ use std::path::PathBuf;
 
 use sutura_domain::model::ObjectTypeExclusions;
 
-pub use crate::client_credentials::DEFAULT_TOKEN_PATH;
 use crate::client_credentials::{ClientCredentialsSettings, InvalidClientCredentials, RawClientCredentials};
 
 /// The `foundry:` block of a catalog entry, as read.

@@ -7,11 +7,12 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use sutura_app::surface::{Surface, SurfaceFailure};
 use sutura_runtime::AtCapacity;
 
+use super::RenderedCause;
 use super::metered::Turn;
 use sutura_config::RequestTimeout;
 use sutura_domain::warehouse::deadline::Deadline;
 
-use crate::wire::CatalogContent;
+use crate::wire::{CatalogContent, NamesIndexContent};
 
 /// The served bundle, as THIS caller's view, rendered as a tool result.
 ///
@@ -47,10 +48,39 @@ pub(super) async fn describe<S>(
     prose: sutura_app::prompt::CatalogProse,
     operator_instructions: Option<&str>,
     list_physical_schema: bool,
+    model: Option<String>,
+    metric: Option<String>,
+    query: &super::describe::NamesQuery<'_>,
 ) -> CallToolResult
 where
     S: Surface,
 {
+    let &super::describe::NamesQuery {
+        model_prefix,
+        names,
+        after,
+    } = query;
+    // Mutually exclusive by the tool's own doc comment on `DescribeCatalogArgs` - checked before
+    // either name is parsed, so a caller that sent both gets one refusal rather than whichever
+    // parse error happened to run first.
+    if model.is_some() && metric.is_some() {
+        return super::outcome::refusal(&super::describe::model_and_metric_together());
+    }
+    // `names` and `model_prefix` are a different mode and a different narrowing from `model`/
+    // `metric` - checked up front for the same reason the pair above is, so a caller that combined
+    // modes gets one refusal naming the actual conflict rather than a silent pick of one.
+    if names && (model.is_some() || metric.is_some()) {
+        return super::outcome::refusal(&super::describe::names_incompatible_with_model_or_metric());
+    }
+    if model_prefix.is_some() && (model.is_some() || metric.is_some()) {
+        return super::outcome::refusal(&super::describe::model_prefix_incompatible_with_model_or_metric());
+    }
+    if after.is_some() && !names {
+        return super::outcome::refusal(&super::describe::after_requires_names());
+    }
+    if model_prefix.is_some_and(str::is_empty) {
+        return super::outcome::refusal(&super::describe::empty_model_prefix());
+    }
     // The setting reaches the CONTENT and not only the rendering, which is the whole of `H1` in
     // `#266`: the text block honoured it while `structured_content` beside it carried every
     // description, so a deployment that had withheld its catalog prose shipped it anyway to any
@@ -66,10 +96,79 @@ where
         Err(Narrowing::Failed(ref failure)) => return super::outcome::could_not_answer(failure),
     };
     let view = sutura_app::scoped_for(&definitions, context).hiding(hidden);
+
+    // `names: true` is a separate mode entirely - a names-only, paged index rather than the full
+    // listing - so it is answered and returned here, before `model`/`metric` are even parsed (the
+    // checks above already proved neither was given alongside it).
+    if names {
+        let listing = match NamesIndexContent::of(&view, after, model_prefix) {
+            Ok(listing) => listing,
+            Err(error) => return super::outcome::refusal(&super::describe::malformed_names_cursor(&error)),
+        };
+        let mut result = CallToolResult::success(vec![ContentBlock::text(listing.as_text())]);
+        result.structured_content = serde_json::to_value(&listing).ok();
+        return result;
+    }
+
+    // Canonical names take the scoped map lookup; a discovery dataset name is compared exactly
+    // against this caller's visible models. Both resolve to a canonical `ModelName` for the
+    // remaining filters, and absent/invisible models stay indistinguishable per `docs/adr/0028`.
+    let model = match model {
+        Some(raw) => {
+            let name = match sutura_app::catalog_lookup::visible_model_by_identifier(&view, &raw) {
+                Ok(Some(model)) => model.name().clone(),
+                Ok(None) => match sutura_domain::model::ModelName::parse(&raw) {
+                    Ok(name) => name,
+                    Err(error) => return super::outcome::refusal(&RenderedCause::of(&error).into_error_data()),
+                },
+                Err(_) => return super::outcome::refusal(&super::describe::ambiguous_model_identifier(&raw)),
+            };
+            Some(name)
+        }
+        None => None,
+    };
+    // **Accepting the name is not granting the model.** `view.model(name)` alone would refuse this
+    // caller a dictionary-inferred model's own name even though a metric already in `view` discloses
+    // it; the second arm widens only WHICH NAMES this call answers to, never what
+    // `CatalogContent::of_with_physical_schema` goes on to render for that name below - its
+    // `metrics` filter and, with `list_physical_schema`, its columns still come from this same
+    // unwidened `view`, so a model with no audience of its own still yields no columns here even
+    // though its name is accepted.
+    if let Some(name) = &model
+        && view.model(name).is_none()
+        && view.metrics().all(|metric| metric.model() != name)
+    {
+        return super::outcome::refusal(&super::describe::unknown_model(name));
+    }
+    // `metric` mirrors `model`: parsed into the same newtype every other identifier goes through,
+    // then checked against THIS caller's view - `ScopedView::metric` already applies the same
+    // visibility rule `view.model`/`view.metrics()` do, so an existing but invisible metric is
+    // refused exactly as an absent one is, per `docs/adr/0028`.
+    let metric = metric
+        .map(|raw| sutura_domain::model::MetricName::parse(&raw))
+        .transpose()
+        .map_err(|error| RenderedCause::of(&error).into_error_data());
+    let metric = match metric {
+        Ok(metric) => metric,
+        Err(error) => return super::outcome::refusal(&error),
+    };
+    if let Some(name) = &metric
+        && view.metric(name).is_none()
+    {
+        return super::outcome::refusal(&super::describe::unknown_metric(name));
+    }
     // The operator's own text - the raw value, before it was folded into the rendered prompt - rides
     // the catalog tool so a gateway that surfaces only tools (and never delivers
     // `initialize.instructions`) still reaches the operator's rules.
-    let listing = CatalogContent::of_with_physical_schema(&view, prose, operator_instructions, list_physical_schema);
+    let listing = CatalogContent::of_with_physical_schema(
+        &view,
+        prose,
+        operator_instructions,
+        list_physical_schema,
+        model.as_ref(),
+        metric.as_ref(),
+        model_prefix,
+    );
     let mut result = CallToolResult::success(vec![ContentBlock::text(listing.as_text())]);
     // `ok()` rather than a propagated error, for the reason `produced` gives: the content is strings,
     // numbers and vectors, so serializing it cannot fail, and there is no `unwrap` in this workspace

@@ -1,9 +1,10 @@
 //! What an ontology becomes, and every load refusal, over the synthetic answers and edits of them.
 
 use std::collections::BTreeMap;
+use std::error::Error as _;
 
 use sutura_domain::capabilities::DefinitionKind;
-use sutura_domain::catalog::ColumnType;
+use sutura_domain::catalog::{ColumnType, InconsistentDefinitions};
 use sutura_domain::model::{ColumnName, JoinType, ModelName, RelationshipName, SourceName};
 use sutura_domain::pinned::{CatalogKind, DefinitionVersion, PinnedDefinitions, SemanticCatalog as _};
 
@@ -194,18 +195,22 @@ fn an_answer_name_that_is_no_name_is_refused_naming_its_object_type() {
     let refused = load_edited(|answers| {
         answers.links.get_mut("Flight").expect("recorded")[0]["foreignKeyPropertyApiName"] = "tail number".into();
     });
+    // `ColumnName` admits a space (the `Zip Code` widening), so `"tail number"` parses and the
+    // relationship builds; the consistency check is what refuses it, naming the column the join
+    // names but the origin model does not declare.
     assert!(
         matches!(
             &refused,
-            Err(FoundryError::Identifier { kind: "foreign key", on, link: Some(link), .. }) if on == "Flight" && link == "aircraft"
+            Err(FoundryError::Inconsistent {
+                cause: InconsistentDefinitions::RelationshipUnknownColumn { model, column, .. },
+            }) if model == &ModelName::parse("Flight").expect("a name") && column == &ColumnName::parse("tail number").expect("a name")
         ),
         "{refused:?}"
     );
-    let rendered = refused.expect_err("refused").to_string();
-    assert!(
-        rendered.contains("\"Flight\"") && rendered.contains("\"aircraft\""),
-        "{rendered}"
-    );
+    // `Inconsistent`'s own Display names no column; the detail is the `#[source]`.
+    let cause = refused.expect_err("refused");
+    let rendered = cause.source().map_or_default(ToString::to_string);
+    assert!(rendered.contains("tail number") && rendered.contains("Flight"), "{rendered}");
 
     let refused = load_edited(|answers| object_type(&mut answers.types, "Airport")["primaryKey"] = "noSuchProperty".into());
     assert!(matches!(refused, Err(FoundryError::Inconsistent { .. })), "{refused:?}");
@@ -269,7 +274,8 @@ fn a_dotted_object_type_is_a_model_under_its_mapped_name_and_keeps_its_dotted_ob
     assert_eq!(
         evolution
             .table()
-            .object_path()
+            .as_qualified()
+            .and_then(sutura_domain::model::QualifiedTable::object_path)
             .map(sutura_domain::model::ObjectPath::dotted)
             .as_deref(),
         Some(PLATFORM[0]),

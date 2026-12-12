@@ -36,7 +36,7 @@ pub(super) fn open_foundry_catalogs(
 /// Opens one declared `foundry` catalog. Every object type is a model on the source the catalog's
 /// own name aliases.
 #[cfg(feature = "foundry")]
-fn open_one(
+pub(super) fn open_one(
     settings: &sutura_config::CatalogSettings,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<sutura_catalog_foundry::FoundryCatalog<sutura_catalog_foundry::http::HttpOntologyReader>, String> {

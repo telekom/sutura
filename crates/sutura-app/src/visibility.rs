@@ -215,8 +215,12 @@ impl CatalogVisibility {
             .models()
             .values()
             .filter(|model| {
-                self.listings.contains_key(model.source())
-                    && !tables.get(model.source()).is_some_and(|shown| shown.shows(model.table()))
+                model.source().is_some_and(|source| {
+                    self.listings.contains_key(source)
+                        && !tables
+                            .get(source)
+                            .is_some_and(|shown| model.table().as_qualified().is_some_and(|table| shown.shows(table)))
+                })
             })
             .map(|model| model.name().clone())
             .collect::<BTreeSet<_>>();

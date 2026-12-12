@@ -8,7 +8,7 @@ use sutura_domain::model::SourceName;
 use sutura_domain::source::SourcePosture;
 use sutura_domain::warehouse::arrow::ResultBudget;
 
-use super::{FoundryTransport, FoundryWarehouse, OntologyIdentifier, Parameters, SqlParameter, SqlRequest};
+use super::{FoundryTransport, FoundryWarehouse, OntologyIdentifier, SqlRequest};
 
 #[derive(Debug, thiserror::Error)]
 #[error("the test transport is not callable")]
@@ -39,24 +39,33 @@ impl FoundryTransport for TestTransport {
 }
 
 #[test]
-fn request_keeps_native_parameters_out_of_sql_text() {
-    let request = SqlRequest {
-        query: String::from("SELECT * FROM orders WHERE created_at = ?"),
-        ontology_identifier: String::from("sales_ontology"),
-        row_limit: 42,
-        parameters: Some(Parameters {
-            kind: "unnamedParameterValues",
-            values: vec![SqlParameter::String {
-                value: String::from("2026-11-10"),
-            }],
-        }),
-        dry_run: false,
-    };
-    let wire = serde_json::to_value(request).expect("the request is serializable");
-    assert_eq!(wire["query"], "SELECT * FROM orders WHERE created_at = ?");
-    assert_eq!(wire["parameters"]["type"], "unnamedParameterValues");
-    assert_eq!(wire["parameters"]["values"][0]["type"], "string");
-    assert_eq!(wire["parameters"]["values"][0]["value"], "2026-11-10");
+fn a_statement_without_parameters_is_left_untouched() {
+    let (sql, parameters) = super::named_parameters("SELECT * FROM orders WHERE created_at = ?", &[]);
+    assert_eq!(sql, "SELECT * FROM orders WHERE created_at = ?");
+    assert!(parameters.is_none());
+}
+
+#[test]
+fn placeholders_become_a_declared_named_mapping() {
+    let date = |raw: &str| sutura_domain::calendar::Date::parse(raw).expect("a test date is a date");
+    let (sql, parameters) = super::named_parameters(
+        "SELECT * FROM orders WHERE created_at = ? AND status = ?",
+        &[
+            sutura_domain::warehouse::ParamValue::Date(date("2026-06-01")),
+            sutura_domain::warehouse::ParamValue::Text(String::from("shipped")),
+        ],
+    );
+    assert_eq!(
+        sql,
+        "DECLARE @p0 DATE = '1970-01-01', @p1 STRING = ''; SELECT * FROM orders WHERE created_at = @p0 AND status = @p1"
+    );
+    let parameters = parameters.expect("two parameters bind a mapping");
+    let wire = serde_json::to_value(&parameters).expect("the mapping is serializable");
+    assert_eq!(wire["type"], "namedParameterMapping");
+    assert_eq!(wire["mapping"]["p0"]["type"], "date");
+    assert_eq!(wire["mapping"]["p0"]["value"], "2026-06-01");
+    assert_eq!(wire["mapping"]["p1"]["type"], "string");
+    assert_eq!(wire["mapping"]["p1"]["value"], "shipped");
 }
 
 #[test]

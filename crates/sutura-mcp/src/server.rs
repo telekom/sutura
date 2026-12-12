@@ -434,15 +434,15 @@ where
         context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<InitializeResult, ErrorData>> + Send + '_ {
         context.peer.set_peer_info(request.clone());
-        let asked = self.asked(&context)?;
-        let mut tools = self.tools.to_vec();
-        if asked.permitted().includes(Capability::SearchCatalog) {
-            tools.push(Tool::SearchCatalog);
-        }
-        let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
-            .listing_physical_schema(self.list_physical_schema)
-            .ceilings(self.ceilings);
         async move {
+            let asked = self.asked(&context)?;
+            let mut tools = self.tools.to_vec();
+            if asked.permitted().includes(Capability::SearchCatalog) {
+                tools.push(Tool::SearchCatalog);
+            }
+            let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
+                .listing_physical_schema(self.list_physical_schema)
+                .ceilings(self.ceilings);
             let definitions = self.service.definitions();
             let turn = Turn::of(&self.admission, &context);
             let hidden = hidden_for(&self.service, turn, asked.context(), &definitions, self.reply)

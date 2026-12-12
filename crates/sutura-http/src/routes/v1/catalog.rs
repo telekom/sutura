@@ -196,27 +196,33 @@ pub(crate) async fn catalog(
     // would otherwise dial the identity provider and every source with no bound.
     let slot = if state.surface().catalog_dials(asked.context()) {
         let admission_wait = sutura_app::question::AdmissionWait::start(state.metrics());
-        let slot = state.admission().admit().await.map_err(|shed| {
-            state.metrics().shed();
-            super::query::refused(&shed)
-        })?;
+        let slot = match state.admission().admit().await {
+            Ok(slot) => slot,
+            Err(shed) => {
+                state.metrics().shed();
+                return super::query::refused(&shed).into_response();
+            }
+        };
         drop(admission_wait);
         Some(slot)
     } else {
         None
     };
     let (surface, context, pinned) = (state.surface(), asked.context().clone(), std::sync::Arc::clone(&definitions));
-    let hidden = sutura_runtime::spawn_carrying_span(move || {
+    let hidden = match sutura_runtime::spawn_carrying_span(move || {
         let hidden = surface.hidden_models(&context, &pinned, deadline);
         drop(slot);
         hidden
     })
     .await
-    .map_err(|cause| {
-        tracing::error!(error = %cause, "narrowing the catalog panicked");
-        Failure::Internal
-    })?
-    .map_err(|ref failure| super::query::failed(failure))?;
+    {
+        Ok(Ok(hidden)) => hidden,
+        Ok(Err(failure)) => return super::query::failed(&failure).into_response(),
+        Err(cause) => {
+            tracing::error!(error = %cause, "narrowing the catalog panicked");
+            return Failure::Internal.into_response();
+        }
+    };
     let view = sutura_app::scoped_for(&definitions, asked.context()).hiding(hidden);
     // Parsed into the same newtype every other identifier on this surface goes through. A malformed
     // `model` is `Failure::NotAQuestion` - the request itself could not be read - never confused with

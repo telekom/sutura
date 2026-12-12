@@ -29,6 +29,8 @@
 //! [`Warehouse::verify_anchor`] reads and the per-question path cannot: the request path matches
 //! only the caller's token there. Without one, an anchor is [`FoundryError::NoBootIdentity`].
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use arrow_buffer::Buffer;
@@ -70,7 +72,8 @@ pub struct SqlRequest {
     /// Reaching this response boundary is refused because the service may have truncated its answer.
     #[serde(rename = "rowLimit")]
     row_limit: usize,
-    /// Positional values for the generated `?` placeholders.
+    /// Named values for the `@p0…` placeholders [`from_query`] rewrites the generated `?` markers
+    /// into. `None` when the statement carries no parameters.
     #[serde(skip_serializing_if = "Option::is_none")]
     parameters: Option<Parameters>,
     /// Whether this is the endpoint's parse-only mode.
@@ -78,20 +81,24 @@ pub struct SqlRequest {
 }
 
 /// The outer Parameters union documented by Foundry's SDK.
+///
+/// The tenant this adapter serves refuses unnamed parameters
+/// (`UnsupportedUnnamedParametersError`), so the only shape sent is the named mapping, bound to
+/// variables the statement declares with a leading `DECLARE`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Parameters {
     /// The discriminator required by the public API.
     #[serde(rename = "type")]
     kind: &'static str,
-    /// Positional parameter values, in placeholder order.
-    values: Vec<SqlParameter>,
+    /// One entry per declared variable, keyed by the name the statement declares.
+    mapping: BTreeMap<String, SqlParameter>,
 }
 
 /// A native Foundry SQL parameter value. It is kept as JSON rather than rendered into SQL text.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SqlParameter {
-    /// A text parameter for a `?` placeholder.
+    /// A text parameter for a `@p…` placeholder.
     String { value: String },
     /// A date parameter in ISO form.
     Date { value: String },
@@ -99,15 +106,72 @@ pub enum SqlParameter {
 
 impl SqlRequest {
     fn from_query(query: &GeneratedQuery, ontology: &OntologyIdentifier, row_limit: usize, dry_run: bool) -> Self {
+        let (sql, parameters) = named_parameters(query.sql(), query.params());
         Self {
-            query: query.sql().to_owned(),
+            query: sql,
             ontology_identifier: ontology.as_str().to_owned(),
             row_limit,
-            parameters: (!query.params().is_empty()).then(|| Parameters {
-                kind: "unnamedParameterValues",
-                values: query.params().iter().map(SqlParameter::from).collect(),
-            }),
+            parameters,
             dry_run,
+        }
+    }
+}
+
+/// Rewrites a generated statement's `?` placeholders into a declared named mapping: each `?` becomes
+/// `@p<index>`, the statement opens with one `DECLARE` per variable (the sent value overrides the
+/// declared default), and the mapping binds every declared name. `None` when there are no parameters,
+/// leaving the statement untouched.
+fn named_parameters(sql: &str, params: &[sutura_domain::warehouse::ParamValue]) -> (String, Option<Parameters>) {
+    if params.is_empty() {
+        return (sql.to_owned(), None);
+    }
+    let mut declare = String::from("DECLARE ");
+    let mut mapping = BTreeMap::new();
+    for (index, param) in params.iter().enumerate() {
+        let name = format!("p{index}");
+        if index > 0 {
+            declare.push_str(", ");
+        }
+        #[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
+        write!(declare, "@{name} {} = ", SqlParameter::declared_type(param)).expect("writing to a String cannot fail");
+        declare.push_str(SqlParameter::default_literal(param));
+        mapping.insert(name, SqlParameter::from(param));
+    }
+    declare.push_str("; ");
+    // Each `?` becomes `@p<index>`, in placeholder order.
+    let mut rewritten = String::with_capacity(sql.len());
+    let mut markers = sql.split('?');
+    rewritten.push_str(markers.next().unwrap_or_default());
+    for (index, segment) in markers.enumerate() {
+        #[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
+        write!(rewritten, "@p{index}").expect("writing to a String cannot fail");
+        rewritten.push_str(segment);
+    }
+    declare.push_str(&rewritten);
+    (
+        declare,
+        Some(Parameters {
+            kind: "namedParameterMapping",
+            mapping,
+        }),
+    )
+}
+
+impl SqlParameter {
+    /// The Spark SQL type a declared variable takes, matching the value's wire type.
+    const fn declared_type(value: &sutura_domain::warehouse::ParamValue) -> &'static str {
+        match value {
+            sutura_domain::warehouse::ParamValue::Text(_) => "STRING",
+            sutura_domain::warehouse::ParamValue::Date(_) => "DATE",
+        }
+    }
+
+    /// A declared default the value's type parses, so the `DECLARE` is valid before the mapping
+    /// overrides it.
+    const fn default_literal(value: &sutura_domain::warehouse::ParamValue) -> &'static str {
+        match value {
+            sutura_domain::warehouse::ParamValue::Text(_) => "''",
+            sutura_domain::warehouse::ParamValue::Date(_) => "'1970-01-01'",
         }
     }
 }

@@ -65,7 +65,7 @@ pub(super) struct NamesQuery<'a> {
 }
 
 /// A raw discovery dataset name that is shared by multiple visible models.
-fn ambiguous_model_identifier(identifier: &str) -> ErrorData {
+pub(super) fn ambiguous_model_identifier(identifier: &str) -> ErrorData {
     ErrorData::new(
         ErrorCode::INVALID_PARAMS,
         format!("the discovery dataset identifier `{identifier}` matches multiple visible models; use a model name"),
@@ -78,7 +78,7 @@ fn ambiguous_model_identifier(identifier: &str) -> ErrorData {
 /// reason [`sutura_domain::pinned::view::ScopedView::model`] folds both into one `None`: a message
 /// that told the two apart would disclose a restricted model's existence to a caller who was never
 /// granted it.
-fn unknown_model(name: &sutura_domain::model::ModelName) -> ErrorData {
+pub(super) fn unknown_model(name: &sutura_domain::model::ModelName) -> ErrorData {
     ErrorData::new(
         ErrorCode::INVALID_PARAMS,
         format!("this catalog defines no model called `{name}`"),
@@ -90,7 +90,7 @@ fn unknown_model(name: &sutura_domain::model::ModelName) -> ErrorData {
 /// non-disclosing fold [`unknown_model`] does, for the same reason: a message that told "does not
 /// exist" apart from "exists outside your grant" would disclose a restricted metric's existence to
 /// a caller who was never granted it.
-fn unknown_metric(name: &sutura_domain::model::MetricName) -> ErrorData {
+pub(super) fn unknown_metric(name: &sutura_domain::model::MetricName) -> ErrorData {
     ErrorData::new(
         ErrorCode::INVALID_PARAMS,
         format!("this catalog defines no metric called `{name}`"),
@@ -101,7 +101,7 @@ fn unknown_metric(name: &sutura_domain::model::MetricName) -> ErrorData {
 /// `model` and `metric` given together - refused rather than one silently winning, since a caller
 /// that sent both likely expected the narrower of the two and silently picking one would answer a
 /// question nobody asked.
-fn model_and_metric_together() -> ErrorData {
+pub(super) fn model_and_metric_together() -> ErrorData {
     ErrorData::new(
         ErrorCode::INVALID_PARAMS,
         "give at most one of `model` and `metric`, not both",
@@ -111,7 +111,7 @@ fn model_and_metric_together() -> ErrorData {
 
 /// `names: true` given alongside `model` or `metric` - a different mode from either narrowing, not a
 /// third narrowing stacked on top of them.
-fn names_incompatible_with_model_or_metric() -> ErrorData {
+pub(super) fn names_incompatible_with_model_or_metric() -> ErrorData {
     ErrorData::new(
         ErrorCode::INVALID_PARAMS,
         "`names` is mutually exclusive with `model` and `metric`",
@@ -121,7 +121,7 @@ fn names_incompatible_with_model_or_metric() -> ErrorData {
 
 /// `model_prefix` given alongside `model` or `metric` - both already narrow to one name or one
 /// metric, so a prefix on top of either names nothing new.
-fn model_prefix_incompatible_with_model_or_metric() -> ErrorData {
+pub(super) fn model_prefix_incompatible_with_model_or_metric() -> ErrorData {
     ErrorData::new(
         ErrorCode::INVALID_PARAMS,
         "`model_prefix` is mutually exclusive with `model` and `metric`",
@@ -130,7 +130,7 @@ fn model_prefix_incompatible_with_model_or_metric() -> ErrorData {
 }
 
 /// `after` given without `names: true` - a cursor into an index that was never asked for.
-fn after_requires_names() -> ErrorData {
+pub(super) fn after_requires_names() -> ErrorData {
     ErrorData::new(
         ErrorCode::INVALID_PARAMS,
         "`after` is only meaningful with `names: true`",
@@ -140,14 +140,14 @@ fn after_requires_names() -> ErrorData {
 
 /// `after` did not parse as a [`sutura_app::catalog_budget::NamesCursor`] - refused rather than read
 /// as "start from the beginning", so a hand-typed or truncated value cannot silently restart a walk.
-fn malformed_names_cursor(error: &sutura_app::catalog_budget::MalformedNamesCursor) -> ErrorData {
+pub(super) fn malformed_names_cursor(error: &sutura_app::catalog_budget::MalformedNamesCursor) -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_PARAMS, error.to_string(), None)
 }
 
 /// `model_prefix` given as the empty string - matches every name, which is already what omitting it
 /// does, so an empty prefix is refused rather than silently accepted as a no-op a caller likely did
 /// not intend.
-fn empty_model_prefix() -> ErrorData {
+pub(super) fn empty_model_prefix() -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_PARAMS, "`model_prefix` must not be empty", None)
 }
 
