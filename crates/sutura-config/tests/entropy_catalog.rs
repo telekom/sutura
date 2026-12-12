@@ -130,8 +130,12 @@ catalogs:
 
     #[test]
     fn an_entropy_catalog_refuses_what_it_does_not_read() {
+        let discovery = load(&format!("{HEAD}{API_KEY}")).expect("metadata discovery does not require bindings");
+        let catalog = discovery.catalogs().each().next().expect("marketplace catalog");
+        let held = format!("{catalog:?}");
+        assert!(held.contains("bindings: []"), "{held}");
+
         let cases = [
-            (format!("{HEAD}{API_KEY}"), "NoBindings"),
             (
                 format!("{HEAD}{API_KEY}\n    token_file: /run/secrets/token{DUCKDB}"),
                 r#"Unread { key: "token_file" }"#,
