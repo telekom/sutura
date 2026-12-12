@@ -271,6 +271,11 @@ pub(crate) fn open_mixed_catalogs(
                          sutura-cli with --features rdbms, or declare markdown catalogs",
                     ));
                 }
+                sutura_config::CatalogKind::Entropy => {
+                    return Err(String::from(
+                        "catalog.kind: entropy is declarable, and no build links its reader yet",
+                    ));
+                }
             };
             Ok(MixedEntry {
                 name: settings.name().to_string(),

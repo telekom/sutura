@@ -1,6 +1,6 @@
 use super::{
-    DataHubPlatform, InvalidDataHubPlatform, InvalidDefinitionsByteBound, InvalidDomainUrn, InvalidEnvironmentToken,
-    InvalidEntropyCatalog, InvalidPlatformInstanceKey, InvalidPlatformScope, InvalidRdbmsCatalog, InvalidTagUrn,
+    DataHubPlatform, InvalidDataHubPlatform, InvalidDefinitionsByteBound, InvalidDomainUrn, InvalidEntropyCatalog,
+    InvalidEnvironmentToken, InvalidPlatformInstanceKey, InvalidPlatformScope, InvalidRdbmsCatalog, InvalidTagUrn,
     PlatformInstanceKey, SourceName,
 };
 

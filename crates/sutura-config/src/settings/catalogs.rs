@@ -11,7 +11,7 @@ use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
-    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EnvironmentToken, EntropySettings,
+    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EntropySettings, EnvironmentToken,
     FacetPolicy, InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances, PlatformScope,
     RdbmsSettings, TagUrn,
 };

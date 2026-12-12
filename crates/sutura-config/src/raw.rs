@@ -693,7 +693,6 @@ pub(crate) struct RawApi {
     pub(crate) docs: Option<bool>,
 }
 
-
 /// An rdbms catalog's `connection:` block, as read: the keys `sources.<alias>` uses for
 /// `kind: postgres`, under their own names, so one mental model covers both.
 #[derive(serde::Deserialize)]
