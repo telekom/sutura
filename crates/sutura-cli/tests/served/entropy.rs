@@ -56,6 +56,8 @@ mod tests {
             r#"server:
 {LOOPBACK}security:
 {SINGLE_USER}  access_token: "{TOKEN}"
+telemetry:
+  format: bunyan
 catalogs:
   - name: entropy
     kind: entropy
