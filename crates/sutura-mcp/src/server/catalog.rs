@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::{CallToolResult, ContentBlock, ErrorData};
 use sutura_app::surface::{Surface, SurfaceFailure};
 use sutura_runtime::AtCapacity;
 
@@ -51,7 +51,7 @@ pub(super) async fn describe<S>(
     model: Option<String>,
     metric: Option<String>,
     query: &super::describe::NamesQuery<'_>,
-) -> CallToolResult
+) -> Result<CallToolResult, ErrorData>
 where
     S: Surface,
 {
@@ -64,22 +64,22 @@ where
     // either name is parsed, so a caller that sent both gets one refusal rather than whichever
     // parse error happened to run first.
     if model.is_some() && metric.is_some() {
-        return super::outcome::refusal(&super::describe::model_and_metric_together());
+        return Err(super::describe::model_and_metric_together());
     }
     // `names` and `model_prefix` are a different mode and a different narrowing from `model`/
     // `metric` - checked up front for the same reason the pair above is, so a caller that combined
     // modes gets one refusal naming the actual conflict rather than a silent pick of one.
     if names && (model.is_some() || metric.is_some()) {
-        return super::outcome::refusal(&super::describe::names_incompatible_with_model_or_metric());
+        return Err(super::describe::names_incompatible_with_model_or_metric());
     }
     if model_prefix.is_some() && (model.is_some() || metric.is_some()) {
-        return super::outcome::refusal(&super::describe::model_prefix_incompatible_with_model_or_metric());
+        return Err(super::describe::model_prefix_incompatible_with_model_or_metric());
     }
     if after.is_some() && !names {
-        return super::outcome::refusal(&super::describe::after_requires_names());
+        return Err(super::describe::after_requires_names());
     }
     if model_prefix.is_some_and(str::is_empty) {
-        return super::outcome::refusal(&super::describe::empty_model_prefix());
+        return Err(super::describe::empty_model_prefix());
     }
     // The setting reaches the CONTENT and not only the rendering, which is the whole of `H1` in
     // `#266`: the text block honoured it while `structured_content` beside it carried every
@@ -92,8 +92,8 @@ where
     let definitions = service.definitions();
     let hidden = match hidden_for(service, turn, context, &definitions, reply).await {
         Ok(hidden) => hidden,
-        Err(Narrowing::Shed(ref shed)) => return super::outcome::at_capacity(shed),
-        Err(Narrowing::Failed(ref failure)) => return super::outcome::could_not_answer(failure),
+        Err(Narrowing::Shed(ref shed)) => return Ok(super::outcome::at_capacity(shed)),
+        Err(Narrowing::Failed(ref failure)) => return Ok(super::outcome::could_not_answer(failure)),
     };
     let view = sutura_app::scoped_for(&definitions, context).hiding(hidden);
 
@@ -103,11 +103,11 @@ where
     if names {
         let listing = match NamesIndexContent::of(&view, after, model_prefix) {
             Ok(listing) => listing,
-            Err(error) => return super::outcome::refusal(&super::describe::malformed_names_cursor(&error)),
+            Err(error) => return Err(super::describe::malformed_names_cursor(&error)),
         };
         let mut result = CallToolResult::success(vec![ContentBlock::text(listing.as_text())]);
         result.structured_content = serde_json::to_value(&listing).ok();
-        return result;
+        return Ok(result);
     }
 
     // Canonical names take the scoped map lookup; a discovery dataset name is compared exactly
@@ -119,9 +119,9 @@ where
                 Ok(Some(model)) => model.name().clone(),
                 Ok(None) => match sutura_domain::model::ModelName::parse(&raw) {
                     Ok(name) => name,
-                    Err(error) => return super::outcome::refusal(&RenderedCause::of(&error).into_error_data()),
+                    Err(error) => return Err(RenderedCause::of(&error).into_error_data()),
                 },
-                Err(_) => return super::outcome::refusal(&super::describe::ambiguous_model_identifier(&raw)),
+                Err(_) => return Err(super::describe::ambiguous_model_identifier(&raw)),
             };
             Some(name)
         }
@@ -138,7 +138,7 @@ where
         && view.model(name).is_none()
         && view.metrics().all(|metric| metric.model() != name)
     {
-        return super::outcome::refusal(&super::describe::unknown_model(name));
+        return Err(super::describe::unknown_model(name));
     }
     // `metric` mirrors `model`: parsed into the same newtype every other identifier goes through,
     // then checked against THIS caller's view - `ScopedView::metric` already applies the same
@@ -150,12 +150,12 @@ where
         .map_err(|error| RenderedCause::of(&error).into_error_data());
     let metric = match metric {
         Ok(metric) => metric,
-        Err(error) => return super::outcome::refusal(&error),
+        Err(error) => return Err(error),
     };
     if let Some(name) = &metric
         && view.metric(name).is_none()
     {
-        return super::outcome::refusal(&super::describe::unknown_metric(name));
+        return Err(super::describe::unknown_metric(name));
     }
     // The operator's own text - the raw value, before it was folded into the rendered prompt - rides
     // the catalog tool so a gateway that surfaces only tools (and never delivers
@@ -174,7 +174,7 @@ where
     // numbers and vectors, so serializing it cannot fail, and there is no `unwrap` in this workspace
     // to say so.
     result.structured_content = serde_json::to_value(&listing).ok();
-    result
+    Ok(result)
 }
 /// The models this caller is not shown, asked on the blocking pool because a source that narrows
 /// the catalog per caller is dialled under the caller's own credential -

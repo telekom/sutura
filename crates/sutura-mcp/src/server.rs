@@ -532,7 +532,7 @@ where
                         after: args.after.as_deref(),
                     },
                 )
-                .await
+                .await?
             }
             Capability::SearchCatalog => {
                 let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());

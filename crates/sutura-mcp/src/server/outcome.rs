@@ -4,10 +4,7 @@
 //! failure) into the one result shape every call site above hands back, and share nothing with the
 //! admission or dispatch code around them beyond the types below.
 
-use rmcp::{
-    ErrorData,
-    model::{CallToolResult, ContentBlock},
-};
+use rmcp::model::{CallToolResult, ContentBlock};
 use sutura_app::surface::{SurfaceFailure, cause_chain};
 use sutura_config::RequestTimeout;
 use sutura_runtime::AtCapacity;
@@ -113,14 +110,6 @@ pub(super) const fn sentence(failure: &SurfaceFailure) -> &'static str {
 /// A tool result that says the call failed, with a fixed sentence and nothing derived from a cause.
 pub(super) fn failed(detail: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(String::from(detail))])
-}
-
-/// A refusal this handler made before any `Surface` call - a malformed or mutually exclusive
-/// argument - as one tool result. The `ErrorData` carries the code and the message; this is the
-/// same content on the tool-result channel, for the door that answers with a result rather than a
-/// protocol error.
-pub(super) fn refusal(error: &ErrorData) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(error.message.clone())])
 }
 
 #[cfg(test)]
