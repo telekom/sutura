@@ -215,6 +215,62 @@ fn omit_policy_still_refuses_a_typo_d_column_on_a_visible_table() {
     ));
 }
 
+/// Pins `telekom/sutura#2161`: a relationship whose origin endpoint names a column the catalog
+/// never read from that table - a typo or a pasted expression, still a syntactically valid
+/// [`ColumnName`] - is refused at load rather than reaching the first query against the source.
+#[test]
+fn foreign_key_relationship_refuses_an_origin_column_the_catalog_never_read() {
+    struct Recorded(Dictionary);
+    impl DictionaryReader for Recorded {
+        fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
+            Ok(self.0.clone())
+        }
+    }
+    use sutura_domain::pinned::SemanticCatalog as _;
+    let mut dictionary = dictionary();
+    dictionary
+        .relationships
+        .push(key(&[("bogus_origin", "id")], &["id"]).unwrap());
+    let error = RdbmsCatalog::new(
+        sutura_domain::model::SourceName::parse("dictionary").unwrap(),
+        sutura_domain::pinned::DefinitionVersion::parse("test").unwrap(),
+        Recorded(dictionary),
+    )
+    .load()
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "catalog dictionary column bogus_origin on table public.events is not a column this catalog read from the source"
+    );
+}
+
+/// Same refusal as above, but for the target endpoint - `telekom/sutura#2161`.
+#[test]
+fn foreign_key_relationship_refuses_a_target_column_the_catalog_never_read() {
+    struct Recorded(Dictionary);
+    impl DictionaryReader for Recorded {
+        fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
+            Ok(self.0.clone())
+        }
+    }
+    use sutura_domain::pinned::SemanticCatalog as _;
+    let mut dictionary = dictionary();
+    dictionary
+        .relationships
+        .push(key(&[("app_id", "bogus_target")], &["bogus_target"]).unwrap());
+    let error = RdbmsCatalog::new(
+        sutura_domain::model::SourceName::parse("dictionary").unwrap(),
+        sutura_domain::pinned::DefinitionVersion::parse("test").unwrap(),
+        Recorded(dictionary),
+    )
+    .load()
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "catalog dictionary column bogus_target on table public.apps is not a column this catalog read from the source"
+    );
+}
+
 /// A minimal capturing fake for [`tracing::Subscriber`]: records each event's fields as one
 /// `key=debug` string per field, joined per event, so a test can assert on warning content
 /// without a mocked HTTP sink or an external test-capture crate.

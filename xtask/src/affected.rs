@@ -98,11 +98,34 @@ const TOOLING_ONLY_PATHS: &[&str] = &[
     "xtask/**",
     "nix/actionlint.nix",
     "nix/patches/actionlint/**",
+    // The slide deck's npm derivation. `areas::DOCS_ONLY`'s comment already covers why this sets
+    // no AREA (it lands in `deps_closure`, which starts the dependency-cache job and nothing
+    // else) - but that reasoning never reached this, the separate CATEGORY classifier, so a
+    // Dependabot npm bump here fell through to "matches no category" and forced `core = true`,
+    // selecting every QA suite including unrelated VM suites (telekom/sutura#2124).
+    "nix/slides.nix",
     "REUSE.toml",
     ".github/actionlint.yaml",
     "clippy.toml",
     "dprint.json",
     "rustfmt.toml",
+    // Testing-discipline bookkeeping, two of the three paths in `areas::AREAS`'s
+    // `causality_inputs` entry: a causality exemption and the ignored-test record are plain name
+    // lists `xtask`'s own gates read at test time, not anything a data-system-specific QA suite's
+    // `categories` list should answer `needs(_)` for. Without this, a datahub-only diff's
+    // standard companion edit here matched no category, forced `core = true`, and
+    // `affected_suites`'s veto on `categories.core` ran the full matrix - every Oracle suite
+    // included (github.com/telekom/sutura#2165) - even though the AREA axis
+    // (`causality_inputs`) already keeps the `causality` job itself selected without that.
+    //
+    // `devco/claim-mutations/**` is deliberately NOT here: `claim_mutation::expand` (above, in
+    // `derive_from`) already resolves a well-formed patch to the category of the file it targets,
+    // and the mutation tests in `affected/mutation_tests.rs` prove a malformed, structural,
+    // symlinked or unreadable one must fall open to `core` - a blanket carve-out here would match
+    // the literal, unresolved `devco/claim-mutations/*.patch` path before `select()` ever sees
+    // whether `expand` could read it, silently defeating that fail-open.
+    "devco/causality-no-base-exemptions",
+    "devco/ignored-tests",
 ];
 
 /// Paths that are the identity half of the runtime: the inbound transport, the security settings
@@ -577,6 +600,16 @@ mod tests {
     }
 
     #[test]
+    fn a_slides_npm_bump_selects_no_category() {
+        let cats = selected(&[
+            "nix/slides.nix",
+            "slides/2026-introducing-sutura/package.json",
+            "slides/2026-introducing-sutura/package-lock.json",
+        ]);
+        assert!(!cats.core && cats.selected.is_empty());
+    }
+
+    #[test]
     fn the_registry_join_keys_on_the_crate_not_the_name() {
         let registry = "
 macro_rules! registered {
@@ -690,6 +723,14 @@ macro_rules! registered {
     /// only `select()` can emit. The last is why the expectation includes the crate-directory
     /// floor: an empty diff emits `declared`, but a diff touching an adapter crate no registry
     /// arm names still emits that crate's category.
+    ///
+    /// Also pins `fuzz_compile` (#2095), which is NOT a `Categories` member - it is an AREA flag
+    /// `changes::classify` emits, so the oracle above cannot see it and `is_category` alone would
+    /// let it skip past this test the same way a real category would if this test did not exist.
+    /// Checked by name here rather than in a second test, because `ci_job_outputs` is the one
+    /// reader of `ci.yml`'s real `outputs:` block and the failure mode is identical: the
+    /// `ci-aggregate` job's `require_when_selected fuzz-compile` reads `needs.ci.outputs.fuzz_compile`,
+    /// so a missing or mis-wired entry here is a leg that silently never gates.
     #[test]
     fn every_emitted_category_is_republished_as_a_ci_job_output() {
         let root = crate::repo::root().expect("the repo root");
@@ -737,6 +778,21 @@ macro_rules! registered {
                     )
                 }),
         );
+
+        let fuzz_compile = outputs.iter().find(|(published, _)| published == "fuzz_compile");
+        match fuzz_compile {
+            None => failures.push(String::from(
+                "the `ci` job does not re-publish `fuzz_compile`, so `needs.ci.outputs.fuzz_compile` \
+                 renders '' and `ci-aggregate`'s `require_when_selected fuzz-compile` never gates",
+            )),
+            Some((published, read)) if read.as_deref() != Some("fuzz_compile") => failures.push(format!(
+                "the `ci` job publishes `{published}` from `steps.classify.outputs.{}`, not \
+                 `steps.classify.outputs.fuzz_compile`",
+                read.as_deref().unwrap_or("<not the classify step>")
+            )),
+            Some(_) => {}
+        }
+
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

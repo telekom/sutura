@@ -36,6 +36,20 @@
 //! Apart from the numeric token-size refusal, the response does **not** say which check failed.
 //! The log says - through the `#[source]` chain on `TokenRejected` - and the caller does not, because
 //! "the signature verified and the audience did not" tells somebody which half of a forgery to fix.
+//!
+//! # Two headers on one request, deliberately (`github.com/telekom/sutura#2089`)
+//!
+//! A request presenting credentials in two configured locations is refused as
+//! [`TokenRejected::AmbiguousProof`] - `github.com/telekom/sutura#1884`. A `direct` verifier declared
+//! with `requires_gateway` is the one explicit exception, not a loosening of that rule: its paired
+//! `behind-gateway` assertion lives in `required_gateway`, a field `select_from` never iterates, so
+//! the gate still refuses any *other* two-location collision exactly as before. The caller is always
+//! whoever the primary token names; the gateway assertion is checked in full - issuer, keys, `typ`,
+//! lifetime - and its result is discarded rather than returned, so it can never become the caller. A
+//! caller token placed in `Authorization` instead of the paired assertion fails the same checks a
+//! forged or wrong-issuer assertion would; an anonymous request is refused as it always was. What this
+//! does not bind: nothing here cryptographically ties the two tokens together beyond both arriving on
+//! the same HTTP request at the same instant - there is no shared nonce or hash between them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -46,7 +60,9 @@ use axum::http::HeaderMap;
 use axum::http::Uri;
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
-use sutura_config::{InboundIdentity, InboundVerifier, KeySetLocation, McpPath, ResourceIdentifier, TokenLocation};
+use sutura_config::{
+    InboundIdentity, InboundVerifier, KeySetLocation, McpPath, ResourceIdentifier, TokenAudience, TokenLocation,
+};
 
 use sutura_runtime::Shutdown;
 
@@ -104,6 +120,20 @@ pub struct InboundGate {
     /// case. When non-empty, `establish` peeks at the unverified `iss` claim to select the right
     /// sub-gate before doing any signature work.
     also_accept: BTreeMap<String, Self>,
+    /// The `behind-gateway` sub-gate a `direct` verifier's `requires_gateway` names -
+    /// `github.com/telekom/sutura#2089`. Deliberately never in `also_accept`: that map is what
+    /// [`Self::select_from`] dedups and refuses as ambiguous when two locations both carry a token,
+    /// and this pairing is the one case where two locations are expected to carry one together. A
+    /// successful verification here never produces the caller - only [`Self::establish_token`] on
+    /// `self` does that - so the gateway's own identity can never substitute for the caller's.
+    ///
+    /// **`Arc`, not `Box`**: a `behind-gateway` entry named by more than one paired `direct`
+    /// verifier is built once and shared, rather than once per pairing with its own key cache and
+    /// replay store duplicating the lookups and the single-use bookkeeping for what is, on the
+    /// wire, the same gateway. The target itself is never mounted standalone - see
+    /// [`Self::from_verifiers_with_outbound`] - so the only way to reach it at all is through this
+    /// field.
+    required_gateway: Option<Arc<Self>>,
 }
 
 /// The gate could not be built.
@@ -117,6 +147,66 @@ pub enum InboundNotUsable {
     Unreadable(#[source] KeySetUnavailable),
     #[error("the client for `security.inbound.key_set_url` could not be built")]
     Client(#[source] KeySetClientUnusable),
+    /// A `direct` declaration carrying [`sutura_config::GatewayPairing`] was handed to a builder
+    /// that sees only this one declaration and so can never resolve the paired target.
+    ///
+    /// [`InboundGate::from_declaration`] and [`InboundGate::from_declaration_trusting`] refuse this
+    /// rather than building a gate whose `requires_gateway` silently never attaches -
+    /// `github.com/telekom/sutura#2096`. Only [`InboundGate::from_verifiers_with_outbound`] sees
+    /// every declared verifier and can find the named target.
+    #[error(
+        "this `direct` declaration pairs its own token with `requires_gateway`, which only \
+         `InboundGate::from_verifiers_with_outbound` can resolve - built alone, the paired gateway \
+         requirement would never attach and the gate would check nothing beyond the caller's own token"
+    )]
+    PairedAlone,
+    /// `requires_gateway` names a verifier id absent from the declarations handed to
+    /// [`InboundGate::from_verifiers_with_outbound`]. Should not happen for settings this crate
+    /// loaded - `sutura_config::NotFitToServe`'s `RequiresGateway*` refusals already proved every
+    /// named target resolves to a usable `behind-gateway` verifier - but a declaration assembled
+    /// some other way is not bound by that proof, so this refuses rather than silently dropping it.
+    #[error("`requires_gateway` on `{verifier}` names `{target}`, which is not among the declared verifiers")]
+    RequiresGatewayTargetMissing {
+        verifier: sutura_domain::identity::VerifierId,
+        target: sutura_domain::identity::VerifierId,
+    },
+    /// The paired declaration's own gate could not be found, by issuer, to attach the resolved
+    /// `requires_gateway` target to. Should not happen: every declaration that is not itself a
+    /// `requires_gateway` target is built into the gate or `also_accept`, keyed by its own issuer,
+    /// before this lookup runs - this refuses rather than silently dropping the requirement if that
+    /// invariant is ever violated.
+    #[error("the paired verifier `{verifier}` has no gate at issuer `{issuer}` to attach its `requires_gateway` target to")]
+    RequiresGatewaySlotMissing {
+        verifier: sutura_domain::identity::VerifierId,
+        issuer: String,
+    },
+    /// Two of the declarations handed to [`InboundGate::from_verifiers_with_outbound`] share an
+    /// issuer - checked over **every** declaration, not only the ones built standalone into `gate`
+    /// and `also_accept`, because [`find_mut`] resolves a `requires_gateway` pairing by issuer
+    /// string alone: a nested target excluded from that build (itself another declaration's own
+    /// target) could share an issuer with an unrelated standalone declaration and have its own
+    /// pairing silently misattached onto that declaration's slot instead of being refused -
+    /// `github.com/telekom/sutura#2096`. Among the standalone declarations themselves, this also
+    /// stops `also_accept`'s keying from letting the later declaration's gate silently replace the
+    /// earlier one's.
+    #[error("inbound verifiers `{earlier}` and `{later}` share issuer `{issuer}`")]
+    DuplicateVerifierIssuer {
+        earlier: sutura_domain::identity::VerifierId,
+        later: sutura_domain::identity::VerifierId,
+        issuer: String,
+    },
+}
+
+/// Finds the already-built gate validating `target_issuer`, `self` or a sub-gate, mutably.
+///
+/// Issuer rather than id: `InboundGate` does not keep the declared id once built, and
+/// `NotFitToServe::DuplicateVerifierIssuer` already refuses two verifiers sharing one issuer, so the
+/// lookup is unique whenever it succeeds.
+fn find_mut<'gate>(gate: &'gate mut InboundGate, target_issuer: &str) -> Option<&'gate mut InboundGate> {
+    if gate.issuer == target_issuer {
+        return Some(gate);
+    }
+    gate.also_accept.get_mut(target_issuer)
 }
 
 enum Verification {
@@ -164,6 +254,7 @@ impl InboundGate {
             issuer: declaration.issuer().as_str().to_owned(),
             path: declaration.path().clone(),
             also_accept: BTreeMap::new(),
+            required_gateway: None,
         }
     }
 
@@ -180,10 +271,31 @@ impl InboundGate {
 
     /// The same, fetching a key set URL over `anchors` - the deployment's `security.outbound`
     /// trust - or, with none declared, the compiled-in web roots.
+    ///
+    /// Refuses a `direct` declaration carrying [`sutura_config::GatewayPairing`] -
+    /// [`InboundNotUsable::PairedAlone`] - rather than building a gate with no gateway check:
+    /// this single-declaration builder never sees the other declared verifiers, so it has no way to
+    /// find the paired target. [`Self::from_verifiers_with_outbound`] is the builder that resolves
+    /// a pairing.
     pub fn from_declaration_trusting(
         inbound: &InboundIdentity,
         anchors: Option<&sutura_tls::Anchors>,
     ) -> Result<Self, InboundNotUsable> {
+        if matches!(inbound, InboundIdentity::Direct { pairing: Some(_), .. }) {
+            return Err(InboundNotUsable::PairedAlone);
+        }
+        Self::keyed_from_identity(inbound, anchors)
+    }
+
+    /// The key-set read shared by [`Self::from_declaration_trusting`] - which refuses a paired
+    /// identity first, having no sibling list to resolve it against - and
+    /// [`Self::from_verifiers_with_outbound`]'s own per-declaration build, which calls this
+    /// directly: it legitimately builds the gate for a paired identity's own token here, then
+    /// resolves every `requires_gateway` itself afterward, over the full declared list, and
+    /// attaches it to `required_gateway` below. Neither caller is a gate that would check nothing
+    /// beyond the caller's own token, which is what [`InboundNotUsable::PairedAlone`] exists to
+    /// rule out for a builder that cannot resolve the pairing at all.
+    fn keyed_from_identity(inbound: &InboundIdentity, anchors: Option<&sutura_tls::Anchors>) -> Result<Self, InboundNotUsable> {
         let requirement = inbound.requirement();
         let source: Box<dyn KeySetSource> = match requirement.key_set() {
             KeySetLocation::File(file) => Box::new(FileKeySet::at(file.path())),
@@ -227,13 +339,10 @@ impl InboundGate {
         outbound: Option<&sutura_tls::Declared>,
     ) -> Result<Option<Self>, InboundNotUsable> {
         let anchors = outbound.map(sutura_tls::Declared::anchors);
-        let Some((first, rest)) = declarations.split_first() else {
-            return Ok(None);
-        };
         let build = |declaration: &InboundVerifier| {
             let mut gate = match declaration.identity() {
                 Some(identity) => {
-                    let mut gate = Self::from_declaration_trusting(identity, anchors)?;
+                    let mut gate = Self::keyed_from_identity(identity, anchors)?;
                     if let Verification::Jwt { ref mut validator, .. } = gate.verification {
                         **validator = TokenValidator::named(declaration.id().clone(), &identity.requirement());
                     }
@@ -245,14 +354,80 @@ impl InboundGate {
             gate.protected_resource = crate::routes::protected_resource::ProtectedResource::for_verifier(declaration);
             Ok::<Self, InboundNotUsable>(gate)
         };
-        let mut gate = build(first)?;
-        gate.also_accept = rest
+        // A `behind-gateway` entry named by some `direct` verifier's `requires_gateway` is reachable
+        // only through `required_gateway` below, never mounted on its own path or routed by issuer:
+        // otherwise a request presenting only the gateway's own assertion in `Authorization` would be
+        // admitted with the gateway as the caller, which is exactly what this pairing must never do.
+        let required_targets: BTreeSet<&sutura_domain::identity::VerifierId> =
+            declarations.iter().filter_map(InboundVerifier::requires_gateway).collect();
+        // Over EVERY declaration, standalone or not - matching `sutura_config::NotFitToServe`'s own
+        // load-time check, and refused here, before any gate is built. `find_mut` below resolves a
+        // `requires_gateway` pairing by issuer string alone, so a nested target - excluded from
+        // `standalone`, never built into `gate` or `also_accept` on its own - still has to be
+        // checked against every standalone declaration's issuer: left out, it could share one with
+        // an unrelated standalone declaration and have its own pairing silently misattached to that
+        // declaration's slot instead of refusing. See [`InboundNotUsable::DuplicateVerifierIssuer`].
+        let mut by_issuer: BTreeMap<&str, &sutura_domain::identity::VerifierId> = BTreeMap::new();
+        for declaration in declarations {
+            let issuer = declaration.issuer().as_str();
+            if let Some(earlier) = by_issuer.insert(issuer, declaration.id()) {
+                return Err(InboundNotUsable::DuplicateVerifierIssuer {
+                    earlier: earlier.clone(),
+                    later: declaration.id().clone(),
+                    issuer: issuer.to_owned(),
+                });
+            }
+        }
+        let mut standalone = declarations
             .iter()
+            .filter(|declaration| !required_targets.contains(declaration.id()));
+        let Some(first) = standalone.next() else {
+            return Ok(None);
+        };
+        let mut gate = build(first)?;
+        gate.also_accept = standalone
             .map(|declaration| {
                 let next = build(declaration)?;
                 Ok((next.issuer.clone(), next))
             })
             .collect::<Result<_, InboundNotUsable>>()?;
+        // `requires_gateway` pairing - `github.com/telekom/sutura#2089`. Built once per distinct
+        // target and shared through `Arc`, attached to each paired `direct` gate's own
+        // `required_gateway`, never into `also_accept`: that map is what `select_from` dedups and
+        // refuses as ambiguous, and this pairing is the one case where two header locations are
+        // meant to both carry a token on the same request. `sutura_config::NotFitToServe`'s
+        // `RequiresGateway*` refusals already proved every named target resolves to a usable
+        // `behind-gateway` verifier before this runs, for settings this crate loaded - but a
+        // declaration assembled some other way is not bound by that proof, so a lookup miss here
+        // returns `InboundNotUsable::RequiresGatewayTargetMissing` or
+        // `InboundNotUsable::RequiresGatewaySlotMissing` rather than being silently dropped.
+        let mut built_targets: BTreeMap<&sutura_domain::identity::VerifierId, Arc<Self>> = BTreeMap::new();
+        for declaration in declarations {
+            let Some(target_id) = declaration.requires_gateway() else {
+                continue;
+            };
+            let target_gate = if let Some(shared) = built_targets.get(target_id) {
+                Arc::clone(shared)
+            } else {
+                let target_declaration = declarations
+                    .iter()
+                    .find(|candidate| candidate.id() == target_id)
+                    .ok_or_else(|| InboundNotUsable::RequiresGatewayTargetMissing {
+                        verifier: declaration.id().clone(),
+                        target: target_id.clone(),
+                    })?;
+                let newly_built = Arc::new(build(target_declaration)?);
+                built_targets.insert(target_id, Arc::clone(&newly_built));
+                newly_built
+            };
+            let slot = find_mut(&mut gate, declaration.issuer().as_str()).ok_or_else(|| {
+                InboundNotUsable::RequiresGatewaySlotMissing {
+                    verifier: declaration.id().clone(),
+                    issuer: declaration.issuer().as_str().to_owned(),
+                }
+            })?;
+            slot.required_gateway = Some(target_gate);
+        }
         Ok(Some(gate))
     }
 
@@ -270,10 +445,15 @@ impl InboundGate {
             TokenLocation::Header { name } => (name.as_str().to_ascii_lowercase(), false, false),
         };
         Self {
+            // No `request_path_prefix` fallback: it is a gateway's internal route, not a resource
+            // identifier this deployment should advertise to a caller, and the mode that sets it
+            // never challenges anyway - see `challenges` above.
             realm: String::from(
                 requirement
                     .resource()
-                    .map_or_else(|| requirement.audience().as_str(), ResourceIdentifier::as_str),
+                    .map(ResourceIdentifier::as_str)
+                    .or_else(|| requirement.audience().map(TokenAudience::as_str))
+                    .unwrap_or_else(|| requirement.issuer().as_str()),
             ),
             verification: Verification::Jwt {
                 validator: Box::new(TokenValidator::new(&requirement)),
@@ -295,6 +475,7 @@ impl InboundGate {
             issuer: String::from(requirement.issuer().as_str()),
             path: McpPath::conventional(),
             also_accept: BTreeMap::new(),
+            required_gateway: None,
         }
     }
 
@@ -330,6 +511,13 @@ impl InboundGate {
             if let Verification::Jwt { ref keys, .. } = gate.verification {
                 KeySetCache::watch_until_shutdown(keys, MAX_KEY_SET_AGE, shutdown.clone());
             }
+            // The paired gateway sub-gate's own key set rotates too - `github.com/telekom/sutura#2089`
+            // - and it is reachable only through `required_gateway`, never through `self.gates()`.
+            if let Some(ref required) = gate.required_gateway
+                && let Verification::Jwt { ref keys, .. } = required.verification
+            {
+                KeySetCache::watch_until_shutdown(keys, MAX_KEY_SET_AGE, shutdown.clone());
+            }
         }
     }
 
@@ -354,6 +542,17 @@ impl InboundGate {
     #[cfg(test)]
     pub(crate) fn with_also_accept(mut self, also_accept: std::collections::BTreeMap<String, Self>) -> Self {
         self.also_accept = also_accept;
+        self
+    }
+
+    /// Attaches the `behind-gateway` sub-gate a `direct` verifier's `requires_gateway` names -
+    /// `github.com/telekom/sutura#2089`.
+    ///
+    /// **Test-only**, for the same reason as [`Self::with_also_accept`]: production builds this
+    /// through [`Self::from_verifiers_with_outbound`].
+    #[cfg(test)]
+    pub(crate) fn with_required_gateway(mut self, required_gateway: Self) -> Self {
+        self.required_gateway = Some(Arc::new(required_gateway));
         self
     }
 
@@ -441,10 +640,18 @@ impl InboundGate {
             // Single-verifier fast path: skip the issuer peek entirely.
             let presented = self.presented(headers)?;
             self.verification.check_size(presented)?;
+            // The paired gateway assertion, where one is required, is checked before the caller
+            // token below runs any side-effecting check (single-use recording included) -
+            // `github.com/telekom/sutura#2089`. Otherwise a request with a valid caller token and no
+            // usable gateway assertion would still spend the caller's own single-use replay slot on
+            // a request this gate goes on to refuse, letting an attacker burn a legitimate caller's
+            // token by replaying it without ever presenting a gateway assertion.
+            self.check_required_gateway(headers, now).await?;
             return self.establish_token(presented, now).await;
         }
         let (gate, presented) = self.select_gate(headers)?;
         gate.verification.check_size(presented)?;
+        gate.check_required_gateway(headers, now).await?;
         gate.establish_token(presented, now).await
     }
 
@@ -452,7 +659,41 @@ impl InboundGate {
     pub async fn establish_on(&self, path: &McpPath, headers: &HeaderMap, now: Instant) -> Result<VerifiedCaller, TokenRejected> {
         let (gate, presented) = self.select_from(headers, Some(path))?;
         gate.verification.check_size(presented)?;
+        gate.check_required_gateway(headers, now).await?;
         gate.establish_token(presented, now).await
+    }
+
+    /// Checks this gate's paired gateway assertion, where `requires_gateway` declared one -
+    /// `github.com/telekom/sutura#2089`. Absent for every other verifier, where it is a no-op.
+    ///
+    /// **Fully re-runs the sub-gate's own establish path** - size bound, key id, key lookup,
+    /// signature, issuer, audience, `typ`, lifetime - on whatever `Authorization` carries, and
+    /// discards the resulting caller: only `self.establish_token` above produced the one that is
+    /// returned. A user token placed in `Authorization` fails this exactly as any other wrong-issuer,
+    /// wrong-audience or wrong-`typ` token would; an absent assertion is `Absent` the same way an
+    /// anonymous request to any other verifier is. The cause is boxed rather than flattened, so the
+    /// log keeps the full chain while the response still says only `401`.
+    ///
+    /// **Runs before `establish_token`, which is what protects the CALLER token's own single-use
+    /// slot** - a request whose gateway assertion fails never spends the caller token's `jti`. The
+    /// limit this does not close: where the gateway assertion itself is `admitting_once`, THIS check
+    /// consumes ITS single-use slot regardless of what happens next, because the slot is spent
+    /// inside `establish_token` above, before this function returns. A valid gateway assertion
+    /// re-presented beside a caller token that then fails (wrong issuer, expired, malformed) has
+    /// already spent that slot - the next request pairing the same gateway assertion with a valid
+    /// caller token is refused as a replay, even though no caller was ever admitted with it.
+    async fn check_required_gateway(&self, headers: &HeaderMap, now: Instant) -> Result<(), TokenRejected> {
+        let Some(ref target) = self.required_gateway else {
+            return Ok(());
+        };
+        async {
+            let presented = target.presented(headers)?;
+            target.verification.check_size(presented)?;
+            target.establish_token(presented, now).await?;
+            Ok::<(), TokenRejected>(())
+        }
+        .await
+        .map_err(|cause| TokenRejected::GatewayAssertionRequired(Box::new(cause)))
     }
 
     /// Reads each distinct location once, refusing competing proofs before issuer selection.
@@ -573,6 +814,7 @@ impl core::fmt::Debug for InboundGate {
             .field("header", &self.header)
             .field("realm", &self.realm)
             .field("also_accept_count", &self.also_accept.len())
+            .field("requires_gateway", &self.required_gateway.is_some())
             .finish_non_exhaustive()
     }
 }

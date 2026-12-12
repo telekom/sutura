@@ -525,3 +525,79 @@ fn every_leg_carries_the_digest_of_the_definition_it_was_planned_from() {
         assert_eq!(leg.metric(), &expected, "{} carries another digest", leg.source());
     }
 }
+
+/// A question can address a column named the way a source system names it, by its dimension
+/// name, through [`crate::compile`] at the plan level.
+///
+/// The dimension itself keeps a strict [`DimensionName`], a catalog author's own to pick; what is
+/// widened is the physical [`ColumnName`] underneath it, `"Zip Code"`. This stops at the
+/// `QueryPlan` this module produces - it does not render or parse SQL, so it is not the
+/// end-to-end proof; `sutura_sql::generate::tests::every_dialect_quotes_a_spaced_column_in_every_clause_a_whole_statement_places_it_in`
+/// is.
+#[test]
+fn a_question_addresses_a_widely_named_column_by_its_dimension_at_the_plan_level() {
+    use sutura_domain::capabilities::MetadataCapabilities;
+    use sutura_domain::catalog::Definitions;
+    use sutura_domain::knowledge::Knowledge;
+    use sutura_domain::pinned::view::ScopedView;
+    use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
+    use sutura_domain::plan::Ceilings;
+    use sutura_domain::query::Query;
+
+    let facts = model("facts", "local", &["amount_cents", "day", "Zip Code"]);
+    let metric = Metric::new(
+        MetricName::parse("revenue").expect("a test metric is a metric"),
+        ModelName::parse("facts").expect("a test model is a model"),
+        Measure::Simple(Term::Aggregate(AggregatedColumn::new(Aggregate::Sum, column("amount_cents")))),
+        Vec::new(),
+        column("day"),
+        BTreeSet::from([Grain::Month]),
+        vec![Dimension::new(
+            dimension_name("zip"),
+            column("Zip Code"),
+            None,
+            None,
+            Description::default(),
+        )],
+        None,
+        Description::default(),
+        Audience::Open,
+    )
+    .expect("one dimension is not a duplicate");
+    let definitions =
+        Definitions::assemble(vec![facts], Vec::new(), vec![metric]).expect("one model and one metric on it assemble");
+    let pinned = PinnedDefinitions::pin(
+        DefinitionVersion::parse("zip-column").expect("a test version is a version"),
+        definitions,
+        Knowledge::none(),
+        ContributionManifest::single(
+            SourceName::parse("local").expect("a test source is a source"),
+            Contribution::of(MetadataCapabilities::nothing()),
+        ),
+    )
+    .expect("the test definitions hash");
+    let query = Query::single(
+        MetricName::parse("revenue").expect("a test metric is a metric"),
+        Grain::Month,
+        TimeRange::new(
+            Date::parse("2026-06-01").expect("a test date is a date"),
+            Date::parse("2026-07-01").expect("a test date is a date"),
+        )
+        .expect("June is a range"),
+        vec![dimension_name("zip")],
+        Vec::new(),
+    );
+    let compiled = crate::compile(&query, &ScopedView::everything(&pinned), Ceilings::DEFAULT).expect("this question compiles");
+    let crate::Compiled::Planned { plan: planned } = compiled else {
+        panic!("one model, no join, is a single-statement plan, got {compiled:?}");
+    };
+    let key = planned.keys().first().expect("the question grouped by one dimension");
+    let sutura_domain::plan::KeyValue::Column(plan_column) = key.value() else {
+        panic!("a plain dimension, not a time bucket, groups by its column as stored");
+    };
+    assert_eq!(
+        plan_column.column(),
+        &column("Zip Code"),
+        "the plan must address the column by the name the source gave it, including the space"
+    );
+}

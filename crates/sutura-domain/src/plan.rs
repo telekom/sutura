@@ -34,6 +34,7 @@ pub mod bindings;
 mod ceiling;
 pub mod drill_across;
 pub mod federated;
+mod fixture_join;
 pub mod key;
 pub mod label;
 pub mod leg;
@@ -64,8 +65,8 @@ pub use crate::plan::drill_across::{
 pub use crate::plan::federated::{
     AnswerKey, Cut, ExecuteError, Executed, FederatedAnswerRefusal, FederatedPlan, FederatedPlanError, FederationCombiner,
     InternalLabel, LegAt, LegResult, LegRunner, LegSide, Legs, LegsMiswired, LinkCast, LinkKind, Looked, LookupLeg, LookupLegs,
-    LookupLegsError, LookupRead, PolicyRead, QuotedColumnType, SlotsHeld, StatementAnswer, StatementLegs, StatementQuestion,
-    StatementStopped, StatementTable, WorkerSlotsWanted, WorkersShort, labels,
+    LookupLegsError, LookupRead, MetadataOnlyTable, PolicyRead, QuotedColumnType, SlotsHeld, StatementAnswer, StatementLegs,
+    StatementQuestion, StatementStopped, StatementTable, WorkerSlotsWanted, WorkersShort, labels,
 };
 #[cfg(any(test, feature = "fixtures"))]
 pub use crate::plan::federated::{NothingCombined, RefusingCombiner};
@@ -266,8 +267,11 @@ impl PlanJoin {
     /// One definition for the splitter and for a node that receives a leg naming only the
     /// relationship: two copies of "one join per hop, the origin columns qualified by the table the
     /// hop starts at" is how one of them came to be qualified by the metric's table instead.
-    #[must_use]
-    pub fn hop(relationship: &Relationship, origin: &TableName, target: &Model) -> Self {
+    pub fn try_hop(
+        relationship: &Relationship,
+        origin: &TableName,
+        target: &Model,
+    ) -> Result<Self, crate::model::NonExecutableModelTable> {
         let target_table = target.table_name();
         let keys = relationship.keys().map(|key| match key {
             JoinKey::Equal { origin: o, target: t } => PlanJoinKey::Equal {
@@ -285,13 +289,13 @@ impl PlanJoin {
             },
         });
         // The joined model's own path: a dimension table in another dataset is still one
-        // statement. Its columns are qualified by the bare name beside it.
-        Self::new(
+        // statement. Discovery-only relationships are descriptive and have no path to render.
+        Ok(Self::new(
             relationship.name().clone(),
-            target.table().clone(),
+            target.table().plan_table()?,
             relationship.join_type(),
             keys,
-        )
+        ))
     }
 }
 

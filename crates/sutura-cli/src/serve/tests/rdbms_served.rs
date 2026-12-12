@@ -243,7 +243,7 @@ fn an_oracle_catalog_with_an_unreadable_password_file_is_refused_naming_it() {
 #[test]
 #[cfg(feature = "oracle")]
 fn a_refresh_whose_oracle_login_fails_on_authentication_keeps_the_pinned_bundle() {
-    use crate::serve::refresh::tests::{FakeSurface, coverage};
+    use crate::serve::refresh::tests::{FakeSurface, coverage, skips};
     use crate::serve::refresh::{Outcome, Refresher};
 
     let scratch = ScratchDir::prepared();
@@ -263,7 +263,8 @@ fn a_refresh_whose_oracle_login_fails_on_authentication_keeps_the_pinned_bundle(
     let pinned = initial.digest().as_str().to_owned();
     let surface = FakeSurface::serving(initial, false);
     let (gauge, _registry) = coverage();
-    let refresher = Refresher::new(opened, std::sync::Arc::<FakeSurface>::clone(&surface), gauge);
+    let (skips_gauge, _skips_registry) = skips();
+    let refresher = Refresher::new(opened, std::sync::Arc::<FakeSurface>::clone(&surface), gauge, skips_gauge);
 
     let sink = sutura_runtime::testing::Capture::new();
     let telemetry = sutura_config::TelemetrySettings::new(

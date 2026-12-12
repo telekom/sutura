@@ -231,6 +231,8 @@ impl Date {
             }
             remaining = remaining.saturating_add(Self::days_in_year(year));
         }
+        // Bounded by YEAR_RANGE: each iteration either breaks or advances `year` by one and refuses
+        // once `year` leaves YEAR_RANGE, so this runs at most YEAR_RANGE's width, not unboundedly.
         loop {
             let length = Self::days_in_year(year);
             if remaining < length {
@@ -243,6 +245,8 @@ impl Date {
             }
         }
         let mut month: u8 = 1;
+        // Bounded by the 12-month refusal below: each iteration either breaks or advances `month`
+        // by one, so this runs at most 12 times.
         loop {
             let length = i32::from(Self::days_in_month(year, month));
             if remaining < length {

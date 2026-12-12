@@ -46,7 +46,9 @@ use crate::plan::split::{Granted, PartitionReader};
 use crate::warehouse::ResultBatches;
 
 mod statement;
-pub use statement::{PolicyRead, StatementAnswer, StatementLegs, StatementQuestion, StatementStopped, StatementTable};
+pub use statement::{
+    MetadataOnlyTable, PolicyRead, StatementAnswer, StatementLegs, StatementQuestion, StatementStopped, StatementTable,
+};
 
 /// One leg's result, tagged with the side the [`LegPlan`] it was executed from named.
 ///

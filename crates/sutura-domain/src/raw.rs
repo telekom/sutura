@@ -27,6 +27,7 @@
 use core::fmt;
 use std::collections::BTreeSet;
 
+use crate::catalog;
 use crate::model::SourceName;
 use crate::source::ExecutedAs;
 
@@ -46,7 +47,10 @@ pub const MAX_RAW_STATEMENT_BYTES: usize = 64 * 1024;
 /// might be tempted for, and this newtype's whole job is bounding the edge, not understanding the
 /// middle. Sutura hands the bytes to the data system's own parser unexamined.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawStatement(String);
+pub struct RawStatement {
+    text: String,
+    exact_numeric: Box<[usize]>,
+}
 
 /// Why text sent as a raw statement was refused before it ever reached a data system.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -86,7 +90,10 @@ impl RawStatement {
         if trimmed.contains('\0') {
             return Err(InvalidRawStatement::EmbeddedNul);
         }
-        Ok(Self(String::from(trimmed)))
+        Ok(Self {
+            text: String::from(trimmed),
+            exact_numeric: Box::default(),
+        })
     }
 
     /// The statement text, for the one adapter that runs it and for an audit record.
@@ -98,7 +105,21 @@ impl RawStatement {
     #[inline]
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// The output ordinals the planner mapped from native numeric to exact text.
+    ///
+    /// The planned execution port alone consumes this hint. Parsing caller SQL never sets it.
+    #[must_use]
+    pub fn with_exact_numeric(mut self, ordinals: Box<[usize]>) -> Self {
+        self.exact_numeric = ordinals;
+        self
+    }
+
+    #[must_use]
+    pub fn exact_numeric(&self) -> &[usize] {
+        &self.exact_numeric
     }
 }
 
@@ -145,6 +166,8 @@ pub enum InvalidRunSqlSources {
 /// those. It names deployment bounds, caller-scoped planning categories and safe source outcomes.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum RawRefusalReason {
+    /// The caller-visible table exists only for discovery and has no executable source.
+    MetadataOnlyModel { model: crate::model::ModelName },
     /// No caller-visible table resolves the statement's path. Hidden and absent are identical.
     UnknownTable,
     /// No admitted column resolves the statement's name. Excluded and absent are identical.
@@ -213,13 +236,46 @@ pub enum RawRefusalReason {
     /// answer exceeded a size or row bound before local masking and filtering.
     ///
     /// A supported filter on a column without a policy narrows the rows needing masking. This is a
-    /// backstop, not acceleration: it preserves the request's deadline and source bounds. Cube only
-    /// accepts the policy-free comparison shapes in `docs/raw-text-search.md`; other predicates
-    /// stay local. A projection over a policy column is classified the same way as a search.
-    /// Planning, pre-leg and local-part deadlines retain [`Self::DeadlineExceeded`].
-    /// **What it discloses:** a column the caller can already read carries a text policy, and
-    /// nothing about that policy.
-    PolicySearchNeedsNarrowing,
+    /// backstop, not acceleration. A policy-column search leg's OWN deadline is narrower than the
+    /// rest of the request's: `sutura_app::raw::POLICY_LEG_TEARDOWN_MARGIN` carves two seconds off
+    /// the remaining budget so this leg's local masking and the carry back to the transport finish
+    /// before the per-request deadline fires, UNLESS doing so would leave less than
+    /// `sutura_app::raw::POLICY_LEG_MIN_BUDGET` (one second) left, in which case the leg keeps the
+    /// full, unnarrowed remaining budget instead. Neither narrowing is a hard stop: nothing here
+    /// `tokio::time::timeout`-aborts the adapter call mid-flight, so a leg that is already past its
+    /// (possibly narrowed) deadline when the data system's own round trip returns still has to run
+    /// local masking on whatever rows came back before this refusal is minted. Cube only accepts
+    /// the policy-free comparison shapes in `docs/raw-text-search.md`; other predicates stay local.
+    /// A projection over a policy column is classified the same way as a search.
+    ///
+    /// **What it discloses, stated plainly rather than claimed safe:** per probe, the caller learns
+    /// which of three coarse categories applied -
+    /// [`PrefilterIneligible::caller_category`](catalog::PrefilterIneligible::caller_category): no
+    /// `raw_prefilter` is declared on this column, the search term's own shape is ineligible, or the
+    /// search term overlaps the column's redaction marker. A single probe says only that much. A
+    /// SWEEP of needles against the same column, each one read off this category, still lets a
+    /// caller map which characters a redaction marker's own shape contains, needle by needle - the
+    /// same way any membership oracle leaks its predicate's shape under repetition. `ineligible`
+    /// carries no replacement-rule index or other server-side detail outside this process; that
+    /// stays in the log line this refusal is built from.
+    ///
+    /// `ineligible` names WHY [`catalog::eligible`] could not admit pushing the search down, over
+    /// the same needle and the column's own policy, computed once before the leg is dispatched -
+    /// never derived from how long the search ran or what it returned. **`None` is not an
+    /// exhaustive, enumerable set** - it is every point where that check was never reached at all,
+    /// which includes but is not limited to: the statement's dialect has no raw-prefilter
+    /// capability, the column's own collation is one that capability does not admit, an Oracle
+    /// column that is declared but is not a LOB, a column that declares no text policy at all, and
+    /// Cube running its text policy locally rather than through this prefilter - plus every shape
+    /// the search-recognition pass (`sutura_exec_datafusion::combine::statement::text_prefilter::discover`)
+    /// does not parse as one isolated, row-preserving `LIKE '%needle%'` comparison over the column
+    /// at all: a projection-only read with no comparison to recognize, a sibling conjunct in the
+    /// same statement that could raise on an unredacted row, a join, subquery or CTE, an alias that
+    /// renames or shadows the column, and any other statement shape that pass's own structural
+    /// checks decline. The reason carries no signal distinguishing any of these from one another.
+    PolicySearchNeedsNarrowing {
+        ineligible: Option<catalog::PrefilterIneligible>,
+    },
 }
 
 impl RawRefusalReason {
@@ -232,6 +288,7 @@ impl RawRefusalReason {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::MetadataOnlyModel { .. } => "metadata_only_model",
             Self::TooManyRows { .. } => "too_many_rows",
             Self::UnknownTable => "unknown_table",
             Self::UnknownColumn => "unknown_column",
@@ -242,7 +299,7 @@ impl RawRefusalReason {
             Self::SourceRefused => "source_refused",
             Self::DeadlineExceeded { .. } => "deadline_exceeded",
             Self::PlanSpansMoreThanOneSource => "plan_spans_more_than_one_source",
-            Self::PolicySearchNeedsNarrowing => "policy_search_needs_narrowing",
+            Self::PolicySearchNeedsNarrowing { .. } => "policy_search_needs_narrowing",
         }
     }
 }
@@ -253,6 +310,10 @@ impl fmt::Display for RawRefusalReason {
     /// statement's author wrote.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MetadataOnlyModel { model } => write!(
+                f,
+                "metadata_only_model: `{model}` is discoverable but has no executable data source"
+            ),
             Self::UnknownTable => write!(f, "unknown_table: no admitted table resolves this name; {SQL_DISCOVERY}"),
             Self::UnknownColumn => write!(f, "unknown_column: no admitted column resolves this name; {SQL_DISCOVERY}"),
             Self::UnsupportedSyntax { construct } => write!(f, "unsupported_syntax: {construct}; {SQL_DISCOVERY}"),
@@ -272,7 +333,15 @@ impl fmt::Display for RawRefusalReason {
                 f,
                 "the statement reads from more than one data system, and this deployment runs a statement against one"
             ),
-            Self::PolicySearchNeedsNarrowing => write!(
+            Self::PolicySearchNeedsNarrowing {
+                ineligible: Some(reason),
+            } => write!(
+                f,
+                "a statement over a column under a text policy reached a time or source result bound \
+                 ({category}); add a filter on a column without a policy",
+                category = reason.caller_category()
+            ),
+            Self::PolicySearchNeedsNarrowing { ineligible: None } => write!(
                 f,
                 "a statement over a column under a text policy reached a time or source result bound; add a filter on a column without a policy"
             ),
@@ -298,6 +367,11 @@ pub enum SqlConstruct {
     TableFunction,
     /// A numeric source value cannot be ordered or evaluated locally as its text representation.
     NumberText,
+    /// The planner's own rewrite of an aggregate could not be named back as text for this shape -
+    /// the whole class of an `Aggregate` the optimizer rewrote (e.g. `SingleDistinctToGroupBy`'s
+    /// two-level `count(DISTINCT ..)` split) under a plan the unparser's fold does not reach: a
+    /// planner limit, not a result the source produced, so retrying the same query will not help.
+    AggregateRewrite,
 }
 
 impl fmt::Display for SqlConstruct {
@@ -309,6 +383,9 @@ impl fmt::Display for SqlConstruct {
             Self::FetchFirst => "FETCH FIRST is not supported; use LIMIT",
             Self::TableFunction => "table functions are not supported",
             Self::NumberText => "value-dependent operations over an unbounded NUMBER column require one Oracle source",
+            Self::AggregateRewrite => {
+                "this aggregate shape hits a planner limit, not a source error; rephrase the query rather than retry it"
+            }
         })
     }
 }
@@ -400,6 +477,7 @@ mod compile_fail_has_no_provenance {}
 #[cfg(test)]
 mod tests {
     use super::{InvalidRawStatement, RawOutcome, RawRefusalReason, RawStatement, SqlConstruct};
+    use crate::catalog::PrefilterIneligible;
 
     #[test]
     fn a_statement_is_trimmed_and_bounded() {
@@ -462,6 +540,9 @@ mod tests {
     #[test]
     fn every_refusal_reason_has_a_stable_code_and_a_sentence_with_no_caller_text() {
         for reason in [
+            RawRefusalReason::MetadataOnlyModel {
+                model: crate::model::ModelName::parse("orders").expect("a model name"),
+            },
             RawRefusalReason::UnknownTable,
             RawRefusalReason::UnknownColumn,
             RawRefusalReason::UnsupportedSyntax {
@@ -474,7 +555,7 @@ mod tests {
             RawRefusalReason::SourceRefused,
             RawRefusalReason::DeadlineExceeded { budget_seconds: 30 },
             RawRefusalReason::PlanSpansMoreThanOneSource,
-            RawRefusalReason::PolicySearchNeedsNarrowing,
+            RawRefusalReason::PolicySearchNeedsNarrowing { ineligible: None },
         ] {
             assert_ne!(reason.code(), "");
             assert_ne!(reason.to_string(), "");
@@ -482,6 +563,13 @@ mod tests {
         assert_eq!(RawRefusalReason::TooManyRows { limit: 1 }.code(), "too_many_rows");
         assert_eq!(RawRefusalReason::ResultTooLarge.code(), "result_too_large");
         assert_eq!(RawRefusalReason::StatementFailed.code(), "statement_failed");
+        assert_eq!(
+            RawRefusalReason::MetadataOnlyModel {
+                model: crate::model::ModelName::parse("orders").expect("a model name"),
+            }
+            .code(),
+            "metadata_only_model"
+        );
         assert_eq!(RawRefusalReason::UnknownTable.code(), "unknown_table");
         assert_eq!(RawRefusalReason::UnknownColumn.code(), "unknown_column");
         assert_eq!(
@@ -502,8 +590,28 @@ mod tests {
             "plan_spans_more_than_one_source"
         );
         assert_eq!(
-            RawRefusalReason::PolicySearchNeedsNarrowing.code(),
+            RawRefusalReason::PolicySearchNeedsNarrowing { ineligible: None }.code(),
             "policy_search_needs_narrowing"
         );
+    }
+
+    /// A redaction rule's index never reaches a caller: the two [`PrefilterIneligible`] variants
+    /// that collapse into the same `caller_category` render identically, not merely "without a
+    /// digit" - this would also catch a mutation that kept the index out of the sentence but added
+    /// it elsewhere, e.g. in a debug-formatted field.
+    #[test]
+    fn a_redaction_rule_index_never_reaches_the_caller_sentence() {
+        let via_replacement = RawRefusalReason::PolicySearchNeedsNarrowing {
+            ineligible: Some(PrefilterIneligible::AgreesWithReplacement { replacement_index: 7 }),
+        }
+        .to_string();
+        assert!(!via_replacement.contains('7'), "{via_replacement}");
+        assert!(!via_replacement.contains('#'), "{via_replacement}");
+
+        let via_marker = RawRefusalReason::PolicySearchNeedsNarrowing {
+            ineligible: Some(PrefilterIneligible::AgreesWithTruncationMarker),
+        }
+        .to_string();
+        assert_eq!(via_replacement, via_marker);
     }
 }

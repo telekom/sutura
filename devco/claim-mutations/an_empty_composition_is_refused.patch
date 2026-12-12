@@ -1,9 +1,11 @@
+diff --git a/crates/sutura-app/src/assemble.rs b/crates/sutura-app/src/assemble.rs
+index 80e09b23a..d9829395a 100644
 --- a/crates/sutura-app/src/assemble.rs
 +++ b/crates/sutura-app/src/assemble.rs
-@@ -207,7 +207,7 @@
+@@ -307,7 +307,7 @@ fn assemble_weighted<'a>(
          .first()
-         .map(PinnedDefinitions::version)
-         .or_else(|| unlinked.first().map(UnlinkedContribution::version))
+         .map(|(bundle, _)| bundle.version())
+         .or_else(|| unlinked.first().map(|(input, _)| input.version()))
 -        .ok_or(CompositionError::Empty)?
 +        .ok_or(CompositionError::NotASingleContribution { count: 0 })?
          .clone();

@@ -1,11 +1,10 @@
 --- a/crates/sutura-app/src/surface.rs
 +++ b/crates/sutura-app/src/surface.rs
-@@ -594,7 +594,7 @@
-                 .map_err(|cause| ServiceNotStarted::Catalog { cause: Box::new(cause) })?;
+@@ -623,6 +623,6 @@
              bundles.push(pinned);
          }
--        let pinned = crate::assemble::assemble(&bundles).map_err(|cause| ServiceNotStarted::Composition { cause })?;
-+        let pinned = crate::assemble::assemble(&bundles).map_err(|cause| ServiceNotStarted::Catalog { cause: Box::new(cause) })?;
-         Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)
-     }
- 
+         let pinned =
+-            crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Composition { cause })?;
++            crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Catalog { cause: Box::new(cause) })?;
+         // `github.com/telekom/sutura#2142`: attached only here, after assembly held, rather than per
+         // catalog - the model count a dropped-everything load actually kept is a property of the

@@ -82,7 +82,28 @@ fn bundle() -> PinnedDefinitions {
     PinnedDefinitions::pin(
         DefinitionVersion::parse("test-1").expect("a fixture version"),
         Definitions::assemble(
-            vec![model("visible_table").with_audience(Audience::Open), model("hidden_table")],
+            vec![
+                model("visible_table").with_audience(Audience::Open),
+                model("hidden_table"),
+                Model::discovery_only(
+                    ModelName::parse("metadata_table").expect("a metadata model"),
+                    TableName::parse("metadata_table").expect("a metadata table"),
+                    [Column::new(
+                        ColumnName::parse("id").expect("a fixture column"),
+                        Some(ColumnType::parse("BIGINT").expect("a fixture type")),
+                        Description::default(),
+                        Some(false),
+                    )],
+                    Description::default(),
+                )
+                .with_audience(Audience::Open),
+                Model::discovery_only(
+                    ModelName::parse("hidden_metadata").expect("a metadata model"),
+                    TableName::parse("hidden_metadata").expect("a metadata table"),
+                    [Column::from(ColumnName::parse("id").expect("a fixture column"))],
+                    Description::default(),
+                ),
+            ],
             vec![],
             vec![],
         )
@@ -133,6 +154,28 @@ fn hidden_and_absent_tables_have_byte_identical_details_and_open_nothing() {
     assert_eq!(hidden.code(), absent.code());
     assert_eq!(hidden.to_string().as_bytes(), absent.to_string().as_bytes());
     assert_eq!((minted, ran, absent_minted, absent_ran), (0, 0, 0, 0));
+
+    let (hidden_metadata, metadata_minted, metadata_ran) = refusal("select id from hidden_metadata", false);
+    let (absent_metadata, absent_metadata_minted, absent_metadata_ran) = refusal("select id from absent_metadata", false);
+    assert_eq!(hidden_metadata, RawRefusalReason::UnknownTable);
+    assert_eq!(hidden_metadata.code(), absent_metadata.code());
+    assert_eq!(hidden_metadata.to_string().as_bytes(), absent_metadata.to_string().as_bytes());
+    assert_eq!(
+        (metadata_minted, metadata_ran, absent_metadata_minted, absent_metadata_ran),
+        (0, 0, 0, 0)
+    );
+}
+
+#[test]
+fn a_visible_metadata_table_has_a_named_refusal_before_credentials_or_execution() {
+    let (reason, minted, ran) = refusal("select id from metadata_table", false);
+    assert_eq!(
+        reason,
+        RawRefusalReason::MetadataOnlyModel {
+            model: ModelName::parse("metadata_table").expect("a metadata model"),
+        }
+    );
+    assert_eq!((minted, ran), (0, 0));
 }
 
 #[test]

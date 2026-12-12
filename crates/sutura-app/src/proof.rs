@@ -162,6 +162,7 @@ where
     W: Warehouse,
 {
     let schemas = pin_schemas(&pinned, warehouses)?;
+    log_barred_characters(pinned.definitions());
     validate_with(pinned, schemas, warehouses)
 }
 
@@ -191,21 +192,27 @@ where
     super::declared_keys::hold(&pinned, warehouses)?;
     let report = super::verify_anchors(&pinned, warehouses);
     report.verdict(&pinned)?;
+    let mut unsupported_columns = 0;
+    let mut undeclared_columns = 0;
+    let mut excluded_models = 0;
     for model in pinned.definitions().models().values() {
-        let columns: Vec<_> = schemas
-            .fell_back(model.name())
-            .filter_map(|name| model.column(name))
-            .map(|column| {
-                (
-                    column.name().as_str(),
-                    column.data_type().map_or("<undeclared>", |kind| kind.as_str()),
-                )
-            })
-            .collect();
-        if !columns.is_empty() {
-            tracing::warn!(model = %model.name(), source = %model.source(), columns = ?columns,
-                "model excluded from planned run_sql because column types are unsupported or undeclared");
+        let mut excluded = false;
+        for name in schemas.fell_back(model.name()) {
+            excluded = true;
+            match model.column(name).and_then(|column| column.data_type()) {
+                Some(_) => unsupported_columns += 1,
+                None => undeclared_columns += 1,
+            }
         }
+        excluded_models += usize::from(excluded);
+    }
+    if excluded_models > 0 {
+        tracing::warn!(
+            excluded_models,
+            unsupported_columns,
+            undeclared_columns,
+            "models excluded from planned run_sql because column types are unsupported or undeclared"
+        );
     }
     Ok(Validated(Arc::new(pinned), Arc::new(schemas)))
 }
@@ -226,4 +233,33 @@ where
         .map(|(source, _)| source.clone())
         .collect();
     PinnedSchemas::pin_with_unbounded_numbers(pinned.definitions(), &dialects, &numbers)
+}
+
+/// Per column that opted into the raw prefilter, the ASCII bytes any of its redactions' replacements
+/// contain - the bytes a raw prefilter needle cannot carry, per the barrier proof in
+/// `catalog::prefilter_eligibility::preserves` (`sutura-domain`), at a position that could overlap
+/// one of them, without risking ineligibility. Logged once, at load: `pin_schemas` also runs on every
+/// refresh, and a replacement an operator is actively iterating on would otherwise log repeatedly for
+/// no new information. The replacement text itself is config, not a secret, so logging it (or its
+/// byte set) leaks nothing a definitions review would not already show.
+fn log_barred_characters(definitions: &sutura_domain::catalog::Definitions) {
+    for model in definitions.models().values() {
+        for column in model.columns() {
+            let policy = column.text_policy();
+            if policy.raw_prefilter().is_none() {
+                continue;
+            }
+            let barred: std::collections::BTreeSet<char> = policy
+                .redactions()
+                .iter()
+                .flat_map(|rule| rule.replacement().chars())
+                .collect();
+            tracing::info!(
+                model = %model.name(),
+                column = %column.name(),
+                barred = ?barred,
+                "raw-prefilter barrier: a needle whose alignment overlap with one of these characters is not forced to disagree may make the search ineligible for the raw prefilter"
+            );
+        }
+    }
 }

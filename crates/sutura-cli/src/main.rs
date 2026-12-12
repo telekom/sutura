@@ -93,6 +93,9 @@ mod bigquery_driver;
 /// in issue #970 so both composition roots open the declared `catalogs:` the same way. Its own
 /// module header states why it cannot live in `sutura-config`.
 mod catalog;
+/// `catalog-status`'s own handler and its rendering - split out of `commands.rs` to keep that file
+/// under the hygiene gate's line cap.
+mod catalog_status;
 /// The ONE `ClickHouse` composition, reached by both composition roots below. Gated whole, like
 /// `serve::broker`: a build that links no `sutura-exec-clickhouse` has no adapter type to name.
 #[cfg(feature = "clickhouse")]
@@ -267,6 +270,16 @@ const COMMANDS: &[Cmd] = &[
         args: "",
         description: "serve the agent surface over stdin/stdout",
         run: |_args| mcp::mcp(),
+    },
+    Cmd {
+        name: "catalog-status",
+        // No catalog-dir argument, `mcp`'s reason: `catalogs:` is read from `Settings::load`, the
+        // same declared tree `sutura serve`/`sutura mcp` open - there is no directory for `vet` to
+        // check. `[--json]` is the one optional token this command does take, parsed by its own
+        // handler rather than by `vet`, which only counts arguments.
+        args: "[--json]",
+        description: "what the declared catalog's last load dropped, by reason and element - github.com/telekom/sutura#2138",
+        run: catalog_status::catalog_status,
     },
     Cmd {
         name: "serve",
@@ -652,6 +665,18 @@ mod tests {
                 argv: &["mcp", "cat"],
                 code: Some(2),
                 says: "`cat` is not an argument of `mcp`",
+            },
+            // `catalog-status` takes one optional token, `--json`, and nothing else - a second
+            // argument is refused the same way `prompt cat conf spare` is above.
+            Case {
+                argv: &["catalog-status", "--json"],
+                code: None,
+                says: "catalog-status --json",
+            },
+            Case {
+                argv: &["catalog-status", "--json", "spare"],
+                code: Some(2),
+                says: "`spare` is not an argument of `catalog-status`",
             },
             // THE FOLD's own case: `serve` used to be a second binary's name, not a command this
             // table listed at all - `requested(&["serve".into()])` was

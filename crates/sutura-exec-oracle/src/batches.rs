@@ -158,6 +158,9 @@ pub(crate) fn read(
 ) -> Result<RowSet, OracleError> {
     let schema = dated(announced);
     let mut accumulating = Accumulating::announcing(Arc::clone(&schema), usize::MAX, stop.budget);
+    // Request paths check their deadline before every fetch, and the row and byte budgets bound
+    // accepted data. Boot paths have no deadline or row ceiling; they stop when the Oracle reader
+    // reports EOF.
     loop {
         let left = stop.most_rows.map(|most| most.saturating_sub(accumulating.delivered()));
         if left == Some(0) {

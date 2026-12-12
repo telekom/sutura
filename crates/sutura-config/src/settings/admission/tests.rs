@@ -50,7 +50,13 @@ fn named_verifiers_keep_complete_policies_and_legacy_objects_normalize() {
     assert_eq!(verifiers[1].path().as_str(), "/partners");
     assert_eq!(verifiers[2].mode(), "behind-gateway");
     assert_eq!(verifiers[0].issuer().as_str(), "https://staff-issuer.example.com");
-    assert_eq!(verifiers[2].audience().as_str(), "/gateway");
+    assert_eq!(
+        verifiers[2]
+            .audience()
+            .expect("this fixture configures transit_audience")
+            .as_str(),
+        "/gateway"
+    );
     assert_eq!(verifiers[0].metadata_path(), Some(verifiers[0].path()));
 
     let legacy = Sources::defaults(Environment::Development).with_overlay("security:\n  inbound:\n    mode: direct\n    resource: https://resource.example.com\n    authorization_server: https://issuer.example.com\n    key_set_file: /keys.json\n    algorithms: [RS256]\n");
@@ -280,6 +286,78 @@ fn caller_run_sources_admit_only_direct_verifiers_and_delegation_admits_exactly_
         );
         drop(Settings::load(&sources(&entries, &source(""))).expect("an explicit empty set disables admission to this source"));
     }
+}
+
+#[test]
+fn requires_gateway_pairs_a_direct_verifier_with_a_named_behind_gateway_entry() {
+    let paired = |id: &str| {
+        format!(
+            "    - id: staff\n      path: /staff\n      mode: direct\n      resource: https://staff.example.com/staff\n      authorization_server: https://staff-issuer.example.com\n      key_set_file: /keys.json\n      algorithms: [RS256]\n      token_header: x-user-token\n      requires_gateway: {id}\n"
+        )
+    };
+    let gateway_on_authorization = gateway("gateway", "/gateway").replace("x-transit-proof", "Authorization");
+
+    let dangling = refused(&paired("missing"), "");
+    assert!(
+        dangling
+            .iter()
+            .any(|r| matches!(r, NotFitToServe::RequiresGatewayUnknown { id, target } if id.as_str() == "staff" && target.as_str() == "missing"))
+    );
+
+    let not_behind_gateway = refused(&format!("{}{}", paired("other"), direct("other", "/other")), "");
+    assert!(
+        not_behind_gateway
+            .iter()
+            .any(|r| matches!(r, NotFitToServe::RequiresGatewayNotBehindGateway { id, target } if id.as_str() == "staff" && target.as_str() == "other"))
+    );
+
+    let not_in_authorization = refused(&format!("{}{}", paired("gateway"), gateway("gateway", "/gateway")), "");
+    assert!(
+        not_in_authorization
+            .iter()
+            .any(|r| matches!(r, NotFitToServe::RequiresGatewayNotInAuthorization { id, target } if id.as_str() == "staff" && target.as_str() == "gateway"))
+    );
+
+    let colliding = paired("gateway").replace("x-user-token", "Authorization");
+    let collision = refused(&format!("{colliding}{gateway_on_authorization}"), "");
+    assert!(
+        collision
+            .iter()
+            .any(|r| matches!(r, NotFitToServe::RequiresGatewayHeaderCollision { id } if id.as_str() == "staff"))
+    );
+
+    let settings = Settings::load(&sources(&format!("{}{}", paired("gateway"), gateway_on_authorization), ""))
+        .expect("a direct verifier naming a behind-gateway entry that reads Authorization is fit to serve");
+    let staff = &settings.security().inbound()[0];
+    assert_eq!(staff.id().as_str(), "staff");
+
+    let header_already_read = gateway("other-gateway", "/other-gateway").replace("x-transit-proof", "x-user-token");
+    let token_header_collision = refused(
+        &format!("{}{}{}", paired("gateway"), gateway_on_authorization, header_already_read),
+        "",
+    );
+    assert!(
+        token_header_collision
+            .iter()
+            .any(|r| matches!(r, NotFitToServe::RequiresGatewayTokenHeaderCollidesWithVerifier { id, other } if id.as_str() == "staff" && other.as_str() == "other-gateway"))
+    );
+}
+
+#[test]
+fn requires_gateway_needs_both_a_token_header_and_a_target_or_neither() {
+    let half = "    - id: staff\n      path: /staff\n      mode: direct\n      resource: https://staff.example.com/staff\n      authorization_server: https://staff-issuer.example.com\n      key_set_file: /keys.json\n      algorithms: [RS256]\n      token_header: x-user-token\n";
+    let error = Settings::load(&sources(half, "")).expect_err("a token_header with no requires_gateway is incomplete");
+    assert!(matches!(
+        error.reason(),
+        SettingsError::InboundEntry { cause, .. } if matches!(**cause, SettingsError::RequiresGatewayPairIncomplete)
+    ));
+
+    let other_half = "    - id: staff\n      path: /staff\n      mode: direct\n      resource: https://staff.example.com/staff\n      authorization_server: https://staff-issuer.example.com\n      key_set_file: /keys.json\n      algorithms: [RS256]\n      requires_gateway: gateway\n";
+    let error = Settings::load(&sources(other_half, "")).expect_err("a requires_gateway with no token_header is incomplete");
+    assert!(matches!(
+        error.reason(),
+        SettingsError::InboundEntry { cause, .. } if matches!(**cause, SettingsError::RequiresGatewayPairIncomplete)
+    ));
 }
 
 #[test]

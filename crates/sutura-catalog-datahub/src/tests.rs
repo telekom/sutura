@@ -18,7 +18,17 @@ use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog};
 use crate::document::{
     Cardinality, DatasetAspect, MetricAspect, RelationshipAspect, Snapshot, SuturaAnchor, SuturaContent, SuturaDimension,
 };
-use crate::{AspectReader, DataHubCatalog, DataHubError};
+use crate::{AspectReader, DataHubCatalog, DataHubError, SkipReason};
+
+mod bound_identifier_cells;
+mod object_store;
+mod report_bounds;
+mod scope_filters;
+#[cfg(feature = "http")]
+mod search_bindings;
+mod skip_and_report;
+mod wide_column_names;
+mod zero_model_load;
 
 fn name() -> SourceName {
     SourceName::parse("local").expect("a test name is a name")
@@ -412,7 +422,10 @@ fn a_key_inside_an_anchor_range_is_refused_through_the_load_path() {
     let metric: MetricAspect = serde_json::from_str(json).expect("the outer aspect decodes");
     let corpus = corpus();
     let snapshot = Snapshot::new(corpus.datasets().to_vec(), corpus.relationships().to_vec(), vec![metric]);
-    let error = over(snapshot).load().expect_err("a key inside a range must not read");
+    let error = over(snapshot)
+        .with_strict(true)
+        .load()
+        .expect_err("a key inside a range must not read");
     let DataHubError::Sutura { metric, cause } = &error else {
         panic!("the scalar's refusal arrives as the load path's own error, not as {error:?}");
     };
@@ -550,6 +563,7 @@ fn a_relationship_alone_licenses_no_dimension() {
     );
 
     let refused = over(relationship_with(Some(Cardinality::NN)))
+        .with_strict(true)
         .load()
         .expect_err("a many-to-many relationship is content this adapter does not provide");
     assert!(
@@ -561,6 +575,7 @@ fn a_relationship_alone_licenses_no_dimension() {
     );
 
     let refused = over(relationship_with(None))
+        .with_strict(true)
         .load()
         .expect_err("an undeclared cardinality is refused, not defaulted");
     assert!(
@@ -641,7 +656,8 @@ fn content_for_a_kind_it_did_not_declare_fails_the_load() {
     let _: DataHubError = DataHubError::Knowledge { cause: refused };
 }
 
-/// A property declaring one dimension twice is refused, **with the markdown adapter's refusal**.
+/// A property declaring one dimension twice is skipped by default, and **refused in strict
+/// mode, with the markdown adapter's own refusal**.
 ///
 /// **This is #266's D4's runtime evidence, and it is worth more than two separate assertions.** The
 /// defect was not that either adapter was wrong on its own: it was that one content produced two
@@ -649,17 +665,42 @@ fn content_for_a_kind_it_did_not_declare_fails_the_load() {
 /// repeated `name:` with an error of its own; this one collected the sequence into a map keyed by
 /// name and kept the LAST entry, so the metric loaded with the second column and nothing said so.
 ///
-/// So what this asserts is the *same value* `sutura_catalog_local`'s
+/// `github.com/telekom/sutura#2138` part a moved the adapter's *default* answer from refusing the
+/// whole load to dropping just the one metric and reporting it - [`Metric::new`]'s
+/// `InconsistentDefinitions::DuplicateDimension` is now one of `convert_metric`'s
+/// [`SkipReason::InvalidMetric`] causes rather than an unconditional `Err`. Strict mode still
+/// surfaces the *same value* `sutura_catalog_local`'s
 /// `a_dimension_declared_twice_is_refused_rather_than_deduplicated` asserts -
-/// `InconsistentDefinitions::DuplicateDimension` naming the metric and the dimension. `Metric::new`
-/// takes a `Vec` now, so there is nowhere earlier for either adapter to collapse the pair, and the
-/// agreement is a property of the signature rather than of two checks staying in step.
+/// `InconsistentDefinitions::DuplicateDimension` naming the metric and the dimension - which is the
+/// counterpart test below. `Metric::new` takes a `Vec` now, so there is nowhere earlier for either
+/// adapter to collapse the pair, and the agreement is a property of the signature rather than of
+/// two checks staying in step.
 ///
 /// Decoded from the property rather than built by calling `SuturaDimension::new` twice, for the
 /// reason the anchor test below gives: a real reader decodes a sequence it did not write, and the
 /// keying that dropped the duplicate happened after the decode.
 #[test]
-fn a_property_declaring_one_dimension_twice_is_refused_rather_than_deduplicated() {
+fn a_property_declaring_one_dimension_twice_is_skipped_by_default() {
+    let content = concat!(
+        r#"{"model":"bigquery__fct_order","measure":{"simple":{"aggregate":"sum","column":"amount_cents"}},"#,
+        r#""time_column":"order_date","grains":["month"],"dimensions":["#,
+        r#"{"name":"region","column":"region_code"},"#,
+        r#"{"name":"region","column":"other_code"}]}"#
+    );
+    let pinned = over(corpus_carrying(content))
+        .load()
+        .expect("non-strict mode skips the duplicated-dimension metric rather than refusing the whole load");
+    assert!(
+        pinned.definitions().metrics().is_empty(),
+        "the metric is dropped, not loaded with the duplicate silently collapsed"
+    );
+}
+
+/// Strict mode's counterpart to the test above: the same content hard-refuses the whole load,
+/// naming the metric and the duplicated dimension, exactly as `sutura_catalog_local`'s
+/// `a_dimension_declared_twice_is_refused_rather_than_deduplicated` asserts for its own adapter.
+#[test]
+fn a_property_declaring_one_dimension_twice_is_refused_in_strict_mode() {
     let content = concat!(
         r#"{"model":"bigquery__fct_order","measure":{"simple":{"aggregate":"sum","column":"amount_cents"}},"#,
         r#""time_column":"order_date","grains":["month"],"dimensions":["#,
@@ -667,6 +708,7 @@ fn a_property_declaring_one_dimension_twice_is_refused_rather_than_deduplicated(
         r#"{"name":"region","column":"other_code"}]}"#
     );
     let refused = over(corpus_carrying(content))
+        .with_strict(true)
         .load()
         .expect_err("one metric declaring one dimension twice is not a metric");
     assert!(
@@ -699,6 +741,7 @@ fn an_anchor_value_a_reader_could_not_read_is_refused() {
         '\u{200F}'
     );
     let refused = over(corpus_carrying(&content))
+        .with_strict(true)
         .load()
         .expect_err("a direction-changing character is not an anchor value");
     let DataHubError::Sutura { ref metric, ref cause } = refused else {
@@ -727,6 +770,7 @@ fn an_empty_via_chain_is_refused_naming_its_dimension() {
         r#"{"name":"region","column":"region_code","via":[]}]}"#
     );
     let refused = over(corpus_carrying(content))
+        .with_strict(true)
         .load()
         .expect_err("an empty via chain is not a chain");
     let DataHubError::EmptyViaChain {
@@ -761,8 +805,7 @@ fn a_dotted_dataset_name_is_the_fully_qualified_table() {
     );
     let pinned = over(snapshot).load().expect("a dotted dataset name is a table path");
     let model = pinned.definitions().models().values().next().expect("the dataset is a model");
-    let expected = sutura_domain::model::QualifiedTable::parse("proj.sales.orders").expect("a test path is a path");
-    assert_eq!(model.table(), &expected);
+    assert_eq!(model.table().to_string(), "proj.sales.orders");
 }
 
 /// One `customers` table on each of two platforms, each with the metric `<platform>_revenue`.
@@ -827,7 +870,14 @@ fn one_table_on_two_platforms_loads_as_two_models_named_by_their_whole_path() {
         .definitions()
         .models()
         .values()
-        .map(|model| format!("{} on {} over {}", model.name(), model.source(), model.table()))
+        .map(|model| {
+            format!(
+                "{} on {} over {}",
+                model.name(),
+                model.source().expect("the fixture binds both platforms"),
+                model.table()
+            )
+        })
         .collect();
     assert_eq!(
         read,
@@ -878,6 +928,7 @@ fn two_paths_that_read_as_one_model_name_are_refused_as_a_duplicate_model() {
         Vec::new(),
         Vec::new(),
     ))
+    .with_strict(true)
     .load()
     .expect_err("two datasets read as one model are refused");
     assert!(
@@ -934,6 +985,7 @@ fn two_long_paths_that_differ_only_where_a_character_became_an_underscore_are_re
         Vec::new(),
         Vec::new(),
     ))
+    .with_strict(true)
     .load()
     .expect_err("two long paths read as one model are refused");
     assert!(

@@ -61,6 +61,8 @@ Every reason you can be given, and what to do about each:
 - **metric_unknown** - no metric of that name is defined here.
   Use a name from the metric list below, exactly as spelled. Do not try a variant spelling, a
   plural, or a name you remember from another deployment: the list is the whole of what exists.
+- **metadata_only_model** - the model is available for discovery but has no executable data source.
+  Choose a metric whose models have a declared data source, or bind this model to one.
 - **too_many_metrics** - more metrics than one question may carry.
   Ask two narrower questions instead.
 - **dimension_not_conformed** - a dimension does not end on the same model and column for two of the

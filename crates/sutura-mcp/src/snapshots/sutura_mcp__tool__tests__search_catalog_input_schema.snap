@@ -1,0 +1,136 @@
+---
+source: crates/sutura-mcp/src/tool.rs
+assertion_line: 256
+expression: "canonical(&serde_json::Value::Object(input_schema(capability)), 0)"
+---
+{
+  "$defs": {
+    "SearchFacet": {
+      "enum": [
+        "data_contract",
+        "view_definition",
+        "lineage",
+        "column_lineage",
+        "domain",
+        "incident",
+        "owner",
+        "tag",
+        "glossary_term"
+      ],
+      "type": "string"
+    },
+    "SearchFilters": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "has": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchFacet"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "platform": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtype": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchSubtype"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SearchMerge": {
+      "enum": [
+        "grouped",
+        "interleaved"
+      ],
+      "type": "string"
+    },
+    "SearchSubtype": {
+      "enum": [
+        "table",
+        "view",
+        "topic",
+        "container",
+        "file",
+        "other"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Search loaded models across selected catalogs.",
+  "properties": {
+    "after": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "catalogs": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "filters": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SearchFilters"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "limit": {
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "merge": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SearchMerge"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "query": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "title": "SearchArgs",
+  "type": "object"
+}

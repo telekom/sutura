@@ -196,7 +196,7 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   `sutura --features datahub` serves the loopback fake end to end - not that any deployment
   can point at a `DataHub` instance today.
 - **The provisioned DataHub tier proves the VENUE, the PLATFORM's half and, through ONE `#[ignore]`d cell, a read path over the golden catalog.**
-  `just dev-up-datahub` stands up DataHub 1.7.0 behind a compose profile - upstream's own
+  `just dev-up-datahub` stands up DataHub 1.9.1 behind a compose profile - upstream's own
   `quickstart-backend` selection minus its actions container - and `just datahub-acceptance` gets a
   `2xx` off `openapi/v3/entity/dataset` **and** round-trips the recorded corpus's own document
   through a structured property registered under a name the TEST chooses and the library never
@@ -221,7 +221,8 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   without `SUTURA_DEV_REQUIRE_TIER=1` they report `ok` having asserted nothing, which is why the task
   sets it.
 - **Two DataHub read surfaces, and only one is read-your-writes** - measured 2026-09-04 by
-  `just datahub-acceptance` against 1.7.0, and it is the caveat the read path's COST claim needs.
+  `just datahub-acceptance` against the then-pinned 1.7.0 tier (not re-timed against the later
+  1.9.1 pin above), and it is the caveat the read path's COST claim needs.
   `GET openapi/v3/entity/metric/{urn}` answers a synchronous upsert immediately. The PAGED
   `GET openapi/v3/entity/metric?aspects=..` is search-backed - it answers `facets` and `totalCount` -
   and lagged the same write by ~2.2 s. So a page per entity type is the right cost for a bundle and

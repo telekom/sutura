@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-domain/src/model.rs b/crates/sutura-domain/src/model.rs
+index fe3a1ae9c..0e6ab7671 100644
+--- a/crates/sutura-domain/src/model.rs
++++ b/crates/sutura-domain/src/model.rs
+@@ -453,7 +453,7 @@ const FORBIDDEN_COLUMN_RANGES: &[(char, char)] = &[
+ /// see it either.
+ fn is_forbidden_column_character(character: char) -> bool {
+     character.is_control()
+-        || matches!(character, '"' | '\'' | '`' | '.' | '\\')
++        || matches!(character, '\'' | '`' | '.' | '\\')
+         || FORBIDDEN_COLUMN_RANGES
+             .iter()
+             .any(|&(start, end)| character >= start && character <= end)

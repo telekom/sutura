@@ -277,7 +277,25 @@ Input uses DataFusion SQL, including `LIMIT` instead of `FETCH FIRST`. Double qu
 identifier. Unquoted physical table and column names fold to uppercase at an Oracle source and
 lowercase at other sources; SQL aliases follow the planner's lowercase folding unless quoted.
 Physical metadata is preserved, so an Oracle table or column declared with mixed or lowercase names
-needs its exact quoted name. A name that resolves to different sources is refused.
+needs its exact quoted name. A table is named by its physical path (`table`, `schema.table`) or
+that path prefixed with the listed source it lives at (`source.table`, `source.schema.table`); both
+readings are always tried, never one only once the other has failed, so an unprefixed name two
+listed sources both carry stays refused as `unknown_table` rather than picking one, and a name that
+resolves both ways at once - its own physical path, and some other table's source prefix - is
+refused the same way rather than given either reading. A name whose first segment spells a listed
+source that does not itself hold the rest of the path is not refused for that reason alone: it
+still resolves physically, wherever its full path matches a table's own, exactly as if that first
+segment were an ordinary schema or project name rather than a source id. The source
+segment compares to the source's own id unfolded by either source's dialect, so `crm.CRM.orders`
+reaches an Oracle source without quoting `crm`. A statement
+that resolved any reference only by naming its source refuses outright if it still fails to plan;
+it never falls back to running the caller's own text against a single listed source, because that
+text is not admission-checked and the source has no notion of a sutura source id. The source prefix
+is a FROM-clause reading only: a column reference whose own qualifier is longer than every
+in-scope table's path - repeating the source segment ahead of a table already named in `FROM`
+(`source.schema.table.column`), say - is refused as `unknown_column` rather than reaching the
+planner unresolved, where `DataFusion`'s own column resolution would otherwise skip the extra
+leading segment and silently bind it to the wrong table.
 
 An unresolved admitted table is `unknown_table`, and an unresolved admitted column is `unknown_column`.
 Hidden tables have the same detail as absent tables; excluded columns have the same detail as absent
@@ -313,7 +331,7 @@ Planning and that local part stop at the request's deadline. What this does not 
 | ------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `GET /health`                                                 | none                                                      | Liveness. The body is `{"status":"ok"}`                                                      |
 | `GET /.well-known/oauth-protected-resource[/<resource path>]` | none, `direct` mode only                                  | RFC 9728 metadata of the resource                                                            |
-| `GET /v1/catalog`                                             | `security.access_token` if set, and `sutura:catalog.read` | The metrics, grains, dimensions, allowed filter values and knowledge                         |
+| `GET /v1/catalog[?model=<name>\|metric=<name>]`               | `security.access_token` if set, and `sutura:catalog.read` | The metrics, grains, dimensions, allowed filter values and knowledge                         |
 | `POST /v1/query`                                              | `security.access_token` if set, and `sutura:metrics.ask`  | One certified question                                                                       |
 | `POST /v1/sql/run`                                            | `security.access_token` if set, and `sutura:sql.run`      | The raw SQL tool, when it is on                                                              |
 | `POST /mcp`                                                   | as `/v1`, when `server.agent_surface.enabled`             | The agent surface                                                                            |
@@ -330,6 +348,24 @@ caller or a source.
 
 There is no readiness route. The listener opens only after every anchor reproduces its certified number, so an open
 port already means a verified catalog, and `/health` is the one probe.
+
+`GET /v1/catalog`'s own listing is held to the same shared byte bound ([the agent prompt](agent-prompt.md) names it)
+as the agent surface's `describe_catalog`: the body's fixed parts (`provenance`, `catalog_prose`, `knowledge`) are
+measured first, and only what remains - less a reserve held back up front for the omission list's own worst-case
+size, so that list cannot itself be what pushes the body over the bound - is spent on its `metrics` list, not its
+`models`, since this body carries no model listing at all. A catalog that crosses it comes back with whole metrics
+up to the bound plus an `omitted_metrics` list, never a metric cut off mid-way; each entry is a `{"metric": ...,
+"model": ...}` object rather than a joined string, so a client reads either field without parsing the other out of
+it, and `omitted_metrics_more` carries the count past that list's own cap. As on the agent surface, the FIRST metric
+is always included even if it alone is larger than what remained, so a body can land over the bound by that one
+metric's own size - see [the agent prompt](agent-prompt.md)'s own note on this for the exact shape of that overshoot.
+`?model=<name>` narrows the answer to one named model's own metrics. `?metric=<name>` narrows it to exactly that one
+metric's own entry instead, read back whole and outside the byte bound - the way to read back a metric a previous,
+byte-bounded listing named in `omitted_metrics` but left out. Give at most one of the two. A name that does not parse
+as a model or a metric name is `400 not_a_question`; a name that parses but names nothing this caller may see
+(unknown, or real but invisible) is `404 model_unknown` or `404 catalog_metric_unknown`; `model` and `metric` given together
+is `400 not_a_question` too. Any other query key is `400 not_a_question` as well: the route takes no further
+parameter.
 
 ### A refusal carries a status
 
@@ -500,6 +536,25 @@ server:
 `server.tls_node_authority`. The pair is this node's identity twice: the listener presents it, and so does every link
 this node dials, so the certificate must be signed by the node authority and carry the names in the addresses. Each
 node serves its worker on the same listener, to clients whose certificate the authority signed.
+
+`own`'s port may be the literal `0`, the same shorthand `server.port: 0` already is for the listener itself: the
+process resolves it to the port it actually bound, before planning across the declared nodes - which avoids a port
+picked in advance only for a node no peer dials (see the Limit below; a dialed node's peers still have to be told
+the real port, restart or not). Any other port, including the scheme's default when none is written, is read exactly
+as declared. Only the port is substituted: `own`'s host is read exactly as written and never replaced by whatever
+host the listener happened to bind to, even when the two differ.
+
+**Trade-off:** resolving `own: 0` needs a real port before the combiner above runs, so for this case alone the
+listener is bound synchronously at the very start of boot, before every later startup refusal - node identity,
+telemetry, the outbound anchor set, an adapter. The socket is in `LISTEN` (a handshake completes into its backlog,
+a probe sees "up") for the span of boot that follows, even though one of those later refusals can still fail it. A
+deployment whose `own` names a real port, including the scheme's default, keeps the original late bind instead -
+this exposure is only the price of asking the process to resolve its own address.
+
+**Limit:** resolving `own: 0` is this node naming itself correctly, not telling a peer what that port turned out to
+be. A peer under `others` must still name this node's real, actually-bound port in its own `others` entry that
+dials back here - `own: 0` only fits a node no peer ever dials (one with no reader, or the planning root of a
+deployment where every link runs the other way), never a reading worker another node reaches.
 
 Each peer under `others` names its `role` (`worker` or `reading-worker`, never `serving`) and, for a `reading-worker`,
 the source aliases it reads - a `worker` naming any is refused, and a `reading-worker` naming none is. Every address is

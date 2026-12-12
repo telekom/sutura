@@ -49,7 +49,9 @@
 //! join the data system pushes down, and routing it through a splitter and a client-side combiner
 //! would replace that with something slower which discards the pushdown.
 
-use crate::model::{Hyphens, InvalidIdentifier, TableName, identifier_newtype, parse_name};
+use crate::model::{
+    Hyphens, IdentifierDialect, InvalidIdentifier, TableName, identifier_newtype, parse_name, parse_name_limited,
+};
 
 identifier_newtype! {
     /// The name of a dataset, or of a schema - the qualifier immediately above a table.
@@ -59,6 +61,17 @@ identifier_newtype! {
     /// underscore, which is exactly what every other name in this module accepts, so there is nothing
     /// to parameterise.
     DatasetName
+}
+
+impl DatasetName {
+    /// Parses a physical dataset/schema name under a bound source's identifier rule.
+    pub fn parse_for_dialect(raw: impl AsRef<str>, dialect: IdentifierDialect) -> Result<Self, InvalidIdentifier> {
+        if dialect == IdentifierDialect::Conservative {
+            return Self::parse(raw);
+        }
+        let (limit, _) = dialect.table_limit();
+        parse_name_limited(raw.as_ref(), Hyphens::Rejected, limit).map(Self)
+    }
 }
 
 /// The name of a project, or of a catalog - the topmost qualifier a table path may carry.
@@ -294,28 +307,44 @@ impl QualifiedTable {
     /// This is the shape a catalog document writes, so this is where a document's `table:` value
     /// arrives; `sutura_catalog_local` needs no parsing of its own.
     pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidQualifiedTable> {
-        let raw = raw.as_ref();
+        Self::parse_with(raw.as_ref(), None)
+    }
+
+    /// Parses a path using the identifier limits of the source it is bound to.
+    pub fn parse_for_dialect(raw: impl AsRef<str>, dialect: IdentifierDialect) -> Result<Self, InvalidQualifiedTable> {
+        Self::parse_with(raw.as_ref(), Some(dialect))
+    }
+
+    fn parse_with(raw: &str, dialect: Option<IdentifierDialect>) -> Result<Self, InvalidQualifiedTable> {
         let trimmed = raw.trim();
         let parts: Vec<&str> = trimmed.split('.').collect();
         let value = || String::from(trimmed);
+        let parse_table =
+            |raw: &str| dialect.map_or_else(|| TableName::parse(raw), |dialect| TableName::parse_for_dialect(raw, dialect));
+        let parse_dataset = |raw: &str| {
+            dialect.map_or_else(
+                || DatasetName::parse(raw),
+                |dialect| DatasetName::parse_for_dialect(raw, dialect),
+            )
+        };
         // Longest first, so the two-part and three-part arms read in the order a path is written.
         match *parts.as_slice() {
             [project, dataset, table] => Ok(Self::new(
                 Some(TableQualifier::in_project(
                     ProjectName::parse(project).map_err(|cause| InvalidQualifiedTable::Project { value: value(), cause })?,
-                    DatasetName::parse(dataset).map_err(|cause| InvalidQualifiedTable::Dataset { value: value(), cause })?,
+                    parse_dataset(dataset).map_err(|cause| InvalidQualifiedTable::Dataset { value: value(), cause })?,
                 )),
-                TableName::parse(table).map_err(|cause| InvalidQualifiedTable::Table { value: value(), cause })?,
+                parse_table(table).map_err(|cause| InvalidQualifiedTable::Table { value: value(), cause })?,
             )),
             [dataset, table] => Ok(Self::new(
                 Some(TableQualifier::in_dataset(
-                    DatasetName::parse(dataset).map_err(|cause| InvalidQualifiedTable::Dataset { value: value(), cause })?,
+                    parse_dataset(dataset).map_err(|cause| InvalidQualifiedTable::Dataset { value: value(), cause })?,
                 )),
-                TableName::parse(table).map_err(|cause| InvalidQualifiedTable::Table { value: value(), cause })?,
+                parse_table(table).map_err(|cause| InvalidQualifiedTable::Table { value: value(), cause })?,
             )),
             [table] => Ok(Self::new(
                 None,
-                TableName::parse(table).map_err(|cause| InvalidQualifiedTable::Table { value: value(), cause })?,
+                parse_table(table).map_err(|cause| InvalidQualifiedTable::Table { value: value(), cause })?,
             )),
             // Four parts or more. Nothing names a table that deep, and truncating would pick a table
             // the author did not write.
@@ -420,5 +449,7 @@ impl<'de> serde::Deserialize<'de> for QualifiedTable {
     }
 }
 
+#[cfg(test)]
+mod dialect_bound_cells;
 #[cfg(test)]
 mod tests;

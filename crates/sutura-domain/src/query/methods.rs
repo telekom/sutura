@@ -120,6 +120,7 @@ impl RefusalReason {
     /// from the variant.
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::MetadataOnlyModel { .. } => "metadata_only_model",
             Self::MetricUnknown { .. } => "metric_unknown",
             Self::TooManyMetrics { .. } => "too_many_metrics",
             Self::DuplicateMetricName { .. } => "duplicate_metric_name",

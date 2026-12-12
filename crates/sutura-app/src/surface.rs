@@ -82,6 +82,7 @@
 use std::sync::{Arc, PoisonError};
 
 use sutura_domain::audit::{AuditSink, CallRecord};
+use sutura_domain::catalog::DefinitionsByteBound;
 use sutura_domain::definitions::DefinitionDigest;
 use sutura_domain::identity::{CredentialBroker, RequestContext};
 use sutura_domain::pinned::{NotValidated, PinnedDefinitions, SemanticCatalog};
@@ -113,6 +114,30 @@ pub trait Surface: Send + Sync + 'static {
     /// It is the *validated* bundle: there is no accessor here for an unvalidated one, because a
     /// [`Surface`] cannot be built from one and [`Self::adopt`] stores only a validated one.
     fn definitions(&self) -> Arc<PinnedDefinitions>;
+
+    /// Searches catalog providers over the caller's scoped snapshot.
+    fn search_catalog(
+        &self,
+        _context: &RequestContext,
+        _can_run_sql: bool,
+        _request: &sutura_domain::catalog::CatalogSearchRequest,
+        _order: crate::catalog_search_merge::MergeOrder,
+        _catalogs: Option<&[String]>,
+        _after: Option<&str>,
+        _deadline: Deadline,
+    ) -> Result<crate::catalog_search::FederatedPage, crate::catalog_search::SearchError> {
+        Err(crate::catalog_search::SearchError::Unavailable)
+    }
+
+    /// Adopts definitions and their search registry together.
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: crate::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        drop(search);
+        self.adopt(next)
+    }
 
     /// Replaces the served bundle with a freshly loaded one, or says why it did not.
     ///
@@ -257,6 +282,32 @@ pub trait Surface: Send + Sync + 'static {
     fn worker_slots_wanted(&self) -> Option<&WorkerSlotsWanted> {
         None
     }
+
+    /// What the last catalog load dropped, by reason - `github.com/telekom/sutura#2138` part d.
+    /// **Default: empty.** A `Surface` with nothing to report (no catalog read yet, or an adapter
+    /// that never drops) answers [`sutura_domain::pinned::CatalogLoadStatus::default`]; [`LocalService`] is the one
+    /// implementor that overrides this with a value set at boot and refreshed on every reload.
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        sutura_domain::pinned::CatalogLoadStatus::default()
+    }
+
+    /// Records what a catalog load just dropped, replacing whatever this `Surface` reported before.
+    /// **Default: no-op** - the counterpart of [`Self::catalog_status`]'s empty default, for a
+    /// `Surface` with no backing store for it.
+    fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+        let _: sutura_domain::pinned::CatalogLoadStatus = status;
+    }
+
+    /// Each catalog's own model count and load status for a `Mixed` deployment - `#2142` follow-up.
+    /// **Default: empty.**
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        Vec::new()
+    }
+
+    /// Records what [`Self::per_catalog_status`] now returns. **Default: no-op.**
+    fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+        let _: Vec<sutura_domain::pinned::PerCatalogStatus> = status;
+    }
 }
 
 /// A typed error, owned, with its type erased and its `#[source]` chain intact.
@@ -364,19 +415,7 @@ pub enum SurfaceFailure {
     },
 }
 
-impl SurfaceFailure {
-    /// The variant's spelling, for the audit record.
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match *self {
-            Self::Compile { .. } => "compile",
-            Self::Warehouse { .. } => "warehouse",
-            Self::Broker { .. } => "broker",
-            Self::NotLinked { .. } => "not_linked",
-            Self::Miswired { .. } => "miswired",
-        }
-    }
-}
+mod failure;
 
 /// What a refresh did to the served bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,6 +505,12 @@ pub enum ServiceNotStarted {
     },
 }
 
+#[derive(Clone)]
+struct ServingSnapshot {
+    definitions: Validated<PinnedDefinitions>,
+    search: Option<Arc<crate::catalog_search::SearchRegistry>>,
+}
+
 /// The one implementation: a validated bundle, the data systems this process opened, and one audit
 /// sink, behind the ports.
 ///
@@ -501,7 +546,19 @@ pub struct LocalService<W, S, B, C> {
         clippy::disallowed_types,
         reason = "the read lock only clones one `Arc` and the write lock only stores one, and neither is held across an await point, so it cannot deadlock an executor - the argument `SpendLedger`'s std Mutex makes"
     )]
-    definitions: std::sync::RwLock<Validated<PinnedDefinitions>>,
+    definitions: std::sync::RwLock<ServingSnapshot>,
+    /// What the catalog load that built or last refreshed [`Self::definitions`] dropped -
+    /// `github.com/telekom/sutura#2138` part d. Same lock shape as `definitions` and the same
+    /// argument: a read only clones the small [`sutura_domain::pinned::CatalogLoadStatus`] value, a
+    /// write only replaces it, neither is held across an await point.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the read lock only clones one small value and the write lock only stores one, and neither is held across an await point - `definitions`'s own reason"
+    )]
+    catalog_status: std::sync::RwLock<sutura_domain::pinned::CatalogLoadStatus>,
+    /// Per-entry detail for a mixed-kind deployment - see [`Surface::per_catalog_status`].
+    #[expect(clippy::disallowed_types, reason = "mirrors `catalog_status` above")]
+    per_catalog_status: std::sync::RwLock<Vec<sutura_domain::pinned::PerCatalogStatus>>,
     warehouses: Warehouses<W>,
     /// Run over a refreshed bundle before its anchors; `None` where boot ran no pre-flight.
     adoption_gate: Option<AdoptionGate<W>>,
@@ -587,15 +644,25 @@ where
         K: SemanticCatalog,
         K::Error: Send + Sync,
     {
+        let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
         let mut bundles = Vec::with_capacity(catalogs.len());
+        let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
         for catalog in catalogs {
             let pinned = catalog
                 .load()
                 .map_err(|cause| ServiceNotStarted::Catalog { cause: Box::new(cause) })?;
+            status.merge(&catalog.load_status());
             bundles.push(pinned);
         }
-        let pinned = crate::assemble::assemble(&bundles).map_err(|cause| ServiceNotStarted::Composition { cause })?;
-        Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)
+        let pinned =
+            crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Composition { cause })?;
+        // `github.com/telekom/sutura#2142`: attached only here, after assembly held, rather than per
+        // catalog - the model count a dropped-everything load actually kept is a property of the
+        // composed bundle, not of any one contributor's own drop bookkeeping.
+        let status = status.with_model_count(pinned.definitions().models().len());
+        let service = Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)?;
+        *service.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+        Ok(service)
     }
 
     /// Starts from a composition already linked by the application's catalog assembler.
@@ -614,9 +681,18 @@ where
         // where this is narrower than that record asked for.
         let definitions = verify_and_validate(pinned, &warehouses).map_err(|cause| ServiceNotStarted::NotValidated { cause })?;
         #[expect(clippy::disallowed_types, reason = "see the field's own note")]
-        let definitions = std::sync::RwLock::new(definitions);
+        let definitions = std::sync::RwLock::new(ServingSnapshot {
+            definitions,
+            search: None,
+        });
+        #[expect(clippy::disallowed_types, reason = "see the field's own note")]
+        let catalog_status = std::sync::RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default());
+        #[expect(clippy::disallowed_types, reason = "see the field's own note")]
+        let per_catalog_status = std::sync::RwLock::new(Vec::new());
         Ok(Self {
             definitions,
+            catalog_status,
+            per_catalog_status,
             warehouses,
             adoption_gate: None,
             sink,
@@ -627,38 +703,6 @@ where
             ceilings: Ceilings::DEFAULT,
             run_sql: RunSqlScope::EVERY_OPEN_SOURCE,
         })
-    }
-
-    /// Replaces the spend ledger, for a composition root that read a configured per-replica
-    /// ceiling out of its settings.
-    ///
-    /// A setter rather than a constructor argument, so every existing caller of [`Self::start`] and
-    /// [`Self::start_composed`] - most of which configure no ceiling at all - keeps its original
-    /// argument list. `docs/adr/0030` is the record; `governance.per_replica_spend_ceiling` absent
-    /// is the state every one of those callers is already in.
-    #[must_use]
-    pub fn with_spend_ledger(mut self, spend_ledger: SpendLedger) -> Self {
-        self.spend_ledger = spend_ledger;
-        self
-    }
-
-    /// Replaces the ceilings, for a composition root that read them out of its settings - the `top`
-    /// one is `github.com/telekom/sutura#777`, the federated one `github.com/telekom/sutura#828`, the
-    /// source one `github.com/telekom/sutura#1532`. [`Self::with_spend_ledger`]'s reason applies
-    /// unchanged: every existing caller of [`Self::start`] and [`Self::start_composed`] keeps
-    /// [`Ceilings::DEFAULT`], the behaviour every deployment already had.
-    #[must_use]
-    pub const fn with_ceilings(mut self, ceilings: Ceilings) -> Self {
-        self.ceilings = ceilings;
-        self
-    }
-
-    /// Replaces the raw tool's scope, for a composition root that read `tools.run_sql` - every open
-    /// source, not federating, until it does.
-    #[must_use]
-    pub fn with_run_sql(mut self, run_sql: RunSqlScope) -> Self {
-        self.run_sql = run_sql;
-        self
     }
 
     /// Sets the pre-flight a refreshed bundle must pass before [`Surface::adopt`] validates it - the
@@ -681,31 +725,33 @@ where
     C: DrillAcrossCombiner + Send + Sync + 'static,
     C::Error: Send + Sync,
 {
+    fn search_catalog(
+        &self,
+        context: &RequestContext,
+        can_run_sql: bool,
+        request: &sutura_domain::catalog::CatalogSearchRequest,
+        order: crate::catalog_search_merge::MergeOrder,
+        catalogs: Option<&[String]>,
+        after: Option<&str>,
+        deadline: Deadline,
+    ) -> Result<crate::catalog_search::FederatedPage, crate::catalog_search::SearchError> {
+        self.search_catalog_impl(context, can_run_sql, request, order, catalogs, after, deadline)
+    }
+
     fn definitions(&self) -> Arc<PinnedDefinitions> {
         self.snapshot().share()
     }
 
     fn adopt(&self, next: PinnedDefinitions) -> Result<Adopted, NotAdopted> {
-        let current = self.snapshot();
-        let bundle_changed = next.digest() != current.get().digest();
-        if bundle_changed && let Some(gate) = &self.adoption_gate {
-            gate(&next, &self.warehouses).map_err(|cause| NotAdopted::Preflight { cause })?;
-        }
-        // The snapshot key is both digests; the schema set derives from the bundle's own column
-        // types, so a bundle that changes only a type still rotates it.
-        let schemas = pin_schemas(&next, &self.warehouses).map_err(|cause| NotAdopted::NotValidated { cause })?;
-        if !bundle_changed && schemas.digest() == current.schemas().digest() {
-            return Ok(Adopted::Unchanged);
-        }
-        let validated = validate_with(next, schemas, &self.warehouses).map_err(|cause| NotAdopted::NotValidated { cause })?;
-        let digest = validated.get().digest().clone();
-        // One poller calls this; a second concurrent caller would at worst store a bundle that is
-        // itself fully validated, last writer winning - never a partial one.
-        *self.definitions.write().unwrap_or_else(PoisonError::into_inner) = validated;
-        Ok(Adopted::Rotated {
-            previous: current.get().digest().clone(),
-            digest,
-        })
+        self.adopt_snapshot(next, None)
+    }
+
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: crate::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        self.adopt_snapshot(next, Some(search))
     }
 
     fn answer(&self, context: &RequestContext, query: &Query, deadline: Deadline) -> Result<ToolOutcome, SurfaceFailure> {
@@ -918,31 +964,27 @@ where
     fn worker_slots_wanted(&self) -> Option<&WorkerSlotsWanted> {
         self.combiner.worker_slots_wanted()
     }
-}
 
-impl<W, S, B, C> LocalService<W, S, B, C> {
-    /// The bundle being served at this instant, as the proof that it was validated.
-    ///
-    /// The read lock covers one `Arc` clone and is released before this returns, so no caller holds
-    /// it across a question or an `.await`. A poisoned lock is still read: the only code that runs
-    /// under the write lock is one assignment of an already-built value, so what it guards is always
-    /// a whole bundle whether or not a writer panicked.
-    fn snapshot(&self) -> Validated<PinnedDefinitions> {
-        self.definitions.read().unwrap_or_else(PoisonError::into_inner).clone()
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+        *self.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+    }
+
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.per_catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+        *self.per_catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
     }
 }
 
-impl<W, S, B, C> core::fmt::Debug for LocalService<W, S, B, C> {
-    /// Hand-written because a warehouse adapter need not be `Debug`, and because printing a bundle
-    /// into a log is a page of definitions for no benefit. The digest identifies it.
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let snapshot = self.snapshot();
-        f.debug_struct("LocalService")
-            .field("definition_version", &snapshot.get().version())
-            .field("definition_digest", &snapshot.get().digest())
-            .finish_non_exhaustive()
-    }
-}
+mod search;
+
+mod debug;
 
 #[cfg(test)]
 mod tests;

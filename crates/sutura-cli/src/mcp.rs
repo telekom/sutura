@@ -489,9 +489,16 @@ mod tests {
             // Both tools, in the declared order, over the wire.
             let tools = client.list_all_tools().await.expect("tools/list answers");
             let advertised: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-            // `RunRemoteLeg` excluded: the node-to-node channel, never a tool any surface advertises.
+            // `RunRemoteLeg` excluded: the node-to-node channel, never a tool any surface
+            // advertises. `DescribeCatalogStatusDetail` (`telekom/sutura#2138` part d) excluded
+            // too: an operator surface read over HTTP, never advertised to an agent.
             let expected: Vec<&str> = sutura_app::Capability::every()
-                .filter(|capability| *capability != sutura_app::Capability::RunRemoteLeg)
+                .filter(|capability| {
+                    !matches!(
+                        capability,
+                        sutura_app::Capability::RunRemoteLeg | sutura_app::Capability::DescribeCatalogStatusDetail
+                    )
+                })
                 .map(sutura_app::Capability::id)
                 .collect();
             assert_eq!(advertised, expected, "{advertised:?}");
@@ -796,9 +803,16 @@ mod tests {
             .await;
             let tools = client.list_all_tools().await.expect("tools/list answers");
             let advertised: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-            // `RunRemoteLeg` excluded: the node-to-node channel, never a tool any surface advertises.
+            // `RunRemoteLeg` excluded: the node-to-node channel, never a tool any surface
+            // advertises. `DescribeCatalogStatusDetail` (`telekom/sutura#2138` part d) excluded
+            // too: an operator surface read over HTTP, never advertised to an agent.
             let expected: Vec<&str> = sutura_app::Capability::every()
-                .filter(|capability| *capability != sutura_app::Capability::RunRemoteLeg)
+                .filter(|capability| {
+                    !matches!(
+                        capability,
+                        sutura_app::Capability::RunRemoteLeg | sutura_app::Capability::DescribeCatalogStatusDetail
+                    )
+                })
                 .map(sutura_app::Capability::id)
                 .collect();
             assert_eq!(advertised, expected, "{advertised:?}");

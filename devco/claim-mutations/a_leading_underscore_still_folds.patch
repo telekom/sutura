@@ -1,0 +1,16 @@
+diff --git a/crates/sutura-catalog-rdbms/src/oracle_reader.rs b/crates/sutura-catalog-rdbms/src/oracle_reader.rs
+index 96091f1a4..bbc648c3b 100644
+--- a/crates/sutura-catalog-rdbms/src/oracle_reader.rs
++++ b/crates/sutura-catalog-rdbms/src/oracle_reader.rs
+@@ -404,7 +404,10 @@ fn assemble(
+ /// created quoted, so it is kept verbatim. An embedded `"` is doubled, so the quoting holds for
+ /// any input.
+ fn quoted(identifier: &str) -> String {
+-    let unquoted = !identifier.is_empty()
++    let unquoted = identifier
++        .chars()
++        .next()
++        .is_some_and(|first| first.is_ascii_alphabetic())
+         && identifier
+             .chars()
+             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '#'));

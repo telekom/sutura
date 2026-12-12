@@ -85,6 +85,7 @@ pub(crate) fn refused(reason: &RefusalReason) -> (StatusCode, RefusalBody) {
     // cannot drift from the agent surface. The match below decides the status and the sentence only.
     let code = reason.code();
     let (status, detail) = match *reason {
+        RefusalReason::MetadataOnlyModel { ref metric } => sentences::metadata_only_model(metric),
         // 404. The name does not resolve in this snapshot, which is the plainest thing a status can
         // say. `definition_version` on an answer is what makes "in this snapshot" the honest
         // qualifier: the same name against a later bundle is a different question.
@@ -491,6 +492,7 @@ pub(crate) const fn retry_after(reason: &RefusalReason) -> Option<u64> {
     match *reason {
         RefusalReason::BudgetExhausted { reset_after_seconds } => Some(reset_after_seconds),
         RefusalReason::MetricUnknown { .. }
+        | RefusalReason::MetadataOnlyModel { .. }
         | RefusalReason::TooManyMetrics { .. }
         | RefusalReason::DimensionNotConformed { .. }
         | RefusalReason::QuestionNeedsTooManyLegs { .. }

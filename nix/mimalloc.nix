@@ -37,7 +37,7 @@ let
   # because 3.5.0 redefined `MI_SECURE=4` to mean level 3 and moved byte-precise
   # buffer-overflow checking to level 5; without it a `secure level: 4` line would be
   # quietly weaker than the one it replaces. See issue #5.
-  mimallocVersion = "3.7.0";
+  mimallocVersion = "3.7.2";
   mimallocFor = { targetPkgs, optLevel, isMusl }:
     let
       # ARMv8.3 FLOOR for the aarch64 targets, deliberately. The pinned mimalloc gains from
@@ -59,14 +59,14 @@ let
       src = pkgs.fetchurl {
         name = "mimalloc-${mimallocVersion}.tar.gz";
         url = "https://codeload.github.com/microsoft/mimalloc/tar.gz/refs/tags/v${mimallocVersion}";
-        sha256 = "1b8653b9ff9b841a97f2c50fd996e89e1a0cb712c3c5b0980ef16a027eb7acf8";
+        sha256 = "17dc88504eeb6afd06608fb3ee9ded73e1b482a8a606fbccf195a0fd3200b7eb";
       };
       dontConfigure = true;
       # Matches cc-rs, which sets it for the same reason: a timestamp in the archive
       # would make the output differ between builds.
       env.ZERO_AR_DATE = "1";
       # GUARD-PAGE SAMPLING (MI_GUARDED) IS COMPILED IN, DORMANT BY DEFAULT. Its own gate in
-      # `include/mimalloc/types.h` needs `MI_DEBUG && !defined(NDEBUG)`, which this release
+      # `include/mimalloc/config.h:91-92` needs `MI_DEBUG && !defined(NDEBUG)`, which this release
       # build never has, so `-DMI_GUARDED=1` below OVERRIDES that gate rather than satisfying
       # it - the same override `build.rs` makes. Upstream's own design is that guarded mode
       # with no ACTIVE guard page costs close to nothing next to plain release mode, which is

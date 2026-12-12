@@ -29,15 +29,18 @@
 //! `crate::definitions` says what the twelve allowlisted crates bought, and `crate::pinned::manifest`
 //! is the fourth piece of content that made the digest cover the composition.
 
+mod load_status;
 pub mod manifest;
 mod not_validated;
 mod version;
 pub mod view;
 
+pub use load_status::{CatalogLoadStatus, MERGED_OFFENDER_LIMIT_PER_REASON, PerCatalogStatus, SkippedElement};
+
 use std::collections::BTreeMap;
 
 use crate::capabilities::MetadataCapabilities;
-use crate::catalog::{Anchor, Definitions, Metric};
+use crate::catalog::{Anchor, Definitions, DefinitionsByteBound, Metric};
 use crate::definitions::{DefinitionDigest, NotDigestible};
 use crate::knowledge::Knowledge;
 use crate::model::{MetricName, SourceName};
@@ -658,7 +661,10 @@ impl AnchorReport {
         &self.checks
     }
 
-    /// Whether this report shows every anchor `pinned` declares having matched.
+    /// Whether every executable anchor in `pinned` matched.
+    ///
+    /// The compiler can refuse a discovery-only metric before any source is reached. The report
+    /// keeps that refusal as an unchecked anchor, but it does not prevent serving discovery.
     ///
     /// The rule, with no proof attached. It returns `Result<(), NotValidated>` rather than a
     /// validated bundle on purpose: this crate cannot tell whether the checks in the report ever
@@ -688,6 +694,12 @@ impl AnchorReport {
                         actual: actual.clone(),
                     });
                 }
+                Some(AnchorCheck::NotExecuted {
+                    reason:
+                        NotExecutedReason::Refused {
+                            reason: crate::query::RefusalReason::MetadataOnlyModel { metric: refused },
+                        },
+                }) if refused == metric => {}
                 Some(AnchorCheck::NotExecuted { reason }) => {
                     return Err(NotValidated::AnchorNotExecuted {
                         metric: metric.clone(),
@@ -908,6 +920,34 @@ pub trait SemanticCatalog {
 
     /// Reads the whole catalog and pins it.
     fn load(&self) -> Result<PinnedDefinitions, Self::Error>;
+
+    /// The `catalogs[].max_definitions_bytes` this instance was opened with, or
+    /// [`DefinitionsByteBound::default`] for an adapter that does not model one (every fake in a
+    /// test, and an adapter with nothing left to compose) - `github.com/telekom/sutura#2071`.
+    ///
+    /// A **default method, not required like [`Self::KIND`] and [`Self::capabilities`] above**:
+    /// those two are facts about what was linked, true of every instance alike; this is a
+    /// per-instance declaration the eight catalog adapters already carry as a field, and a test
+    /// fake gains nothing from restating it. A composer sums every contributor's own value, capped
+    /// at [`crate::catalog::DEFINITIONS_BYTES_CEILING`], so the merged bundle is checked against
+    /// what was actually declared rather than silently falling back to one contributor's bound.
+    fn definitions_bound(&self) -> DefinitionsByteBound {
+        DefinitionsByteBound::default()
+    }
+
+    /// How many elements the last [`Self::load`] dropped, by reason - `github.com/telekom/sutura#2138`
+    /// part d. A status route or an MCP `describe_catalog` surface is a reader of this, not a second
+    /// bookkeeping path: it calls this method rather than re-deriving a count from the returned
+    /// [`PinnedDefinitions`], which has already thrown per-contributor identity away.
+    ///
+    /// **Default method, empty.** An adapter that drops nothing - because it has no concept of a
+    /// drop, or because it is `strict` and refuses instead of dropping - reports the same
+    /// [`CatalogLoadStatus::default`] as one that loaded cleanly; the two are not told apart here,
+    /// because neither carries anything a caller could act on differently. An adapter that *can*
+    /// drop overrides this to read back whatever it recorded during [`Self::load`].
+    fn load_status(&self) -> CatalogLoadStatus {
+        CatalogLoadStatus::default()
+    }
 }
 
 #[cfg(test)]

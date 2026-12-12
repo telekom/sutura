@@ -352,6 +352,14 @@ where
     accepted
 }
 
+/// Keep `ObjectKey` on the same generated input corpus without exposing its generator to other tests.
+pub(super) fn object_key_survives_the_serialization_corpus() {
+    let all = candidates();
+    let checked = survives("ObjectKey", |raw| crate::model::ObjectKey::parse(raw).ok(), &all);
+    assert_eq!(all.len(), 4_676, "the generated space has changed");
+    assert_eq!(checked, 3_409, "the object-key accept set has changed");
+}
+
 /// **The property, asked of every parsed newtype whose serialized form the digest is taken over.**
 ///
 /// One row per type rather than a loop, because the rows are twenty-three different types and Rust has
@@ -397,7 +405,11 @@ fn a_parsed_value_serializes_the_way_it_came_and_reparses_unchanged() {
         "the generated space is not the one this test was measured on"
     );
     assert_eq!(
-        checked, 23_587,
+        // `ColumnName`'s wider grammar accepts far more of the generated space than a strict
+        // identifier does, but still refuses surrounding whitespace and the explicit
+        // `FORBIDDEN_COLUMN_RANGES` table - measured, not assumed.
+        checked,
+        24_167,
         "a different number of generated values parsed than this test was measured on, so some parser's accept set moved"
     );
 }

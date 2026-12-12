@@ -88,6 +88,10 @@ pub(super) fn batches(batches: ResultBatches) -> Result<ResultBatches, PostgresE
 
 /// The result as domain rows, every `NUMERIC` cell read exactly.
 pub(super) fn rows(batches: &ResultBatches) -> Result<RowSet, PostgresError> {
+    planned_rows(batches, &[])
+}
+
+pub(super) fn planned_rows(batches: &ResultBatches, exact_numeric: &[usize]) -> Result<RowSet, PostgresError> {
     let numeric = numeric_columns(batches);
     let read = batches.to_rows().map_err(refusal)?;
     if numeric.is_empty() {
@@ -97,7 +101,13 @@ pub(super) fn rows(batches: &ResultBatches) -> Result<RowSet, PostgresError> {
     for row in &mut rows {
         for &index in &numeric {
             if let (Some(cell), Some(label)) = (row.get_mut(index), columns.get(index)) {
-                *cell = numeric_cell(core::mem::replace(cell, Value::Null), label)?;
+                if exact_numeric.contains(&index) {
+                    if let Value::Text(value) = cell {
+                        validate_numeric(value, label)?;
+                    }
+                } else {
+                    *cell = numeric_cell(core::mem::replace(cell, Value::Null), label)?;
+                }
             }
         }
     }
@@ -143,13 +153,18 @@ fn numeric_cell(cell: Value, label: &str) -> Result<Value, PostgresError> {
     let Value::Text(text) = cell else {
         return Ok(cell);
     };
-    if matches!(text.as_str(), "nan" | "inf" | "-inf") {
+    validate_numeric(&text, label)?;
+    Ok(text.parse::<i64>().map_or(Value::Text(text), Value::Integer))
+}
+
+fn validate_numeric(text: &str, label: &str) -> Result<(), PostgresError> {
+    if matches!(text, "nan" | "inf" | "-inf") {
         return Err(PostgresError::NotFinite {
-            column: String::from(label),
+            column: label.to_owned(),
             cause: NotFinite::NotANumber,
         });
     }
-    Ok(text.parse::<i64>().map_or_else(|_| Value::Text(text), Value::Integer))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -188,6 +203,19 @@ mod tests {
             open_for(Duration::from_secs(60)),
         )
         .expect("a certified stream reads")
+    }
+
+    #[test]
+    fn only_planned_exact_numeric_ordinals_keep_scale_zero_text() {
+        let tagged = batch_of(vec!["1"], true);
+        let schema = Arc::new(Schema::new(vec![
+            tagged.schema().field(0).clone().with_name("declared_numeric"),
+            tagged.schema().field(0).clone().with_name("integer_sum"),
+        ]));
+        let array = tagged.column(0);
+        let batch = RecordBatch::try_new(schema, vec![Arc::clone(array), Arc::clone(array)]).expect("two numeric results");
+        let rows = super::planned_rows(&answered(batch), &[0]).expect("the planned result reads");
+        assert_eq!(rows.rows(), [vec![Value::Text(String::from("1")), Value::Integer(1)]]);
     }
 
     #[test]

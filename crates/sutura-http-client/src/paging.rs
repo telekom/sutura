@@ -31,16 +31,21 @@ pub enum InvalidPageLimits {
 pub struct PageLimits {
     page_size: usize,
     max_entities: usize,
+    max_consecutive_empty: usize,
 }
 
 impl PageLimits {
     /// [`DEFAULT_PAGE_SIZE`] and [`DEFAULT_MAX_ENTITIES`]; a `const` so a `const fn` constructor can hold it.
+    /// Allows no consecutive empty pages: a page with a live cursor and no entity is refused the
+    /// first time, unless [`Self::with_max_consecutive_empty`] raises the allowance.
     pub const DEFAULT: Self = Self {
         page_size: DEFAULT_PAGE_SIZE,
         max_entities: DEFAULT_MAX_ENTITIES,
+        max_consecutive_empty: 0,
     };
 
-    /// Parses a page size and an entity bound, refusing either at zero.
+    /// Parses a page size and an entity bound, refusing either at zero. The consecutive-empty
+    /// allowance starts at zero; raise it with [`Self::with_max_consecutive_empty`].
     pub const fn parse(page_size: usize, max_entities: usize) -> Result<Self, InvalidPageLimits> {
         if page_size == 0 {
             return Err(InvalidPageLimits::Zero { what: "page size" });
@@ -48,7 +53,19 @@ impl PageLimits {
         if max_entities == 0 {
             return Err(InvalidPageLimits::Zero { what: "entity bound" });
         }
-        Ok(Self { page_size, max_entities })
+        Ok(Self {
+            page_size,
+            max_entities,
+            max_consecutive_empty: 0,
+        })
+    }
+
+    /// Raises how many consecutive pages with no entity and a live cursor a [`Pager`] allows
+    /// before refusing [`PagingRefusal::NoProgress`]. Zero (the default) refuses the first one.
+    #[must_use]
+    pub const fn with_max_consecutive_empty(mut self, max_consecutive_empty: usize) -> Self {
+        self.max_consecutive_empty = max_consecutive_empty;
+        self
     }
 
     #[inline]
@@ -62,6 +79,12 @@ impl PageLimits {
     pub const fn max_entities(self) -> usize {
         self.max_entities
     }
+
+    #[inline]
+    #[must_use]
+    pub const fn max_consecutive_empty(self) -> usize {
+        self.max_consecutive_empty
+    }
 }
 
 impl Default for PageLimits {
@@ -70,14 +93,24 @@ impl Default for PageLimits {
     }
 }
 
+/// A reader's suggested [`PageLimits::with_max_consecutive_empty`] for a scroll that returns
+/// empty pages for entities that lack a requested aspect, rather than skipping them server-side.
+///
+/// `DataHub`'s aspect-filtered `OpenAPI` scroll is the one reader in this workspace that opts
+/// into this: its own pages advance the cursor past non-matching entities, so a run of empty
+/// pages there is routine rather than a sign the service is stalled. A reader that does not share
+/// that shape keeps [`PageLimits::DEFAULT`]'s zero allowance, refusing the first such page.
+pub const MAX_CONSECUTIVE_EMPTY: usize = 1_000;
+
 /// Why a paged read was refused. Never carries a cursor: it is endpoint-owned text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PagingRefusal {
     /// The service handed back a cursor it had already handed back, so following it never ends.
     #[error("the service repeated a cursor it had already given")]
     RepeatedCursor,
-    /// A page held no entity and still reported more, so following it never ends.
-    #[error("a page held no entity while it reported more")]
+    /// More pages in a row held no entity while still reporting more than the reader's
+    /// [`PageLimits::max_consecutive_empty`] allows, so the service appears stalled.
+    #[error("more consecutive pages held no entity while they reported more than this read allows")]
     NoProgress,
     /// The entities read passed the bound on one entity kind.
     #[error("more than the {max}-entity bound on one entity kind was read")]
@@ -112,6 +145,7 @@ pub struct Pager {
     cursor: Option<String>,
     followed: HashSet<String>,
     read: usize,
+    consecutive_empty: usize,
 }
 
 impl Pager {
@@ -122,6 +156,7 @@ impl Pager {
             cursor: None,
             followed: HashSet::new(),
             read: 0,
+            consecutive_empty: 0,
         }
     }
 
@@ -137,6 +172,10 @@ impl Pager {
     }
 
     /// Accounts for one page. `Ok(true)` asks for [`Self::cursor`] next, `Ok(false)` ends the list.
+    ///
+    /// Empty pages with a live cursor are allowed up to the reader's own
+    /// [`PageLimits::max_consecutive_empty`] in a row (zero by default: the first one is refused).
+    /// The count resets on any page that carries entities.
     ///
     /// # Errors
     ///
@@ -155,7 +194,12 @@ impl Pager {
             };
         };
         if page.returned == 0 {
-            return Err(PagingRefusal::NoProgress);
+            self.consecutive_empty = self.consecutive_empty.saturating_add(1);
+            if self.consecutive_empty > self.limits.max_consecutive_empty() {
+                return Err(PagingRefusal::NoProgress);
+            }
+        } else {
+            self.consecutive_empty = 0;
         }
         if self.cursor.as_deref() == Some(next) || self.followed.contains(next) {
             return Err(PagingRefusal::RepeatedCursor);
@@ -169,7 +213,7 @@ impl Pager {
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidPageLimits, PageLimits, PageReport, Pager, PagingRefusal};
+    use super::{InvalidPageLimits, MAX_CONSECUTIVE_EMPTY, PageLimits, PageReport, Pager, PagingRefusal};
 
     fn limits(page_size: usize, max_entities: usize) -> PageLimits {
         PageLimits::parse(page_size, max_entities).expect("a nonzero page size and bound parse")
@@ -217,13 +261,70 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_page_that_reports_more_is_refused_and_an_empty_last_page_is_not() {
-        let mut more = Pager::new(limits(2, 10));
-        assert_eq!(more.advance(page(0, Some("a"), None)), Err(PagingRefusal::NoProgress));
+    fn the_default_allowance_is_zero_and_refuses_the_first_empty_page_with_a_live_cursor() {
+        let mut pager = Pager::new(limits(2, 10));
+        assert_eq!(pager.advance(page(2, Some("a"), None)), Ok(true));
+        assert_eq!(pager.advance(page(0, Some("b"), None)), Err(PagingRefusal::NoProgress));
+    }
 
-        let mut last = Pager::new(limits(2, 10));
+    #[test]
+    fn empty_pages_that_report_more_are_allowed_up_to_a_raised_limit_and_an_empty_last_page_is_not_refused() {
+        // Supersedes `an_empty_page_that_reports_more_is_refused_and_an_empty_last_page_is_not`:
+        // that test pinned the OLD behaviour (every reader refused the first empty page with a live
+        // cursor). This change makes the allowance a per-reader `PageLimits::max_consecutive_empty`
+        // (zero by default, so that old behaviour still holds unless a reader raises it) - see this
+        // commit's `Weakens-Test:` trailer. `DataHub`'s aspect-filtered scroll is the one reader that
+        // raises it (via the named `MAX_CONSECUTIVE_EMPTY`, exercised below), because it can return
+        // many consecutive empty pages: entities that lack the requested aspect are skipped but
+        // still consume a cursor position.
+        let raised = limits(2, 10).with_max_consecutive_empty(3);
+
+        // Fewer than the limit: each advances the cursor and continues.
+        let mut sliding = Pager::new(raised);
+        let cursors: Vec<String> = (0..3).map(|i| format!("skip-{i}")).collect();
+        for (i, cursor) in cursors.iter().enumerate() {
+            assert_eq!(
+                sliding.advance(page(0, Some(cursor), None)),
+                Ok(true),
+                "empty page {i} should be allowed"
+            );
+        }
+        // One past the limit: refused.
+        assert_eq!(
+            sliding.advance(page(0, Some("overflow"), None)),
+            Err(PagingRefusal::NoProgress)
+        );
+
+        // A non-empty page resets the counter so a new run of empties is allowed.
+        let mut resetting = Pager::new(limits(2, 100).with_max_consecutive_empty(3));
+        let pre: Vec<String> = (0..3).map(|i| format!("pre-{i}")).collect();
+        for cursor in &pre {
+            assert_eq!(resetting.advance(page(0, Some(cursor), None)), Ok(true));
+        }
+        assert_eq!(resetting.advance(page(1, Some("real"), None)), Ok(true)); // resets counter
+        let post: Vec<String> = (0..3).map(|i| format!("post-{i}")).collect();
+        for (i, cursor) in post.iter().enumerate() {
+            assert_eq!(
+                resetting.advance(page(0, Some(cursor), None)),
+                Ok(true),
+                "post-reset empty page {i} should be allowed"
+            );
+        }
+
+        // An empty LAST page (no cursor) is still not refused.
+        let mut last = Pager::new(raised);
         assert_eq!(last.advance(page(2, Some("a"), None)), Ok(true));
         assert_eq!(last.advance(page(0, None, None)), Ok(false));
+    }
+
+    #[test]
+    fn the_named_datahub_allowance_admits_its_full_count_and_refuses_one_more() {
+        let mut pager = Pager::new(limits(2, 10).with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY));
+        let cursors: Vec<String> = (0..MAX_CONSECUTIVE_EMPTY).map(|i| format!("skip-{i}")).collect();
+        for cursor in &cursors {
+            assert_eq!(pager.advance(page(0, Some(cursor), None)), Ok(true));
+        }
+        assert_eq!(pager.advance(page(0, Some("overflow"), None)), Err(PagingRefusal::NoProgress));
     }
 
     #[test]

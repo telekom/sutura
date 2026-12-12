@@ -37,7 +37,7 @@ fn the_falsifier_seed_leaves_w10_as_the_one_uncovered_variant() {
     drop(std::fs::remove_dir_all(&tree));
 
     let raw_uncovered = "W10: no test names it and no snapshot records it";
-    let raw_floor = "10 variant(s) with evidence plus 0 excused does not account for the 11 RawRefusalReason declares";
+    let raw_floor = "11 variant(s) with evidence plus 0 excused does not account for the 12 RawRefusalReason declares";
     let tls_uncovered = "T6: no test names it and no snapshot records it";
     let tls_floor = "7 variant(s) with evidence plus 0 excused does not account for the 8 TlsNotUsable declares";
     assert!(

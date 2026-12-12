@@ -153,10 +153,12 @@ impl InboundVerifier {
             VerifierPolicy::Jwt(identity) => identity.requirement().issuer(),
         }
     }
+    /// `None` only for [`VerifierPolicy::Jwt`] configured with the request-path alternative to
+    /// `transit_audience` - see [`super::TokenRequirement::audience`].
     #[must_use]
-    pub const fn audience(&self) -> &super::TokenAudience {
+    pub const fn audience(&self) -> Option<&super::TokenAudience> {
         match &self.policy {
-            VerifierPolicy::Google(google) => google.client(),
+            VerifierPolicy::Google(google) => Some(google.client()),
             VerifierPolicy::Jwt(identity) => identity.requirement().audience(),
         }
     }
@@ -175,6 +177,25 @@ impl InboundVerifier {
     #[must_use]
     pub fn requirement(&self) -> Option<TokenRequirement<'_>> {
         self.identity().map(InboundIdentity::requirement)
+    }
+
+    /// `direct`: the id of the `behind-gateway` entry this verifier also requires an assertion from,
+    /// if it was declared paired - `github.com/telekom/sutura#2089`.
+    #[must_use]
+    pub fn requires_gateway(&self) -> Option<&VerifierId> {
+        match self.identity()? {
+            InboundIdentity::Direct { pairing, .. } => pairing.as_ref().map(super::GatewayPairing::requires_gateway),
+            InboundIdentity::BehindGateway { .. } => None,
+        }
+    }
+
+    /// `direct`: the header a paired caller token arrives in, if it was declared paired.
+    #[must_use]
+    pub fn token_header(&self) -> Option<&super::ProofHeader> {
+        match self.identity()? {
+            InboundIdentity::Direct { pairing, .. } => pairing.as_ref().map(super::GatewayPairing::header),
+            InboundIdentity::BehindGateway { .. } => None,
+        }
     }
 }
 

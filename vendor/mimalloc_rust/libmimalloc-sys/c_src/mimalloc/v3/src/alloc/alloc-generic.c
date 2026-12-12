@@ -177,6 +177,11 @@ static mi_decl_noinline mi_page_t* mi_page_queue_find_free_ex(mi_theap_t* theap,
 
   if (page == NULL) {
     _mi_theap_collect_retired(theap, false); // perhaps make a page available
+    if (first_try && !theap->allow_page_abandon && pq->last != NULL && mi_page_immediate_available(pq->last)) {
+      // a full page was revived by cross-thread frees and appended to this queue: reuse it before taking a fresh page
+      page = mi_page_queue_find_free_ex(theap, pq, false);
+      if (page != NULL) return page;
+    }
     page = _mi_page_fresh(theap, pq);
     mi_assert_internal(page == NULL || mi_page_immediate_available(page));
     if (page == NULL && first_try) {
@@ -205,8 +210,8 @@ static inline mi_page_t* mi_page_queue_lookup_free_first(mi_theap_t* theap, mi_p
   mi_page_t* page = pq->first;
   if mi_likely(page!=NULL && mi_page_free_quick_collect(page)) {
     // fast path
-    #if MI_SECURE_RANDOM_EXTEND  // in secure mode, we extend half the time to increase randomness
-    if (page->capacity < page->reserved && ((_mi_theap_random_next(theap) & 1) == 1)) {
+    #if MI_SECURE_RANDOM_EXTEND  // in secure mode, we extend half the time to increase randomness (but only if at least half used to limit the working set)
+    if (page->capacity < page->reserved && mi_page_used(page) >= page->capacity/2 && ((_mi_theap_random_next(theap) & 1) == 1)) {
       (void)_mi_page_extend_free(theap, page);  // ok if this fails
       mi_assert_internal(mi_page_immediate_available(page));
     }
@@ -316,15 +321,16 @@ static mi_page_t* mi_find_page(mi_theap_t* theap, size_t size, size_t huge_align
 ----------------------------------------------------------- */
 
 // The handler and argument are stored in the sealed process data (see `heap/process.h`).
+// Not called from within another user callback, nor for detached theaps (as those share a tld and allocate under a lock).
 void _mi_deferred_free(mi_theap_t* theap, bool force) {
   theap->heartbeat++;
   const mi_process_sealed_t* const sealed = mi_process_get_sealed();
-  if (mi_atomic_load_ptr_relaxed(void,&sealed->deferred_free) != NULL && !theap->tld->recurse) {
-    theap->tld->recurse = true;
+  if (mi_atomic_load_ptr_relaxed(void,&sealed->deferred_free) != NULL && theap->tld->recurse==0 && !theap->is_detached) {
+    theap->tld->recurse++;
     void* arg;
     mi_deferred_free_fun* const fun = (mi_deferred_free_fun*)_mi_process_get_callback(&sealed->deferred_free, &sealed->deferred_arg, &arg);
     if (fun != NULL) { fun(force, theap->heartbeat, arg); }
-    theap->tld->recurse = false;
+    theap->tld->recurse--;
   }
 }
 
@@ -410,7 +416,7 @@ static bool mi_malloc_generic_check_size(size_t size) {
 }
 
 // Allocate from a page of the right size (without sampling)
-static void* mi_malloc_generic_from_page(mi_theap_t* theap, size_t size, bool zero, size_t huge_alignment, mi_page_t** ppage, size_t sample_countdown_adjust)
+static mi_decl_func_align void* mi_malloc_generic_from_page(mi_theap_t* theap, size_t size, bool zero, size_t huge_alignment, mi_page_t** ppage, size_t sample_countdown_adjust)
 {
   // find (or allocate) a page of the right size
   mi_page_t* page = mi_find_page(theap, size, huge_alignment);
@@ -472,15 +478,11 @@ static mi_decl_noinline void* mi_malloc_generic_sample(mi_theap_t* theap, size_t
 }
 
 // Allocate on a thread after `mi_thread_done` (for example in thread-local destructors)
-// using meta-data allocation (instead of re-initializing the thread which could leak).
-// Note: `size` includes `MI_PADDING_SIZE` and the allocation is always zero'd.
-static mi_decl_noinline void* mi_malloc_generic_thread_done(size_t size, size_t huge_alignment, mi_page_t** ppage)
+// using the detached theap (instead of re-initializing the thread which could leak).
+// Note: `size` includes `MI_PADDING_SIZE`.
+static mi_decl_noinline void* mi_malloc_generic_thread_done(size_t size, bool zero, size_t huge_alignment, mi_page_t** ppage)
 {
-  mi_subproc_t* const subproc = _mi_subproc();
-  const size_t req_size = size - MI_PADDING_SIZE;
-  void* const p = (huge_alignment==0 ? _mi_meta_zalloc(subproc, req_size, NULL) : _mi_meta_zalloc_aligned(subproc, req_size, huge_alignment, NULL));
-  if (p!=NULL && ppage!=NULL) { *ppage = mi_ptr_page(p); }
-  return p;
+  return _mi_detached_malloc(_mi_subproc(), size - MI_PADDING_SIZE, zero, huge_alignment, ppage);
 }
 
 // The unavailable theap is either the default theap of a done thread, or signifies that
@@ -492,7 +494,7 @@ static bool mi_theap_is_thread_done(const mi_theap_t* theap) {
 static inline void* mi_malloc_generic_fallback_ex(mi_theap_t* theap, size_t size, bool zero, size_t huge_alignment, mi_page_t** ppage)
 {
   if mi_unlikely(mi_theap_is_thread_done(theap)) {
-    return mi_malloc_generic_thread_done(size, huge_alignment, ppage);
+    return mi_malloc_generic_thread_done(size, zero, huge_alignment, ppage);
   }
 
   // initialize if necessary
@@ -515,7 +517,7 @@ static inline void* mi_malloc_generic_fallback_ex(mi_theap_t* theap, size_t size
 // Every failing allocation that reaches the generic path ends here (or in `_mi_theap_malloc_sampled`).
 // We always set `errno` to `ENOMEM` (as required by POSIX), independent of the error code passed to
 // the error handler (which may be more specific, like `EOVERFLOW`).
-static mi_decl_noinline void* mi_malloc_generic_fallback(mi_theap_t* theap, size_t size, bool zero, size_t huge_alignment, mi_page_t** ppage)
+static mi_decl_func_align mi_decl_noinline void* mi_malloc_generic_fallback(mi_theap_t* theap, size_t size, bool zero, size_t huge_alignment, mi_page_t** ppage)
 {
   void* const p = mi_malloc_generic_fallback_ex(theap, size, zero, huge_alignment, ppage);
   if mi_unlikely(p==NULL) { errno = ENOMEM; }
@@ -529,7 +531,7 @@ static mi_decl_noinline void* mi_malloc_generic_fallback(mi_theap_t* theap, size
 // very large requested alignments in which case we use a huge singleton page.
 // Note: we put `bool zero, size_t huge_alignment` into one parameter (with zero in bit 0)
 // to use 4 parameters which compiles better on msvc for the malloc fast path.
-mi_decl_restrict void* _mi_malloc_generic(mi_theap_t* theap, size_t size, size_t zero_huge_alignment, mi_page_t** ppage) mi_attr_noexcept
+mi_decl_func_align mi_decl_restrict void* _mi_malloc_generic(mi_theap_t* theap, size_t size, size_t zero_huge_alignment, mi_page_t** ppage) mi_attr_noexcept
 {
   #if !MI_THEAP_INITASNULL
   mi_assert_internal(theap != NULL);
@@ -570,7 +572,7 @@ mi_decl_restrict void* _mi_malloc_generic(mi_theap_t* theap, size_t size, size_t
 mi_decl_restrict void* _mi_malloc_generic_no_sample(mi_theap_t* theap, size_t size, bool zero, mi_page_t** ppage) mi_attr_noexcept
 {
   if mi_unlikely(mi_theap_is_thread_done(theap)) {
-    return mi_malloc_generic_thread_done(size, 0, ppage);
+    return mi_malloc_generic_thread_done(size, zero, 0, ppage);
   }
   // do the admin first as it can update the sample rate; we never call it (or the sampling path) recursively here
   theap = mi_malloc_generic_admin(theap);

@@ -21,7 +21,7 @@ pub enum TypeDialect {
     Oracle,
 }
 
-/// An explicitly selected exact representation for an unbounded Oracle NUMBER.
+/// An explicitly selected exact representation for an unbounded numeric type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnboundedNumber {
     Utf8,
@@ -56,7 +56,11 @@ impl TypeDialect {
     /// The source's declared unbounded NUMBER policy; absence never chooses a numeric approximation.
     #[must_use]
     pub fn arrow_with_unbounded_number(self, declared: &ColumnType, policy: Option<UnboundedNumber>) -> Option<DataType> {
-        if self == Self::Oracle && declared.as_str().eq_ignore_ascii_case("number") && policy == Some(UnboundedNumber::Utf8) {
+        let spelling = declared.as_str();
+        if policy == Some(UnboundedNumber::Utf8)
+            && ((self == Self::Oracle && spelling.eq_ignore_ascii_case("number"))
+                || (self == Self::Postgres && spelling.eq_ignore_ascii_case("numeric")))
+        {
             Some(DataType::Utf8)
         } else {
             self.arrow(declared)
@@ -73,6 +77,7 @@ impl TypeDialect {
         };
         match name {
             "boolean" | "bool" => Some(DataType::Boolean),
+            "uuid" if self == Self::Postgres => Some(DataType::Utf8),
             "text" | "string" | "varchar" | "char" | "character" | "character varying" | "nvarchar" | "nchar" => {
                 Some(DataType::Utf8)
             }

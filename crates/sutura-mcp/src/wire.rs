@@ -77,7 +77,7 @@ mod prose;
 // rather than private because a `pub use` out of a private one reaches the generated API page as an
 // undocumented stub - see the BigQuery adapter's `wire/bounds.rs`, where that was measured.
 pub mod catalog;
-pub use catalog::{CatalogContent, DescribeCatalogArgs, DimensionContent, MetricContent};
+pub use catalog::{CatalogContent, DescribeCatalogArgs, DimensionContent, MetricContent, NamesIndexContent};
 
 // The third tool's whole wire shape, for the reason `catalog` has its own module: one whole tool,
 // not a share of lines.
@@ -87,6 +87,10 @@ pub use raw::{MalformedStatement, RawContent, RunSqlArgs};
 // The three nested clauses of `ask_metric`'s arguments, for the reason `catalog` has its own module.
 pub mod clauses;
 pub use clauses::{FilterArgs, LastArgs, RangeArgs, TopArgs};
+
+// The fourth tool's whole wire shape, for the reason `catalog` has its own module.
+pub mod status;
+pub use status::CatalogStatusContent;
 
 /// One governed question, as a tool call carries it.
 ///
@@ -955,3 +959,5 @@ mod tests {
 
 #[cfg(test)]
 mod multi_metric_tests;
+
+pub mod search;

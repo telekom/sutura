@@ -244,7 +244,7 @@ fn pull_request_types(text: &str) -> Option<Vec<&str>> {
 
 /// The CI and reusable QA jobs skip the main release bump. Release calls full QA on its tag.
 const RELEASE_SKIP_CLAUSE: &str = "!startsWith(github.event.head_commit.message || '', 'chore(release):')";
-const RELEASE_SKIP: &[&str] = &["ci", "qa", "qa-plan"];
+const RELEASE_SKIP: &[&str] = &["ci", "classify", "identity-classify", "qa", "qa-plan"];
 
 /// How many release-skip rows this rule holds, for the success line.
 pub(super) const fn release_skip_held() -> usize {
@@ -786,13 +786,13 @@ mod tests {
             ),
             (
                 "ci",
-                "      tested-commit: ${{ needs.identity-classify.outputs.tested_commit }}",
-                "      tested-commit: ${{ needs.identity-classify.outputs.green_jobs }}",
+                "      tested-commit: ${{ needs.classify.outputs.tested_commit }}",
+                "      tested-commit: ${{ needs.classify.outputs.green_jobs }}",
             ),
             (
                 "ci",
-                "      green-jobs: ${{ needs.identity-classify.outputs.green_jobs }}",
-                "      green-jobs: ${{ needs.identity-classify.outputs.tested_commit }}",
+                "      green-jobs: ${{ needs.classify.outputs.green_jobs }}",
+                "      green-jobs: ${{ needs.classify.outputs.tested_commit }}",
             ),
             (
                 "ci",

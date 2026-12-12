@@ -43,6 +43,9 @@ pub(crate) fn refused(reason: &RefusalReason) -> (&'static str, String) {
     // cannot drift from the HTTP surface. The match below decides the sentence only.
     let code = reason.code();
     let detail = match *reason {
+        RefusalReason::MetadataOnlyModel { ref metric } => {
+            format!("`{metric}` reaches a discovery-only model with no executable data source")
+        }
         RefusalReason::MetricUnknown { ref metric } => format!("this catalog defines no metric called `{metric}`"),
         RefusalReason::TooManyMetrics { requested, limit } => {
             format!("{requested} metrics were asked for; at most {limit} are allowed")

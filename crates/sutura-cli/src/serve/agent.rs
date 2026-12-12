@@ -38,6 +38,28 @@ struct Serving {
 }
 
 impl Surface for Serving {
+    fn search_catalog(
+        &self,
+        context: &RequestContext,
+        can_run_sql: bool,
+        request: &sutura_domain::catalog::CatalogSearchRequest,
+        order: sutura_app::catalog_search_merge::MergeOrder,
+        catalogs: Option<&[String]>,
+        after: Option<&str>,
+        deadline: Deadline,
+    ) -> Result<sutura_app::catalog_search::FederatedPage, sutura_app::catalog_search::SearchError> {
+        self.surface
+            .search_catalog(context, can_run_sql, request, order, catalogs, after, deadline)
+    }
+
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: sutura_app::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        self.surface.adopt_with_catalog_search(next, search)
+    }
+
     fn definitions(&self) -> Arc<PinnedDefinitions> {
         self.surface.definitions()
     }
@@ -84,6 +106,14 @@ impl Surface for Serving {
 
     fn worker_slots_wanted(&self) -> Option<&sutura_domain::plan::WorkerSlotsWanted> {
         self.surface.worker_slots_wanted()
+    }
+
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.surface.catalog_status()
+    }
+
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.surface.per_catalog_status()
     }
 }
 

@@ -24,21 +24,34 @@ a page here. [Inbound identity](integrations/identity.md) describes how sutura v
 | [Wren](integrations/catalogs/wren.md)                  | none: an import command | A markdown catalog to review                  |
 
 A catalog that supplies part of the model declares the rest as absent. A catalog without metrics
-answers no certified question. One deployment uses catalogs of one kind. Several entries of that
-kind make one catalog.
+answers no certified question. A deployment may declare catalogs of more than one `kind` at once;
+a `precedence` weight per kind then resolves a collision between two kinds' definitions of the
+same model or metric, favouring the higher weight, and refuses a collision at equal weight.
+Several entries of one kind make one catalog of that kind.
+
+**Which physical column names are admitted, for any catalog kind that reads one.** A column name
+may hold a space, be digits-only, start with a digit, or hold a Unicode letter. It is dropped or
+refused (per that catalog's own policy for an unusable element) when it holds a quote character
+(`"`, `'`, `` ` ``), a backslash, a `.`, a control character, or one of a named table of invisible,
+separator or direction-changing code points (a line or paragraph separator, a byte-order mark, a
+zero-width space, a bidi control, a tag character) - that table, not the full Unicode `Cf`
+category, is what is refused. A column name starting or ending in whitespace is dropped too. The
+only way out is renaming the column at the source - there is no alias or setting that admits one
+of these names as written.
 
 ### Catalog settings
 
 The catalogs are a list under `catalogs:`. Every entry has these keys:
 
-| Key               | Type    | Default    | Meaning                                                                         |
-| ----------------- | ------- | ---------- | ------------------------------------------------------------------------------- |
-| `name`            | string  | required   | The name of the entry                                                           |
-| `kind`            | string  | `markdown` | The catalog kind                                                                |
-| `dir`             | path    | required   | The directory that a file catalog reads. Optional for `rdbms`                   |
-| `data_dir`        | path    | required   | Required, and not read by any catalog. Optional for `rdbms`                     |
-| `version`         | string  | required   | The label of the snapshot, for example a commit ID. Up to 128 characters        |
-| `refresh_seconds` | integer | 900        | `sutura serve` reads all entries again at the shortest of these. `0` is refused |
+| Key                     | Type    | Default         | Meaning                                                                                                                                                             |
+| ----------------------- | ------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                  | string  | required        | The name of the entry                                                                                                                                               |
+| `kind`                  | string  | `markdown`      | The catalog kind                                                                                                                                                    |
+| `dir`                   | path    | required        | The directory that a file catalog reads. Optional for `rdbms`                                                                                                       |
+| `data_dir`              | path    | required        | Required, and not read by any catalog. Optional for `rdbms`                                                                                                         |
+| `version`               | string  | required        | The label of the snapshot, for example a commit ID. Up to 128 characters                                                                                            |
+| `refresh_seconds`       | integer | 900             | `sutura serve` reads all entries again at the shortest of these. `0` is refused                                                                                     |
+| `max_definitions_bytes` | integer | 1048576 (1 MiB) | The authored byte bound every catalog kind assembles its definitions under (`github.com/telekom/sutura#2071`). `0` or above 16 MiB (`16777216`) is refused at parse |
 
 All entries must have the same `version`. A key that sutura does not know is an error.
 

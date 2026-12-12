@@ -1,10 +1,14 @@
-//! The `DataHub` platform name a `catalogs[].platforms` key is.
+//! The `DataHub` platform name a `catalogs[].platforms` key is - shared by `sutura-config`
+//! (settings) and the `sutura-catalog-datahub` adapter, since both read and write the same
+//! `platforms:`/`platform_instances:` maps and neither may depend on the other
+//! (`cargo xtask check-boundaries`) - `github.com/telekom/sutura#2146`.
 
 /// A `DataHub` data platform's name as `platforms:` keys it: what a dataset's platform URN ends in.
 ///
 /// Refuses only shapes that cannot be one - empty, or any whitespace. Whether `DataHub` knows the
 /// platform is not this type's question: an unmapped platform is refused where the models load.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(transparent)]
 pub struct DataHubPlatform(String);
 
 /// Why a written `platforms:` key cannot be a `DataHub` platform name.

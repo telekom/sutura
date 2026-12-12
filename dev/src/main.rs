@@ -510,7 +510,8 @@ fn cmd_doctor(_args: &[String]) -> ExitCode {
 ///
 /// Deliberately 36 bytes (288 bits): jjwt, which GMS validates HS256 with, REFUSES a verification
 /// key under 256 bits (`WeakKeyException`) - the tier's original fixture value was 22 bytes and
-/// every minted token came back 401 for exactly that reason, measured on the live 1.7.0 tier.
+/// every minted token came back 401 for exactly that reason, measured on the live 1.7.0 tier on
+/// 2026-09-16; not re-measured since.
 #[cfg(feature = "mock-issuer")]
 const DEFAULT_SIGNING_KEY: &str = "sutura-dev-signing-key-with-256-bits";
 

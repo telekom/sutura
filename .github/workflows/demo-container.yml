@@ -45,7 +45,8 @@ permissions:
 jobs:
   smoke-test:
     runs-on: rust-mcp-16core
-    timeout-minutes: 30
+    # A cold Nix build can take 30 minutes before the demo health check starts.
+    timeout-minutes: 60
     # #1013: `docker info` gave no answer inside the 10s default in 3 logged WedgedDaemon failures (cause
     # not established; 60s is unmeasured). Silence past 60s still FAILS - `compose.rs`'s `absent` veto.
     env:
@@ -58,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # 31.11.5
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
         with:
           extra_nix_config: |
             fallback = true

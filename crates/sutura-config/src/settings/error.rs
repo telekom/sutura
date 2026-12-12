@@ -162,6 +162,16 @@ pub enum SettingsError {
     InboundKeyNotForMode { key: &'static str, mode: &'static str },
     #[error("`security.inbound` names both `key_set_file` and `key_set_url` - one key set, one source")]
     InboundKeySetTwice,
+    /// `token_header` and `requires_gateway` are written together or not at all -
+    /// `github.com/telekom/sutura#2089`. One present without the other is a deployment that believes
+    /// it names a pairing it has not actually declared.
+    #[error("`security.inbound` names `token_header` without `requires_gateway`, or the reverse - both or neither")]
+    RequiresGatewayPairIncomplete,
+    #[error("`security.inbound.requires_gateway` is not a usable verifier id")]
+    RequiresGatewayId {
+        #[source]
+        cause: sutura_domain::identity::InvalidVerifierId,
+    },
     /// A configured grant of raw SQL. `run_sql` is enabled and acknowledged by name, never handed to
     /// every scopeless assertion a gateway signs.
     #[error(
@@ -196,6 +206,41 @@ pub enum SettingsError {
          `security.inbound.accept_long_transit_lifetime: true`"
     )]
     TransitLifetimeNotAccepted { found: u64, limit: u64 },
+    /// `behind-gateway` with both `transit_audience` and `transit_request_path_prefix` written.
+    #[error(
+        "`security.inbound` names both `transit_audience` and `transit_request_path_prefix` - the \
+         assertion is bound to this provider by exactly one of an `aud` claim or a `requestPath` \
+         claim, never both"
+    )]
+    InboundTransitBindingBothGiven,
+    /// `behind-gateway` with neither `transit_audience` nor `transit_request_path_prefix` written.
+    #[error(
+        "`security.inbound.mode` is `behind-gateway`, which requires either `transit_audience` or \
+         `transit_request_path_prefix`"
+    )]
+    InboundTransitBindingNeitherGiven,
+    /// `transit_request_path_prefix` written without the required acknowledgement that
+    /// `transit_audience` is absent deliberately.
+    #[error(
+        "`security.inbound.transit_request_path_prefix` is set, so `security.inbound.transit_audience` \
+         is deliberately absent - write why under `{}`",
+        crate::inbound::TransitBinding::AUDIENCE_ABSENT_BECAUSE_KEY
+    )]
+    InboundRequestPathPrefixWithoutReason,
+    /// `transit_audience_absent_because` written without `transit_request_path_prefix`.
+    #[error(
+        "`{}` is set, but `security.inbound.transit_request_path_prefix` is not - remove the \
+         acknowledgement or write the prefix it is acknowledging",
+        crate::inbound::TransitBinding::AUDIENCE_ABSENT_BECAUSE_KEY
+    )]
+    InboundAudienceAbsentBecauseWithoutPrefix,
+    /// `transit_audience_absent_because` fails the operator-text checks shared with every other
+    /// required written reason in this codebase.
+    #[error("`{}` is not usable", crate::inbound::TransitBinding::AUDIENCE_ABSENT_BECAUSE_KEY)]
+    InboundTransitAudienceAbsentBecause {
+        #[source]
+        cause: sutura_domain::source::InvalidOperatorText,
+    },
     /// A trusted-proxy block covering a whole address family, with no by-name acceptance of it.
     #[error(
         "`rate_limit.trusted_proxies` holds `{block}`, which trusts every address, so every caller's \

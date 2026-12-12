@@ -88,7 +88,7 @@ fn a_dictionary_catalog_binds_models_to_its_declared_data_source() {
     let orders = ModelName::parse("orders").expect("model name parses");
     assert_eq!(
         pinned.definitions().model(&orders).expect("the fixture has orders").source(),
-        &source_alias,
+        Some(&source_alias),
     );
     assert!(pinned.manifest().get(&catalog_name).is_some());
     assert!(pinned.manifest().get(&source_alias).is_none());

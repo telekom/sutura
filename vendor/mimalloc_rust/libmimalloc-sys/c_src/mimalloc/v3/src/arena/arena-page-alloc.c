@@ -12,6 +12,7 @@ and meta data of a fresh arena or OS page and initialize it. Also frees pages ag
 
 #include "mimalloc.h"
 #include "mimalloc/prim/prim-tls.h"
+#include "mimalloc/prim/prim-mte.h"
 #include "mimalloc/util/stats.h"
 #include "mimalloc/util/memid.h"
 #include "mimalloc/alloc/page.h"
@@ -187,13 +188,16 @@ static bool mi_arena_page_meta_ensure_committed(mi_arena_t* arena, uint8_t* slic
 #endif
 
 // Try to allocate slices from free space in the arena's, and return the separate page meta data (if available) in `*ppage_meta`.
-static uint8_t* mi_arenas_page_alloc_from_slices(mi_theap_t* theap, size_t slice_count, bool commit, bool allow_large,
+// For an `os_align` page, the first block (at `MI_PAGE_ALIGN` if the page meta data is in front) is `block_alignment` aligned.
+static uint8_t* mi_arenas_page_alloc_from_slices(mi_theap_t* theap, size_t slice_count, size_t block_alignment, bool os_align, bool commit, bool allow_large,
                                                  mi_memid_t* memid, mi_arena_pages_t** parena_pages, mi_page_t** ppage_meta) {
   mi_heap_t* const heap = mi_theap_heap(theap);
   mi_tld_t*  const tld  = theap->tld;
   const int numa_node = (heap->numa_node >= 0 ? heap->numa_node : tld->numa_node);
+  const size_t alignment    = (os_align ? block_alignment : MI_ARENA_SLICE_ALIGN);
+  const size_t align_offset = (os_align && !MI_PAGE_META_IS_SEPARATED ? MI_PAGE_ALIGN : 0);
 
-  uint8_t* const start = (uint8_t*)_mi_arenas_try_alloc(heap, slice_count, MI_ARENA_SLICE_ALIGN, commit, allow_large, heap->exclusive_arena, tld->thread_seq, numa_node, memid);
+  uint8_t* const start = (uint8_t*)_mi_arenas_try_alloc(heap, slice_count, alignment, align_offset, commit, allow_large, heap->exclusive_arena, tld->thread_seq, numa_node, memid);
   if (start == NULL) return NULL;
   mi_arena_t* const arena = mi_memid_arena(*memid);
 
@@ -341,12 +345,15 @@ static uint8_t* mi_arenas_page_alloc_fresh_area(mi_theap_t* theap, size_t slice_
   mi_heap_t* const heap = mi_theap_heap(theap);
 
   // try to allocate from free space in arena's
+  // (for a large alignment only if we cannot use the OS, as the OS does not commit the unaligned part)
   uint8_t* slice_start = NULL;
+  const bool os_allowed = (heap->exclusive_arena == NULL && !mi_option_is_enabled(mi_option_disallow_os_alloc));
+  const size_t extra_slices = (os_align ? block_alignment/MI_ARENA_SLICE_SIZE - 1 : 0);  // see `mi_arena_try_claim`
   if (!mi_option_is_enabled(mi_option_disallow_arena_alloc) &&       // allowed to allocate from arena's?
-      !os_align &&                                                   // not large alignment
-      slice_count <= mi_arena_max_object_size()/MI_ARENA_SLICE_SIZE) // and not too large
+      (!os_align || !os_allowed) &&                                  // not a large alignment that we can allocate from the OS
+      slice_count + extra_slices <= mi_arena_max_object_size()/MI_ARENA_SLICE_SIZE) // and not too large
   {
-    slice_start = mi_arenas_page_alloc_from_slices(theap, slice_count, commit, allow_large, memid, parena_pages, ppage_meta);
+    slice_start = mi_arenas_page_alloc_from_slices(theap, slice_count, block_alignment, os_align, commit, allow_large, memid, parena_pages, ppage_meta);
   }
 
   // otherwise fall back to the OS
@@ -572,6 +579,8 @@ static mi_page_t* mi_arenas_page_alloc_fresh(mi_theap_t* theap, size_t slice_cou
   mi_assert_internal(page_end + guards.end <= alloc_size);
   memid.guard_front = (guards.front > 0);
   memid.guard_end   = (guards.end > 0);
+  memid.is_huge     = (os_align || block_size > MI_LARGE_MAX_OBJ_SIZE);
+  mi_assert_internal(!memid.is_huge || reserved == 1);
   mi_assert_internal(block_size < MI_MAX_ALIGN_SIZE || block_start % MI_MAX_ALIGN_SIZE == 0);
   // all blocks must be naturally aligned (as relied upon by `mi_malloc_aligned`)
   mi_assert_internal(block_size % mi_natural_alignment_of_size(block_size) == 0);
@@ -767,7 +776,7 @@ void _mi_arenas_page_free_prim(mi_page_t* page) {
       size_t bin = _mi_bin(mi_page_block_size(page));
       mi_assert_internal(mi_bbitmap_is_clearN(arena->slices_free, slice_index, slice_count));
       mi_assert_internal(mi_page_slice_committed(page) > 0 || mi_bitmap_is_setN(arena->slices_committed, slice_index, slice_count));
-      mi_assert_internal(bin >= MI_ARENA_BIN_COUNT || mi_bitmap_is_clearN(arena_pages->pages_abandoned[bin], slice_index, 1));
+      mi_assert_internal(bin >= MI_ARENA_BIN_COUNT || mi_bitmap_chunk_count(arena_pages->pages_abandoned[bin]) == 0 || mi_bitmap_is_clearN(arena_pages->pages_abandoned[bin], slice_index, 1));
       // note: we cannot check for `!mi_page_is_abandoned_and_mapped` since that may
       // be (temporarily) not true if the free happens while trying to reclaim
       // see `mi_arena_try_claim_abandoned`
@@ -783,7 +792,7 @@ void _mi_arenas_page_free_prim(mi_page_t* page) {
 
   // reset the memory tags of the blocks so free memory is untagged again
   if (mi_page_is_memtag(page)) {
-    mi_memtag_clear(mi_page_start(page), page->capacity * mi_page_block_size(page));
+    mi_memtag_clear(mi_page_start(page), mi_page_capacity_size(page));
   }
 
   // reset the guard pages
@@ -854,6 +863,7 @@ bool _mi_arenas_page_free(mi_page_t* page, mi_theap_t* current_theapx) {
   mi_assert_internal(mi_page_is_owned(page) && mi_page_all_free(page));
   mi_assert_internal(mi_page_is_abandoned(page) && !mi_page_is_abandoned_mapped(page));
   mi_assert_internal(page->next == NULL && page->prev == NULL);
+  _mi_page_check_free_lists(page);
   if (_mi_page_qsbr_should_delay(page)) {
     #if MI_QSBR
     if (mi_page_is_singleton(page)) {

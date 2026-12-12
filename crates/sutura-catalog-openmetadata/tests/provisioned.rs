@@ -41,6 +41,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use std::time::Instant;
     use sutura_catalog_local::LocalCatalog;
     use sutura_catalog_openmetadata::document::Metric;
     use sutura_catalog_openmetadata::http::{
@@ -48,10 +49,13 @@ mod tests {
         ReadBounds,
     };
     use sutura_catalog_openmetadata::{OpenMetadataCatalog, SnapshotReader as _};
+    use sutura_domain::catalog::{CatalogSearch as _, CatalogSearchFilter, CatalogSearchRequest};
     use sutura_domain::catalog::{Column, Definitions, Description, InconsistentDefinitions, JoinKey, Model, Relationship};
     use sutura_domain::identity::Secret;
+    use sutura_domain::model::ModelName;
     use sutura_domain::model::{ColumnName, JoinType, MetricName, RelationshipName, SourceName, TableName};
     use sutura_domain::pinned::{DefinitionVersion, PinnedDefinitions, SemanticCatalog as _};
+    use sutura_domain::warehouse::deadline::{Budget as SearchBudget, Deadline};
 
     /// The page size the live read asks for. The golden has more than this of both entity kinds the
     /// reader lists, so the read spans several pages of each and the whole-corpus comparison below is
@@ -174,6 +178,106 @@ mod tests {
         }
     }
 
+    fn assert_provisioned_native_search(endpoint: &str, client: &ureq::Agent, token: &Secret) {
+        let schema_fqn = format!("{SERVICE}.{DATABASE}.{SCHEMA}");
+        for (name, description) in [
+            ("omsearch_alpha", "omsearchmarker searchable alpha"),
+            ("omsearch_beta", "omsearchmarker searchable beta"),
+            ("omsearch_excluded", "unrelated searchable table"),
+        ] {
+            let body = serde_json::json!({
+                "name": name,
+                "databaseSchema": schema_fqn,
+                "description": description,
+                "tableType": "Regular",
+                "columns": [{"name":"id", "dataType":"INT", "constraint":"PRIMARY_KEY"}],
+            });
+            let (status, text) = put(client, endpoint, "/api/v1/tables", token, &body);
+            assert!(
+                (200..300).contains(&status),
+                "the tier seeds searchable table `{name}`: {status} {text}"
+            );
+        }
+        let search_reader = HttpSnapshotReader::new(
+            Endpoint::parse(&format!("http://{endpoint}")).expect("the loopback endpoint parses"),
+            token.clone(),
+            ReadBounds::parse(DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES).expect("default bounds"),
+            None,
+        )
+        .with_page_limits(PageLimits::parse(PAGE_SIZE, DEFAULT_MAX_ENTITIES).expect("test page size"));
+        let mut sources = BTreeMap::new();
+        drop(sources.insert(String::from(SERVICE), SourceName::parse(SOURCE).expect("source name")));
+        let catalog = OpenMetadataCatalog::new(
+            SourceName::parse(SOURCE).expect("source name"),
+            DefinitionVersion::parse(VERSION).expect("version"),
+            sources,
+            search_reader,
+        );
+        drop(
+            catalog
+                .load()
+                .expect("the provisioned catalog loads before search handle freeze"),
+        );
+        let provider = catalog.search_provider().expect("loaded catalog freezes its identity map");
+        let visible = ["omsearch_alpha", "omsearch_beta", "omsearch_excluded"]
+            .into_iter()
+            .map(|name| ModelName::parse(name).expect("valid fixture model name"))
+            .collect::<Vec<_>>();
+        let request = CatalogSearchRequest::new(
+            Some("omsearchmarker".into()),
+            CatalogSearchFilter::new(Some(sutura_domain::catalog::CatalogSearchSubtype::Table), None, None, None),
+            1,
+            None,
+            visible.clone(),
+        )
+        .expect("valid search");
+        let deadline = || Deadline::opened_at(Instant::now(), SearchBudget::parse(ANSWER_TIMEOUT).expect("positive budget"));
+        let search_started = Instant::now();
+        let first = loop {
+            let page = provider
+                .search(&request, deadline())
+                .expect("native search endpoint answers while waiting for the indexed fixture");
+            if page.after().is_some() {
+                break page;
+            }
+            assert!(
+                search_started.elapsed() < ANSWER_TIMEOUT,
+                "both seeded matches become searchable before the bounded wait expires: {page:?}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        assert_eq!(first.hits().len(), 1, "page size bounds each native response");
+        assert!(
+            ["omsearch_alpha", "omsearch_beta"].contains(&first.hits()[0].name().as_str()),
+            "first page names a seeded searchable table: {:?}",
+            first.hits()
+        );
+        assert!(first.after().is_some(), "the matching second seeded table has a continuation");
+        let next = CatalogSearchRequest::new(
+            Some("omsearchmarker".into()),
+            CatalogSearchFilter::new(Some(sutura_domain::catalog::CatalogSearchSubtype::Table), None, None, None),
+            1,
+            first.after().map(str::to_owned),
+            visible,
+        )
+        .expect("valid continuation request");
+        let second = provider
+            .search(&next, deadline())
+            .expect("native search returns the seeded second match");
+        assert_eq!(second.hits().len(), 1, "second page has one result");
+        assert!(
+            ["omsearch_alpha", "omsearch_beta"].contains(&second.hits()[0].name().as_str()),
+            "second page names a seeded searchable table: {:?}",
+            second.hits()
+        );
+        assert_ne!(
+            first.hits()[0].name(),
+            second.hits()[0].name(),
+            "pages advance to distinct identities"
+        );
+        assert!(second.complete(), "the exact total proves the second page is final");
+    }
+
     #[test]
     #[ignore = "needs `just dev-up-openmetadata`; a docker service is only in the discovery file until \
                 the next writer rewrites it - run `just openmetadata-acceptance`"]
@@ -200,11 +304,6 @@ mod tests {
         Nullable,
         /// A constraint has no name on the wire, so the reader synthesises `<origin>_<column>_fk`.
         RelationshipName,
-        /// Prose: the server HTML-escapes a backtick (`&#96;`) and an apostrophe (`&#39;`) in a MODEL's
-        /// description, and the reader returns the stored text. Measured on the pinned release: a
-        /// column's description keeps its apostrophe, and no golden column prose holds a backtick;
-        /// whether any other character is escaped is not measured.
-        DescriptionEscaping,
         /// A compound primary key: provisioned as a table-level `PRIMARY_KEY` constraint, which the
         /// reader does not read. Measured on the pinned release: the server refuses two columns each
         /// tagged `PRIMARY_KEY`, so the table-level constraint is the only wire form.
@@ -222,10 +321,10 @@ mod tests {
         Knowledge,
     }
 
-    const NOT_CARRIED: [NotCarried; 8] = [
+    // OpenMetadata 1.12.15 preserves the golden model prose, including backticks and apostrophes.
+    const NOT_CARRIED: [NotCarried; 7] = [
         NotCarried::Table,
         NotCarried::Nullable,
-        NotCarried::DescriptionEscaping,
         NotCarried::CompoundPrimaryKey,
         NotCarried::RelationshipName,
         NotCarried::Relationship("usage_subscription"),
@@ -236,15 +335,6 @@ mod tests {
     /// What the reader names a foreign key it harvests: `harvest_relationship`'s own `format!`.
     fn synthesised(origin_model: &str, origin_column: &str) -> String {
         format!("{origin_model}_{origin_column}_fk")
-    }
-
-    fn needs_escaping(prose: &str) -> bool {
-        prose.contains(['`', '\''])
-    }
-
-    /// The server's own spelling of `prose`, for the two characters measured.
-    fn escaped(prose: &str) -> String {
-        prose.replace('`', "&#96;").replace('\'', "&#39;")
     }
 
     fn one_key(relationship: &Relationship) -> Option<(&str, &str)> {
@@ -269,7 +359,6 @@ mod tests {
                     .values()
                     .flat_map(Model::columns)
                     .any(|column| column.nullable().is_some()),
-                Self::DescriptionEscaping => definitions.models().values().any(|model| needs_escaping(model.description())),
                 Self::CompoundPrimaryKey => definitions.models().values().any(|model| model.primary_key().len() > 1),
                 Self::RelationshipName => definitions.relationships().values().any(|relationship| {
                     one_key(relationship).is_some_and(|(origin, _)| {
@@ -320,15 +409,10 @@ mod tests {
                 };
                 Model::new(
                     model.name().clone(),
-                    model.source().clone(),
+                    model.source().cloned().expect("provisioned model is source-bound"),
                     table,
                     columns,
-                    Description::parse(&if rows.contains(&NotCarried::DescriptionEscaping) {
-                        escaped(model.description())
-                    } else {
-                        model.description().to_owned()
-                    })
-                    .expect("the golden model prose parses"),
+                    Description::parse(model.description()).expect("the golden model prose parses"),
                 )
                 .with_primary_key(
                     model
@@ -556,5 +640,8 @@ mod tests {
         let mut written: Vec<&str> = golden.definitions().metrics().keys().map(MetricName::as_str).collect();
         written.sort_unstable();
         assert_eq!(served, written, "every golden metric is served by the live metrics page");
+
+        // Add search rows only after all golden assertions, keeping both fixtures independent.
+        assert_provisioned_native_search(&endpoint, &agent, &token);
     }
 }

@@ -13,7 +13,7 @@ description = "A SemanticCatalog adapter over an OpenMetadata deployment - the r
 # links one it did not ask for - `.agents/skills/sutura/crate-map/SKILL.md`'s "Why a networked
 # adapter hides behind a default-off feature". `dep:ureq` rather than a plain feature name, so the
 # optional dependency below has no feature of its own a caller could enable without meaning to.
-http = ["dep:ureq", "dep:sutura-tls", "dep:sutura-http-client"]
+http = ["dep:base64", "dep:parking_lot", "dep:ureq", "dep:sutura-tls", "dep:sutura-http-client"]
 # The loopback fake (`sutura_http_client::test_support`, re-exported as `crate::test_support`) a
 # reader's own tests AND `sutura-cli`'s served-binary suite need - kept OUT of `http` on purpose
 # (issue #970's review), unlike the trade `sutura-catalog-datahub`'s first cut made: a release
@@ -27,6 +27,8 @@ fake = ["sutura-http-client/test"]
 sutura-domain = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+parking_lot = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 # The real `HttpSnapshotReader` (`src/http.rs`), behind the `http` feature above. `ureq` rather than
 # a second client: `sutura-exec-bigquery`'s wire already resolves this version and feature set, so

@@ -230,26 +230,26 @@ where
         .definitions()
         .models()
         .values()
-        .map(|model| (model.source().clone(), dialect))
+        .map(|model| (model.source().cloned().expect("fixture model is bound"), dialect))
         .collect();
     let schemas = sutura_domain::warehouse::schema::PinnedSchemas::pin(pinned.definitions(), &dialects)
         .expect("disjoint policies pin beside certified metrics");
     let tables = [StatementTable::new(
-        customer.source().clone(),
-        customer.table().clone(),
+        customer.source().cloned().expect("customer model is bound"),
+        fixture_table(customer.table()),
         dialect,
         Arc::clone(schemas.of(customer.name()).expect("the customer schema")),
     )];
     let statement = RawStatement::parse(format!(
         "select \"customer_id\" from {} where \"customer_id\" = 'masked' limit 1",
-        quoted(customer.table())
+        quoted(&fixture_table(customer.table()))
     ))
     .expect("a protected statement");
     let protected_answer = DataFusionCombiner::new().expect("a combiner").answer_statement(
         StatementQuestion::new(&statement, &tables, false, WORKING_SET, deadline()),
         &mut Executing {
             warehouse,
-            expected_scans: vec![BTreeSet::from([customer.table().clone()])],
+            expected_scans: vec![BTreeSet::from([fixture_table(customer.table())])],
             observed_scans: Vec::new(),
         },
     );
@@ -266,8 +266,8 @@ where
         .definitions()
         .model(&ModelName::parse("regions").expect("a model name"))
         .expect("the regions fixture");
-    let path = quoted(model.table());
-    let tables = [protected(model.table().clone(), dialect, 128)];
+    let path = quoted(&fixture_table(model.table()));
+    let tables = [protected(fixture_table(model.table()), dialect, 128)];
     let combiner = DataFusionCombiner::new().expect("a combiner");
     let run = |sql: String, tables: &[StatementTable]| -> Result<Rows, String> {
         let statement = RawStatement::parse(sql).expect("a fixture question");
@@ -275,7 +275,7 @@ where
             StatementQuestion::new(&statement, tables, false, WORKING_SET, deadline()),
             &mut Executing {
                 warehouse,
-                expected_scans: vec![BTreeSet::from([model.table().clone()])],
+                expected_scans: vec![BTreeSet::from([fixture_table(model.table())])],
                 observed_scans: Vec::new(),
             },
         );
@@ -316,7 +316,7 @@ where
         &vec![vec![text("east")], vec![text("north")]],
         "a search for the redacted value",
     )?;
-    let bounded = [protected(model.table().clone(), dialect, 32)];
+    let bounded = [protected(fixture_table(model.table()), dialect, 32)];
     same(
         &run(
             format!("select \"sales_area\" from {path} where \"region\" = 'south'"),
@@ -463,9 +463,9 @@ where
         .definitions()
         .model(&ModelName::parse("regions").map_err(|cause| format!("a model name: {cause}"))?)
         .expect("the regions fixture");
-    let path = quoted(model.table());
+    let path = quoted(&fixture_table(model.table()));
     let combiner = DataFusionCombiner::new().map_err(|cause| format!("a combiner: {cause}"))?;
-    let scans = BTreeSet::from([model.table().clone()]);
+    let scans = BTreeSet::from([fixture_table(model.table())]);
     let ask = |tables: &[StatementTable], sql: &str| -> Result<Rows, String> {
         let statement = RawStatement::parse(sql).map_err(|cause| format!("a fixture expression query: {cause}"))?;
         let actual = combiner.answer_statement(
@@ -483,7 +483,7 @@ where
     };
     // Ordinary policies expose the already-truncated value to every operator (the LOB venue
     // has a different contract). The independent view contains only expected safe values.
-    let bounded = [protected(model.table().clone(), dialect, 32)];
+    let bounded = [protected(fixture_table(model.table()), dialect, 32)];
     let reference = format!(
         "(SELECT \"region\", CASE WHEN \"region\" IN ('east', 'north') THEN 'mask...[truncated]' WHEN \"region\" = 'central' THEN 'cent...[truncated]' ELSE 'sout...[truncated]' END AS \"sales_area\" FROM {path}) r"
     );
@@ -513,7 +513,7 @@ where
         .1;
         same(&actual, &expected, &format!("{}: {projection} {tail}", W::NAME))?;
     }
-    non_ascii_expressions::<W>(&ask, model.table(), dialect)?;
+    non_ascii_expressions::<W>(&ask, &fixture_table(model.table()), dialect)?;
     progress("text-policy", "-");
     executes(&warehouse, &with_disjoint_policy(&pinned, dialect, false), dialect)?;
     progress("served", "-");
@@ -570,7 +570,7 @@ pub(super) fn with_disjoint_policy(
                 if other_source && model.name().as_str() == "customers" {
                     SourceName::parse("notes").expect("a fixture source")
                 } else {
-                    model.source().clone()
+                    model.source().cloned().expect("fixture model is bound")
                 },
                 model.table().clone(),
                 columns,
@@ -593,7 +593,7 @@ pub(super) fn with_disjoint_policy(
     let dialects = definitions
         .models()
         .values()
-        .map(|model| (model.source().clone(), dialect))
+        .map(|model| (model.source().cloned().expect("fixture model is bound"), dialect))
         .collect();
     let schemas = PinnedSchemas::pin(&definitions, &dialects);
     assert!(
@@ -634,13 +634,16 @@ where
             .definitions()
             .model(&ModelName::parse("customers").expect("a model"))
             .expect("the customer model");
-        let path = quoted(customer.table());
+        let path = quoted(&fixture_table(customer.table()));
         let mut warehouses = sutura_app::Warehouses::of(open::<W>(&original));
         if other_source {
             let table = customer.table_name().clone();
             let csv = data_root().join(format!("{table}.csv"));
             warehouses = warehouses
-                .and(W::open_on(customer.source().clone(), vec![(table, csv)]))
+                .and(W::open_on(
+                    customer.source().cloned().expect("customer model is bound"),
+                    vec![(table, csv)],
+                ))
                 .expect("the sources have different names");
         }
         let started = LocalService::start_pinned(

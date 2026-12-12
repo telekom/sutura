@@ -615,9 +615,12 @@ pkgs.testers.runNixOSTest {
         finally:
             apply(saved)
         assert get("networkpolicy/" + policy)["spec"] == saved["spec"]
-        eventually(lambda: not tcp(pod, address, port), 30)
+        # Wait for a stable run of denials, not just one: the CNI's netpol controller
+        # converges per node, so a single denied probe does not prove enforcement has
+        # settled on every node a recheck might land on (#2130).
+        eventually(lambda: all(not tcp(pod, address, port) for _ in range(3)), 30)
         for _ in range(3):
-            assert not tcp(pod, address, port), (identity(pod), address, port)
+            assert not tcp(pod, address, port), (identity(pod), address, port, policy)
         denied_observations.append([identity(pod), address, port, policy])
         evidence["denied"] = denied_observations
 
@@ -648,14 +651,6 @@ pkgs.testers.runNixOSTest {
         startup_refusals[label] = {"termination": ended, "log": log}
         evidence["startup-refusals"] = startup_refusals
         machine.succeed("kubectl delete pod " + q(label) + " --wait=true")
-
-    def watch_records(raw):
-        decoder, records = json.JSONDecoder(), []
-        while raw.strip():
-            record, end = decoder.raw_decode(raw.lstrip())
-            records.append(record)
-            raw = raw.lstrip()[end:]
-        return records
 
     ${network.script { dbHost = nodes.db.networking.primaryIPAddress; dbTwoHost = nodes.db2.networking.primaryIPAddress; }}
 

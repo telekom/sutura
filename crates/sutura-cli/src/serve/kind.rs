@@ -575,7 +575,7 @@ fn trusted_tables(pinned: &sutura_domain::pinned::PinnedDefinitions, sources: &[
         .definitions()
         .models()
         .values()
-        .filter(|model| sources.contains(&model.source()))
+        .filter(|model| model.source().is_some_and(|source| sources.contains(&source)))
         .map(|model| model.table_name().clone())
         .collect()
 }
@@ -632,6 +632,18 @@ use groups::{bigquery_group, clickhouse_group, cube_group, duckdb_group, oracle_
 #[cfg(test)]
 #[cfg(feature = "bigquery")]
 mod recorded;
+
+pub(super) fn discovery_engine(
+    pinned: &sutura_domain::pinned::PinnedDefinitions,
+    settings: &sutura_config::Settings,
+) -> Option<super::OpenedSources> {
+    (settings.metadata_only_deployment() && sutura_app::sources(pinned).is_empty()).then(|| {
+        super::OpenedSources::Mixed(Mixed {
+            engines: sutura_app::Warehouses::empty(),
+            attached: None,
+        })
+    })
+}
 
 #[cfg(test)]
 mod tests {

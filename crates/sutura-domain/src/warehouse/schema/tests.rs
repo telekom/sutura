@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arrow_schema::{DataType, TimeUnit};
 
@@ -248,6 +248,7 @@ fn each_dialect_reads_a_type_in_its_own_spelling_and_leaves_the_rest_unread() {
         (Postgres, "double precision", Some(DataType::Float64)),
         (Postgres, "numeric(12, 2)", Some(DataType::Decimal128(12, 2))),
         (Postgres, "numeric", None),
+        (Postgres, "uuid", Some(DataType::Utf8)),
         (Postgres, "numeric(39, 0)", None),
         (Postgres, "numeric(5, 9)", None),
         (Postgres, "date", Some(DataType::Date32)),
@@ -310,6 +311,46 @@ fn each_dialect_reads_a_type_in_its_own_spelling_and_leaves_the_rest_unread() {
         let declared = ColumnType::parse(spelling).expect("a test type is a type");
         assert_eq!(dialect.arrow(&declared), expected, "{dialect:?} reads {spelling}");
     }
+}
+
+#[test]
+fn postgres_unbounded_numeric_requires_an_explicit_exact_text_policy() {
+    let numeric = ColumnType::parse("NUMERIC").expect("a declared type parses");
+    assert_eq!(TypeDialect::Postgres.arrow(&numeric), None);
+    assert_eq!(
+        TypeDialect::Postgres.arrow_with_unbounded_number(&numeric, Some(super::UnboundedNumber::Utf8)),
+        Some(DataType::Utf8)
+    );
+    assert_eq!(
+        TypeDialect::Postgres.arrow_with_unbounded_number(
+            &ColumnType::parse("NUMERIC(39, 0)").unwrap(),
+            Some(super::UnboundedNumber::Utf8)
+        ),
+        None,
+        "the option admits an unbounded spelling, not arbitrary unsupported precision"
+    );
+
+    let definitions = bundle(
+        vec![
+            column("customer_id", Some("bigint")),
+            column("amount", Some("NUMERIC")),
+            column("id", Some("UUID")),
+        ],
+        typed_customers(),
+        "crm",
+    );
+    let policy = BTreeSet::from([SourceName::parse("lake").expect("a test source is valid")]);
+    let pinned = PinnedSchemas::pin_with_unbounded_numbers(&definitions, &dialects(), &policy)
+        .expect("the explicit policy pins PostgreSQL's unbounded numeric type");
+    let orders = ModelName::parse("orders").expect("a test model is valid");
+    let schema = pinned.of(&orders).expect("the model is pinned");
+    assert_eq!(schema.field_with_name("amount").unwrap().data_type(), &DataType::Utf8);
+    assert_eq!(schema.field_with_name("id").unwrap().data_type(), &DataType::Utf8);
+    assert_eq!(
+        schema.field_with_name("id").unwrap().metadata().get("sutura:scalar_text"),
+        None
+    );
+    assert_eq!(pinned.fell_back(&orders).count(), 0);
 }
 
 #[test]

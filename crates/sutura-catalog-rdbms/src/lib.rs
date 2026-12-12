@@ -89,7 +89,7 @@ pub use relationships::{
 mod documentation;
 pub mod fixture;
 mod native;
-pub use native::{NativeAllowlist, NativeLoad, NativeSelectionError};
+pub use native::{NativeAllowlist, NativeLoad, NativeSelectionError, UnsupportedColumn};
 #[cfg(feature = "live-oracle")]
 pub mod oracle_reader;
 #[cfg(feature = "live")]
@@ -161,12 +161,12 @@ impl DictionaryReader for AnyDictionaryReader {
     }
 }
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use sutura_domain::catalog::{Audience, Column, Definitions, Description, Model};
+use sutura_domain::catalog::{Audience, Column, Definitions, DefinitionsByteBound, Description, Model};
 use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
 use sutura_domain::model::{
     ColumnName, DatasetName, InvalidIdentifier, ModelName, ProjectName, QualifiedTable, SourceName, TableName, TableQualifier,
@@ -184,6 +184,25 @@ fn exact_physical_identifier(raw: &str) -> Result<&str, InvalidIdentifier> {
         return Err(InvalidIdentifier::IllegalCharacter { offending });
     }
     Ok(raw)
+}
+
+/// Replaces every C1 control character (U+0080-U+009F) with U+FFFD, the opt-in behind
+/// `with_control_character_sanitization`. Most such bytes in a native comment are cp1252
+/// punctuation carried through a wrong conversion, not a deliberate control byte; U+FFFD leaves a
+/// visible mark where one was removed rather than silently closing the gap. Applied here, in the
+/// adapter, and never inside `sutura_domain::catalog::Description::parse` - that type refuses at
+/// load and never alters text, so sanitizing authored prose is this crate's decision to make on raw
+/// source bytes, before they are treated as authored prose at all.
+fn sanitize_c1_controls(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if ('\u{0080}'..='\u{009F}').contains(&character) {
+                '\u{FFFD}'
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 /// Where a dictionary's records come from.
@@ -216,6 +235,9 @@ pub struct RdbmsCatalog<R> {
     reader: R,
     bounds: Option<DictionaryBounds>,
     audience: Option<Audience>,
+    definitions_bound: DefinitionsByteBound,
+    on_invalid_comment: descriptions::InvalidDescriptionPolicy,
+    sanitize_control_characters: bool,
 }
 
 impl<R> RdbmsCatalog<R> {
@@ -229,6 +251,9 @@ impl<R> RdbmsCatalog<R> {
             reader,
             bounds: None,
             audience: None,
+            definitions_bound: DefinitionsByteBound::DEFAULT,
+            on_invalid_comment: descriptions::InvalidDescriptionPolicy::default(),
+            sanitize_control_characters: false,
         }
     }
 
@@ -241,7 +266,35 @@ impl<R> RdbmsCatalog<R> {
             reader: map(self.reader),
             bounds: self.bounds,
             audience: self.audience,
+            definitions_bound: self.definitions_bound,
+            on_invalid_comment: self.on_invalid_comment,
+            sanitize_control_characters: self.sanitize_control_characters,
         }
+    }
+
+    /// What an unusable native table or column comment does - `Refuse` (default, unchanged) or
+    /// `Omit`, which drops just that comment and serves the table or column without prose.
+    #[must_use]
+    pub const fn with_invalid_comment_policy(mut self, policy: descriptions::InvalidDescriptionPolicy) -> Self {
+        self.on_invalid_comment = policy;
+        self
+    }
+
+    /// Opt-in: replace a C1 control character (U+0080-U+009F) in a native comment with U+FFFD
+    /// before the comment is validated, instead of letting the character alone decide the comment's
+    /// fate. Most such bytes are cp1252 punctuation stored through a wrong conversion.
+    #[must_use]
+    pub const fn with_control_character_sanitization(mut self, sanitize: bool) -> Self {
+        self.sanitize_control_characters = sanitize;
+        self
+    }
+
+    /// Declares `catalogs[].max_definitions_bytes` - `github.com/telekom/sutura#2071` - rather than
+    /// [`DefinitionsByteBound::DEFAULT`].
+    #[must_use]
+    pub const fn with_definitions_bound(mut self, definitions_bound: DefinitionsByteBound) -> Self {
+        self.definitions_bound = definitions_bound;
+        self
     }
 
     /// Binds models from this dictionary to a separately declared data source.
@@ -273,8 +326,10 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
     fn convert_relationship(
         relationship: &Relationship,
         models_by_table: &BTreeMap<QualifiedTable, ModelName>,
+        columns_by_table: &BTreeMap<QualifiedTable, BTreeSet<ColumnName>>,
+        catalog: &SourceName,
     ) -> Result<sutura_domain::catalog::Relationship, RdbmsError> {
-        relationships::convert::<R>(relationship, models_by_table)
+        relationships::convert::<R>(relationship, models_by_table, columns_by_table, catalog)
     }
 
     /// Loads once, returning the matching allowlist for composition before publication.
@@ -301,9 +356,11 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
         }
         let mut models = Vec::with_capacity(dictionary.tables.len());
         let mut models_by_table = BTreeMap::new();
+        let mut columns_by_table: BTreeMap<QualifiedTable, BTreeSet<ColumnName>> = BTreeMap::new();
         for table in &dictionary.tables {
             let (physical_table, model) = self.convert_model(table)?;
-            match models_by_table.entry(physical_table) {
+            let columns = model.columns().map(|column| column.name().clone()).collect();
+            match models_by_table.entry(physical_table.clone()) {
                 Entry::Vacant(slot) => {
                     slot.insert(model.name().clone());
                 }
@@ -313,15 +370,21 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
                     });
                 }
             }
+            columns_by_table.insert(physical_table, columns);
             models.push(model);
         }
         let mut relationships = Vec::with_capacity(dictionary.relationships.len());
         for relationship in &dictionary.relationships {
-            relationships.push(Self::convert_relationship(relationship, &models_by_table)?);
+            relationships.push(Self::convert_relationship(
+                relationship,
+                &models_by_table,
+                &columns_by_table,
+                &self.name,
+            )?);
         }
 
-        let definitions =
-            Definitions::assemble(models, relationships, Vec::new()).map_err(|cause| RdbmsError::Inconsistent { cause })?;
+        let definitions = Definitions::assemble_bounded(models, relationships, Vec::new(), self.definitions_bound)
+            .map_err(|cause| RdbmsError::Inconsistent { cause })?;
         Ok((definitions, Knowledge::none()))
     }
 
@@ -343,10 +406,21 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
                     cause,
                 })?;
             let metadata = table.column_metadata(column);
+            let comment = self
+                .prepare_native_comment(
+                    metadata.and_then(ColumnMetadata::description),
+                    &physical_table.to_string(),
+                    Some(&column_name),
+                )
+                .map_err(|cause| RdbmsError::ColumnDescription {
+                    table: physical_table.to_string(),
+                    column: column_name.clone(),
+                    cause,
+                })?;
             let column = Column::from_metadata(
                 column_name,
                 metadata.and_then(ColumnMetadata::data_type),
-                metadata.and_then(ColumnMetadata::description),
+                comment.as_deref(),
                 None,
             )
             .map_err(|refusal| {
@@ -363,15 +437,20 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
                     .with_collation(metadata.map_or_default(|metadata| metadata.collation.clone())),
             );
         }
-        let description = table
-            .description()
-            .map(|raw| {
-                Description::parse(raw).map_err(|cause| RdbmsError::Description {
-                    table: physical_table.to_string(),
-                    cause,
-                })
-            })
-            .transpose()?
+        let table_comment = self
+            .prepare_native_comment(table.description(), &physical_table.to_string(), None)
+            .map_err(|cause| RdbmsError::Description {
+                table: physical_table.to_string(),
+                cause,
+            })?;
+        let description = table_comment
+            .as_deref()
+            .map(Description::parse)
+            .transpose()
+            .map_err(|cause| RdbmsError::Description {
+                table: physical_table.to_string(),
+                cause,
+            })?
             .unwrap_or_default();
         let primary_key = table
             .primary_key()
@@ -393,6 +472,42 @@ impl<R: DictionaryReader> RdbmsCatalog<R> {
             model = model.with_audience(audience.clone());
         }
         Ok((physical_table, model))
+    }
+
+    /// Sanitizes (if opted in) and validates one native table or column comment, applying
+    /// `on_invalid_comment`.
+    ///
+    /// `Ok(None)` covers both "no comment" and an unusable comment dropped under `Omit` - the
+    /// latter logs `table` and `column` (never the text) at `WARN`. `Ok(Some(text))` is a comment
+    /// usable as authored prose, sanitized first when opted in. `Err` is reached only under the
+    /// default `Refuse`, and names no text either - the caller wraps it with its own identifying
+    /// `RdbmsError` variant.
+    fn prepare_native_comment(
+        &self,
+        raw: Option<&str>,
+        table: &str,
+        column: Option<&ColumnName>,
+    ) -> Result<Option<String>, sutura_domain::catalog::InvalidDescription> {
+        let Some(raw) = raw else { return Ok(None) };
+        let candidate = if self.sanitize_control_characters {
+            sanitize_c1_controls(raw)
+        } else {
+            raw.to_owned()
+        };
+        match Description::parse(&candidate) {
+            Ok(_) => Ok(Some(candidate)),
+            Err(cause) => match self.on_invalid_comment {
+                descriptions::InvalidDescriptionPolicy::Refuse => Err(cause),
+                descriptions::InvalidDescriptionPolicy::Omit => {
+                    if let Some(column) = column {
+                        tracing::warn!(table, %column, %cause, "omitting native column comment: not usable");
+                    } else {
+                        tracing::warn!(table, %cause, "omitting native table comment: not usable");
+                    }
+                    Ok(None)
+                }
+            },
+        }
     }
 
     fn convert_table_address(address: &TableAddress) -> Result<QualifiedTable, RdbmsError> {
@@ -473,6 +588,10 @@ where
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
         self.load_with_allowlist().map(|(pinned, _)| pinned)
+    }
+
+    fn definitions_bound(&self) -> DefinitionsByteBound {
+        self.definitions_bound
     }
 }
 
@@ -777,3 +896,9 @@ mod collation_live_tests;
 mod collation_tests;
 #[cfg(test)]
 mod tests;
+
+/// `telekom/sutura#2082`: kept out of `tests.rs`, in its own file - a separate test file calling
+/// these new methods needs an API absent at base and never compiles there, so it cannot share
+/// `tests.rs`'s own fixtures without pulling that whole, unrelated file into causality's census.
+#[cfg(test)]
+mod comment_policy_tests;

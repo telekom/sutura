@@ -27,10 +27,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sutura_app::surface::{Adopted, Surface};
+use sutura_domain::pinned::PinnedDefinitions;
+#[cfg(test)]
 use sutura_domain::pinned::SemanticCatalog;
 use sutura_runtime::Gauge;
 
-use crate::catalog::{OpenedCatalogs, load_each};
+use crate::catalog::OpenedCatalogs;
+#[cfg(test)]
+use crate::catalog::load_each;
 
 /// What one look at a declared catalog decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,38 +54,76 @@ pub(crate) enum Outcome {
 /// Generic in `K` for the reason `LocalService::start_composed` is: the catalog type is
 /// monomorphised per declared KIND at the composition root, and this module does not add a second
 /// way to erase it.
+#[cfg(test)]
 pub(crate) struct Refresher<K> {
     catalogs: Vec<K>,
     surface: Arc<dyn Surface>,
+    boot: super::files::ObjectBindings,
     coverage: Gauge,
+    skips: Gauge,
 }
 
+#[cfg(test)]
 impl<K> Refresher<K>
 where
     K: SemanticCatalog,
 {
     /// Builds a refresher around the SAME already-open catalogs boot opened and the SAME surface it
-    /// serves - `Arc` because the transports and this poll are two owners of one service - and
-    /// `coverage`, the served state's own `sutura_catalog_metrics` gauge.
+    /// serves - `Arc` because the transports and this poll are two owners of one service -
+    /// `coverage`, the served state's own `sutura_catalog_metrics` gauge, and `skips`, its
+    /// `sutura_catalog_skips_total` counterpart.
     #[must_use]
-    pub(crate) fn new(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge) -> Self {
+    pub(crate) fn new(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, skips: Gauge) -> Self {
         Self {
             catalogs,
+            boot: super::files::object_bindings(surface.definitions().definitions()),
             surface,
             coverage,
+            skips,
         }
     }
 
     /// Re-reads every declared catalog, re-composes them, and offers the result to the surface.
     ///
     /// Blocking: the re-read does I/O and a changed bundle re-runs its anchors against the data
-    /// systems. [`spawn`] runs it on the blocking pool.
+    /// systems.
     pub(crate) fn poll_once(&self) -> Outcome {
-        adopt(load_each(&self.catalogs), self.surface.as_ref(), &self.coverage)
+        let next = load_each(&self.catalogs);
+        // Pushed on a successful re-read regardless of what the surface then decides - this is what
+        // the READ just dropped, not a property of adoption - `github.com/telekom/sutura#2138` part
+        // d. A failed re-read leaves the previous status served, the same "keep the last good thing"
+        // rule `adopt` already holds for the bundle itself.
+        if let Ok(bundle) = &next {
+            let status = merged_status(&self.catalogs).with_model_count(bundle.definitions().models().len());
+            self.skips.set(status.total() as u64);
+            self.surface.set_catalog_status(status);
+        }
+        adopt(next, self.surface.as_ref(), &self.coverage, &self.boot, None)
     }
 }
 
-fn adopt(next: Result<sutura_domain::pinned::PinnedDefinitions, String>, surface: &dyn Surface, coverage: &Gauge) -> Outcome {
+/// What every one of these already-open catalogs' last load dropped, merged - the `Refresher`'s
+/// own counterpart to `crate::catalog::load_status`, which runs over the type-erased
+/// [`OpenedCatalogs`] this module's `catalogs: Vec<K>` has already been un-erased from.
+#[cfg(test)]
+fn merged_status<K>(catalogs: &[K]) -> sutura_domain::pinned::CatalogLoadStatus
+where
+    K: SemanticCatalog,
+{
+    let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
+    for catalog in catalogs {
+        status.merge(&catalog.load_status());
+    }
+    status
+}
+
+fn adopt(
+    next: Result<PinnedDefinitions, String>,
+    surface: &dyn Surface,
+    coverage: &Gauge,
+    boot: &super::files::ObjectBindings,
+    search: Option<sutura_app::catalog_search::SearchRegistry>,
+) -> Outcome {
     let next = match next {
         Ok(next) => next,
         Err(cause) => {
@@ -92,7 +134,16 @@ fn adopt(next: Result<sutura_domain::pinned::PinnedDefinitions, String>, surface
             return Outcome::Rejected;
         }
     };
-    match surface.adopt(next) {
+    if let Err(cause) = super::files::refuse_changed_object_bindings(boot, next.definitions()) {
+        tracing::error!(error = %cause, "the refresh changes a file attachment; keeping the bundle already served");
+        return Outcome::Rejected;
+    }
+    let adopted = if let Some(search) = search {
+        surface.adopt_with_catalog_search(next, search)
+    } else {
+        surface.adopt(next)
+    };
+    match adopted {
         Ok(Adopted::Unchanged) => Outcome::Unchanged,
         Ok(Adopted::Rotated { previous, digest }) => {
             coverage.set(surface.definitions().definitions().metrics().len() as u64);
@@ -139,7 +190,13 @@ pub(crate) fn shortest_declared_interval(declared: &sutura_config::Catalogs) -> 
 /// Takes the opened catalogs BY VALUE: the poll is their last holder, so nothing is cloned for it -
 /// and a catalog holding a credential (the `rdbms` reader's connection string) need not be `Clone`
 /// at all.
-pub(crate) fn drive(catalogs: OpenedCatalogs, surface: Arc<dyn Surface>, coverage: Gauge, interval: Option<Duration>) {
+pub(crate) fn drive(
+    catalogs: OpenedCatalogs,
+    surface: Arc<dyn Surface>,
+    coverage: Gauge,
+    skips: Gauge,
+    interval: Option<Duration>,
+) {
     let Some(interval) = interval else {
         return;
     };
@@ -151,40 +208,71 @@ pub(crate) fn drive(catalogs: OpenedCatalogs, surface: Arc<dyn Surface>, coverag
         interval_seconds = interval.as_secs(),
         "this deployment's catalog will be polled and re-pinned on a declared interval"
     );
-    match catalogs {
-        OpenedCatalogs::Markdown(catalogs) => spawn(catalogs, surface, coverage, interval),
-        #[cfg(feature = "datahub")]
-        OpenedCatalogs::Datahub(catalogs) => spawn(catalogs, surface, coverage, interval),
-        OpenedCatalogs::Okf(catalogs) => spawn(catalogs, surface, coverage, interval),
-        #[cfg(feature = "openmetadata")]
-        OpenedCatalogs::Openmetadata(catalogs) => spawn(catalogs, surface, coverage, interval),
-        #[cfg(feature = "cube")]
-        OpenedCatalogs::Cube(catalogs) => spawn(catalogs, surface, coverage, interval),
-        #[cfg(feature = "openapi")]
-        OpenedCatalogs::OpenApi(catalogs) => spawn(catalogs, surface, coverage, interval),
-        OpenedCatalogs::DataContract(catalogs) => spawn(catalogs, surface, coverage, interval),
-        #[cfg(feature = "rdbms")]
-        catalogs @ (OpenedCatalogs::Rdbms(_) | OpenedCatalogs::RdbmsWithMarkdown { .. }) => {
-            spawn_poll(
-                move || adopt(crate::catalog::load(&catalogs), surface.as_ref(), &coverage),
-                interval,
-            );
-        }
-    }
+    let boot = super::files::object_bindings(surface.definitions().definitions());
+    spawn_poll(
+        move || poll_erased(&catalogs, surface.as_ref(), &coverage, &skips, &boot),
+        interval,
+    );
 }
 
-/// One kind's worth of the poll loop: polls on `interval`, each poll on the blocking pool.
-///
-/// The refresher is moved into the blocking task and handed back with its outcome, so nothing is
-/// shared or cloned to get a `'static` closure. A panic inside a poll ends the loop, loudly: a
-/// refresher that may have died half-way is not one to keep calling.
-fn spawn<K>(catalogs: Vec<K>, surface: Arc<dyn Surface>, coverage: Gauge, interval: Duration)
-where
-    K: SemanticCatalog + Send + Sync + 'static,
-    K::Error: Send + Sync,
-{
-    let refresher = Refresher::new(catalogs, surface, coverage);
-    spawn_poll(move || refresher.poll_once(), interval);
+/// Poll an already-opened, type-erased catalog and publish its status and search registry.
+fn poll_erased(
+    catalogs: &OpenedCatalogs,
+    surface: &dyn Surface,
+    coverage: &Gauge,
+    skips: &Gauge,
+    boot: &super::files::ObjectBindings,
+) -> Outcome {
+    let loaded = match catalogs {
+        OpenedCatalogs::Mixed(entries) => crate::catalog::mixed::load_mixed_with_ownership(entries),
+        OpenedCatalogs::Markdown(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        OpenedCatalogs::Okf(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        OpenedCatalogs::DataContract(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "cube")]
+        OpenedCatalogs::Cube(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "openapi")]
+        OpenedCatalogs::OpenApi(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "openmetadata")]
+        OpenedCatalogs::Openmetadata(entries) => {
+            crate::catalog::mixed::load_openmetadata_with_ownership(entries).map(without_status)
+        }
+        #[cfg(feature = "rdbms")]
+        OpenedCatalogs::Rdbms(entries) => crate::catalog::load_rdbms_with_ownership(entries).map(without_status),
+        #[cfg(feature = "datahub")]
+        OpenedCatalogs::Datahub(entries) => crate::catalog::mixed::load_datahub_with_ownership(entries).map(without_status),
+    };
+    let Ok((bundle, per_catalog, ownership, providers)) = loaded else {
+        return adopt(loaded.map(|(bundle, _, _, _)| bundle), surface, coverage, boot, None);
+    };
+    let codec = match sutura_app::catalog_search_cursor::CursorCodec::generate() {
+        Ok(codec) => codec,
+        Err(cause) => {
+            tracing::error!(error = %cause, "could not refresh the catalog search key");
+            return Outcome::Rejected;
+        }
+    };
+    let search =
+        sutura_app::catalog_search::SearchRegistry::new(providers, ownership, String::from(bundle.digest().as_str()), codec);
+    let status = crate::catalog::load_status(catalogs).with_model_count(bundle.definitions().models().len());
+    record_erased_status(surface, skips, status, per_catalog);
+    adopt(Ok(bundle), surface, coverage, boot, Some(search))
+}
+
+fn without_status((bundle, ownership, providers): crate::catalog::mixed::SearchParts) -> crate::catalog::mixed::MixedSearchParts {
+    (bundle, Vec::new(), ownership, providers)
+}
+
+fn record_erased_status(
+    surface: &dyn Surface,
+    skips: &Gauge,
+    status: sutura_domain::pinned::CatalogLoadStatus,
+    per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus>,
+) {
+    skips.set(status.total() as u64);
+    surface.set_catalog_status(status);
+    if !per_catalog.is_empty() {
+        surface.set_per_catalog_status(per_catalog);
+    }
 }
 
 fn spawn_poll<F>(mut poll: F, interval: Duration)
@@ -226,7 +314,7 @@ pub(crate) mod tests {
         CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
     };
 
-    use sutura_config::{CatalogKind as ConfiguredKind, CatalogSettings, Catalogs};
+    use sutura_config::{CatalogKind as ConfiguredKind, CatalogSettings, Catalogs, Environment, Settings, Sources};
 
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, PoisonError, RwLock};
@@ -236,7 +324,7 @@ pub(crate) mod tests {
     use sutura_domain::query::{Query, ToolOutcome};
     use sutura_domain::warehouse::deadline::Deadline;
 
-    use super::{Outcome, Refresher, shortest_declared_interval};
+    use super::{Outcome, Refresher, poll_erased, shortest_declared_interval};
 
     /// What this test's fake catalog can be told to answer next.
     #[derive(Clone)]
@@ -368,13 +456,23 @@ pub(crate) mod tests {
     }
 
     fn refreshing(catalog: FakeCatalog, surface: &Arc<FakeSurface>, coverage: sutura_runtime::Gauge) -> Refresher<FakeCatalog> {
-        Refresher::new(vec![catalog], Arc::<FakeSurface>::clone(surface), coverage)
+        Refresher::new(vec![catalog], Arc::<FakeSurface>::clone(surface), coverage, skips().0)
     }
 
     /// The gauge a refresher moves, and the registry that renders it.
     pub(crate) fn coverage() -> (sutura_runtime::Gauge, sutura_runtime::Registry) {
         let mut builder = sutura_runtime::RegistryBuilder::default();
         let gauge = builder.gauge("sutura_catalog_metrics");
+        (gauge, builder.build())
+    }
+
+    /// The `sutura_catalog_skips_total` gauge a refresher moves, and the registry that renders it -
+    /// `coverage`'s own counterpart, built separately since the two gauges live in separate
+    /// registries in production too (`ServiceState::new` builds each from its own call to
+    /// `RegistryBuilder::gauge`).
+    pub(crate) fn skips() -> (sutura_runtime::Gauge, sutura_runtime::Registry) {
+        let mut builder = sutura_runtime::RegistryBuilder::default();
+        let gauge = builder.gauge("sutura_catalog_skips_total");
         (gauge, builder.build())
     }
 
@@ -425,7 +523,10 @@ pub(crate) mod tests {
     pub(crate) struct FakeSurface {
         served: RwLock<Arc<PinnedDefinitions>>,
         offered: AtomicUsize,
+        paired: AtomicUsize,
         refuses: bool,
+        catalog_status: RwLock<sutura_domain::pinned::CatalogLoadStatus>,
+        per_catalog: RwLock<Vec<sutura_domain::pinned::PerCatalogStatus>>,
     }
 
     impl FakeSurface {
@@ -434,7 +535,10 @@ pub(crate) mod tests {
             Arc::new(Self {
                 served: RwLock::new(Arc::new(initial)),
                 offered: AtomicUsize::new(0),
+                paired: AtomicUsize::new(0),
                 refuses,
+                catalog_status: RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default()),
+                per_catalog: RwLock::new(Vec::new()),
             })
         }
 
@@ -462,6 +566,15 @@ pub(crate) mod tests {
             let digest = next.digest().clone();
             *self.served.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(next);
             Ok(Adopted::Rotated { previous, digest })
+        }
+
+        fn adopt_with_catalog_search(
+            &self,
+            next: PinnedDefinitions,
+            _search: sutura_app::catalog_search::SearchRegistry,
+        ) -> Result<Adopted, NotAdopted> {
+            self.paired.fetch_add(1, Ordering::SeqCst);
+            self.adopt(next)
         }
 
         fn answer(&self, _: &RequestContext, _: &Query, _: Deadline) -> Result<ToolOutcome, SurfaceFailure> {
@@ -500,6 +613,116 @@ pub(crate) mod tests {
         fn spent_bytes_total(&self) -> Option<u64> {
             None
         }
+
+        fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+            self.catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+        }
+
+        fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+            *self.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+        }
+
+        fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+            self.per_catalog.read().unwrap_or_else(PoisonError::into_inner).clone()
+        }
+
+        fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+            *self.per_catalog.write().unwrap_or_else(PoisonError::into_inner) = status;
+        }
+    }
+
+    #[cfg(feature = "datahub")]
+    #[tokio::test]
+    async fn datahub_refresh_adopts_search_with_definitions() {
+        use crate::catalog::OpenedCatalogs;
+        use std::collections::BTreeMap;
+        use sutura_catalog_datahub::http::{Endpoint, HttpAspectReader, ReadBounds};
+        use sutura_catalog_datahub::test_support::{DEPLOYMENT_PROPERTY, FakeServer, Scripted, dataset_page};
+        use sutura_domain::identity::Secret;
+
+        let dataset = dataset_page();
+        let empty = serde_json::json!({"entities": []});
+        let server = FakeServer::start(vec![
+            Scripted::ok(&dataset),
+            Scripted::ok(&empty),
+            Scripted::ok(&empty),
+            Scripted::ok(&dataset),
+            Scripted::ok(&empty),
+            Scripted::ok(&empty),
+        ]);
+        let source = SourceName::parse("local").expect("source");
+        let reader = HttpAspectReader::new(
+            Endpoint::parse(&server.endpoint()).expect("endpoint"),
+            String::from(DEPLOYMENT_PROPERTY),
+            Secret::new(String::from("test-token")),
+            ReadBounds::parse(10, 1 << 20).expect("bounds"),
+            None,
+        );
+        let catalog = sutura_catalog_datahub::DataHubCatalog::new(
+            source.clone(),
+            DefinitionVersion::parse("test").expect("version"),
+            BTreeMap::from([(String::from("bigquery"), source)]),
+            reader,
+        );
+        let initial = catalog.load().expect("initial load");
+        let surface = FakeSurface::serving(initial, false);
+        let (coverage, _) = coverage();
+        let (skips, _) = skips();
+        let opened = OpenedCatalogs::Datahub(vec![catalog]);
+        super::drive(
+            opened,
+            Arc::<FakeSurface>::clone(&surface),
+            coverage,
+            skips,
+            Some(std::time::Duration::from_secs(1)),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while surface.paired.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("refresh paired the search registry");
+        assert_eq!(surface.paired.load(Ordering::SeqCst), 1);
+        drop(server.finish());
+    }
+
+    #[test]
+    fn erased_mixed_refresh_updates_aggregate_and_per_catalog_status() {
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let overlay = format!(
+            "catalogs:\n  - name: orders\n    kind: okf\n    dir: {}\n    data_dir: {}\n    version: fixture\n    precedence: 10\n  - name: contracts\n    kind: datacontract\n    dir: {}\n    data_dir: {}\n    version: fixture\n    precedence: 20\n",
+            examples.join("okf").display(),
+            examples.join("okf").display(),
+            examples.join("datacontract").display(),
+            examples.join("datacontract").display(),
+        );
+        let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(overlay))
+            .expect("local mixed catalog settings load");
+        let opened = crate::catalog::open_catalog(settings.catalogs(), None).expect("local mixed catalogs open");
+        let (bundle, _) = crate::catalog::load_with_per_catalog_status(&opened).expect("the mixed catalogs load");
+        let surface = FakeSurface::serving(bundle, false);
+        let (coverage, _) = coverage();
+        let (skips, _) = skips();
+        let boot = crate::serve::files::object_bindings(surface.definitions().definitions());
+
+        assert_eq!(
+            poll_erased(&opened, surface.as_ref(), &coverage, &skips, &boot,),
+            Outcome::Unchanged
+        );
+
+        let status = surface.per_catalog_status();
+        let named = |name: &str| {
+            status
+                .iter()
+                .find(|entry| entry.name() == name)
+                .expect("catalog status is present")
+        };
+        assert_eq!(named("orders").status().models(), 2);
+        assert_eq!(named("contracts").status().models(), 3);
+        // The two local catalogs both declare orders and customers. Weighted assembly keeps the
+        // higher-precedence contract versions, so the composed total is three, not the per-catalog sum.
+        assert_eq!(surface.catalog_status().models(), 3);
     }
 
     #[test]

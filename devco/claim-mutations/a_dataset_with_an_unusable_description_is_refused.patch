@@ -1,15 +1,25 @@
-diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
---- a/crates/sutura-catalog-datahub/src/lib.rs
-+++ b/crates/sutura-catalog-datahub/src/lib.rs
-@@ -361,10 +361,7 @@
-             })?;
-             columns.push(column);
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -538,21 +538,7 @@
+             return Ok(None);
          }
--        let description = Description::parse(dataset.description()).map_err(|cause| DataHubError::Description {
--            on: model.clone(),
--            cause,
--        })?;
+
+-        let description = match Description::parse(dataset.description()) {
+-            Ok(description) => description,
+-            Err(cause) => {
+-                if self.strict {
+-                    return Err(DataHubError::Description { on: subject, cause });
+-                }
+-                skips.push(Skip::dataset(
+-                    subject.clone(),
+-                    dataset,
+-                    Some(ElementPath::new("description")),
+-                    SkipReason::InvalidDescription,
+-                ));
+-                Description::default()
+-            }
+-        };
 +        let description = Description::parse(dataset.description()).unwrap_or_default();
-         let primary_key = dataset
-             .primary_key()
-             .iter()
+
+         let primary_key = if metadata_only {
+             Vec::new()

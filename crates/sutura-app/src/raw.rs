@@ -9,20 +9,57 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use sutura_domain::catalog::PrefilterIneligible;
 use sutura_domain::identity::{
     Agreed, BoundToTheRequest, CredentialBroker, Expiry, PresentedDisagreesWithPosture, RequestContext, SourceSet,
 };
 use sutura_domain::model::{QualifiedTable, SourceName};
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_domain::plan::{
-    FederationCombiner, MAX_ROWS, PolicyRead, StatementLegs, StatementQuestion, StatementStopped, StatementTable,
+    FederationCombiner, MAX_ROWS, MetadataOnlyTable, PolicyRead, StatementLegs, StatementQuestion, StatementStopped,
+    StatementTable,
 };
 use sutura_domain::raw::{RawOutcome, RawRefusalReason, RawStatement, RunSqlSources};
 use sutura_domain::source::ExecutedAs;
-use sutura_domain::warehouse::deadline::Deadline;
+use sutura_domain::warehouse::deadline::{Budget, Deadline};
 use sutura_domain::warehouse::{RawRows, Value, Warehouse};
+
+/// Carved out of a policy-column search leg's own deadline, on top of `docs/adr/0029`'s fixed
+/// one-second `RequestTimeout::REPLY_MARGIN`.
+///
+/// That margin is reserved so the transport's own backstop (`sutura_http::middleware::enforce_timeout`)
+/// has a second of slack after the port's deadline fires to carry the port's OWN refusal back to the
+/// caller. A policy-column search leg spends part of that slack before `enforce_timeout` ever gets a
+/// chance to race: the data system's own round trip has to notice its deadline passed (an idle or call
+/// timeout, not instant cancellation) and this leg still runs local masking on whatever rows came back
+/// before the refusal is even minted. Narrowing what this leg hands the port by this much moves the
+/// adapter's own deadline earlier, so that teardown-plus-masking work happens INSIDE the one second
+/// `REPLY_MARGIN` already reserves, rather than eating into it from a standing start.
+///
+/// **Not measured against a live Oracle adapter** - no served Oracle tier runs where this was written,
+/// and `AGENTS.md` asks to reproduce and paste an error rather than assert one, so this number is
+/// chosen only to exceed `REPLY_MARGIN` itself, not to match a measured teardown cost. **Limit:** an
+/// adapter whose own teardown and this leg's local masking together still exceed this margin loses the
+/// same race `docs/adr/0029` already names as open - this narrows the window a policy-column search
+/// leg gets to answer with its own name, it does not close it, and nothing here changes the margin
+/// every other leg still runs under.
+///
+/// **Only applied when it leaves a usable budget**, checked against [`POLICY_LEG_MIN_BUDGET`], a
+/// separate and smaller floor - not this margin itself. A deployment configuring a low
+/// `request_timeout_seconds` can reach a leg with only a few seconds remaining; narrowing by the
+/// full margin there would leave too little for the adapter to do anything useful with, or refuse
+/// the read before the data system is ever asked. Below that floor the leg keeps the unnarrowed
+/// remaining budget instead - the behaviour before this margin existed, and the same open race
+/// `docs/adr/0029` names.
+const POLICY_LEG_TEARDOWN_MARGIN: Duration = Duration::from_secs(2);
+
+/// The least a policy-column search leg's narrowed budget may be and still have the margin above
+/// applied. Below this, narrowing would leave the adapter so little room that keeping the full,
+/// unnarrowed remaining budget serves the read better than a margin meant to help it answer by
+/// name - see [`POLICY_LEG_TEARDOWN_MARGIN`].
+const POLICY_LEG_MIN_BUDGET: Duration = Duration::from_secs(1);
 
 use crate::warehouses::Warehouses;
 use crate::{Validated, exceeds_row_cap, now_in_unix_seconds, scoped_for};
@@ -121,6 +158,8 @@ impl AnsweredRaw {
 pub struct RunSqlScope {
     /// `None` is every open source, the scope a surface runs until a composition root lists one.
     sources: Option<RunSqlSources>,
+    refusal_only: bool,
+    allow_passthrough: bool,
     federation_allowed: bool,
 }
 
@@ -128,6 +167,16 @@ impl RunSqlScope {
     /// Every open source, federating none.
     pub(crate) const EVERY_OPEN_SOURCE: Self = Self {
         sources: None,
+        refusal_only: false,
+        allow_passthrough: true,
+        federation_allowed: false,
+    };
+
+    /// Raw SQL is mounted only to return catalog-derived refusals in a no-source discovery mode.
+    pub const REFUSAL_ONLY: Self = Self {
+        sources: None,
+        refusal_only: true,
+        allow_passthrough: false,
         federation_allowed: false,
     };
 
@@ -136,8 +185,17 @@ impl RunSqlScope {
     pub const fn new(sources: RunSqlSources, federation_allowed: bool) -> Self {
         Self {
             sources: Some(sources),
+            refusal_only: false,
+            allow_passthrough: true,
             federation_allowed,
         }
+    }
+
+    /// Requires catalog admission even when only one source is listed.
+    #[must_use]
+    pub const fn planned_only(mut self) -> Self {
+        self.allow_passthrough = false;
+        self
     }
 }
 
@@ -210,16 +268,33 @@ where
     B: CredentialBroker,
     C: FederationCombiner,
 {
-    let listed = scope.sources.as_ref().map(RunSqlSources::as_slice);
+    let listed = if scope.refusal_only {
+        Some(&[][..])
+    } else {
+        scope.sources.as_ref().map(RunSqlSources::as_slice)
+    };
     let tables = tables(pinned, context, warehouses, listed);
-    let question = StatementQuestion::new(statement, &tables, scope.federation_allowed, working_set_bytes, deadline);
-    let mut legs = RawLegs::new(context, broker, warehouses, listed, deadline);
-    let protected = pinned
-        .get()
-        .definitions()
+    let metadata_only: Vec<_> = scoped_for(pinned.get(), context)
         .models()
-        .values()
-        .any(|model| model.columns().any(|column| !column.text_policy().is_empty()));
+        .filter(|model| model.source().is_none())
+        .filter_map(|model| {
+            let name = model
+                .metadata_name()
+                .map(|name| name.as_str().to_owned())
+                .or_else(|| model.table().as_qualified().map(ToString::to_string))?;
+            Some(MetadataOnlyTable::new(model.name().clone(), name))
+        })
+        .collect();
+    let question = StatementQuestion::new(statement, &tables, scope.federation_allowed, working_set_bytes, deadline)
+        .with_metadata_only(&metadata_only);
+    let mut legs = RawLegs::new(context, broker, warehouses, listed, deadline);
+    let protected = !scope.allow_passthrough
+        || pinned
+            .get()
+            .definitions()
+            .models()
+            .values()
+            .any(|model| model.columns().any(|column| !column.text_policy().is_empty()));
     let outcome = match combiner.answer_statement(question, &mut legs) {
         Some(Err(StatementStopped::NotPlanned)) | None if protected => Ok(refusal(RawRefusalReason::StatementFailed)),
         Some(Ok(rows)) => Ok(answer(
@@ -230,6 +305,7 @@ where
             Ok(refusal(RawRefusalReason::SourceFailed))
         }
         Some(Err(StatementStopped::Leg(stop))) => settled(Err(stop)),
+        Some(Err(StatementStopped::MetadataOnlyModel { model })) => Ok(refusal(RawRefusalReason::MetadataOnlyModel { model })),
         Some(Err(StatementStopped::UnknownTable)) => Ok(refusal(RawRefusalReason::UnknownTable)),
         Some(Err(StatementStopped::UnknownColumn)) => Ok(refusal(RawRefusalReason::UnknownColumn)),
         Some(Err(StatementStopped::UnsupportedSyntax(construct))) => {
@@ -240,7 +316,14 @@ where
             || Ok(refusal(RawRefusalReason::StatementFailed)),
             |source| pass_through(&mut legs, statement, source),
         ),
-        Some(Err(StatementStopped::NotPlanned)) => Ok(refusal(RawRefusalReason::StatementFailed)),
+        // A reference resolved only by naming its source explicitly: `statement` is not
+        // admission-checked text at a single source, so it never reaches `pass_through` even
+        // where an unprefixed `NotPlanned` with nothing yet run would (unlike that case, this
+        // never falls through) - and an unprefixed `NotPlanned` that already ran a leg has no
+        // single-source retry left to take either.
+        Some(Err(StatementStopped::SourcePrefixRefused | StatementStopped::NotPlanned)) => {
+            Ok(refusal(RawRefusalReason::StatementFailed))
+        }
         Some(Err(StatementStopped::AnswerTooLarge)) => Ok(refusal(RawRefusalReason::ResultTooLarge)),
         Some(Err(StatementStopped::DeadlineExceeded)) => Ok(refusal(RawRefusalReason::DeadlineExceeded {
             budget_seconds: deadline.budget().seconds(),
@@ -286,19 +369,52 @@ where
     let schemas = pinned.schemas();
     scoped_for(pinned.get(), context)
         .models()
-        .filter(|model| {
-            listed.is_none_or(|listed| listed.contains(model.source())) && schemas.fell_back(model.name()).next().is_none()
-        })
         .filter_map(|model| {
-            let dialect = warehouses.get(model.source())?.type_dialect()?;
+            let source = model.source()?;
+            if listed.is_some_and(|listed| !listed.contains(source)) || schemas.fell_back(model.name()).next().is_some() {
+                return None;
+            }
+            let dialect = warehouses.get(source)?.type_dialect()?;
             let schema = schemas.of(model.name())?;
             Some(StatementTable::new(
-                model.source().clone(),
-                model.table().clone(),
+                source.clone(),
+                model.table().plan_table().ok()?,
                 dialect,
                 Arc::clone(schema),
             ))
         })
+        .collect()
+}
+
+/// Models admitted to the raw SQL planner for this caller and deployment.
+pub(crate) fn searchable_raw_models<W>(
+    pinned: &Validated<PinnedDefinitions>,
+    context: &RequestContext,
+    warehouses: &Warehouses<W>,
+    scope: &RunSqlScope,
+) -> std::collections::BTreeSet<sutura_domain::model::ModelName>
+where
+    W: Warehouse,
+{
+    let listed = if scope.refusal_only {
+        Some(&[][..])
+    } else {
+        scope.sources.as_ref().map(RunSqlSources::as_slice)
+    };
+    let eligible = tables(pinned, context, warehouses, listed);
+    scoped_for(pinned.get(), context)
+        .models()
+        .filter(|model| {
+            model
+                .source()
+                .zip(model.table().plan_table().ok())
+                .is_some_and(|(source, table)| {
+                    eligible
+                        .iter()
+                        .any(|entry| entry.source() == source && entry.table() == &table)
+                })
+        })
+        .map(|model| model.name().clone())
         .collect()
 }
 
@@ -417,6 +533,7 @@ impl<'a, W, B> RawLegs<'a, W, B> {
         statement: &RawStatement,
         tables: Option<&BTreeSet<QualifiedTable>>,
         policy: PolicyRead,
+        ineligible: Option<PrefilterIneligible>,
     ) -> LegResult<B::Error>
     where
         W: Warehouse,
@@ -435,35 +552,66 @@ impl<'a, W, B> RawLegs<'a, W, B> {
             .agrees_with(warehouse.posture(), source)
             .map_err(|cause| LegStop::Failed(RunSqlError::Posture { cause }))?;
         let budget_seconds = self.deadline.budget().seconds();
+        let now = Instant::now();
+        let is_policy_read = policy.is_read();
         // Checked before each leg is run and never re-derived - the same shape `crate::answer`'s own
         // pre-`execute` check takes (`docs/adr/0029`): a budget already spent here means the leg
         // is refused before the data system is asked at all. A policy-column search that spent the
         // whole budget getting here is still that search running out of room, not a bare timeout -
         // the same split the port-level `deadline_exceeded` branch below draws.
-        if self.deadline.remaining_at(Instant::now()).is_none() {
-            return Err(LegStop::Refused(if policy.is_read() {
-                RawRefusalReason::PolicySearchNeedsNarrowing
+        let leg_budget = self
+            .deadline
+            .remaining_at(now)
+            .and_then(|remaining| Budget::parse(remaining).ok());
+        let Some(leg_budget) = leg_budget else {
+            return Err(LegStop::Refused(if is_policy_read {
+                RawRefusalReason::PolicySearchNeedsNarrowing { ineligible }
             } else {
                 RawRefusalReason::DeadlineExceeded { budget_seconds }
             }));
-        }
-        let execution = match tables {
-            Some(tables) => warehouse.execute_planned_statement(statement, tables, presented, self.deadline),
-            None => warehouse.execute_raw(statement, presented, self.deadline),
         };
+        // A policy-column search leg is handed a deadline narrowed by `POLICY_LEG_TEARDOWN_MARGIN`
+        // on top of the remaining budget - see that constant's own doc for why: this leg still has
+        // local masking and the carry back to the transport ahead of it once the port notices its own
+        // deadline passed, and a wider margin here is what keeps the named refusal ahead of
+        // `enforce_timeout`'s backstop `408`.
+        //
+        // **Only when the narrowed budget is itself still usable**, checked against
+        // `POLICY_LEG_MIN_BUDGET` - a lower floor than the margin itself, not the margin again. A
+        // deployment configuring a low `request_timeout_seconds` can have only a few seconds left
+        // by the time a leg runs at all; subtracting the full margin then would leave too little
+        // for the adapter to do anything useful with, or refuse every policy-column read before the
+        // data system is ever asked - worse than the race this margin exists to narrow. Below that
+        // floor this leg keeps the UNNARROWED remaining budget instead (the behaviour before this
+        // margin existed), which still runs the risk of losing the race to `enforce_timeout`'s `408`
+        // that `docs/adr/0029` already names as open.
+        let leg_deadline = if is_policy_read {
+            let narrowed = leg_budget.duration().saturating_sub(POLICY_LEG_TEARDOWN_MARGIN);
+            if narrowed >= POLICY_LEG_MIN_BUDGET {
+                Budget::parse(narrowed).map_or(self.deadline, |budget| Deadline::opened_at(now, budget))
+            } else {
+                self.deadline
+            }
+        } else {
+            self.deadline
+        };
+        let execution = tables.map_or_else(
+            || warehouse.execute_raw(statement, presented, leg_deadline),
+            |tables| warehouse.execute_planned_statement(statement, tables, presented, leg_deadline),
+        );
         let Some(executed) = execution else {
             return Err(LegStop::Failed(RunSqlError::NoAcceptingSource));
         };
         let rows = executed.map_err(|cause| {
-            LegStop::Refused(if warehouse.result_did_not_fit(&cause) {
+            let reason = if warehouse.result_did_not_fit(&cause) {
                 if policy == PolicyRead::Locally {
-                    RawRefusalReason::PolicySearchNeedsNarrowing
+                    RawRefusalReason::PolicySearchNeedsNarrowing { ineligible }
                 } else {
                     RawRefusalReason::ResultTooLarge
                 }
             } else if warehouse.deadline_exceeded(&cause) {
                 if policy.is_read() {
-                    RawRefusalReason::PolicySearchNeedsNarrowing
+                    RawRefusalReason::PolicySearchNeedsNarrowing { ineligible }
                 } else {
                     RawRefusalReason::DeadlineExceeded { budget_seconds }
                 }
@@ -471,11 +619,23 @@ impl<'a, W, B> RawLegs<'a, W, B> {
                 RawRefusalReason::SourceRefused
             } else {
                 RawRefusalReason::StatementFailed
-            })
+            };
+            // `cause` carries the adapter's own words - an Oracle ORA code, a transport
+            // refusal, a driver timeout - and none of that reaches the caller, who is told
+            // only the closed `reason` above. Logged here, once, so an operator reading the
+            // leg's own log line can tell which it was, rather than only "a source part did
+            // not run" with no cause attached. `cause`'s own `Display` is frequently a fixed
+            // adapter-level sentence (e.g. Oracle's `Execute` variant always reads "the
+            // statement failed while running") with the driver's actual words - the ORA code -
+            // only reachable through `core::error::Error::source()`, so the chain is walked and
+            // joined here rather than logging `cause` alone.
+            let cause_chain = error_chain(&cause);
+            tracing::debug!(%source, cause = %cause_chain, ?reason, "run_sql: a leg did not run");
+            LegStop::Refused(reason)
         })?;
         if exceeds_row_cap(rows.rows().len(), MAX_ROWS) {
             return Err(LegStop::Refused(if policy == PolicyRead::Locally {
-                RawRefusalReason::PolicySearchNeedsNarrowing
+                RawRefusalReason::PolicySearchNeedsNarrowing { ineligible }
             } else {
                 RawRefusalReason::TooManyRows { limit: MAX_ROWS }
             }));
@@ -521,7 +681,7 @@ where
     }
 
     fn run(&mut self, source: &SourceName, statement: &RawStatement) -> Result<RawRows, Self::Stop> {
-        self.run_at(source, statement, None, PolicyRead::Unread)
+        self.run_at(source, statement, None, PolicyRead::Unread, None)
     }
 
     fn run_planned(
@@ -530,8 +690,9 @@ where
         statement: &RawStatement,
         tables: &BTreeSet<QualifiedTable>,
         policy: PolicyRead,
+        ineligible: Option<PrefilterIneligible>,
     ) -> Result<RawRows, Self::Stop> {
-        self.run_at(source, statement, Some(tables), policy)
+        self.run_at(source, statement, Some(tables), policy, ineligible)
     }
 }
 
@@ -549,6 +710,51 @@ where
         record.and(source.clone(), posture.clone())
     })
     .ok()
+}
+
+/// Joins an error's `Display` with every `core::error::Error::source()` beneath it, `": "`
+/// separated. An adapter's top-level variant is frequently a fixed sentence (`sutura-exec-oracle`'s
+/// `Execute` always reads "the statement failed while running"); the driver's own words - an ORA
+/// code, a transport refusal - live only in `#[source]`. Logging the top level alone would hide
+/// exactly the text an operator needs to tell an Oracle error from a transport refusal.
+fn error_chain(cause: &(dyn core::error::Error + 'static)) -> String {
+    let mut parts = vec![cause.to_string()];
+    let mut next = cause.source();
+    while let Some(source) = next {
+        parts.push(source.to_string());
+        next = source.source();
+    }
+    parts.join(": ")
+}
+
+#[cfg(test)]
+mod error_chain_tests {
+    use super::error_chain;
+
+    /// Mirrors the real shape `#2084` pins: a fixed top-level sentence (like
+    /// `sutura-exec-oracle`'s `Execute`) wrapping the driver's own words (the ORA code) one level
+    /// further down, with nothing synthetic in between.
+    #[derive(Debug, thiserror::Error)]
+    #[error("the statement failed while running")]
+    struct AdapterLevel {
+        #[source]
+        driver: DriverLevel,
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("ORA-01722: invalid number")]
+    struct DriverLevel;
+
+    #[test]
+    fn a_fixed_adapter_sentence_still_carries_the_driver_code_in_the_chain() {
+        let cause = AdapterLevel { driver: DriverLevel };
+        let chain = error_chain(&cause);
+        assert_eq!(chain, "the statement failed while running: ORA-01722: invalid number");
+        assert!(
+            chain.contains("ORA-01722"),
+            "the logged chain must carry the driver's own ORA code, not only the adapter's fixed sentence: {chain}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -701,3 +907,17 @@ mod cube_policy_search;
 #[cfg(test)]
 #[cfg(feature = "sql")]
 mod planned_refusals;
+
+/// A reference resolved only by naming its source explicitly must refuse rather than fall through
+/// to the single-source pass-through. Declared here rather than in `tests.rs`, so the base run,
+/// which restores this file, does not compile it - it names `StatementStopped::SourcePrefixRefused`,
+/// the variant this fix adds.
+#[cfg(test)]
+mod prefix_refusal;
+
+/// A source this caller's scope does not list stays unreachable even named explicitly, proved
+/// through the real resolver rather than a fixture. Declared here rather than in `tests.rs`, so
+/// the base run, which restores this file, does not compile it.
+#[cfg(test)]
+#[cfg(feature = "sql")]
+mod unlisted_source;

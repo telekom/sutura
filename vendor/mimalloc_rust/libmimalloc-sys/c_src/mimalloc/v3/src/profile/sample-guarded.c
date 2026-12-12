@@ -65,7 +65,7 @@ static void* mi_block_ptr_set_guarded(mi_block_t* block, size_t obj_size, size_t
   if mi_unlikely(page==NULL) return NULL;  // should not happen, but avoids gcc -Wstringop-overflow warnings
   block = (mi_block_t*)mi_ptr_rederive(mi_page_start(page), block);  // `block` is bounded to the requested size
   mi_page_set_has_interior_pointers(page, true);
-  block->next = MI_BLOCK_TAG_GUARDED;
+  mi_atomic_store_relaxed(&block->next, MI_BLOCK_TAG_GUARDED);
 
   // set guard page at the end of the block
   const size_t block_size = mi_page_block_size(page);  // must use `block_size` to match `mi_free_local`
@@ -130,12 +130,12 @@ mi_decl_restrict void* _mi_theap_malloc_guarded(mi_theap_t* theap, size_t size, 
   size_t usable_size = 0;
   void* const p = mi_block_ptr_set_guarded(block, obj_size, &usable_size);
   if (p == NULL) return NULL;
+  mi_track_malloc(p, usable_size, zero);  // before zeroing as the padding of the block (marked no-access) may overlap `p`
   if (zero) {
     mi_memzero(p,obj_size);  // we have to zero afterwards as padding might have written inside the block (if the `blocksize > reqsize + os_page_size`)
   }
 
   // stats
-  mi_track_malloc(p, usable_size, zero);
   if (!mi_theap_is_initialized(theap)) { theap = _mi_theap_default(); }
   mi_theap_stat_counter_increase(theap, malloc_guarded_count, 1);
   #if MI_STATS
@@ -167,7 +167,7 @@ void _mi_page_block_unguard(mi_page_t* page, mi_block_t* block, void* p) {
   mi_assert_internal(mi_block_ptr_is_guarded(block, p));
   mi_assert_internal(mi_page_has_interior_pointers(page));
   mi_assert_internal((uint8_t*)p - (uint8_t*)block >= (ptrdiff_t)sizeof(mi_block_t));
-  mi_assert_internal(block->next == MI_BLOCK_TAG_GUARDED);
+  mi_assert_internal(mi_atomic_load_relaxed(&block->next) == MI_BLOCK_TAG_GUARDED);
 
   const size_t bsize = mi_page_block_size(page);
   const size_t psize = _mi_os_page_size();

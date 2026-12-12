@@ -23,6 +23,12 @@ thiserror = { workspace = true }
 # is what keeps the leg's logs attributable to the same request in the same trace. Nothing in this
 # crate builds, registers or flushes a subscriber.
 tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+ring = "0.17"
+getrandom = "0.4"
 
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
@@ -30,7 +36,6 @@ tracing-subscriber = { workspace = true }
 # `sutura-domain::identity` and `sutura-http::inbound` pin their own no-`Deserialize` types with.
 # Dev-only: nothing in `src/` names it, so a build that never runs this doctest links no JSON crate.
 # Already resolved workspace-wide, so this is a new edge for this crate and not a new package.
-serde_json = { workspace = true }
 # The decimal cells of `federated/tests/top_test.rs` hand the federated path a combined answer whose
 # measure is a `Decimal128` - a type no `Value` builds. Already in the graph under `sutura-domain`,
 # so new edges and not new packages.

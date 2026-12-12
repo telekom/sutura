@@ -13,6 +13,7 @@ add() { grep -q "^$1=" .env || printf '%s=%s\n' "$1" "$2" >> .env; }
 grep -q '^SUTURA_VERSION=' .env ||
   add SUTURA_VERSION "${SUTURA_VERSION:?set SUTURA_VERSION to a release that reads workload_identity.delegation, or a local image}"
 add DATAHUB_TOKEN_SIGNING_KEY "$(random)"
+add DATAHUB_SYSTEM_CLIENT_SECRET "$(random)"
 add SUTURA_EXCHANGE_SECRET "$(random)"
 add DATAHUB_DB_PASSWORD "$(random)"
 add KEYCLOAK_ADMIN_PASSWORD "$(random)"

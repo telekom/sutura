@@ -1,5 +1,6 @@
 //! Native submissions owned by one decoded source leaf, including reads surviving stream drop.
 
+use core::time::Duration;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -23,6 +24,16 @@ struct Capture {
 }
 
 type Submission = (usize, Vec<Execution>);
+
+/// Maximum silence between notifications while [`SubmissionCapture::finish`] waits for active
+/// native work. This is not a total lifetime bound: each notification restarts it. Returning an
+/// error does not cancel native work that is already running. The worker completion callback has
+/// its own overall deadline in `receipts.rs`; that bounds the callback wait, not the native work.
+const STALLED: Duration = if cfg!(test) {
+    Duration::from_secs(5)
+} else {
+    Duration::from_secs(30)
+};
 
 #[derive(Default)]
 struct State {
@@ -87,6 +98,8 @@ impl SubmissionCapture {
 
     pub(super) async fn finish(&self) -> Result<Vec<Submission>, DataFusionError> {
         let mut changed = self.0.changed.subscribe();
+        // Each notification wait is bounded by STALLED. Progress restarts that bound; the worker's
+        // completion callback supplies the separate overall deadline.
         loop {
             {
                 let mut state = self.0.state.lock();
@@ -97,9 +110,9 @@ impl SubmissionCapture {
                     return Ok(core::mem::take(&mut state.records));
                 }
             }
-            changed
-                .changed()
+            tokio::time::timeout(STALLED, changed.changed())
                 .await
+                .map_err(|elapsed| DataFusionError::Execution(format!("source capture stalled: {elapsed}")))?
                 .map_err(|cause| DataFusionError::External(Box::new(cause)))?;
         }
     }

@@ -83,8 +83,9 @@ const QUERY: Subject = Subject {
     // 35 since `WorkersNotReady` was ADDED: a question that goes across, waited for other nodes as
     // `server.nodes.wait_for_workers_seconds` declares, and found none ready - the one besides
     // `SourceUnavailable` a caller may retry. 36 since `NodeLost` was ADDED: a question that went
-    // across lost a node it was planned onto while it ran, and is retryable as well.
-    variants: variants(36),
+    // across lost a node it was planned onto while it ran, and is retryable as well. 37 since
+    // `MetadataOnlyModel` refuses a visible metric whose model has no executable source.
+    variants: variants(37),
 };
 
 /// One refused deployment: the settings are not fit to serve and the process does not start.
@@ -126,7 +127,13 @@ const STARTUP: Subject = Subject {
     // named-verifier identity, path and source-admission combinations (#1890) replace the
     // five `AlsoAccept` variants; the common audience/header checks cover every verifier.
     // 57: `CallerGoogleTokenVerifier` refuses token forwarding without Google-tokeninfo admission.
-    variants: variants(57),
+    // 61 (#2089): `RequiresGatewayUnknown`, `RequiresGatewayNotBehindGateway` and
+    // `RequiresGatewayNotInAuthorization`, a `direct` verifier's `requires_gateway` naming no
+    // verifier, a non-`behind-gateway` one, or one that does not read `Authorization`; and
+    // `RequiresGatewayHeaderCollision`, that same verifier's own `token_header` naming
+    // `Authorization` too. 62 (#2089): `RequiresGatewayTokenHeaderCollidesWithVerifier`, that
+    // `token_header` naming a header another declared verifier already reads.
+    variants: variants(62),
 };
 
 /// One refused deployment again, and from the other side of the boot: the settings were fit and the
@@ -157,7 +164,7 @@ const RAW: Subject = Subject {
     name: "RawRefusalReason",
     declared_in: "crates/sutura-domain/src/raw.rs",
     allow_file: "devco/raw-refusals-unprovoked-allow",
-    variants: variants(11),
+    variants: variants(12),
 };
 
 /// One refused TLS configuration: the certificate and key `sutura_config::TlsMaterial` parsed are

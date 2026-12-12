@@ -55,6 +55,9 @@
 mod numeric;
 mod session;
 mod split;
+mod uuid;
+
+use std::collections::BTreeSet;
 
 use adbc_driver_manager::ManagedConnection;
 pub use session::MOST_RESULT_ROWS;
@@ -87,6 +90,7 @@ pub struct AdbcPostgres {
     driver: PostgresDriver,
     conninfo: Conninfo,
     statement_timeout_ceiling_ms: u32,
+    unbounded_number: Option<sutura_domain::warehouse::schema::UnboundedNumber>,
 }
 
 impl AdbcPostgres {
@@ -110,7 +114,15 @@ impl AdbcPostgres {
             driver,
             conninfo,
             statement_timeout_ceiling_ms: crate::statement_timeout_ms()?,
+            unbounded_number: None,
         })
+    }
+
+    /// Selects exact text for unbounded PostgreSQL NUMERIC columns in planned schemas.
+    #[must_use]
+    pub const fn with_unbounded_number(mut self, policy: Option<sutura_domain::warehouse::schema::UnboundedNumber>) -> Self {
+        self.unbounded_number = policy;
+        self
     }
 
     /// `leg` as at most `partitions` ranges of its root table, under one exported snapshot -
@@ -337,9 +349,18 @@ fn render(executable: Executable<'_>) -> Result<GeneratedQuery, PostgresError> {
 /// A raw statement's rows, `NUMERIC` read exactly and cut to one past the cap, which the stream
 /// already stopped near.
 fn raw_rows(batches: &ResultBatches) -> Result<RawRows, PostgresError> {
-    let (columns, mut rows) = numeric::rows(batches)?.into_parts();
+    Ok(cap_raw_rows(numeric::rows(batches)?))
+}
+
+fn planned_raw_rows(batches: ResultBatches, exact_numeric: &[usize]) -> Result<RawRows, PostgresError> {
+    let batches = uuid::batches(batches)?;
+    Ok(cap_raw_rows(numeric::planned_rows(&batches, exact_numeric)?))
+}
+
+fn cap_raw_rows(rows: RowSet) -> RawRows {
+    let (columns, mut rows) = rows.into_parts();
     rows.truncate(session::RAW_ROWS);
-    Ok(RawRows::of(columns, rows))
+    RawRows::of(columns, rows)
 }
 
 impl Warehouse for AdbcPostgres {
@@ -366,6 +387,10 @@ impl Warehouse for AdbcPostgres {
 
     fn posture(&self) -> &SourcePosture {
         &self.posture
+    }
+
+    fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
+        self.unbounded_number
     }
 
     /// Parsed and described by the server inside the deadline, never run - `session::described`.
@@ -420,6 +445,27 @@ impl Warehouse for AdbcPostgres {
 
     fn execute_raw(&self, statement: &RawStatement, presented: &Presented, deadline: Deadline) -> RawExecution<Self::Error> {
         Some(self.raw(statement, presented, deadline))
+    }
+
+    fn execute_planned_statement(
+        &self,
+        statement: &RawStatement,
+        _tables: &BTreeSet<sutura_domain::model::QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> RawExecution<Self::Error> {
+        Some((|| {
+            crate::deliverable(&self.source, &self.posture, presented)?;
+            refuse_if_spent(deadline)?;
+            let ceiling = self.statement_timeout_ceiling_ms;
+            let batches = self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?;
+            let exact = if self.unbounded_number.is_some() {
+                statement.exact_numeric()
+            } else {
+                &[]
+            };
+            planned_raw_rows(batches, exact)
+        })())
     }
 
     fn source_refused(&self, error: &Self::Error) -> bool {

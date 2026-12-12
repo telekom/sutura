@@ -75,10 +75,13 @@ pub(super) fn check(
                 model: name.clone(),
             });
         };
-        if let Some(first) = on_source.insert(calendar.source(), calendar) {
+        let Some(source) = calendar.source() else {
+            continue;
+        };
+        if let Some(first) = on_source.insert(source, calendar) {
             return Err(InconsistentDefinitions::SharedCalendarsShareASource {
                 metric: metric.name.clone(),
-                data_system: calendar.source().clone(),
+                data_system: source.clone(),
                 first: first.name.clone(),
                 second: calendar.name.clone(),
             });
@@ -91,11 +94,14 @@ pub(super) fn check(
         .flat_map(|measure| measure.models().into_iter().flatten());
     let facts: BTreeSet<&ModelName> = std::iter::once(&metric.model).chain(term_models).collect();
     for fact in facts.into_iter().filter_map(|name| models.get(name)) {
-        let Some(calendar) = on_source.get(fact.source()) else {
+        let Some(source) = fact.source() else {
+            continue;
+        };
+        let Some(calendar) = on_source.get(source) else {
             return Err(InconsistentDefinitions::NoSharedCalendarOnSource {
                 metric: metric.name.clone(),
                 model: fact.name.clone(),
-                data_system: fact.source().clone(),
+                data_system: source.clone(),
             });
         };
         let joins = relationships

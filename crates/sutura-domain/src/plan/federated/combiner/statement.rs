@@ -11,7 +11,8 @@ use std::collections::BTreeSet;
 
 use arrow_schema::SchemaRef;
 
-use crate::model::{QualifiedTable, SourceName};
+use crate::catalog::PrefilterIneligible;
+use crate::model::{ModelName, QualifiedTable, SourceName};
 use crate::raw::{RawStatement, SqlConstruct};
 use crate::warehouse::RawRows;
 use crate::warehouse::deadline::Deadline;
@@ -24,6 +25,32 @@ pub struct StatementTable {
     table: QualifiedTable,
     dialect: TypeDialect,
     schema: SchemaRef,
+}
+
+/// A caller-visible table name retained for discovery but deliberately absent from execution.
+#[derive(Debug, Clone)]
+pub struct MetadataOnlyTable {
+    model: ModelName,
+    name: String,
+}
+
+impl MetadataOnlyTable {
+    /// A visible name used only to explain a refusal. It is not a statement table.
+    pub const fn new(model: ModelName, name: String) -> Self {
+        Self { model, name }
+    }
+
+    /// The visible model name.
+    #[must_use]
+    pub const fn model(&self) -> &ModelName {
+        &self.model
+    }
+
+    /// The discovery name, never a path for execution.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 impl StatementTable {
@@ -68,6 +95,7 @@ impl StatementTable {
 pub struct StatementQuestion<'a> {
     statement: &'a RawStatement,
     tables: &'a [StatementTable],
+    metadata_only: &'a [MetadataOnlyTable],
     federation_allowed: bool,
     working_set_bytes: u64,
     deadline: Deadline,
@@ -87,10 +115,18 @@ impl<'a> StatementQuestion<'a> {
         Self {
             statement,
             tables,
+            metadata_only: &[],
             federation_allowed,
             working_set_bytes,
             deadline,
         }
+    }
+
+    /// Carries caller-visible discovery-only names for a typed refusal when raw SQL names one.
+    #[must_use]
+    pub const fn with_metadata_only(mut self, tables: &'a [MetadataOnlyTable]) -> Self {
+        self.metadata_only = tables;
+        self
     }
 
     /// The caller's statement.
@@ -103,6 +139,12 @@ impl<'a> StatementQuestion<'a> {
     #[must_use]
     pub const fn tables(&self) -> &'a [StatementTable] {
         self.tables
+    }
+
+    /// Caller-visible discovery-only table names; never executable tables.
+    #[must_use]
+    pub const fn metadata_only(&self) -> &'a [MetadataOnlyTable] {
+        self.metadata_only
     }
 
     /// `tools.run_sql.federation_allowed`. `false` refuses a plan over more than one source before
@@ -188,6 +230,7 @@ pub trait StatementLegs {
         statement: &RawStatement,
         _tables: &BTreeSet<QualifiedTable>,
         _policy: PolicyRead,
+        _ineligible: Option<PrefilterIneligible>,
     ) -> Result<RawRows, Self::Stop> {
         self.run(source, statement)
     }
@@ -198,6 +241,8 @@ pub trait StatementLegs {
 pub enum StatementStopped<S> {
     /// No table in the caller's admitted table set resolves the path.
     UnknownTable,
+    /// The resolved name is a visible metadata-only model with no executable source.
+    MetadataOnlyModel { model: ModelName },
     /// The caller's admitted schemas have no resolving column.
     UnknownColumn,
     /// A closed unsupported construct, without engine or source text.
@@ -209,6 +254,12 @@ pub enum StatementStopped<S> {
     /// The statement did not plan, was not a query, or a leg's rows did not fit its table. The
     /// engine's words name columns, so they reach the log and never this value.
     NotPlanned,
+    /// A reference named its source explicitly (`source.schema.table`) and the statement still did
+    /// not plan. The application answers this like [`Self::NotPlanned`] except for one thing it
+    /// must refuse: falling back to the caller's original text against a single source, because
+    /// that source-prefixed reference is not admission-checked text - sent verbatim, it would read
+    /// `source.X` at a source that has no notion of `source` being a sutura concept.
+    SourcePrefixRefused,
     /// The local part of the plan outgrew the working set.
     AnswerTooLarge,
     /// Planning or the local part of the plan ran past the request's deadline.

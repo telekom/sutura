@@ -33,12 +33,12 @@
     the errors [ErrorKind::PacketTooShort](crate::ErrorKind::PacketTooShort)
     and
     [ErrorKind::IterationCountTooLarge](crate::ErrorKind::IterationCountTooLarge).
-1.  Added support for token based authentication using an OAuth 2.0 token or
-    an Oracle Cloud Infrastructure IAM token via the new enumeration
-    [ExternalAuth](crate::ExternalAuth) and the methods
-    [Config::set_external_auth()](crate::Config::set_external_auth()) and
-    [PoolConfig::set_external_auth()](crate::PoolConfig::set_external_auth())
-    ([issue 3](https://github.com/oracle/rust-oracledb/issues/3)).
+1.  Token based authentication is upstream's own implementation, backported
+    from `oracle/rust-oracledb` commit `2fa6c57873` ("Added support for token
+    authentication"): see the methods
+    [Config::set_token()](crate::Config::set_token) and
+    [Config::set_token_and_private_key()](crate::Config::set_token_and_private_key)
+    and their [PoolConfig](crate::PoolConfig) counterparts.
 
 # <a name="releasenotes"></a> rust-oracledb Release Notes
 

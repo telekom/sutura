@@ -46,30 +46,30 @@ This catalog reads `name` and `version` from the
 [settings that every catalog has](../../integrations.md#catalog-settings). `dir` and `data_dir`
 are optional here. The other keys are for this kind only, and sutura refuses them on another kind.
 
-| Key                                                        | Type    | Default             | Meaning                                                                                               |
-| ---------------------------------------------------------- | ------- | ------------------- | ----------------------------------------------------------------------------------------------------- |
-| `environment`                                              | string  | required            | Selects the rows of the view for this deployment                                                      |
-| `source_alias`                                             | string  | required            | The `sources:` alias of the data system that holds the tables                                         |
-| `dictionary_schema`                                        | string  | `sutura_dictionary` | The schema of the `columns` view. Letters, digits and `_` only                                        |
-| `max_dictionary_rows`                                      | integer | `10000`             | The row limit for one read. `0` is refused                                                            |
-| `max_dictionary_bytes`                                     | integer | `8388608`           | The size limit for one read. `0` is refused                                                           |
-| `live_row_predicate.column`                                | string  | none                | An extra column that selects live rows                                                                |
-| `live_row_predicate.operator`                              | string  | none                | `is_null`, `is_not_null` or `equals`                                                                  |
-| `live_row_predicate.value`                                 | string  | none                | The value for `equals`. Refused for the other two operators                                           |
-| `connection.dialect`                                       | string  | `postgres`          | `postgres` or `oracle`                                                                                |
-| `connection.host`                                          | string  | none                | The database host. Oracle requires it                                                                 |
-| `connection.unix_socket`                                   | path    | none                | PostgreSQL only: a socket directory, instead of `host`                                                |
-| `connection.port`                                          | integer | required            | The database port                                                                                     |
-| `connection.database`                                      | string  | none                | PostgreSQL: the database. Required for PostgreSQL                                                     |
-| `connection.service_name`                                  | string  | none                | Oracle: the service name. Required for Oracle                                                         |
-| `connection.user`                                          | string  | required            | The login of the catalog                                                                              |
-| `connection.password_file`                                 | path    | required            | An absolute path to a file that holds the password                                                    |
-| `connection.transport_mode`                                | string  | required            | PostgreSQL: `plaintext`, `verified` or `mutual`. Oracle: `verified` or the weaker `native-encryption` |
-| `connection.transport_anchors`                             | path    | none                | The CA file for `verified` and `mutual`                                                               |
-| `connection.client_certificate`, `connection.client_key`   | path    | none                | The client identity for `mutual`                                                                      |
-| `connection.native_encryption_acknowledged_because`        | string  | none                | Oracle only: required, nonblank reason for `native-encryption`; refused for other modes               |
-| `connection.legacy_password_verifier`                      | boolean | `false`             | Oracle only: permits 10G and 11G password logins over `verified` or `native-encryption`               |
-| `connection.legacy_password_verifier_acknowledged_because` | string  | none                | Oracle only: required, nonblank reason when the legacy switch is `true`; refused otherwise            |
+| Key                                                        | Type    | Default             | Meaning                                                                                                                                                                                                                              |
+| ---------------------------------------------------------- | ------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `environment`                                              | string  | required            | Selects the rows of the view for this deployment                                                                                                                                                                                     |
+| `source_alias`                                             | string  | required            | The `sources:` alias of the data system that holds the tables                                                                                                                                                                        |
+| `dictionary_schema`                                        | string  | `sutura_dictionary` | The schema of the `columns` view. Letters, digits and `_` only                                                                                                                                                                       |
+| `max_dictionary_rows`                                      | integer | `10000`             | The row limit for one read. `0` is refused                                                                                                                                                                                           |
+| `max_dictionary_bytes`                                     | integer | `8388608`           | The size limit for one read. `0` is refused                                                                                                                                                                                          |
+| `live_row_predicate.column`                                | string  | none                | An extra column that selects live rows. Checked at first load against the documentation view's actual source columns, not just checked for identifier syntax. Oracle checks the physical owner and object; synonyms are not resolved |
+| `live_row_predicate.operator`                              | string  | none                | `is_null`, `is_not_null` or `equals`                                                                                                                                                                                                 |
+| `live_row_predicate.value`                                 | string  | none                | The value for `equals`. Refused for the other two operators                                                                                                                                                                          |
+| `connection.dialect`                                       | string  | `postgres`          | `postgres` or `oracle`                                                                                                                                                                                                               |
+| `connection.host`                                          | string  | none                | The database host. Oracle requires it                                                                                                                                                                                                |
+| `connection.unix_socket`                                   | path    | none                | PostgreSQL only: a socket directory, instead of `host`                                                                                                                                                                               |
+| `connection.port`                                          | integer | required            | The database port                                                                                                                                                                                                                    |
+| `connection.database`                                      | string  | none                | PostgreSQL: the database. Required for PostgreSQL                                                                                                                                                                                    |
+| `connection.service_name`                                  | string  | none                | Oracle: the service name. Required for Oracle                                                                                                                                                                                        |
+| `connection.user`                                          | string  | required            | The login of the catalog                                                                                                                                                                                                             |
+| `connection.password_file`                                 | path    | required            | An absolute path to a file that holds the password                                                                                                                                                                                   |
+| `connection.transport_mode`                                | string  | required            | PostgreSQL: `plaintext`, `verified` or `mutual`. Oracle: `verified` or the weaker `native-encryption`                                                                                                                                |
+| `connection.transport_anchors`                             | path    | none                | The CA file for `verified` and `mutual`                                                                                                                                                                                              |
+| `connection.client_certificate`, `connection.client_key`   | path    | none                | The client identity for `mutual`                                                                                                                                                                                                     |
+| `connection.native_encryption_acknowledged_because`        | string  | none                | Oracle only: required, nonblank reason for `native-encryption`; refused for other modes                                                                                                                                              |
+| `connection.legacy_password_verifier`                      | boolean | `false`             | Oracle only: permits 10G and 11G password logins over `verified` or `native-encryption`                                                                                                                                              |
+| `connection.legacy_password_verifier_acknowledged_because` | string  | none                | Oracle only: required, nonblank reason when the legacy switch is `true`; refused otherwise                                                                                                                                           |
 
 `sutura serve` reads all catalog entries again at the shortest `refresh_seconds` among them. The default is 900, and `0` is refused. See [Serving](../../serving.md).
 
@@ -151,18 +151,47 @@ pattern. SQL schema prefilters bind escaped pattern values; post-read matching i
 Table exclusions match table names; column exclusions match column names within selected tables.
 Type exclusions match the exact native type or its base name before `(`. Each remaining table
 becomes one model named after its table, with its physical `schema.table`, exact supported types
-and comments. Duplicate model names across schemas, a table with no remaining columns, an empty
-selection and an unsupported unexcluded type refuse the entire load. Unbounded Oracle `NUMBER`,
-negative-scale or over-38-digit decimals, Oracle `FLOAT` / `BINARY_FLOAT` / `RAW` / `BLOB`,
-PostgreSQL `real` / `bytea` / timestamps, and unsupported Oracle timestamp precision are
-refused rather than converted to a less precise type. Eligible complete primary keys and foreign keys are read as described below; no metric is inferred.
+and comments. Duplicate model names across schemas and an empty selection refuse the entire load.
+Unbounded Oracle `NUMBER`, negative-scale or over-38-digit decimals, Oracle `FLOAT` /
+`BINARY_FLOAT` / `RAW` / `BLOB`, PostgreSQL `real` / `bytea` / timestamps, and unsupported Oracle
+timestamp precision have no exact supported mapping; by default, so does a table left with no
+remaining column. Both refuse the load in one pass naming every offending column (table, column,
+native type) and every emptied table together, not just the first one found - restarting once per
+name found no longer applies. The list is bounded in the message (stating the true count even when
+truncated), not in what is collected or in what a declared opt-in below still drops.
+
+`on_unsupported_column` (default `refuse`) and `on_empty_table` (default `refuse`) opt a native
+catalog out of refusing, independently of each other:
+
+```yaml
+catalogs:
+  - name: warehouse
+    kind: rdbms
+    dictionary_source: native_dictionary
+    include: [{ schema: public, table: "*" }]
+    on_unsupported_column: omit
+    on_empty_table: omit
+```
+
+`on_unsupported_column: omit` drops a column whose native type has no exact supported mapping
+instead of refusing, with a `WARN` log naming the table, column and native type. `on_empty_table:
+omit` drops a table left with no included column - after exclusions and, if also set, an omitted
+unsupported column - instead of refusing, with a `WARN` log naming the table. The two keys are
+independent: omitting a column can still leave its table empty, and that table is refused unless
+`on_empty_table` is also `omit`. An omitted column or table is excluded exactly like an explicitly
+excluded one: it is not served, not listed by `describe_catalog`, and the native physical
+allowlist (below) refuses a composed model that tries to reintroduce it, the same as any other
+excluded column. Eligible complete primary keys and foreign keys are read as described below; no
+metric is inferred.
 
 Native dictionaries may compose with Markdown metrics and knowledge over their models. Contributor
 ownership and declaration fidelity are checked separately before cross-catalog references link.
 For each configured physical source alias, its native table/column allowlist also checks every
 Markdown model, including a differently named model of the same physical table. An excluded or
 unselected table or column cannot be reintroduced that way; two native authorities for one source
-alias refuse. Other mixed catalog kinds remain unsupported.
+alias refuse. A deployment may also declare catalogs of other kinds alongside this one; see
+[Mixed catalog kinds and precedence](#mixed-catalog-kinds-and-precedence) below for how a
+collision between two different kinds (rather than two RDBMS sources) is resolved.
 
 With planned `run_sql` in a build with `sql`, only visible declared model columns are registered.
 Models on one source sharing a physical table contribute the union of their visible columns to one
@@ -179,6 +208,42 @@ a failed read, selection, composition or warehouse validation retains the whole 
 The live proof uses disposable PostgreSQL and Oracle fixtures in CI, not a version-universal
 claim about database installations.
 
+## Mixed catalog kinds and precedence
+
+A deployment may declare catalogs of more than one kind at once (for example `rdbms` alongside
+`datahub` or `markdown`). Each declared catalog is loaded on its own and the results are composed;
+when two catalogs define the same entity (a model, metric, relationship or other element), the
+catalog with the higher `catalogs[].precedence` weight wins silently - the lower-weight definition
+is dropped, with no error. Two catalogs tied on weight that actually collide on the same entity
+are refused at startup, naming both catalogs and the colliding entity, rather than resolved by
+declaration order.
+
+`precedence` is an optional integer on each catalog entry. Left unset, it defaults by kind:
+
+| Kind                              | Default weight |
+| --------------------------------- | -------------- |
+| `markdown`                        | 0 (lowest)     |
+| `okf`, `datacontract`             | 10             |
+| `rdbms`                           | 20             |
+| `openapi`                         | 30             |
+| `datahub`, `openmetadata`, `cube` | 40 (highest)   |
+
+A live service-backed catalog outranks a document catalog by default, which in turn outranks the
+`markdown` fallback. This means an existing single-kind deployment is unaffected: today's
+behaviour only changes once two declared catalogs collide on the same entity. Override a kind's
+default by writing `precedence` explicitly:
+
+```yaml
+catalogs:
+  - name: "dictionary"
+    kind: "rdbms"
+    precedence: 25
+    # ...
+  - name: "docs"
+    kind: "markdown"
+    # keeps the default weight 0
+```
+
 ## Identity
 
 The catalog signs in with its own login, `connection.user`. It never uses the credential of a data
@@ -191,9 +256,14 @@ transaction, and rolls it back.
 Entries are ordered: the first nonempty description wins, then the dictionary's own comment.
 The join uses the exact physical catalog (when present), schema, table and column. Names are
 not case-folded and catalog prefixes are not removed. Unknown and excluded columns are ignored;
-the load log records `ignored_columns`. Duplicate physical keys within one source refuse loading.
-Prose never changes columns, types, exclusions, audience, text policies or the execution allowlist.
-The catalog digest includes the resulting prose.
+the load log records `ignored_columns`. A row's keys and identifiers are always parsed at
+construction, so a malformed identifier still refuses regardless of whether the row is ever used.
+Its prose, though, is only parsed and validated once the row would actually be used - its key has
+matched a selected table or column, and lookup has reached it as the first source with non-empty
+prose for that column: an unknown or excluded row's prose, or a row a higher-priority source
+already answered for, is never checked, even when it is unusable. Duplicate physical keys within
+one source refuse loading. Prose never changes columns, types, exclusions, audience, text policies
+or the execution allowlist. The catalog digest includes the resulting prose.
 
 A source can name another declared RDBMS or DataHub catalog:
 
@@ -232,6 +302,11 @@ uppercase names for unquoted database columns. `key.catalog` is optional and req
 served dictionary carries that physical component. A mapping without it matches only addresses
 without a catalog component. Table comments can also come from referenced catalogs.
 
+Before a mapping runs, the reader checks every column it selects or uses for its key, join, or
+predicates against the mapped physical tables' metadata on that same connection. It compares the
+configured names exactly as the quoted SQL does, so PostgreSQL quoted names and Oracle's usual
+uppercase spelling keep their case.
+
 A normalised documentation system often stores a row's schema and table name on a separate parent
 table rather than inline on the description row itself. `key.via` resolves the key through that
 parent table instead:
@@ -261,6 +336,8 @@ own `table` or, only when `key.via` is set, `via.table` - never a literal `main`
 mutually exclusive with the single-predicate `live_row_predicate`. A `key.via` join that resolves to
 more than one parent row for the same key is refused as a duplicate physical column
 (`DescriptionError::Duplicate`), the same way a flat mapping refuses two rows for one key.
+Column existence for description mappings, including their join keys, endpoints, description
+columns and predicates, is not checked against those mapped tables at load time.
 
 `key.match` is `exact` (the default, including when omitted) or `case_insensitive`. It only
 changes how a mapped row's own `schema_name`/`table_name`/`column_name` values are compared
@@ -297,6 +374,59 @@ their own read bounds and their prose projection is additionally bounded by the 
 RDBMS catalog. Reloads read the description sources again before publishing a new pinned bundle.
 `prompt.list_physical_schema: true` exposes column descriptions through `describe_catalog`;
 `prompt.catalog_prose: omitted` continues to withhold them.
+
+A matched row whose own prose is unusable (a control character, an invisible character, or over
+the byte/line limit) follows `on_invalid_description`, default `refuse` (the behaviour above,
+unchanged). The refusal names the key the row resolved to - schema, table and column - never the
+offending text, which this layer never logs or carries in an error. `on_invalid_description: omit`
+drops just that one row with a `WARN` log naming the same key, falling back to the next ordered
+source and, if none is left, the dictionary's own native comment - the same fallback an empty or
+absent row already takes.
+
+```yaml
+descriptions_from:
+  - connection: { ... }
+    table: inventory.column_docs
+    key: { schema: object_owner, table: object_name, column: field_name }
+    description: description
+    on_invalid_description: omit
+```
+
+Unlike `on_missing_endpoint`, this policy is set per mapping only - there is no catalog-wide
+default to inherit, since a `catalog:` reference has no mapping fields of its own to carry it.
+
+`on_invalid_comment` and `sanitize_control_characters` are `dictionary_source: native_dictionary`
+only - `NativeKeysOnView` refuses either on a `documentation_schema` catalog, the same way
+`on_unsupported_column` already is, because a `documentation_schema` catalog's description fields
+carry overlaid authored prose this policy must not touch.
+
+A native_dictionary table or column comment is validated the same way a mapped row's prose is, and
+an unusable one follows its own catalog-wide `on_invalid_comment`, default `refuse`.
+`on_invalid_comment: omit` drops just that comment with a `WARN` log naming the table and, for a
+column, the column - never the text - and serves the table or column without prose instead of
+refusing the whole load. This also closes a gap in `on_invalid_description: omit`: when a mapped
+row is omitted and its fallback native comment is itself unusable, that fallback now follows
+`on_invalid_comment` too, rather than refusing regardless of `omit` upstream.
+
+```yaml
+dictionary_source: native_dictionary
+on_invalid_comment: omit
+```
+
+Separately, `sanitize_control_characters: true` (default `false`) replaces a C1 control character
+(U+0080-U+009F) in a native comment with U+FFFD before it is validated, instead of letting that
+character alone decide whether the comment is refused or omitted. Most C1 bytes found in a native
+comment are cp1252 punctuation (a curly quote, an em dash) stored through a wrong byte-to-Unicode
+conversion, not a deliberate control character, so replacing them can recover an otherwise-unusable
+comment:
+
+```yaml
+sanitize_control_characters: true
+```
+
+This opt-in only ever replaces characters before validation; it never changes an already-usable
+comment, and it does not affect `descriptions_from` mapping rows, which have their own, unrelated
+control-character refusal.
 
 ## Relationships
 

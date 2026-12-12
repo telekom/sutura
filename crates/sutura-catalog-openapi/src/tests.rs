@@ -69,7 +69,10 @@ fn every_listed_dataset_is_a_model_with_its_columns_key_and_joins() {
     assert_eq!(models, ["customer", "region", "subscription"]);
 
     let customer = &definitions.models()[&model("customer")];
-    assert_eq!(customer.source().as_str(), "warehouse");
+    assert_eq!(
+        customer.source().map(sutura_domain::model::SourceName::as_str),
+        Some("warehouse")
+    );
     assert_eq!(customer.table_name().as_str(), "customer");
     assert_eq!(
         customer.description(),

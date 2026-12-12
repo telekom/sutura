@@ -19,6 +19,12 @@ pub enum InvalidRdbmsCatalog {
     },
     #[error("relationship on_missing_endpoint must be one of refuse, omit")]
     DefaultOnMissingEndpoint,
+    #[error("on_unsupported_column must be one of refuse, omit")]
+    UnsupportedColumnPolicy,
+    #[error("on_empty_table must be one of refuse, omit")]
+    EmptyTablePolicy,
+    #[error("on_invalid_comment must be one of refuse, omit")]
+    CommentPolicy,
     #[error("invalid column text policy: {cause}")]
     TextPolicy {
         cause: sutura_domain::catalog::InvalidTextPolicy,

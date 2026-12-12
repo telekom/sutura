@@ -23,8 +23,8 @@ use axum::http::{HeaderMap, HeaderValue};
 use base64::Engine as _;
 use jsonwebtoken::{EncodingKey, Header};
 use sutura_config::{
-    InboundIdentity, IssuerUrl, KeyFamily, KeySetFile, KeySetLocation, PinnedAlgorithms, ProofHeader, ProofLifetime,
-    RequiredTokenType, ResourceIdentifier, SigningAlgorithm, TokenType, TransitProof,
+    GatewayPairing, InboundIdentity, IssuerUrl, KeyFamily, KeySetFile, KeySetLocation, PinnedAlgorithms, ProofHeader,
+    ProofLifetime, RequiredTokenType, ResourceIdentifier, SigningAlgorithm, TokenType, TransitProof,
 };
 
 use super::TRANSIT_HEADER;
@@ -79,6 +79,26 @@ pub(super) fn claims(subject: &str, audience: &str, issuer: &str, extra: &str) -
     let mut object = serde_json::json!({
         "sub": subject,
         "aud": audience,
+        "iss": issuer,
+        "exp": expiry,
+        "nbf": expiry - 7200,
+    });
+    if !extra.is_empty() {
+        let more: serde_json::Value = serde_json::from_str(extra).expect("a test claim fragment is JSON");
+        let object = object.as_object_mut().expect("a claim set is an object");
+        for (key, value) in more.as_object().expect("a fragment is an object") {
+            drop(object.insert(key.clone(), value.clone()));
+        }
+    }
+    object
+}
+
+/// A claim set with no `aud` at all, for the request-path alternative to `transit_audience` - a
+/// gateway bound by `requestPath` signs no audience, so this is the shape that mode actually sees.
+pub(super) fn claims_no_audience(subject: &str, issuer: &str, extra: &str) -> serde_json::Value {
+    let expiry = expiry_in(3600);
+    let mut object = serde_json::json!({
+        "sub": subject,
         "iss": issuer,
         "exp": expiry,
         "nbf": expiry - 7200,
@@ -193,6 +213,7 @@ pub(super) fn direct_pinning(path: &str, algorithms: PinnedAlgorithms, token_typ
         algorithms,
         token_type,
         address_claim: sutura_config::AddressClaim::VerifiedEmail,
+        pairing: None,
     }
 }
 
@@ -202,13 +223,57 @@ pub(super) fn direct() -> InboundIdentity {
     direct_over("/unread/in/these/tests.json")
 }
 
+/// A `direct` declaration paired with a `behind-gateway` id, reading the caller's own token out of
+/// `header` instead of `Authorization` - `github.com/telekom/sutura#2089`.
+pub(super) fn paired_direct(path: &str, header: &str) -> InboundIdentity {
+    InboundIdentity::Direct {
+        resource: ResourceIdentifier::parse(RESOURCE).expect("a test resource is a resource"),
+        authorization_server: IssuerUrl::parse(ISSUER).expect("a test issuer is an issuer"),
+        key_set: KeySetLocation::File(KeySetFile::parse(path).expect("a test path is a path")),
+        algorithms: PinnedAlgorithms::of(SigningAlgorithm::Es256),
+        token_type: RequiredTokenType::access_token(),
+        address_claim: sutura_config::AddressClaim::VerifiedEmail,
+        pairing: Some(GatewayPairing::new(
+            ProofHeader::parse_named(ProofHeader::TOKEN_HEADER_KEY, header).expect("a test header is a header"),
+            sutura_domain::identity::VerifierId::parse("gateway").expect("a test id is a verifier id"),
+        )),
+    }
+}
+
 /// A `behind-gateway` declaration, with the class and the lifetime ceiling a test wants.
 pub(super) fn gateway_declaring(token_type: RequiredTokenType, lifetime: ProofLifetime) -> InboundIdentity {
     InboundIdentity::BehindGateway {
         transit: TransitProof::new(
             ProofHeader::parse(TRANSIT_HEADER).expect("a test header is a header"),
             IssuerUrl::parse_transit_issuer(ISSUER).expect("a test issuer is an issuer"),
-            ResourceIdentifier::parse_transit_audience(RESOURCE).expect("a test audience is an audience"),
+            sutura_config::TransitBinding::Audience(
+                ResourceIdentifier::parse_transit_audience(RESOURCE).expect("a test audience is an audience"),
+            ),
+            KeySetLocation::File(KeySetFile::parse("/unread.json").expect("a test path is a path")),
+            PinnedAlgorithms::of(SigningAlgorithm::Es256),
+            token_type,
+            lifetime,
+        ),
+    }
+}
+
+/// A `behind-gateway` declaration bound to `prefix` by `requestPath` instead of `transit_audience`.
+pub(super) fn gateway_bound_by_request_path(
+    prefix: sutura_config::RequestPathPrefix,
+    token_type: RequiredTokenType,
+    lifetime: ProofLifetime,
+) -> InboundIdentity {
+    InboundIdentity::BehindGateway {
+        transit: TransitProof::new(
+            ProofHeader::parse(TRANSIT_HEADER).expect("a test header is a header"),
+            IssuerUrl::parse_transit_issuer(ISSUER).expect("a test issuer is an issuer"),
+            sutura_config::TransitBinding::RequestPath {
+                prefix,
+                absent_because: sutura_domain::source::AcknowledgementReason::parse(
+                    "this gateway binds the provider by request path, not by audience",
+                )
+                .expect("a test reason is a reason"),
+            },
             KeySetLocation::File(KeySetFile::parse("/unread.json").expect("a test path is a path")),
             PinnedAlgorithms::of(SigningAlgorithm::Es256),
             token_type,
@@ -360,11 +425,25 @@ pub(super) fn scheme_and_token(scheme: &str, token: &str) -> HeaderMap {
 
 /// The headers a gateway deployment reads, holding an assertion.
 pub(super) fn transit(token: &str) -> HeaderMap {
+    header_named(TRANSIT_HEADER, token)
+}
+
+/// A single named header, unprefixed - for a `token_header` a `direct` verifier paired with
+/// `requires_gateway` reads the caller's own token from - `github.com/telekom/sutura#2089`.
+pub(super) fn header_named(name: &str, value: &str) -> HeaderMap {
     let mut headers = HeaderMap::new();
     drop(headers.insert(
-        TRANSIT_HEADER,
-        HeaderValue::from_str(token).expect("a test token is a header value"),
+        axum::http::HeaderName::from_bytes(name.as_bytes()).expect("a test header name is a header name"),
+        HeaderValue::from_str(value).expect("a test token is a header value"),
     ));
+    headers
+}
+
+/// Two headers on one request: a named header plus `Authorization: Bearer <token>`, as a paired
+/// `direct`/`requires_gateway` caller presents - `github.com/telekom/sutura#2089`.
+pub(super) fn paired(header: &str, caller_token: &str, gateway_token: &str) -> HeaderMap {
+    let mut headers = header_named(header, caller_token);
+    headers.extend(bearer(gateway_token));
     headers
 }
 

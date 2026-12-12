@@ -13,7 +13,7 @@
 use crate::catalog::ColumnType;
 use crate::federation::Federation;
 use crate::measure::{AggregatedColumn, Measure, Term};
-use crate::model::{Aggregate, ColumnName, DimensionName, Grain, InvalidIdentifier, MetricName, TableName};
+use crate::model::{Aggregate, DimensionName, Grain, InvalidIdentifier, MetricName, TableName};
 use crate::plan::leg::LegPlan;
 use crate::plan::{
     AnswerKey, FederatedPlan, FederatedPlanError, InternalLabel, LinkKind, PlanBindings, PlanBucket, PlanColumn,
@@ -51,9 +51,17 @@ fn a_plan_with_two_legs_on_one_source_does_not_construct() {
 
 #[test]
 fn an_internal_label_is_in_a_namespace_no_question_can_name() {
-    // **The property first: nothing a catalog author or a caller can write reaches this namespace.**
-    // Every rendering starts with a digit, which the identifier parser refuses as a FIRST character,
-    // so it is one refusal for every spelling and length, not a list of reserved words to maintain.
+    // **The property first: nothing a catalog author or a caller can write reaches this namespace -
+    // for the names resolved by lookup, `DimensionName`/`MetricName`/`TableName`.** Every rendering
+    // starts with a digit, which their shared identifier parser refuses as a FIRST character, so it
+    // is one refusal for every spelling and length, not a list of reserved words to maintain.
+    //
+    // `ColumnName` is not asserted here: its own, wider grammar deliberately admits a leading digit
+    // (a real source names a column `16630`), so `0_link` is not refused as a column name either.
+    // That is not a hole in this namespace's guarantee: an `InternalLabel` is rendered into a
+    // `ResultLabel` and looked up as a
+    // `DimensionName` or a `MetricName`, never constructed into a `ColumnName`, so the collision this
+    // test rules out never had a `ColumnName` leg to begin with.
     let widest = InternalLabel::Leaf(usize::MAX).label();
     for label in [InternalLabel::link(0).label(), InternalLabel::Leaf(0).label(), widest.clone()] {
         assert!(
@@ -61,7 +69,6 @@ fn an_internal_label_is_in_a_namespace_no_question_can_name() {
             "{label} must not be a dimension name"
         );
         assert!(MetricName::parse(&label).is_err(), "{label} must not be a metric name");
-        assert!(ColumnName::parse(&label).is_err(), "{label} must not be a column name");
         assert!(TableName::parse(&label).is_err(), "{label} must not be a table name");
     }
 

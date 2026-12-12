@@ -183,7 +183,7 @@ fn statement<'d>(
     let root = definitions
         .models()
         .values()
-        .find(|model| model.table() == table && model.source() == source && reads(model))
+        .find(|model| model.table().as_qualified() == Some(table) && model.source() == Some(source) && reads(model))
         .ok_or_else(|| LegNotCertified::TableNotCertified {
             source_name: source.clone(),
             table: table.clone(),
@@ -197,7 +197,7 @@ fn statement<'d>(
             let relationship = definitions.relationship(name).ok_or_else(|| not_a_join(name))?;
             let target = definitions
                 .model(relationship.target_model())
-                .filter(|target| target.source() == source)
+                .filter(|target| target.source() == Some(source))
                 .ok_or_else(|| not_a_join(name))?;
             Ok((relationship, target))
         })
@@ -213,7 +213,7 @@ fn statement<'d>(
                 .take(index.saturating_add(1))
                 .find(|model| model.name() == relationship.origin_model())
                 .ok_or_else(|| not_a_join(relationship.name()))?;
-            Ok(PlanJoin::hop(relationship, origin.table_name(), target))
+            PlanJoin::try_hop(relationship, origin.table_name(), target).map_err(|_cause| not_a_join(relationship.name()))
         })
         .collect::<Result<Vec<_>, LegNotCertified>>()?;
     Ok(Statement {
@@ -375,7 +375,7 @@ fn time_column(definitions: &Definitions, metric: &Metric, source: &SourceName) 
         .is_some_and(|m| m.models().into_iter().flatten().any(|second| second != metric.model()));
     let model = match (crosses, metric.shared_calendars()) {
         (false, _) => own,
-        (true, Some(calendars)) if own.source() == source => calendars
+        (true, Some(calendars)) if own.source() == Some(source) => calendars
             .iter()
             .filter_map(|name| definitions.model(name))
             .find(|calendar| calendar.source() == own.source())?,
@@ -601,7 +601,7 @@ fn certify_fact(wire: FactWire, pinned: &PinnedDefinitions, params: Vec<ParamVal
     let keys = keys(wire.keys, &statement, &scope, Some(&leaves))?;
     let own = definitions
         .model(declared.model())
-        .is_some_and(|model| model.table() == &wire.table);
+        .is_some_and(|model| model.table().as_qualified() == Some(&wire.table));
     let required = if own { declared.required_filters() } else { &[] };
     filters(&wire.filters, &statement, required.len())?;
     if !bounded(wire.range, &column, &wire.filters, &params) {

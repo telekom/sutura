@@ -110,11 +110,11 @@ impl OracleTimestamp {
                         date, db_timezone_offset
                     ))
                 })?;
-            self.year = new_date.year().try_into().unwrap();
-            self.month = new_date.month().try_into().unwrap();
-            self.day = new_date.day().try_into().unwrap();
-            self.hour = new_date.hour().try_into().unwrap();
-            self.minute = new_date.minute().try_into().unwrap();
+            self.year = new_date.year().try_into()?;
+            self.month = new_date.month().try_into()?;
+            self.day = new_date.day().try_into()?;
+            self.hour = new_date.hour().try_into()?;
+            self.minute = new_date.minute().try_into()?;
         }
         self.is_utc = true;
         Ok(())
@@ -396,5 +396,28 @@ mod tests {
             .err()
             .expect("a short value is refused");
         assert_eq!(*error.kind(), ErrorKind::OutOfData);
+    }
+
+    #[test]
+    fn ltz_to_utc_overflowing_the_year_returns_an_error_instead_of_panicking()
+    {
+        let mut value = OracleTimestamp {
+            year: i16::MAX,
+            month: 12,
+            day: 31,
+            hour: 23,
+            minute: 59,
+            second: 59,
+            nanoseconds: 0,
+            is_utc: false,
+        };
+        let error = value
+            .adjust_timestamp_ltz_to_utc(chrono::Duration::hours(-1))
+            .err()
+            .expect(
+                "a database timezone offset pushing the year past i16::MAX \
+                 is refused, not panicked on",
+            );
+        assert_eq!(*error.kind(), ErrorKind::NumericConversion);
     }
 }

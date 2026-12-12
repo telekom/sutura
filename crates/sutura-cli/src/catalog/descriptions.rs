@@ -1,6 +1,6 @@
 //! Explicitly referenced catalogs contribute prose only. Unrelated entries retain their role.
 
-use super::{OpenedCatalogs, native};
+use super::{MixedCatalog, OpenedCatalogs, native};
 use sutura_catalog_rdbms::descriptions::{DescriptionOverlay, MappedDescriptions};
 use sutura_catalog_rdbms::{AnyDictionaryReader, Dictionary, DictionaryReader, RdbmsError};
 use sutura_config::catalog::rdbms::{DescriptionMapping, DescriptionSource};
@@ -15,8 +15,13 @@ pub(crate) struct Reader {
 #[derive(Debug)]
 enum Input {
     Catalog(Box<OpenedCatalogs>),
-    /// A table mapping's reader, with whether its key matches the main dictionary case-insensitively.
-    Mapping(AnyDictionaryReader, bool),
+    /// A table mapping's reader, with whether its key matches the main dictionary
+    /// case-insensitively, and what an unusable matched row's prose does.
+    Mapping(
+        AnyDictionaryReader,
+        bool,
+        sutura_catalog_rdbms::descriptions::InvalidDescriptionPolicy,
+    ),
 }
 
 impl Reader {
@@ -44,10 +49,13 @@ impl DictionaryReader for Reader {
                     DescriptionOverlay::from_definitions(bundle.definitions(), bounds)
                         .map_err(|cause| RdbmsError::Read(Box::new(cause)))
                 }
-                Input::Mapping(reader, case_insensitive) => {
-                    DescriptionOverlay::from_dictionary(&reader.read_dictionary()?, reader.bounds(), *case_insensitive)
-                        .map_err(|cause| RdbmsError::Read(Box::new(cause)))
-                }
+                Input::Mapping(reader, case_insensitive, on_invalid_description) => DescriptionOverlay::from_dictionary(
+                    &reader.read_dictionary()?,
+                    reader.bounds(),
+                    *case_insensitive,
+                    *on_invalid_description,
+                )
+                .map_err(|cause| RdbmsError::Read(Box::new(cause))),
             })
             .collect::<Result<Vec<_>, _>>()?;
         let (dictionary, ignored_columns) = dictionary.overlay_descriptions(&overlays)?;
@@ -56,6 +64,10 @@ impl DictionaryReader for Reader {
     }
 }
 
+#[expect(
+    clippy::map_err_ignore,
+    reason = "the Arc value carries catalog configuration and must not enter the error"
+)]
 pub(super) fn open(
     catalogs: &sutura_config::Catalogs,
     outbound: Option<&sutura_tls::Declared>,
@@ -65,7 +77,7 @@ pub(super) fn open(
     // treating its reference declarations as another structural set.
     let mut opened = super::open_catalog_without_descriptions(&structural, outbound)?;
     match &mut opened {
-        OpenedCatalogs::Rdbms(entries) | OpenedCatalogs::RdbmsWithMarkdown { rdbms: entries, .. } => {
+        OpenedCatalogs::Rdbms(entries) => {
             let mut replacement = Vec::with_capacity(entries.len());
             for catalog in std::mem::take(entries) {
                 let settings = structural
@@ -74,6 +86,37 @@ pub(super) fn open(
                     .nth(replacement.len())
                     .ok_or_else(|| String::from("description catalog structural order is inconsistent"))?;
                 replacement.push(attach(catalog, settings, catalogs, outbound)?);
+            }
+            *entries = replacement;
+        }
+        OpenedCatalogs::Mixed(entries) => {
+            let mut attached = 0usize;
+            let mut replacement = Vec::with_capacity(entries.len());
+            for entry in std::mem::take(entries) {
+                let super::MixedEntry {
+                    name,
+                    precedence,
+                    catalog,
+                } = entry;
+                let catalog = std::sync::Arc::try_unwrap(catalog)
+                    .map_err(|_| String::from("catalog was shared before description attachment"))?;
+                let catalog = match catalog {
+                    MixedCatalog::Rdbms(catalog) => {
+                        let settings = structural
+                            .each()
+                            .filter(|entry| entry.kind() == sutura_config::CatalogKind::Rdbms)
+                            .nth(attached)
+                            .ok_or_else(|| String::from("description catalog structural order is inconsistent"))?;
+                        attached += 1;
+                        MixedCatalog::Rdbms(attach(catalog, settings, catalogs, outbound)?)
+                    }
+                    other => other,
+                };
+                replacement.push(super::MixedEntry {
+                    name,
+                    precedence,
+                    catalog: std::sync::Arc::new(catalog),
+                });
             }
             *entries = replacement;
         }
@@ -132,9 +175,13 @@ fn inputs(
         .iter()
         .map(|source| match source {
             DescriptionSource::Catalog(name) => referenced(name, all, outbound).map(|catalog| Input::Catalog(Box::new(catalog))),
-            DescriptionSource::Table(mapping) => {
-                mapped_reader(settings, rdbms, mapping).map(|reader| Input::Mapping(reader, mapping.case_insensitive()))
-            }
+            DescriptionSource::Table(mapping) => mapped_reader(settings, rdbms, mapping).map(|reader| {
+                Input::Mapping(
+                    reader,
+                    mapping.case_insensitive(),
+                    super::rdbms::map_on_invalid_description(mapping.on_invalid_description()),
+                )
+            }),
         })
         .collect()
 }

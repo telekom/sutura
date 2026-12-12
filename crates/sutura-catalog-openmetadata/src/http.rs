@@ -71,8 +71,13 @@
 //! CA via `security.outbound.transport_anchors` (`#125`), folded in `sutura_http_client::tls` -
 //! anchors only, no client identity.
 
+use parking_lot::RwLock;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use sutura_domain::catalog::{CatalogSearchPage, CatalogSearchRequest};
 use sutura_domain::identity::Secret;
+use sutura_domain::warehouse::deadline::Deadline;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
     EndpointMessage, InvalidEndpoint, InvalidPageLimits, InvalidReadBounds, OutboundAgent, PageLimits, PageReport, Pager,
@@ -81,6 +86,7 @@ pub use sutura_http_client::{
 
 use crate::document::Snapshot;
 use crate::{OpenMetadataError, SnapshotReader};
+mod search;
 
 /// Why one of the two entity reads did not produce the entities it names.
 ///
@@ -149,6 +155,21 @@ pub enum HttpReaderError {
         #[source]
         cause: PagingRefusal,
     },
+    /// The native search request exceeded its shared deadline.
+    #[error("the OpenMetadata search exceeded its deadline")]
+    SearchDeadline,
+    /// The native search answer did not have the shape this adapter requires.
+    #[error("the OpenMetadata search answer did not have the expected shape at {field}")]
+    SearchShape { field: &'static str },
+    /// The provider ended a page without a cursor or exact total proving exhaustion.
+    #[error("OpenMetadata search could not prove that the result set is complete")]
+    SearchCannotProveComplete,
+    /// The native search endpoint refused the request.
+    #[error("OpenMetadata refused the search request with {status}")]
+    SearchRefused { status: u16, detail: EndpointMessage },
+    /// Search was requested before a catalog load completed.
+    #[error("OpenMetadata search has no successfully loaded catalog snapshot")]
+    SearchNotLoaded,
 }
 
 /// An `OpenMetadata` deployment, reached over HTTP.
@@ -165,6 +186,23 @@ pub struct HttpSnapshotReader {
     bounds: ReadBounds,
     limits: PageLimits,
     agent: sutura_tls::Rotating<ureq::Agent>,
+    loaded_search: LoadedSearchState,
+}
+
+type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
+type LoadedSearchState = Arc<RwLock<Option<Arc<LoadedSearchMap>>>>;
+
+#[derive(Debug, Clone)]
+struct LoadedSearchModel {
+    name: sutura_domain::model::ModelName,
+    summary: String,
+}
+
+/// A search handle frozen to the last catalog snapshot that loaded successfully.
+#[derive(Debug, Clone)]
+pub struct HttpSearchProvider {
+    reader: HttpSnapshotReader,
+    loaded: Arc<LoadedSearchMap>,
 }
 
 impl HttpSnapshotReader {
@@ -185,18 +223,14 @@ impl HttpSnapshotReader {
     /// [`Self::rotating_agent`]) and drove to re-read on [`sutura_tls::POLL_INTERVAL`]. The reader is
     /// per-request, so the agent `current()` resolves to on the next `read` is the latest that loaded.
     #[must_use]
-    pub const fn rotating(
-        endpoint: Endpoint,
-        token: Secret,
-        bounds: ReadBounds,
-        agent: sutura_tls::Rotating<ureq::Agent>,
-    ) -> Self {
+    pub fn rotating(endpoint: Endpoint, token: Secret, bounds: ReadBounds, agent: sutura_tls::Rotating<ureq::Agent>) -> Self {
         Self {
             endpoint,
             token,
             bounds,
             limits: PageLimits::DEFAULT,
             agent,
+            loaded_search: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -230,6 +264,24 @@ impl HttpSnapshotReader {
     )]
     fn bearer(&self) -> String {
         format!("Bearer {}", self.token.expose_secret())
+    }
+
+    fn search_page(
+        &self,
+        request: &CatalogSearchRequest,
+        deadline: Deadline,
+        loaded: &LoadedSearchMap,
+    ) -> Result<CatalogSearchPage, HttpReaderError> {
+        search::search_page(self, request, deadline, loaded)
+    }
+
+    /// Freezes a provider to the most recently successful catalog load.
+    pub fn search_provider(&self) -> Result<HttpSearchProvider, HttpReaderError> {
+        let loaded = self.loaded_search.read().clone().ok_or(HttpReaderError::SearchNotLoaded)?;
+        Ok(HttpSearchProvider {
+            reader: self.clone(),
+            loaded,
+        })
     }
 
     /// Requests one entity kind's page, checked as far as *the service answered and it fits the
@@ -414,6 +466,25 @@ impl SnapshotReader for HttpSnapshotReader {
         })();
         snapshot.map_err(|cause| OpenMetadataError::Read(Box::new(cause)))
     }
+
+    fn publish_loaded(&self, snapshot: &Snapshot) {
+        let loaded = snapshot
+            .tables()
+            .iter()
+            .filter_map(|table| {
+                let fqn = table.fully_qualified_name()?.to_owned();
+                let name = sutura_domain::model::ModelName::parse(table.name()).ok()?;
+                Some((
+                    fqn,
+                    LoadedSearchModel {
+                        name,
+                        summary: table.description().unwrap_or_default().chars().take(240).collect(),
+                    },
+                ))
+            })
+            .collect();
+        *self.loaded_search.write() = Some(Arc::new(loaded));
+    }
 }
 
 /// One `table` entity into this crate's own [`crate::document::Table`] shape, refusing an
@@ -488,6 +559,14 @@ fn harvest_table(entity: &Value) -> Result<crate::document::Table, HttpReaderErr
     let mut document = serde_json::Map::new();
     drop(document.insert(String::from("service"), Value::String(service)));
     drop(document.insert(String::from("name"), Value::String(name)));
+    let fqn = entity
+        .get("fullyQualifiedName")
+        .and_then(Value::as_str)
+        .ok_or(HttpReaderError::UnexpectedShape {
+            entity: ENTITY,
+            field: "fullyQualifiedName",
+        })?;
+    drop(document.insert(String::from("fully_qualified_name"), Value::String(fqn.to_owned())));
     drop(document.insert(String::from("columns"), Value::from(column_names)));
     drop(document.insert(String::from("column_metadata"), Value::Object(column_metadata)));
     drop(document.insert(String::from("primary_key"), Value::Array(primary_key)));

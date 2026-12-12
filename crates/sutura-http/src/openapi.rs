@@ -90,6 +90,7 @@ subject is a 400 that says so.";
     components(schemas(
         crate::problem::ProblemBody,
         crate::wire::CatalogBody,
+        crate::wire::CatalogNamesBody,
         crate::wire::DimensionBody,
         crate::wire::FilterBody,
         crate::wire::MetricBody,
@@ -136,6 +137,26 @@ pub fn document(run_sql_enabled: bool) -> utoipa::openapi::OpenApi {
             .nest(API_V1_PREFIX, routes::v1::openapi_router())
             .into_openapi(),
     );
+    // The catalog's successful response has two concrete shapes. Keep the generated operation
+    // schema honest about the `names=true` branch instead of documenting every response as the
+    // ordinary catalog body.
+    let catalog_path = format!("{API_V1_PREFIX}{}", crate::constants::base_paths::CATALOG);
+    if let Some(operation) = document.paths.paths.get_mut(&catalog_path).and_then(|item| item.get.as_mut()) {
+        use utoipa::openapi::{
+            RefOr,
+            schema::{OneOf, Ref, Schema},
+        };
+        if let Some(RefOr::T(response)) = operation.responses.responses.get_mut("200")
+            && let Some(RefOr::T(content)) = response.content.get_mut("application/json")
+        {
+            let mut one_of = OneOf::new();
+            one_of.items = vec![
+                RefOr::Ref(Ref::from_schema_name("CatalogBody")),
+                RefOr::Ref(Ref::from_schema_name("CatalogNamesBody")),
+            ];
+            content.schema = Some(RefOr::T(Schema::OneOf(one_of)));
+        }
+    }
     if !run_sql_enabled {
         let route = format!("{API_V1_PREFIX}{}", crate::constants::base_paths::RUN_SQL);
         drop(document.paths.paths.remove(&route));

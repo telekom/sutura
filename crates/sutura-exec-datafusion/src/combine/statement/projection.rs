@@ -7,6 +7,7 @@ use datafusion::arrow::datatypes::Schema;
 use datafusion::sql::sqlparser::ast::{Expr, Select, SelectItem, Statement, Visit as _, Visitor};
 use datafusion::sql::sqlparser::dialect::GenericDialect;
 use datafusion::sql::sqlparser::parser::{Parser, ParserError};
+use sutura_domain::catalog::PrefilterIneligible;
 use sutura_domain::model::{QualifiedTable, SourceName};
 use sutura_domain::plan::{PolicyRead, StatementLegs, StatementStopped};
 use sutura_domain::raw::RawStatement;
@@ -30,6 +31,8 @@ pub(super) enum Inadmissible {
     Unadmitted,
     #[error("a source answered {answered} columns for a schema of {expected}")]
     WidthMismatch { answered: usize, expected: usize },
+    #[error("the final source text still carries sutura's internal collision marker")]
+    InternalNameLeaked,
 }
 
 pub(super) fn duplicate_names(schema: &Schema) -> bool {
@@ -101,6 +104,7 @@ where
         statement: &RawStatement,
         tables: &BTreeSet<QualifiedTable>,
         policy: PolicyRead,
+        ineligible: Option<PrefilterIneligible>,
     ) -> Stopped<RawRows, L::Stop> {
         if !self.admitted.contains(statement.as_str()) {
             return Err(super::unplanned(
@@ -109,7 +113,7 @@ where
             ));
         }
         self.legs
-            .run_planned(source, statement, tables, policy)
+            .run_planned(source, statement, tables, policy, ineligible)
             .map_err(StatementStopped::Leg)
     }
 }
@@ -117,7 +121,15 @@ where
 /// Read with the source's backslash escapes: a `BigQuery` or `ClickHouse` literal escapes its
 /// backslash and quote. Every other source reads a literal as `GenericDialect` does, whose grammar
 /// also takes what the planner writes there, such as an aggregate `FILTER` for Oracle.
+///
+/// Backstop: `sql` is refused outright if it still carries `\u{1}`, the separator
+/// [`super::resolve::registered_leaf`] mangles a collision's internal registration name with. No
+/// rewrite path should ever leave that character in a leg's final text - a source has no notion of
+/// it - but every gap in those rewrites still lands here before a source ever opens.
 fn checked(sql: &str, dialect: TypeDialect) -> Result<(), Inadmissible> {
+    if sql.contains('\u{1}') {
+        return Err(Inadmissible::InternalNameLeaked);
+    }
     let reader = match dialect {
         TypeDialect::BigQuery | TypeDialect::ClickHouse => super::literal::reader(dialect),
         TypeDialect::Postgres | TypeDialect::Cube | TypeDialect::DuckDb | TypeDialect::Oracle | TypeDialect::DataFusion => {
@@ -308,7 +320,7 @@ mod tests {
         let mut guarded = Guarded::new(&mut legs);
         guarded.open(&sources, [(&admitted, TypeDialect::DataFusion)]).unwrap();
         guarded
-            .run_planned(&source(), &admitted, &BTreeSet::new(), PolicyRead::Unread)
+            .run_planned(&source(), &admitted, &BTreeSet::new(), PolicyRead::Unread, None)
             .unwrap();
         assert_eq!(legs.opened, 1);
         assert_eq!(legs.ran, 1);
@@ -321,10 +333,10 @@ mod tests {
         let other = RawStatement::parse("SELECT id FROM other_items").unwrap();
         let mut legs = Legs::default();
         let mut guarded = Guarded::new(&mut legs);
-        let before_open = guarded.run_planned(&source(), &admitted, &BTreeSet::new(), PolicyRead::Unread);
+        let before_open = guarded.run_planned(&source(), &admitted, &BTreeSet::new(), PolicyRead::Unread, None);
         assert!(matches!(before_open, Err(StatementStopped::NotPlanned)), "{before_open:?}");
         guarded.open(&sources, [(&admitted, TypeDialect::DataFusion)]).unwrap();
-        let other_text = guarded.run_planned(&source(), &other, &BTreeSet::new(), PolicyRead::Unread);
+        let other_text = guarded.run_planned(&source(), &other, &BTreeSet::new(), PolicyRead::Unread, None);
         assert!(matches!(other_text, Err(StatementStopped::NotPlanned)), "{other_text:?}");
         assert_eq!(legs.ran, 0);
     }

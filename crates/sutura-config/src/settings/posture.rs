@@ -662,6 +662,39 @@ pub enum NotFitToServe {
     },
     #[error("delegation source `{alias}` must admit exactly one direct verifier, found {found}")]
     DelegationVerifierCardinality { alias: SourceName, found: usize },
+    /// `github.com/telekom/sutura#2089`: `requires_gateway` on `id` names no declared verifier.
+    #[error("direct verifier `{id}` names `requires_gateway: {target}`, which is not a declared verifier id")]
+    RequiresGatewayUnknown {
+        id: sutura_domain::identity::VerifierId,
+        target: sutura_domain::identity::VerifierId,
+    },
+    /// `requires_gateway` on `id` names a verifier that is not `behind-gateway`.
+    #[error("direct verifier `{id}` names `requires_gateway: {target}`, but `{target}` is not a behind-gateway verifier")]
+    RequiresGatewayNotBehindGateway {
+        id: sutura_domain::identity::VerifierId,
+        target: sutura_domain::identity::VerifierId,
+    },
+    /// The `behind-gateway` target of `requires_gateway` reads a header other than `Authorization` -
+    /// the pairing requires its assertion to arrive where RFC 6750 puts a bearer token, since the
+    /// caller's own token has moved to `token_header` to make room for it.
+    #[error("direct verifier `{id}` requires gateway `{target}`, which does not read `Authorization`")]
+    RequiresGatewayNotInAuthorization {
+        id: sutura_domain::identity::VerifierId,
+        target: sutura_domain::identity::VerifierId,
+    },
+    /// `token_header` names `authorization` - the one header the paired gateway assertion must keep
+    /// to itself.
+    #[error("direct verifier `{id}` names `token_header: authorization`, which is reserved for the required gateway assertion")]
+    RequiresGatewayHeaderCollision { id: sutura_domain::identity::VerifierId },
+    /// `token_header` names the same header another declared verifier already reads, outside the
+    /// pairing itself - two verifiers reading one header is ambiguous the same way two locations on
+    /// one request are, and the pairing is the only exception `github.com/telekom/sutura#1884` carves
+    /// out, not a general license to collide.
+    #[error("direct verifier `{id}`'s `token_header` collides with verifier `{other}`'s own header")]
+    RequiresGatewayTokenHeaderCollidesWithVerifier {
+        id: sutura_domain::identity::VerifierId,
+        other: sutura_domain::identity::VerifierId,
+    },
 }
 
 /// The fixes [`NotFitToServe::InboundTokenAtPoolUnacknowledged`] names, the recommended one first;
@@ -724,9 +757,9 @@ pub(super) fn run_sql_multi_user_refusal(
 
 /// Reads this crate's own `sql` feature, which `sutura-cli`'s `sql` turns on with the frontend, so
 /// it holds only for a binary composed through that crate.
-pub(super) fn run_sql_source_refusals(tools: &ToolsSettings) -> impl Iterator<Item = NotFitToServe> {
+pub(super) fn run_sql_source_refusals(tools: &ToolsSettings, refusal_only: bool) -> impl Iterator<Item = NotFitToServe> {
     let federates = tools.run_sql_federation_allowed() || tools.run_sql_sources().len() > 1;
-    let unlisted = tools.run_sql_enabled() && tools.run_sql_sources().is_empty();
+    let unlisted = tools.run_sql_enabled() && tools.run_sql_sources().is_empty() && !refusal_only;
     [
         (federates && !cfg!(feature = "sql")).then_some(NotFitToServe::RunSqlFederationNotCompiledIn),
         unlisted.then_some(NotFitToServe::RunSqlListsNoSource),

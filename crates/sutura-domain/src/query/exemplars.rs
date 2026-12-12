@@ -44,6 +44,9 @@ fn quoted(raw: &str) -> QuotedColumnType {
 #[must_use]
 pub fn every_refusal() -> Vec<RefusalReason> {
     let all = vec![
+        RefusalReason::MetadataOnlyModel {
+            metric: metric("revenue"),
+        },
         RefusalReason::MetricUnknown {
             metric: metric("revenue"),
         },
@@ -176,6 +179,7 @@ pub fn every_refusal() -> Vec<RefusalReason> {
             | RefusalReason::FederatedAnswerNotWellFormed { .. }
             | RefusalReason::PlanTablesShareAnIdentifier { .. }
             | RefusalReason::SourceUnavailable { .. }
+            | RefusalReason::MetadataOnlyModel { .. }
             | RefusalReason::SourceRefused { .. }
             | RefusalReason::BillToNotAllowed { .. }
             | RefusalReason::NoBillingProject { .. }

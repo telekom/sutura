@@ -153,7 +153,10 @@ const ABSENCES: &[Absence] = &[
     Absence {
         name: "no read-path consumer converts MetricInfo.expression into a Measure",
         claimed: &["nowhere on the read path"],
-        stated_in: &["crates/sutura-catalog-datahub/src/document.rs"],
+        stated_in: &[
+            "crates/sutura-catalog-datahub/src/document.rs",
+            "crates/sutura-catalog-datahub/src/document/metric.rs",
+        ],
         refuted_by: &[Sighting {
             over: &[
                 "crates/sutura-app/src/**/*.rs",

@@ -36,24 +36,46 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/health" and mode.startswith("sutura"):
             self._reply(200, {"status": "ok"})
         elif self.path == "/openapi.json":
-            paths = {"/v1/catalog": {"get": {}}, "/v1/query": {"post": {}}}
+            paths = {
+                "/v1/catalog": {"get": {}},
+                "/v1/catalog/search": {"post": {}},
+                "/v1/query": {"post": {}},
+                "/v1/catalog/status": {"get": {}},
+                "/v1/catalog/status/detail": {"get": {}},
+            }
             if mode == "sutura-missing-operation":
                 del paths["/v1/query"]
+            elif mode == "sutura-missing-search":
+                del paths["/v1/catalog/search"]
             elif mode == "sutura-extra-operation":
                 paths["/v1/admin"] = {"get": {}}
             self._reply(200, {"paths": paths})
         elif self.path == "/health" and mode.startswith("webui"):
             self._reply(200, {"status": True})
-        elif self.path == "/api/v1/tools/" and mode.startswith("webui"):
+        elif self.path == "/api/v1/configs/tool_servers" and mode.startswith("webui"):
             self.server.webui_authorization.append(self.headers.get("Authorization"))
             if self.headers.get("Authorization") != "Bearer demo-session":
                 self._reply(401, {"detail": "Not authenticated"})
             elif mode == "webui-missing-registration":
-                self._reply(200, [{"id": "server:other"}])
+                self._reply(
+                    200,
+                    {"TOOL_SERVER_CONNECTIONS": [{"info": {"id": "server:other"}}]},
+                )
             elif mode == "webui-extra-registration":
-                self._reply(200, [{"id": "server:sutura"}, {"id": "server:other"}])
+                self._reply(
+                    200,
+                    {
+                        "TOOL_SERVER_CONNECTIONS": [
+                            {"info": {"id": "sutura"}},
+                            {"info": {"id": "server:other"}},
+                        ]
+                    },
+                )
             else:
-                self._reply(200, [{"id": "server:sutura"}])
+                self._reply(
+                    200,
+                    {"TOOL_SERVER_CONNECTIONS": [{"info": {"id": "sutura"}}]},
+                )
         elif self.path == "/models" and mode in {"model", "redirect"}:
             self.server.authorization.append(self.headers.get("Authorization"))
             if mode == "model":
@@ -514,11 +536,11 @@ class DemoBehavior(unittest.TestCase):
         )
         self.assertEqual(
             output,
-            "healthcheck: the sutura server, its two operations and the chat client are all up\n",
+            "healthcheck: the sutura server, its OpenAPI operations and the chat client are all up\n",
         )
         self.assertEqual(authorization, [None])
         self.assertIn("/api/v1/auths/signin", webui_paths)
-        self.assertIn("/api/v1/tools/", webui_paths)
+        self.assertIn("/api/v1/configs/tool_servers", webui_paths)
         self.assertEqual(webui_authorization, ["Bearer demo-session"])
         self.assertIn("/openapi.json", sutura_paths)
 
@@ -598,7 +620,11 @@ class DemoBehavior(unittest.TestCase):
         self.assertEqual(raised.exception.code, 1)
 
     def test_extra_or_missing_served_operation_fails_readiness(self) -> None:
-        for mode in ("sutura-extra-operation", "sutura-missing-operation"):
+        for mode in (
+            "sutura-extra-operation",
+            "sutura-missing-operation",
+            "sutura-missing-search",
+        ):
             stderr = io.StringIO()
             with (
                 self.subTest(mode=mode),
@@ -850,7 +876,7 @@ class DemoBehavior(unittest.TestCase):
         self.assertEqual(authorization, ["Bearer test-key"])
         self.assertEqual(webui_authorization, ["Bearer demo-session"])
         self.assertEqual(webui_paths.count("/api/v1/auths/signin"), 1)
-        self.assertEqual(webui_paths.count("/api/v1/tools/"), 1)
+        self.assertEqual(webui_paths.count("/api/v1/configs/tool_servers"), 1)
         # What the latch does NOT give up, and so is still counted per probe: the server's own
         # liveness and the shape of the document the chat client reads.
         self.assertEqual(sutura_paths.count("/health"), 3)

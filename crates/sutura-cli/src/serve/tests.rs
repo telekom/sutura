@@ -783,39 +783,6 @@ fn a_declared_openmetadata_catalog_build_without_the_feature_is_refused_naming_i
 // `a_declared_catalog_kind_this_build_cannot_open_is_a_boot_refusal_naming_it` above (now
 // `cfg(not(feature = "datahub"))`) asserts the new, opposite rule for a build without the feature.
 
-#[test]
-fn catalogs_of_more_than_one_kind_in_one_deployment_are_refused() {
-    // `sutura_app::Surface::start_composed` is generic in ONE catalog type per call, and
-    // `SemanticCatalog::KIND`/`capabilities()` are per-TYPE associated items with no instance to
-    // dispatch on - `crate::catalog`'s module header explains why that rules out a single enum
-    // faithfully wrapping both a markdown and a datahub catalog. So a deployment naming both kinds
-    // is refused here, by name, rather than silently opening only one of them.
-    use sutura_config::{CatalogKind, CatalogSettings, Catalogs};
-    use sutura_domain::model::SourceName;
-    use sutura_domain::pinned::DefinitionVersion;
-    let version = DefinitionVersion::parse("test-1").expect("a test version is a version");
-    let markdown = CatalogSettings::parse(
-        SourceName::parse("prose").expect("a test name is a name"),
-        CatalogKind::Markdown,
-        PathBuf::from("/nowhere/catalog"),
-        PathBuf::from("/nowhere/data"),
-        version.clone(),
-    )
-    .expect("a directory and a version are a settings");
-    let datahub = CatalogSettings::parse(
-        SourceName::parse("metrics").expect("a test name is a name"),
-        CatalogKind::Datahub,
-        PathBuf::from("/nowhere/catalog"),
-        PathBuf::from("/nowhere/data"),
-        version,
-    )
-    .expect("a directory and a version are a settings");
-    let catalogs = Catalogs::parse(vec![markdown, datahub]).expect("two distinctly-named catalogs are a registry");
-    let err = crate::catalog::open_catalog(&catalogs, None).expect_err("a mix of catalog kinds is refused");
-    assert!(err.contains("markdown"), "{err}");
-    assert!(err.contains("datahub"), "{err}");
-}
-
 #[cfg(feature = "datahub")]
 mod datahub_served;
 

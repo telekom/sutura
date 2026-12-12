@@ -32,9 +32,17 @@ and these keys:
 | `transport_anchors`  | absolute path | none     | The CA file. Required for `verified` and `mutual`                    |
 | `client_certificate` | absolute path | none     | The client certificate. `mutual` only                                |
 | `client_key`         | absolute path | none     | The client key. `mutual` only                                        |
+| `unbounded_number`   | string        | none     | Set to `utf8` to admit bare `NUMERIC` columns in planned `run_sql`   |
 
 `plaintext` needs a loopback IP address as `host`, such as `127.0.0.1` or `::1`. `localhost` is not
 accepted as loopback. `verified` and `mutual` need `host`, not `unix_socket`.
+
+`unbounded_number: utf8` is an explicit opt-in for PostgreSQL columns declared as bare `NUMERIC`.
+It preserves their exact decimal text in planned `run_sql` results, including scale-zero values;
+`NUMERIC(p,s)` keeps its normal typed mapping. In planned `run_sql`, PostgreSQL `UUID` columns map to canonical lowercase text, decoded only
+from the driver's UUID-tagged binary values. PostgreSQL still evaluates queries
+using its native types. Other unsupported column types continue to exclude their model from planned
+`run_sql`, and startup reports their counts in one warning.
 
 Related settings:
 

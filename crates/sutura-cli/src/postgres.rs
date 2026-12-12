@@ -110,5 +110,7 @@ pub(crate) fn build(source: &SourceName, configured: &sutura_config::ConfiguredS
     let conninfo = Conninfo::new(source, target, port, database, user, &password, channel).map_err(|cause| render(&cause))?;
     let driver =
         PostgresDriver::from_host().map_err(|none| format!("`sources.{source}` has no driver to open: {}", render(&none)))?;
-    AdbcPostgres::new(source.clone(), identity.posture().clone(), driver, conninfo).map_err(|cause| render(&cause))
+    AdbcPostgres::new(source.clone(), identity.posture().clone(), driver, conninfo)
+        .map(|warehouse| warehouse.with_unbounded_number(configured.unbounded_number()))
+        .map_err(|cause| render(&cause))
 }

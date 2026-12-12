@@ -10,6 +10,7 @@ use datafusion::sql::sqlparser::parser::Parser;
 use sutura_domain::catalog::COLLATION_METADATA_KEY;
 
 use sutura_domain::catalog::Collation;
+use sutura_domain::catalog::PrefilterIneligible;
 
 use super::*;
 
@@ -185,7 +186,6 @@ fn raw_prefilter_falls_back_for_creation_bridges_marker_and_unsafe_scope() {
     }
     for sql in [
         "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%truncated%'",
-        "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%T_RM%'",
         "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" NOT LIKE '%TERM%'",
         "SELECT \"BODY\" FROM \"notes\" WHERE NOT (\"BODY\" LIKE '%TERM%')",
         "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%TERM%' OR \"BODY\" IS NULL",
@@ -203,6 +203,33 @@ fn raw_prefilter_falls_back_for_creation_bridges_marker_and_unsafe_scope() {
             "{sql}"
         );
     }
+}
+
+#[test]
+fn an_underscore_needle_is_admitted_only_where_every_replacement_alignment_still_mismatches() {
+    let sql = "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%T_RM%'";
+    // `[masked]` shares none of the needle's literal bytes (T, R, M), so every alignment that
+    // overlaps it - full or partial - still carries a forced mismatch; the lone `_` never has to.
+    assert!(raw_predicates(sql, table(TypeDialect::DataFusion, &["[masked]"], true, false, true))[0].is_some());
+    // `TaRM` is the same length as the needle and agrees at every literal position (only the `_`
+    // position differs), so the replacement's own fixed bytes satisfy "T_RM" outright: a row whose
+    // raw text never contained the needle would still redact to something that matches it. Barred.
+    assert!(
+        raw_predicates(sql, table(TypeDialect::DataFusion, &["TaRM"], true, false, true))
+            .iter()
+            .all(Option::is_none)
+    );
+}
+
+#[test]
+fn a_pure_literal_needle_sharing_a_boundary_byte_is_admitted_when_every_alignment_still_mismatches() {
+    let sql = "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%MXY%'";
+    // The pre-`_` rule refused any needle containing the replacement's first or last byte; `MXY`
+    // contains `M`, `MASKED`'s first byte, and would have been refused by it. `preserves` admits
+    // it instead, because every alignment that overlaps `MASKED` still carries a disagreeing byte
+    // (`X` or `Y` against `MASKED`'s own bytes at every shift) - this needle has no `_` in it at
+    // all, so admitting it is strictly wider than the old rule, not a consequence of `_` alone.
+    assert!(raw_predicates(sql, table(TypeDialect::DataFusion, &["MASKED"], true, false, true))[0].is_some());
 }
 
 #[test]
@@ -729,4 +756,63 @@ fn clickhouse_prefilters_a_binary_column_with_the_stored_column_named_through_it
         "the condition filters the stored table inside the view: {rewritten}"
     );
     assert!(rewritten.contains("replaceRegexpAll(`notes`.`BODY`,"), "{rewritten}");
+}
+
+/// `text::apply_to` itself - the real production entry point, not the test-only [`apply`]
+/// wrapper that discards [`PrefilterIneligible`] - over one parsed statement.
+fn ineligibility(sql: &str, table: StatementTable) -> Option<PrefilterIneligible> {
+    let mut statements = Parser::parse_sql(&GenericDialect, sql).expect("generated SQL parses");
+    let [statement] = statements.as_mut_slice() else {
+        panic!("one statement");
+    };
+    let dialect = table.dialect();
+    super::super::text::apply_to(statement, &[table], dialect).expect("an acknowledged policy must rewrite successfully")
+}
+
+#[test]
+fn apply_to_names_a_needle_outside_the_alphanumeric_or_underscore_alphabet() {
+    let sql = "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%ab-c%'";
+    assert_eq!(
+        ineligibility(sql, table(TypeDialect::DataFusion, &["[masked]"], true, false, true)),
+        Some(PrefilterIneligible::NeedleShape)
+    );
+}
+
+#[test]
+fn apply_to_names_the_replacement_a_needle_agrees_with() {
+    let sql = "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%TERM%'";
+    assert_eq!(
+        ineligibility(sql, table(TypeDialect::DataFusion, &["[TERM]"], true, false, true)),
+        Some(PrefilterIneligible::AgreesWithReplacement { replacement_index: 0 })
+    );
+}
+
+#[test]
+fn apply_to_admits_an_eligible_needle() {
+    let sql = "SELECT \"BODY\" FROM \"notes\" WHERE \"BODY\" LIKE '%TERM%'";
+    assert_eq!(
+        ineligibility(sql, table(TypeDialect::DataFusion, &["[masked]"], true, false, true)),
+        None
+    );
+}
+
+/// The same three outcomes through Oracle's native `UPPER(column)` comparison, which `condition`
+/// only recognizes as evidence at all when the column is a LOB - a separate branch from the
+/// bare-column comparison the tests above exercise.
+#[test]
+fn apply_to_covers_the_oracle_native_upper_path() {
+    let eligible_sql = "SELECT count(\"BODY\") FROM \"notes\" n WHERE UPPER(n.\"BODY\") LIKE '%TERM%'";
+    assert_eq!(
+        ineligibility(eligible_sql, table(TypeDialect::Oracle, &["[masked]"], true, true, true)),
+        None
+    );
+    let shape_sql = "SELECT count(\"BODY\") FROM \"notes\" n WHERE UPPER(n.\"BODY\") LIKE '%ab-c%'";
+    assert_eq!(
+        ineligibility(shape_sql, table(TypeDialect::Oracle, &["[masked]"], true, true, true)),
+        Some(PrefilterIneligible::NeedleShape)
+    );
+    assert_eq!(
+        ineligibility(eligible_sql, table(TypeDialect::Oracle, &["[TERM]"], true, true, true)),
+        Some(PrefilterIneligible::AgreesWithReplacement { replacement_index: 0 })
+    );
 }

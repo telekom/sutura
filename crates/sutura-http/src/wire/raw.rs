@@ -162,12 +162,13 @@ const fn refused_status(reason: &RawRefusalReason) -> StatusCode {
         // deployment stopped, not a data system that failed to answer, so a caller must narrow the
         // statement rather than retry it as is.
         RawRefusalReason::StatementFailed
+        | RawRefusalReason::MetadataOnlyModel { .. }
         | RawRefusalReason::UnknownTable
         | RawRefusalReason::UnknownColumn
         | RawRefusalReason::UnsupportedSyntax { .. }
         | RawRefusalReason::SourceFailed
         | RawRefusalReason::DeadlineExceeded { .. }
-        | RawRefusalReason::PolicySearchNeedsNarrowing => StatusCode::UNPROCESSABLE_ENTITY,
+        | RawRefusalReason::PolicySearchNeedsNarrowing { .. } => StatusCode::UNPROCESSABLE_ENTITY,
         // 403: the data system refused it at the identity/authorization level - the same status a
         // capability this caller lacks gets, because both say "you may not do this," never "retry".
         RawRefusalReason::SourceRefused => StatusCode::FORBIDDEN,
@@ -216,6 +217,12 @@ mod tests {
                 RawRefusalReason::StatementFailed,
                 axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             ),
+            (
+                RawRefusalReason::MetadataOnlyModel {
+                    model: sutura_domain::model::ModelName::parse("orders").expect("a model name"),
+                },
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            ),
             (RawRefusalReason::UnknownTable, axum::http::StatusCode::UNPROCESSABLE_ENTITY),
             (RawRefusalReason::UnknownColumn, axum::http::StatusCode::UNPROCESSABLE_ENTITY),
             (
@@ -232,7 +239,7 @@ mod tests {
             ),
             (RawRefusalReason::PlanSpansMoreThanOneSource, axum::http::StatusCode::CONFLICT),
             (
-                RawRefusalReason::PolicySearchNeedsNarrowing,
+                RawRefusalReason::PolicySearchNeedsNarrowing { ineligible: None },
                 axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             ),
         ] {

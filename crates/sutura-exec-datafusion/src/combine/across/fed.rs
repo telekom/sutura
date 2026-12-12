@@ -139,7 +139,7 @@ impl Unfed {
 /// index `task * partitions + partition`, as the engine asks for them.
 #[derive(Debug)]
 pub(super) struct Dealt {
-    rows: Arc<[Vec<RecordBatch>]>,
+    rows: Vec<Vec<RecordBatch>>,
     tasks: NonZeroUsize,
     /// Every task's row count, `row_count / tasks`, the first `extra` tasks getting one more.
     share: usize,
@@ -336,7 +336,7 @@ impl FedRowsExec {
         let share = row_count.checked_div(tasks.get()).unwrap_or_default();
         let extra = row_count.checked_rem(tasks.get()).unwrap_or_default();
         let provider = Dealt {
-            rows: held.into(),
+            rows: held,
             tasks,
             share,
             extra,

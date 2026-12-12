@@ -49,6 +49,16 @@ pub(crate) struct RawInbound {
     /// `behind-gateway`: the audience the proof must carry - an `https` URI or an absolute path.
     #[serde(default)]
     pub(crate) transit_audience: Option<String>,
+    /// `behind-gateway`: the alternative to `transit_audience` for a gateway that binds the
+    /// provider by request path instead of an `aud` claim - the prefix a `requestPath` claim must
+    /// lie under. Mutually exclusive with `transit_audience`, and requires
+    /// `transit_audience_absent_because` alongside it.
+    #[serde(default)]
+    pub(crate) transit_request_path_prefix: Option<String>,
+    /// `behind-gateway`: required alongside `transit_request_path_prefix`, the written reason
+    /// `transit_audience` is absent rather than merely missing.
+    #[serde(default)]
+    pub(crate) transit_audience_absent_because: Option<String>,
     /// `direct`: what `aud` must equal, where it is not `resource` - an Entra application id.
     #[serde(default)]
     pub(crate) audience: Option<String>,
@@ -109,4 +119,12 @@ pub(crate) struct RawInbound {
     /// does not start.
     #[serde(default)]
     pub(crate) accept_address_claim: bool,
+    /// `direct`: the header the caller's own token arrives in, instead of `Authorization`. Written
+    /// only beside `requires_gateway` - `github.com/telekom/sutura#2089`.
+    #[serde(default)]
+    pub(crate) token_header: Option<String>,
+    /// `direct`: the id of a `behind-gateway` entry whose own assertion must also be present, in
+    /// `Authorization`, on the same request. Written only beside `token_header`.
+    #[serde(default)]
+    pub(crate) requires_gateway: Option<String>,
 }

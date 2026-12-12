@@ -272,7 +272,7 @@ fn a_tls_connection_over_a_unix_socket_is_refused() {
 #[test]
 fn a_predicate_column_that_is_not_a_column_name_is_refused() {
     let chain = rdbms_refusal(
-        &["live_row_predicate: {column: \"deleted_at IS NULL OR 1=1\", operator: is_null}"],
+        &["live_row_predicate: {column: \"deleted_at\\\" OR 1=1\", operator: is_null}"],
         &[],
     );
     assert_names(&chain, "`live_row_predicate.column` is not a column name");
@@ -467,6 +467,29 @@ fn oracle_unbounded_number_policy_is_explicit_and_refuses_other_representations_
 }
 
 #[test]
+fn postgres_unbounded_numeric_policy_is_carried_into_rdbms_catalog_settings() {
+    let files = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let postgres = files.replace(
+        "kind: files\n    data_dir: /srv/data",
+        "kind: postgres\n    host: 127.0.0.1\n    port: 5432\n    database: analytics\n    user: reader\n    password_file: /run/secrets/source\n    transport_mode: plaintext",
+    );
+    let configured = postgres.replace(
+        "    posture: shared-service-user\ncatalogs:",
+        "    unbounded_number: utf8\n    posture: shared-service-user\ncatalogs:",
+    );
+    let settings = load(&configured).expect("Postgres accepts the explicit exact text representation");
+    let source = settings
+        .sources()
+        .get(&sutura_domain::model::SourceName::parse("warehouse").expect("a test source is valid"))
+        .expect("the source is configured");
+    assert_eq!(
+        source.unbounded_number(),
+        Some(sutura_domain::warehouse::schema::UnboundedNumber::Utf8)
+    );
+    assert_eq!(rdbms(&settings).unbounded_number(), source.unbounded_number());
+}
+
+#[test]
 fn description_references_refuse_unknown_self_and_cyclic_sources() {
     let base = overlay("rdbms", ENTRY, Some(CONNECTION));
     for catalog in ["missing", "dict"] {
@@ -635,4 +658,25 @@ fn an_on_missing_endpoint_key_on_another_kind_is_refused() {
         &chain,
         "`catalogs.dict.on_missing_endpoint` is read only when `kind` is `rdbms`",
     );
+}
+
+/// `on_unsupported_column` and `on_empty_table` are native-dictionary-only rdbms keys, same as
+/// `on_missing_endpoint` above: a non-rdbms catalog setting either must be refused the same way.
+#[test]
+fn on_unsupported_column_and_on_empty_table_keys_on_another_kind_are_refused() {
+    for key in ["on_unsupported_column", "on_empty_table"] {
+        let chain = refusal(&overlay("markdown", &[&format!("{key}: omit")], None));
+        assert_names(&chain, &format!("`catalogs.dict.{key}` is read only when `kind` is `rdbms`"));
+    }
+}
+
+/// `telekom/sutura#2082`: `on_invalid_comment` and `sanitize_control_characters` are rdbms-only
+/// keys too, same as `on_missing_endpoint` above.
+#[test]
+fn on_invalid_comment_and_sanitize_control_characters_keys_on_another_kind_are_refused() {
+    for declaration in ["on_invalid_comment: omit", "sanitize_control_characters: true"] {
+        let chain = refusal(&overlay("markdown", &[declaration], None));
+        let key = declaration.split(':').next().expect("a key precedes the colon");
+        assert_names(&chain, &format!("`catalogs.dict.{key}` is read only when `kind` is `rdbms`"));
+    }
 }

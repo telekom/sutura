@@ -230,6 +230,7 @@
         # rest, including why the seam is here rather than at the checks.
         apiDocsWriter = import ./nix/api-docs.nix { inherit pkgs toolchain; };
         fuzzRunner = import ./nix/fuzz.nix { inherit pkgs toolchain; };
+        fuzzCompileRunner = import ./nix/fuzz-compile.nix { inherit pkgs toolchain; };
 
         # The one crane lib, over the one pinned nightly toolchain: the native build, the cross
         # builds, every gate and every shipped artifact all run the same compiler.
@@ -663,6 +664,16 @@
           # on the push that added the engine. At opt-level 0 it is a fraction of that, and it is
           # the same closure every gate uses rather than a second one.
           xtask = craneLib.buildPackage (ciArgs // inheritedArtifacts ciArtifacts // {
+            # Keep workspace manifests, with real sources for the two crates linked here.
+            cargoVendorDir = craneLib.vendorCargoDeps ciArgs;
+            src = craneLib.mkDummySrc (ciArgs // {
+              extraDummyScript = ciArgs.extraDummyScript + ''
+                rm -r $out/xtask $out/dev
+                cp -r ${./xtask} $out/xtask
+                cp -r ${./dev} $out/dev
+                cp --remove-destination ${./Cargo.toml} $out/Cargo.toml
+              '';
+            });
             pname = "xtask";
             cargoExtraArgs = "--package xtask";
             doCheck = false;
@@ -1938,6 +1949,13 @@
             exec ${self.packages.${system}.xtask}/bin/xtask classify "$@"
           '');
         };
+        apps.ci-suites = {
+          type = "app";
+          program = builtins.toString (pkgs.writeShellScript "sutura-ci-suites" ''
+            export PATH="${toolchain}/bin:$PATH"
+            exec ${self.packages.${system}.xtask}/bin/xtask ci-suites "$@"
+          '');
+        };
         # `just api`. The writer for what `checks.api-docs` proves generates.
         apps.api-docs = {
           type = "app";
@@ -1989,6 +2007,15 @@
         apps.fuzz = {
           type = "app";
           program = "${fuzzRunner}/bin/sutura-fuzz";
+        };
+
+        # `just fuzz-compile` and `ci.yml`'s `fuzz-compile` job: compile the fuzz targets, no
+        # fuzzing, no cache writes. Named apart from `cargo xtask check-fuzz` (the unrelated
+        # hygiene-sweep gate that verifies the manifest's wiring and compiles nothing).
+        # `nix/fuzz-compile.nix` carries why this is a separate app from `apps.fuzz`.
+        apps.fuzz-compile = {
+          type = "app";
+          program = "${fuzzCompileRunner}/bin/sutura-fuzz-compile";
         };
 
         # The Pulumi CLI, nix-pinned. CI adds `nix build .#pulumi`'s bin to PATH so the test-infra

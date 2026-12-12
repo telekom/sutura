@@ -21,8 +21,8 @@ use sutura_domain::plan::{
 };
 use sutura_domain::query::RefusalReason;
 
-use super::PlanError;
 use super::chain::{Lookups, chain_joins, column_of};
+use super::{PlanError, executable_source, executable_table};
 use crate::resolve::{Resolution, ResolvedFilter};
 
 /// Splits a question over several data systems into a fact leg and its lookup legs.
@@ -48,7 +48,7 @@ pub(super) fn federated_plan(
     let model = resolution.model;
     // Two readings of "the table", for the reason `mono_plan` gives: the path is what a leg's `FROM`
     // names, the bare name is what every column in that leg is qualified by.
-    let own_path = model.table();
+    let own_path = executable_table(model, resolution.metric.name())?;
     let own_table = model.table_name();
 
     // `of_metric`, not `of`: a term naming the metric's own model stays on the first fact leg.
@@ -125,9 +125,17 @@ pub(super) fn federated_plan(
     // `JOIN` on this leg's statement; the hops after it are the lookup leg's joins, built below. Same
     // builder as the whole-answer path: two copies of "one join per hop, qualified by the previous
     // hop's target" is how one of them came to be qualified by the metric's table instead.
-    let mut joins = chain_joins(resolution, own_table);
+    let mut joins = chain_joins(resolution, own_table).map_err(|_cause| RefusalReason::MetadataOnlyModel {
+        metric: resolution.metric.name().clone(),
+    })?;
     if let Some(cross) = resolution.cross.as_ref() {
-        joins.push(PlanJoin::hop(cross.own_to_calendar, own_table, cross.calendar));
+        joins.push(
+            PlanJoin::try_hop(cross.own_to_calendar, own_table, cross.calendar).map_err(|_cause| {
+                RefusalReason::MetadataOnlyModel {
+                    metric: resolution.metric.name().clone(),
+                }
+            })?,
+        );
     }
 
     let bucket = PlanBucket::new(ResultLabel::bucket(), resolution.grain, time_column);
@@ -141,7 +149,7 @@ pub(super) fn federated_plan(
     // aliasing; `LegPlan::Fact` takes the checked set as a field, so this call is not something a
     // future leg producer can forget.
     let fact_tables =
-        StatementTables::parse(own_path.clone(), joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
+        StatementTables::parse(own_path, joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
             table: ambiguous.alias().clone(),
         })?;
 
@@ -160,7 +168,7 @@ pub(super) fn federated_plan(
         .collect();
 
     let fact = LegPlan::Fact {
-        source: model.source().clone(),
+        source: executable_source(model, metric.name())?,
         metric: metric.digest()?,
         tables: fact_tables,
         bucket: bucket.clone(),
@@ -304,13 +312,15 @@ fn lookup_legs(
         // The lookup leg's tables are the same checked set as the fact leg's, for the same reason: a
         // chain that crossed and carries on joins inside this statement, so two tables answering to
         // one identifier there would render one implicit alias.
-        let tables = StatementTables::parse(shape.crossing.model.table().clone(), shape.joins.clone()).map_err(|ambiguous| {
-            RefusalReason::PlanTablesShareAnIdentifier {
-                table: ambiguous.alias().clone(),
-            }
+        let tables = StatementTables::parse(
+            executable_table(shape.crossing.model, resolution.metric.name())?,
+            shape.joins.clone(),
+        )
+        .map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
+            table: ambiguous.alias().clone(),
         })?;
         let leg = LegPlan::Lookup {
-            source: shape.crossing.model.source().clone(),
+            source: executable_source(shape.crossing.model, resolution.metric.name())?,
             metric: resolution.metric.digest()?,
             table: tables,
             keys,
@@ -460,18 +470,20 @@ fn second_fact_leg(
         );
     }
     let tables = StatementTables::parse(
-        second.table().clone(),
-        vec![PlanJoin::hop(
-            cross.second_to_calendar,
-            second.table_name(),
-            cross.second_calendar,
-        )],
+        executable_table(second, resolution.metric.name())?,
+        vec![
+            PlanJoin::try_hop(cross.second_to_calendar, second.table_name(), cross.second_calendar).map_err(|_cause| {
+                RefusalReason::MetadataOnlyModel {
+                    metric: resolution.metric.name().clone(),
+                }
+            })?,
+        ],
     )
     .map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
         table: ambiguous.alias().clone(),
     })?;
     Ok(Some(LegPlan::Fact {
-        source: second.source().clone(),
+        source: executable_source(second, resolution.metric.name())?,
         metric: resolution.metric.digest()?,
         tables,
         bucket: own_bucket.clone(),

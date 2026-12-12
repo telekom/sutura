@@ -10,7 +10,11 @@ pub(super) fn verifier_refusals(inbound: &[InboundVerifier]) -> Vec<NotFitToServ
     for (index, later) in inbound.iter().enumerate() {
         let requirement = later;
         let direct = later.is_direct();
-        if direct && requirement.audience().as_str() == requirement.issuer().as_str() {
+        if direct
+            && requirement
+                .audience()
+                .is_some_and(|audience| audience.as_str() == requirement.issuer().as_str())
+        {
             refusals.push(NotFitToServe::InboundAudienceIsTheIssuer);
         }
         if let Some(path) = later.metadata_path()
@@ -56,11 +60,13 @@ pub(super) fn verifier_refusals(inbound: &[InboundVerifier]) -> Vec<NotFitToServ
                     issuer: requirement.issuer().as_str().to_owned(),
                 });
             }
-            if requirement.audience().as_str() == earlier_requirement.audience().as_str() {
+            if let (Some(audience), Some(earlier_audience)) = (requirement.audience(), earlier_requirement.audience())
+                && audience.as_str() == earlier_audience.as_str()
+            {
                 refusals.push(NotFitToServe::DuplicateVerifierAudience {
                     earlier: earlier.id().clone(),
                     later: later.id().clone(),
-                    audience: requirement.audience().as_str().to_owned(),
+                    audience: audience.as_str().to_owned(),
                 });
             }
             if later.path() == earlier.path() {
@@ -76,6 +82,43 @@ pub(super) fn verifier_refusals(inbound: &[InboundVerifier]) -> Vec<NotFitToServ
                     earlier: earlier.path().clone(),
                     later: later.path().clone(),
                 });
+            }
+        }
+        if let Some(target_id) = later.requires_gateway() {
+            if let Some(header) = later.token_header()
+                && header.is_authorization()
+            {
+                refusals.push(NotFitToServe::RequiresGatewayHeaderCollision { id: later.id().clone() });
+            }
+            if let Some(header) = later.token_header() {
+                for other in inbound.iter().filter(|candidate| candidate.id() != later.id()) {
+                    let collides = other
+                        .requirement()
+                        .is_some_and(|requirement| matches!(requirement.location(), crate::inbound::TokenLocation::Header { name } if name == header));
+                    if collides {
+                        refusals.push(NotFitToServe::RequiresGatewayTokenHeaderCollidesWithVerifier {
+                            id: later.id().clone(),
+                            other: other.id().clone(),
+                        });
+                    }
+                }
+            }
+            match inbound.iter().find(|verifier| verifier.id() == target_id) {
+                None => refusals.push(NotFitToServe::RequiresGatewayUnknown {
+                    id: later.id().clone(),
+                    target: target_id.clone(),
+                }),
+                Some(target) if target.is_direct() => refusals.push(NotFitToServe::RequiresGatewayNotBehindGateway {
+                    id: later.id().clone(),
+                    target: target.id().clone(),
+                }),
+                Some(target) if !target.reads_the_authorization_header() => {
+                    refusals.push(NotFitToServe::RequiresGatewayNotInAuthorization {
+                        id: later.id().clone(),
+                        target: target.id().clone(),
+                    });
+                }
+                Some(_) => {}
             }
         }
     }

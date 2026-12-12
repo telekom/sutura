@@ -214,9 +214,18 @@ pub(crate) fn run() -> Result<(), String> {
     #[cfg(not(feature = "flight"))]
     not_linked::flight_refused_if_enabled(&settings)?;
 
+    // Bound HERE, synchronously and before anything else, ONLY when `server.nodes.own` names the
+    // literal port `0` and so needs a real one resolved before `combiner` below runs - every other
+    // deployment keeps the original late bind, inside `serve_as_configured`, unchanged: binding
+    // early leaves a socket in `LISTEN` (handshakes complete into the backlog, a probe sees "up")
+    // while the refusals below - node identity, telemetry, outbound anchors, an adapter - may still
+    // fail, and that exposure is not handed to a deployment that never asked for it. See
+    // `nodes::socket_for`.
+    let (socket, bound_port) = nodes::socket_for(&settings)?;
+
     // Before any adapter opens, so an unusable node identity, or nodes declared on a build that
     // cannot reach them, is refused before the process does anything else.
-    let (combiner, worker) = nodes::combiner(settings.server().tls(), settings.runtime())?;
+    let (combiner, worker) = nodes::combiner(settings.server().tls(), settings.runtime(), bound_port)?;
     #[cfg(feature = "distributed")]
     let combiner = combiner.row_ceiling(settings.federated_row_ceiling());
 
@@ -226,6 +235,7 @@ pub(crate) fn run() -> Result<(), String> {
 
     // 5. What was resolved, and what this service does not do.
     banner::announce(&settings);
+    boot::warn_missing_datahub_audience(&settings);
 
     // `security.outbound.transport_anchors`, before any adapter is opened - the same order leg 1's
     // key set is read in, for the same reason: an unreadable declaration stops the process rather
@@ -254,7 +264,8 @@ pub(crate) fn run() -> Result<(), String> {
         settings.runtime(),
         settings.server().request_timeout(),
         outbound.as_ref(),
-    )?;
+    )
+    .or_else(|cause| kind::discovery_engine(&pinned, &settings).ok_or(cause))?;
     // `LocalService::start_composed` loads the declared catalogs a SECOND time - and composes them -
     // rather than being handed the bundle above, and that is deliberate: the bundle it validates has
     // to be the bundle it serves, and the only way to guarantee that is for the same call to do
@@ -446,19 +457,11 @@ pub(crate) fn run() -> Result<(), String> {
     // gap:** the pre-flight reads the bundle loaded FIRST, so a model added to the catalog directory
     // between this root's two loads is caught below on `files` and is not caught at all on
     // `bigquery`.
-    if let Some(attached) = attached {
-        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&service.definitions()), &attached)
-            .map_err(|changed| changed.to_string())?;
-    }
-    tracing::info!(google_endpoints = ?settings.google_endpoints(), "Google API destinations");
-    tracing::info!(
-        definition_version = %pinned.version(),
-        metrics = pinned.definitions().metrics().len(),
-        "catalog loaded and every anchor reproduced its number"
-    );
+    log_catalog_ready(&service, attached, &pinned, &settings)?;
 
     // 7. The router, then the runtime, then serving. In that order: see the note on this function.
-    let address = settings.server().bind().socket();
+    // `socket` was already decided, above - bound early only for an `own: 0` deployment, otherwise
+    // still the address `serve_as_configured` binds at its original, late timing.
     // Read out before the settings are moved into the state. The first two are about the LISTENER
     // rather than about a request, and the third is about stopping, so this is the last place any of
     // them is looked at.
@@ -485,6 +488,7 @@ pub(crate) fn run() -> Result<(), String> {
     let servable = sutura_http::ServableSettings::check(settings).map_err(flatten)?;
     let mut state = ServiceState::new(service, servable, admission);
     let coverage = state.catalog_coverage();
+    let skips = state.catalog_skips();
     #[cfg(feature = "agent")]
     let agent_mounts = agent_mounts(&state)?;
     // Off unless the deployment set `server.flight_surface.enabled`; where the mount may run is
@@ -523,17 +527,46 @@ pub(crate) fn run() -> Result<(), String> {
     let stopping = Shutdown::with_grace(grace);
     let served = runtime.block_on(serve_until_stopped(
         router,
-        address,
+        socket,
         material,
         watching,
         stopping.clone(),
         catalogs,
         refreshing,
         coverage,
+        skips,
         refresh_every,
     ));
     stop(runtime, &stopping);
     served
+}
+
+/// Closes the gap between the two loads, then logs that the catalog is ready - moved out by the
+/// thousand-line limit. `attached` is what the FIRST bundle's models needed; `service` serves the
+/// SECOND, so a model added to the catalog directory between the two calls is caught here rather
+/// than surfacing as a query-time error later. `None` for a data system this process attached
+/// nothing to (e.g. `BigQuery`, where `boot::refuse_absent_tables` already closed the same gap by
+/// reading the dataset's own metadata) - narrower than the `files` path, which this call still
+/// catches for: a model added between the two loads is caught here only on `files`.
+fn log_catalog_ready(
+    service: &Serving,
+    attached: Option<std::collections::BTreeSet<sutura_domain::model::TableName>>,
+    pinned: &PinnedDefinitions,
+    settings: &Settings,
+) -> Result<(), String> {
+    let served = service.definitions();
+    files::refuse_changed_object_bindings(&files::object_bindings(pinned.definitions()), served.definitions())?;
+    if let Some(attached) = attached {
+        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&served), &attached)
+            .map_err(|changed| changed.to_string())?;
+    }
+    tracing::info!(google_endpoints = ?settings.google_endpoints(), "Google API destinations");
+    tracing::info!(
+        definition_version = %pinned.version(),
+        metrics = pinned.definitions().metrics().len(),
+        "catalog loaded and every anchor reproduced its number"
+    );
+    Ok(())
 }
 
 /// The agent surface's transport, built AFTER the state exists - `github.com/telekom/sutura#892`.
@@ -555,11 +588,23 @@ fn agent_mounts(state: &ServiceState) -> Result<Vec<sutura_http::AgentMount>, St
     if !state.settings().server().agent_surface_enabled() {
         return Ok(Vec::new());
     }
+    // A `behind-gateway` entry some `direct` verifier's `requires_gateway` names is reachable only
+    // through that pairing - `InboundGate::from_verifiers_with_outbound` never routes it on its own
+    // issuer. Mounting its path here anyway would advertise a live `/mcp` route the gate refuses
+    // everything sent to, which is the "dead mount" `github.com/telekom/sutura#2089` review flagged.
+    let required_targets = state
+        .settings()
+        .security()
+        .inbound()
+        .iter()
+        .filter_map(sutura_config::InboundVerifier::requires_gateway)
+        .collect::<std::collections::BTreeSet<_>>();
     let mut paths = state
         .settings()
         .security()
         .inbound()
         .iter()
+        .filter(|verifier| !required_targets.contains(verifier.id()))
         .map(|verifier| verifier.path().clone())
         .collect::<std::collections::BTreeSet<_>>();
     if paths.is_empty() {
@@ -642,22 +687,23 @@ fn stop(runtime: tokio::runtime::Runtime, stopping: &Shutdown) {
 
 /// Spawns the signal listener and serves until it fires.
 ///
-/// `catalogs`/`refreshing`/`coverage`/`refresh_every` are here rather than read from `serve.rs`'s own boot
-/// section for `#975`'s reason: `refresh::drive` starts a `tokio::spawn` poll, which needs the
-/// runtime `run` has not yet built at that point in the sync boot code - this function is the
-/// first place one is running.
+/// `catalogs`/`refreshing`/`coverage`/`skips`/`refresh_every` are here rather than read from
+/// `serve.rs`'s own boot section for `#975`'s reason: `refresh::drive` starts a `tokio::spawn`
+/// poll, which needs the runtime `run` has not yet built at that point in the sync boot code -
+/// this function is the first place one is running.
 async fn serve_until_stopped(
     router: axum::Router,
-    address: std::net::SocketAddr,
+    socket: nodes::Socket,
     material: Option<TlsMaterial>,
     inbound: Option<Arc<sutura_http::InboundGate>>,
     stopping: Shutdown,
     catalogs: crate::catalog::OpenedCatalogs,
     refreshing: Serving,
     coverage: sutura_runtime::Gauge,
+    skips: sutura_runtime::Gauge,
     refresh_every: Option<std::time::Duration>,
 ) -> Result<(), String> {
-    refresh::drive(catalogs, refreshing, coverage, refresh_every);
+    refresh::drive(catalogs, refreshing, coverage, skips, refresh_every);
     // Detached on purpose: the task's only job is to translate the first signal into the shared
     // flag, and `serve` below is what waits on it. Joining it would mean waiting for a signal that
     // may never arrive. `listen` registers the handlers as it is called, so before the listener
@@ -671,54 +717,7 @@ async fn serve_until_stopped(
     if let Some(gate) = inbound {
         gate.watch_keys_until_shutdown(&stopping);
     }
-    serve_as_configured(router, address, stopping, material).await
-}
-
-/// Serves plaintext, or terminates TLS here, according to what was configured.
-///
-/// **Two bodies, chosen by the `tls` feature, and they are not equivalent.** The configuration
-/// cannot ask for something a build cannot do - `sutura-cli`'s `tls` feature turns on
-/// `sutura-config`'s, so a binary without it refuses `security.tls_termination: in-process` at
-/// startup with `NotFitToServe::InProcessTlsNotCompiledIn`, naming the feature. That refusal is the
-/// gate; this is not a second copy of it.
-///
-/// The check in the second body is narrower and is about the one failure that must never be quiet:
-/// it keys on the MATERIAL rather than on the declaration, so serving plaintext on a port that was
-/// given a certificate is impossible in this file rather than impossible two crates away. A `cfg`
-/// that silently fell through to `serve` would be exactly the silent fallback this is not allowed to
-/// have.
-#[cfg(feature = "tls")]
-async fn serve_as_configured(
-    router: axum::Router,
-    address: std::net::SocketAddr,
-    stopping: Shutdown,
-    material: Option<TlsMaterial>,
-) -> Result<(), String> {
-    match material.as_ref() {
-        Some(material) => sutura_http::serve_tls(router, address, stopping, material)
-            .await
-            .map_err(flatten),
-        None => sutura_http::serve(router, address, stopping).await.map_err(flatten),
-    }
-}
-
-/// The same decision in a build with no TLS listener in it.
-#[cfg(not(feature = "tls"))]
-async fn serve_as_configured(
-    router: axum::Router,
-    address: std::net::SocketAddr,
-    stopping: Shutdown,
-    material: Option<TlsMaterial>,
-) -> Result<(), String> {
-    if material.is_some() {
-        return Err(String::from(
-            "server.tls_certificate and server.tls_key are set and this binary was built without \
-             the `tls` feature, so it has no TLS listener at all. Rebuild with `--features tls`, or \
-             terminate TLS in front of this process and remove the paths. Refusing to serve \
-             plaintext on a port that was configured to be encrypted",
-        ));
-    }
-    sutura_http::serve(router, address, stopping).await.map_err(flatten)
+    nodes::serve_as_configured(router, socket, stopping, material).await
 }
 
 /// The adapter(s) this process opened its sources with, and everything the next step needs from
@@ -907,6 +906,7 @@ fn open_named(
     // no erasure, no `kind::AnyWarehouse` anywhere in the type - and [`kind::open_mixed`] is
     // reached only once more than one group is non-empty.
     let grouped = kind::group_by_kind(declared, registry)?;
+    files::refuse_object_store_models(pinned, &grouped)?;
     match (
         grouped.files.is_empty(),
         grouped.bigquery.is_empty(),

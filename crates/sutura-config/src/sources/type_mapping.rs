@@ -1,4 +1,4 @@
-//! Oracle's explicitly selected representation of an unbounded NUMBER.
+//! An explicitly selected representation for an unbounded numeric type.
 
 use super::{InvalidSourceRegistry, SourceKind, SourceRegistry};
 use sutura_domain::model::SourceName;
@@ -10,7 +10,7 @@ pub(crate) fn declare(registry: &mut SourceRegistry, written: &str, value: &str)
         cause,
     })?;
     if let Some(source) = registry.by_alias.get_mut(&alias) {
-        if source.kind() != SourceKind::Oracle {
+        if !matches!(source.kind(), SourceKind::Oracle | SourceKind::Postgres) {
             return Err(InvalidSourceRegistry::KeyNotForKind {
                 alias,
                 kind: source.kind(),

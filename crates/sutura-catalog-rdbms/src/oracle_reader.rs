@@ -9,10 +9,26 @@
 //!
 //! `is_primary_key` and `is_deleted` are `NUMBER(1)`, `1` for true and `0` for false; any other
 //! value of `is_primary_key` is refused as missing evidence rather than read as either. The
-//! schema, the view and the predicate column are validated identifiers, **folded to upper case and
-//! then quoted** - Oracle folds an unquoted name to upper case when the object is created, so
-//! `sutura_dictionary.columns` is found as written. A schema created under a quoted lower-case
-//! name is not. The environment and an `equals` value are bound as `:1`/`:2`, never interpolated.
+//! schema, the view and the predicate column are **folded to upper case and then quoted** when
+//! every character is one Oracle would also accept unquoted - a letter, digit, `_`, `$` or `#` -
+//! because Oracle folds such a name to upper case when the object is created, so
+//! `sutura_dictionary.columns` is found as written. A name holding any other character (a space,
+//! as in `Zip Code`) can only exist created quoted, in its exact case, and is quoted verbatim. A
+//! schema created under a quoted lower-case name is not found. The environment and an `equals`
+//! value are bound as `:1`/`:2`, never interpolated.
+//!
+//! **This fold is a character-class heuristic, not a read of how the name was actually created,
+//! so three cases still fold when they should not:**
+//! - A column created quoted but spelled like a valid unquoted identifier - `"ZipCode"` (mixed
+//!   case, no space) - still folds to `ZIPCODE` and is addressed as the wrong column. Only a
+//!   character this code cannot type unquoted (a space here) makes the heuristic correct; mixed
+//!   case alone does not.
+//! - A column created quoted only because its name is an Oracle reserved word - `"level"` - also
+//!   still folds, to `LEVEL`, for the same reason: nothing in the column name string distinguishes
+//!   that case from an ordinary unquoted one.
+//! - A non-ASCII letter is folded by Oracle under the database's own charset rules at `CREATE`,
+//!   but this code only calls [`str::to_ascii_uppercase`], so such a letter is kept exactly as
+//!   handed in rather than folded to match. Unhandled, not attempted.
 //!
 //! # The limits, next to the claims
 //!
@@ -47,6 +63,7 @@
 //! - **`SharedServiceUser`, not leg 2.** A catalog read has no caller to run as; it is one login
 //!   under the user the deployment declared.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use sutura_domain::identity::Secret;
@@ -284,6 +301,12 @@ impl DictionaryReader for OracleReader {
     fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
         let connection = self.connect()?;
         connection.execute("SET TRANSACTION READ ONLY", &[]).map_err(read_err)?;
+        if let Some((schema, column)) = self.query.predicate_column() {
+            check_predicate_column(&connection, schema, column)?;
+        }
+        if let ReadQuery::Descriptions(mapping) = &self.query {
+            check_description_columns(&connection, mapping)?;
+        }
         let binds = self.binds();
         let params: Vec<&dyn oracledb::ToDbValue> = binds.iter().map(|value| value as &dyn oracledb::ToDbValue).collect();
         let rows = connection
@@ -381,8 +404,91 @@ fn assemble(
     Ok(assembly.finish())
 }
 
+/// Quotes `identifier` the way Oracle stored it. A name made only of letters, digits, `_`, `$`
+/// or `#` is indistinguishable from a valid unquoted identifier - which was folded to upper case
+/// at `CREATE` - so it is folded here too, even where (as the module doc's limits say) it was
+/// really created quoted and the fold is wrong. Any other name - `Zip Code` - can only exist
+/// created quoted, so it is kept verbatim. An embedded `"` is doubled, so the quoting holds for
+/// any input.
 fn quoted(identifier: &str) -> String {
-    format!("\"{}\"", identifier.to_ascii_uppercase())
+    let unquoted = !identifier.is_empty()
+        && identifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '#'));
+    let stored = if unquoted {
+        identifier.to_ascii_uppercase()
+    } else {
+        identifier.to_owned()
+    };
+    format!("\"{}\"", stored.replace('"', "\"\""))
+}
+
+/// Checks a configured `live_row_predicate.column` against the physical documentation table or
+/// view's columns in `ALL_TAB_COLUMNS`, bound as parameters so neither the already-validated
+/// identifier nor this query itself is a vehicle for SQL (`telekom/sutura#2161`). The owner and
+/// object name follow the same uppercase fold as the schema-qualified read. Synonyms are not
+/// resolved: they have no row in `ALL_TAB_COLUMNS` under the synonym name.
+fn check_predicate_column(connection: &oracledb::Connection, schema: &str, column: &str) -> Result<(), RdbmsError> {
+    let owner = schema.to_ascii_uppercase();
+    let table = DOCUMENTATION_VIEW.to_ascii_uppercase();
+    let column_name = column.to_ascii_uppercase();
+    let params: [&dyn oracledb::ToDbValue; 3] = [&owner, &table, &column_name];
+    let rows = connection
+        .query(
+            "SELECT 1 FROM ALL_TAB_COLUMNS WHERE OWNER = :1 AND TABLE_NAME = :2 AND COLUMN_NAME = :3",
+            &params,
+        )
+        .map_err(read_err)?;
+    let mut found = false;
+    for row in rows {
+        row.map_err(read_err)?;
+        found = true;
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(RdbmsError::UnknownPredicateColumn {
+            schema: schema.to_owned(),
+            view: DOCUMENTATION_VIEW.to_owned(),
+            column: column.to_owned(),
+        })
+    }
+}
+
+fn check_description_columns(
+    connection: &oracledb::Connection,
+    mapping: &crate::descriptions::MappedDescriptions,
+) -> Result<(), RdbmsError> {
+    for (table, required) in mapping.required_columns() {
+        let (owner, name) = crate::descriptions::schema_and_table(&table)?;
+        let owner = String::from(owner);
+        let name = String::from(name);
+        let params: [&dyn oracledb::ToDbValue; 2] = [&owner, &name];
+        let mut found = BTreeSet::new();
+        for row in connection
+            .query(
+                "SELECT COLUMN_NAME FROM ALL_TAB_COLUMNS WHERE OWNER = :1 AND TABLE_NAME = :2",
+                &params,
+            )
+            .map_err(read_err)?
+        {
+            let column: String = row.map_err(read_err)?.get(0).map_err(read_err)?;
+            found.insert(column);
+        }
+        // Oracle filters ALL_TAB_COLUMNS by visibility. With no visible columns, let the mapped
+        // SELECT report the authoritative ORA-00942 for an absent or inaccessible table. A
+        // nonempty result permits exact missing-column checks only over the visible shape.
+        if found.is_empty() {
+            continue;
+        }
+        if let Some(column) = required.iter().find(|column| !found.contains(column.as_str())) {
+            return Err(RdbmsError::DescriptionColumnMissing {
+                table: table.to_string(),
+                column: (*column).clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn statement(documentation_schema: &str, predicate: &RowPredicate) -> String {
