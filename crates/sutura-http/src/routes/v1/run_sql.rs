@@ -19,6 +19,7 @@ use axum::Extension;
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
+use sutura_app::agent_result::{ExecutionFailure, RawResult};
 use sutura_app::question::QuestionMeter as _;
 use sutura_domain::raw::RawStatement;
 use sutura_domain::warehouse::deadline::Deadline;
@@ -155,15 +156,15 @@ pub(crate) async fn run_sql(
     })
     .await;
     let outcome = match joined {
-        Ok(Ok(answered)) => answered,
-        // The same mapping the certified route uses: a raw statement's own failures before
-        // execution are exactly `SurfaceFailure`'s shapes - the broker, a wiring defect, the data
-        // system - so `super::query::failed` is reused rather than re-decided here.
-        Ok(Err(ref failure)) => return Err(super::query::failed(failure)),
+        Ok(Ok(answered)) => RawResult::Produced(answered),
+        Ok(Err(ref failure)) => RawResult::Failed(super::query::classify_and_log(failure)),
         Err(cause) => {
             tracing::error!(error = %cause, "running a raw statement panicked");
-            return Err(Failure::Internal);
+            RawResult::Failed(ExecutionFailure::Internal)
         }
     };
-    Ok(RunSqlOutcome::from(&outcome))
+    match outcome {
+        RawResult::Produced(outcome) => Ok(RunSqlOutcome::from(&outcome)),
+        RawResult::Failed(failure) => Err(super::query::http_failure(failure)),
+    }
 }

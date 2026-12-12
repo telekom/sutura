@@ -694,3 +694,6 @@ mod tests {
         assert_eq!(term_second["variables"]["input"]["scrollId"], "term-next");
     }
 }
+
+#[cfg(test)]
+mod invalid_filter;

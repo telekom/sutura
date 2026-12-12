@@ -163,8 +163,9 @@ fn unconfigured_facet_has_a_named_failure_and_no_cursor() {
     )
     .expect("a provider limitation is reported in the page");
     let failure = page.failed.first().expect("configuration failure is named");
-    assert_eq!(failure.reason, "facet_not_configured");
-    assert_eq!(failure.setting, Some("data_contract_property"));
+    let failure = serde_json::to_value(failure).expect("serializes");
+    assert_eq!(failure["reason"], "facet_not_configured");
+    assert_eq!(failure["setting"], "data_contract_property");
     assert!(page.after.is_none());
     assert!(!page.complete);
 }
@@ -242,7 +243,7 @@ fn unconfigured_facet_refusal_persists_while_a_healthy_provider_pages() {
         first
             .failed
             .iter()
-            .any(|failure| failure.setting == Some("data_contract_property"))
+            .any(|failure| serde_json::to_value(failure).expect("serializes")["setting"] == "data_contract_property")
     );
 
     let second = super::super::search(
@@ -263,7 +264,7 @@ fn unconfigured_facet_refusal_persists_while_a_healthy_provider_pages() {
         second
             .failed
             .iter()
-            .any(|failure| failure.setting == Some("data_contract_property"))
+            .any(|failure| serde_json::to_value(failure).expect("serializes")["setting"] == "data_contract_property")
     );
 }
 

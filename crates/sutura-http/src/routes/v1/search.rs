@@ -122,12 +122,13 @@ pub(crate) async fn search(
     .await
     .map_err(|_cause| crate::problem::Failure::Internal)?
     .map_err(|cause| {
-        if cause.is_invalid_request() {
-            crate::problem::Failure::NotAQuestion {
+        use sutura_app::catalog_search::SearchErrorClass;
+        match cause.class() {
+            SearchErrorClass::InvalidRequest => crate::problem::Failure::NotAQuestion {
                 detail: crate::problem::Detail::of(&cause),
-            }
-        } else {
-            crate::problem::Failure::Unavailable
+            },
+            SearchErrorClass::Unavailable => crate::problem::Failure::Unavailable,
+            SearchErrorClass::Internal => crate::problem::Failure::Internal,
         }
     })?;
     if omit_prose {

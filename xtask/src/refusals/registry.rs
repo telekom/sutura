@@ -221,9 +221,17 @@ const WORKER: Subject = Subject {
     variants: variants(3),
 };
 
+/// A catalog provider declines a facet or a filter.
+const CATALOG_SEARCH: Subject = Subject {
+    name: "CatalogSearchRefusal",
+    declared_in: "crates/sutura-domain/src/catalog/search.rs",
+    allow_file: "devco/catalog-search-refusals-unprovoked-allow",
+    variants: variants(2),
+};
+
 /// Every enum this gate reads. Widening it is a diff here and nowhere else; see `crate::refusals`'s
 /// module doc for the direction this list does NOT hold.
-pub(super) const ENROLLED: [&Subject; 9] = [
+pub(super) const ENROLLED: [&Subject; 10] = [
     &QUERY,
     &STARTUP,
     &VALIDATION,
@@ -233,6 +241,7 @@ pub(super) const ENROLLED: [&Subject; 9] = [
     &API_GROUP,
     &POOL,
     &WORKER,
+    &CATALOG_SEARCH,
 ];
 
 /// Two subjects sharing one allow file would share their exceptions, and
