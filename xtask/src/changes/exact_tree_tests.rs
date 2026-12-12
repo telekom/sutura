@@ -3,9 +3,18 @@ use std::process::Command;
 
 use super::ci_suites;
 
+fn isolate_git(command: &mut Command) {
+    crate::repo::strip_git_env(command);
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT");
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let mut command = Command::new("git");
-    crate::repo::strip_git_env(&mut command);
+    isolate_git(&mut command);
     let output = command.current_dir(dir).args(args).output().expect("git runs");
     assert!(
         output.status.success(),
@@ -43,7 +52,12 @@ fn exact_tree_with_shared_changes_accounts_for_every_suite() {
     }
     assert!(std::env::var_os("NEXTEST").is_some());
     let manifest = crate::repo::root().expect("repository root");
-    let dir = std::env::temp_dir().join(format!("sutura-receipts-{}", std::process::id()));
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("sutura-receipts-{}-{nonce}", std::process::id()));
+    std::fs::DirBuilder::new().create(&dir).expect("fresh fixture");
     std::fs::create_dir_all(dir.join("src")).expect("fixture directory");
     std::fs::create_dir_all(dir.join("devco")).expect("manifest directory");
     std::fs::copy(manifest.join("devco/ci-suites.json"), dir.join("devco/ci-suites.json")).expect("suite manifest");
@@ -58,25 +72,35 @@ fn exact_tree_with_shared_changes_accounts_for_every_suite() {
     )
     .expect("lock");
     std::fs::write(dir.join("src/lib.rs"), "").expect("crate");
+    std::fs::write(dir.join("flake.nix"), "{}\n").expect("root marker");
     git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "core.hooksPath", "/dev/null"]);
     git(&dir, &["config", "user.name", "fixture"]);
     git(&dir, &["config", "user.email", "user@example.com"]);
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-qm", "base"]);
     let base = git(&dir, &["rev-parse", "HEAD"]);
-    std::fs::write(dir.join("flake.nix"), "{}\n").expect("shared change");
+    let chart = dir.join("charts/sutura/templates");
+    std::fs::create_dir_all(&chart).expect("chart fixture");
+    std::fs::write(chart.join("deployment.yaml"), "{}\n").expect("shared non-policy change");
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-qm", "shared change"]);
-    let head = git(&dir, &["rev-parse", "HEAD"]);
+    let topic = git(&dir, &["rev-parse", "HEAD"]);
+    let tree = git(&dir, &["show", "-s", "--format=%T", "HEAD"]);
+    let tested_checkout = git(
+        &dir,
+        &["commit-tree", &tree, "-p", &base, "-p", &topic, "-m", "PR tested checkout"],
+    );
+    assert_ne!(tested_checkout, topic);
     for (tested, green, reused) in [
-        (&head, r#"["qa / suite (k3s-autoscaling)"]"#, "yes"),
-        (&head, "[]", "no"),
-        (&head, r#"["qa / suite (other)"]"#, "no"),
+        (&tested_checkout, r#"["qa / suite (k3s-autoscaling)"]"#, "yes"),
+        (&tested_checkout, "[]", "no"),
+        (&tested_checkout, r#"["qa / suite (other)"]"#, "no"),
         (&base, r#"["qa / suite (k3s-autoscaling)"]"#, "no"),
     ] {
         std::fs::write(dir.join("output"), "").expect("output file");
         let mut command = Command::new(std::env::current_exe().expect("test executable"));
-        crate::repo::strip_git_env(&mut command);
+        isolate_git(&mut command);
         let output = command
             .args([
                 "--exact",
