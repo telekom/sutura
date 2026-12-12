@@ -102,15 +102,6 @@ fn single_warehouse() -> (
     crate::catalog_search_identity::SearchOwnership,
     sutura_domain::pinned::PinnedDefinitions,
 ) {
-    warehouses(false)
-}
-
-fn warehouses(
-    with_second: bool,
-) -> (
-    crate::catalog_search_identity::SearchOwnership,
-    sutura_domain::pinned::PinnedDefinitions,
-) {
     use crate::catalog_search_identity::SearchOwnership;
     use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
     use sutura_domain::catalog::{Definitions, Description, Model};
@@ -127,18 +118,7 @@ fn warehouses(
     );
     let mut ownership = SearchOwnership::default();
     ownership.record("warehouse", [&model]).expect("owner");
-    let mut models = vec![model];
-    if with_second {
-        let second = Model::discovery_only(
-            ModelName::parse("customers").expect("model"),
-            TableName::parse("customers").expect("table"),
-            Vec::<sutura_domain::catalog::Column>::new(),
-            Description::default(),
-        );
-        ownership.record("second", [&second]).expect("owner");
-        models.push(second);
-    }
-    let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("definitions");
+    let definitions = Definitions::assemble(vec![model], Vec::new(), Vec::new()).expect("definitions");
     let capabilities = MetadataCapabilities::of(
         DefinitionCapabilities::of([DefinitionKind::Structure]),
         KnowledgeCapabilities::none(),
@@ -502,13 +482,43 @@ fn a_transient_provider_failure_can_recover_on_its_cursor_retry() {
     assert!(fourth.after.is_none());
 }
 
+fn two_warehouses() -> (
+    crate::catalog_search_identity::SearchOwnership,
+    sutura_domain::pinned::PinnedDefinitions,
+) {
+    use sutura_domain::catalog::{Definitions, Description, Model};
+    use sutura_domain::knowledge::Knowledge;
+    use sutura_domain::model::{ModelName, TableName};
+    use sutura_domain::pinned::PinnedDefinitions;
+
+    let (mut ownership, pinned) = single_warehouse();
+    let second = Model::discovery_only(
+        ModelName::parse("customers").expect("model"),
+        TableName::parse("customers").expect("table"),
+        Vec::<sutura_domain::catalog::Column>::new(),
+        Description::default(),
+    );
+    ownership.record("second", [&second]).expect("owner");
+    let mut models: Vec<_> = pinned.definitions().models().values().cloned().collect();
+    models.push(second);
+    let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("definitions");
+    let pinned = PinnedDefinitions::pin(
+        pinned.version().clone(),
+        definitions,
+        Knowledge::none(),
+        pinned.manifest().clone(),
+    )
+    .expect("pin");
+    (ownership, pinned)
+}
+
 #[test]
 fn a_retired_provider_remains_reported_until_the_other_provider_finishes() {
     use crate::catalog_search_cursor::CursorCodec;
     use crate::catalog_search_merge::MergeOrder;
     use sutura_domain::pinned::view::ScopedView;
 
-    let (ownership, pinned) = warehouses(true);
+    let (ownership, pinned) = two_warehouses();
     let view = ScopedView::everything(&pinned);
     let providers = [
         SearchProvider::new(String::from("warehouse"), Arc::new(FailsTwice)),
