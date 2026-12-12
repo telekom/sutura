@@ -363,7 +363,12 @@ impl SemanticCatalog for EntropyCatalog {
         MetadataCapabilities::of(
             DefinitionCapabilities::of([DefinitionKind::Structure]).and_may_provide([
                 DefinitionKind::Metrics,
+                DefinitionKind::RequiredFilters,
+                DefinitionKind::Grains,
+                DefinitionKind::AllowedValues,
+                DefinitionKind::Anchors,
                 DefinitionKind::Relationships,
+                DefinitionKind::Cardinality,
                 DefinitionKind::Descriptions,
                 DefinitionKind::ColumnTypes,
                 DefinitionKind::ColumnDescriptions,
