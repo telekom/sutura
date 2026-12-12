@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use sutura_domain::catalog::{Column, Description, InvalidDescription, Model};
-use sutura_domain::model::{ColumnName, IdentifierDialect, InvalidIdentifier, ModelName, QualifiedTable, SourceName};
+use sutura_domain::model::{
+    ColumnName, IdentifierDialect, InvalidIdentifier, MetadataColumn, MetadataColumnName, MetadataName, ModelName, ModelTable,
+    QualifiedTable, SourceName, TableName,
+};
 
 use crate::document::Schema;
 
@@ -15,6 +18,8 @@ pub enum ModelError {
     Description(#[source] InvalidDescription),
     #[error("Entropy returned an invalid column description")]
     ColumnDescription,
+    #[error("Entropy returned a model name that cannot be represented for discovery")]
+    DiscoveryName,
 }
 
 /// Convert ODCS schema metadata for a table whose physical location and source were already
@@ -50,4 +55,63 @@ pub fn bound_model(
         columns.push(column);
     }
     Ok(Model::new(name, source, table, columns, description))
+}
+
+/// Retain a schema for metadata discovery when it cannot be bound to a source.
+///
+/// The result has no executable source and retains the marketplace's names as display metadata.
+pub fn discovery_model(schema: &Schema, name: ModelName, dropped: &mut impl FnMut(&'static str)) -> Result<Model, ModelError> {
+    let dataset = schema.physical_name().unwrap_or_else(|| schema.name());
+    let dataset_name = MetadataName::parse(dataset).map_err(|_cause| ModelError::DiscoveryName)?;
+    let table = TableName::parse(name.as_str()).map_err(|_cause| ModelError::DiscoveryName)?;
+    let description = schema
+        .description()
+        .and_then(|text| match Description::parse(text) {
+            Ok(description) => Some(description),
+            Err(_cause) => {
+                dropped("invalid_description");
+                None
+            }
+        })
+        .unwrap_or_default();
+    let mut names = BTreeSet::new();
+    let mut columns = Vec::with_capacity(schema.properties().len());
+    for property in schema.properties() {
+        let field = property.physical_name().unwrap_or_else(|| property.name());
+        let name = match MetadataColumnName::parse(field) {
+            Ok(name) if names.insert(name.clone()) => name,
+            _ => {
+                dropped("invalid_metadata_column");
+                continue;
+            }
+        };
+        let description = property.description().and_then(|text| match Description::parse(text) {
+            Ok(description) => Some(description.as_str().to_owned()),
+            Err(_cause) => {
+                dropped("invalid_column_description");
+                None
+            }
+        });
+        columns.push(
+            MetadataColumn::new(name, description, Vec::new())
+                .with_data_type(
+                    property
+                        .physical_type()
+                        .or_else(|| property.logical_type())
+                        .map(str::to_owned),
+                )
+                .with_nullable(property.required().map(|required| !required))
+                .with_primary_key(property.primary_key() == Some(true)),
+        );
+    }
+    Ok(Model::discovery_only(
+        name,
+        ModelTable::MetadataOnly {
+            name: table,
+            dataset_name,
+            metadata_columns: columns,
+        },
+        Vec::<Column>::new(),
+        description,
+    ))
 }

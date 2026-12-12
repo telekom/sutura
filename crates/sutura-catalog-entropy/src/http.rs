@@ -12,6 +12,8 @@ use sutura_http_client::{Budget, Endpoint, ReadBounds, RotatingAgent};
 
 use crate::document::{Contract, Product, SpecificationError};
 
+type ContractMap = BTreeMap<String, Contract>;
+
 /// A deployment credential used to read the marketplace snapshot.
 #[derive(Debug)]
 pub enum Credential {
@@ -32,6 +34,7 @@ pub struct Reader {
 pub struct Snapshot {
     products: Vec<Product>,
     contracts: BTreeMap<String, Contract>,
+    unreferenced_contracts: BTreeMap<String, Contract>,
 }
 
 impl Snapshot {
@@ -40,6 +43,10 @@ impl Snapshot {
     }
     pub const fn contracts(&self) -> &BTreeMap<String, Contract> {
         &self.contracts
+    }
+
+    pub const fn unreferenced_contracts(&self) -> &BTreeMap<String, Contract> {
+        &self.unreferenced_contracts
     }
 }
 
@@ -139,7 +146,12 @@ impl Reader {
             }
             products.push(product);
         }
-        Ok(Snapshot { products, contracts })
+        let unreferenced_contracts = read.unreferenced_contracts(&contracts)?;
+        Ok(Snapshot {
+            products,
+            contracts,
+            unreferenced_contracts,
+        })
     }
 }
 
@@ -161,6 +173,32 @@ impl Read<'_> {
             }
             if !next {
                 return Ok(ids);
+            }
+        }
+        Err(ReadError::Entities)
+    }
+
+    fn unreferenced_contracts(&mut self, linked: &ContractMap) -> Result<ContractMap, ReadError> {
+        let mut contracts = BTreeMap::new();
+        for page in 0..sutura_http_client::DEFAULT_MAX_ENTITIES {
+            let (entries, next): (Vec<Contract>, _) = self.get(&format!("/api/datacontracts?p={page}"), "contract index")?;
+            if next && entries.is_empty() {
+                return Err(ReadError::Document("contract pagination"));
+            }
+            for contract in entries {
+                let id = contract.id().ok_or(ReadError::Document("contract ID"))?;
+                validate_id(id)?;
+                if linked.contains_key(id) || contracts.contains_key(id) {
+                    continue;
+                }
+                contract.check_specification()?;
+                if linked.len() + contracts.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
+                    return Err(ReadError::Entities);
+                }
+                contracts.insert(id.to_owned(), contract);
+            }
+            if !next {
+                return Ok(contracts);
             }
         }
         Err(ReadError::Entities)
@@ -221,9 +259,7 @@ fn advertises_next(header: &str) -> bool {
 }
 
 fn id_path(collection: &str, id: &str) -> Result<String, ReadError> {
-    if id.is_empty() || matches!(id, "." | "..") || id.contains(['/', '\\']) || id.chars().any(char::is_control) {
-        return Err(ReadError::InvalidId);
-    }
+    validate_id(id)?;
     let mut path = format!("{collection}/");
     for byte in id.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
@@ -233,6 +269,13 @@ fn id_path(collection: &str, id: &str) -> Result<String, ReadError> {
         }
     }
     Ok(path)
+}
+
+fn validate_id(id: &str) -> Result<(), ReadError> {
+    if id.is_empty() || matches!(id, "." | "..") || id.contains(['/', '\\']) || id.chars().any(char::is_control) {
+        return Err(ReadError::InvalidId);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

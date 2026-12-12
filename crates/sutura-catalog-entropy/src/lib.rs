@@ -9,6 +9,9 @@ pub mod model;
 #[cfg(test)]
 mod document_tests;
 
+#[cfg(test)]
+mod catalog_tests;
+
 mod metrics;
 
 mod relationships;

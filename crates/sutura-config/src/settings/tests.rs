@@ -988,13 +988,13 @@ mod deployment_pages;
 #[cfg(test)]
 mod datahub_platforms;
 
-/// `server.nodes`: refused without a node authority, and for an address that is not `https`. Same
-/// `#[cfg(test)]` reason as `governance` above.
+#[cfg(test)]
+mod entropy_catalog;
+
 #[cfg(test)]
 mod nodes;
 
 #[cfg(test)]
 mod foundry_catalog;
-/// `operator`: a served tree carries it. Same `#[cfg(test)]` reason as `governance` above.
 #[cfg(test)]
 mod operator_section;

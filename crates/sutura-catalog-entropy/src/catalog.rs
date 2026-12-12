@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use parking_lot::Mutex;
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 use sutura_domain::catalog::{Audience, Definitions, DefinitionsByteBound, InconsistentDefinitions};
 use sutura_domain::definitions::NotDigestible;
@@ -13,7 +14,7 @@ use sutura_domain::pinned::{
 
 use crate::document::{ResolvedServer, Schema, resolve_server};
 use crate::http::{ReadError, Reader, Snapshot};
-use crate::model::{ModelError, bound_model};
+use crate::model::{ModelError, bound_model, discovery_model};
 
 /// A server predicate and the source that was checked against that server's kind.
 #[derive(Debug)]
@@ -106,6 +107,7 @@ pub struct EntropyCatalog {
     definition_bound: DefinitionsByteBound,
     metric_property: String,
     audience: Audience,
+    last_status: Mutex<Option<sutura_domain::pinned::CatalogLoadStatus>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -121,12 +123,6 @@ pub enum CatalogError {
         #[source]
         cause: crate::document::ServerError,
     },
-    #[error("Entropy output port has no data contract")]
-    NoContract,
-    #[error("Entropy output port has no server")]
-    NoServer,
-    #[error("Entropy output port has no matching source binding")]
-    Unbound,
     #[error("Entropy output port matches more than one source binding")]
     AmbiguousBinding,
     #[error("Entropy server must supply a text value for {0}")]
@@ -147,7 +143,7 @@ pub enum CatalogError {
     DuplicateModel(ModelName),
     #[error("Entropy models exceed the configured definition budget")]
     ModelBudget,
-    #[error("Entropy catalog has no queryable models")]
+    #[error("Entropy catalog has no usable models")]
     Empty,
     #[error(transparent)]
     Model(#[from] ModelError),
@@ -177,6 +173,7 @@ impl EntropyCatalog {
             definition_bound,
             metric_property,
             audience,
+            last_status: Mutex::new(None),
         }
     }
 
@@ -185,7 +182,7 @@ impl EntropyCatalog {
         &self.name
     }
 
-    fn definitions(&self, snapshot: &Snapshot) -> Result<Definitions, CatalogError> {
+    fn definitions(&self, snapshot: &Snapshot, counts: &mut BTreeMap<&'static str, usize>) -> Result<Definitions, CatalogError> {
         let mut models = Vec::new();
         let mut metrics = Vec::new();
         let mut relationships = Vec::new();
@@ -193,35 +190,91 @@ impl EntropyCatalog {
         let mut remaining = self.definition_bound.get();
         for product in snapshot.products() {
             for port in product.output_ports() {
-                let contract = port
-                    .contract_id()
-                    .and_then(|id| snapshot.contracts().get(id))
-                    .ok_or(CatalogError::NoContract)?;
-                let server = resolve_server(port, contract)
-                    .map_err(|cause| CatalogError::PortServer {
-                        product: product.id().to_owned(),
-                        port: port.name().to_owned(),
-                        cause,
-                    })?
-                    .ok_or(CatalogError::NoServer)?;
+                let contract = port.contract_id().and_then(|id| snapshot.contracts().get(id));
+                let Some(contract) = contract else {
+                    bump(counts, "missing_contract");
+                    continue;
+                };
+                let server = resolve_server(port, contract).map_err(|cause| CatalogError::PortServer {
+                    product: product.id().to_owned(),
+                    port: port.name().to_owned(),
+                    cause,
+                })?;
+                let Some(server) = server else {
+                    for schema in contract.schema() {
+                        self.push_discovery_model(
+                            schema,
+                            Some("missing_server"),
+                            &mut names,
+                            &mut models,
+                            counts,
+                            &mut remaining,
+                        )?;
+                    }
+                    self.count_unexecutable_contract(contract, counts);
+                    continue;
+                };
                 let mut matching = self.bindings.iter().filter(|binding| binding.matches(&server));
-                let binding = matching.next().ok_or(CatalogError::Unbound)?;
+                let Some(binding) = matching.next() else {
+                    for schema in contract.schema() {
+                        self.push_discovery_model(
+                            schema,
+                            Some("unbound_server"),
+                            &mut names,
+                            &mut models,
+                            counts,
+                            &mut remaining,
+                        )?;
+                    }
+                    self.count_unexecutable_contract(contract, counts);
+                    continue;
+                };
                 if matching.next().is_some() {
                     return Err(CatalogError::AmbiguousBinding);
                 }
                 let mut contract_models = BTreeMap::new();
+                let mut contract_discovery_only = false;
                 for schema in contract.schema() {
-                    let name = ModelName::parse(schema.name()).map_err(|_cause| CatalogError::ModelName)?;
+                    let name = match ModelName::parse(schema.name()) {
+                        Ok(name) => name,
+                        Err(_cause) => {
+                            bump(counts, "invalid_model_name");
+                            contract_discovery_only = true;
+                            continue;
+                        }
+                    };
                     if !names.insert(name.clone()) {
                         return Err(CatalogError::DuplicateModel(name));
                     }
                     contract_models.insert(name.as_str().to_owned(), binding.kind.dialect());
-                    let table = binding.kind.table(&server, schema)?;
-                    let model = bound_model(schema, name, binding.source.clone(), table, binding.kind.dialect())?;
+                    let model = binding.kind.table(&server, schema).and_then(|table| {
+                        bound_model(schema, name.clone(), binding.source.clone(), table, binding.kind.dialect())
+                            .map_err(CatalogError::Model)
+                    });
+                    let model = match model {
+                        Ok(model) => model,
+                        Err(_cause) => {
+                            contract_discovery_only = true;
+                            match discovery_model(schema, name, &mut |reason| bump(counts, reason)) {
+                                Ok(model) => {
+                                    bump(counts, "unusable_physical_model");
+                                    model
+                                }
+                                Err(_cause) => {
+                                    bump(counts, "invalid_discovery_model");
+                                    continue;
+                                }
+                            }
+                        }
+                    };
                     let model = model.with_audience(self.audience.clone());
                     let bytes = serde_json::to_vec(&model).map_err(|_cause| CatalogError::ModelBudget)?.len();
                     remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
                     models.push(model);
+                }
+                if contract_discovery_only {
+                    self.count_unexecutable_contract(contract, counts);
+                    continue;
                 }
                 relationships.extend(crate::relationships::convert(contract, binding.kind.dialect())?);
                 for metric in crate::metrics::certified(contract, &self.metric_property, &self.audience, &contract_models)? {
@@ -231,11 +284,74 @@ impl EntropyCatalog {
                 }
             }
         }
+        for contract in snapshot.unreferenced_contracts().values() {
+            for schema in contract.schema() {
+                if ModelName::parse(schema.name()).is_ok_and(|name| names.contains(&name)) {
+                    bump(counts, "duplicate_unreferenced_model");
+                    continue;
+                }
+                self.push_discovery_model(schema, None, &mut names, &mut models, counts, &mut remaining)?;
+            }
+        }
         if models.is_empty() {
             return Err(CatalogError::Empty);
         }
         Definitions::assemble_bounded(models, relationships, metrics, self.definition_bound).map_err(CatalogError::Definitions)
     }
+
+    fn push_discovery_model(
+        &self,
+        schema: &Schema,
+        reason: Option<&'static str>,
+        names: &mut BTreeSet<ModelName>,
+        models: &mut Vec<sutura_domain::catalog::Model>,
+        counts: &mut BTreeMap<&'static str, usize>,
+        remaining: &mut usize,
+    ) -> Result<(), CatalogError> {
+        let name = match ModelName::parse(schema.name()) {
+            Ok(name) => name,
+            Err(_cause) => {
+                bump(counts, "invalid_model_name");
+                return Ok(());
+            }
+        };
+        if !names.insert(name.clone()) {
+            return Err(CatalogError::DuplicateModel(name));
+        }
+        match discovery_model(schema, name, &mut |reason| bump(counts, reason)) {
+            Ok(model) => {
+                if let Some(reason) = reason {
+                    bump(counts, reason);
+                }
+                let model = model.with_audience(self.audience.clone());
+                let bytes = serde_json::to_vec(&model).map_err(|_cause| CatalogError::ModelBudget)?.len();
+                *remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
+                models.push(model);
+            }
+            Err(_cause) => bump(counts, "invalid_discovery_model"),
+        }
+        Ok(())
+    }
+
+    fn count_unexecutable_contract(&self, contract: &crate::document::Contract, counts: &mut BTreeMap<&'static str, usize>) {
+        for schema in contract.schema() {
+            for _ in schema.relationships() {
+                bump(counts, "relationship_without_executable_model");
+            }
+        }
+        for property in contract.custom_properties() {
+            if property.property() == self.metric_property {
+                let metric_count = property.value().as_array().map_or(1, Vec::len);
+                for _ in 0..metric_count {
+                    bump(counts, "metric_without_executable_model");
+                }
+            }
+        }
+    }
+}
+
+fn bump(counts: &mut BTreeMap<&'static str, usize>, reason: &'static str) {
+    *counts.entry(reason).or_default() += 1;
 }
 
 impl SemanticCatalog for EntropyCatalog {
@@ -257,18 +373,27 @@ impl SemanticCatalog for EntropyCatalog {
     }
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
-        let definitions = self.definitions(&self.reader.snapshot()?)?;
+        let mut counts = BTreeMap::new();
+        let definitions = self.definitions(&self.reader.snapshot()?, &mut counts)?;
         let knowledge = Knowledge::assemble(&definitions, KnowledgeInput::none()).map_err(CatalogError::Knowledge)?;
-        PinnedDefinitions::pin(
+        let pinned = PinnedDefinitions::pin(
             self.version.clone(),
             definitions,
             knowledge,
             ContributionManifest::single(self.name.clone(), Contribution::of(Self::capabilities())),
         )
-        .map_err(CatalogError::Digest)
+        .map_err(CatalogError::Digest)?;
+        let total = counts.values().sum();
+        let status = sutura_domain::pinned::CatalogLoadStatus::new(total, counts);
+        *self.last_status.lock() = Some(status);
+        Ok(pinned)
     }
 
     fn definitions_bound(&self) -> DefinitionsByteBound {
         self.definition_bound
+    }
+
+    fn load_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.last_status.lock().clone().unwrap_or_default()
     }
 }

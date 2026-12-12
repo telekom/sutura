@@ -14,7 +14,7 @@ use sutura_domain::model::SourceName;
 use crate::raw::{RawCatalog, RawEntropyBinding, RawEntropyOidc};
 use crate::sources::SourceRegistry;
 
-/// A `kind: entropy` entry's sign-in and bindings.
+/// A `kind: entropy` entry's sign-in and optional source bindings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntropySettings {
     auth: EntropyAuth,
@@ -95,8 +95,6 @@ pub enum InvalidEntropyCatalog {
     /// A file named relative to wherever the process happens to start.
     #[error("`{key}` is `{path}`, which is not an absolute path")]
     RelativePath { key: &'static str, path: String },
-    #[error("`bindings` is absent or empty - bind at least one server to a declared source")]
-    NoBindings,
     #[error("`bindings[{position}]` is not usable")]
     Binding {
         position: usize,
@@ -144,9 +142,6 @@ impl EntropySettings {
             _ => return Err(InvalidEntropyCatalog::AuthMode),
         };
         let written = raw.bindings.as_deref().unwrap_or_default();
-        if written.is_empty() {
-            return Err(InvalidEntropyCatalog::NoBindings);
-        }
         let mut bindings: Vec<EntropyBinding> = Vec::with_capacity(written.len());
         for (position, binding) in written.iter().enumerate() {
             let binding =
@@ -163,7 +158,7 @@ impl EntropySettings {
         &self.auth
     }
 
-    /// Every binding, in declaration order; never empty, and no two can match one server.
+    /// Every binding, in declaration order; no two can match one server.
     pub fn bindings(&self) -> &[EntropyBinding] {
         &self.bindings
     }

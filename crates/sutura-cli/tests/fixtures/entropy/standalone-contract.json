@@ -1,0 +1,17 @@
+{
+  "kind": "DataContract",
+  "apiVersion": "v3.1.0",
+  "id": "standalone",
+  "team": { "name": "fixture-team" },
+  "schema": [
+    {
+      "name": "standalone_orders",
+      "physicalName": "standalone_orders",
+      "properties": [
+        { "name": "order_id", "physicalType": "BIGINT" }
+      ]
+    }
+  ],
+  "version": "1.0.0",
+  "status": "active"
+}

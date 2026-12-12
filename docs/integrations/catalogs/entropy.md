@@ -6,7 +6,9 @@ description: Read marketplace products and contracts as queryable catalog defini
 # Entropy Data
 
 Build with the optional `entropy` feature to read an Entropy Data marketplace.
-Entropy Data Open Data Product Standard (ODPS v1) output ports may refer to an Open Data Contract Standard (ODCS v3) contract. The reader loads the product details and the referenced contract. A matching source binding supplies the warehouse for each schema.
+Entropy Data Open Data Product Standard (ODPS v1) output ports may refer to an Open Data Contract Standard (ODCS v3) contract. The reader loads product details, referenced contracts, and the paged contract index. It accepts ODCS v3 contracts and ODPS v1 products. A matching source binding supplies the warehouse for each product-linked schema. Bindings are optional: schemas with no server or no matching binding remain visible as metadata-only models. Contracts that no product references are also visible as metadata-only models; their server declarations never create a source binding.
+
+Discovery reads marketplace metadata only. It does not connect to a bound warehouse; warehouse access begins when a query runs.
 
 ```yaml
 catalogs:
@@ -25,7 +27,7 @@ catalogs:
         source: warehouse
 ```
 
-Declare the referenced source under `sources:`. A PostgreSQL binding must match the database configured on that source. BigQuery uses the server project and dataset. DuckDB uses an unqualified table on the attached file. The adapter refuses conflicting port and contract servers, ambiguous matches and unresolved ports. Model names must be distinct across the loaded products.
+Declare the referenced source under `sources:`. A PostgreSQL binding must match the database configured on that source. BigQuery uses the server project and dataset. DuckDB uses an unqualified table on the attached file. Conflicting port and contract servers and ambiguous matches refuse the load. Metadata-only models cannot be queried; relationships and certified metrics that depend on them are omitted. The catalog load status counts these fallbacks and omitted definitions. This status describes dropped or unusable definitions: a retained standalone metadata model is successful discovery output and does not increase its count. Product-linked model names must be distinct. Duplicate standalone model names are skipped and counted. The marketplace credential limits the contract index entries sutura can discover; the catalog audience limits which discovered models callers can see. Entropy catalogs compose with other catalog kinds under the mixed-catalog precedence rules.
 
 To use OAuth client credentials, replace `api_key_file` with an `oidc` block containing `token_endpoint`, `client_id` and `client_secret_file`. Set `scope` only if the issuer requires it. Both modes use the deployment identity to read metadata. The catalog audience controls visibility in sutura, and each warehouse controls access to its data.
 

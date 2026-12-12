@@ -513,6 +513,7 @@ impl RawRequiredFilter {
 #[cfg(test)]
 mod field_census {
     use super::*;
+    use crate as sutura_domain;
 
     #[test]
     fn sutura_content_fields_are_accounted_for() {
@@ -545,8 +546,8 @@ mod field_census {
     /// same way `required_filters` does.
     #[test]
     fn sutura_dimension_fields_are_accounted_for() {
-        use crate::catalog::Description;
-        use crate::model::{ColumnName as DomainColumnName, DimensionName};
+        use sutura_domain::catalog::Description;
+        use sutura_domain::model::{ColumnName as DomainColumnName, DimensionName};
 
         let dimension = SuturaDimension::new(
             DimensionName::parse("d").expect("a test dimension name is a dimension name"),
@@ -564,3 +565,6 @@ mod field_census {
         } = dimension;
     }
 }
+
+#[cfg(test)]
+mod decoder_coverage;

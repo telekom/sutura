@@ -62,6 +62,7 @@ seed() {
 }
 seed teams/fixture-team --data '{"id":"fixture-team","name":"Fixture team","type":"Team"}'
 seed datacontracts/monthly --data-binary @crates/sutura-cli/tests/fixtures/entropy/contract.json
+seed datacontracts/standalone --data-binary @crates/sutura-cli/tests/fixtures/entropy/standalone-contract.json
 # The API reads resolved servers, while ODPS 1.0 writes server metadata via the contract.
 jq 'del(.owner, .outputPorts[].server) | .status = "active" | .outputPorts[].version = "1.0.0"' \
   crates/sutura-cli/tests/fixtures/entropy/product.json > "$fixture_dir/product.json"

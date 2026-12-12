@@ -31,24 +31,50 @@ mod tests {
                     serde_json::from_str(include_str!("../fixtures/entropy/product.json")).expect("valid product fixture");
                 let contract: Value =
                     serde_json::from_str(include_str!("../fixtures/entropy/contract.json")).expect("valid contract fixture");
+                let standalone: Value = serde_json::from_str(include_str!("../fixtures/entropy/standalone-contract.json"))
+                    .expect("valid standalone contract fixture");
+                let contract_index = json!([contract, standalone]);
                 let fixture_server = FakeServer::start(
-                    [&index, &product, &contract]
-                        .into_iter()
-                        .cycle()
-                        .take(6)
-                        .map(Scripted::ok)
-                        .collect(),
+                    [
+                        Scripted::ok(&index),
+                        Scripted::ok(&product),
+                        Scripted::ok(&contract),
+                        Scripted::ok(&contract_index),
+                        Scripted::ok(&index),
+                        Scripted::ok(&product),
+                        Scripted::ok(&contract),
+                        Scripted::ok(&contract_index),
+                    ]
+                    .into_iter()
+                    .collect(),
                 );
                 (fixture_server.endpoint(), key_file, Some(fixture_server))
             }
             (Some(_), None) | (None, Some(_)) => panic!("set both Entropy test settings"),
         };
         let settings = format!(
-            "server:\n{LOOPBACK}security:\n{SINGLE_USER}  access_token: \"{TOKEN}\"\n\\
-             catalogs:\n  - name: entropy\n    kind: entropy\n    version: \"{VERSION}\"\n    audience: open\n\\
-             \x20   endpoint: \"{endpoint}\"\n    api_key_file: \"{}\"\n    metric_property: sutura_metrics\n\\
-             \x20   bindings:\n      - match: {{ type: duckdb, database: warehouse }}\n        source: warehouse\n\\
-             sources:\n  warehouse:\n    kind: duckdb\n    database_file: \"{}\"\n    posture: shared-service-user\n",
+            r#"server:
+{LOOPBACK}security:
+{SINGLE_USER}  access_token: "{TOKEN}"
+catalogs:
+  - name: entropy
+    kind: entropy
+    version: "{VERSION}"
+    audience: open
+    endpoint: "{endpoint}"
+    api_key_file: "{}"
+    metric_property: sutura_metrics
+    bindings:
+      - match: {{ type: duckdb, database: warehouse }}
+        source: warehouse
+prompt:
+  list_physical_schema: true
+sources:
+  warehouse:
+    kind: duckdb
+    database_file: "{}"
+    posture: shared-service-user
+"#,
             key_file.display(),
             database.display()
         );
@@ -62,9 +88,16 @@ mod tests {
         );
         assert_eq!(reply.status, 200, "{}", reply.body);
         assert_eq!(reply.json()["rows"], json!([["2026-06-01", "202121"]]));
+        let metadata = deployment.get(
+            &format!("{}?model=standalone_orders", v1(sutura_http::constants::base_paths::CATALOG)),
+            Some(TOKEN),
+        );
+        assert_eq!(metadata.status, 200, "{}", metadata.body);
+        assert_eq!(metadata.json()["discovery_model"]["dataset"], "standalone_orders");
+        assert_eq!(metadata.json()["discovery_model"]["columns"][0]["name"], "order_id");
         if let Some(fixture_server) = fixture_server {
             let requests = fixture_server.finish();
-            assert_eq!(requests.len(), 6);
+            assert_eq!(requests.len(), 8);
         }
     }
 }
