@@ -430,6 +430,26 @@ impl Failure {
         }
     }
 
+    /// Inbound verification has not started an agent operation, so retain its protocol body.
+    pub(crate) fn inbound_identity_unavailable() -> Response {
+        let failure = Self::IdentityUnavailable;
+        let mut body = failure.body();
+        body.retry = None;
+        failure.respond(body)
+    }
+
+    fn respond(self, body: ProblemBody) -> Response {
+        let outcome = crate::metrics::QuestionOutcome::failed(&self);
+        let status = self.status();
+        let body = axum::Json(body);
+        let mut response = match self.retry_after() {
+            Some(seconds) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
+            None => (status, body).into_response(),
+        };
+        response.extensions_mut().insert(outcome);
+        response
+    }
+
     /// The body, as a value a test can assert on without parsing a response.
     fn body(&self) -> ProblemBody {
         ProblemBody {
@@ -474,15 +494,8 @@ impl IntoResponse for Failure {
     /// promise that the next request will be answered, and a header that is sometimes a guess is
     /// worse than one that is sometimes absent.
     fn into_response(self) -> Response {
-        let outcome = crate::metrics::QuestionOutcome::failed(&self);
-        let status = self.status();
-        let body = axum::Json(self.body());
-        let mut response = match self.retry_after() {
-            Some(seconds) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
-            None => (status, body).into_response(),
-        };
-        response.extensions_mut().insert(outcome);
-        response
+        let body = self.body();
+        self.respond(body)
     }
 }
 
@@ -499,7 +512,7 @@ mod tests {
         let rendered = serde_json::to_string(&body).expect("the body serializes");
         assert_eq!(
             rendered,
-            r#"{"code":"internal","status":500,"detail":"this request could not be completed"}"#
+            r#"{"code":"internal","status":500,"detail":"this request could not be completed","retry":"unspecified"}"#
         );
     }
 
