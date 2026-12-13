@@ -30,6 +30,7 @@ jobs:
         id: measure
         run: |
           set -euo pipefail
+          printf '\n// Uncached QA planner benchmark input.\n' >> xtask/src/main.rs
           time nix run .#classify -- --since "$(git rev-parse HEAD^)"
   plan-cold:
     needs: [classify-cold]
@@ -59,6 +60,7 @@ jobs:
         id: measure
         run: |
           set -euo pipefail
+          printf '\n// Uncached QA planner benchmark input.\n' >> xtask/src/main.rs
           time nix run .#ci-suites -- --pr "$(git rev-parse HEAD^)"
   classify-and-plan:
     outputs:
@@ -87,6 +89,7 @@ jobs:
         id: measure
         run: |
           set -euo pipefail
+          printf '\n// Uncached QA planner benchmark input.\n' >> xtask/src/main.rs
           time nix run .#classify -- --since "$(git rev-parse HEAD^)"
           time nix run .#ci-suites -- --pr "$(git rev-parse HEAD^)"
   compare:
