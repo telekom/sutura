@@ -122,7 +122,6 @@ ci.yml:release-status
 # context it can check like any other.
 
 # The reusable integration workflow and its called jobs are gated by ci-aggregate.
-ci.yml:qa-plan
 ci.yml:qa
 qa.yml:plan
 qa.yml:core-graph
