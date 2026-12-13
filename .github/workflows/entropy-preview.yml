@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: $/.github/actions/reclaim-disk
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
         with:
@@ -28,11 +28,11 @@ jobs:
       - name: Build and verify the Entropy preview
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 0838b45b800c727feb4514a21f7527094eaead92
-          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/entropy-preview.yml' ':!nix/entropy-preview.sh'
+          git merge-base --is-ancestor 0838b45b800c727feb4514a21f7527094eaead92 HEAD
+          git diff --exit-code 0838b45b800c727feb4514a21f7527094eaead92 HEAD -- . ':!.github/workflows/entropy-preview.yml' ':!nix/entropy-preview.sh'
           sed -i '/^      features = \[ "bigquery"/s/"distributed"/"distributed" "entropy"/' nix/shipped.nix
           grep -q '^      features = .*"entropy"' nix/shipped.nix
-          nix build .#oci -L -o "$RUNNER_TEMP/entropy-oci"
+          nix build .#oci-x86_64-unknown-linux-musl -L -o "$RUNNER_TEMP/entropy-oci"
           "$RUNNER_TEMP/entropy-oci" | gzip -c > entropy-preview.tar.gz
           docker load -i entropy-preview.tar.gz
           test "$(docker image inspect sutura:latest --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
