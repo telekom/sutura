@@ -5,7 +5,10 @@ use std::time::Instant;
 
 use crate::catalog_search_cursor::RetryableFailure;
 
+mod preflight;
 mod provider_failure;
+
+use preflight::{collect_configuration_refusals, collect_known_filter_values, visible_for};
 pub use provider_failure::ProviderFailureReason;
 
 use sutura_domain::catalog::{
@@ -291,64 +294,6 @@ struct KnownFilterValues {
     authoritative: bool,
 }
 
-fn collect_known_filter_values(
-    providers: &[&SearchProvider],
-    request: &CatalogSearchRequest,
-    identities: &crate::catalog_search_identity::ScopedSearchIdentities,
-) -> Result<KnownFilterValues, SearchError> {
-    let mut values = std::collections::BTreeSet::new();
-    if request.filters().platform().is_none() {
-        return Ok(KnownFilterValues {
-            values,
-            authoritative: true,
-        });
-    }
-    let mut authoritative = true;
-    for provider in providers {
-        let visible = identities.visible_for(provider.name());
-        let inventory_request = CatalogSearchRequest::new(
-            request.query().map(String::from),
-            request.filters().clone(),
-            request.limit(),
-            None,
-            visible,
-        )?;
-        match provider.search.known_filter_values(&inventory_request, "platform") {
-            Some(known) => values.extend(known.iter().map(|value| canonical_filter_value("platform", value).to_owned())),
-            None => authoritative = false,
-        }
-    }
-    Ok(KnownFilterValues { values, authoritative })
-}
-
-fn collect_configuration_refusals(
-    providers: &[&SearchProvider],
-    request: &CatalogSearchRequest,
-    identities: &crate::catalog_search_identity::ScopedSearchIdentities,
-) -> Result<Vec<ProviderFailure>, SearchError> {
-    let mut failures = Vec::new();
-    for provider in providers {
-        let visible = identities.visible_for(provider.name());
-        if visible.is_empty() {
-            continue;
-        }
-        let request = CatalogSearchRequest::new(
-            request.query().map(String::from),
-            request.filters().clone(),
-            request.limit(),
-            None,
-            visible,
-        )?;
-        if let Some(CatalogSearchRefusal::FacetNotConfigured { setting, .. }) = provider.search.refusal(&request) {
-            failures.push(ProviderFailure {
-                catalog: provider.name().to_owned(),
-                failure: ProviderFailureReason::FacetNotConfigured { setting },
-            });
-        }
-    }
-    Ok(failures)
-}
-
 fn collect_provider_results(
     results: Vec<(String, ProviderResult)>,
     known_values: KnownFilterValues,
@@ -532,16 +477,19 @@ fn search_with_precedence(
                 scoped_request.filters().clone(),
                 scoped_request.limit(),
                 after.clone(),
-                identities.visible_for(provider.name()),
+                visible_for(&provider_visibility, provider.name()).to_vec(),
             )?;
             requests.push((*provider, request));
         }
     }
-    let known_values = collect_known_filter_values(&providers, &scoped_request, &identities)?;
-    let configuration_refusals = collect_configuration_refusals(&providers, &scoped_request, &identities)?;
+    let known_values = collect_known_filter_values(&providers, &scoped_request, &provider_visibility)?;
+    let configuration_refusals = collect_configuration_refusals(&providers, &scoped_request, &provider_visibility)?;
     let collected = collect_provider_results(fan_out(&requests, deadline), known_values, request, &mut active)?;
-    for (name, _) in &collected.pages {
+    for (name, page) in &collected.pages {
         cursor.clear_failures(name);
+        if cursor.record_page(name, page.complete()) {
+            active.remove(name);
+        }
     }
     let mut failed: Vec<_> = cursor
         .retired()
@@ -594,7 +542,11 @@ fn search_with_precedence(
                     providers
                         .iter()
                         .find(|provider| provider.name() == name)
-                        .and_then(|provider| provider.search.loaded_platform_count(platform, &identities.visible_for(name)))
+                        .and_then(|provider| {
+                            provider
+                                .search
+                                .loaded_platform_count(platform, visible_for(&provider_visibility, name))
+                        })
                 }),
             }
         })

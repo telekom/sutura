@@ -246,6 +246,10 @@ impl CatalogSearchHit {
     pub fn has(&self) -> &[CatalogSearchFacet] {
         &self.has
     }
+    /// Remove prose while preserving the remaining hit fields.
+    pub fn clear_summary(&mut self) {
+        self.summary.clear();
+    }
     #[must_use]
     pub fn summary(&self) -> &str {
         &self.summary

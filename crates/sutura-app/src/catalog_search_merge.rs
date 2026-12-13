@@ -41,16 +41,7 @@ impl MergedHit {
     }
 
     pub(crate) fn omit_prose(&mut self) {
-        let mut hit = CatalogSearchHit::new(self.hit.name().clone(), String::new()).with_facets(
-            self.hit.subtype(),
-            self.hit.platform().map(String::from),
-            self.hit.domain().map(String::from),
-            self.hit.has().to_vec(),
-        );
-        if let Some(score) = self.hit.score() {
-            hit = hit.with_score(score);
-        }
-        self.hit = hit;
+        self.hit.clear_summary();
     }
 
     #[must_use]
