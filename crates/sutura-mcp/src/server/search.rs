@@ -30,20 +30,15 @@ where
         };
         let service = Arc::clone(service);
         let working = sutura_runtime::spawn_carrying_span(move || {
-            let result = input
-                .request()
-                .map_err(sutura_app::catalog_search::SearchError::from)
-                .and_then(|request| {
-                    service.search_catalog(
-                        &context,
-                        can_run_sql,
-                        &request,
-                        input.order(),
-                        input.catalogs(),
-                        input.after(),
-                        deadline,
-                    )
-                });
+            let result = service.search_catalog(
+                &context,
+                can_run_sql,
+                input.request(),
+                input.order(),
+                input.catalogs(),
+                input.after(),
+                deadline,
+            );
             drop(slot);
             result
         });

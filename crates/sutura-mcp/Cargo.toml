@@ -34,6 +34,7 @@ http = ["rmcp/transport-streamable-http-server"]
 sql = ["sutura-app/sql"]
 
 [dependencies]
+sutura-search-wire = { workspace = true, features = ["mcp"] }
 # The service, behind the driving port. This crate calls the port's `definitions`, `answer` and
 # `run_sql` and nothing else; every rule about what may be answered lives on the other side.
 sutura-app = { workspace = true }

@@ -851,3 +851,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod exact_tree_tests;

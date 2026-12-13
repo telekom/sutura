@@ -18,6 +18,11 @@ Expected domain refusals remain values with their existing wire tags. Malformed 
 the protocol's request-error channel. Partial catalog results name provider failures with a closed
 reason whose configuration setting exists only for a configuration refusal.
 
-The shared type does not itself prevent a transport from bypassing the renderer. The MCP SDK may
-also fail to serialize structured content; that error is logged and a text failure remains. Coverage
-of both transports and a gate against bypasses are required before this contract is accepted.
+The shared type does not itself prevent a transport from bypassing the renderer. Clippy forbids the
+MCP SDK's direct `error` and `structured_error` constructors outside the typed renderer. The pinned
+SDK marks `CallToolResult` non-exhaustive, blocking external struct literals and struct update syntax;
+assignment to its public `is_error` field and deserialization remain covered by review, not this gate.
+Sutura's `serde_json` conversion can fail; that error is logged and a text failure remains.
+
+The transport regressions and gate are implemented in this change. Their verification is limited to
+the hosted results for the reviewed tree; acceptance of this decision remains pending.

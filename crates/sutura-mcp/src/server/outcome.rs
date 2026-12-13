@@ -18,7 +18,7 @@ pub(super) fn raw_produced(outcome: RawResult) -> CallToolResult {
         RawResult::Produced(outcome) => outcome,
         RawResult::Failed(failure) => return failed(failure.into()),
     };
-    let content = RawContent::from(&outcome);
+    let content = RawContent::from(outcome);
     let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
     match serde_json::to_value(&content) {
         Ok(value) => {

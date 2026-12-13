@@ -362,6 +362,12 @@ impl CatalogSearchPage {
     pub fn hits(&self) -> &[CatalogSearchHit] {
         &self.hits
     }
+
+    /// Transfers the hits to a caller that owns the page.
+    #[must_use]
+    pub fn into_hits(self) -> Vec<CatalogSearchHit> {
+        self.hits
+    }
     #[must_use]
     pub const fn facets(&self) -> &CatalogSearchFacetCounts {
         &self.facets

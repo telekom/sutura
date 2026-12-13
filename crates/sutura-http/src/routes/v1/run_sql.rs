@@ -164,7 +164,7 @@ pub(crate) async fn run_sql(
         }
     };
     match outcome {
-        RawResult::Produced(outcome) => Ok(RunSqlOutcome::from(&outcome)),
+        RawResult::Produced(outcome) => Ok(RunSqlOutcome::from(outcome)),
         RawResult::Failed(failure) => Err(super::query::http_failure(failure)),
     }
 }

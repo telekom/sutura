@@ -24,7 +24,17 @@ pub const MAX_CATALOGS: usize = 128;
 #[serde(deny_unknown_fields)]
 pub struct SearchCursor {
     catalogs: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    failures: BTreeSet<String>,
+    #[serde(default)]
+    retired: BTreeMap<String, RetryableFailure>,
     seen: BTreeSet<ModelName>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum RetryableFailure {
+    Unavailable,
+    DeadlineExceeded,
 }
 
 /// Why a search cursor cannot be accepted or extended.
@@ -165,6 +175,8 @@ impl CursorCodec {
 impl SearchCursor {
     fn check_bounds(&self) -> Result<(), CursorError> {
         if self.catalogs.len() > MAX_CATALOGS
+            || self.failures.len() > MAX_CATALOGS
+            || self.retired.len() > MAX_CATALOGS
             || self.seen.len() > MAX_SEEN_IDENTITIES
             || self
                 .catalogs
@@ -190,6 +202,25 @@ impl SearchCursor {
             return Err(error);
         }
         Ok(())
+    }
+
+    /// Consecutive provider failures carried across pages. Two failures end that provider's walk.
+    pub(crate) fn record_failure(&mut self, name: &str, cause: RetryableFailure) -> bool {
+        if self.failures.remove(name) {
+            self.retired.insert(String::from(name), cause);
+            return true;
+        }
+        self.failures.insert(String::from(name));
+        false
+    }
+
+    pub(crate) fn retired(&self) -> impl Iterator<Item = (&str, RetryableFailure)> {
+        self.retired.iter().map(|(name, cause)| (name.as_str(), *cause))
+    }
+
+    /// A successful provider page starts a fresh consecutive-failure count.
+    pub(crate) fn clear_failures(&mut self, name: &str) {
+        self.failures.remove(name);
     }
 
     /// Record one visible canonical model. Returns false if already emitted.

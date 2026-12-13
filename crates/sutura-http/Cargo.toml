@@ -59,6 +59,7 @@ worker = ["tls", "axum/http2", "dep:http-body"]
 fixtures = []
 
 [dependencies]
+sutura-search-wire = { workspace = true, features = ["http"] }
 # The service, behind the ports. This crate calls `answer` and `verify_and_validate` and nothing
 # else; every rule about what may be answered lives on the other side of that call.
 sutura-app = { workspace = true }
