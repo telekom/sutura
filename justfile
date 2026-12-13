@@ -113,15 +113,15 @@ test $filter='' $profile='':
 # `just test` restricted by one nextest filterset and optional Cargo profile; an empty filterset runs everything.
 test-only filter profile='': (test filter profile)
 
-# NOT a gate: not in `just validate`, not in `just gates`, not in `ci` - `github.com/telekom/
-# sutura#915`. A benchmark that fails a build on noise is worse than no benchmark; this produces a
-# number to cite in a decision record, on demand. Each harness prints the host's own load average
-# first, because a number taken under this repository's usual multi-lane load is not comparable
-# with one taken idle.
+# NOT a gate; host load is shown, and noise never fails a build.
 
 # Run every benchmark harness in the workspace.
 bench:
     cargo bench --workspace --all-features
+
+# Compare the per-caller visibility cache on a hosted runner or by hand.
+visibility-bench:
+    nix run .#cargo -- bench --locked -p sutura-app --bench visibility --all-features
 
 # THE FOUR E2E TARGETS BELOW are all gates: `checks.nextest` runs each, because files, a loopback
 # port and a pipe need no network and no credential. Each exists to run its one target while working
