@@ -1,0 +1,13 @@
+Claim-Cell-File: crates/sutura-mcp/src/server/outcome.rs
+diff --git a/crates/sutura-mcp/src/server/outcome.rs b/crates/sutura-mcp/src/server/outcome.rs
+--- a/crates/sutura-mcp/src/server/outcome.rs
++++ b/crates/sutura-mcp/src/server/outcome.rs
+@@ -84,7 +84,7 @@
+         }
+         Err(error) => {
+             tracing::error!(%error, "could not serialize tool outcome");
+-            failed(AgentFailure::Internal)
++            CallToolResult::success(vec![ContentBlock::text(text)])
+         }
+     }
+ }
