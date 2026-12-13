@@ -1,0 +1,65 @@
+name: visibility-benchmark
+
+on:
+  push:
+    branches: [ci/visibility-cache-benchmark]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/visibility-cache-benchmark'
+    runs-on: rust-mcp-16core
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+        with:
+          extra_nix_config: |
+            fallback = true
+            system-features = nixos-test benchmark big-parallel kvm
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+
+      - name: Measure both revisions with the same probe
+        env:
+          BEFORE: bc71c964cf34bc7dcefbb55dfa533446973ec9e4
+          EXPECTED_AFTER_TREE: ccffdd934b150f4226d6509a49db9f24b239ec26
+          DIVAN_SAMPLE_COUNT: "10"
+          DIVAN_SAMPLE_SIZE: "10"
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ci/visibility-cache-benchmark
+          git cat-file -e "$BEFORE^{commit}"
+          AFTER=$(git rev-parse 'HEAD^')
+          test "$(git rev-parse "$AFTER^{tree}")" = "$EXPECTED_AFTER_TREE"
+          evidence="$RUNNER_TEMP/visibility-benchmark"
+          mkdir -p "$evidence"
+          git diff "$BEFORE" "$AFTER" -- justfile crates/sutura-app/Cargo.toml crates/sutura-app/benches/visibility.rs > "$evidence/probe.patch"
+          git worktree add --detach "$RUNNER_TEMP/before" "$BEFORE"
+          git -C "$RUNNER_TEMP/before" apply --index "$evidence/probe.patch"
+          git worktree add --detach "$RUNNER_TEMP/after" "$AFTER"
+          printf 'before=%s\nafter=%s\n' "$BEFORE" "$AFTER" > "$evidence/revisions.txt"
+          for sample in 1 2 3; do
+            labels=(before after)
+            if [ "$sample" = 2 ]; then labels=(after before); fi
+            for label in "${labels[@]}"; do
+              (
+                cd "$RUNNER_TEMP/$label"
+                nix run .#just -- visibility-bench
+              ) > "$evidence/$label.$sample.txt" 2>&1
+            done
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: visibility-benchmark-${{ github.run_id }}
+          path: ${{ runner.temp }}/visibility-benchmark
+          if-no-files-found: error
+          retention-days: 30
