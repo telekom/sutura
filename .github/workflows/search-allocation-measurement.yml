@@ -1,0 +1,90 @@
+name: search-allocation-measurement
+
+on:
+  push:
+    branches: [ci/search-visibility-allocation]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: rust-mcp-16core
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/reclaim-disk
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+        with:
+          extra_nix_config: |
+            fallback = true
+            system-features = nixos-test benchmark big-parallel kvm
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+      - name: Build and compare both revisions with the same probe
+        env:
+          BEFORE: bc71c964cf34bc7dcefbb55dfa533446973ec9e4
+          EXPECTED_AFTER_TREE: d74bdd7ebf1abfc2628818e4ca51354a5824481d
+        run: |
+          set -euo pipefail
+          AFTER=$(git rev-parse 'HEAD^')
+          test "$(git rev-parse "$AFTER^{tree}")" = "$EXPECTED_AFTER_TREE"
+          evidence="$RUNNER_TEMP/search-allocation"
+          script="$GITHUB_WORKSPACE/nix/search-allocation-measurement.sh"
+          mkdir -p "$evidence"
+          git diff "$BEFORE" HEAD -- crates/sutura-app/examples/search_allocation_probe.rs > "$evidence/probe.patch"
+          for label in before after; do
+            case "$label" in
+              before) revision=$BEFORE ;;
+              after) revision=$AFTER ;;
+            esac
+            git worktree add --detach "$RUNNER_TEMP/$label" "$revision"
+            (
+              cd "$RUNNER_TEMP/$label"
+              git apply --index "$evidence/probe.patch"
+              bash "$script" build
+              git rev-parse HEAD HEAD^{tree} > "$evidence/$label.source"
+              git write-tree > "$evidence/$label.instrumented-tree"
+            )
+          done
+          for label in before after; do
+            (
+              cd "$RUNNER_TEMP/$label"
+              nix shell --inputs-from . nixpkgs#valgrind --command valgrind --version > "$evidence/$label.profiler"
+              for mode in all selected; do
+                bash "$script" verify "verify-$mode" > "$evidence/$label.$mode.verify"
+              done
+            )
+          done
+          for mode in all selected; do
+            diff -u "$evidence/before.$mode.verify" "$evidence/after.$mode.verify"
+          done
+          for sample in 1 2 3; do
+            labels=(before after)
+            if [ "$sample" = 2 ]; then labels=(after before); fi
+            for label in "${labels[@]}"; do
+              (
+                cd "$RUNNER_TEMP/$label"
+                for mode in fixture all selected; do
+                  nix shell --inputs-from . nixpkgs#valgrind --command \
+                    bash "$script" sample "$mode" "$evidence/$label.$mode.$sample.dhat"
+                  if [ "$mode" != fixture ]; then
+                    sed 's/^hits=[0-9]* //' "$evidence/$label.$mode.verify" \
+                      | diff -u - "$evidence/$label.$mode.$sample.dhat.stdout"
+                  fi
+                done
+              )
+            done
+          done
+          for report in "$evidence"/*.dhat.log; do
+            printf '%s\n' "${report##*/}"
+            awk '/Total:|At t-gmax:/' "$report"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: search-allocation-evidence
+          path: ${{ runner.temp }}/search-allocation
