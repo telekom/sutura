@@ -20,18 +20,18 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
             "queue-validated rule: the lookup must use the checked queue event and fall back on failure",
         ));
     }
-    let ci_ready = ["classify", "qa-plan"];
+    let ci_ready = ["classify"];
     let release_ready = ["qa-plan"];
-    let qa_valid = job_needs(ci, "qa-plan") == ["classify"]
-        && step::job(ci, "qa-plan").is_some_and(|lines| {
-            lines.contains(&"    uses: $/.github/workflows/qa.yml")
-                && lines.contains(&"      fast-checked: true")
-                && lines.contains(&"      plan-only: true")
-                && lines.contains(&"      tested-commit: ${{ needs.classify.outputs.tested_commit }}")
-                && lines.contains(&"      green-jobs: ${{ needs.classify.outputs.green_jobs }}")
-                && lines.contains(&"      main-suite-receipts: ${{ needs.classify.outputs.main_suite_receipts }}")
-        })
-        && qa_uses_plan(ci, &ci_ready)
+    let qa_valid = step::job(ci, "classify").is_some_and(|lines| {
+        lines.contains(&"      suite-plan: ${{ steps.select.outputs.suite-plan }}")
+            && !lines.iter().any(|line| line.contains("sutura-prs.cachix.org"))
+    }) && step::named_step(ci, "classify", "Select integration suites").is_some_and(|lines| {
+        lines.contains(&"        id: select")
+            && lines.contains(&"          TESTED_COMMIT: ${{ steps.pr-verdict.outputs.tested_commit }}")
+            && lines.contains(&"          GREEN_JOBS: ${{ steps.pr-verdict.outputs.green_jobs }}")
+            && lines.contains(&"          MAIN_SUITE_RECEIPTS: ${{ steps.main-verdict.outputs.suite_receipts }}")
+            && lines.contains(&"        run: bash nix/ci-suite-plan.sh")
+    }) && qa_uses_plan(ci, "classify")
         && live_jobs_use_plan(ci, &ci_ready);
     if !qa_valid {
         out.push(String::from(
@@ -41,15 +41,15 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
     if !job_needs(ci, "queue-suite-receipt")
         .iter()
         .map(String::as_str)
-        .eq(["classify", "qa-plan", "qa"])
+        .eq(["classify", "qa"])
         || !job_needs(ci, "ci-aggregate").iter().any(|job| job == "queue-suite-receipt")
         || !step::job(ci, "queue-suite-receipt").is_some_and(|lines| {
             lines.contains(
                 &"    name: queue-suite-receipt (${{ matrix.suite }}) from PR run ${{ needs.classify.outputs.tested_run_id }}",
             ) && lines.contains(
-                &"    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.qa.result == 'success' && fromJSON(needs.qa-plan.outputs.suite-plan || '{\"reused\":[]}').reused[0] != null }}",
+                &"    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.qa.result == 'success' && fromJSON(needs.classify.outputs.suite-plan || '{\"reused\":[]}').reused[0] != null }}",
             )
-                && lines.contains(&"        suite: ${{ fromJSON(needs.qa-plan.outputs.suite-plan || '{\"reused\":[]}').reused }}")
+                && lines.contains(&"        suite: ${{ fromJSON(needs.classify.outputs.suite-plan || '{\"reused\":[]}').reused }}")
         })
     {
         out.push(String::from(
@@ -66,7 +66,7 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
                     .iter()
                     .any(|line| line.contains("green-jobs:") || line.contains("tested-commit:"))
         })
-        && qa_uses_plan(&release, &release_ready)
+        && qa_uses_plan(&release, "qa-plan")
         && step::job(&release, "qa").is_some_and(|lines| lines.contains(&"      run-all-checks: true"))
         && live_jobs_use_plan(&release, &release_ready)
         && ["qa-plan", "qa", "bigquery-conformance", "e2e-datahub-adbc"]
@@ -100,11 +100,13 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
     out
 }
 
-fn qa_uses_plan(workflow: &str, ready: &[&str]) -> bool {
-    job_needs(workflow, "qa").iter().map(String::as_str).eq(ready.iter().copied())
+fn qa_uses_plan(workflow: &str, planner: &str) -> bool {
+    job_needs(workflow, "qa") == [planner]
         && step::job(workflow, "qa").is_some_and(|lines| {
             lines.contains(&"    uses: $/.github/workflows/qa.yml")
-                && lines.contains(&"      suite-plan: ${{ needs.qa-plan.outputs.suite-plan }}")
+                && lines
+                    .iter()
+                    .any(|line| *line == format!("      suite-plan: ${{{{ needs.{planner}.outputs.suite-plan }}}}"))
                 && !lines
                     .iter()
                     .any(|line| line.contains("green-jobs:") || line.contains("tested-commit:"))
