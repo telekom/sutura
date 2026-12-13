@@ -1,0 +1,12 @@
+diff --git a/xtask/src/workflows/aggregate_inputs.rs b/xtask/src/workflows/aggregate_inputs.rs
+--- a/xtask/src/workflows/aggregate_inputs.rs
++++ b/xtask/src/workflows/aggregate_inputs.rs
+@@ -9,7 +9,7 @@
+ const REQUIRED: &[(&str, &str)] = &[
+     ("CI_RESULT", "ci"),
+     ("FAST_RESULT", "identity-classify"),
+-    ("PLAN_RESULT", "classify"),
++    ("PLAN_RESULT", "qa-plan"),
+     ("QA_RESULT", "qa"),
+     ("BQ_REQUIRED", "classify"),
+     ("BQ_RESULT", "bigquery-conformance"),

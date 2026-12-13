@@ -1,0 +1,12 @@
+diff --git a/xtask/src/workflows/aggregate_inputs.rs b/xtask/src/workflows/aggregate_inputs.rs
+--- a/xtask/src/workflows/aggregate_inputs.rs
++++ b/xtask/src/workflows/aggregate_inputs.rs
+@@ -13,7 +13,7 @@
+     ("QA_RESULT", "qa"),
+     ("BQ_REQUIRED", "classify"),
+     ("BQ_RESULT", "bigquery-conformance"),
+-    ("DATAHUB_REQUIRED", "classify"),
++    ("DATAHUB_REQUIRED", "qa-plan"),
+     ("DATAHUB_RESULT", "e2e-datahub-adbc"),
+     ("RELEASE_PUSH", ""),
+     ("RELEASE_RESULT", "release-status"),

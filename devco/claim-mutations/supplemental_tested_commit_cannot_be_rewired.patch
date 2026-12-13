@@ -1,0 +1,11 @@
+diff --git a/xtask/src/workflows/aggregate_inputs/queue_validated.rs b/xtask/src/workflows/aggregate_inputs/queue_validated.rs
+--- a/xtask/src/workflows/aggregate_inputs/queue_validated.rs
++++ b/xtask/src/workflows/aggregate_inputs/queue_validated.rs
+@@ -27,7 +27,6 @@
+             && !lines.iter().any(|line| line.contains("sutura-prs.cachix.org"))
+     }) && step::named_step(ci, "classify", "Select integration suites").is_some_and(|lines| {
+         lines.contains(&"        id: select")
+-            && lines.contains(&"          TESTED_COMMIT: ${{ steps.pr-verdict.outputs.tested_commit }}")
+             && lines.contains(&"          GREEN_JOBS: ${{ steps.pr-verdict.outputs.green_jobs }}")
+             && lines.contains(&"          MAIN_SUITE_RECEIPTS: ${{ steps.main-verdict.outputs.suite_receipts }}")
+             && lines.contains(&"        run: bash nix/ci-suite-plan.sh")

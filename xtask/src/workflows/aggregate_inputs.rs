@@ -713,3 +713,6 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
     }
 }
+
+#[cfg(test)]
+mod supplemental_proof;

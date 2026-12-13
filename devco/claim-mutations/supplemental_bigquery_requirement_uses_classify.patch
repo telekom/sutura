@@ -1,0 +1,12 @@
+diff --git a/xtask/src/workflows/aggregate_inputs.rs b/xtask/src/workflows/aggregate_inputs.rs
+--- a/xtask/src/workflows/aggregate_inputs.rs
++++ b/xtask/src/workflows/aggregate_inputs.rs
+@@ -11,7 +11,7 @@
+     ("FAST_RESULT", "identity-classify"),
+     ("PLAN_RESULT", "classify"),
+     ("QA_RESULT", "qa"),
+-    ("BQ_REQUIRED", "classify"),
++    ("BQ_REQUIRED", "qa-plan"),
+     ("BQ_RESULT", "bigquery-conformance"),
+     ("DATAHUB_REQUIRED", "classify"),
+     ("DATAHUB_RESULT", "e2e-datahub-adbc"),

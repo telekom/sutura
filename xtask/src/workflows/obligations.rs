@@ -841,3 +841,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod supplemental_proof;
