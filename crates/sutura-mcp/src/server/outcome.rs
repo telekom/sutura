@@ -19,17 +19,7 @@ pub(super) fn raw_produced(outcome: RawResult) -> CallToolResult {
         RawResult::Failed(failure) => return failed(failure.into()),
     };
     let content = RawContent::from(outcome);
-    let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
-    match serde_json::to_value(&content) {
-        Ok(value) => {
-            result.structured_content = Some(value);
-            result
-        }
-        Err(error) => {
-            tracing::error!(%error, "could not serialize tool outcome");
-            failed(AgentFailure::Internal)
-        }
-    }
+    success(&content, content.as_text())
 }
 
 /// The peer waited out `server.request_timeout_seconds` and the question is still running.
@@ -82,9 +72,13 @@ pub(super) fn produced(outcome: CertifiedResult) -> CallToolResult {
         CertifiedResult::Failed(failure) => return failed(failure.into()),
     };
     let content = OutcomeContent::from(&outcome);
-    let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
-    match serde_json::to_value(&content) {
+    success(&content, content.as_text())
+}
+
+pub(super) fn success(content: &impl serde::Serialize, text: String) -> CallToolResult {
+    match serde_json::to_value(content) {
         Ok(value) => {
+            let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
             result.structured_content = Some(value);
             result
         }
@@ -162,5 +156,28 @@ mod tests {
             .map(|block| block.text.clone())
             .expect("a failure carries a text block");
         assert!(text.contains("not linked") && !text.contains("try again"), "{text}");
+    }
+
+    #[test]
+    fn a_success_payload_that_cannot_serialize_returns_a_redacted_failure() {
+        struct Broken;
+
+        impl serde::Serialize for Broken {
+            fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                Err(serde::ser::Error::custom("private serialization detail"))
+            }
+        }
+
+        let result = super::success(&Broken, String::from("private result text"));
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            result.structured_content.as_ref().and_then(|value| value["code"].as_str()),
+            Some("internal")
+        );
+        let wire = serde_json::to_string(&result).expect("a failure can be serialized");
+        assert!(!wire.contains("private"), "{wire}");
     }
 }

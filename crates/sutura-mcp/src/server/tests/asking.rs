@@ -675,3 +675,78 @@ async fn a_model_accepted_only_through_a_visible_metric_carries_no_physical_sche
         "a model accepted only through a visible metric must carry no models/columns entry of its own: {json}"
     );
 }
+
+#[tokio::test]
+async fn initialization_lists_the_operations_each_caller_can_invoke() {
+    use rmcp::model::{ClientCapabilities, Implementation, InitializeRequestParams};
+    use sutura_app::prompt::Tool;
+
+    let peer = a_peer().await;
+    for enabled in [true, false] {
+        let surface = AgentSurface::new(
+            Arc::new(testing::RecordingSurface::new()),
+            Asking::PerRequest,
+            CatalogProse::Quoted,
+            super::admission(""),
+            super::reply(""),
+            if enabled {
+                Arc::from([Tool::Catalog, Tool::Query, Tool::RunSql])
+            } else {
+                testing::instructions()
+            },
+            None,
+        );
+        let narrow = Permitted::granted_by([Capability::DescribeCatalog.scope()]);
+        let broad = if enabled {
+            Permitted::every_capability()
+        } else {
+            Permitted::every_capability().without(Capability::RunSql)
+        };
+        for (scopes, can_query) in [(narrow, false), (broad, true)] {
+            let asked = subject_asked("user@example.com", scopes);
+            let request = InitializeRequestParams::new(ClientCapabilities::default(), Implementation::new("fixture", "1"));
+            let initialized = surface
+                .initialize(request, hand_built_context(1, peer.clone(), Some(asked.clone())))
+                .await
+                .expect("initialize answers");
+            let instructions = initialized.instructions.expect("initialize gives instructions");
+            let operations = instructions
+                .split("## The operations you have")
+                .nth(1)
+                .expect("operations section")
+                .split("\n## ")
+                .next()
+                .expect("operations section body");
+            let listed = surface
+                .list_tools(None, hand_built_context(2, peer.clone(), Some(asked.clone())))
+                .await
+                .expect("tools/list answers");
+            for (operation, capability) in [
+                (Tool::Catalog, Capability::DescribeCatalog),
+                (Tool::Query, Capability::AskMetric),
+                (Tool::RunSql, Capability::RunSql),
+                (Tool::SearchCatalog, Capability::SearchCatalog),
+            ] {
+                assert_eq!(
+                    operations.contains(&format!("- `{}`", operation.name())),
+                    listed.tools.iter().any(|tool| tool.name == capability.id()),
+                    "operation {operation:?}, SQL enabled {enabled}, can query {can_query}"
+                );
+            }
+            let query = surface
+                .call_tool(
+                    super::ask(&super::a_certified_question()),
+                    hand_built_context(3, peer.clone(), Some(asked.clone())),
+                )
+                .await;
+            assert_eq!(query.is_ok(), can_query);
+            let sql = surface
+                .call_tool(
+                    super::raw(&serde_json::json!({ "statement": "select 1" })),
+                    hand_built_context(4, peer.clone(), Some(asked)),
+                )
+                .await;
+            assert_eq!(sql.is_ok(), enabled && can_query);
+        }
+    }
+}

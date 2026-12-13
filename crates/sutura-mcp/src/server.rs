@@ -425,9 +425,6 @@ where
             .with_server_info(Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
     }
 
-    /// The SDK's own negotiation, plus the prompt over THIS caller's view (`docs/adr/0028`). Here and
-    /// not in `get_info`, which the SDK also hands out on paths that carry no caller. No established
-    /// caller is refused as `tools/list` refuses it; a process owner's view is the whole bundle.
     fn initialize(
         &self,
         request: InitializeRequestParams,
@@ -436,10 +433,20 @@ where
         context.peer.set_peer_info(request.clone());
         async move {
             let asked = self.asked(&context)?;
-            let mut tools = self.tools.to_vec();
-            if asked.permitted().includes(Capability::SearchCatalog) {
-                tools.push(Tool::SearchCatalog);
-            }
+            let tools: Vec<_> = self
+                .tools
+                .iter()
+                .copied()
+                .chain([Tool::SearchCatalog])
+                .filter(|tool| {
+                    asked.permitted().includes(match tool {
+                        Tool::Catalog => Capability::DescribeCatalog,
+                        Tool::Query => Capability::AskMetric,
+                        Tool::RunSql => Capability::RunSql,
+                        Tool::SearchCatalog => Capability::SearchCatalog,
+                    })
+                })
+                .collect();
             let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
                 .listing_physical_schema(self.list_physical_schema)
                 .ceilings(self.ceilings);
