@@ -2809,8 +2809,7 @@ one is read the chain it carries:</p>
 come from the variant, so two handlers cannot answer the same situation with different numbers.</p>
 <h2 id="use-problembody"><code>use ProblemBody</code><a class="headerlink" href="#use-problembody" title="Permanent link">&para;</a></h2>
 <p>The failure body.</p>
-<p>Three fields and no more. A request identifier would belong here and there is none: nothing in
-this service mints one yet, and a field that is always absent is worse than no field.</p>
+<p>Retry guidance is present for shared agent failures; protocol failures omit it.</p>
 <h2 id="use-worker_router"><code>use worker_router</code><a class="headerlink" href="#use-worker_router" title="Permanent link">&para;</a></h2>
 <p>Builds a worker node's router, and starts the sweeper for its keyed state.</p>
 <h1 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h1>
@@ -5114,8 +5113,7 @@ come from the variant, so two handlers cannot answer the same situation with dif
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-130-1"><a id="__codelineno-130-1" name="__codelineno-130-1" href="#__codelineno-130-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ProblemBody</span>
 </span></code></pre></div>
 <p>The failure body.</p>
-<p>Three fields and no more. A request identifier would belong here and there is none: nothing in
-this service mints one yet, and a field that is always absent is worse than no field.</p>
+<p>Retry guidance is present for shared agent failures; protocol failures omit it.</p>
 <h4 id="methods_14">Methods<a class="headerlink" href="#methods_14" title="Permanent link">&para;</a></h4>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-131-1"><a id="__codelineno-131-1" name="__codelineno-131-1" href="#__codelineno-131-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">code</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span>
 </span></code></pre></div>
