@@ -5,49 +5,58 @@ use std::time::Instant;
 
 use crate::catalog_search_cursor::RetryableFailure;
 
+mod provider_failure;
+pub use provider_failure::ProviderFailureReason;
+
 use sutura_domain::catalog::{
     CatalogSearch, CatalogSearchFacetCoverage, CatalogSearchPage, CatalogSearchRefusal, CatalogSearchRequest,
 };
 use sutura_domain::warehouse::deadline::Deadline;
 
-/// Caller-supplied search parameters. Visibility is always supplied by the service.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A validated search request with its transport-independent pagination options.
+#[derive(Debug)]
 pub struct SearchInput {
-    query: Option<String>,
-    #[serde(default)]
-    filters: sutura_domain::catalog::CatalogSearchFilter,
-    limit: Option<u16>,
+    request: CatalogSearchRequest,
     catalogs: Option<Vec<String>>,
-    merge: Option<crate::catalog_search_merge::MergeOrder>,
+    order: crate::catalog_search_merge::MergeOrder,
     after: Option<String>,
 }
 
 impl SearchInput {
-    pub fn request(&self) -> Result<CatalogSearchRequest, sutura_domain::catalog::CatalogSearchError> {
-        CatalogSearchRequest::new(
-            self.query.clone(),
-            self.filters.clone(),
-            self.limit.unwrap_or(50),
-            None,
-            Vec::new(),
-        )
+    pub fn new(
+        query: Option<String>,
+        filters: sutura_domain::catalog::CatalogSearchFilter,
+        limit: Option<u16>,
+        catalogs: Option<Vec<String>>,
+        order: Option<crate::catalog_search_merge::MergeOrder>,
+        after: Option<String>,
+    ) -> Result<Self, sutura_domain::catalog::CatalogSearchError> {
+        Ok(Self {
+            request: CatalogSearchRequest::new(query, filters, limit.unwrap_or(50), None, Vec::new())?,
+            catalogs,
+            order: order.unwrap_or(crate::catalog_search_merge::MergeOrder::Grouped),
+            after,
+        })
+    }
+
+    #[must_use]
+    pub const fn request(&self) -> &CatalogSearchRequest {
+        &self.request
     }
 
     #[must_use]
     pub fn catalogs(&self) -> Option<&[String]> {
         self.catalogs.as_deref()
     }
+
     #[must_use]
     pub fn after(&self) -> Option<&str> {
         self.after.as_deref()
     }
+
     #[must_use]
     pub const fn order(&self) -> crate::catalog_search_merge::MergeOrder {
-        match self.merge {
-            Some(order) => order,
-            None => crate::catalog_search_merge::MergeOrder::Grouped,
-        }
+        self.order
     }
 }
 
@@ -195,9 +204,8 @@ pub fn sum_facets<'a>(
 #[derive(serde::Serialize)]
 pub struct ProviderFailure {
     catalog: String,
-    reason: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    setting: Option<&'static str>,
+    #[serde(flatten)]
+    failure: ProviderFailureReason,
 }
 
 /// Facet coverage and counts from one provider.
@@ -256,7 +264,20 @@ pub enum SearchError {
     #[error(transparent)]
     Cursor(#[from] crate::catalog_search_cursor::CursorError),
     #[error(transparent)]
+    CursorInput(crate::catalog_search_cursor::CursorError),
+    #[error(transparent)]
     Facets(#[from] FacetOverflow),
+}
+
+/// How a transport should report a search error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchErrorClass {
+    /// A malformed request belongs on the protocol's request-error channel.
+    InvalidRequest,
+    /// Search is unavailable for this snapshot.
+    Unavailable,
+    /// The deployment could not construct or process a result.
+    Internal,
 }
 
 #[derive(Default)]
@@ -271,7 +292,7 @@ struct KnownFilterValues {
 }
 
 fn collect_known_filter_values(
-    providers: &[SearchProvider],
+    providers: &[&SearchProvider],
     request: &CatalogSearchRequest,
     identities: &crate::catalog_search_identity::ScopedSearchIdentities,
 ) -> Result<KnownFilterValues, SearchError> {
@@ -301,7 +322,7 @@ fn collect_known_filter_values(
 }
 
 fn collect_configuration_refusals(
-    providers: &[SearchProvider],
+    providers: &[&SearchProvider],
     request: &CatalogSearchRequest,
     identities: &crate::catalog_search_identity::ScopedSearchIdentities,
 ) -> Result<Vec<ProviderFailure>, SearchError> {
@@ -318,11 +339,10 @@ fn collect_configuration_refusals(
             None,
             visible,
         )?;
-        if let Some(refusal @ CatalogSearchRefusal::FacetNotConfigured { setting, .. }) = provider.search.refusal(&request) {
+        if let Some(CatalogSearchRefusal::FacetNotConfigured { setting, .. }) = provider.search.refusal(&request) {
             failures.push(ProviderFailure {
                 catalog: provider.name().to_owned(),
-                reason: refusal.reason(),
-                setting: Some(setting),
+                failure: ProviderFailureReason::FacetNotConfigured { setting },
             });
         }
     }
@@ -371,18 +391,31 @@ fn collect_provider_results(
 }
 
 impl SearchError {
+    /// Classify each error without exposing its internal cause.
+    #[must_use]
+    pub const fn class(&self) -> SearchErrorClass {
+        match self {
+            Self::InvalidRequest
+            | Self::InvalidFilter { .. }
+            | Self::BadRequest(_)
+            | Self::CursorInput(
+                crate::catalog_search_cursor::CursorError::Invalid | crate::catalog_search_cursor::CursorError::TooLarge,
+            ) => SearchErrorClass::InvalidRequest,
+            Self::Unavailable => SearchErrorClass::Unavailable,
+            Self::Cursor(
+                crate::catalog_search_cursor::CursorError::Invalid
+                | crate::catalog_search_cursor::CursorError::TooLarge
+                | crate::catalog_search_cursor::CursorError::Entropy(_),
+            )
+            | Self::CursorInput(crate::catalog_search_cursor::CursorError::Entropy(_))
+            | Self::Facets(_) => SearchErrorClass::Internal,
+        }
+    }
+
     /// Whether the caller can correct this request or cursor.
     #[must_use]
     pub const fn is_invalid_request(&self) -> bool {
-        matches!(
-            self,
-            Self::InvalidRequest
-                | Self::InvalidFilter { .. }
-                | Self::BadRequest(_)
-                | Self::Cursor(
-                    crate::catalog_search_cursor::CursorError::Invalid | crate::catalog_search_cursor::CursorError::TooLarge
-                )
-        )
+        matches!(self.class(), SearchErrorClass::InvalidRequest)
     }
 }
 
@@ -399,8 +432,13 @@ pub fn search(
     deadline: Deadline,
 ) -> Result<FederatedPage, SearchError> {
     let precedence = providers.iter().map(|provider| provider.name.clone()).collect::<Vec<_>>();
+    let providers: Vec<_> = providers.iter().collect();
     search_with_precedence(
-        providers,
+        ProviderSelection {
+            providers: &providers,
+            precedence: &precedence,
+            require_visible: false,
+        },
         can_run_sql,
         ownership,
         view,
@@ -409,12 +447,18 @@ pub fn search(
         codec,
         after,
         deadline,
-        &precedence,
     )
 }
 
+#[derive(Clone, Copy)]
+struct ProviderSelection<'a> {
+    providers: &'a [&'a SearchProvider],
+    precedence: &'a [String],
+    require_visible: bool,
+}
+
 fn search_with_precedence(
-    providers: &[SearchProvider],
+    selection: ProviderSelection<'_>,
     can_run_sql: bool,
     ownership: &crate::catalog_search_identity::SearchOwnership,
     view: &sutura_domain::pinned::view::ScopedView<'_>,
@@ -423,17 +467,25 @@ fn search_with_precedence(
     codec: &crate::catalog_search_cursor::CursorCodec,
     after: Option<&str>,
     deadline: Deadline,
-    precedence: &[String],
 ) -> Result<FederatedPage, SearchError> {
     use crate::catalog_search_cursor::{SearchCursor, request_binding};
     use crate::catalog_search_merge::merge_pages;
     use std::collections::BTreeSet;
 
-    let scoped = ownership.scoped(view, precedence);
+    let ProviderSelection {
+        providers,
+        precedence,
+        require_visible,
+    } = selection;
+    let allowed = ownership.allowed(view, precedence);
+    let visible_provider = |provider: &SearchProvider| view.is_everything() || allowed.has_visible(provider.name());
+    if require_visible && providers.iter().any(|provider| !visible_provider(provider)) {
+        return Err(SearchError::InvalidRequest);
+    }
     let providers: Vec<_> = providers
         .iter()
-        .filter(|provider| view.is_everything() || !scoped.visible_for(&provider.name).is_empty())
-        .cloned()
+        .copied()
+        .filter(|provider| visible_provider(provider))
         .collect();
     let names: Vec<_> = providers.iter().map(|provider| provider.name.clone()).collect();
     if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
@@ -447,7 +499,7 @@ fn search_with_precedence(
         None,
         visible,
     )?;
-    let identities = ownership.scoped_selected(view, precedence, &names);
+    let identities = allowed.resolve(view, &names);
     let provider_visibility: Vec<_> = names
         .iter()
         .map(|name| (name.clone(), identities.visible_for(name)))
@@ -462,7 +514,7 @@ fn search_with_precedence(
         order,
     )?;
     let mut cursor = if let Some(after) = after {
-        codec.parse(after, &binding)?
+        codec.parse(after, &binding).map_err(SearchError::CursorInput)?
     } else {
         let mut cursor = SearchCursor::default();
         cursor.set_catalogs(names.iter().cloned().map(|name| (name, None)).collect())?;
@@ -482,7 +534,7 @@ fn search_with_precedence(
                 after.clone(),
                 identities.visible_for(provider.name()),
             )?;
-            requests.push((provider, request));
+            requests.push((*provider, request));
         }
     }
     let known_values = collect_known_filter_values(&providers, &scoped_request, &identities)?;
@@ -495,8 +547,7 @@ fn search_with_precedence(
         .retired()
         .map(|(name, cause)| ProviderFailure {
             catalog: String::from(name),
-            reason: cause.code(),
-            setting: None,
+            failure: cause.into(),
         })
         .collect();
     for (name, cause) in collected.failed {
@@ -505,8 +556,7 @@ fn search_with_precedence(
         }
         failed.push(ProviderFailure {
             catalog: name,
-            reason: cause.code(),
-            setting: None,
+            failure: cause.into(),
         });
     }
     let pages = collected.pages;
@@ -550,7 +600,7 @@ fn search_with_precedence(
         })
         .collect();
     let hits = merge_pages(
-        pages.into_iter().map(|(name, page)| (name, page.hits().to_vec())).collect(),
+        pages.into_iter().map(|(name, page)| (name, page.into_hits())).collect(),
         &names,
         order,
         &mut cursor,
@@ -671,24 +721,26 @@ impl SearchRegistry {
             return Err(SearchError::Unavailable);
         }
         let names: Vec<_> = self.providers.iter().map(|provider| provider.name.clone()).collect();
-        let identities = self.ownership.scoped(view, &names);
-        let providers = if let Some(selected) = catalogs {
-            if selected.iter().any(|name| {
-                !self.providers.iter().any(|provider| provider.name() == name)
-                    || (!view.is_everything() && identities.visible_for(name).is_empty())
-            }) {
+        let providers: Vec<_> = if let Some(selected) = catalogs {
+            if selected
+                .iter()
+                .any(|name| !self.providers.iter().any(|provider| provider.name() == name))
+            {
                 return Err(SearchError::InvalidRequest);
             }
             self.providers
                 .iter()
                 .filter(|provider| selected.contains(&provider.name))
-                .cloned()
                 .collect()
         } else {
-            self.providers.clone()
+            self.providers.iter().collect()
         };
         search_with_precedence(
-            &providers,
+            ProviderSelection {
+                providers: &providers,
+                precedence: &names,
+                require_visible: catalogs.is_some(),
+            },
             can_run_sql,
             &self.ownership,
             view,
@@ -697,7 +749,6 @@ impl SearchRegistry {
             &self.codec,
             after,
             deadline,
-            &names,
         )
     }
 }

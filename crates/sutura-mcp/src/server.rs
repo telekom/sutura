@@ -538,11 +538,8 @@ where
                 let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
                 let wire: crate::wire::search::SearchArgs =
                     serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
-                let value = serde_json::to_value(wire).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
-                let input: sutura_app::catalog_search::SearchInput =
-                    serde_json::from_value(value).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
-                input
-                    .request()
+                let input = wire
+                    .into_input()
                     .map_err(|cause| RenderedCause::outer_only(&cause).into_error_data())?;
                 let turn = Turn::of(&self.admission, &context);
                 tokio::select! {
@@ -561,7 +558,9 @@ where
                     QuestionAdmission::Refused(reason) => {
                         let refusal = sutura_domain::query::ToolOutcome::Refusal { reason };
                         turn.meter.completed(QuestionEnd::from(&refusal), arrived.elapsed());
-                        return Ok(CallToolResponse::Complete(outcome::produced(&refusal)));
+                        return Ok(CallToolResponse::Complete(outcome::produced(
+                            sutura_app::agent_result::CertifiedResult::Produced(refusal),
+                        )));
                     }
                 };
                 // Cloned here and not read through `asked` inside the closure below: the port call
@@ -900,25 +899,32 @@ where
         // resolved for THIS call, moved into the closure because the closure has to outlive the
         // request's own borrowed extensions - see `sutura_app::Asked`'s own reason for being `Clone`.
         let answered = service.answer(&asked_as, &query, deadline);
-        // Explicitly, and here rather than at the top of the closure: the slot is released when the
-        // WORK finishes, so it is not handed back by a peer that stopped waiting - and the closure
-        // owning it is what makes that structural rather than an ordering somebody maintains.
-        //
-        // Inside the span as well, because `spawn_carrying_span` scopes the whole closure: a
-        // diagnostic emitted while releasing is still attributable to this call.
         drop(slot);
         answered
     });
     match working.await {
-        // A refusal and an answer take the same branch, which is the point: both are `Ok`, both are
-        // a tool result, and only `outcome` inside the payload tells them apart.
-        Ok(Ok(ref outcome)) => (outcome::produced(outcome), QuestionEnd::from(outcome)),
-        Ok(Err(failure)) => (outcome::could_not_answer(&failure), QuestionEnd::from(&failure)),
+        Ok(Ok(outcome)) => {
+            let end = QuestionEnd::from(&outcome);
+            (
+                outcome::produced(sutura_app::agent_result::CertifiedResult::Produced(outcome)),
+                end,
+            )
+        }
+        Ok(Err(failure)) => {
+            tracing::error!(error = %failure, causes = ?sutura_app::surface::cause_chain(&failure), "the agent surface could not answer");
+            (
+                outcome::produced(sutura_app::agent_result::CertifiedResult::Failed((&failure).into())),
+                QuestionEnd::from(&failure),
+            )
+        }
         // The blocking task did not finish: it panicked, or the runtime is shutting down. Reported
         // like a failure, because from a caller's side it is the same fact.
         Err(error) => {
             tracing::error!(error = %error, "the blocking task answering a tool call did not finish");
-            (outcome::failed("this deployment could not answer"), QuestionEnd::Internal)
+            (
+                outcome::failed(sutura_app::agent_result::AgentFailure::Internal),
+                QuestionEnd::Internal,
+            )
         }
     }
 }
@@ -970,11 +976,14 @@ where
         answered
     });
     match working.await {
-        Ok(Ok(outcome)) => outcome::raw_produced(outcome),
-        Ok(Err(failure)) => outcome::could_not_answer(&failure),
+        Ok(Ok(outcome)) => outcome::raw_produced(sutura_app::agent_result::RawResult::Produced(outcome)),
+        Ok(Err(failure)) => {
+            tracing::error!(error = %failure, causes = ?sutura_app::surface::cause_chain(&failure), "the agent surface could not answer");
+            outcome::raw_produced(sutura_app::agent_result::RawResult::Failed((&failure).into()))
+        }
         Err(error) => {
             tracing::error!(error = %error, "the blocking task running a raw statement did not finish");
-            outcome::failed("this deployment could not run this statement")
+            outcome::failed(sutura_app::agent_result::AgentFailure::Internal)
         }
     }
 }

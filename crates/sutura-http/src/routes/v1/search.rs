@@ -2,59 +2,7 @@
 
 use sutura_app::question::QuestionMeter as _;
 
-/// Search loaded models across selected catalogs.
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SearchArgs {
-    query: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    filters: Option<SearchFilters>,
-    limit: Option<u16>,
-    catalogs: Option<Vec<String>>,
-    merge: Option<SearchMerge>,
-    after: Option<String>,
-}
-
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-struct SearchFilters {
-    subtype: Option<SearchSubtype>,
-    platform: Option<String>,
-    domain: Option<String>,
-    has: Option<SearchFacet>,
-}
-
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-enum SearchSubtype {
-    Table,
-    View,
-    Topic,
-    Container,
-    File,
-    Other,
-}
-
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-enum SearchFacet {
-    DataContract,
-    ViewDefinition,
-    Lineage,
-    ColumnLineage,
-    Domain,
-    Incident,
-    Owner,
-    Tag,
-    GlossaryTerm,
-}
-
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-enum SearchMerge {
-    Grouped,
-    Interleaved,
-}
+pub(crate) use sutura_search_wire::SearchArgs;
 
 #[utoipa::path(
     post, path = "/catalog/search", operation_id = "search_catalog", tag = "catalog",
@@ -78,12 +26,7 @@ pub(crate) async fn search(
     body: Result<axum::Json<SearchArgs>, axum::extract::rejection::JsonRejection>,
 ) -> Result<([(axum::http::HeaderName, &'static str); 1], axum::Json<serde_json::Value>), crate::problem::Failure> {
     let axum::Json(body) = body.map_err(|cause| crate::problem::rejected(&cause))?;
-    let value = serde_json::to_value(body).map_err(|_cause| crate::problem::Failure::Internal)?;
-    let input: sutura_app::catalog_search::SearchInput =
-        serde_json::from_value(value).map_err(|cause| crate::problem::Failure::NotAQuestion {
-            detail: crate::problem::Detail::of(&cause),
-        })?;
-    input.request().map_err(|cause| crate::problem::Failure::NotAQuestion {
+    let input = body.into_input().map_err(|cause| crate::problem::Failure::NotAQuestion {
         detail: crate::problem::Detail::of(&cause),
     })?;
     let wait = sutura_app::question::AdmissionWait::start(state.metrics());
@@ -101,20 +44,15 @@ pub(crate) async fn search(
     let can_run_sql = asked.permitted().includes(sutura_app::Capability::RunSql);
     let context = asked.context().clone();
     let mut result = sutura_runtime::spawn_carrying_span(move || {
-        let result = input
-            .request()
-            .map_err(sutura_app::catalog_search::SearchError::from)
-            .and_then(|request| {
-                surface.search_catalog(
-                    &context,
-                    can_run_sql,
-                    &request,
-                    input.order(),
-                    input.catalogs(),
-                    input.after(),
-                    deadline,
-                )
-            });
+        let result = surface.search_catalog(
+            &context,
+            can_run_sql,
+            input.request(),
+            input.order(),
+            input.catalogs(),
+            input.after(),
+            deadline,
+        );
         drop(slot);
         drop(slot_guard);
         result
@@ -122,12 +60,13 @@ pub(crate) async fn search(
     .await
     .map_err(|_cause| crate::problem::Failure::Internal)?
     .map_err(|cause| {
-        if cause.is_invalid_request() {
-            crate::problem::Failure::NotAQuestion {
+        use sutura_app::catalog_search::SearchErrorClass;
+        match cause.class() {
+            SearchErrorClass::InvalidRequest => crate::problem::Failure::NotAQuestion {
                 detail: crate::problem::Detail::of(&cause),
-            }
-        } else {
-            crate::problem::Failure::Unavailable
+            },
+            SearchErrorClass::Unavailable => crate::problem::Failure::Unavailable,
+            SearchErrorClass::Internal => crate::problem::Failure::Internal,
         }
     })?;
     if omit_prose {

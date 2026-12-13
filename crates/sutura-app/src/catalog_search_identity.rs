@@ -49,15 +49,10 @@ impl SearchOwnership {
     /// Build the resolver once from this caller's view, never from unscoped definitions.
     #[must_use]
     pub fn scoped(&self, view: &ScopedView<'_>, precedence: &[String]) -> ScopedSearchIdentities {
-        self.scoped_selected(view, precedence, precedence)
+        self.allowed(view, precedence).resolve(view, precedence)
     }
 
-    pub(crate) fn scoped_selected(
-        &self,
-        view: &ScopedView<'_>,
-        precedence: &[String],
-        selected: &[String],
-    ) -> ScopedSearchIdentities {
+    pub(crate) fn allowed(&self, view: &ScopedView<'_>, precedence: &[String]) -> AllowedSearchModels {
         let allowed: BTreeMap<ModelName, BTreeSet<String>> = view
             .models()
             .filter_map(|model| {
@@ -86,6 +81,19 @@ impl SearchOwnership {
                 (!visible.is_empty()).then(|| (model.name().clone(), visible))
             })
             .collect();
+        AllowedSearchModels(allowed)
+    }
+}
+
+pub(crate) struct AllowedSearchModels(BTreeMap<ModelName, BTreeSet<String>>);
+
+impl AllowedSearchModels {
+    pub(crate) fn has_visible(&self, catalog: &str) -> bool {
+        self.0.values().any(|owners| owners.contains(catalog))
+    }
+
+    pub(crate) fn resolve(self, view: &ScopedView<'_>, selected: &[String]) -> ScopedSearchIdentities {
+        let Self(allowed) = self;
         let mut physical: BTreeMap<PhysicalIdentity, Vec<&ModelName>> = BTreeMap::new();
         for model in view.models() {
             let identity = physical_identity(model);

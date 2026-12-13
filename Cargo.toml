@@ -95,6 +95,7 @@ members = [
   # sutura-cli is the composition root; check-boundaries excludes these from domain and app.
   "crates/sutura-config",
   "crates/sutura-runtime",
+  "crates/sutura-search-wire",
   "crates/sutura-http",
   # The Arrow Flight `DoExchange` framing for a typed remote leg. It is a transport adapter over
   # the domain wire shape; `sutura-exec-node` sends through its outbound half.
@@ -170,10 +171,8 @@ sutura-http-client = { path = "crates/sutura-http-client" }
 sutura-bounded-read = { path = "crates/sutura-bounded-read" }
 sutura-config = { path = "crates/sutura-config" }
 sutura-runtime = { path = "crates/sutura-runtime" }
+sutura-search-wire = { path = "crates/sutura-search-wire" }
 sutura-http = { path = "crates/sutura-http" }
-# The agent surface, now that a composition root links it: `sutura mcp` on `sutura-cli` is what the
-# earlier absence of this entry deferred, and the absent-crate comment below it records the previous
-# state rather than deleting it. `cargo xtask unused-deps` keeps this line honest in either direction.
 sutura-mcp = { path = "crates/sutura-mcp" }
 # Not shipped and not under `crates/`: the developer workflow. A LIBRARY as well as a binary,
 # because a test harness has to be able to learn where a provisioned service is listening and

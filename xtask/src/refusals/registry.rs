@@ -1,9 +1,8 @@
 //! The enrolled subjects themselves, kept apart from the gate that reads them.
 //!
-//! Widening [`ENROLLED`] is a diff here and nowhere else - see `crate::refusals`'s own module doc
-//! for the direction this list does NOT hold: a refusal-shaped enum nobody enrols is subject to
-//! nothing. The `const _` assertion below is the one property enrolling a subject cannot violate
-//! silently: two subjects sharing an allow file would share their exceptions.
+//! [`ENROLLED`] declares the subjects; the falsifier seed and explicit test censuses also track it.
+//! A refusal-shaped enum nobody enrols is subject to nothing: see `crate::refusals`'s module doc.
+//! The `const _` assertion prevents two subjects from sharing an allow file and its exceptions.
 
 use super::declared::{Subject, variants};
 
@@ -221,9 +220,17 @@ const WORKER: Subject = Subject {
     variants: variants(3),
 };
 
-/// Every enum this gate reads. Widening it is a diff here and nowhere else; see `crate::refusals`'s
-/// module doc for the direction this list does NOT hold.
-pub(super) const ENROLLED: [&Subject; 9] = [
+/// A catalog provider declines a facet or a filter.
+const CATALOG_SEARCH: Subject = Subject {
+    name: "CatalogSearchRefusal",
+    declared_in: "crates/sutura-domain/src/catalog/search.rs",
+    allow_file: "devco/catalog-search-refusals-unprovoked-allow",
+    variants: variants(2),
+};
+
+/// Every enum this gate reads. The falsifier seed and explicit test censuses must agree with it.
+/// A refusal-shaped enum nobody enrols is outside this check.
+pub(super) const ENROLLED: [&Subject; 10] = [
     &QUERY,
     &STARTUP,
     &VALIDATION,
@@ -233,6 +240,7 @@ pub(super) const ENROLLED: [&Subject; 9] = [
     &API_GROUP,
     &POOL,
     &WORKER,
+    &CATALOG_SEARCH,
 ];
 
 /// Two subjects sharing one allow file would share their exceptions, and

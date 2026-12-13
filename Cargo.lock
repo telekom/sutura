@@ -5057,6 +5057,7 @@ dependencies = [
  "sutura-flight",
  "sutura-http-client",
  "sutura-runtime",
+ "sutura-search-wire",
  "sutura-tls",
  "thiserror 2.0.21",
  "tokio",
@@ -5105,6 +5106,7 @@ dependencies = [
  "sutura-domain",
  "sutura-http",
  "sutura-runtime",
+ "sutura-search-wire",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -5149,6 +5151,18 @@ dependencies = [
  "tracing-bunyan-formatter",
  "tracing-log 0.2.0",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "sutura-search-wire"
+version = "0.32.2"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "sutura-app",
+ "sutura-domain",
+ "utoipa",
 ]
 
 [[package]]

@@ -1,18 +1,16 @@
-diff --git a/crates/sutura-mcp/src/server/outcome.rs b/crates/sutura-mcp/src/server/outcome.rs
---- a/crates/sutura-mcp/src/server/outcome.rs
-+++ b/crates/sutura-mcp/src/server/outcome.rs
-@@ -88,10 +88,12 @@
- }
- 
- /// The fixed sentence a [`SurfaceFailure`] is told to an agent as - nothing derived from its cause.
--pub(super) const fn sentence(failure: &SurfaceFailure) -> &'static str {
-+pub(super) fn sentence(failure: &SurfaceFailure) -> &'static str {
-     match *failure {
-         SurfaceFailure::Compile { .. } => "this deployment could not compile the question",
--        SurfaceFailure::Warehouse { .. } => "the data system did not answer",
-+        SurfaceFailure::Warehouse { .. } => Box::leak(
-+            format!("the data system did not answer: {}", cause_chain(failure).join(": ")).into_boxed_str(),
-+        ),
-         // Written for an agent: what it needs is whether waiting helps. It does here, and it does
-         // not for the arm below - which is why the two are separate sentences rather than one about
-         // credentials.
+diff --git a/crates/sutura-mcp/src/server.rs b/crates/sutura-mcp/src/server.rs
+--- a/crates/sutura-mcp/src/server.rs
++++ b/crates/sutura-mcp/src/server.rs
+@@ -916,7 +916,11 @@
+         Ok(Err(failure)) => {
+             tracing::error!(error = %failure, causes = ?sutura_app::surface::cause_chain(&failure), "the agent surface could not answer");
+             (
+-                outcome::produced(sutura_app::agent_result::CertifiedResult::Failed((&failure).into())),
++                {
++                    let mut result = outcome::produced(sutura_app::agent_result::CertifiedResult::Failed((&failure).into()));
++                    result.content = vec![rmcp::model::ContentBlock::text(format!("the data system did not answer: {}", sutura_app::surface::cause_chain(&failure).join(": ")))];
++                    result
++                },
+                 QuestionEnd::from(&failure),
+             )
+         }

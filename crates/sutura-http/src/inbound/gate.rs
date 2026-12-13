@@ -863,10 +863,6 @@ async fn require_caller(gate: &InboundGate, path: Option<&McpPath>, mut request:
 
 /// The `401` and its challenge - or a `503` when the key source is down or the store of seen
 /// assertions is full - and the one place the reason is written down.
-///
-/// A function of its own so the middleware above stays a branch rather than a body: two log fields, a
-/// header that may not build and a response to return was over the cognitive-complexity threshold in
-/// `clippy.toml`, and the split puts the whole "what a refused caller is told" decision in one place.
 fn refused(
     gate: &InboundGate,
     path: Option<&McpPath>,
@@ -875,7 +871,10 @@ fn refused(
     headers: &HeaderMap,
 ) -> Response {
     if let Some(failure) = not_the_callers_fault(rejected) {
-        return failure.into_response();
+        return match failure {
+            Failure::IdentityUnavailable => Failure::inbound_identity_unavailable(),
+            other => other.into_response(),
+        };
     }
     // The cause chain, not the variant alone: which of signature, expiry, issuer and audience failed is
     // what an operator needs, and it goes here rather than to the caller.
@@ -891,7 +890,7 @@ fn refused(
             cause: KeyUnavailable::SourceUnavailable { .. } | KeyUnavailable::Unconfirmed { .. }
         }
     ) {
-        return Failure::IdentityUnavailable.into_response();
+        return Failure::inbound_identity_unavailable();
     }
     let mut response = match *rejected {
         TokenRejected::TooLong { found, limit } => Failure::TokenTooLong { found, limit },

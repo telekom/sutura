@@ -37,15 +37,6 @@ pub(crate) enum RetryableFailure {
     DeadlineExceeded,
 }
 
-impl RetryableFailure {
-    pub(crate) const fn code(self) -> &'static str {
-        match self {
-            Self::Unavailable => "unavailable",
-            Self::DeadlineExceeded => "deadline_exceeded",
-        }
-    }
-}
-
 /// Why a search cursor cannot be accepted or extended.
 #[derive(Debug, thiserror::Error)]
 pub enum CursorError {
