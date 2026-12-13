@@ -18,6 +18,8 @@ pub const MAX_CURSOR_BYTES: usize = 256 * 1024;
 pub const MAX_SEEN_IDENTITIES: usize = 4096;
 /// Maximum number of catalog cursors carried between pages.
 pub const MAX_CATALOGS: usize = 128;
+/// Maximum incomplete successful pages per provider in one walk.
+pub const MAX_PROVIDER_PAGES: u16 = 128;
 
 /// Cursor data is untrusted. A caller must still check every returned hit against its scoped view.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -28,6 +30,8 @@ pub struct SearchCursor {
     failures: BTreeSet<String>,
     #[serde(default)]
     retired: BTreeMap<String, RetryableFailure>,
+    #[serde(default)]
+    pages: BTreeMap<String, u16>,
     seen: BTreeSet<ModelName>,
 }
 
@@ -35,6 +39,7 @@ pub struct SearchCursor {
 pub(crate) enum RetryableFailure {
     Unavailable,
     DeadlineExceeded,
+    PageLimit,
 }
 
 /// Why a search cursor cannot be accepted or extended.
@@ -177,6 +182,8 @@ impl SearchCursor {
         if self.catalogs.len() > MAX_CATALOGS
             || self.failures.len() > MAX_CATALOGS
             || self.retired.len() > MAX_CATALOGS
+            || self.pages.len() > MAX_CATALOGS
+            || self.pages.values().any(|count| *count >= MAX_PROVIDER_PAGES)
             || self.seen.len() > MAX_SEEN_IDENTITIES
             || self
                 .catalogs
@@ -221,6 +228,22 @@ impl SearchCursor {
     /// A successful provider page starts a fresh consecutive-failure count.
     pub(crate) fn clear_failures(&mut self, name: &str) {
         self.failures.remove(name);
+    }
+
+    /// Count incomplete successful pages across requests, retiring a provider at the bound.
+    pub(crate) fn record_page(&mut self, name: &str, complete: bool) -> bool {
+        if complete {
+            self.pages.remove(name);
+            return false;
+        }
+        let count = self.pages.entry(String::from(name)).or_default();
+        *count += 1;
+        if *count >= MAX_PROVIDER_PAGES {
+            self.pages.remove(name);
+            self.retired.insert(String::from(name), RetryableFailure::PageLimit);
+            return true;
+        }
+        false
     }
 
     /// Record one visible canonical model. Returns false if already emitted.
