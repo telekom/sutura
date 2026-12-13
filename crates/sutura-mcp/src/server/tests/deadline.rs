@@ -269,7 +269,9 @@ impl Waited {
     /// Claims 2 and 3 of the four: the third channel, and nothing of the operator's in it.
     fn answers_on_the_failure_channel(&self) {
         assert_eq!(self.answered.is_error, Some(true), "{:?}", self.answered);
-        assert!(self.answered.structured_content.is_none(), "{:?}", self.answered);
+        let structured = self.answered.structured_content.as_ref().expect("structured failure");
+        assert_eq!(structured["code"], "timeout");
+        assert_eq!(structured["retry"], "narrow_request");
         let text = text_of(&self.answered);
         assert!(
             !text.chars().any(|character| character.is_ascii_digit()),

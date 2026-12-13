@@ -37,6 +37,10 @@ enum-variant-name-threshold = 2 # default 3
 # which is noise that would hide a mistyped row. `allow-invalid` is not set, because it would
 # silence that mistyped row too. So writing the call remains the check that holds.
 disallowed-methods = [
+  # The MCP renderer supplies typed failure codes and retry guidance; direct SDK error construction
+  # skips that contract. The two method lints do not cover direct struct literals or other constructors.
+  { path = "rmcp::model::CallToolResult::error", reason = "render failures through the typed agent failure renderer" },
+  { path = "rmcp::model::CallToolResult::structured_error", reason = "render failures through the typed agent failure renderer" },
   # The obvious way to parse a catalog-authored SQL fragment, and it PANICS. `Parser::new` over an
   # empty token list hits an `expect` in the parser, which is what `""`, whitespace-only and
   # comment-only input all tokenize to - in every one of our dialects. `panic = "abort"` makes that

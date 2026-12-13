@@ -356,12 +356,12 @@ impl Failure {
             Self::UnusableBillTo { .. } => "unusable_bill_to",
             Self::TooLarge => "too_large",
             Self::RateLimited => "rate_limited",
-            Self::Timeout => "timeout",
-            Self::Internal => "internal",
-            Self::Unavailable => "unavailable",
-            Self::IdentityUnavailable => "identity_unavailable",
-            Self::IdentityNotLinked => "identity_not_linked",
-            Self::AtCapacity { .. } => "at_capacity",
+            Self::Timeout => sutura_app::agent_result::AgentFailure::Timeout.code(),
+            Self::Internal => sutura_app::agent_result::AgentFailure::Internal.code(),
+            Self::Unavailable => sutura_app::agent_result::AgentFailure::Unavailable.code(),
+            Self::IdentityUnavailable => sutura_app::agent_result::AgentFailure::IdentityUnavailable.code(),
+            Self::IdentityNotLinked => sutura_app::agent_result::AgentFailure::IdentityNotLinked.code(),
+            Self::AtCapacity { .. } => sutura_app::agent_result::AgentFailure::AtCapacity.code(),
             Self::NoRandomness => "no_randomness",
         }
     }
@@ -408,20 +408,62 @@ impl Failure {
         }
     }
 
+    const fn agent_failure(&self) -> Option<sutura_app::agent_result::AgentFailure> {
+        use sutura_app::agent_result::AgentFailure;
+        match self {
+            Self::AtCapacity { .. } => Some(AgentFailure::AtCapacity),
+            Self::Timeout => Some(AgentFailure::Timeout),
+            Self::Internal => Some(AgentFailure::Internal),
+            Self::Unavailable => Some(AgentFailure::Unavailable),
+            Self::IdentityUnavailable => Some(AgentFailure::IdentityUnavailable),
+            Self::IdentityNotLinked => Some(AgentFailure::IdentityNotLinked),
+            Self::Unauthorized
+            | Self::TokenTooLong { .. }
+            | Self::InsufficientScope { .. }
+            | Self::ToolNotEnabled { .. }
+            | Self::HostNotAllowed
+            | Self::NotAQuestion { .. }
+            | Self::UnusableBillTo { .. }
+            | Self::TooLarge
+            | Self::RateLimited
+            | Self::NoRandomness => None,
+        }
+    }
+
+    /// Inbound verification has not started an agent operation, so retain its protocol body.
+    pub(crate) fn inbound_identity_unavailable() -> Response {
+        let failure = Self::IdentityUnavailable;
+        let mut body = failure.body();
+        body.retry = None;
+        failure.respond(body)
+    }
+
+    fn respond(self, body: ProblemBody) -> Response {
+        let outcome = crate::metrics::QuestionOutcome::failed(&self);
+        let status = self.status();
+        let body = axum::Json(body);
+        let mut response = match self.retry_after() {
+            Some(seconds) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
+            None => (status, body).into_response(),
+        };
+        response.extensions_mut().insert(outcome);
+        response
+    }
+
     /// The body, as a value a test can assert on without parsing a response.
     fn body(&self) -> ProblemBody {
         ProblemBody {
             code: self.code(),
             status: self.status().as_u16(),
             detail: self.detail(),
+            retry: self.agent_failure().map(|failure| failure.retry().code()),
         }
     }
 }
 
 /// The failure body.
 ///
-/// Three fields and no more. A request identifier would belong here and there is none: nothing in
-/// this service mints one yet, and a field that is always absent is worse than no field.
+/// Retry guidance is present for shared agent failures; protocol failures omit it.
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 #[schema(as = ApiProblem)]
 pub struct ProblemBody {
@@ -433,6 +475,9 @@ pub struct ProblemBody {
     status: u16,
     /// A sentence for a person. May name the configured token-byte bound, but never token material.
     detail: String,
+    /// What an agent can safely do next, when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry: Option<&'static str>,
 }
 
 impl ProblemBody {
@@ -449,15 +494,8 @@ impl IntoResponse for Failure {
     /// promise that the next request will be answered, and a header that is sometimes a guess is
     /// worse than one that is sometimes absent.
     fn into_response(self) -> Response {
-        let outcome = crate::metrics::QuestionOutcome::failed(&self);
-        let status = self.status();
-        let body = axum::Json(self.body());
-        let mut response = match self.retry_after() {
-            Some(seconds) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
-            None => (status, body).into_response(),
-        };
-        response.extensions_mut().insert(outcome);
-        response
+        let body = self.body();
+        self.respond(body)
     }
 }
 
@@ -474,7 +512,7 @@ mod tests {
         let rendered = serde_json::to_string(&body).expect("the body serializes");
         assert_eq!(
             rendered,
-            r#"{"code":"internal","status":500,"detail":"this request could not be completed"}"#
+            r#"{"code":"internal","status":500,"detail":"this request could not be completed","retry":"unspecified"}"#
         );
     }
 

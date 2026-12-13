@@ -1,12 +1,12 @@
 diff --git a/crates/sutura-http/src/routes/v1/query.rs b/crates/sutura-http/src/routes/v1/query.rs
 --- a/crates/sutura-http/src/routes/v1/query.rs
 +++ b/crates/sutura-http/src/routes/v1/query.rs
-@@ -387,7 +387,7 @@
-         // because both are worth retrying; different code, because they are diagnosed differently.
-         SurfaceFailure::Broker { ref cause } => {
-             tracing::error!(error = %cause, chain = ?chain, "the credential broker did not answer");
--            Failure::IdentityUnavailable
-+            Failure::Unavailable
-         }
-         SurfaceFailure::NotLinked { ref cause } => {
-             tracing::warn!(error = %cause, chain = ?chain, "the caller has no linked account at the identity provider");
+@@ -435,7 +435,7 @@
+ pub(super) const fn http_failure(failure: sutura_app::agent_result::ExecutionFailure) -> Failure {
+     match failure {
+         ExecutionFailure::Unavailable => Failure::Unavailable,
+-        ExecutionFailure::IdentityUnavailable => Failure::IdentityUnavailable,
++        ExecutionFailure::IdentityUnavailable => Failure::Unavailable,
+         ExecutionFailure::IdentityNotLinked => Failure::IdentityNotLinked,
+         ExecutionFailure::Internal => Failure::Internal,
+     }

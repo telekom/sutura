@@ -53,12 +53,21 @@ where
                         result.structured_content = Some(value);
                         Ok(result)
                     }
-                    Err(_cause) => Ok(outcome::failed("this deployment could not answer")),
+                    Err(_cause) => Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal)),
                 }
             }
-            Ok(Err(cause)) if cause.is_invalid_request() => Err(super::RenderedCause::outer_only(&cause).into_error_data()),
-            Ok(Err(_cause)) => Ok(outcome::failed("this deployment could not answer")),
-            Err(_cause) => Ok(outcome::failed("this deployment could not answer")),
+            Ok(Err(cause)) => match cause.class() {
+                sutura_app::catalog_search::SearchErrorClass::InvalidRequest => {
+                    Err(super::RenderedCause::outer_only(&cause).into_error_data())
+                }
+                sutura_app::catalog_search::SearchErrorClass::Unavailable => {
+                    Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Unavailable))
+                }
+                sutura_app::catalog_search::SearchErrorClass::Internal => {
+                    Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal))
+                }
+            },
+            Err(_cause) => Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal)),
         }
     };
     tokio::time::timeout(reply.duration(), search)

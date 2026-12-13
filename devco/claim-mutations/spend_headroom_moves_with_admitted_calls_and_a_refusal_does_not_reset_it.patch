@@ -1,8 +1,7 @@
 diff --git a/crates/sutura-http/src/routes/v1/query.rs b/crates/sutura-http/src/routes/v1/query.rs
-index 1ab5cced..d84e0770 100644
 --- a/crates/sutura-http/src/routes/v1/query.rs
 +++ b/crates/sutura-http/src/routes/v1/query.rs
-@@ -329,7 +329,9 @@ pub(crate) async fn ask(
+@@ -329,7 +329,9 @@
      .await;
      let outcome = match joined {
          Ok((answered, headroom)) => {
@@ -11,5 +10,5 @@ index 1ab5cced..d84e0770 100644
 +                state.record_spend_headroom(headroom);
 +            }
              match answered {
-                 Ok(answered) => answered,
-                 Err(ref failure) => {
+                 Ok(answered) => CertifiedResult::Produced(answered),
+                 Err(ref failure) => CertifiedResult::Failed(classify_and_log(failure)),

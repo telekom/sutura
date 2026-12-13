@@ -686,6 +686,20 @@ async fn a_service_that_cannot_answer_is_an_error_and_carries_no_detail_from_the
 }
 
 #[tokio::test]
+async fn unavailable_search_reports_the_shared_failure_code() {
+    let client = connected(testing::FailingSurface::new()).await;
+    let result = client
+        .call_tool(call("search_catalog", &serde_json::json!({"limit": 10})))
+        .await
+        .expect("a failed search is a tool result");
+    assert_eq!(result.is_error, Some(true));
+    let structured = result.structured_content.as_ref().expect("structured failure");
+    assert_eq!(structured["code"], "unavailable");
+    assert_eq!(structured["retry"], "unspecified");
+    drop(client.cancel().await);
+}
+
+#[tokio::test]
 async fn a_tool_this_server_does_not_have_is_not_found_rather_than_answered() {
     // **Corrected**: this used to name `run_sql` here. `docs/adr/0013`'s tool, landing with `#129`,
     // is what made that a real capability - see `crate::tool::tests::a_tool_name_resolves_independently_of_what_the_caller_may_do`
@@ -782,7 +796,9 @@ async fn the_configured_bound_is_what_executes_at_once_and_the_next_question_is_
     assert_eq!(shed.is_error, Some(true), "{shed:?}");
     let text = text_of(&shed);
     assert!(text.contains("ask again shortly"), "{text}");
-    assert!(shed.structured_content.is_none(), "{shed:?}");
+    let structured = shed.structured_content.as_ref().expect("structured failure");
+    assert_eq!(structured["code"], "at_capacity");
+    assert_eq!(structured["retry"], "later");
     // Bounded by the admission window, which is what stops the queue in front of the bound from
     // being a second unbounded thing.
     assert!(waited >= window, "shed before its window elapsed: {waited:?}");

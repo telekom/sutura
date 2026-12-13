@@ -5,6 +5,9 @@ use std::time::Instant;
 
 use crate::catalog_search_cursor::RetryableFailure;
 
+mod provider_failure;
+pub use provider_failure::ProviderFailureReason;
+
 use sutura_domain::catalog::{
     CatalogSearch, CatalogSearchFacetCoverage, CatalogSearchPage, CatalogSearchRefusal, CatalogSearchRequest,
 };
@@ -201,9 +204,8 @@ pub fn sum_facets<'a>(
 #[derive(serde::Serialize)]
 pub struct ProviderFailure {
     catalog: String,
-    reason: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    setting: Option<&'static str>,
+    #[serde(flatten)]
+    failure: ProviderFailureReason,
 }
 
 /// Facet coverage and counts from one provider.
@@ -262,7 +264,20 @@ pub enum SearchError {
     #[error(transparent)]
     Cursor(#[from] crate::catalog_search_cursor::CursorError),
     #[error(transparent)]
+    CursorInput(crate::catalog_search_cursor::CursorError),
+    #[error(transparent)]
     Facets(#[from] FacetOverflow),
+}
+
+/// How a transport should report a search error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchErrorClass {
+    /// A malformed request belongs on the protocol's request-error channel.
+    InvalidRequest,
+    /// Search is unavailable for this snapshot.
+    Unavailable,
+    /// The deployment could not construct or process a result.
+    Internal,
 }
 
 #[derive(Default)]
@@ -324,11 +339,10 @@ fn collect_configuration_refusals(
             None,
             visible,
         )?;
-        if let Some(refusal @ CatalogSearchRefusal::FacetNotConfigured { setting, .. }) = provider.search.refusal(&request) {
+        if let Some(CatalogSearchRefusal::FacetNotConfigured { setting, .. }) = provider.search.refusal(&request) {
             failures.push(ProviderFailure {
                 catalog: provider.name().to_owned(),
-                reason: refusal.reason(),
-                setting: Some(setting),
+                failure: ProviderFailureReason::FacetNotConfigured { setting },
             });
         }
     }
@@ -377,18 +391,31 @@ fn collect_provider_results(
 }
 
 impl SearchError {
+    /// Classify each error without exposing its internal cause.
+    #[must_use]
+    pub const fn class(&self) -> SearchErrorClass {
+        match self {
+            Self::InvalidRequest
+            | Self::InvalidFilter { .. }
+            | Self::BadRequest(_)
+            | Self::CursorInput(
+                crate::catalog_search_cursor::CursorError::Invalid | crate::catalog_search_cursor::CursorError::TooLarge,
+            ) => SearchErrorClass::InvalidRequest,
+            Self::Unavailable => SearchErrorClass::Unavailable,
+            Self::Cursor(
+                crate::catalog_search_cursor::CursorError::Invalid
+                | crate::catalog_search_cursor::CursorError::TooLarge
+                | crate::catalog_search_cursor::CursorError::Entropy(_),
+            )
+            | Self::CursorInput(crate::catalog_search_cursor::CursorError::Entropy(_))
+            | Self::Facets(_) => SearchErrorClass::Internal,
+        }
+    }
+
     /// Whether the caller can correct this request or cursor.
     #[must_use]
     pub const fn is_invalid_request(&self) -> bool {
-        matches!(
-            self,
-            Self::InvalidRequest
-                | Self::InvalidFilter { .. }
-                | Self::BadRequest(_)
-                | Self::Cursor(
-                    crate::catalog_search_cursor::CursorError::Invalid | crate::catalog_search_cursor::CursorError::TooLarge
-                )
-        )
+        matches!(self.class(), SearchErrorClass::InvalidRequest)
     }
 }
 
@@ -487,7 +514,7 @@ fn search_with_precedence(
         order,
     )?;
     let mut cursor = if let Some(after) = after {
-        codec.parse(after, &binding)?
+        codec.parse(after, &binding).map_err(SearchError::CursorInput)?
     } else {
         let mut cursor = SearchCursor::default();
         cursor.set_catalogs(names.iter().cloned().map(|name| (name, None)).collect())?;
@@ -520,8 +547,7 @@ fn search_with_precedence(
         .retired()
         .map(|(name, cause)| ProviderFailure {
             catalog: String::from(name),
-            reason: cause.code(),
-            setting: None,
+            failure: cause.into(),
         })
         .collect();
     for (name, cause) in collected.failed {
@@ -530,8 +556,7 @@ fn search_with_precedence(
         }
         failed.push(ProviderFailure {
             catalog: name,
-            reason: cause.code(),
-            setting: None,
+            failure: cause.into(),
         });
     }
     let pages = collected.pages;

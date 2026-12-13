@@ -56,6 +56,7 @@ mod bounds;
 // Bounds a catalog LISTING's own size (the prompt's physical schema section, or a transport's
 // describe_catalog/CatalogBody) rather than a query answer's - `pub` because both `sutura-mcp` and
 // `sutura-http` depend on this crate and need the same selector, not a copy each.
+pub mod agent_result;
 pub mod catalog_budget;
 pub mod catalog_lookup;
 pub mod catalog_search;

@@ -685,7 +685,8 @@ mod tests {
                 "InvalidDelegation",
                 "InvalidApiGroup",
                 "InvalidPool",
-                "WorkerRefusal"
+                "WorkerRefusal",
+                "CatalogSearchRefusal"
             ]
         );
     }
@@ -741,7 +742,8 @@ mod tests {
                 "InvalidDelegation",
                 "InvalidApiGroup",
                 "InvalidPool",
-                "WorkerRefusal"
+                "WorkerRefusal",
+                "CatalogSearchRefusal"
             ]
         );
     }

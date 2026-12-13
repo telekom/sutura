@@ -382,6 +382,7 @@ async fn a_broker_that_cannot_be_reached_is_a_503_identity_unavailable() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(body.contains(r#""code":"identity_unavailable""#), "{body}");
+    assert!(body.contains(r#""retry":"later""#), "{body}");
 }
 
 #[tokio::test]

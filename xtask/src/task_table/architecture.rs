@@ -263,7 +263,7 @@ pub(crate) const TASKS: &[Task] = &[
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
             // Each snapshot names only part of each enum, so neither is a census.
-            // T6 is the sole uncovered variant; each enum declares the registry's count, held by
+            // W10 and T6 are uncovered; each enum declares the registry's count, held by
             // `refusals::falsifier_seed`.
             seeds: &[
                 (
@@ -311,12 +311,16 @@ pub(crate) const TASKS: &[Task] = &[
                     "# no entries: all three variants have test-name or snapshot evidence\n",
                 ),
                 (
+                    "crates/sutura-domain/src/catalog/search.rs",
+                    "pub enum CatalogSearchRefusal {\n    C0,\n    C1,\n}\n",
+                ),
+                (
                     "crates/example/tests/first.snap",
-                    "R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 S0 S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S57 S58 V0 V1 V2 V3 W0 W1 W2 T0 T1 T2 D0 D1 G0 P0 K0 K1\n",
+                    "R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 S0 S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S57 S58 V0 V1 V2 V3 W0 W1 W2 T0 T1 T2 D0 D1 G0 P0 K0 K1 C0\n",
                 ),
                 (
                     "crates/example/tests/second.snap",
-                    "R16 R17 R18 R19 R20 R21 R22 R23 R24 R25 R26 R27 R28 R29 R30 R31 R32 R33 R34 R35 R36 S11 S12 S13 S14 S15 S16 S17 S18 S19 S20 S21 S22 S23 S24 S25 S26 S27 S28 S29 S30 S31 S32 S33 S34 S35 S36 S37 S38 S39 S40 S41 S42 S43 S44 S45 S46 S47 S48 S49 S50 S51 S52 S53 S54 S55 S56 S59 S60 S61 V4 V5 V6 V7 V8 V9 V10 W3 W4 W5 W6 W7 W8 W9 W11 T3 T4 T5 T7 D2 D3 G1 P1 P2 K2\n",
+                    "R16 R17 R18 R19 R20 R21 R22 R23 R24 R25 R26 R27 R28 R29 R30 R31 R32 R33 R34 R35 R36 S11 S12 S13 S14 S15 S16 S17 S18 S19 S20 S21 S22 S23 S24 S25 S26 S27 S28 S29 S30 S31 S32 S33 S34 S35 S36 S37 S38 S39 S40 S41 S42 S43 S44 S45 S46 S47 S48 S49 S50 S51 S52 S53 S54 S55 S56 S59 S60 S61 V4 V5 V6 V7 V8 V9 V10 W3 W4 W5 W6 W7 W8 W9 W11 T3 T4 T5 T7 D2 D3 G1 P1 P2 K2 C1\n",
                 ),
             ],
             in_scope: Some("crates/sutura-http/src/tls.rs"),
