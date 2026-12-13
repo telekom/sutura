@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use rmcp::model::{CallToolResult, ContentBlock, ErrorData};
+use rmcp::model::{CallToolResult, ErrorData};
 use sutura_app::surface::{Surface, SurfaceFailure};
 use sutura_runtime::AtCapacity;
 
@@ -105,9 +105,7 @@ where
             Ok(listing) => listing,
             Err(error) => return Err(super::describe::malformed_names_cursor(&error)),
         };
-        let mut result = CallToolResult::success(vec![ContentBlock::text(listing.as_text())]);
-        result.structured_content = serde_json::to_value(&listing).ok();
-        return Ok(result);
+        return Ok(super::outcome::success(&listing, listing.as_text()));
     }
 
     // Canonical names take the scoped map lookup; a discovery dataset name is compared exactly
@@ -169,12 +167,7 @@ where
         metric.as_ref(),
         model_prefix,
     );
-    let mut result = CallToolResult::success(vec![ContentBlock::text(listing.as_text())]);
-    // `ok()` rather than a propagated error, for the reason `produced` gives: the content is strings,
-    // numbers and vectors, so serializing it cannot fail, and there is no `unwrap` in this workspace
-    // to say so.
-    result.structured_content = serde_json::to_value(&listing).ok();
-    Ok(result)
+    Ok(super::outcome::success(&listing, listing.as_text()))
 }
 /// The models this caller is not shown, asked on the blocking pool because a source that narrows
 /// the catalog per caller is dialled under the caller's own credential -

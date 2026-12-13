@@ -347,22 +347,30 @@ impl Failure {
 
     /// The stable machine-readable code. What a client branches on.
     pub(crate) const fn code(&self) -> &'static str {
+        self.classification().0
+    }
+
+    const fn classification(&self) -> (&'static str, Option<&'static str>) {
+        use sutura_app::agent_result::AgentFailure;
+        const fn agent_metadata(failure: AgentFailure) -> (&'static str, Option<&'static str>) {
+            (failure.code(), Some(failure.retry().code()))
+        }
         match *self {
-            Self::Unauthorized | Self::TokenTooLong { .. } => "unauthorized",
-            Self::InsufficientScope { .. } => "insufficient_scope",
-            Self::ToolNotEnabled { .. } => "tool_not_enabled",
-            Self::HostNotAllowed => "host_not_allowed",
-            Self::NotAQuestion { .. } => "not_a_question",
-            Self::UnusableBillTo { .. } => "unusable_bill_to",
-            Self::TooLarge => "too_large",
-            Self::RateLimited => "rate_limited",
-            Self::Timeout => sutura_app::agent_result::AgentFailure::Timeout.code(),
-            Self::Internal => sutura_app::agent_result::AgentFailure::Internal.code(),
-            Self::Unavailable => sutura_app::agent_result::AgentFailure::Unavailable.code(),
-            Self::IdentityUnavailable => sutura_app::agent_result::AgentFailure::IdentityUnavailable.code(),
-            Self::IdentityNotLinked => sutura_app::agent_result::AgentFailure::IdentityNotLinked.code(),
-            Self::AtCapacity { .. } => sutura_app::agent_result::AgentFailure::AtCapacity.code(),
-            Self::NoRandomness => "no_randomness",
+            Self::Unauthorized | Self::TokenTooLong { .. } => ("unauthorized", None),
+            Self::InsufficientScope { .. } => ("insufficient_scope", None),
+            Self::ToolNotEnabled { .. } => ("tool_not_enabled", None),
+            Self::HostNotAllowed => ("host_not_allowed", None),
+            Self::NotAQuestion { .. } => ("not_a_question", None),
+            Self::UnusableBillTo { .. } => ("unusable_bill_to", None),
+            Self::TooLarge => ("too_large", None),
+            Self::RateLimited => ("rate_limited", None),
+            Self::Timeout => agent_metadata(AgentFailure::Timeout),
+            Self::Internal => agent_metadata(AgentFailure::Internal),
+            Self::Unavailable => agent_metadata(AgentFailure::Unavailable),
+            Self::IdentityUnavailable => agent_metadata(AgentFailure::IdentityUnavailable),
+            Self::IdentityNotLinked => agent_metadata(AgentFailure::IdentityNotLinked),
+            Self::AtCapacity { .. } => agent_metadata(AgentFailure::AtCapacity),
+            Self::NoRandomness => ("no_randomness", None),
         }
     }
 
@@ -408,28 +416,6 @@ impl Failure {
         }
     }
 
-    const fn agent_failure(&self) -> Option<sutura_app::agent_result::AgentFailure> {
-        use sutura_app::agent_result::AgentFailure;
-        match self {
-            Self::AtCapacity { .. } => Some(AgentFailure::AtCapacity),
-            Self::Timeout => Some(AgentFailure::Timeout),
-            Self::Internal => Some(AgentFailure::Internal),
-            Self::Unavailable => Some(AgentFailure::Unavailable),
-            Self::IdentityUnavailable => Some(AgentFailure::IdentityUnavailable),
-            Self::IdentityNotLinked => Some(AgentFailure::IdentityNotLinked),
-            Self::Unauthorized
-            | Self::TokenTooLong { .. }
-            | Self::InsufficientScope { .. }
-            | Self::ToolNotEnabled { .. }
-            | Self::HostNotAllowed
-            | Self::NotAQuestion { .. }
-            | Self::UnusableBillTo { .. }
-            | Self::TooLarge
-            | Self::RateLimited
-            | Self::NoRandomness => None,
-        }
-    }
-
     /// Inbound verification has not started an agent operation, so retain its protocol body.
     pub(crate) fn inbound_identity_unavailable() -> Response {
         let failure = Self::IdentityUnavailable;
@@ -452,11 +438,12 @@ impl Failure {
 
     /// The body, as a value a test can assert on without parsing a response.
     fn body(&self) -> ProblemBody {
+        let (code, retry) = self.classification();
         ProblemBody {
-            code: self.code(),
+            code,
             status: self.status().as_u16(),
             detail: self.detail(),
-            retry: self.agent_failure().map(|failure| failure.retry().code()),
+            retry,
         }
     }
 }

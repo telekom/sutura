@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use rmcp::ErrorData;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode};
 
 use sutura_app::surface::Surface;
 
@@ -159,14 +159,11 @@ pub(super) fn empty_model_prefix() -> ErrorData {
 /// who is asking, and `Capability::DescribeCatalogStatus`'s own scope is what decides whether this
 /// caller may ask for it at all.
 ///
-/// Cannot fail: there is no argument to parse and `Surface::catalog_status` has no error case, so
-/// this returns a [`CallToolResult`] directly rather than a `Result` with no arm that is ever `Err`.
+/// There is no argument to parse. Serialization errors return a typed tool failure.
 pub(super) fn status<S>(service: &Arc<S>) -> CallToolResult
 where
     S: Surface,
 {
     let content = CatalogStatusContent::with_per_catalog(&service.catalog_status(), &service.per_catalog_status());
-    let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
-    result.structured_content = serde_json::to_value(&content).ok();
-    result
+    super::outcome::success(&content, content.as_text())
 }
