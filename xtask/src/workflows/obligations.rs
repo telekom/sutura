@@ -780,14 +780,15 @@ mod tests {
             ),
             (
                 "ci",
-                "      tested-commit: ${{ needs.classify.outputs.tested_commit }}",
-                "      tested-commit: ${{ needs.classify.outputs.green_jobs }}",
+                "          TESTED_COMMIT: ${{ steps.pr-verdict.outputs.tested_commit }}",
+                "          TESTED_COMMIT: ${{ steps.pr-verdict.outputs.green_jobs }}",
             ),
             (
                 "ci",
-                "      green-jobs: ${{ needs.classify.outputs.green_jobs }}",
-                "      green-jobs: ${{ needs.classify.outputs.tested_commit }}",
+                "          GREEN_JOBS: ${{ steps.pr-verdict.outputs.green_jobs }}",
+                "          GREEN_JOBS: ${{ steps.pr-verdict.outputs.tested_commit }}",
             ),
+            ("ci", "        run: bash nix/ci-suite-plan.sh", "        run: true"),
             (
                 "ci",
                 "name: QA checkout (${{ github.sha }})",
