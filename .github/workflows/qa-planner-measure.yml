@@ -1,0 +1,104 @@
+name: qa-planner-measure
+on:
+  push:
+    branches: [ci/qa-planner-measure]
+permissions:
+  contents: read
+jobs:
+  classify-cold:
+    runs-on: rust-mcp-16core
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: bc71c964cf34bc7dcefbb55dfa533446973ec9e4
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: $/.github/actions/reclaim-disk
+        with:
+          minimum-gb: "25"
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+        with:
+          extra_nix_config: |
+            fallback = true
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+
+      - name: Time the pinned Nix apps
+        id: measure
+        run: |
+          set -euo pipefail
+          time nix run .#classify -- --since "$(git rev-parse HEAD^)"
+  plan-cold:
+    needs: [classify-cold]
+    outputs:
+      suite-plan: ${{ steps.measure.outputs.suite-plan }}
+    runs-on: rust-mcp-16core
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: bc71c964cf34bc7dcefbb55dfa533446973ec9e4
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: $/.github/actions/reclaim-disk
+        with:
+          minimum-gb: "25"
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+        with:
+          extra_nix_config: |
+            fallback = true
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+
+      - name: Time the pinned Nix apps
+        id: measure
+        run: |
+          set -euo pipefail
+          time nix run .#ci-suites -- --pr "$(git rev-parse HEAD^)"
+  classify-and-plan:
+    outputs:
+      suite-plan: ${{ steps.measure.outputs.suite-plan }}
+    runs-on: rust-mcp-16core
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: bc71c964cf34bc7dcefbb55dfa533446973ec9e4
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: $/.github/actions/reclaim-disk
+        with:
+          minimum-gb: "25"
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+        with:
+          extra_nix_config: |
+            fallback = true
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+
+      - name: Time the pinned Nix apps
+        id: measure
+        run: |
+          set -euo pipefail
+          time nix run .#classify -- --since "$(git rev-parse HEAD^)"
+          time nix run .#ci-suites -- --pr "$(git rev-parse HEAD^)"
+  compare:
+    needs: [plan-cold, classify-and-plan]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare suite plans
+        env:
+          COLD: ${{ needs.plan-cold.outputs.suite-plan }}
+          WARM: ${{ needs.classify-and-plan.outputs.suite-plan }}
+        run: |
+          set -eu
+          test -n "$COLD"
+          test "$COLD" = "$WARM"
+          jq -c '{count, selected}' <<< "$WARM"
