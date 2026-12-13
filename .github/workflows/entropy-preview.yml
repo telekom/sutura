@@ -32,7 +32,10 @@ jobs:
           git diff --exit-code 0838b45b800c727feb4514a21f7527094eaead92 HEAD -- . ':!.github/workflows/entropy-preview.yml' ':!nix/entropy-preview.sh'
           sed -i '/^      features = \[ "bigquery"/s/"distributed"/"distributed" "entropy"/' nix/shipped.nix
           grep -q '^      features = .*"entropy"' nix/shipped.nix
-          nix build .#oci-x86_64-unknown-linux-musl -L -o "$RUNNER_TEMP/entropy-oci"
+          # Reuse the packaged host-driver defaults for this native Linux preview.
+          sed -i '/^    if !pkgs.stdenv.hostPlatform.isDarwin then tool$/d; s/^    else tool \/\/ {$/    tool \/\/ {/' nix/shipped.nix
+          grep -q '^    tool // {$' nix/shipped.nix
+          nix build .#oci -L -o "$RUNNER_TEMP/entropy-oci"
           "$RUNNER_TEMP/entropy-oci" | gzip -c > entropy-preview.tar.gz
           docker load -i entropy-preview.tar.gz
           test "$(docker image inspect sutura:latest --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
