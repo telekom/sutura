@@ -94,19 +94,19 @@ pub enum RawContent {
     Refusal { code: &'static str, detail: String },
 }
 
-impl From<&RawOutcome> for RawContent {
-    fn from(outcome: &RawOutcome) -> Self {
-        match *outcome {
+impl From<RawOutcome> for RawContent {
+    fn from(outcome: RawOutcome) -> Self {
+        match outcome {
             RawOutcome::Rows {
-                ref columns,
-                ref rows,
-                ref executed_as,
+                columns,
+                rows,
+                executed_as,
             } => Self::Rows {
-                columns: columns.clone(),
-                rows: rows.clone(),
+                columns,
+                rows,
                 executed_as: executed_as.as_ref().map_or_default(super::legs),
             },
-            RawOutcome::Refusal { ref reason } => Self::Refusal {
+            RawOutcome::Refusal { reason } => Self::Refusal {
                 code: reason.code(),
                 detail: reason.to_string(),
             },
@@ -214,11 +214,20 @@ mod tests {
 
     #[test]
     fn a_raw_answer_shares_no_discriminant_or_field_with_a_certified_one() {
-        let content = RawContent::from(&RawOutcome::Rows {
-            columns: vec![String::from("n")],
-            rows: vec![vec![String::from("1")]],
+        let columns = vec![String::from("n")];
+        let rows = vec![vec![String::from("1")]];
+        let columns_ptr = columns.as_ptr();
+        let rows_ptr = rows.as_ptr();
+        let content = RawContent::from(RawOutcome::Rows {
+            columns,
+            rows,
             executed_as: None,
         });
+        assert!(matches!(&content, RawContent::Rows { .. }));
+        if let RawContent::Rows { columns, rows, .. } = &content {
+            assert_eq!(columns.as_ptr(), columns_ptr);
+            assert_eq!(rows.as_ptr(), rows_ptr);
+        }
         let rendered = serde_json::to_string(&content).expect("a raw content serializes");
         assert!(rendered.contains(r#""outcome":"raw_rows""#), "{rendered}");
         assert!(!rendered.contains(r#""outcome":"answer""#), "{rendered}");
@@ -229,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_refusal_serializes_with_its_code_and_no_caller_text() {
-        let content = RawContent::from(&RawOutcome::Refusal {
+        let content = RawContent::from(RawOutcome::Refusal {
             reason: RawRefusalReason::TooManyRows { limit: 10_000 },
         });
         let rendered = serde_json::to_string(&content).expect("a raw refusal serializes");
@@ -242,12 +251,12 @@ mod tests {
     /// structured discriminant a client would have to parse to notice.
     #[test]
     fn the_text_block_names_the_untrusted_boundary_on_both_rows_and_a_refusal() {
-        let rows = RawContent::from(&RawOutcome::Rows {
+        let rows = RawContent::from(RawOutcome::Rows {
             columns: vec![String::from("n")],
             rows: vec![vec![String::from("1")]],
             executed_as: None,
         });
-        let refusal = RawContent::from(&RawOutcome::Refusal {
+        let refusal = RawContent::from(RawOutcome::Refusal {
             reason: RawRefusalReason::StatementFailed,
         });
         for text in [rows.as_text(), refusal.as_text()] {

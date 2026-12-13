@@ -95,6 +95,7 @@ use crate::repo;
 // keep true, and this module's own header is about what one such disagreement already cost.
 pub(crate) mod attributes;
 mod base;
+mod base_members;
 mod claim;
 mod coverage;
 mod declared;
@@ -196,13 +197,9 @@ fn prove(
     // workspace member with no targets - cargo refuses before the compiler and the gate had no
     // verdict to give any branch that adds a crate (`membership`, #936).
     //
-    // ONE WITHDRAWAL PER ATTEMPT, keyed on what that attempt keeps at HEAD. The first keeps the
-    // held-back files AND the test files, so a new crate carrying either stays whole; the retry
-    // keeps only the test files, which are never reverted at all - the proof needs them present -
-    // so a provable test inside the new crate keeps the crate in the workspace on both attempts.
-    // Withdrawing it there would leave that test in a directory cargo no longer reads, and nextest
-    // failing an empty filterset is a red about this partition rather than about the change.
-    // The retry also takes every changed manifest and lockfile to base: `membership::Membership::attempts`.
+    // The first attempt keeps held files and test files. The retry also restores changed manifests
+    // and lockfiles, which can remove a new workspace package even while its test file remains.
+    // Its selectors may leave the retry only with named no-base exemptions; they remain unmeasured.
     let Ok([reverting, holding]) = membership::Membership::of(root, base, &separable.build_inputs)
         .map(|membership| membership.attempts(separable))
         .map_err(GitFailed::refuse)
@@ -347,21 +344,36 @@ fn reconstruct_and_run(
             eprintln!("xtask test-causality: {e}");
             return Verdict::Fail;
         }
-        let (retry_ok, retry_out) = cargo_test(wt, target, scope.only, Tree::Reconstructed);
-        return report_base_scoped(
-            &classify_base(
-                &retry_out,
-                retry_ok,
-                scoped.tests(),
-                scope.moved,
-                scope.reverted.attempt(true),
-            ),
+        let selection = base_members::read(wt).and_then(|members| scoped.for_base(&members, scope.exemptions));
+        let (retry_scope, omitted) = match selection {
+            Ok(selection) => selection,
+            Err(why) => {
+                eprintln!("xtask test-causality: FAILED - cannot construct the base retry scope: {why}");
+                return Verdict::Fail;
+            }
+        };
+        let Some(retry_coverage) = scope.coverage.without_base(&omitted) else {
+            eprintln!("xtask test-causality: FAILED - omitted base selectors exceed the measured scope");
+            return Verdict::Fail;
+        };
+        let retry_filter = retry_scope.filterset();
+        println!("  base retry filter: {retry_filter}");
+        let (retry_ok, retry_out) = cargo_test(wt, target, &retry_filter, Tree::Reconstructed);
+        let outcome = classify_base(
             &retry_out,
-            true,
-            scope.coverage,
+            retry_ok,
+            retry_scope.tests(),
             scope.moved,
             scope.reverted.attempt(true),
-            scoped.tests(),
+        );
+        return report_base_scoped(
+            &outcome,
+            &retry_out,
+            true,
+            &retry_coverage,
+            scope.moved,
+            scope.reverted.attempt(true),
+            retry_scope.tests(),
             scope.exemptions,
         );
     }
