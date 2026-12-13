@@ -151,5 +151,9 @@ harness = false
 name = "federated_answer"
 harness = false
 
+[[bench]]
+name = "visibility"
+harness = false
+
 [lints]
 workspace = true
