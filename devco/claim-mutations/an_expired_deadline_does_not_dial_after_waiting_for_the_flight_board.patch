@@ -1,0 +1,28 @@
+diff --git a/crates/sutura-app/src/visibility.rs b/crates/sutura-app/src/visibility.rs
+index 922f45c4a..8a622c561 100644
+--- a/crates/sutura-app/src/visibility.rs
++++ b/crates/sutura-app/src/visibility.rs
+@@ -326,11 +326,6 @@ impl CatalogVisibility {
+     {
+         let chain = context.chain();
+         loop {
+-            if deadline.remaining_at(Instant::now()).is_none() {
+-                return Err(SurfaceFailure::Warehouse {
+-                    cause: ErasedCause::from("catalog visibility did not start inside this request's deadline"),
+-                });
+-            }
+             let (flight, leads) = self.boarded(chain);
+             if leads {
+                 let _leading = Leading {
+@@ -395,11 +390,6 @@ impl CatalogVisibility {
+         let mut every_source_granted = true;
+         for (source, listing) in &self.listings {
+             let requested = SourceSet::of(source.clone());
+-            if deadline.remaining_at(Instant::now()).is_none() {
+-                return Err(SurfaceFailure::Warehouse {
+-                    cause: ErasedCause::from("catalog visibility did not start inside this request's deadline"),
+-                });
+-            }
+             let minted = broker.mint(context, &requested).map_err(|cause| {
+                 let failure = broker_failure(Box::new(cause));
+                 if matches!(failure, SurfaceFailure::NotLinked { .. }) {

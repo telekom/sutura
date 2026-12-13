@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-app/src/visibility.rs b/crates/sutura-app/src/visibility.rs
+index 922f45c4a..b4aad2d13 100644
+--- a/crates/sutura-app/src/visibility.rs
++++ b/crates/sutura-app/src/visibility.rs
+@@ -339,7 +339,7 @@ impl CatalogVisibility {
+                     flight: Arc::clone(&flight),
+                 };
+                 let result = match self.cached(chain) {
+-                    Ok(Some(tables)) => Ok(tables),
++                    Ok(Some(_tables)) => Ok(Arc::new(Listings::new())),
+                     Ok(None) => self.list(broker, warehouses, context, deadline),
+                     Err(failure) => Err(failure),
+                 };

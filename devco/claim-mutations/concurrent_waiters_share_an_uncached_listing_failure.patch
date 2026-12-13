@@ -1,0 +1,15 @@
+diff --git a/crates/sutura-app/src/visibility.rs b/crates/sutura-app/src/visibility.rs
+index 922f45c4a..4579b3a76 100644
+--- a/crates/sutura-app/src/visibility.rs
++++ b/crates/sutura-app/src/visibility.rs
+@@ -343,7 +343,9 @@ impl CatalogVisibility {
+                     Ok(None) => self.list(broker, warehouses, context, deadline),
+                     Err(failure) => Err(failure),
+                 };
+-                flight.complete(result.as_ref().map(Arc::clone).map_err(SharedFailure::of));
++                if result.is_ok() {
++                    flight.complete(result.as_ref().map(Arc::clone).map_err(SharedFailure::of));
++                }
+                 return result;
+             }
+             if !flight.landed_within(deadline.remaining_at(Instant::now()).unwrap_or_default()) {
