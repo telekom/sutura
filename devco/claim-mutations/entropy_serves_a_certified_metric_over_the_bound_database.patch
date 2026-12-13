@@ -1,0 +1,14 @@
+Claim-Cell-File: crates/sutura-cli/tests/served/entropy.rs
+diff --git a/crates/sutura-catalog-entropy/src/catalog.rs b/crates/sutura-catalog-entropy/src/catalog.rs
+index 91aa4d020..75d40bb00 100644
+--- a/crates/sutura-catalog-entropy/src/catalog.rs
++++ b/crates/sutura-catalog-entropy/src/catalog.rs
+@@ -284,7 +284,7 @@ impl EntropyCatalog {
+                 }
+             }
+         }
+-        for contract in snapshot.unreferenced_contracts().values() {
++        for contract in snapshot.unreferenced_contracts().values().take(0) {
+             for schema in contract.schema() {
+                 if ModelName::parse(schema.name()).is_ok_and(|name| names.contains(&name)) {
+                     bump(counts, "duplicate_unreferenced_model");

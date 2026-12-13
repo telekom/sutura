@@ -1,0 +1,16 @@
+Claim-Cell-File: crates/sutura-catalog-entropy/src/http/tests.rs
+diff --git a/crates/sutura-catalog-entropy/src/http.rs b/crates/sutura-catalog-entropy/src/http.rs
+index d892d38f4..c0c25fc33 100644
+--- a/crates/sutura-catalog-entropy/src/http.rs
++++ b/crates/sutura-catalog-entropy/src/http.rs
+@@ -144,7 +144,9 @@ impl Reader {
+                     contracts.insert(contract_id.to_owned(), contract);
+                 }
+             }
+-            products.push(product);
++            if products.is_empty() {
++                products.push(product);
++            }
+         }
+         let unreferenced_contracts = read.unreferenced_contracts(&contracts)?;
+         Ok(Snapshot {
