@@ -7,7 +7,15 @@ fixture_dir=
 source <(sed '/^nix shell /,$d' nix/entropy-live.sh)
 : "${fixture_dir:?the live venue did not initialize a fixture directory}"
 preview_container=
-trap 'if [ -n "$preview_container" ]; then docker rm -f "$preview_container" >/dev/null || true; fi; cleanup' EXIT
+finish() {
+  local status=$?
+  if [ -n "$preview_container" ]; then
+    if [ "$status" -ne 0 ]; then docker logs "$preview_container" >&2 || true; fi
+    docker rm -f "$preview_container" >/dev/null || true
+  fi
+  cleanup
+}
+trap finish EXIT
 
 nix shell --inputs-from . nixpkgs#duckdb --command duckdb "$fixture_dir/warehouse.duckdb" \
   -c "CREATE TABLE fct_subscription_monthly AS SELECT DATE '2026-06-01' AS month, 202121 AS mrr_cents, 'active' AS status;"
@@ -48,16 +56,20 @@ preview_container=$(docker run --detach --network host --user 65532:65532 \
 
 for attempt in $(seq 1 60); do
   if curl --silent --fail --max-time 2 http://127.0.0.1:18765/health >/dev/null; then break; fi
-  if [ "$attempt" -eq 60 ]; then docker logs "$preview_container"; exit 1; fi
+  if [ "$attempt" -eq 60 ]; then exit 1; fi
   sleep 1
 done
 get_preview() {
   curl --silent --show-error --fail-with-body --max-time 15 \
     --config <(printf 'header = "Authorization: Bearer %s"\n' "$preview_token") "$@"
 }
-get_preview -H 'Content-Type: application/json' \
+query_reply="$fixture_dir/query.json"
+if ! get_preview -H 'Content-Type: application/json' \
   --data '{"metrics":["recurring_revenue"],"grain":"month","range":{"start":"2026-06-01","end":"2026-07-01"}}' \
-  http://127.0.0.1:18765/v1/query |
-  jq -e '.rows == [["2026-06-01","202121"]]'
+  http://127.0.0.1:18765/v1/query > "$query_reply"; then
+  cat "$query_reply" >&2
+  exit 1
+fi
+jq -e '.rows == [["2026-06-01","202121"]]' "$query_reply"
 get_preview 'http://127.0.0.1:18765/v1/catalog?model=standalone_orders' |
   jq -e '.discovery_model.dataset == "standalone_orders" and .discovery_model.columns[0].name == "order_id"'
