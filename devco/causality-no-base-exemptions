@@ -14,11 +14,11 @@ every_corpus_question_has_one_fresh_child_outcome_in_each_topology # #[cfg(targe
 a_result_over_the_byte_budget_is_refused_before_the_second_fetch # names the streamed-batch read (batches.rs, declared in lib.rs) the base lacks; the base run reverts lib.rs, so the module is not compiled there
 a_spent_deadline_between_fetches_stops_the_read # names the streamed-batch read (batches.rs, declared in lib.rs) the base lacks; the base run reverts lib.rs, so the module is not compiled there
 a_standalone_contract_is_discovered_as_metadata_without_using_its_server # crates/sutura-catalog-entropy does not exist on main merge-base
+entropy_serves_a_certified_metric_over_the_bound_database # crates/sutura-cli/tests/served.rs at base has no Entropy module declaration; its feature-gated served test is absent
 shared_metric_document_preserves_filters_terms_and_relationship_chains # the domain metric_document module is absent on main merge-base and cannot declare decoder coverage there
 a_contract_without_a_server_is_discovered_without_a_source_binding # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_with_no_matching_source_is_discovered_and_counted_once # crates/sutura-catalog-entropy does not exist on main merge-base
 a_product_port_without_a_contract_is_counted_and_does_not_hide_other_catalog_models # crates/sutura-catalog-entropy does not exist on main merge-base
-an_entropy_catalog_can_load_without_source_bindings_for_metadata_discovery # Entropy settings support does not exist on main merge-base
 product_details_resolve_a_shared_contract_once_on_the_configured_origin # crates/sutura-catalog-entropy does not exist on main merge-base
 a_port_selects_one_contract_server_and_refuses_a_conflict # crates/sutura-catalog-entropy does not exist on main merge-base
 the_next_relation_controls_continuation # crates/sutura-catalog-entropy does not exist on main merge-base

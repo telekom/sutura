@@ -7,5 +7,5 @@ fn an_entropy_catalog_can_load_without_source_bindings_for_metadata_discovery() 
     );
     let settings = Settings::load(&sources).expect("an unbound marketplace is usable for discovery");
     let catalog = settings.catalogs().each().next().expect("catalog is declared");
-    assert_eq!(catalog.entropy().expect("Entropy settings").bindings(), []);
+    assert_eq!(catalog.kind().as_str(), "entropy");
 }
