@@ -26,7 +26,9 @@ updates:
 
   - package-ecosystem: cargo
     # Both locks, so a bump reaches the fuzz workspace too. `cargo xtask check-lock-coverage`
-    # fails on a Cargo.lock in the tree that no entry here covers.
+    # fails on a Cargo.lock in the tree that no entry here covers. Dependabot resolves the
+    # directories independently. The trusted maintenance workflow reconciles signed lock-only
+    # updates before the ordinary checks run again on the resulting head.
     directories: ["/", "/fuzz"]
     schedule:
       interval: weekly
