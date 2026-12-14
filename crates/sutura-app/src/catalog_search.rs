@@ -5,8 +5,13 @@ use std::time::Instant;
 
 use crate::catalog_search_cursor::RetryableFailure;
 
+mod filter_refusal;
 mod preflight;
 mod provider_failure;
+pub(super) use filter_refusal::canonical_filter_value;
+#[cfg(test)]
+use filter_refusal::retain_valid_filter_refusals;
+use filter_refusal::{active_provider_requests, append_inactive_filter_refusals, retain_valid_filter_refusals_with_failures};
 
 use preflight::{collect_configuration_refusals, collect_known_filter_values, visible_for};
 pub use provider_failure::ProviderFailureReason;
@@ -287,6 +292,7 @@ pub enum SearchErrorClass {
 struct CollectedSearchResults {
     pages: Vec<(String, CatalogSearchPage)>,
     failed: Vec<(String, RetryableFailure)>,
+    filter_refusals: Vec<InvalidFilterRefusal>,
 }
 
 struct KnownFilterValues {
@@ -296,7 +302,7 @@ struct KnownFilterValues {
 
 fn collect_provider_results(
     results: Vec<(String, ProviderResult)>,
-    known_values: KnownFilterValues,
+    known_values: &KnownFilterValues,
     request: &CatalogSearchRequest,
     active: &mut std::collections::BTreeMap<String, Option<String>>,
 ) -> Result<CollectedSearchResults, SearchError> {
@@ -324,9 +330,9 @@ fn collect_provider_results(
             },
         }
     }
-    retain_valid_filter_refusals(
+    collected.filter_refusals = retain_valid_filter_refusals_with_failures(
         invalid_filters,
-        known_values.values,
+        &known_values.values,
         known_values.authoritative,
         request,
         active,
@@ -469,22 +475,12 @@ fn search_with_precedence(
     if active.keys().any(|name| !names.contains(name)) {
         return Err(SearchError::InvalidRequest);
     }
-    let mut requests = Vec::new();
-    for provider in &providers {
-        if let Some(after) = active.get(provider.name()) {
-            let request = CatalogSearchRequest::new(
-                scoped_request.query().map(String::from),
-                scoped_request.filters().clone(),
-                scoped_request.limit(),
-                after.clone(),
-                visible_for(&provider_visibility, provider.name()).to_vec(),
-            )?;
-            requests.push((*provider, request));
-        }
-    }
+    let requests = active_provider_requests(&providers, &provider_visibility, &scoped_request, &active)?;
     let known_values = collect_known_filter_values(&providers, &scoped_request, &provider_visibility)?;
     let configuration_refusals = collect_configuration_refusals(&providers, &scoped_request, &provider_visibility)?;
-    let collected = collect_provider_results(fan_out(&requests, deadline), known_values, request, &mut active)?;
+    let mut results = fan_out(&requests, deadline);
+    append_inactive_filter_refusals(&providers, &provider_visibility, &scoped_request, &mut results)?;
+    let collected = collect_provider_results(results, &known_values, request, &mut active)?;
     for (name, page) in &collected.pages {
         cursor.clear_failures(name);
         if cursor.record_page(name, page.complete()) {
@@ -498,6 +494,15 @@ fn search_with_precedence(
             failure: cause.into(),
         })
         .collect();
+    failed.extend(
+        collected
+            .filter_refusals
+            .into_iter()
+            .map(|(name, field, allowed_values)| ProviderFailure {
+                catalog: name,
+                failure: ProviderFailureReason::InvalidFilter { field, allowed_values },
+            }),
+    );
     for (name, cause) in collected.failed {
         if active.contains_key(&name) && cursor.record_failure(&name, cause) {
             active.remove(&name);
@@ -575,60 +580,6 @@ fn search_with_precedence(
         not_loaded,
         after,
     })
-}
-
-fn retain_valid_filter_refusals(
-    refusals: Vec<InvalidFilterRefusal>,
-    known_values: std::collections::BTreeSet<String>,
-    authoritative: bool,
-    request: &CatalogSearchRequest,
-    active: &mut std::collections::BTreeMap<String, Option<String>>,
-    pages: &mut Vec<(String, CatalogSearchPage)>,
-) -> Result<(), SearchError> {
-    if refusals.is_empty() {
-        return Ok(());
-    }
-    let field = refusals
-        .first()
-        .map(|(_, field, _)| *field)
-        .ok_or(SearchError::InvalidRequest)?;
-    let mut allowed: std::collections::BTreeSet<_> = known_values;
-    allowed.extend(
-        refusals
-            .iter()
-            .flat_map(|(_, _, values)| values.iter().map(|value| canonical_filter_value(field, value).to_owned())),
-    );
-    let requested = match field {
-        "platform" => request.filters().platform(),
-        _ => None,
-    };
-    if authoritative && requested.is_none_or(|value| !allowed.contains(canonical_filter_value(field, value))) {
-        return Err(SearchError::InvalidFilter {
-            field,
-            allowed_values: allowed.into_iter().take(32).collect(),
-        });
-    }
-    for (name, _, _) in refusals {
-        active.remove(&name);
-        pages.push((
-            name,
-            CatalogSearchPage::new(
-                Vec::new(),
-                sutura_domain::catalog::CatalogSearchFacetCounts::default(),
-                None,
-                true,
-                0,
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn canonical_filter_value<'a>(field: &str, value: &'a str) -> &'a str {
-    match field {
-        "platform" => value.strip_prefix("urn:li:dataPlatform:").unwrap_or(value),
-        _ => value,
-    }
 }
 
 /// Providers and ownership captured with one pinned snapshot.
