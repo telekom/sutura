@@ -48,6 +48,43 @@ fn a_zero_hit_provider_does_not_cancel_a_platform_known_by_another_provider() {
 }
 
 #[test]
+fn an_unsupported_inventory_does_not_veto_a_mixed_provider_filter() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let request = CatalogSearchRequest::new(
+        None,
+        CatalogSearchFilter::new(None, Some("markdown".into()), None, None),
+        10,
+        None,
+        vec![sutura_domain::model::ModelName::parse("visible").unwrap()],
+    )
+    .unwrap();
+    let mut active = BTreeMap::from([
+        (String::from("datahub"), Some(String::from("next"))),
+        (String::from("local"), Some(String::from("next-local"))),
+    ]);
+    let mut pages = Vec::new();
+    super::super::retain_valid_filter_refusals(
+        vec![(String::from("datahub"), "platform", vec![String::from("hive")])],
+        BTreeSet::new(),
+        false,
+        &request,
+        &mut active,
+        &mut pages,
+    )
+    .unwrap();
+
+    assert_eq!(
+        active,
+        BTreeMap::from([(String::from("local"), Some(String::from("next-local")))])
+    );
+    assert!(
+        pages.is_empty(),
+        "the unresolved refusal cannot contribute a successful empty page"
+    );
+}
+
+#[test]
 fn unsupported_filter_refusals_do_not_become_complete_empty_pages() {
     use std::collections::{BTreeMap, BTreeSet};
     use sutura_domain::catalog::{CatalogSearchFacet, CatalogSearchFilter, CatalogSearchRequest, CatalogSearchSubtype};
