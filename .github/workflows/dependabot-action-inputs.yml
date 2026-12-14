@@ -1,4 +1,4 @@
-# Refresh the generated action-input record and slide npm hash Dependabot cannot write.
+# Refresh generated dependency inputs and reconcile Cargo locks for Dependabot.
 # Provision a dedicated App with repository contents:write in the dependabot-maintenance
 # environment as DEPENDABOT_APP_CLIENT_ID and DEPENDABOT_APP_PRIVATE_KEY. Its push starts the
 # ordinary pull_request checks; GITHUB_TOKEN does not provide unattended reruns.
@@ -13,6 +13,8 @@ on:
       - "slides/2026-introducing-sutura/package.json"
       - "slides/2026-introducing-sutura/package-lock.json"
       - "nix/slides.nix"
+      - "Cargo.lock"
+      - "fuzz/Cargo.lock"
 
 permissions:
   contents: read
@@ -65,6 +67,7 @@ jobs:
           fi
           [[ "$head" =~ ^[0-9a-f]{40}$ ]]
           git fetch --no-tags origin "$head"
+          test "$head" = "$EXPECTED_HEAD"
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[] | [.status, .filename] | @tsv' > "$RUNNER_TEMP/pr-files"
           while IFS=$'\t' read -r status path; do
@@ -233,3 +236,89 @@ jobs:
                fileChanges:{additions:[{path:"nix/slides.nix",contents:($record|@base64)}]}}}}' \
             > "$RUNNER_TEMP/npm-commit.json"
           gh api graphql --input "$RUNNER_TEMP/npm-commit.json"
+
+  refresh-cargo:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/cargo/') &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dependabot-maintenance
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+        with:
+          extra_nix_config: |
+            fallback = true
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+
+      - name: Reconcile a signed Dependabot commit with trusted manifests
+        id: locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)" = "$EXPECTED_HEAD" || exit 0
+          commit="$RUNNER_TEMP/cargo-commit-info.json"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$EXPECTED_HEAD" > "$commit"
+          # App and human follow-up commits do not trigger reconciliation again.
+          jq -e '.author.login == "dependabot[bot]"' "$commit" >/dev/null || exit 0
+          jq -e --arg head "$EXPECTED_HEAD" '.sha == $head and .committer.login == "web-flow" and .commit.verification.verified == true and (.parents | length == 1)' "$commit" >/dev/null
+          git fetch --no-tags origin "$EXPECTED_HEAD"
+          git merge-base --is-ancestor "$EXPECTED_HEAD^" HEAD
+          python3 -I devco/dependabot_cargo.py "$EXPECTED_HEAD" >> "$GITHUB_OUTPUT"
+
+      - name: Require the dedicated maintenance credential for changed locks
+        if: steps.locks.outputs.changed == 'true'
+        env:
+          APP_ID: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
+          APP_KEY: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+        run: |
+          set -eu
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo '::error::configure the dedicated Dependabot App in dependabot-maintenance'
+            exit 1
+          fi
+
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        if: steps.locks.outputs.changed == 'true'
+        with:
+          client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit only the reconciled locks on the exact PR head
+        if: steps.locks.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$HEAD_REF" \
+            --arg head "$EXPECTED_HEAD" \
+            --rawfile root Cargo.lock \
+            --rawfile fuzz fuzz/Cargo.lock '
+            {query:"mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}",
+             variables:{input:{branch:{repositoryNameWithOwner:$repo,branchName:$branch},
+               expectedHeadOid:$head,message:{headline:"build(deps): reconcile Cargo locks"},
+               fileChanges:{additions:[
+                 {path:"Cargo.lock",contents:($root|@base64)},
+                 {path:"fuzz/Cargo.lock",contents:($fuzz|@base64)}
+               ]}}}}' > "$RUNNER_TEMP/cargo-commit.json"
+          gh api graphql --input "$RUNNER_TEMP/cargo-commit.json"

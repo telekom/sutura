@@ -26,7 +26,9 @@ updates:
 
   - package-ecosystem: cargo
     # Both locks, so a bump reaches the fuzz workspace too. `cargo xtask check-lock-coverage`
-    # fails on a Cargo.lock in the tree that no entry here covers.
+    # fails on a Cargo.lock in the tree that no entry here covers. Dependabot resolves the
+    # directories independently. The trusted maintenance workflow reconciles signed lock-only
+    # updates before the ordinary checks run again on the resulting head.
     directories: ["/", "/fuzz"]
     schedule:
       interval: weekly
@@ -35,6 +37,13 @@ updates:
     commit-message:
       prefix: "build"
     labels: []
+    ignore:
+      # Remove when the rustls provider migration passes the shipped checks.
+      - dependency-name: ureq
+        versions: ["3.6.0"]
+      # Remove when the MCP service teardown is compatible with the new SDK.
+      - dependency-name: rmcp
+        versions: ["3.14.0"]
     groups:
       # One PR for a patch sweep rather than five. A minor or major bump stays separate,
       # because that is the one worth reading. Groups are first-match ("If a dependency matches
