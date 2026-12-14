@@ -37,6 +37,13 @@ updates:
     commit-message:
       prefix: "build"
     labels: []
+    ignore:
+      # Remove when the rustls provider migration passes the shipped checks.
+      - dependency-name: ureq
+        versions: ["3.6.0"]
+      # Remove when the MCP service teardown is compatible with the new SDK.
+      - dependency-name: rmcp
+        versions: ["3.14.0"]
     groups:
       # One PR for a patch sweep rather than five. A minor or major bump stays separate,
       # because that is the one worth reading. Groups are first-match ("If a dependency matches
