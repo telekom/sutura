@@ -125,20 +125,6 @@ fn unsupported_filter_refusals_do_not_become_complete_empty_pages() {
     }
 }
 
-struct InvalidPlatform;
-
-impl CatalogSearch for InvalidPlatform {
-    type Error = std::io::Error;
-
-    fn refusal(&self, _request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal> {
-        Some(CatalogSearchRefusal::invalid_filter("platform", [String::from("oracle")]))
-    }
-
-    fn search(&self, _request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
-        Err(std::io::Error::other("refusal should stop provider search"))
-    }
-}
-
 #[test]
 fn federated_platform_refusal_remains_partial_across_healthy_provider_pages() {
     use crate::catalog_search_cursor::CursorCodec;
@@ -150,6 +136,20 @@ fn federated_platform_refusal_remains_partial_across_healthy_provider_pages() {
     use sutura_domain::model::{ModelName, QualifiedTable, SourceName};
     use sutura_domain::pinned::view::ScopedView;
     use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
+
+    struct InvalidPlatform;
+
+    impl CatalogSearch for InvalidPlatform {
+        type Error = std::io::Error;
+
+        fn refusal(&self, _request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal> {
+            Some(CatalogSearchRefusal::invalid_filter("platform", [String::from("oracle")]))
+        }
+
+        fn search(&self, _request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
+            Err(std::io::Error::other("refusal should stop provider search"))
+        }
+    }
 
     let source = SourceName::parse("metadata").expect("source");
     let models: Vec<_> = ["refused", "a", "b"]
