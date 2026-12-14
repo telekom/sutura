@@ -26,7 +26,7 @@ datafusion-federation = { workspace = true }
 # variant, and without its own `parquet` it misses the one that feature adds and does not compile. It
 # turns on `datafusion/unicode_expressions` wherever it is compiled. VENDORED: the published 4.0.0 plus
 # the call authorization hook the task grant is asked through; `VENDOR.md` says when it goes back.
-datafusion-distributed = { path = "../../vendor/datafusion-distributed", version = "4.0.0", default-features = false, features = [
+datafusion-distributed = { path = "../../vendor/datafusion-distributed", version = "6.0.0", default-features = false, features = [
   "grpc",
   "parquet",
 ], optional = true }
@@ -53,7 +53,7 @@ tracing = { workspace = true, optional = true }
 # The codec a question's final stage carries its federated row ceiling across a link in, and the
 # one a source-reading task's leaf carries its schema in as `datafusion-proto`'s own `Schema`
 # message. Already in the graph through `datafusion-distributed`'s own decode route.
-datafusion-proto = { version = "55.1.0", default-features = false, optional = true }
+datafusion-proto = { version = "56.0.0", default-features = false, optional = true }
 # `Message::decode`/`encode_to_vec` for that `Schema` message, and `derive` for the messages a dealt
 # leg's feed and its declaration are (`combine::across::fed`). Already in the graph through
 # `datafusion-proto`.
@@ -112,10 +112,10 @@ http-body = "1"
 # The generated protobuf shapes `combine::tests::across::physical_nodes` and `::decode` encode a
 # malformed Explain, Unnest, Filter, CsvScan, ParquetScan or Empty stage from. Already in the graph
 # through `datafusion-distributed`'s decode route.
-datafusion-proto = { version = "55.1.0", default-features = false }
+datafusion-proto = { version = "56.0.0", default-features = false }
 # The `Constraint`, `TableParquetOptions` and `Union` shapes `::decode` needs, which
 # `datafusion-proto`'s own re-export does not carry. Already in the graph through `datafusion-proto`.
-datafusion-proto-common = { version = "55.1.0", default-features = false }
+datafusion-proto-common = { version = "56.0.0", default-features = false }
 # `Message::encode_to_vec` for the bytes above. Already in the graph through `datafusion-proto`.
 prost = { version = "0.14", default-features = false }
 

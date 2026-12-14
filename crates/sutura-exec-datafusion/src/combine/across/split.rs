@@ -236,7 +236,7 @@ impl TableProvider for SplitScan {
     async fn scan(
         &self,
         _: &dyn Session,
-        projection: Option<&Vec<usize>>,
+        projection: Option<&[usize]>,
         _: &[Expr],
         _: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>, DataFusionError> {

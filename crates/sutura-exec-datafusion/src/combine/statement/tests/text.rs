@@ -297,7 +297,7 @@ fn a_field_that_claims_an_unbounded_number_but_derives_from_a_lob_stays_bounded(
             marks
                 .iter()
                 .map(|(key, value)| (String::from(*key), String::from(*value)))
-                .collect(),
+                .collect::<BTreeMap<_, _>>(),
         )
     };
     let number = ("sutura:unbounded_number", "utf8");
@@ -419,7 +419,7 @@ fn oracle_native_numeric_extrema_stay_exact_beside_bounded_lob_outputs() {
         pairs
             .iter()
             .map(|(key, value)| (String::from(*key), String::from(*value)))
-            .collect()
+            .collect::<BTreeMap<_, _>>()
     };
     let schema = Schema::new(vec![
         Field::new("NATIVE_NUMBER", DataType::Utf8, false).with_metadata(metadata(&[("sutura:unbounded_number", "utf8")])),

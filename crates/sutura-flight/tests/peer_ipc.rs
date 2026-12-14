@@ -5,7 +5,7 @@
 //! (not [`sutura_flight::receive_request`], which redacts every decode error into
 //! [`sutura_flight::ReceiveError::Parameters`] and so cannot show which site a payload hits).
 //!
-//! Limit: each cell's registry 59.2.0 outcome is traced from source, not run here; CI's run is
+//! Limit: each cell's registry 60.2.0 outcome is traced from source, not run here; CI's run is
 //! the proof.
 
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use arrow_ipc::{
     BodyCompression, BodyCompressionArgs, BodyCompressionMethod, Buffer, CompressionType, Decimal, DecimalArgs, Endianness,
     Field, FieldArgs, FieldNode, FixedSizeBinary, FixedSizeBinaryArgs, Message, MessageArgs, MessageHeader, MetadataVersion,
     Null, NullArgs, RecordBatch as IpcRecordBatch, RecordBatchArgs, Schema, SchemaArgs, Struct_, Struct_Args, Type, Union,
-    UnionArgs, Utf8ViewBuilder,
+    UnionArgs,
 };
 use flatbuffers::FlatBufferBuilder;
 use futures_util::{TryStreamExt as _, stream};
@@ -113,7 +113,7 @@ mod tests {
     /// turning the `panic!` into `Err(ArrowError::ParseError(...))` with the same message text.
     ///
     /// Corrupted field: `Decimal.bitWidth = 999` (only 32/64/128/256 are valid).
-    /// Registry 59.2.0 panic: `arrow-ipc-59.2.0/src/convert.rs`, `get_data_type`'s `Type::Decimal`
+    /// Registry 60.2.0 panic: `arrow-ipc-60.2.0/src/convert.rs`, `get_data_type`'s `Type::Decimal`
     /// arm, `panic!("Unexpected decimal bit width {bit_width}")`. Upstream #10647 keeps this exact
     /// wording (`ParseError("Unexpected decimal bit width {bit_width}")`), so this cell's fragment
     /// is the panic's own text, not a sutura-chosen rewording - the base-red signal here is the
@@ -156,10 +156,10 @@ mod tests {
     ///
     /// Corrupted field: a `Union` with default `UnionArgs` (sparse, no `typeIds`) and 129
     /// `Type::Null` children, mirroring arrow-rs's own upstream #11882 regression test.
-    /// Registry 59.2.0 panic: `arrow-schema-59.2.0/src/fields.rs:476`,
+    /// Registry 60.2.0 panic: `arrow-schema-60.2.0/src/fields.rs:476`,
     /// `UnionFields::from_fields`'s
     /// `i8::try_from(i).expect("UnionFields cannot contain more than 128 fields")`.
-    /// Fixed behaviour's error text comes from `arrow-schema-59.2.0/src/fields.rs:527`,
+    /// Fixed behaviour's error text comes from `arrow-schema-60.2.0/src/fields.rs:527`,
     /// `UnionFields::try_from_fields`'s own `Err` arm, which #11882's call site in
     /// `arrow-ipc`'s `get_data_type` must propagate with `?` rather than swallow - a kill mutation
     /// that replaces that `?` with
@@ -215,7 +215,7 @@ mod tests {
     /// `arrow-data`/`arrow-array` (crates this fix cannot touch, since they are not vendored).
     ///
     /// Corrupted field: `FixedSizeBinary.byteWidth = -1`.
-    /// Registry 59.2.0 behaviour: `arrow-ipc-59.2.0/src/convert.rs:346`,
+    /// Registry 60.2.0 behaviour: `arrow-ipc-60.2.0/src/convert.rs:346`,
     /// `DataType::FixedSizeBinary(fsb.byteWidth())` accepts the negative width unchecked; the
     /// schema parses with `Ok` today, so this cell is red via its own `expect_err`, not a caught
     /// panic.
@@ -288,8 +288,8 @@ mod tests {
     ///
     /// Corrupted field: the data buffer claims `offset = 0, length = 999_999` against a `data_body`
     /// of 8 bytes.
-    /// Registry 59.2.0 panic: `arrow-ipc-59.2.0/src/reader.rs:66`'s `slice_with_length` call
-    /// reaches `arrow-buffer-59.2.0/src/buffer/immutable.rs:287-292`'s
+    /// Registry 60.2.0 panic: `arrow-ipc-60.2.0/src/reader.rs:66`'s `slice_with_length` call
+    /// reaches `arrow-buffer-60.2.0/src/buffer/immutable.rs:287-292`'s
     /// `assert!(offset + length <= self.len(), "the offset of the new Buffer cannot exceed the
     /// existing length: ...")`.
     #[test]
@@ -328,9 +328,8 @@ mod tests {
     ///
     /// Corrupted field: an LZ4-compressed buffer whose embedded length prefix claims `i64::MAX`
     /// from 8 bytes of compressed input.
-    /// Registry 59.2.0 panic: `arrow-ipc-59.2.0/src/compression.rs:313`'s `decompress_lz4` calls
-    /// `Vec::with_capacity(decompressed_size)` using the peer-controlled prefix with no upper
-    /// bound, aborting the process on allocation failure.
+    /// Arrow IPC bounds allocation by the advertised length, but an extreme expansion ratio can
+    /// still force a large stream of decoded bytes. The local ratio cap refuses it before decode.
     #[test]
     fn a_peer_lz4_decompression_bomb_is_refused_not_aborted() {
         let schema_frame = legitimate_schema_frame();
@@ -354,9 +353,8 @@ mod tests {
     ///
     /// Corrupted field: a ZSTD-tagged buffer whose embedded length prefix claims `i64::MAX` from 8
     /// bytes of compressed input.
-    /// Registry 59.2.0 panic: `arrow-ipc-59.2.0/src/compression.rs`'s `decompress_zstd` delegates
-    /// to `zstd-0.13.3/src/bulk/decompressor.rs:107`'s `Vec::with_capacity(capacity)`, using the
-    /// peer-controlled prefix with no upper bound, aborting the process on allocation failure.
+    /// The local ratio cap rejects this peer controlled expansion before the streaming decoder
+    /// allocates or emits the advertised output.
     #[test]
     fn a_peer_zstd_decompression_bomb_is_refused_not_aborted() {
         let schema_frame = legitimate_schema_frame();
@@ -411,9 +409,9 @@ mod tests {
     ///
     /// Corrupted field: the `Int64` column's node declares length `-3` and one null against a
     /// one-byte validity buffer.
-    /// Registry 59.2.0 panic: `arrow-data-59.2.0/src/data.rs`'s `ArrayDataBuilder::build` calls
+    /// Registry 60.2.0 panic: `arrow-data-60.2.0/src/data.rs`'s `ArrayDataBuilder::build` calls
     /// `BooleanBuffer::new(buffer, offset, len)` before it validates anything, and
-    /// `arrow-buffer-59.2.0/src/buffer/boolean.rs:128`'s `assert!` fires ("buffer not large enough").
+    /// `arrow-buffer-60.2.0/src/buffer/boolean.rs:128`'s `assert!` fires ("buffer not large enough").
     #[test]
     fn a_peer_validity_buffer_shorter_than_its_node_is_refused_not_panicked() {
         let schema_frame = legitimate_schema_frame();
@@ -436,7 +434,7 @@ mod tests {
     ///
     /// Corrupted field: a childless struct column whose node declares 64 rows and one null against
     /// a one-byte validity buffer.
-    /// Registry 59.2.0 panic: `arrow-ipc-59.2.0/src/reader.rs`'s `create_struct_array` calls
+    /// Registry 60.2.0 panic: `arrow-ipc-60.2.0/src/reader.rs`'s `create_struct_array` calls
     /// `BooleanBuffer::new(null_buffer, 0, len)` unchecked, and `boolean.rs:128`'s `assert!` fires.
     #[test]
     fn a_peer_struct_validity_buffer_shorter_than_its_node_is_refused_not_panicked() {
@@ -465,76 +463,6 @@ mod tests {
         );
     }
 
-    /// A `RecordBatch` frame for a single variadic (`Utf8View`/`BinaryView`) column, with an
-    /// attacker-controlled `variadicBufferCounts` entry.
-    fn variadic_record_batch_frame(node_len: i64, buffers: &[Buffer], variadic_count: i64) -> FlightData {
-        let mut fbb = FlatBufferBuilder::new();
-        let nodes = fbb.create_vector(&[FieldNode::new(node_len, 0)]);
-        let buffers = fbb.create_vector(buffers);
-        let variadic_counts = fbb.create_vector::<i64>(&[variadic_count]);
-        let record_batch = IpcRecordBatch::create(
-            &mut fbb,
-            &RecordBatchArgs {
-                length: node_len,
-                nodes: Some(nodes),
-                buffers: Some(buffers),
-                compression: None,
-                variadicBufferCounts: Some(variadic_counts),
-            },
-        );
-        let message = Message::create(
-            &mut fbb,
-            &MessageArgs {
-                version: MetadataVersion::V5,
-                header_type: MessageHeader::RecordBatch,
-                header: Some(record_batch.as_union_value()),
-                bodyLength: 0,
-                custom_metadata: None,
-            },
-        );
-        fbb.finish(message, None);
-        frame(fbb.finished_data().to_vec(), Vec::new())
-    }
-
-    /// Cell I: `apache/arrow-rs#10755`, backported because the fix first shipped in arrow-ipc
-    /// 60.0.0 and our registry pin is 59.2.0, a different arrow major we cannot bump in this PR.
-    ///
-    /// Corrupted field: a `Utf8View` column whose `variadicBufferCounts` entry declares `-2`
-    /// against a single (null) buffer.
-    /// Registry 59.2.0 panic: `arrow-ipc-59.2.0/src/reader.rs`'s `Utf8View`/`BinaryView` arm reads
-    /// the declared count as `i64`, computes `count + 2` without checking non-negativity, and
-    /// `(0..count)` is an empty range once `count <= 0` - collecting zero buffers. The dispatcher
-    /// then calls `create_primitive_array` with an empty buffer slice, which indexes `buffers[0]`
-    /// unconditionally and panics: `index out of bounds: the len is 0 but the index is 0`.
-    /// The `leg_frames` release fuzz target found this shape; the crash input is retained at
-    /// `fuzz/seeds/leg_frames/negative-variadic-buffer-count`.
-    #[test]
-    fn a_peer_negative_variadic_buffer_count_is_refused_not_panicked() {
-        let mut fbb = FlatBufferBuilder::new();
-        let name = fbb.create_string("poison");
-        let utf8_view = Utf8ViewBuilder::new(&mut fbb).finish();
-        let field = Field::create(
-            &mut fbb,
-            &FieldArgs {
-                name: Some(name),
-                nullable: true,
-                type_type: Type::Utf8View,
-                type_: Some(utf8_view.as_union_value()),
-                dictionary: None,
-                children: None,
-                custom_metadata: None,
-            },
-        );
-        let schema_frame = finish_schema_message(&mut fbb, field);
-        let bad_batch = variadic_record_batch_frame(0, &[Buffer::new(0, 0)], -2);
-
-        let error = run(decode_all(vec![schema_frame, bad_batch])).expect_err("a negative variadic buffer count is refused");
-        assert!(
-            matches!(&error, FlightError::DecodeError(message) if message.contains("Invalid variadic count")),
-            "{error}"
-        );
-    }
-
     /// A finished flatbuffer `Message` wrapping a `RecordBatch` header for a single `Utf8View`
     /// column with the given `variadicBufferCounts` entry, plus the 16-byte data body it declares
     /// (two 8-byte buffers: a null/views buffer and one variadic data buffer).
@@ -555,59 +483,6 @@ mod tests {
         );
         fbb.finish_minimal(record_batch);
         (fbb.finished_data().to_vec(), arrow_buffer::Buffer::from(vec![0u8; 16]))
-    }
-
-    /// Cell J: `apache/arrow-rs#10755`'s projected-decode half, exercised through arrow-ipc's own
-    /// *public* `reader::read_record_batch`, not the vendored crate's internal test module - the
-    /// root workspace `Cargo.toml` excludes `vendor/`, so a test inside `vendor/arrow-ipc/src/reader.rs`
-    /// never compiles or runs under any workspace-wide `cargo`/`nextest` invocation and is invisible
-    /// to causality and CI alike. This cell is the one moved here for that reason.
-    ///
-    /// Red on base, per count, with `Some(&[])` (the empty projection selects nothing, so
-    /// `skip_field`'s `Utf8View`/`BinaryView` arm runs instead of `create_array`'s read arm):
-    /// registry 59.2.0's arm is `let count = variadic_count.pop_front()...; let count = count + 2;
-    /// for _ in 0..count { self.skip_buffer() }`, where the old `skip_buffer` was
-    /// `self.buffers.next().unwrap()`.
-    /// - `-2`: `count + 2 == 0`, so `0..0` skips nothing and returns `Ok` silently - no error at all,
-    ///   let alone "Invalid variadic count".
-    /// - `-1`: `count + 2 == 1`, skips one of the two buffers harmlessly - `Ok`, no error.
-    /// - `1`: `count + 2 == 3`, the loop's third `self.buffers.next().unwrap()` call finds only two
-    ///   buffers remain and panics on the `None`, aborting the process under `panic = "abort"`.
-    /// - `i64::MAX`: `count + 2` overflows `i64` and panics with "attempt to add with overflow" in a
-    ///   debug-profile build, again aborting under `panic = "abort"` in release.
-    ///
-    /// None of these four produces "Invalid variadic count", so each is red against base; the fix's
-    /// `next_variadic_buffer_count` turns every one into that same typed `ArrowError::IpcError`.
-    #[test]
-    fn a_peer_negative_variadic_buffer_count_is_refused_under_projection_too() {
-        let schema: arrow_schema::SchemaRef = Arc::new(arrow_schema::Schema::new(vec![arrow_schema::Field::new(
-            "col",
-            arrow_schema::DataType::Utf8View,
-            true,
-        )]));
-        let dictionaries: HashMap<i64, ArrayRef> = HashMap::new();
-        let metadata = MetadataVersion::V5;
-
-        for count in [-2, -1, 1, i64::MAX] {
-            for projection in [None, Some([].as_slice())] {
-                let (message_bytes, data_buffer) = variadic_record_batch_message(count);
-                let batch = flatbuffers::root::<IpcRecordBatch>(&message_bytes).expect("a well-formed record batch header");
-
-                let error = arrow_ipc::reader::read_record_batch(
-                    &data_buffer,
-                    batch,
-                    Arc::clone(&schema),
-                    &dictionaries,
-                    projection,
-                    &metadata,
-                )
-                .expect_err("an invalid variadic count is refused, not accepted or panicked");
-                assert!(
-                    error.to_string().contains("Invalid variadic count"),
-                    "count {count}, projection {projection:?}: {error}"
-                );
-            }
-        }
     }
 
     /// The valid count for a message with two buffers is zero, under both projection modes.

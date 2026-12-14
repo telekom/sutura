@@ -1,10 +1,10 @@
-# The published `datafusion-distributed` 4.0.0 manifest as `cargo publish` normalized it, less its
+# The published `datafusion-distributed` 6.0.0 manifest as `cargo publish` normalized it, less its
 # example and test targets, which are not vendored. `VENDOR.md` records the local change.
 
 [package]
 edition = "2024"
 name = "datafusion-distributed"
-version = "4.0.0"
+version = "6.0.0"
 build = false
 autolib = false
 autobins = false
@@ -57,21 +57,21 @@ name = "datafusion_distributed"
 path = "src/lib.rs"
 
 [dependencies.arrow]
-version = "59"
+version = "60.2.0"
 features = ["test_utils"]
 optional = true
 
 [dependencies.arrow-flight]
-version = "59"
+version = "60.2.0"
 optional = true
 
 [dependencies.arrow-ipc]
-version = "59"
+version = "60.2.0"
 features = ["zstd"]
 optional = true
 
 [dependencies.arrow-select]
-version = "59"
+version = "60.2.0"
 optional = true
 
 [dependencies.async-trait]
@@ -90,7 +90,7 @@ version = "0.3"
 version = "6.0.1"
 
 [dependencies.datafusion]
-version = "55"
+version = "56.0.0"
 features = [
     "unicode_expressions",
     "datetime_expressions",
@@ -98,7 +98,7 @@ features = [
 default-features = false
 
 [dependencies.datafusion-proto]
-version = "55"
+version = "56.0.0"
 default-features = false
 
 [dependencies.delegate]
@@ -133,10 +133,10 @@ features = [
 version = "0.2"
 
 [dependencies.object_store]
-version = "0.13"
+version = "0.14"
 
 [dependencies.parquet]
-version = "59"
+version = "60.2.0"
 optional = true
 
 [dependencies.pin-project]
@@ -194,11 +194,11 @@ version = "2.5.7"
 version = "1.19"
 
 [dev-dependencies.arrow]
-version = "59"
+version = "60.2.0"
 features = ["test_utils"]
 
 [dev-dependencies.datafusion]
-version = "55"
+version = "56.0.0"
 features = [
     "parquet",
     "sql",
@@ -206,7 +206,7 @@ features = [
 default-features = false
 
 [dev-dependencies.datafusion-proto]
-version = "55"
+version = "56.0.0"
 features = ["parquet"]
 default-features = false
 
@@ -218,7 +218,7 @@ version = "1.46.0"
 features = ["filters"]
 
 [dev-dependencies.parquet]
-version = "59"
+version = "60.2.0"
 
 [dev-dependencies.pretty_assertions]
 version = "1.4"

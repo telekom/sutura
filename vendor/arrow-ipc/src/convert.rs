@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Utilities for converting between IPC types and native Arrow types
 
@@ -131,14 +118,12 @@ impl<'a> IpcSchemaEncoder<'a> {
 /// Push a key-value metadata into a FlatBufferBuilder and return [WIPOffset]
 pub fn metadata_to_fb<'a>(
     fbb: &mut FlatBufferBuilder<'a>,
-    metadata: &HashMap<String, String>,
+    metadata: &Metadata,
 ) -> WIPOffset<Vector<'a, ForwardsUOffset<KeyValue<'a>>>> {
-    let mut ordered_keys = metadata.keys().collect::<Vec<_>>();
-    ordered_keys.sort();
-    let custom_metadata = ordered_keys
-        .into_iter()
-        .map(|k| {
-            let v = metadata.get(k).unwrap();
+    // `Metadata` iterates in deterministic (sorted) key order
+    let custom_metadata = metadata
+        .iter()
+        .map(|(k, v)| {
             let fb_key_name = fbb.create_string(k);
             let fb_val_name = fbb.create_string(v);
 
@@ -162,18 +147,17 @@ pub fn schema_to_fb_offset<'a>(
 /// Convert an IPC Field to Arrow Field
 ///
 /// This panics on malformed input; every reader path uses the fallible
-/// conversion ([`try_field_from`]) instead. Kept for backwards compatibility only.
+/// conversion instead. kept for backwards compatibility only.
 impl From<crate::Field<'_>> for Field {
     fn from(field: crate::Field) -> Field {
         try_field_from(field).expect("invalid IPC field")
     }
 }
 
-/// Convert an IPC Field to Arrow Field, refusing a field the flatbuffer
-/// verifier accepted but that is not a valid Arrow field.
+/// Convert an IPC Field to Arrow Field
 fn try_field_from(field: crate::Field) -> Result<Field, ArrowError> {
     let arrow_field = if let Some(dictionary) = field.dictionary() {
-        #[allow(deprecated)]
+        #[expect(deprecated)]
         Field::new_dict(
             field.name().unwrap_or_default(),
             get_data_type(field, true)?,
@@ -202,17 +186,15 @@ fn try_field_from(field: crate::Field) -> Result<Field, ArrowError> {
 }
 
 /// Deserialize an ipc [`crate::Schema`] from flat buffers to an arrow [Schema].
-///
-/// Panics on malformed input; kept for backwards compatibility only. Every
-/// reader path in this crate uses [`try_fb_to_schema`] instead.
+#[deprecated(since = "60.0.0", note = "Use `try_fb_to_schema` instead")]
 pub fn fb_to_schema(fb: crate::Schema) -> Schema {
     try_fb_to_schema(fb).expect("invalid IPC schema")
 }
 
 /// Deserialize an ipc [`crate::Schema`] from flat buffers to an arrow [Schema].
 ///
-/// Returns an error, rather than panicking, on a schema message the flatbuffer
-/// verifier accepts but that is not a valid Arrow schema.
+/// Returns an error on schema messages that the flatbuffer
+/// verifier accepts but that are not valid Arrow.
 pub fn try_fb_to_schema(fb: crate::Schema) -> Result<Schema, ArrowError> {
     let mut fields: Vec<Field> = vec![];
     let c_fields = fb
@@ -221,11 +203,13 @@ pub fn try_fb_to_schema(fb: crate::Schema) -> Result<Schema, ArrowError> {
     let len = c_fields.len();
     for i in 0..len {
         let c_field: crate::Field = c_fields.get(i);
-        if c_field.type_type() == crate::Type::Decimal && fb.endianness() == crate::Endianness::Big
-        {
-            return Err(ArrowError::ParseError(
-                "Big Endian is not supported for Decimal!".to_string(),
-            ));
+        match c_field.type_type() {
+            crate::Type::Decimal if fb.endianness() == crate::Endianness::Big => {
+                return Err(ArrowError::ParseError(
+                    "Big Endian is not supported for Decimal!".to_string(),
+                ));
+            }
+            _ => (),
         }
         fields.push(try_field_from(c_field)?);
     }
@@ -237,10 +221,10 @@ pub fn try_fb_to_schema(fb: crate::Schema) -> Result<Schema, ArrowError> {
             let kv = md_fields.get(i);
             let k_str = kv.key();
             let v_str = kv.value();
-            if let Some(k) = k_str {
-                if let Some(v) = v_str {
-                    metadata.insert(k.to_string(), v.to_string());
-                }
+            if let Some(k) = k_str
+                && let Some(v) = v_str
+            {
+                metadata.insert(k.to_string(), v.to_string());
             }
         }
     }
@@ -281,18 +265,18 @@ pub fn try_schema_from_ipc_buffer(buffer: &[u8]) -> Result<Schema, ArrowError> {
         ));
     }
 
-    let (len, buffer) = if buffer[..4] == CONTINUATION_MARKER {
-        if buffer.len() < 8 {
-            return Err(ArrowError::ParseError(
-                "The buffer length is less than 8 and missing the length of buffer".to_string(),
-            ));
-        }
-        buffer[4..].split_at(4)
+    let rest = if buffer[..4] == CONTINUATION_MARKER {
+        &buffer[4..]
     } else {
-        buffer.split_at(4)
+        buffer
+    };
+    let Some((len, buffer)) = rest.split_first_chunk::<4>() else {
+        return Err(ArrowError::ParseError(
+            "The buffer length is less than 8 and missing the length of buffer".to_string(),
+        ));
     };
 
-    let len = <i32>::from_le_bytes(len.try_into().unwrap());
+    let len = i32::from_le_bytes(*len);
     if len < 0 {
         return Err(ArrowError::ParseError(format!(
             "The encapsulated message's reported length is negative ({len})"
@@ -314,45 +298,45 @@ pub fn try_schema_from_ipc_buffer(buffer: &[u8]) -> Result<Schema, ArrowError> {
     try_fb_to_schema(ipc_schema)
 }
 
-/// Get the Arrow data type from the flatbuffer Field table, refusing a Field
-/// the verifier accepted but whose declared type is not valid Arrow - a peer's
-/// `type_type` tag need not match the union value actually present, so every
-/// `type_as_*` accessor can return `None` on the wire.
+/// Get the Arrow data type from the flatbuffer Field table
 pub(crate) fn get_data_type(
     field: crate::Field,
     may_be_dictionary: bool,
 ) -> Result<DataType, ArrowError> {
+    // helper: the flatbuffer verifier accepts a Field whose `type_type` tag does
+    // not match the union value present, so every `type_as_*` accessor can return
+    // None. surface that as an error instead of unwrapping.
     fn type_err(what: &str) -> ArrowError {
         ArrowError::ParseError(format!("IPC schema field is missing its {what} type"))
     }
 
-    if let Some(dictionary) = field.dictionary() {
-        if may_be_dictionary {
-            let int = dictionary
-                .indexType()
-                .ok_or_else(|| type_err("dictionary index"))?;
-            let index_type = match (int.bitWidth(), int.is_signed()) {
-                (8, true) => DataType::Int8,
-                (8, false) => DataType::UInt8,
-                (16, true) => DataType::Int16,
-                (16, false) => DataType::UInt16,
-                (32, true) => DataType::Int32,
-                (32, false) => DataType::UInt32,
-                (64, true) => DataType::Int64,
-                (64, false) => DataType::UInt64,
-                _ => {
-                    return Err(ArrowError::ParseError(format!(
-                        "Index type with bit width of {} and signed of {} not supported",
-                        int.bitWidth(),
-                        int.is_signed()
-                    )));
-                }
-            };
-            return Ok(DataType::Dictionary(
-                Box::new(index_type),
-                Box::new(get_data_type(field, false)?),
-            ));
-        }
+    if let Some(dictionary) = field.dictionary()
+        && may_be_dictionary
+    {
+        let int = dictionary
+            .indexType()
+            .ok_or_else(|| type_err("dictionary index"))?;
+        let index_type = match (int.bitWidth(), int.is_signed()) {
+            (8, true) => DataType::Int8,
+            (8, false) => DataType::UInt8,
+            (16, true) => DataType::Int16,
+            (16, false) => DataType::UInt16,
+            (32, true) => DataType::Int32,
+            (32, false) => DataType::UInt32,
+            (64, true) => DataType::Int64,
+            (64, false) => DataType::UInt64,
+            _ => {
+                return Err(ArrowError::ParseError(format!(
+                    "Index type with bit width of {} and signed of {} not supported",
+                    int.bitWidth(),
+                    int.is_signed()
+                )));
+            }
+        };
+        return Ok(DataType::Dictionary(
+            Box::new(index_type),
+            Box::new(get_data_type(field, false)?),
+        ));
     }
 
     let data_type = match field.type_type() {
@@ -583,7 +567,7 @@ pub(crate) fn get_data_type(
                 for i in 0..children.len() {
                     fields.push(try_field_from(children.get(i))?);
                 }
-            };
+            }
 
             let fields = match union.typeIds() {
                 None => UnionFields::try_from_fields(fields)?,
@@ -597,8 +581,8 @@ pub(crate) fn get_data_type(
     Ok(data_type)
 }
 
-/// Return the single child of a flatbuffer Field, refusing one that does not
-/// have exactly one.
+/// Return the single child of a flatbuffer Field, erroring if it does not have
+/// exactly one.
 fn single_child<'a>(field: &crate::Field<'a>, kind: &str) -> Result<crate::Field<'a>, ArrowError> {
     let children = field
         .children()
@@ -624,9 +608,10 @@ pub(crate) fn build_field<'a>(
     field: &Field,
 ) -> WIPOffset<crate::Field<'a>> {
     // Optional custom metadata.
-    let mut fb_metadata = None;
-    if !field.metadata().is_empty() {
-        fb_metadata = Some(metadata_to_fb(fbb, field.metadata()));
+    let fb_metadata = if field.metadata().is_empty() {
+        None
+    } else {
+        Some(metadata_to_fb(fbb, field.metadata()))
     };
 
     let fb_field_name = fbb.create_string(field.name().as_str());
@@ -658,7 +643,7 @@ pub(crate) fn build_field<'a>(
     match field_type.children {
         None => {}
         Some(children) => field_builder.add_children(children),
-    };
+    }
     field_builder.add_type_(field_type.type_);
 
     if let Some(fb_metadata) = fb_metadata {
@@ -698,7 +683,7 @@ pub(crate) fn get_fb_field_type<'a>(
                 UInt32 => builder.add_bitWidth(32),
                 UInt64 => builder.add_bitWidth(64),
                 _ => {}
-            };
+            }
             FBFieldType {
                 type_type: crate::Type::Int,
                 type_: builder.finish().as_union_value(),
@@ -715,7 +700,7 @@ pub(crate) fn get_fb_field_type<'a>(
                 Int32 => builder.add_bitWidth(32),
                 Int64 => builder.add_bitWidth(64),
                 _ => {}
-            };
+            }
             FBFieldType {
                 type_type: crate::Type::Int,
                 type_: builder.finish().as_union_value(),
@@ -730,7 +715,7 @@ pub(crate) fn get_fb_field_type<'a>(
                 Float32 => builder.add_precision(crate::Precision::SINGLE),
                 Float64 => builder.add_precision(crate::Precision::DOUBLE),
                 _ => {}
-            };
+            }
             FBFieldType {
                 type_type: crate::Type::FloatingPoint,
                 type_: builder.finish().as_union_value(),
@@ -1103,16 +1088,122 @@ impl MessageBuffer {
 mod tests {
     use super::*;
 
+    /// Build a schema flatbuffer with no `fields` vector, using `build_field` to
+    /// optionally add a single field. Returns bytes that the flatbuffer verifier
+    /// accepts, so `try_fb_to_schema` is the layer that must reject them.
+    fn schema_bytes_without_fields() -> Vec<u8> {
+        let mut fbb = FlatBufferBuilder::new();
+        // Schema table with `fields` left unset -> fb.fields() == None.
+        let schema = crate::SchemaBuilder::new(&mut fbb).finish();
+        fbb.finish(schema, None);
+        fbb.finished_data().to_vec()
+    }
+
+    /// Finish `fbb` as a schema holding the single `field`, assert the verifier
+    /// accepts the bytes but `try_fb_to_schema` rejects them (rather than panics).
+    fn assert_single_field_schema_is_err<'a>(
+        mut fbb: FlatBufferBuilder<'a>,
+        field: WIPOffset<crate::Field<'a>>,
+    ) {
+        let fields = fbb.create_vector(&[field]);
+        let schema = {
+            let mut b = crate::SchemaBuilder::new(&mut fbb);
+            b.add_fields(fields);
+            b.finish()
+        };
+        fbb.finish(schema, None);
+        let fb = crate::root_as_schema(fbb.finished_data()).expect("verifier should accept");
+        assert!(try_fb_to_schema(fb).is_err());
+    }
+
+    #[test]
+    fn try_fb_to_schema_missing_fields_is_err() {
+        let bytes = schema_bytes_without_fields();
+        // the verifier accepts it...
+        let fb = crate::root_as_schema(&bytes).expect("verifier should accept");
+        // ...but conversion must return Err, not panic.
+        assert!(try_fb_to_schema(fb).is_err());
+    }
+
+    #[test]
+    fn try_fb_to_schema_unknown_float_precision_is_err() {
+        let mut fbb = FlatBufferBuilder::new();
+        let name = fbb.create_string("f");
+        let float = {
+            let mut b = crate::FloatingPointBuilder::new(&mut fbb);
+            // a precision the verifier does not range-check.
+            b.add_precision(crate::Precision(99));
+            b.finish()
+        };
+        let field = {
+            let mut b = crate::FieldBuilder::new(&mut fbb);
+            b.add_name(name);
+            b.add_type_type(crate::Type::FloatingPoint);
+            b.add_type_(float.as_union_value());
+            b.finish()
+        };
+        assert_single_field_schema_is_err(fbb, field);
+    }
+
+    #[test]
+    fn try_fb_to_schema_negative_fixed_size_binary_width_is_err() {
+        let mut fbb = FlatBufferBuilder::new();
+        let fsb =
+            crate::FixedSizeBinary::create(&mut fbb, &crate::FixedSizeBinaryArgs { byteWidth: -1 });
+        let field = crate::Field::create(
+            &mut fbb,
+            &crate::FieldArgs {
+                type_type: crate::Type::FixedSizeBinary,
+                type_: Some(fsb.as_union_value()),
+                ..Default::default()
+            },
+        );
+        assert_single_field_schema_is_err(fbb, field);
+    }
+
+    #[test]
+    fn try_fb_to_schema_type_none_is_err() {
+        let mut fbb = FlatBufferBuilder::new();
+        let name = fbb.create_string("f");
+        let field = {
+            let mut b = crate::FieldBuilder::new(&mut fbb);
+            b.add_name(name);
+            // type_type left as the union default (Type::NONE).
+            b.finish()
+        };
+        assert_single_field_schema_is_err(fbb, field);
+    }
+
+    #[test]
+    fn try_fb_to_schema_union_without_type_ids_too_many_fields_is_err() {
+        let mut fbb = FlatBufferBuilder::new();
+        let null = crate::Null::create(&mut fbb, &crate::NullArgs::default());
+        let child = crate::Field::create(
+            &mut fbb,
+            &crate::FieldArgs {
+                type_type: crate::Type::Null,
+                type_: Some(null.as_union_value()),
+                ..Default::default()
+            },
+        );
+        let children = fbb.create_vector(&[child; 129]);
+        let union = crate::Union::create(&mut fbb, &crate::UnionArgs::default());
+        let field = crate::Field::create(
+            &mut fbb,
+            &crate::FieldArgs {
+                type_type: crate::Type::Union,
+                type_: Some(union.as_union_value()),
+                children: Some(children),
+                ..Default::default()
+            },
+        );
+        assert_single_field_schema_is_err(fbb, field);
+    }
+
     #[test]
     fn convert_schema_round_trip() {
-        let md: HashMap<String, String> = [("Key".to_string(), "value".to_string())]
-            .iter()
-            .cloned()
-            .collect();
-        let field_md: HashMap<String, String> = [("k".to_string(), "v".to_string())]
-            .iter()
-            .cloned()
-            .collect();
+        let md = HashMap::from([("Key".to_string(), "value".to_string())]);
+        let field_md = HashMap::from([("k".to_string(), "v".to_string())]);
         let schema = Schema::new_with_metadata(
             vec![
                 Field::new("uint8", DataType::UInt8, false).with_metadata(field_md),
@@ -1291,7 +1382,7 @@ mod tests {
                     ),
                     true,
                 ),
-                #[allow(deprecated)]
+                #[expect(deprecated)]
                 Field::new_dict(
                     "dictionary<int32, utf8>",
                     DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
@@ -1299,7 +1390,7 @@ mod tests {
                     123,
                     true,
                 ),
-                #[allow(deprecated)]
+                #[expect(deprecated)]
                 Field::new_dict(
                     "dictionary<uint8, uint32>",
                     DataType::Dictionary(Box::new(DataType::UInt8), Box::new(DataType::UInt32)),
@@ -1319,7 +1410,7 @@ mod tests {
 
         // read back fields
         let ipc = crate::root_as_schema(fb.finished_data()).unwrap();
-        let schema2 = fb_to_schema(ipc);
+        let schema2 = try_fb_to_schema(ipc).unwrap();
         assert_eq!(schema, schema2);
     }
 
@@ -1365,7 +1456,10 @@ mod tests {
         assert_eq!(schema.endianness(), schema2.endianness());
         assert!(schema.features().is_none());
         assert!(schema2.features().is_none());
-        assert_eq!(fb_to_schema(schema), fb_to_schema(schema2));
+        assert_eq!(
+            try_fb_to_schema(schema).unwrap(),
+            try_fb_to_schema(schema2).unwrap()
+        );
 
         assert_eq!(ipc.version(), ipc2.version());
         assert_eq!(ipc.header_type(), ipc2.header_type());

@@ -154,7 +154,14 @@ fn edited(schema: &DFSchema, edit: impl Fn(usize, &Field) -> Option<BTreeMap<Str
         .map(|(index, (qualifier, field))| {
             let field = edit(index, field).map_or_else(
                 || Arc::clone(field),
-                |metadata| Arc::new(field.as_ref().clone().with_metadata(metadata.into_iter().collect())),
+                |metadata| {
+                    Arc::new(
+                        field
+                            .as_ref()
+                            .clone()
+                            .with_metadata(metadata.into_iter().collect::<BTreeMap<_, _>>()),
+                    )
+                },
             );
             (qualifier.cloned(), field)
         })
@@ -207,8 +214,13 @@ pub(super) fn oracle_lob_outputs(plan: LogicalPlan) -> Result<LogicalPlan> {
                         if matches!(expression, PlannedExpr::GroupingSet(_)) {
                             return Ok(expression);
                         }
-                        let wanted = derived(&expression, schema, metadata.inner());
-                        if &wanted == metadata.inner() {
+                        let current = metadata
+                            .inner()
+                            .iter()
+                            .map(|(key, value)| (key.clone(), value.clone()))
+                            .collect::<BTreeMap<_, _>>();
+                        let wanted = derived(&expression, schema, &current);
+                        if wanted == current {
                             return Ok(expression);
                         }
                         let metadata = FieldMetadata::new(wanted);

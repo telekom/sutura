@@ -1030,9 +1030,15 @@ impl serde::Serialize for ColumnRelation {
         if !self.relation.is_empty() {
             len += 1;
         }
+        if !self.parts.is_empty() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("datafusion_common.ColumnRelation", len)?;
         if !self.relation.is_empty() {
             struct_ser.serialize_field("relation", &self.relation)?;
+        }
+        if !self.parts.is_empty() {
+            struct_ser.serialize_field("parts", &self.parts)?;
         }
         struct_ser.end()
     }
@@ -1045,11 +1051,13 @@ impl<'de> serde::Deserialize<'de> for ColumnRelation {
     {
         const FIELDS: &[&str] = &[
             "relation",
+            "parts",
         ];
 
         #[allow(clippy::enum_variant_names)]
         enum GeneratedField {
             Relation,
+            Parts,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -1072,6 +1080,7 @@ impl<'de> serde::Deserialize<'de> for ColumnRelation {
                     {
                         match value {
                             "relation" => Ok(GeneratedField::Relation),
+                            "parts" => Ok(GeneratedField::Parts),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -1092,6 +1101,7 @@ impl<'de> serde::Deserialize<'de> for ColumnRelation {
                     V: serde::de::MapAccess<'de>,
             {
                 let mut relation__ = None;
+                let mut parts__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Relation => {
@@ -1100,10 +1110,17 @@ impl<'de> serde::Deserialize<'de> for ColumnRelation {
                             }
                             relation__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::Parts => {
+                            if parts__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("parts"));
+                            }
+                            parts__ = Some(map_.next_value()?);
+                        }
                     }
                 }
                 Ok(ColumnRelation {
                     relation: relation__.unwrap_or_default(),
+                    parts: parts__.unwrap_or_default(),
                 })
             }
         }
@@ -1997,7 +2014,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if has_header__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("hasHeader"));
                             }
-                            has_header__ = 
+                            has_header__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2005,7 +2022,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if delimiter__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("delimiter"));
                             }
-                            delimiter__ = 
+                            delimiter__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2013,7 +2030,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if quote__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("quote"));
                             }
-                            quote__ = 
+                            quote__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2021,7 +2038,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if escape__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("escape"));
                             }
-                            escape__ = 
+                            escape__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2035,7 +2052,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if schema_infer_max_rec__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("schemaInferMaxRec"));
                             }
-                            schema_infer_max_rec__ = 
+                            schema_infer_max_rec__ =
                                 map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
                             ;
                         }
@@ -2085,7 +2102,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if comment__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("comment"));
                             }
-                            comment__ = 
+                            comment__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2093,7 +2110,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if double_quote__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("doubleQuote"));
                             }
-                            double_quote__ = 
+                            double_quote__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2101,7 +2118,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if newlines_in_values__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("newlinesInValues"));
                             }
-                            newlines_in_values__ = 
+                            newlines_in_values__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2109,7 +2126,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if terminator__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("terminator"));
                             }
-                            terminator__ = 
+                            terminator__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2117,7 +2134,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if truncated_rows__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("truncatedRows"));
                             }
-                            truncated_rows__ = 
+                            truncated_rows__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2125,7 +2142,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if compression_level__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("compressionLevel"));
                             }
-                            compression_level__ = 
+                            compression_level__ =
                                 map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
                             ;
                         }
@@ -2139,7 +2156,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if ignore_leading_whitespace__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("ignoreLeadingWhitespace"));
                             }
-                            ignore_leading_whitespace__ = 
+                            ignore_leading_whitespace__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2147,7 +2164,7 @@ impl<'de> serde::Deserialize<'de> for CsvOptions {
                             if ignore_trailing_whitespace__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("ignoreTrailingWhitespace"));
                             }
-                            ignore_trailing_whitespace__ = 
+                            ignore_trailing_whitespace__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2276,16 +2293,16 @@ impl serde::Serialize for CsvWriterOptions {
         if self.has_header {
             len += 1;
         }
-        if !self.date_format.is_empty() {
+        if self.date_format.is_some() {
             len += 1;
         }
-        if !self.datetime_format.is_empty() {
+        if self.datetime_format.is_some() {
             len += 1;
         }
-        if !self.timestamp_format.is_empty() {
+        if self.timestamp_format.is_some() {
             len += 1;
         }
-        if !self.time_format.is_empty() {
+        if self.time_format.is_some() {
             len += 1;
         }
         if !self.null_value.is_empty() {
@@ -2309,6 +2326,15 @@ impl serde::Serialize for CsvWriterOptions {
         if self.ignore_trailing_whitespace {
             len += 1;
         }
+        if self.compression_level.is_some() {
+            len += 1;
+        }
+        if self.timestamp_tz_format.is_some() {
+            len += 1;
+        }
+        if !self.terminator.is_empty() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("datafusion_common.CsvWriterOptions", len)?;
         if self.compression != 0 {
             let v = CompressionTypeVariant::try_from(self.compression)
@@ -2321,17 +2347,17 @@ impl serde::Serialize for CsvWriterOptions {
         if self.has_header {
             struct_ser.serialize_field("hasHeader", &self.has_header)?;
         }
-        if !self.date_format.is_empty() {
-            struct_ser.serialize_field("dateFormat", &self.date_format)?;
+        if let Some(v) = self.date_format.as_ref() {
+            struct_ser.serialize_field("dateFormat", v)?;
         }
-        if !self.datetime_format.is_empty() {
-            struct_ser.serialize_field("datetimeFormat", &self.datetime_format)?;
+        if let Some(v) = self.datetime_format.as_ref() {
+            struct_ser.serialize_field("datetimeFormat", v)?;
         }
-        if !self.timestamp_format.is_empty() {
-            struct_ser.serialize_field("timestampFormat", &self.timestamp_format)?;
+        if let Some(v) = self.timestamp_format.as_ref() {
+            struct_ser.serialize_field("timestampFormat", v)?;
         }
-        if !self.time_format.is_empty() {
-            struct_ser.serialize_field("timeFormat", &self.time_format)?;
+        if let Some(v) = self.time_format.as_ref() {
+            struct_ser.serialize_field("timeFormat", v)?;
         }
         if !self.null_value.is_empty() {
             struct_ser.serialize_field("nullValue", &self.null_value)?;
@@ -2355,6 +2381,17 @@ impl serde::Serialize for CsvWriterOptions {
         }
         if self.ignore_trailing_whitespace {
             struct_ser.serialize_field("ignoreTrailingWhitespace", &self.ignore_trailing_whitespace)?;
+        }
+        if let Some(v) = self.compression_level.as_ref() {
+            struct_ser.serialize_field("compressionLevel", v)?;
+        }
+        if let Some(v) = self.timestamp_tz_format.as_ref() {
+            struct_ser.serialize_field("timestampTzFormat", v)?;
+        }
+        if !self.terminator.is_empty() {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("terminator", pbjson::private::base64::encode(&self.terminator).as_str())?;
         }
         struct_ser.end()
     }
@@ -2390,6 +2427,11 @@ impl<'de> serde::Deserialize<'de> for CsvWriterOptions {
             "ignoreLeadingWhitespace",
             "ignore_trailing_whitespace",
             "ignoreTrailingWhitespace",
+            "compression_level",
+            "compressionLevel",
+            "timestamp_tz_format",
+            "timestampTzFormat",
+            "terminator",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -2408,6 +2450,9 @@ impl<'de> serde::Deserialize<'de> for CsvWriterOptions {
             QuoteStyle,
             IgnoreLeadingWhitespace,
             IgnoreTrailingWhitespace,
+            CompressionLevel,
+            TimestampTzFormat,
+            Terminator,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -2443,6 +2488,9 @@ impl<'de> serde::Deserialize<'de> for CsvWriterOptions {
                             "quoteStyle" | "quote_style" => Ok(GeneratedField::QuoteStyle),
                             "ignoreLeadingWhitespace" | "ignore_leading_whitespace" => Ok(GeneratedField::IgnoreLeadingWhitespace),
                             "ignoreTrailingWhitespace" | "ignore_trailing_whitespace" => Ok(GeneratedField::IgnoreTrailingWhitespace),
+                            "compressionLevel" | "compression_level" => Ok(GeneratedField::CompressionLevel),
+                            "timestampTzFormat" | "timestamp_tz_format" => Ok(GeneratedField::TimestampTzFormat),
+                            "terminator" => Ok(GeneratedField::Terminator),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -2476,6 +2524,9 @@ impl<'de> serde::Deserialize<'de> for CsvWriterOptions {
                 let mut quote_style__ = None;
                 let mut ignore_leading_whitespace__ = None;
                 let mut ignore_trailing_whitespace__ = None;
+                let mut compression_level__ = None;
+                let mut timestamp_tz_format__ = None;
+                let mut terminator__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Compression => {
@@ -2500,25 +2551,25 @@ impl<'de> serde::Deserialize<'de> for CsvWriterOptions {
                             if date_format__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("dateFormat"));
                             }
-                            date_format__ = Some(map_.next_value()?);
+                            date_format__ = map_.next_value()?;
                         }
                         GeneratedField::DatetimeFormat => {
                             if datetime_format__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("datetimeFormat"));
                             }
-                            datetime_format__ = Some(map_.next_value()?);
+                            datetime_format__ = map_.next_value()?;
                         }
                         GeneratedField::TimestampFormat => {
                             if timestamp_format__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("timestampFormat"));
                             }
-                            timestamp_format__ = Some(map_.next_value()?);
+                            timestamp_format__ = map_.next_value()?;
                         }
                         GeneratedField::TimeFormat => {
                             if time_format__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("timeFormat"));
                             }
-                            time_format__ = Some(map_.next_value()?);
+                            time_format__ = map_.next_value()?;
                         }
                         GeneratedField::NullValue => {
                             if null_value__.is_some() {
@@ -2562,16 +2613,38 @@ impl<'de> serde::Deserialize<'de> for CsvWriterOptions {
                             }
                             ignore_trailing_whitespace__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::CompressionLevel => {
+                            if compression_level__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("compressionLevel"));
+                            }
+                            compression_level__ =
+                                map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
+                            ;
+                        }
+                        GeneratedField::TimestampTzFormat => {
+                            if timestamp_tz_format__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("timestampTzFormat"));
+                            }
+                            timestamp_tz_format__ = map_.next_value()?;
+                        }
+                        GeneratedField::Terminator => {
+                            if terminator__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("terminator"));
+                            }
+                            terminator__ =
+                                Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
+                            ;
+                        }
                     }
                 }
                 Ok(CsvWriterOptions {
                     compression: compression__.unwrap_or_default(),
                     delimiter: delimiter__.unwrap_or_default(),
                     has_header: has_header__.unwrap_or_default(),
-                    date_format: date_format__.unwrap_or_default(),
-                    datetime_format: datetime_format__.unwrap_or_default(),
-                    timestamp_format: timestamp_format__.unwrap_or_default(),
-                    time_format: time_format__.unwrap_or_default(),
+                    date_format: date_format__,
+                    datetime_format: datetime_format__,
+                    timestamp_format: timestamp_format__,
+                    time_format: time_format__,
                     null_value: null_value__.unwrap_or_default(),
                     quote: quote__.unwrap_or_default(),
                     escape: escape__.unwrap_or_default(),
@@ -2579,6 +2652,9 @@ impl<'de> serde::Deserialize<'de> for CsvWriterOptions {
                     quote_style: quote_style__.unwrap_or_default(),
                     ignore_leading_whitespace: ignore_leading_whitespace__.unwrap_or_default(),
                     ignore_trailing_whitespace: ignore_trailing_whitespace__.unwrap_or_default(),
+                    compression_level: compression_level__,
+                    timestamp_tz_format: timestamp_tz_format__,
+                    terminator: terminator__.unwrap_or_default(),
                 })
             }
         }
@@ -2690,7 +2766,7 @@ impl<'de> serde::Deserialize<'de> for Decimal128 {
                             if value__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("value"));
                             }
-                            value__ = 
+                            value__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2698,7 +2774,7 @@ impl<'de> serde::Deserialize<'de> for Decimal128 {
                             if p__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("p"));
                             }
-                            p__ = 
+                            p__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -2706,7 +2782,7 @@ impl<'de> serde::Deserialize<'de> for Decimal128 {
                             if s__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("s"));
                             }
-                            s__ = 
+                            s__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -2811,7 +2887,7 @@ impl<'de> serde::Deserialize<'de> for Decimal128Type {
                             if precision__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("precision"));
                             }
-                            precision__ = 
+                            precision__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -2819,7 +2895,7 @@ impl<'de> serde::Deserialize<'de> for Decimal128Type {
                             if scale__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("scale"));
                             }
-                            scale__ = 
+                            scale__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -2939,7 +3015,7 @@ impl<'de> serde::Deserialize<'de> for Decimal256 {
                             if value__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("value"));
                             }
-                            value__ = 
+                            value__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -2947,7 +3023,7 @@ impl<'de> serde::Deserialize<'de> for Decimal256 {
                             if p__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("p"));
                             }
-                            p__ = 
+                            p__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -2955,7 +3031,7 @@ impl<'de> serde::Deserialize<'de> for Decimal256 {
                             if s__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("s"));
                             }
-                            s__ = 
+                            s__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3060,7 +3136,7 @@ impl<'de> serde::Deserialize<'de> for Decimal256Type {
                             if precision__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("precision"));
                             }
-                            precision__ = 
+                            precision__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3068,7 +3144,7 @@ impl<'de> serde::Deserialize<'de> for Decimal256Type {
                             if scale__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("scale"));
                             }
-                            scale__ = 
+                            scale__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3188,7 +3264,7 @@ impl<'de> serde::Deserialize<'de> for Decimal32 {
                             if value__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("value"));
                             }
-                            value__ = 
+                            value__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -3196,7 +3272,7 @@ impl<'de> serde::Deserialize<'de> for Decimal32 {
                             if p__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("p"));
                             }
-                            p__ = 
+                            p__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3204,7 +3280,7 @@ impl<'de> serde::Deserialize<'de> for Decimal32 {
                             if s__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("s"));
                             }
-                            s__ = 
+                            s__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3309,7 +3385,7 @@ impl<'de> serde::Deserialize<'de> for Decimal32Type {
                             if precision__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("precision"));
                             }
-                            precision__ = 
+                            precision__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3317,7 +3393,7 @@ impl<'de> serde::Deserialize<'de> for Decimal32Type {
                             if scale__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("scale"));
                             }
-                            scale__ = 
+                            scale__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3437,7 +3513,7 @@ impl<'de> serde::Deserialize<'de> for Decimal64 {
                             if value__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("value"));
                             }
-                            value__ = 
+                            value__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -3445,7 +3521,7 @@ impl<'de> serde::Deserialize<'de> for Decimal64 {
                             if p__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("p"));
                             }
-                            p__ = 
+                            p__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3453,7 +3529,7 @@ impl<'de> serde::Deserialize<'de> for Decimal64 {
                             if s__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("s"));
                             }
-                            s__ = 
+                            s__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3558,7 +3634,7 @@ impl<'de> serde::Deserialize<'de> for Decimal64Type {
                             if precision__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("precision"));
                             }
-                            precision__ = 
+                            precision__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -3566,7 +3642,7 @@ impl<'de> serde::Deserialize<'de> for Decimal64Type {
                             if scale__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("scale"));
                             }
-                            scale__ = 
+                            scale__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -4426,7 +4502,7 @@ impl<'de> serde::Deserialize<'de> for FixedSizeList {
                             if list_size__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("listSize"));
                             }
-                            list_size__ = 
+                            list_size__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -4530,7 +4606,7 @@ impl<'de> serde::Deserialize<'de> for IntervalDayTimeValue {
                             if days__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("days"));
                             }
-                            days__ = 
+                            days__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -4538,7 +4614,7 @@ impl<'de> serde::Deserialize<'de> for IntervalDayTimeValue {
                             if milliseconds__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("milliseconds"));
                             }
-                            milliseconds__ = 
+                            milliseconds__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -4654,7 +4730,7 @@ impl<'de> serde::Deserialize<'de> for IntervalMonthDayNanoValue {
                             if months__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("months"));
                             }
-                            months__ = 
+                            months__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -4662,7 +4738,7 @@ impl<'de> serde::Deserialize<'de> for IntervalMonthDayNanoValue {
                             if days__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("days"));
                             }
-                            days__ = 
+                            days__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -4670,7 +4746,7 @@ impl<'de> serde::Deserialize<'de> for IntervalMonthDayNanoValue {
                             if nanos__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("nanos"));
                             }
-                            nanos__ = 
+                            nanos__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -5122,7 +5198,7 @@ impl<'de> serde::Deserialize<'de> for JsonOptions {
                             if schema_infer_max_rec__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("schemaInferMaxRec"));
                             }
-                            schema_infer_max_rec__ = 
+                            schema_infer_max_rec__ =
                                 map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
                             ;
                         }
@@ -5130,7 +5206,7 @@ impl<'de> serde::Deserialize<'de> for JsonOptions {
                             if compression_level__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("compressionLevel"));
                             }
-                            compression_level__ = 
+                            compression_level__ =
                                 map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
                             ;
                         }
@@ -5164,11 +5240,17 @@ impl serde::Serialize for JsonWriterOptions {
         if self.compression != 0 {
             len += 1;
         }
+        if self.compression_level.is_some() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("datafusion_common.JsonWriterOptions", len)?;
         if self.compression != 0 {
             let v = CompressionTypeVariant::try_from(self.compression)
                 .map_err(|_| serde::ser::Error::custom(format!("Invalid variant {}", self.compression)))?;
             struct_ser.serialize_field("compression", &v)?;
+        }
+        if let Some(v) = self.compression_level.as_ref() {
+            struct_ser.serialize_field("compressionLevel", v)?;
         }
         struct_ser.end()
     }
@@ -5181,11 +5263,14 @@ impl<'de> serde::Deserialize<'de> for JsonWriterOptions {
     {
         const FIELDS: &[&str] = &[
             "compression",
+            "compression_level",
+            "compressionLevel",
         ];
 
         #[allow(clippy::enum_variant_names)]
         enum GeneratedField {
             Compression,
+            CompressionLevel,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -5208,6 +5293,7 @@ impl<'de> serde::Deserialize<'de> for JsonWriterOptions {
                     {
                         match value {
                             "compression" => Ok(GeneratedField::Compression),
+                            "compressionLevel" | "compression_level" => Ok(GeneratedField::CompressionLevel),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -5228,6 +5314,7 @@ impl<'de> serde::Deserialize<'de> for JsonWriterOptions {
                     V: serde::de::MapAccess<'de>,
             {
                 let mut compression__ = None;
+                let mut compression_level__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Compression => {
@@ -5236,10 +5323,19 @@ impl<'de> serde::Deserialize<'de> for JsonWriterOptions {
                             }
                             compression__ = Some(map_.next_value::<CompressionTypeVariant>()? as i32);
                         }
+                        GeneratedField::CompressionLevel => {
+                            if compression_level__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("compressionLevel"));
+                            }
+                            compression_level__ =
+                                map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
+                            ;
+                        }
                     }
                 }
                 Ok(JsonWriterOptions {
                     compression: compression__.unwrap_or_default(),
+                    compression_level: compression_level__,
                 })
             }
         }
@@ -5880,7 +5976,7 @@ impl<'de> serde::Deserialize<'de> for ParquetCdcOptions {
                             if min_chunk_size__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("minChunkSize"));
                             }
-                            min_chunk_size__ = 
+                            min_chunk_size__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -5888,7 +5984,7 @@ impl<'de> serde::Deserialize<'de> for ParquetCdcOptions {
                             if max_chunk_size__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("maxChunkSize"));
                             }
-                            max_chunk_size__ = 
+                            max_chunk_size__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -5896,7 +5992,7 @@ impl<'de> serde::Deserialize<'de> for ParquetCdcOptions {
                             if norm_level__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("normLevel"));
                             }
-                            norm_level__ = 
+                            norm_level__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -6400,6 +6496,9 @@ impl serde::Serialize for ParquetOptions {
         if self.skip_arrow_metadata {
             len += 1;
         }
+        if self.write_row_group_number_distinct_values {
+            len += 1;
+        }
         if self.dictionary_page_size_limit != 0 {
             len += 1;
         }
@@ -6410,6 +6509,12 @@ impl serde::Serialize for ParquetOptions {
             len += 1;
         }
         if self.max_in_list_size != 0 {
+            len += 1;
+        }
+        if !self.row_group_range_assignment.is_empty() {
+            len += 1;
+        }
+        if self.enable_rle_to_dictionary {
             len += 1;
         }
         if !self.created_by.is_empty() {
@@ -6517,6 +6622,9 @@ impl serde::Serialize for ParquetOptions {
         if self.skip_arrow_metadata {
             struct_ser.serialize_field("skipArrowMetadata", &self.skip_arrow_metadata)?;
         }
+        if self.write_row_group_number_distinct_values {
+            struct_ser.serialize_field("writeRowGroupNumberDistinctValues", &self.write_row_group_number_distinct_values)?;
+        }
         if self.dictionary_page_size_limit != 0 {
             #[allow(clippy::needless_borrow)]
             #[allow(clippy::needless_borrows_for_generic_args)]
@@ -6536,6 +6644,12 @@ impl serde::Serialize for ParquetOptions {
             #[allow(clippy::needless_borrow)]
             #[allow(clippy::needless_borrows_for_generic_args)]
             struct_ser.serialize_field("maxInListSize", ToString::to_string(&self.max_in_list_size).as_str())?;
+        }
+        if !self.row_group_range_assignment.is_empty() {
+            struct_ser.serialize_field("rowGroupRangeAssignment", &self.row_group_range_assignment)?;
+        }
+        if self.enable_rle_to_dictionary {
+            struct_ser.serialize_field("enableRleToDictionary", &self.enable_rle_to_dictionary)?;
         }
         if !self.created_by.is_empty() {
             struct_ser.serialize_field("createdBy", &self.created_by)?;
@@ -6689,6 +6803,8 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
             "binaryAsString",
             "skip_arrow_metadata",
             "skipArrowMetadata",
+            "write_row_group_number_distinct_values",
+            "writeRowGroupNumberDistinctValues",
             "dictionary_page_size_limit",
             "dictionaryPageSizeLimit",
             "data_page_row_count_limit",
@@ -6697,6 +6813,10 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
             "maxRowGroupSize",
             "max_in_list_size",
             "maxInListSize",
+            "row_group_range_assignment",
+            "rowGroupRangeAssignment",
+            "enable_rle_to_dictionary",
+            "enableRleToDictionary",
             "created_by",
             "createdBy",
             "content_defined_chunking",
@@ -6746,10 +6866,13 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
             SchemaForceViewTypes,
             BinaryAsString,
             SkipArrowMetadata,
+            WriteRowGroupNumberDistinctValues,
             DictionaryPageSizeLimit,
             DataPageRowCountLimit,
             MaxRowGroupSize,
             MaxInListSize,
+            RowGroupRangeAssignment,
+            EnableRleToDictionary,
             CreatedBy,
             ContentDefinedChunking,
             MetadataSizeHint,
@@ -6803,10 +6926,13 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             "schemaForceViewTypes" | "schema_force_view_types" => Ok(GeneratedField::SchemaForceViewTypes),
                             "binaryAsString" | "binary_as_string" => Ok(GeneratedField::BinaryAsString),
                             "skipArrowMetadata" | "skip_arrow_metadata" => Ok(GeneratedField::SkipArrowMetadata),
+                            "writeRowGroupNumberDistinctValues" | "write_row_group_number_distinct_values" => Ok(GeneratedField::WriteRowGroupNumberDistinctValues),
                             "dictionaryPageSizeLimit" | "dictionary_page_size_limit" => Ok(GeneratedField::DictionaryPageSizeLimit),
                             "dataPageRowCountLimit" | "data_page_row_count_limit" => Ok(GeneratedField::DataPageRowCountLimit),
                             "maxRowGroupSize" | "max_row_group_size" => Ok(GeneratedField::MaxRowGroupSize),
                             "maxInListSize" | "max_in_list_size" => Ok(GeneratedField::MaxInListSize),
+                            "rowGroupRangeAssignment" | "row_group_range_assignment" => Ok(GeneratedField::RowGroupRangeAssignment),
+                            "enableRleToDictionary" | "enable_rle_to_dictionary" => Ok(GeneratedField::EnableRleToDictionary),
                             "createdBy" | "created_by" => Ok(GeneratedField::CreatedBy),
                             "contentDefinedChunking" | "content_defined_chunking" => Ok(GeneratedField::ContentDefinedChunking),
                             "metadataSizeHint" | "metadata_size_hint" => Ok(GeneratedField::MetadataSizeHint),
@@ -6858,10 +6984,13 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                 let mut schema_force_view_types__ = None;
                 let mut binary_as_string__ = None;
                 let mut skip_arrow_metadata__ = None;
+                let mut write_row_group_number_distinct_values__ = None;
                 let mut dictionary_page_size_limit__ = None;
                 let mut data_page_row_count_limit__ = None;
                 let mut max_row_group_size__ = None;
                 let mut max_in_list_size__ = None;
+                let mut row_group_range_assignment__ = None;
+                let mut enable_rle_to_dictionary__ = None;
                 let mut created_by__ = None;
                 let mut content_defined_chunking__ = None;
                 let mut metadata_size_hint_opt__ = None;
@@ -6919,7 +7048,7 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             if data_pagesize_limit__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("dataPagesizeLimit"));
                             }
-                            data_pagesize_limit__ = 
+                            data_pagesize_limit__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -6927,7 +7056,7 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             if write_batch_size__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("writeBatchSize"));
                             }
-                            write_batch_size__ = 
+                            write_batch_size__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -6947,7 +7076,7 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             if maximum_parallel_row_group_writers__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("maximumParallelRowGroupWriters"));
                             }
-                            maximum_parallel_row_group_writers__ = 
+                            maximum_parallel_row_group_writers__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -6955,7 +7084,7 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             if maximum_buffered_record_batches_per_stream__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("maximumBufferedRecordBatchesPerStream"));
                             }
-                            maximum_buffered_record_batches_per_stream__ = 
+                            maximum_buffered_record_batches_per_stream__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -6989,11 +7118,17 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             }
                             skip_arrow_metadata__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::WriteRowGroupNumberDistinctValues => {
+                            if write_row_group_number_distinct_values__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("writeRowGroupNumberDistinctValues"));
+                            }
+                            write_row_group_number_distinct_values__ = Some(map_.next_value()?);
+                        }
                         GeneratedField::DictionaryPageSizeLimit => {
                             if dictionary_page_size_limit__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("dictionaryPageSizeLimit"));
                             }
-                            dictionary_page_size_limit__ = 
+                            dictionary_page_size_limit__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -7001,7 +7136,7 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             if data_page_row_count_limit__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("dataPageRowCountLimit"));
                             }
-                            data_page_row_count_limit__ = 
+                            data_page_row_count_limit__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -7009,7 +7144,7 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             if max_row_group_size__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("maxRowGroupSize"));
                             }
-                            max_row_group_size__ = 
+                            max_row_group_size__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -7017,9 +7152,21 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                             if max_in_list_size__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("maxInListSize"));
                             }
-                            max_in_list_size__ = 
+                            max_in_list_size__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
+                        }
+                        GeneratedField::RowGroupRangeAssignment => {
+                            if row_group_range_assignment__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("rowGroupRangeAssignment"));
+                            }
+                            row_group_range_assignment__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::EnableRleToDictionary => {
+                            if enable_rle_to_dictionary__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("enableRleToDictionary"));
+                            }
+                            enable_rle_to_dictionary__ = Some(map_.next_value()?);
                         }
                         GeneratedField::CreatedBy => {
                             if created_by__.is_some() {
@@ -7131,10 +7278,13 @@ impl<'de> serde::Deserialize<'de> for ParquetOptions {
                     schema_force_view_types: schema_force_view_types__.unwrap_or_default(),
                     binary_as_string: binary_as_string__.unwrap_or_default(),
                     skip_arrow_metadata: skip_arrow_metadata__.unwrap_or_default(),
+                    write_row_group_number_distinct_values: write_row_group_number_distinct_values__.unwrap_or_default(),
                     dictionary_page_size_limit: dictionary_page_size_limit__.unwrap_or_default(),
                     data_page_row_count_limit: data_page_row_count_limit__.unwrap_or_default(),
                     max_row_group_size: max_row_group_size__.unwrap_or_default(),
                     max_in_list_size: max_in_list_size__.unwrap_or_default(),
+                    row_group_range_assignment: row_group_range_assignment__.unwrap_or_default(),
+                    enable_rle_to_dictionary: enable_rle_to_dictionary__.unwrap_or_default(),
                     created_by: created_by__.unwrap_or_default(),
                     content_defined_chunking: content_defined_chunking__,
                     metadata_size_hint_opt: metadata_size_hint_opt__,
@@ -7420,7 +7570,7 @@ impl<'de> serde::Deserialize<'de> for PrimaryKeyConstraint {
                             if indices__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("indices"));
                             }
-                            indices__ = 
+                            indices__ =
                                 Some(map_.next_value::<Vec<::pbjson::private::NumberDeserialize<_>>>()?
                                     .into_iter().map(|x| x.0).collect())
                             ;
@@ -7745,7 +7895,7 @@ impl<'de> serde::Deserialize<'de> for ScalarFixedSizeBinary {
                             if values__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("values"));
                             }
-                            values__ = 
+                            values__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -7753,7 +7903,7 @@ impl<'de> serde::Deserialize<'de> for ScalarFixedSizeBinary {
                             if length__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("length"));
                             }
-                            length__ = 
+                            length__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -7883,7 +8033,7 @@ impl<'de> serde::Deserialize<'de> for ScalarNestedValue {
                             if ipc_message__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("ipcMessage"));
                             }
-                            ipc_message__ = 
+                            ipc_message__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -7891,7 +8041,7 @@ impl<'de> serde::Deserialize<'de> for ScalarNestedValue {
                             if arrow_data__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("arrowData"));
                             }
-                            arrow_data__ = 
+                            arrow_data__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -8015,7 +8165,7 @@ impl<'de> serde::Deserialize<'de> for scalar_nested_value::Dictionary {
                             if ipc_message__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("ipcMessage"));
                             }
-                            ipc_message__ = 
+                            ipc_message__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -8023,7 +8173,7 @@ impl<'de> serde::Deserialize<'de> for scalar_nested_value::Dictionary {
                             if arrow_data__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("arrowData"));
                             }
-                            arrow_data__ = 
+                            arrow_data__ =
                                 Some(map_.next_value::<::pbjson::private::BytesDeserialize<_>>()?.0)
                             ;
                         }
@@ -10019,7 +10169,7 @@ impl<'de> serde::Deserialize<'de> for Union {
                             if type_ids__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("typeIds"));
                             }
-                            type_ids__ = 
+                            type_ids__ =
                                 Some(map_.next_value::<Vec<::pbjson::private::NumberDeserialize<_>>>()?
                                     .into_iter().map(|x| x.0).collect())
                             ;
@@ -10126,7 +10276,7 @@ impl<'de> serde::Deserialize<'de> for UnionField {
                             if field_id__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("fieldId"));
                             }
-                            field_id__ = 
+                            field_id__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -10330,7 +10480,7 @@ impl<'de> serde::Deserialize<'de> for UnionValue {
                             if value_id__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("valueId"));
                             }
-                            value_id__ = 
+                            value_id__ =
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
@@ -10444,7 +10594,7 @@ impl<'de> serde::Deserialize<'de> for UniqueConstraint {
                             if indices__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("indices"));
                             }
-                            indices__ = 
+                            indices__ =
                                 Some(map_.next_value::<Vec<::pbjson::private::NumberDeserialize<_>>>()?
                                     .into_iter().map(|x| x.0).collect())
                             ;

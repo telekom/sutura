@@ -587,7 +587,7 @@ impl DuckDbWarehouse {
                 if watched.recv_timeout(left) == Err(RecvTimeoutError::Timeout) {
                     fired.store(true, Ordering::Release);
                     // A failed cancel leaves the statement to finish; the read then answers as it would.
-                    drop(connection.cancel());
+                    drop(connection.get_cancel_handle().try_cancel());
                 }
             });
             let outcome = run();

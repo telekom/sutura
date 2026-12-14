@@ -182,6 +182,8 @@ pub(crate) const ALLOWED_IN_DOMAIN: &[&str] = &[
     "android_system_properties",
     "arrow-array",
     "arrow-buffer",
+    // Arrow 60's array equality kernels, reached through arrow-array's supported comparison APIs.
+    "arrow-cmp",
     "arrow-data",
     // `arrow-ord` and `arrow-select`: the typed comparator, concat and take a federated `top`
     // ranks with, in `sutura_domain::warehouse::arrow::ordered`. Compute KERNELS over a batch the
