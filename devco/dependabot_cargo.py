@@ -40,9 +40,9 @@ def targets(message):
     return wanted
 
 
-def pins(lock):
+def pins(text):
     packages = collections.defaultdict(set)
-    for package in tomllib.loads(lock.read_text())["package"]:
+    for package in tomllib.loads(text)["package"]:
         packages[package["name"]].add((package["version"], package.get("source")))
     return packages
 
@@ -67,57 +67,78 @@ def update(lock, name, current, version):
     )
 
 
-def precise(lock, name, current, version):
-    if (version, REGISTRY) in current:
-        return
-    if len(current) != 1:
-        raise ValueError(f"{lock} has an ambiguous locked package for {name}")
-    old_version, source = next(iter(current))
-    if source != REGISTRY:
+def precise(lock, name, old, target):
+    if old[1] != REGISTRY or target[1] != REGISTRY:
         raise ValueError(f"{lock} cannot reconcile {name} outside crates.io")
-    update(lock, name, old_version, version)
+    update(lock, name, old[0], target[0])
 
 
-def reconcile(wanted):
-    for name, version in wanted.items():
-        present = False
-        for lock in LOCKS:
-            current = pins(lock).get(name)
-            if current:
-                present = True
-                precise(lock, name, current, version)
-        if not present:
-            raise ValueError(f"neither workspace locks {name}")
-
-    root = pins(LOCKS[0])
-    for _ in range(8):
-        fuzz = pins(LOCKS[1])
-        drift = [
-            (name, root[name] - fuzz[name])
-            for name in root.keys() & fuzz.keys()
-            if fuzz[name] - root[name]
-        ]
-        if not drift:
-            break
-        for name, candidates in sorted(drift):
-            if len(candidates) != 1:
-                raise ValueError(
-                    f"root lock has no unique reconciliation target for {name}"
-                )
-            version, source = next(iter(candidates))
-            if source != REGISTRY:
-                raise ValueError(
-                    f"root lock reconciliation target for {name} is outside crates.io"
-                )
-            precise(LOCKS[1], name, pins(LOCKS[1]).get(name, set()), version)
-    else:
-        raise ValueError("Cargo locks did not converge within eight passes")
-
+def resolve_target(name, version, parents, proposed):
+    target = (version, REGISTRY)
+    removed = {
+        lock: parents[lock].get(name, set()) - proposed[lock].get(name, set())
+        for lock in LOCKS
+    }
+    indicated = set().union(*removed.values())
     for lock in LOCKS:
-        resolved = pins(lock)
-        for name, version in wanted.items():
-            if name in resolved and (version, REGISTRY) not in resolved[name]:
-                raise ValueError(f"{lock} lost the requested update for {name}")
+        current = pins(lock.read_text()).get(name, set())
+        if not current:
+            continue
+        candidates = current & (removed[lock] or indicated)
+        if len(candidates) == 1:
+            old = next(iter(candidates))
+        elif target in current and not candidates:
+            yield lock, None
+            continue
+        else:
+            raise ValueError(
+                f"{lock} has no unique signed preimage or exact target for {name}"
+            )
+        if old != target:
+            precise(lock, name, old, target)
+        yield lock, old if old != target else None
+
+
+def align_fuzz():
+    root = pins(LOCKS[0].read_text())
+    seen = set()
+    for attempt in range(33):
+        fuzz = pins(LOCKS[1].read_text())
+        drift = sorted(
+            (name, pin)
+            for name in root.keys() & fuzz.keys()
+            for pin in fuzz[name] - root[name]
+        )
+        if not drift:
+            return
+        fingerprint = tuple(drift)
+        if attempt == 32 or fingerprint in seen:
+            raise ValueError("Cargo locks did not converge within 32 updates")
+        seen.add(fingerprint)
+        name, old = drift[0]
+        candidates = root[name] - fuzz[name]
+        if len(candidates) != 1:
+            raise ValueError(
+                f"root lock has no unique reconciliation target for {name}"
+            )
+        precise(LOCKS[1], name, old, next(iter(candidates)))
+
+
+def reconcile(head, wanted):
+    parents = {lock: pins(git("show", f"{head}^:{lock}").decode()) for lock in LOCKS}
+    proposed = {lock: pins(git("show", f"{head}:{lock}").decode()) for lock in LOCKS}
+    expected = []
+    for name, version in wanted.items():
+        updated = list(resolve_target(name, version, parents, proposed))
+        if not updated:
+            raise ValueError(f"neither workspace locks {name}")
+        expected.extend((lock, name, version, old) for lock, old in updated)
+    align_fuzz()
+    locks = {lock: pins(lock.read_text()) for lock in LOCKS}
+    for lock, name, version, old in expected:
+        resolved = locks[lock].get(name, set())
+        if (version, REGISTRY) not in resolved or old in resolved:
+            raise ValueError(f"{lock} lost the requested update for {name}")
 
 
 def main(head):
@@ -129,7 +150,7 @@ def main(head):
     }
     if not changes or changes - {("M", str(lock)) for lock in LOCKS}:
         raise ValueError("only modifications to the two Cargo locks are supported")
-    reconcile(targets(git("show", "-s", "--format=%B", head).decode()))
+    reconcile(head, targets(git("show", "-s", "--format=%B", head).decode()))
     print(
         "changed="
         + str(

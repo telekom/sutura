@@ -277,7 +277,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/commits/$EXPECTED_HEAD" > "$commit"
           # App and human follow-up commits do not trigger reconciliation again.
           jq -e '.author.login == "dependabot[bot]"' "$commit" >/dev/null || exit 0
-          jq -e --arg head "$EXPECTED_HEAD" '.sha == $head and .commit.verification.verified == true and (.parents | length == 1)' "$commit" >/dev/null
+          jq -e --arg head "$EXPECTED_HEAD" '.sha == $head and .committer.login == "web-flow" and .commit.verification.verified == true and (.parents | length == 1)' "$commit" >/dev/null
           git fetch --no-tags origin "$EXPECTED_HEAD"
           git merge-base --is-ancestor "$EXPECTED_HEAD^" HEAD
           python3 -I devco/dependabot_cargo.py "$EXPECTED_HEAD" >> "$GITHUB_OUTPUT"
