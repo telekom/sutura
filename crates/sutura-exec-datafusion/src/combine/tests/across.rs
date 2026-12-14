@@ -77,6 +77,7 @@ impl Authority {
     }
 
     /// A peer accepted only with a certificate this authority signed.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn peers(&self) -> Arc<dyn ClientCertVerifier> {
         let mut roots = RootCertStore::empty();
         roots.add(self.0.der().clone()).expect("an authority is a trust anchor");
@@ -87,6 +88,7 @@ impl Authority {
 }
 
 /// `node`'s listener, checking a peer's certificate with `peers`.
+#[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
 fn listening(node: &Signed, peers: Arc<dyn ClientCertVerifier>) -> Arc<ServerConfig> {
     let mut config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_safe_default_protocol_versions()

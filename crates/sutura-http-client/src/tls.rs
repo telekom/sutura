@@ -12,10 +12,8 @@
 //! demands one.
 //!
 //! **Why the conversion lives here and not in `sutura-tls`.** `sutura-tls` depends on
-//! `rustls-pki-types` only, never on a network client (`xtask/src/boundaries/edges.rs`'s
-//! `sutura-tls -> ring` forbidden edge is what a `ureq` dependency there would reintroduce, since
-//! this workspace pins `rustls` to the `ring` provider); `sutura-exec-postgres`'s `tls` folds the
-//! same loaded certificates into a `rustls::RootCertStore` instead. Sharing stops at "these are the
+//! `rustls-pki-types` only. `sutura-exec-postgres`'s `tls` folds the same loaded certificates
+//! into a `rustls::RootCertStore` instead. Sharing stops at "these are the
 //! bytes the declaration named"; which library reads them is each adapter's own decision.
 //!
 //! **Why the key fold goes through PEM rather than `ureq::tls::PrivateKey::from_der`.** That

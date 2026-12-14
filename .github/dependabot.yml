@@ -38,9 +38,6 @@ updates:
       prefix: "build"
     labels: []
     ignore:
-      # Remove when the rustls provider migration passes the shipped checks.
-      - dependency-name: ureq
-        versions: ["3.6.0"]
       # Remove when the MCP service teardown is compatible with the new SDK.
       - dependency-name: rmcp
         versions: ["3.14.0"]

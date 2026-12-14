@@ -38,6 +38,7 @@ struct Serving {
 
 /// A node whose first `silent` connections never answer a call and whose others answer each with
 /// headers alone.
+#[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
 async fn serving(silent: usize) -> Serving {
     let mut params = CertificateParams::new(Vec::<String>::new()).expect("no names are valid parameters");
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);

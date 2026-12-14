@@ -171,6 +171,7 @@ async fn read(reply: tonic::Streaming<arrow_flight::FlightData>, budget: ResultB
     Ok(rows.with_executions(executions.ok_or(NodeError::Answer)?))
 }
 
+#[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
 fn client_config(anchors: impl IntoIterator<Item = CertificateDer<'static>>) -> Result<ClientConfig, NotBuilt> {
     let mut roots = RootCertStore::empty();
     for anchor in anchors {
