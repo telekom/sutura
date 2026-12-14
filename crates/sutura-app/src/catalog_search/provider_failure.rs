@@ -12,6 +12,11 @@ pub enum ProviderFailureReason {
     PageLimit,
     /// A requested facet requires configuration.
     FacetNotConfigured { setting: &'static str },
+    /// A catalog cannot evaluate the requested filter value.
+    InvalidFilter {
+        field: &'static str,
+        allowed_values: Vec<String>,
+    },
 }
 
 impl From<RetryableFailure> for ProviderFailureReason {
