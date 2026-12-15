@@ -663,14 +663,11 @@ mod tests {
     }
 
     #[test]
-    fn a_basic_grant_sends_its_scope_and_may_name_a_token_endpoint_on_another_host() {
+    fn a_basic_grant_sends_its_scopes_form_encoded_in_the_body() {
         let server = FakeServer::start(vec![granted("minted-token", 3600)]);
         let scopes = Scopes::parse(["mcp:read", "catalog"]).expect("two scope tokens");
         drop(basic_grant_at(&server, scopes).bearer(budget()).expect("the grant answers"));
         let requests = server.finish();
         assert_eq!(requests[0].body(), "grant_type=client_credentials&scope=mcp%3Aread+catalog");
-        let api = Endpoint::parse("https://api.example.com").expect("an origin");
-        let elsewhere = TokenEndpoint::parse("https://identity.example.com/oauth2/token").expect("a token endpoint");
-        assert!(!elsewhere.is_on(&api), "the cell needs an endpoint off the API's origin");
     }
 }

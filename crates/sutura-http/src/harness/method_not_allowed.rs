@@ -4,8 +4,14 @@
 //! `(method, route)` row as an ungoverned route - `500 internal` and an ERROR line per client typo.
 //! The fail-closed `500` stays for a route NO row names, and the last cell holds that.
 
+use sutura_app::Capability;
+use sutura_dev::issuer::{PublishedKeySet, Token};
+
 use super::fixtures::{app, captured, json_lines, settings};
 use super::*;
+use crate::testing::{
+    an_issuer, broker, bundle, call, declared_inbound, direct_overlay, fake_warehouse, request, serving, settings_with,
+};
 
 const WRONG_METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -67,4 +73,25 @@ async fn the_allow_header_is_present_and_the_body_is_the_problem_shape() {
     let body: serde_json::Value = serde_json::from_str(&answered.body).expect("the body is JSON");
     assert_eq!(body["code"], "method_not_allowed");
     assert_eq!(body["status"], 405);
+}
+
+/// `HEAD` on a route governed under `GET` is answered by the `GET` handler, so it is held to the
+/// `GET` capability: the same scope admits it and the same missing scope refuses it.
+#[tokio::test]
+async fn head_on_a_governed_get_route_runs_under_the_get_capability() {
+    let issuer = an_issuer();
+    let published = PublishedKeySet::of(&issuer, "head-capability").expect("the key set publishes");
+    let settings = settings_with(&direct_overlay(&issuer, &published.path().to_string_lossy()));
+    let gate = crate::InboundGate::from_declaration(&declared_inbound(&settings)).expect("a published key set builds a gate");
+    let app = serving(bundle(), fake_warehouse(), broker(), settings, Some(gate));
+    let head = |granting: Capability| {
+        let token = issuer
+            .mint(&Token::for_subject("someone@example.com").granting(granting.scope()))
+            .expect("the issuer signs a token");
+        request("HEAD", "/v1/catalog", Some(&token), Body::empty())
+    };
+    let (status, body) = call(&app, head(Capability::DescribeCatalog)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call(&app, head(Capability::AskMetric)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

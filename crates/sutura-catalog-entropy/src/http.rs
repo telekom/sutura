@@ -63,6 +63,8 @@ pub enum ReadError {
     Entities,
     #[error("Entropy returned a repeated product ID")]
     RepeatedProduct,
+    #[error("Entropy advertised another page of semantic models, which this reader does not follow")]
+    SemanticModelsPaged,
     #[error("Entropy returned an invalid resource ID")]
     InvalidId,
     #[error("Entropy request could not be completed")]
@@ -211,7 +213,10 @@ impl Read<'_> {
     }
 
     fn semantic_models(&mut self) -> Result<Vec<serde_json::Value>, ReadError> {
-        let (documents, _): (Vec<serde_json::Value>, _) = self.get("/api/insights/semantic-models", "semantic model list")?;
+        let (documents, next): (Vec<serde_json::Value>, _) = self.get("/api/insights/semantic-models", "semantic model list")?;
+        if next {
+            return Err(ReadError::SemanticModelsPaged);
+        }
         if documents.len() > sutura_http_client::DEFAULT_MAX_ENTITIES {
             return Err(ReadError::Entities);
         }
@@ -235,6 +240,7 @@ impl Read<'_> {
             .call()
             .map_err(|cause| match cause {
                 ureq::Error::StatusCode(status) => ReadError::Status(status),
+                ureq::Error::Timeout(_) => ReadError::Deadline,
                 _ => ReadError::Request,
             })?;
         if !response.status().is_success() {
@@ -255,6 +261,7 @@ impl Read<'_> {
             .read_to_vec()
             .map_err(|cause| match cause {
                 ureq::Error::BodyExceedsLimit(_) => ReadError::Bytes,
+                ureq::Error::Timeout(_) => ReadError::Deadline,
                 _ => ReadError::Request,
             })?;
         self.remaining_bytes = self.remaining_bytes.checked_sub(body.len() as u64).ok_or(ReadError::Bytes)?;

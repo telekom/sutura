@@ -1,5 +1,6 @@
 use sutura_catalog_entropy::catalog::{Backend, Binding, EntropyCatalog};
 use sutura_catalog_entropy::http::Reader;
+use sutura_config::SourceKind;
 use sutura_config::catalog::EntropyAuth;
 use sutura_http_client::delegation::{ExchangeClient, TokenEndpoint};
 use sutura_http_client::token::{ClientAuth, ClientCredentials, Scopes, TokenSource};
@@ -51,20 +52,20 @@ pub(super) fn open(
         .iter()
         .map(|binding| {
             let kind = binding.server().kind();
-            if kind != binding.source_kind().as_str() {
+            let (backend, source_kind) = match kind {
+                "bigquery" => (Backend::BigQuery, SourceKind::BigQuery),
+                "postgres" | "postgresql" => (Backend::Postgres, SourceKind::Postgres),
+                "duckdb" => (Backend::Duckdb, SourceKind::Duckdb),
+                _ => return Err(format!("{setting}: Entropy cannot query server type {kind:?}")),
+            };
+            if binding.source_kind() != source_kind {
                 return Err(format!(
                     "{setting}: server type {kind:?} does not match source {} ({})",
                     binding.source(),
                     binding.source_kind().as_str()
                 ));
             }
-            let (backend, declared_kind) = match kind {
-                "bigquery" => (Backend::BigQuery, "bigquery"),
-                "postgres" => (Backend::Postgres, "postgres"),
-                "postgresql" => (Backend::Postgres, "postgresql"),
-                "duckdb" => (Backend::Duckdb, "duckdb"),
-                _ => return Err(format!("{setting}: Entropy cannot query server type {kind:?}")),
-            };
+            let declared_kind = kind;
             let fields: std::collections::BTreeMap<_, _> = binding
                 .server()
                 .fields()
@@ -98,3 +99,6 @@ pub(super) fn open(
             .ok_or_else(|| format!("{setting}.audience is required"))?,
     ))
 }
+
+#[cfg(test)]
+mod tests;

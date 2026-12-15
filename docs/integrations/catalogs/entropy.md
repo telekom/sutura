@@ -59,7 +59,7 @@ Set the named ODCS custom property to an array of entries. Each entry supplies t
 
 Set `physicalName` on a schema or column when the warehouse name differs from the contract name. A schema-level foreign key within one contract can become a many-to-one join when its target column is unique or is the whole primary key. Composite and property-level relationships refuse the load.
 
-The adapter searches the loaded snapshot. The deadline covers the marketplace scan, and the response byte cap covers the combined product index, details and contract bodies. Runtime query identity and spending policy come from each source's configuration.
+The adapter searches the loaded snapshot. The deadline covers the marketplace scan, and the response byte cap covers the combined product index, details, contract and semantic-model list bodies. Runtime query identity and spending policy come from each source's configuration.
 
 ## Ossie semantic models
 
@@ -75,7 +75,7 @@ catalogs:
 
 A metric is read only when its `OSSIE_SQL_2026` expression is one aggregate over one dataset field: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNT_DISTINCT(ds.field)` or `COUNT(DISTINCT ds.field)`. Its vendor extension must name a time field in `time[0]` on the same dataset, because a certified metric needs a time column. `grains` in that extension picks the grains; without it every calendar grain (day to year) is offered. Dataset fields other than the aggregated and time columns are not exposed as dimensions.
 
-A dataset resolves to a loaded model by its `data_contract` and `schema`. Each field read must be exactly one column of that schema. Anything else is refused and counted in the catalog load status, one count per reason: nested calls, arithmetic, filters, `*`, a missing time field, an unknown dataset or field, or a field that is an expression. A model none of whose datasets resolve to a loaded, bound model is skipped and counted, which is how the marketplace's own built-in analytics model is handled. A metric name that a contract metric or another semantic model already uses refuses the load.
+A dataset resolves to a loaded model by its `data_contract` and `schema`. Each field read must be exactly one column of that schema, written as its physical name (`physicalName`, else the name). Anything else is refused and counted in the catalog load status, one count per reason: nested calls, arithmetic, filters, `*`, a missing time field, an unknown dataset or field, or a field that is an expression. A model with any dataset that does not resolve to a loaded, bound model is skipped whole and counted, which is how the marketplace's own built-in analytics model is handled. A metric name that a contract metric or another semantic model already uses refuses the load. So does a semantic-model list that advertises a next page, which the reader does not follow.
 
 The free-text `formula` on a native concept is metadata only. sutura does not read it and no metric is built from it.
 

@@ -44,6 +44,8 @@ pub enum MetricRefusal {
     Expression(#[source] ExpressionError),
     #[error("the metric has no {DIALECT} expression")]
     NoDialect,
+    #[error("the metric has more than one {DIALECT} expression")]
+    RepeatedDialect,
     #[error("the metric has no readable vendor extension")]
     Extension,
     #[error("the metric names no time field, which a certified metric needs")]
@@ -71,6 +73,7 @@ impl MetricRefusal {
         match self {
             Self::Expression(cause) => cause.reason(),
             Self::NoDialect => "ossie_metric_no_dialect",
+            Self::RepeatedDialect => "ossie_metric_repeated_dialect",
             Self::Extension => "ossie_metric_extension",
             Self::NoTime => "ossie_metric_no_time",
             Self::TimeReference(_) => "ossie_metric_time_reference",
@@ -156,11 +159,14 @@ struct MetricData {
 }
 
 impl Expression {
-    fn sql(&self) -> Option<&str> {
-        self.dialects
-            .iter()
-            .find(|entry| entry.dialect == DIALECT)
-            .map(|entry| entry.expression.as_str())
+    /// The one `OSSIE_SQL_2026` expression; two are a document that does not say which it means.
+    fn sql(&self) -> Result<&str, MetricRefusal> {
+        let mut entries = self.dialects.iter().filter(|entry| entry.dialect == DIALECT);
+        let first = entries.next().ok_or(MetricRefusal::NoDialect)?;
+        if entries.next().is_some() {
+            return Err(MetricRefusal::RepeatedDialect);
+        }
+        Ok(first.expression.as_str())
     }
 }
 
@@ -192,7 +198,7 @@ pub(crate) fn metrics(
 ) -> Result<Vec<Metric>, CatalogError> {
     let mut compiled = Vec::new();
     for value in documents {
-        let targets = serde_json::from_value::<Peek>(value.clone()).ok().and_then(|peek| {
+        let targets = Peek::deserialize(value).ok().and_then(|peek| {
             (!peek.datasets.is_empty())
                 .then(|| peek.datasets.iter().map(target).collect::<Option<Vec<_>>>())
                 .flatten()
@@ -207,7 +213,7 @@ pub(crate) fn metrics(
             *counts.entry("ossie_model_not_loaded").or_default() += 1;
             continue;
         };
-        let document: Document = serde_json::from_value(value.clone()).map_err(|_cause| CatalogError::OssieDocument)?;
+        let document = Document::deserialize(value).map_err(|_cause| CatalogError::OssieDocument)?;
         let by_name: Datasets<'_> = document
             .datasets
             .iter()
@@ -269,8 +275,7 @@ fn compile(
 
 fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Compiled<'a>, MetricRefusal> {
     let name = MetricName::parse(&metric.name).map_err(|_cause| MetricRefusal::Name)?;
-    let aggregate =
-        AggregateRef::parse(metric.expression.sql().ok_or(MetricRefusal::NoDialect)?).map_err(MetricRefusal::Expression)?;
+    let aggregate = AggregateRef::parse(metric.expression.sql()?).map_err(MetricRefusal::Expression)?;
     let data: MetricData = entropy_data(&metric.custom_extensions)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .ok_or(MetricRefusal::Extension)?;
@@ -307,7 +312,7 @@ fn column_of<'a>(dataset: &'a Dataset, executable: &Executable, field: &str) -> 
         .iter()
         .find(|candidate| candidate.name == field)
         .ok_or(MetricRefusal::UnknownField)?;
-    let column = field.expression.sql().ok_or(MetricRefusal::NotAColumn)?.trim();
+    let column = field.expression.sql().map_err(|_cause| MetricRefusal::NotAColumn)?.trim();
     executable
         .columns
         .contains(column)

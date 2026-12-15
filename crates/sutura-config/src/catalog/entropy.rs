@@ -63,8 +63,9 @@ pub struct EntropyBinding {
 /// whose type is the port's.
 ///
 /// **Exact string equality**: no case folding and no host normalization, so `DB.example.com` is not
-/// `db.example.com` and `postgresql` is not `postgres`. **Nothing checks that the source's kind can
-/// serve the type**: a `bigquery` server bound to a `duckdb` source loads and is read from it.
+/// `db.example.com` and a contract's `postgresql` server is not matched by `type: postgres`. The
+/// binding's type is held against its source's kind at startup, `postgresql` and `postgres` both
+/// naming a `postgres` source, and a type the source's kind cannot serve is refused there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerMatch {
     kind: FieldValue,

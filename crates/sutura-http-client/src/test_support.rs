@@ -50,7 +50,7 @@ pub struct Scripted {
     status: u16,
     body: Vec<u8>,
     delay: Duration,
-    header: Option<(&'static str, &'static str)>,
+    header: Option<(&'static str, String)>,
 }
 
 impl Scripted {
@@ -85,8 +85,8 @@ impl Scripted {
     }
 
     #[must_use]
-    pub const fn with_header(mut self, name: &'static str, value: &'static str) -> Self {
-        self.header = Some((name, value));
+    pub fn with_header(mut self, name: &'static str, value: &str) -> Self {
+        self.header = Some((name, value.to_owned()));
         self
     }
 
@@ -281,7 +281,7 @@ fn write_response(stream: &mut TcpStream, answer: &Scripted) {
         body.len()
     );
     drop(stream.write_all(head.as_bytes()));
-    if let Some((name, value)) = answer.header {
+    if let Some((name, value)) = &answer.header {
         drop(write!(stream, "{name}: {value}\r\n"));
     }
     drop(stream.write_all(b"\r\n"));
