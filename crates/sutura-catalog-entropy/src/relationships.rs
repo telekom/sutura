@@ -80,3 +80,6 @@ fn column<'a>(columns: &'a [Column], name: &str) -> Result<&'a Column, CatalogEr
     }
     Ok(column)
 }
+
+#[cfg(test)]
+mod tests;

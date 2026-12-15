@@ -56,6 +56,8 @@ fn every_unsupported_shape_is_refused_with_its_own_error() {
         ("SUM(ds.a - 1)", ExpressionError::Operator),
         ("SUM(ds.a) FILTER (WHERE ds.b)", ExpressionError::Operator),
         ("SUM(CASE WHEN ds.a THEN 1 END)", ExpressionError::Operator),
+        ("SUM(DISTINCT ds.col)", ExpressionError::Operator),
+        ("AVG(DISTINCT ds.col)", ExpressionError::Operator),
         ("SUM(col)", ExpressionError::Reference),
         ("SUM(a.b.c)", ExpressionError::Reference),
         ("SUM(.col)", ExpressionError::Reference),

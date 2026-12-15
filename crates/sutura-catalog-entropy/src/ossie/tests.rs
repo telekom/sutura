@@ -75,6 +75,18 @@ fn builtin() -> Value {
 }
 
 fn marketplace(extra_properties: Value, semantic: Scripted, bound: u64) -> (EntropyCatalog, FakeServer) {
+    marketplace_with(extra_properties, semantic, bound, "db.example", |_contract| {})
+}
+
+/// `marketplace` with the binding's `host` and an edit of the one contract's JSON, so a cell can
+/// leave the contract unbound or give a column a physical name.
+fn marketplace_with(
+    extra_properties: Value,
+    semantic: Scripted,
+    bound: u64,
+    binding_host: &str,
+    edit: impl FnOnce(&mut Value),
+) -> (EntropyCatalog, FakeServer) {
     let mut contract = json!({
         "id": "contract-1",
         "kind": "DataContract",
@@ -90,6 +102,7 @@ fn marketplace(extra_properties: Value, semantic: Scripted, bound: u64) -> (Entr
         }]
     });
     contract["customProperties"] = extra_properties;
+    edit(&mut contract);
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
         Scripted::ok(&json!({
@@ -113,7 +126,7 @@ fn marketplace(extra_properties: Value, semantic: Scripted, bound: u64) -> (Entr
     let binding = Binding::new(
         Backend::Postgres,
         String::from("postgres"),
-        BTreeMap::from([(String::from("host"), String::from("db.example"))]),
+        BTreeMap::from([(String::from("host"), String::from(binding_host))]),
         SourceName::parse("warehouse").expect("valid source name"),
     )
     .expect("binding has a field beyond type");
@@ -445,3 +458,7 @@ fn the_metric_count_is_bounded() {
     );
     assert!(matches!(refused, Err(CatalogError::OssieMetricBudget)));
 }
+
+mod skips;
+
+mod audience;

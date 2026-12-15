@@ -7,7 +7,7 @@ use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog as _};
 use sutura_http_client::test_support::{FakeServer, Scripted};
 use sutura_http_client::{Endpoint, ReadBounds, fixed};
 
-use crate::catalog::{Backend, Binding, EntropyCatalog};
+use crate::catalog::{Backend, Binding, CatalogError, EntropyCatalog};
 use crate::http::Reader;
 
 fn catalog(server: &FakeServer, bindings: Vec<Binding>) -> EntropyCatalog {
@@ -180,3 +180,7 @@ fn a_product_port_without_a_contract_is_counted_and_does_not_hide_other_catalog_
     assert_eq!(status.counts().get("missing_contract"), Some(&1));
     assert_eq!(server.finish().len(), 3);
 }
+
+mod binding;
+
+mod definitions;
