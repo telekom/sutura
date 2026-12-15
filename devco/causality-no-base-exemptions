@@ -983,3 +983,5 @@ urls_built_from_the_base_a_namespace_and_an_id_resolve # crates/sutura-catalog-e
 a_url_that_leaves_the_base_never_resolves # crates/sutura-catalog-entropy does not exist on main merge-base
 an_iri_two_concepts_share_resolves_neither_and_is_counted_once # crates/sutura-catalog-entropy does not exist on main merge-base
 a_link_to_another_organisation_describes_nothing_and_is_counted # crates/sutura-catalog-entropy does not exist on main merge-base
+concept_text_past_the_definitions_bound_is_dropped_and_counted # crates/sutura-catalog-entropy does not exist on main merge-base
+concept_text_that_leaves_no_room_for_a_metric_is_dropped_and_counted # crates/sutura-catalog-entropy does not exist on main merge-base

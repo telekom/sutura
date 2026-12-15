@@ -312,3 +312,80 @@ fn a_link_to_another_organisation_describes_nothing_and_is_counted() {
     assert_eq!(model.tags().count(), 0);
     assert_eq!(catalog.load_status().counts().get("unresolved_concept_link"), Some(&3));
 }
+
+/// A contract with a certified metric, and four concepts of about 900 bytes linked at the schema.
+fn bulky() -> (Value, Vec<Scripted>) {
+    let mut bulky = contract(&postgres());
+    bulky["authoritativeDefinitions"] = json!([]);
+    bulky["schema"][0]["authoritativeDefinitions"] = json!((0..4).map(|n| link(&format!("bulk{n}"))).collect::<Vec<_>>());
+    bulky["customProperties"] = json!([{
+        "property": "sutura_metrics",
+        "value": [{
+            "name": "revenue",
+            "definition": {
+                "model": "orders",
+                "measure": {"simple": {"aggregate": "sum", "column": "amount"}},
+                "time_column": "day",
+                "grains": ["month"]
+            }
+        }]
+    }]);
+    let listed: Vec<Value> = (0..4)
+        .map(|n| json!({"id": format!("bulk{n}"), "name": format!("bulk{n}"), "description": "x".repeat(900)}))
+        .collect();
+    (
+        bulky,
+        vec![Scripted::ok(&json!([{"namespace": "finance"}])), Scripted::ok(&json!(listed))],
+    )
+}
+
+/// What one model and the contract's metric serialize to, so a bound can be set against them.
+fn sized(bundle: &sutura_domain::pinned::PinnedDefinitions) -> (usize, usize) {
+    let model = serde_json::to_vec(&orders(bundle)).expect("a model serializes").len();
+    let metrics = bundle
+        .definitions()
+        .metrics()
+        .values()
+        .map(|metric| serde_json::to_vec(metric).expect("a metric serializes").len())
+        .sum();
+    (model, metrics)
+}
+
+#[test]
+fn concept_text_past_the_definitions_bound_is_dropped_and_counted() {
+    let (linked, concept_answers) = bulky();
+    let probe = serve(&linked, Vec::new());
+    let plain = catalog_over(&probe, false, true, Audience::Open).load().expect("loads");
+    drop(probe.finish());
+    let (model, metric) = sized(&plain);
+    assert_eq!(plain.definitions().metrics().len(), 1);
+
+    let server = serve(&linked, concept_answers);
+    let bound = DefinitionsByteBound::parse(model + metric + 100).expect("a bound");
+    let catalog = catalog_bounded(&server, true, true, Audience::Open, bound);
+    let bundle = catalog.load().expect("concept text never refuses the load");
+    drop(server.finish());
+    assert_eq!(orders(&bundle).description(), "Customer orders.");
+    assert_eq!(bundle.definitions().metrics().len(), 1);
+    assert_eq!(catalog.load_status().counts().get("concept_text_over_budget"), Some(&1));
+}
+
+#[test]
+fn concept_text_that_leaves_no_room_for_a_metric_is_dropped_and_counted() {
+    let (linked, concept_answers) = bulky();
+    let full = serve(&linked, concept_answers);
+    let annotated = catalog_over(&full, true, true, Audience::Open).load().expect("loads");
+    drop(full.finish());
+    let (model, _) = sized(&annotated);
+    assert!(model > 3000, "the concept text is in the model: {model}");
+
+    let (linked, concept_answers) = bulky();
+    let server = serve(&linked, concept_answers);
+    let bound = DefinitionsByteBound::parse(model).expect("a bound");
+    let catalog = catalog_bounded(&server, true, true, Audience::Open, bound);
+    let bundle = catalog.load().expect("concept text never refuses the load");
+    drop(server.finish());
+    assert_eq!(orders(&bundle).description(), "Customer orders.");
+    assert_eq!(bundle.definitions().metrics().len(), 1);
+    assert_eq!(catalog.load_status().counts().get("concept_text_over_budget"), Some(&1));
+}

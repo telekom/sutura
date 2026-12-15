@@ -46,6 +46,11 @@ pub struct Annotation {
 }
 
 impl Annotation {
+    /// Whether the annotation adds nothing to the model.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
     pub const fn model(&self) -> &FieldAnnotation {
         &self.model
     }

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use parking_lot::Mutex;
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use sutura_domain::catalog::{Audience, Definitions, DefinitionsByteBound, InconsistentDefinitions};
+use sutura_domain::catalog::{Audience, Definitions, DefinitionsByteBound, InconsistentDefinitions, Model};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeCapabilities, KnowledgeInput};
 use sutura_domain::model::{
@@ -202,7 +202,31 @@ impl EntropyCatalog {
         &self.name
     }
 
-    fn definitions(&self, snapshot: &Snapshot, counts: &mut BTreeMap<&'static str, usize>) -> Result<Definitions, CatalogError> {
+    /// The definitions of one snapshot. Concept text never refuses the load: when it leaves a later
+    /// model or metric without room, the whole load is built again without it.
+    fn definitions(&self, snapshot: &Snapshot, counts: &mut Counts) -> Result<Definitions, CatalogError> {
+        let mut attempt = Counts::new();
+        match self.assemble(snapshot, snapshot.concepts(), &mut attempt) {
+            Err(CatalogError::ModelBudget | CatalogError::Definitions(InconsistentDefinitions::DefinitionsTooLarge { .. }))
+                if snapshot.concepts().is_some() =>
+            {
+                let definitions = self.assemble(snapshot, None, counts)?;
+                bump(counts, "concept_text_over_budget");
+                Ok(definitions)
+            }
+            outcome => {
+                merge(counts, attempt);
+                outcome
+            }
+        }
+    }
+
+    fn assemble(
+        &self,
+        snapshot: &Snapshot,
+        concepts: Option<&Concepts>,
+        counts: &mut Counts,
+    ) -> Result<Definitions, CatalogError> {
         let mut models = Vec::new();
         let mut metrics = Vec::new();
         let mut relationships = Vec::new();
@@ -222,35 +246,29 @@ impl EntropyCatalog {
                     cause,
                 })?;
                 let Some(server) = server else {
-                    for schema in contract.schema() {
-                        self.push_discovery_model(
-                            snapshot.concepts(),
-                            contract,
-                            schema,
-                            Some("missing_server"),
-                            &mut names,
-                            &mut models,
-                            counts,
-                            &mut remaining,
-                        )?;
-                    }
+                    self.push_discovery_models(
+                        concepts,
+                        contract,
+                        Some("missing_server"),
+                        &mut names,
+                        &mut models,
+                        counts,
+                        &mut remaining,
+                    )?;
                     self.count_unexecutable_contract(contract, counts);
                     continue;
                 };
                 let mut matching = self.bindings.iter().filter(|binding| binding.matches(&server));
                 let Some(binding) = matching.next() else {
-                    for schema in contract.schema() {
-                        self.push_discovery_model(
-                            snapshot.concepts(),
-                            contract,
-                            schema,
-                            Some("unbound_server"),
-                            &mut names,
-                            &mut models,
-                            counts,
-                            &mut remaining,
-                        )?;
-                    }
+                    self.push_discovery_models(
+                        concepts,
+                        contract,
+                        Some("unbound_server"),
+                        &mut names,
+                        &mut models,
+                        counts,
+                        &mut remaining,
+                    )?;
                     self.count_unexecutable_contract(contract, counts);
                     continue;
                 };
@@ -285,27 +303,30 @@ impl EntropyCatalog {
                                 .collect(),
                         },
                     ));
-                    let annotation =
-                        Annotation::resolve(snapshot.concepts(), contract, schema, &mut |reason| bump(counts, reason));
-                    let model = binding.model(&server, schema, name.clone(), &annotation);
-                    let model = match model {
-                        Ok(model) => model,
-                        Err(_cause) => {
-                            contract_discovery_only = true;
-                            match discovery_model(schema, name, &annotation, &mut |reason| bump(counts, reason)) {
-                                Ok(model) => {
-                                    bump(counts, "unusable_physical_model");
-                                    model
-                                }
-                                Err(_cause) => {
-                                    bump(counts, "invalid_discovery_model");
-                                    continue;
+                    let annotation = Annotation::resolve(concepts, contract, schema, &mut |reason| bump(counts, reason));
+                    let built = build_within(&annotation, remaining, counts, |annotation, counts| {
+                        let (model, discovery_only) = match binding.model(&server, schema, name.clone(), annotation) {
+                            Ok(model) => (model, false),
+                            Err(_cause) => {
+                                match discovery_model(schema, name.clone(), annotation, &mut |reason| bump(counts, reason)) {
+                                    Ok(model) => {
+                                        bump(counts, "unusable_physical_model");
+                                        (model, true)
+                                    }
+                                    Err(_cause) => {
+                                        bump(counts, "invalid_discovery_model");
+                                        return None;
+                                    }
                                 }
                             }
-                        }
+                        };
+                        Some((model.with_audience(self.audience.clone()), discovery_only))
+                    })?;
+                    let Some((model, discovery_only, bytes)) = built else {
+                        contract_discovery_only = true;
+                        continue;
                     };
-                    let model = model.with_audience(self.audience.clone());
-                    let bytes = serde_json::to_vec(&model).map_err(|_cause| CatalogError::ModelBudget)?.len();
+                    contract_discovery_only |= discovery_only;
                     remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
                     models.push(model);
                 }
@@ -353,7 +374,7 @@ impl EntropyCatalog {
                     continue;
                 }
                 self.push_discovery_model(
-                    snapshot.concepts(),
+                    concepts,
                     contract,
                     schema,
                     None,
@@ -370,6 +391,22 @@ impl EntropyCatalog {
         Definitions::assemble_bounded(models, relationships, metrics, self.definition_bound).map_err(CatalogError::Definitions)
     }
 
+    fn push_discovery_models(
+        &self,
+        concepts: Option<&Concepts>,
+        contract: &Contract,
+        reason: Option<&'static str>,
+        names: &mut BTreeSet<ModelName>,
+        models: &mut Vec<Model>,
+        counts: &mut Counts,
+        remaining: &mut usize,
+    ) -> Result<(), CatalogError> {
+        for schema in contract.schema() {
+            self.push_discovery_model(concepts, contract, schema, reason, names, models, counts, remaining)?;
+        }
+        Ok(())
+    }
+
     fn push_discovery_model(
         &self,
         concepts: Option<&Concepts>,
@@ -378,7 +415,7 @@ impl EntropyCatalog {
         reason: Option<&'static str>,
         names: &mut BTreeSet<ModelName>,
         models: &mut Vec<sutura_domain::catalog::Model>,
-        counts: &mut BTreeMap<&'static str, usize>,
+        counts: &mut Counts,
         remaining: &mut usize,
     ) -> Result<(), CatalogError> {
         let name = match ModelName::parse(schema.name()) {
@@ -392,22 +429,24 @@ impl EntropyCatalog {
             return Err(CatalogError::DuplicateModel(name));
         }
         let annotation = Annotation::resolve(concepts, contract, schema, &mut |reason| bump(counts, reason));
-        match discovery_model(schema, name, &annotation, &mut |reason| bump(counts, reason)) {
-            Ok(model) => {
-                if let Some(reason) = reason {
-                    bump(counts, reason);
-                }
-                let model = model.with_audience(self.audience.clone());
-                let bytes = serde_json::to_vec(&model).map_err(|_cause| CatalogError::ModelBudget)?.len();
-                *remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
-                models.push(model);
-            }
-            Err(_cause) => bump(counts, "invalid_discovery_model"),
+        let built = build_within(&annotation, *remaining, counts, |annotation, counts| {
+            discovery_model(schema, name.clone(), annotation, &mut |reason| bump(counts, reason))
+                .ok()
+                .map(|model| (model.with_audience(self.audience.clone()), ()))
+        })?;
+        let Some((model, (), bytes)) = built else {
+            bump(counts, "invalid_discovery_model");
+            return Ok(());
+        };
+        if let Some(reason) = reason {
+            bump(counts, reason);
         }
+        *remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
+        models.push(model);
         Ok(())
     }
 
-    fn count_unexecutable_contract(&self, contract: &crate::document::Contract, counts: &mut BTreeMap<&'static str, usize>) {
+    fn count_unexecutable_contract(&self, contract: &crate::document::Contract, counts: &mut Counts) {
         for schema in contract.schema() {
             for _ in schema.relationships() {
                 bump(counts, "relationship_without_executable_model");
@@ -424,8 +463,54 @@ impl EntropyCatalog {
     }
 }
 
-fn bump(counts: &mut BTreeMap<&'static str, usize>, reason: &'static str) {
+type Counts = BTreeMap<&'static str, usize>;
+
+fn bump(counts: &mut Counts, reason: &'static str) {
     *counts.entry(reason).or_default() += 1;
+}
+
+fn merge(counts: &mut Counts, from: Counts) {
+    for (reason, count) in from {
+        *counts.entry(reason).or_default() += count;
+    }
+}
+
+/// A model, what its builder returned beside it, and its serialized size; `None` for a schema that
+/// cannot be a model at all.
+type Built<T> = Option<(Model, T, usize)>;
+
+/// Builds one model with its concept text. Text that would push the definitions budget over is
+/// dropped and counted, and the model is built without it. Only the counts of the build that is kept
+/// are merged. With no text to drop, a model over the budget is the caller's refusal, as before.
+fn build_within<T>(
+    annotation: &Annotation,
+    remaining: usize,
+    counts: &mut Counts,
+    build: impl Fn(&Annotation, &mut Counts) -> Option<(Model, T)>,
+) -> Result<Built<T>, CatalogError> {
+    let mut attempt = Counts::new();
+    let Some((model, extra)) = build(annotation, &mut attempt) else {
+        merge(counts, attempt);
+        return Ok(None);
+    };
+    let bytes = serialized_len(&model)?;
+    if bytes <= remaining || annotation.is_empty() {
+        merge(counts, attempt);
+        return Ok(Some((model, extra, bytes)));
+    }
+    bump(counts, "concept_text_over_budget");
+    let mut plain = Counts::new();
+    let rebuilt = build(&Annotation::default(), &mut plain);
+    merge(counts, plain);
+    rebuilt
+        .map(|(model, extra)| serialized_len(&model).map(|bytes| (model, extra, bytes)))
+        .transpose()
+}
+
+fn serialized_len(model: &Model) -> Result<usize, CatalogError> {
+    serde_json::to_vec(model)
+        .map(|bytes| bytes.len())
+        .map_err(|_cause| CatalogError::ModelBudget)
 }
 
 impl SemanticCatalog for EntropyCatalog {
