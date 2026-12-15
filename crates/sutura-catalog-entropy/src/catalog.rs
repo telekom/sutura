@@ -12,7 +12,9 @@ use sutura_domain::pinned::{
     CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
 };
 
-use crate::document::{ResolvedServer, Schema, resolve_server};
+use crate::annotation::Annotation;
+use crate::concept::Concepts;
+use crate::document::{Contract, ResolvedServer, Schema, resolve_server};
 use crate::http::{ReadError, Reader, Snapshot};
 use crate::model::{ModelError, bound_model, discovery_model};
 use crate::ossie::{Executable, Executables};
@@ -85,6 +87,17 @@ impl Binding {
             fields,
             source,
         })
+    }
+
+    fn model(
+        &self,
+        server: &ResolvedServer<'_>,
+        schema: &Schema,
+        name: ModelName,
+        annotation: &Annotation,
+    ) -> Result<sutura_domain::catalog::Model, CatalogError> {
+        let table = self.kind.table(server, schema)?;
+        bound_model(schema, name, self.source.clone(), table, self.kind.dialect(), annotation).map_err(CatalogError::Model)
     }
 
     fn matches(&self, server: &ResolvedServer<'_>) -> bool {
@@ -211,6 +224,8 @@ impl EntropyCatalog {
                 let Some(server) = server else {
                     for schema in contract.schema() {
                         self.push_discovery_model(
+                            snapshot.concepts(),
+                            contract,
                             schema,
                             Some("missing_server"),
                             &mut names,
@@ -226,6 +241,8 @@ impl EntropyCatalog {
                 let Some(binding) = matching.next() else {
                     for schema in contract.schema() {
                         self.push_discovery_model(
+                            snapshot.concepts(),
+                            contract,
                             schema,
                             Some("unbound_server"),
                             &mut names,
@@ -268,15 +285,14 @@ impl EntropyCatalog {
                                 .collect(),
                         },
                     ));
-                    let model = binding.kind.table(&server, schema).and_then(|table| {
-                        bound_model(schema, name.clone(), binding.source.clone(), table, binding.kind.dialect())
-                            .map_err(CatalogError::Model)
-                    });
+                    let annotation =
+                        Annotation::resolve(snapshot.concepts(), contract, schema, &mut |reason| bump(counts, reason));
+                    let model = binding.model(&server, schema, name.clone(), &annotation);
                     let model = match model {
                         Ok(model) => model,
                         Err(_cause) => {
                             contract_discovery_only = true;
-                            match discovery_model(schema, name, &mut |reason| bump(counts, reason)) {
+                            match discovery_model(schema, name, &annotation, &mut |reason| bump(counts, reason)) {
                                 Ok(model) => {
                                     bump(counts, "unusable_physical_model");
                                     model
@@ -336,7 +352,16 @@ impl EntropyCatalog {
                     bump(counts, "duplicate_unreferenced_model");
                     continue;
                 }
-                self.push_discovery_model(schema, None, &mut names, &mut models, counts, &mut remaining)?;
+                self.push_discovery_model(
+                    snapshot.concepts(),
+                    contract,
+                    schema,
+                    None,
+                    &mut names,
+                    &mut models,
+                    counts,
+                    &mut remaining,
+                )?;
             }
         }
         if models.is_empty() {
@@ -347,6 +372,8 @@ impl EntropyCatalog {
 
     fn push_discovery_model(
         &self,
+        concepts: Option<&Concepts>,
+        contract: &Contract,
         schema: &Schema,
         reason: Option<&'static str>,
         names: &mut BTreeSet<ModelName>,
@@ -364,7 +391,8 @@ impl EntropyCatalog {
         if !names.insert(name.clone()) {
             return Err(CatalogError::DuplicateModel(name));
         }
-        match discovery_model(schema, name, &mut |reason| bump(counts, reason)) {
+        let annotation = Annotation::resolve(concepts, contract, schema, &mut |reason| bump(counts, reason));
+        match discovery_model(schema, name, &annotation, &mut |reason| bump(counts, reason)) {
             Ok(model) => {
                 if let Some(reason) = reason {
                     bump(counts, reason);

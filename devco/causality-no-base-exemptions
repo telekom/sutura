@@ -948,3 +948,28 @@ the_extension_grains_replace_the_default # crates/sutura-catalog-entropy/src/oss
 the_metric_count_is_bounded # crates/sutura-catalog-entropy/src/ossie/tests.rs is in the Entropy crate's Ossie module, absent on base, so the base run does not compile this cell
 the_semantic_models_are_not_requested_unless_asked_for # crates/sutura-catalog-entropy/src/ossie/tests.rs is in the Entropy crate's Ossie module, absent on base, so the base run does not compile this cell
 two_semantic_metrics_with_one_name_refuse_the_load # crates/sutura-catalog-entropy/src/ossie/tests.rs is in the Entropy crate's Ossie module, absent on base, so the base run does not compile this cell
+links_at_the_three_levels_describe_the_model_and_its_column # crates/sutura-catalog-entropy does not exist on main merge-base
+an_unbound_model_carries_the_same_metadata_on_its_fields # crates/sutura-catalog-entropy does not exist on main merge-base
+nothing_is_attached_or_counted_unless_concepts_were_asked_for # crates/sutura-catalog-entropy does not exist on main merge-base
+a_concept_changes_neither_access_nor_what_a_query_is_planned_over # crates/sutura-catalog-entropy does not exist on main merge-base
+the_formula_and_the_classification_are_never_surfaced # crates/sutura-catalog-entropy does not exist on main merge-base
+a_concept_text_a_description_refuses_is_dropped_and_counted_without_losing_the_model # crates/sutura-catalog-entropy does not exist on main merge-base
+a_description_with_no_room_for_the_concept_keeps_the_contract_prose_and_counts # crates/sutura-catalog-entropy does not exist on main merge-base
+links_past_the_per_level_cap_are_counted_and_ignored # crates/sutura-catalog-entropy does not exist on main merge-base
+a_link_names_its_namespace_and_concept_by_the_last_two_segments # crates/sutura-catalog-entropy does not exist on main merge-base
+generated_namespace_and_id_pairs_round_trip_through_a_link # crates/sutura-catalog-entropy does not exist on main merge-base
+arbitrary_text_never_panics_and_never_resolves_outside_the_set # crates/sutura-catalog-entropy does not exist on main merge-base
+a_link_resolves_by_namespace_and_id_or_by_iri # crates/sutura-catalog-entropy does not exist on main merge-base
+a_repeated_concept_or_iri_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+only_a_semantics_definition_is_a_concept_link # crates/sutura-catalog-entropy does not exist on main merge-base
+concepts_are_read_per_namespace_with_the_bearer_on_the_configured_origin # crates/sutura-catalog-entropy does not exist on main merge-base
+concepts_are_not_requested_unless_asked_for # crates/sutura-catalog-entropy does not exist on main merge-base
+a_namespace_segment_is_encoded_in_the_path # crates/sutura-catalog-entropy does not exist on main merge-base
+a_refused_namespace_or_concept_list_refuses_the_load # crates/sutura-catalog-entropy does not exist on main merge-base
+a_next_page_on_either_list_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+a_document_that_is_not_a_list_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+a_concept_list_over_the_byte_cap_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+more_concepts_than_the_budget_are_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+more_namespaces_than_the_budget_are_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+a_repeated_concept_or_namespace_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+semantic_concepts_true_reaches_the_reader_through_the_composition_root # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell

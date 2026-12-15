@@ -20,6 +20,7 @@ pub struct EntropySettings {
     auth: EntropyAuth,
     bindings: Vec<EntropyBinding>,
     semantic_models: bool,
+    semantic_concepts: bool,
 }
 
 /// How sutura signs in. A deployment declares exactly one, and either is presented as
@@ -157,6 +158,7 @@ impl EntropySettings {
             auth,
             bindings,
             semantic_models: raw.semantic_models.unwrap_or(false),
+            semantic_concepts: raw.semantic_concepts.unwrap_or(false),
         })
     }
 
@@ -168,6 +170,12 @@ impl EntropySettings {
     /// without access to them keeps loading.
     pub const fn semantic_models(&self) -> bool {
         self.semantic_models
+    }
+
+    /// Whether to read the marketplace's semantic concepts as descriptive metadata. Off unless
+    /// written `true`: the experimental API needs an organization-scoped key.
+    pub const fn semantic_concepts(&self) -> bool {
+        self.semantic_concepts
     }
 
     /// Every binding, in declaration order; no two can match one server.

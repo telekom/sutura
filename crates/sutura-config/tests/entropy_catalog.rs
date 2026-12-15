@@ -242,6 +242,31 @@ catalogs:
     }
 
     #[test]
+    fn semantic_concepts_are_read_only_when_asked_for() {
+        let held = |catalog: &str| {
+            let settings = load(catalog).expect("the entry loads");
+            format!("{:?}", settings.catalogs().each().next().expect("one catalog"))
+        };
+        assert!(held(&format!("{HEAD}{API_KEY}")).contains("semantic_concepts: false"));
+        assert!(held(&format!("{HEAD}{API_KEY}\n    semantic_concepts: true")).contains("semantic_concepts: true"));
+    }
+
+    #[test]
+    fn semantic_concepts_on_another_kind_is_refused_naming_it() {
+        let refused = refusal(
+            "
+  - name: docs
+    kind: local
+    version: docs-1
+    dir: /srv/catalog
+    data_dir: /srv/data
+    semantic_concepts: true",
+        );
+        assert!(refused.contains("EntropyKeyOnOtherKind"), "{refused}");
+        assert!(refused.contains(r#"key: "semantic_concepts""#), "{refused}");
+    }
+
+    #[test]
     fn semantic_models_on_another_kind_is_refused_naming_it() {
         let refused = refusal(
             "

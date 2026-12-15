@@ -210,3 +210,22 @@ fn semantic_models_true_reaches_the_reader_through_the_composition_root() {
     assert!(on.contains("semantic_models: true"), "{on}");
     assert!(off.contains("semantic_models: false"), "{off}");
 }
+
+#[test]
+fn semantic_concepts_true_reaches_the_reader_through_the_composition_root() {
+    let dir = scratch("concepts");
+    let key = secret(&dir, "key", "fixture-key\n");
+    let read = |extra: &str| {
+        let entry = Entry {
+            auth: format!("{}{extra}", api_key(&key)),
+            audience: OPEN,
+            binding: PG,
+        };
+        format!("{:?}", entry.open().expect("the entry starts"))
+    };
+    let on = read("    semantic_concepts: true\n");
+    let off = read("");
+    drop(std::fs::remove_dir_all(&dir));
+    assert!(on.contains("semantic_concepts: true"), "{on}");
+    assert!(off.contains("semantic_concepts: false"), "{off}");
+}

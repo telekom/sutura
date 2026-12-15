@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use sutura_http_client::token::{BorrowedBearer, TokenSource, TokenUnavailable, UnusableToken};
 use sutura_http_client::{Budget, Endpoint, ReadBounds, RotatingAgent};
 
+use crate::concept::{Concept, ConceptError, Concepts, MAX_CONCEPTS, MAX_NAMESPACES};
 use crate::document::{Contract, Product, SpecificationError};
 
 type ContractMap = BTreeMap<String, Contract>;
@@ -20,6 +21,7 @@ pub struct Reader {
     credential: TokenSource,
     bounds: ReadBounds,
     semantic_models: bool,
+    semantic_concepts: bool,
 }
 
 /// A product and contract snapshot. Contracts shared by ports are fetched once.
@@ -28,6 +30,7 @@ pub struct Snapshot {
     contracts: BTreeMap<String, Contract>,
     unreferenced_contracts: BTreeMap<String, Contract>,
     semantic_models: Vec<serde_json::Value>,
+    concepts: Option<Concepts>,
 }
 
 impl Snapshot {
@@ -47,6 +50,12 @@ impl Snapshot {
     pub fn semantic_models(&self) -> &[serde_json::Value] {
         &self.semantic_models
     }
+
+    /// The semantic concepts the marketplace listed. `None` unless the reader was asked for them,
+    /// which is different from an empty set: only `Some` makes a contract link count as unresolved.
+    pub const fn concepts(&self) -> Option<&Concepts> {
+        self.concepts.as_ref()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -65,6 +74,12 @@ pub enum ReadError {
     RepeatedProduct,
     #[error("Entropy advertised another page of semantic models, which this reader does not follow")]
     SemanticModelsPaged,
+    #[error("Entropy advertised another page of semantic concepts, which this reader does not follow")]
+    SemanticConceptsPaged,
+    #[error("Entropy semantic concepts exceed the namespace or concept budget")]
+    ConceptBudget,
+    #[error("Entropy returned an invalid semantic concept")]
+    Concept(#[from] ConceptError),
     #[error("Entropy returned an invalid resource ID")]
     InvalidId,
     #[error("Entropy request could not be completed")]
@@ -80,6 +95,11 @@ pub enum ReadError {
 #[derive(Deserialize)]
 struct ProductId {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct Namespace {
+    namespace: String,
 }
 
 struct Read<'a> {
@@ -99,6 +119,7 @@ impl Reader {
             credential,
             bounds,
             semantic_models: false,
+            semantic_concepts: false,
         }
     }
 
@@ -106,6 +127,14 @@ impl Reader {
     #[must_use]
     pub const fn with_semantic_models(mut self, read: bool) -> Self {
         self.semantic_models = read;
+        self
+    }
+
+    /// Also reads the semantic namespaces and their concepts, as descriptive metadata only. A
+    /// non-success answer, a next page or a list over budget then refuses the snapshot.
+    #[must_use]
+    pub const fn with_semantic_concepts(mut self, read: bool) -> Self {
+        self.semantic_concepts = read;
         self
     }
 
@@ -154,11 +183,17 @@ impl Reader {
         } else {
             Vec::new()
         };
+        let concepts = if self.semantic_concepts {
+            Some(read.concepts()?)
+        } else {
+            None
+        };
         Ok(Snapshot {
             products,
             contracts,
             unreferenced_contracts,
             semantic_models,
+            concepts,
         })
     }
 }
@@ -221,6 +256,36 @@ impl Read<'_> {
             return Err(ReadError::Entities);
         }
         Ok(documents)
+    }
+
+    fn concepts(&mut self) -> Result<Concepts, ReadError> {
+        const ROOT: &str = "/api/semantics/experimental/namespaces";
+        let (namespaces, next): (Vec<Namespace>, _) = self.get(ROOT, "semantic namespace list")?;
+        if next {
+            return Err(ReadError::SemanticConceptsPaged);
+        }
+        if namespaces.len() > MAX_NAMESPACES {
+            return Err(ReadError::ConceptBudget);
+        }
+        let mut concepts = Concepts::default();
+        let mut seen = BTreeSet::new();
+        for Namespace { namespace } in namespaces {
+            if !seen.insert(namespace.clone()) {
+                return Err(ReadError::Document("semantic namespace"));
+            }
+            let path = format!("{}/concepts", id_path(ROOT, &namespace)?);
+            let (listed, next): (Vec<Concept>, _) = self.get(&path, "semantic concept list")?;
+            if next {
+                return Err(ReadError::SemanticConceptsPaged);
+            }
+            for concept in listed {
+                if concepts.len() >= MAX_CONCEPTS {
+                    return Err(ReadError::ConceptBudget);
+                }
+                concepts.insert(&namespace, concept)?;
+            }
+        }
+        Ok(concepts)
     }
 
     fn get<T>(&mut self, path: &str, kind: &'static str) -> Response<T>

@@ -284,6 +284,9 @@ pub(crate) struct RawCatalog {
     /// Also read the marketplace's Ossie semantic models as certified metrics. Absent is `false`.
     #[serde(default)]
     pub(crate) semantic_models: Option<bool>,
+    /// Also read the marketplace's semantic concepts as descriptive metadata. Absent is `false`.
+    #[serde(default)]
+    pub(crate) semantic_concepts: Option<bool>,
 }
 
 /// An entropy catalog's `oidc:` block, as read.

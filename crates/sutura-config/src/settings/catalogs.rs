@@ -63,6 +63,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 ("oidc", raw_catalog.oidc.is_some()),
                 ("bindings", raw_catalog.bindings.is_some()),
                 ("semantic_models", raw_catalog.semantic_models.is_some()),
+                ("semantic_concepts", raw_catalog.semantic_concepts.is_some()),
             ];
             if let Some((key, _)) = written.into_iter().find(|&(_, written)| written) {
                 return Err(SettingsError::Catalog {

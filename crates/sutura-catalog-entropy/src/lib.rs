@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 //! Entropy Data marketplace catalog.
 
+pub mod annotation;
 pub mod catalog;
+pub mod concept;
 pub mod document;
 pub mod http;
 pub mod model;

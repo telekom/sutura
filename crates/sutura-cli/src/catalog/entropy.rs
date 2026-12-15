@@ -86,7 +86,9 @@ pub(super) fn open(
     Ok(EntropyCatalog::new(
         name.clone(),
         settings.version().clone(),
-        Reader::new(endpoint, agent, credential, bounds).with_semantic_models(entropy.semantic_models()),
+        Reader::new(endpoint, agent, credential, bounds)
+            .with_semantic_models(entropy.semantic_models())
+            .with_semantic_concepts(entropy.semantic_concepts()),
         bindings,
         settings.max_definitions_bytes(),
         settings

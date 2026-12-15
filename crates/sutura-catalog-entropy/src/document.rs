@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::concept::Definition;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Product {
@@ -37,6 +39,8 @@ pub struct Contract {
     schema: Vec<Schema>,
     #[serde(default)]
     custom_properties: Vec<CustomProperty>,
+    #[serde(default)]
+    authoritative_definitions: Vec<Definition>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +61,8 @@ pub struct Schema {
     properties: Vec<Column>,
     #[serde(default)]
     relationships: Vec<Value>,
+    #[serde(default)]
+    authoritative_definitions: Vec<Definition>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +78,8 @@ pub struct Column {
     unique: Option<bool>,
     #[serde(default)]
     relationships: Vec<Value>,
+    #[serde(default)]
+    authoritative_definitions: Vec<Definition>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -210,6 +218,9 @@ impl Contract {
     pub fn custom_properties(&self) -> &[CustomProperty] {
         &self.custom_properties
     }
+    pub fn authoritative_definitions(&self) -> &[Definition] {
+        &self.authoritative_definitions
+    }
 }
 
 impl Server {
@@ -236,6 +247,9 @@ impl Schema {
     }
     pub fn relationships(&self) -> &[Value] {
         &self.relationships
+    }
+    pub fn authoritative_definitions(&self) -> &[Definition] {
+        &self.authoritative_definitions
     }
 }
 
@@ -266,6 +280,9 @@ impl Column {
     }
     pub fn relationships(&self) -> &[Value] {
         &self.relationships
+    }
+    pub fn authoritative_definitions(&self) -> &[Definition] {
+        &self.authoritative_definitions
     }
 }
 

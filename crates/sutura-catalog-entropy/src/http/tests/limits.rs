@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::*;
 
-fn reader_over(server: &FakeServer, seconds: u64, bytes: u64) -> Reader {
+pub(super) fn reader_over(server: &FakeServer, seconds: u64, bytes: u64) -> Reader {
     let bounds = ReadBounds::parse(seconds, bytes).expect("positive bounds");
     Reader::new(
         Endpoint::parse(&server.endpoint()).expect("loopback endpoint"),
