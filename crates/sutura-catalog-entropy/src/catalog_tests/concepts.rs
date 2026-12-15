@@ -330,7 +330,8 @@ fn an_iri_two_concepts_share_is_counted_and_resolves_neither_without_refusing_th
     drop(server.finish());
     assert!(model.description().contains("Concept customer"));
     assert_eq!(catalog.load_status().counts().get("ambiguous_concept_iri"), Some(&1));
-    assert_eq!(catalog.load_status().counts().get("unresolved_concept_link"), Some(&2));
+    // The shared IRI, the column link to an absent `amount_eur` and the link to `ghost`.
+    assert_eq!(catalog.load_status().counts().get("unresolved_concept_link"), Some(&3));
 }
 
 /// A contract with a certified metric, and four concepts of about 900 bytes linked at the schema.
