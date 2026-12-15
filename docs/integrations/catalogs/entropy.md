@@ -79,6 +79,38 @@ A dataset resolves to a loaded model by its `data_contract` and `schema`. Each f
 
 The free-text `formula` on a native concept is metadata only. sutura does not read it and no metric is built from it.
 
+## Semantic concepts
+
+Set `semantic_concepts: true` on the catalog entry to also read the marketplace's native semantic concepts and show them as descriptive metadata on the models and fields they are linked to. It is off by default. The semantics API is **experimental** and may change, and it needs an organization-scoped key; when the option is on, a 403, a 404 or any other non-success answer refuses the load.
+
+```yaml
+catalogs:
+  - name: marketplace
+    kind: entropy
+    semantic_concepts: true
+    # ...
+```
+
+What is read: `GET /api/semantics/experimental/namespaces`, then `GET /api/semantics/experimental/namespaces/{namespace}/concepts` for each namespace. Both go through the same bounded reader as every other read: same sign-in, deadline, response byte cap, no redirects, one origin. A next page, a body that is not a list, a repeated concept or IRI, more than 256 namespaces and more than 20,000 concepts each refuse the load.
+
+A contract names a concept with an ODCS `authoritativeDefinitions` entry of type `semantics`. Its `url` ends in `/semantics/<namespace>/<concept id>`, or equals the concept's `iri`. The link can sit at three levels:
+
+- the **contract root**: describes every model of that contract;
+- a **schema**: describes that model;
+- a **property**: describes that field.
+
+A link that names no listed concept is counted in the catalog load status as `unresolved_concept_link` and ignored, as are links past the first 8 on one level (`concept_link_over_cap`). Text that a description refuses (control or invisible characters) is dropped and counted as `invalid_concept_text`. A concept line that cannot fit the 4 KiB description limit is dropped and counted as `concept_text_dropped`. None of these refuses the load.
+
+What a model and field get: the contract's own description stays first and is never replaced; one `Concept <name> (<kind>): <description>. Unit: ... Better when: ... Context: ...` line per concept follows it. Context is the string values of `ai_context`. The concept's tags become model tags, and its ID, name and business name become the model's glossary terms. On a model with no source binding, field links also set the field's tags and glossary terms; on a bound model a field gets the prose only. This text is searched by the same catalog search as every other description, so a query for "recurring revenue" finds the model linked to that concept.
+
+Limits, stated plainly:
+
+- A concept is metadata only. It never changes who can see a model, a query plan, or a result, and it never becomes a certified metric.
+- The free-text `formula` is never read, compiled or parsed, and is not searchable.
+- A concept's `classification` is ignored. It does not change visibility; the catalog `audience` alone decides that.
+- Search matches a concept's words only on models the caller can already see; a hidden model returns no hit and no count.
+- The list endpoint is deprecated upstream in favour of the ontology export, and the whole API is experimental; a change there can refuse the load until this reader is updated.
+
 ## Served test
 
 The served fixture uses a loopback fake by default and a local DuckDB file. To run it against a disposable marketplace, set both `SUTURA_ENTROPY_TEST_ENDPOINT` and `SUTURA_ENTROPY_TEST_KEY_FILE`; the named product and contract must already exist and be visible to that key. Set neither to use the loopback fixture. The loopback run proves the sutura reader and query path; only the provisioned run checks a live marketplace deployment.
