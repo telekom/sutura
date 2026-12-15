@@ -83,7 +83,7 @@ use sutura_app::{Asked, Capability, Permitted};
 
 use crate::constants::{API_V1_PREFIX, base_paths};
 use crate::inbound::VerifiedCaller;
-use crate::problem::Failure;
+use crate::problem::{AllowedMethods, Failure};
 
 /// One row of the table: a method, the route template as `axum` matched it, and what it is.
 ///
@@ -107,6 +107,13 @@ impl GovernedRoute {
     #[must_use]
     pub fn route(&self) -> &str {
         &self.route
+    }
+
+    /// The one method this row governs the route under.
+    #[inline]
+    #[must_use]
+    pub const fn method(&self) -> &Method {
+        &self.method
     }
 
     /// What invoking this route is.
@@ -316,21 +323,27 @@ pub async fn require_capability(State(state): State<crate::state::ServiceState>,
         return Failure::Internal.into_response();
     };
     let permitted = permitted_for(asked, run_sql_enabled);
-    match asked_for(&request) {
-        // The grant was already read above, so a defect in it - the mutation that no longer
-        // applies `Permitted::without` when off - shows up here as a `200` a router-level test
-        // catches, not as a second check this arm could pass around.
-        Some(capability) if permitted.includes(capability) => next.run(request).await,
-        // Not included. WHICH of two reasons decides the BODY, never whether this proceeds -
-        // `sutura:sql.run` would not help a caller told to go get it when the real reason is a
-        // deployment switch (`#666`'s review, finding 2).
-        Some(capability) if capability == Capability::RunSql && !run_sql_enabled => refused_tool_not_enabled(capability),
-        Some(capability) => refused(capability),
+    let capability = match asked_for(&request) {
+        Ok(capability) => capability,
+        Err(NotGoverned::WrongMethod { allow }) => return Failure::MethodNotAllowed { allow }.into_response(),
         // The route is not one this crate governs. Assembly proved that cannot reach here, and it is
         // refused rather than passed anyway: a layer that fell open on a case its author thought
         // unreachable is the shape this file exists to avoid. The detail goes to the log, never to
         // the caller - see `crate::problem`.
-        None => Failure::Internal.into_response(),
+        Err(NotGoverned::Route) => return Failure::Internal.into_response(),
+    };
+    if permitted.includes(capability) {
+        // The grant was already read above, so a defect in it - the mutation that no longer
+        // applies `Permitted::without` when off - shows up here as a `200` a router-level test
+        // catches, not as a second check this arm could pass around.
+        next.run(request).await
+    } else if capability == Capability::RunSql && !run_sql_enabled {
+        // Not included. WHICH of two reasons decides the BODY, never whether this proceeds -
+        // `sutura:sql.run` would not help a caller told to go get it when the real reason is a
+        // deployment switch (`#666`'s review, finding 2).
+        refused_tool_not_enabled(capability)
+    } else {
+        refused(capability)
     }
 }
 
@@ -339,20 +352,56 @@ pub async fn require_capability(State(state): State<crate::state::ServiceState>,
 /// Its own function so [`require_capability`] stays a match rather than a body: the two unreachable
 /// branches plus the grant check put it over the cognitive-complexity threshold in `clippy.toml`, and
 /// the split puts "which capability is this" in one place.
-fn asked_for(request: &Request) -> Option<Capability> {
+fn asked_for(request: &Request) -> Result<Capability, NotGoverned> {
     // `route_layer` runs only for a request that matched, so there is always a matched path - and the
     // absence is treated as an ungoverned route rather than passed, for the reason
-    // `require_capability`'s `None` arm gives.
-    let route = request.extensions().get::<axum::extract::MatchedPath>()?;
-    let capability = capability_of(request.method(), route.as_str());
-    if capability.is_none() {
+    // `require_capability`'s `Route` arm gives.
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .ok_or(NotGoverned::Route)?;
+    // `axum` answers `HEAD` from a `GET` handler, so the lookup does too.
+    let method = if request.method() == Method::HEAD {
+        &Method::GET
+    } else {
+        request.method()
+    };
+    if let Some(capability) = capability_of(method, route.as_str()) {
+        return Ok(capability);
+    }
+    let allow = allowed_on(route.as_str());
+    if allow.is_empty() {
         tracing::error!(
             route = route.as_str(),
             method = %request.method(),
             "a route under the version prefix names no capability; refusing"
         );
+        Err(NotGoverned::Route)
+    } else {
+        tracing::debug!(route = route.as_str(), method = %request.method(), "refused: no such method on a governed route");
+        Err(NotGoverned::WrongMethod { allow })
     }
-    capability
+}
+
+/// The methods `governed` names for `route`, plus the `HEAD` `axum` answers from a `GET` handler.
+fn allowed_on(route: &str) -> AllowedMethods {
+    AllowedMethods::new(
+        governed()
+            .iter()
+            .filter(|governed| governed.route == route)
+            .flat_map(|governed| {
+                let head = (governed.method == Method::GET).then_some(Method::HEAD);
+                std::iter::once(governed.method.clone()).chain(head)
+            }),
+    )
+}
+
+/// Why no capability resolved for a matched request.
+enum NotGoverned {
+    /// No row names this route under any method: the fail-closed `500`.
+    Route,
+    /// A row names the route, under other methods only: the caller's mistake, a `405`.
+    WrongMethod { allow: AllowedMethods },
 }
 
 /// The `403`, and the one place the missing scope is written down.
@@ -522,5 +571,34 @@ mod tests {
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             "an absent `Asked` must never read as every capability: {body}"
         );
+    }
+
+    /// A matched route no row names under any method keeps the fail-closed `500`: the `405` is for a
+    /// wrong method on a governed route only.
+    #[tokio::test]
+    async fn a_matched_route_no_row_names_is_still_refused_as_internal() {
+        let settings = sutura_config::Settings::load(&sutura_config::Sources::defaults(sutura_config::Environment::Development))
+            .expect("the default settings load");
+        let service = crate::surface::LocalService::start(
+            &crate::testing::catalog_of(crate::testing::bundle()),
+            crate::testing::fake_warehouse(),
+            crate::testing::sink(),
+            crate::testing::broker(),
+            sutura_domain::plan::RefusingCombiner,
+            1 << 30,
+        )
+        .expect("the test bundle validates");
+        let state = crate::testing::state_over(std::sync::Arc::new(service), settings);
+        let app = axum::Router::new()
+            .route("/v1/rogue", axum::routing::get(|| async { axum::http::StatusCode::OK }))
+            .route_layer(axum::middleware::from_fn_with_state(state.clone(), require_capability))
+            .route_layer(axum::middleware::from_fn_with_state(state, super::establish_asked));
+        let (status, body) = crate::testing::call(
+            &app,
+            crate::testing::request("GET", "/v1/rogue", None, axum::body::Body::empty()),
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        assert!(body.contains(r#""code":"internal""#), "{body}");
     }
 }

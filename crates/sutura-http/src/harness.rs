@@ -725,6 +725,12 @@ mod logging_tests;
 #[cfg(test)]
 mod token_echo;
 
+// ------------------------------------------------------------- a wrong method is a 405 ----
+
+/// Every governed route under every method it is not governed for.
+#[cfg(test)]
+mod method_not_allowed;
+
 // ---------------------------------------------------------------- run_sql (raw SQL tool) ----
 
 /// `POST /v1/sql/run` - `docs/adr/0013`'s tool, off by default. Its own file for the reason
