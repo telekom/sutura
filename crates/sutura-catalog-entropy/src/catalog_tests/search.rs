@@ -58,15 +58,14 @@ fn names(page: &CatalogSearchPage) -> Vec<&str> {
 #[test]
 fn a_concept_word_finds_the_model_it_is_linked_to() {
     let models = loaded(true);
-    for query in [
-        "recurring revenue",
-        "MRR",
-        "subscription income",
-        "subscription",
-        "customer",
-        "Invoice amount",
-        "higher",
-    ] {
+    // A contract-level link reaches every model of that contract; a schema-level link only its own.
+    for query in ["recurring revenue", "MRR", "subscription income", "subscription", "higher"] {
+        let page = search(&models, query, &["finance"]);
+        let mut found = names(&page);
+        found.sort_unstable();
+        assert_eq!(found, ["orders", "payments"], "{query:?}");
+    }
+    for query in ["customer", "Invoice amount"] {
         assert_eq!(names(&search(&models, query, &["finance"])), ["orders"], "{query:?}");
     }
     assert_eq!(names(&search(&models, "settled", &["finance"])), ["payments"]);

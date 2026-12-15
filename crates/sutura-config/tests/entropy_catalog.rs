@@ -256,7 +256,7 @@ catalogs:
         let refused = refusal(
             "
   - name: docs
-    kind: local
+    kind: markdown
     version: docs-1
     dir: /srv/catalog
     data_dir: /srv/data
