@@ -164,3 +164,24 @@ fn a_repeated_concept_or_namespace_is_refused() {
     assert!(matches!(refused, Some(ReadError::RepeatedNamespace)), "{refused:?}");
     drop(namespaces_twice.finish());
 }
+
+#[test]
+fn exactly_the_namespace_and_concept_budgets_are_accepted() {
+    let many: Vec<_> = (0..crate::concept::MAX_NAMESPACES)
+        .map(|n| json!({"namespace": format!("n{n}")}))
+        .collect();
+    let mut answers = vec![Scripted::ok(&json!(many))];
+    answers.extend(std::iter::repeat_with(|| Scripted::ok(&json!([]))).take(crate::concept::MAX_NAMESPACES));
+    let at_namespaces = marketplace(answers);
+    let snapshot = read(&at_namespaces, 0x0010_0000).expect("256 namespaces are read");
+    assert_eq!(snapshot.concepts().map(Concepts::len), Some(0));
+    assert_eq!(at_namespaces.finish().len(), 2 + 1 + crate::concept::MAX_NAMESPACES);
+
+    let listed: Vec<_> = (0..crate::concept::MAX_CONCEPTS)
+        .map(|n| json!({"id": format!("c{n}")}))
+        .collect();
+    let at_concepts = marketplace(vec![namespaces(), Scripted::ok(&json!(listed))]);
+    let snapshot = read(&at_concepts, 64 * 1024 * 1024).expect("20000 concepts are read");
+    assert_eq!(snapshot.concepts().map(Concepts::len), Some(crate::concept::MAX_CONCEPTS));
+    drop(at_concepts.finish());
+}

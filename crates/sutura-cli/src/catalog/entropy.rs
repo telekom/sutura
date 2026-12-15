@@ -71,7 +71,6 @@ pub(super) fn open(
                     binding.source_kind().as_str()
                 ));
             }
-            let declared_kind = kind;
             let fields: std::collections::BTreeMap<_, _> = binding
                 .server()
                 .fields()
@@ -84,7 +83,7 @@ pub(super) fn open(
                     "{setting}: a PostgreSQL binding must match its source's configured database"
                 ));
             }
-            Binding::new(backend, declared_kind.to_owned(), fields, binding.source().clone())
+            Binding::new(backend, kind.to_owned(), fields, binding.source().clone())
                 .map_err(|cause| format!("{setting}: {cause}"))
         })
         .collect::<Result<Vec<_>, _>>()?;

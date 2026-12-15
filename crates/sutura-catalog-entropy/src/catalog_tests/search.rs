@@ -65,7 +65,7 @@ fn a_concept_word_finds_the_model_it_is_linked_to() {
         found.sort_unstable();
         assert_eq!(found, ["orders", "payments"], "{query:?}");
     }
-    for query in ["customer", "Invoice amount"] {
+    for query in ["paying", "Invoice"] {
         assert_eq!(names(&search(&models, query, &["finance"])), ["orders"], "{query:?}");
     }
     assert_eq!(names(&search(&models, "settled", &["finance"])), ["payments"]);
@@ -80,13 +80,53 @@ fn without_the_read_a_concept_word_finds_nothing() {
 #[test]
 fn a_concept_never_reveals_a_model_the_caller_cannot_see() {
     let models = loaded(true);
-    for query in ["recurring revenue", "MRR", "customer", "orders"] {
+    for query in ["recurring revenue", "MRR", "paying", "Invoice", "orders"] {
         let page = search(&models, query, &[]);
         assert!(page.hits().is_empty(), "{query:?}: {:?}", names(&page));
         assert!(page.facets().subtypes().is_empty(), "{query:?} leaked a count");
         assert!(page.facets().platforms().is_empty(), "{query:?} leaked a platform count");
         assert!(page.facets().has().is_empty(), "{query:?} leaked a presence count");
         assert!(page.complete());
+    }
+}
+
+#[test]
+fn a_concept_reveals_only_the_visible_model_of_two() {
+    let everything = loaded(true);
+    let open_payments = |models: Vec<Model>| -> Vec<Model> {
+        models
+            .into_iter()
+            .map(|model| {
+                if model.name().as_str() == "payments" {
+                    model.with_audience(Audience::Open)
+                } else {
+                    model
+                }
+            })
+            .collect()
+    };
+    let mixed = open_payments(everything);
+    let visible_only: Vec<Model> = mixed
+        .iter()
+        .filter(|model| model.name().as_str() == "payments")
+        .cloned()
+        .collect();
+    // The contract-level concept is linked to both models, so only the audience can tell them apart.
+    for query in ["recurring revenue", "MRR"] {
+        let page = search(&mixed, query, &[]);
+        assert_eq!(names(&page), ["payments"], "{query:?}");
+        assert_eq!(page.facets(), search(&visible_only, query, &[]).facets(), "{query:?}");
+        assert_eq!(names(&search(&mixed, query, &["finance"])).len(), 2, "{query:?}");
+    }
+    // The schema-level concept is linked to the hidden model alone: no hit and no count.
+    for query in ["paying", "Invoice"] {
+        let page = search(&mixed, query, &[]);
+        assert!(page.hits().is_empty(), "{query:?}: {:?}", names(&page));
+        assert_eq!(
+            page.facets(),
+            search(&visible_only, "nothing_matches_this", &[]).facets(),
+            "{query:?}"
+        );
     }
 }
 

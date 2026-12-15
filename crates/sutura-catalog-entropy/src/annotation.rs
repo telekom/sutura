@@ -186,7 +186,7 @@ fn line(concept: &Concept, count: &mut impl FnMut(&'static str)) -> Option<Strin
     if let Some(value) = concept.ai_context() {
         strings(value, 0, &mut context);
     }
-    let context: Vec<String> = context.iter().filter_map(|value| clean(Some(value))).collect();
+    let context: Vec<String> = context.into_iter().filter_map(|value| clean(Some(value))).collect();
     if !context.is_empty() {
         write!(out, ". Context: {}", context.join(", ")).ok()?;
     }
@@ -210,12 +210,12 @@ fn word(raw: &str, count: &mut impl FnMut(&'static str)) -> Option<String> {
     single_line(raw, count).filter(|value| value.len() <= MAX_TAG_BYTES)
 }
 
-fn strings(value: &Value, depth: usize, out: &mut Vec<String>) {
+fn strings<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a str>) {
     if depth > MAX_CONTEXT_DEPTH || out.len() >= MAX_CONTEXT_STRINGS {
         return;
     }
     match value {
-        Value::String(text) => out.push(text.clone()),
+        Value::String(text) => out.push(text),
         Value::Array(items) => items.iter().for_each(|item| strings(item, depth + 1, out)),
         Value::Object(map) => map.values().for_each(|item| strings(item, depth + 1, out)),
         _ => {}

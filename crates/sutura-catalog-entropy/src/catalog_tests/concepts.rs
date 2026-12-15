@@ -313,6 +313,26 @@ fn a_link_to_another_organisation_describes_nothing_and_is_counted() {
     assert_eq!(catalog.load_status().counts().get("unresolved_concept_link"), Some(&3));
 }
 
+#[test]
+fn an_iri_two_concepts_share_is_counted_and_resolves_neither_without_refusing_the_load() {
+    let shared = json!([
+        {"id": "customer", "name": "customer", "description": "A paying customer", "iri": "urn:shared"},
+        {"id": "recurring_revenue", "name": "recurring_revenue", "iri": "urn:shared"}
+    ]);
+    let mut linked = contract(&postgres());
+    linked["schema"][0]["authoritativeDefinitions"] = json!([link("customer"), {"type": "semantics", "url": "urn:shared"}]);
+    let server = serve(
+        &linked,
+        vec![Scripted::ok(&json!([{"namespace": "finance"}])), Scripted::ok(&shared)],
+    );
+    let catalog = catalog_over(&server, true, true, Audience::Open);
+    let model = orders(&catalog.load().expect("the load is not refused"));
+    drop(server.finish());
+    assert!(model.description().contains("Concept customer"));
+    assert_eq!(catalog.load_status().counts().get("ambiguous_concept_iri"), Some(&1));
+    assert_eq!(catalog.load_status().counts().get("unresolved_concept_link"), Some(&2));
+}
+
 /// A contract with a certified metric, and four concepts of about 900 bytes linked at the schema.
 fn bulky() -> (Value, Vec<Scripted>) {
     let mut bulky = contract(&postgres());

@@ -205,6 +205,10 @@ impl EntropyCatalog {
     /// The definitions of one snapshot. Concept text never refuses the load: when it leaves a later
     /// model or metric without room, the whole load is built again without it.
     fn definitions(&self, snapshot: &Snapshot, counts: &mut Counts) -> Result<Definitions, CatalogError> {
+        let ambiguous = snapshot.concepts().map_or(0, Concepts::ambiguous_iris);
+        if ambiguous > 0 {
+            *counts.entry("ambiguous_concept_iri").or_default() += ambiguous;
+        }
         let mut attempt = Counts::new();
         match self.assemble(snapshot, snapshot.concepts(), &mut attempt) {
             Err(CatalogError::ModelBudget | CatalogError::Definitions(InconsistentDefinitions::DefinitionsTooLarge { .. }))
