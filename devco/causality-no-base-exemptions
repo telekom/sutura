@@ -35,6 +35,14 @@ two_matching_bindings_refuse_the_load # crates/sutura-catalog-entropy does not e
 a_contract_metric_on_another_contracts_model_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_metric_on_its_own_model_loads # crates/sutura-catalog-entropy does not exist on main merge-base
 two_linked_contracts_with_one_model_name_refuse # crates/sutura-catalog-entropy does not exist on main merge-base
+the_byte_budget_is_combined_across_bodies # crates/sutura-catalog-entropy does not exist on main merge-base
+a_slow_mint_spends_the_reads_deadline # crates/sutura-catalog-entropy does not exist on main merge-base
+a_redirect_is_not_followed_and_the_bearer_stays_on_origin # crates/sutura-catalog-entropy does not exist on main merge-base
+a_repeated_product_id_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+an_empty_page_advertising_next_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+a_detail_whose_id_differs_from_the_index_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+an_unsafe_resource_id_is_refused_before_any_request # crates/sutura-catalog-entropy does not exist on main merge-base
+a_semantic_model_list_advertising_next_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
 a_dataset_on_a_metadata_only_contract_is_skipped # crates/sutura-catalog-entropy does not exist on main merge-base
 a_dataset_naming_another_schema_is_skipped # crates/sutura-catalog-entropy does not exist on main merge-base
 a_partly_resolving_document_is_skipped_whole # crates/sutura-catalog-entropy does not exist on main merge-base
@@ -47,7 +55,15 @@ a_target_that_is_not_provably_unique_refuses # crates/sutura-catalog-entropy doe
 a_property_level_relationship_refuses # crates/sutura-catalog-entropy does not exist on main merge-base
 a_target_in_another_schema_or_another_shape_refuses # crates/sutura-catalog-entropy does not exist on main merge-base
 the_join_keys_are_the_physical_column_names # crates/sutura-catalog-entropy does not exist on main merge-base
+an_entropy_catalog_without_an_audience_does_not_start # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
+a_binding_type_unlike_its_source_kind_does_not_start # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
+a_queryable_kind_entropy_cannot_read_does_not_start # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
+a_postgres_binding_off_the_source_database_does_not_start # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
+oidc_endpoint_scope_and_client_id_refusals_name_their_key # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
+an_api_key_with_a_space_does_not_start # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
 a_postgresql_server_binds_a_postgres_source # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
+semantic_models_true_reaches_the_reader_through_the_composition_root # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
+an_entropy_catalog_composes_with_a_markdown_catalog # crates/sutura-cli/src/catalog/entropy/tests.rs is declared by the entropy composition module, which the base lacks (CatalogKind::Entropy does not exist there), so the base run does not compile this cell
 a_read_stops_at_the_answer_witness # names the streamed-batch read (batches.rs, declared in lib.rs) the base lacks; the base run reverts lib.rs, so the module is not compiled there
 a_number_of_seventeen_or_more_digits_stays_exact # names the streamed-batch read (batches.rs, declared in lib.rs) the base lacks; the base run reverts lib.rs, so the module is not compiled there
 an_unusable_physical_table_is_discovered_but_not_bound_to_a_source # crates/sutura-catalog-entropy does not exist on main merge-base
