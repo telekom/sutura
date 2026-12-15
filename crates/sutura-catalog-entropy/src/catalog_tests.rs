@@ -186,3 +186,5 @@ mod binding;
 mod concepts;
 
 mod definitions;
+
+mod search;

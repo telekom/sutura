@@ -22,4 +22,5 @@ workspace = true
 
 [dev-dependencies]
 insta = { workspace = true }
+sutura-catalog-local = { workspace = true }
 sutura-http-client = { workspace = true, features = ["test"] }

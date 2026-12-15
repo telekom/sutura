@@ -4599,6 +4599,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
+ "sutura-catalog-local",
  "sutura-domain",
  "sutura-http-client",
  "thiserror 2.0.21",
