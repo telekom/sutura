@@ -78,8 +78,8 @@ fn an_entropy_catalog_composes_with_a_markdown_catalog() {
             "security:\n  identity: single-user\n  single_user_because: a composition-root test\n\
              sources:\n  analytics:\n    kind: duckdb\n    database_file: /srv/sutura/warehouse.duckdb\n    \
              posture: shared-service-user\n\
-             catalogs:\n  - name: notes\n    kind: markdown\n    dir: \"{dir}\"\n    data_dir: \"{dir}\"\n    version: notes-1{precedence}\n  \
-             - name: marketplace\n    kind: entropy\n    version: market-1\n    endpoint: {endpoint}\n    \
+             catalogs:\n  - name: notes\n    kind: markdown\n    dir: \"{dir}\"\n    data_dir: \"{dir}\"\n    version: shared-1{precedence}\n  \
+             - name: marketplace\n    kind: entropy\n    version: shared-1\n    endpoint: {endpoint}\n    \
              metric_property: sutura_metrics\n    audience: open\n    api_key_file: {key}\n    bindings:\n      - match:\n          \
              type: duckdb\n          database: warehouse\n        source: analytics\n",
             dir = root.display(),
