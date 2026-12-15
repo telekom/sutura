@@ -281,6 +281,9 @@ pub(crate) struct RawCatalog {
     /// Which servers the catalog's contracts and ports may name, and the declared source serving each.
     #[serde(default)]
     pub(crate) bindings: Option<Vec<RawEntropyBinding>>,
+    /// Also read the marketplace's Ossie semantic models as certified metrics. Absent is `false`.
+    #[serde(default)]
+    pub(crate) semantic_models: Option<bool>,
 }
 
 /// An entropy catalog's `oidc:` block, as read.
