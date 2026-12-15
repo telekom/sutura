@@ -14,4 +14,6 @@ mod catalog_tests;
 
 mod metrics;
 
+pub mod ossie;
+
 mod relationships;

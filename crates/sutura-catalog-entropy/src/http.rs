@@ -19,6 +19,7 @@ pub struct Reader {
     agent: RotatingAgent,
     credential: TokenSource,
     bounds: ReadBounds,
+    semantic_models: bool,
 }
 
 /// A product and contract snapshot. Contracts shared by ports are fetched once.
@@ -26,6 +27,7 @@ pub struct Snapshot {
     products: Vec<Product>,
     contracts: BTreeMap<String, Contract>,
     unreferenced_contracts: BTreeMap<String, Contract>,
+    semantic_models: Vec<serde_json::Value>,
 }
 
 impl Snapshot {
@@ -38,6 +40,12 @@ impl Snapshot {
 
     pub const fn unreferenced_contracts(&self) -> &BTreeMap<String, Contract> {
         &self.unreferenced_contracts
+    }
+
+    /// The Ossie documents the marketplace listed, unread beyond being JSON. Empty unless the reader
+    /// was asked for them.
+    pub fn semantic_models(&self) -> &[serde_json::Value] {
+        &self.semantic_models
     }
 }
 
@@ -88,7 +96,15 @@ impl Reader {
             agent,
             credential,
             bounds,
+            semantic_models: false,
         }
+    }
+
+    /// Also reads the Ossie semantic models. A non-success answer then refuses the snapshot.
+    #[must_use]
+    pub const fn with_semantic_models(mut self, read: bool) -> Self {
+        self.semantic_models = read;
+        self
     }
 
     /// Reads the paged product index, full product details and referenced contracts.
@@ -131,10 +147,16 @@ impl Reader {
             products.push(product);
         }
         let unreferenced_contracts = read.unreferenced_contracts(&contracts)?;
+        let semantic_models = if self.semantic_models {
+            read.semantic_models()?
+        } else {
+            Vec::new()
+        };
         Ok(Snapshot {
             products,
             contracts,
             unreferenced_contracts,
+            semantic_models,
         })
     }
 }
@@ -186,6 +208,14 @@ impl Read<'_> {
             }
         }
         Err(ReadError::Entities)
+    }
+
+    fn semantic_models(&mut self) -> Result<Vec<serde_json::Value>, ReadError> {
+        let (documents, _): (Vec<serde_json::Value>, _) = self.get("/api/insights/semantic-models", "semantic model list")?;
+        if documents.len() > sutura_http_client::DEFAULT_MAX_ENTITIES {
+            return Err(ReadError::Entities);
+        }
+        Ok(documents)
     }
 
     fn get<T>(&mut self, path: &str, kind: &'static str) -> Response<T>

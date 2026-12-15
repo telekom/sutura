@@ -61,6 +61,24 @@ Set `physicalName` on a schema or column when the warehouse name differs from th
 
 The adapter searches the loaded snapshot. The deadline covers the marketplace scan, and the response byte cap covers the combined product index, details and contract bodies. Runtime query identity and spending policy come from each source's configuration.
 
+## Ossie semantic models
+
+Set `semantic_models: true` on the catalog entry to also read the marketplace's Apache Ossie semantic models (`GET /api/insights/semantic-models`) as certified metrics. The key must be able to read them: it is off by default so a key without access keeps loading, and when on, a non-success answer refuses the load.
+
+```yaml
+catalogs:
+  - name: marketplace
+    kind: entropy
+    semantic_models: true
+    # ...
+```
+
+A metric is read only when its `OSSIE_SQL_2026` expression is one aggregate over one dataset field: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNT_DISTINCT(ds.field)` or `COUNT(DISTINCT ds.field)`. Its vendor extension must name a time field in `time[0]` on the same dataset, because a certified metric needs a time column. `grains` in that extension picks the grains; without it every calendar grain (day to year) is offered. Dataset fields other than the aggregated and time columns are not exposed as dimensions.
+
+A dataset resolves to a loaded model by its `data_contract` and `schema`. Each field read must be exactly one column of that schema. Anything else is refused and counted in the catalog load status, one count per reason: nested calls, arithmetic, filters, `*`, a missing time field, an unknown dataset or field, or a field that is an expression. A model none of whose datasets resolve to a loaded, bound model is skipped and counted, which is how the marketplace's own built-in analytics model is handled. A metric name that a contract metric or another semantic model already uses refuses the load.
+
+The free-text `formula` on a native concept is metadata only. sutura does not read it and no metric is built from it.
+
 ## Served test
 
 The served fixture uses a loopback fake by default and a local DuckDB file. To run it against a disposable marketplace, set both `SUTURA_ENTROPY_TEST_ENDPOINT` and `SUTURA_ENTROPY_TEST_KEY_FILE`; the named product and contract must already exist and be visible to that key. Set neither to use the loopback fixture. The loopback run proves the sutura reader and query path; only the provisioned run checks a live marketplace deployment.

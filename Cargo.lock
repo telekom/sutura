@@ -4595,6 +4595,7 @@ dependencies = [
 name = "sutura-catalog-entropy"
 version = "0.33.1"
 dependencies = [
+ "insta",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
