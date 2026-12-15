@@ -6,7 +6,7 @@ use sutura_domain::catalog::{Audience, Definitions, DefinitionsByteBound, Incons
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeCapabilities, KnowledgeInput};
 use sutura_domain::model::{
-    DatasetName, IdentifierDialect, ModelName, ProjectName, QualifiedTable, SourceName, TableName, TableQualifier,
+    DatasetName, IdentifierDialect, MetricName, ModelName, ProjectName, QualifiedTable, SourceName, TableName, TableQualifier,
 };
 use sutura_domain::pinned::{
     CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
@@ -15,6 +15,7 @@ use sutura_domain::pinned::{
 use crate::document::{ResolvedServer, Schema, resolve_server};
 use crate::http::{ReadError, Reader, Snapshot};
 use crate::model::{ModelError, bound_model, discovery_model};
+use crate::ossie::{Executable, Executables};
 
 /// A server predicate and the source that was checked against that server's kind.
 #[derive(Debug)]
@@ -139,6 +140,12 @@ pub enum CatalogError {
     MetricDocument,
     #[error("Entropy certified metric names a model outside its contract")]
     MetricModel,
+    #[error("Entropy returned a semantic model for a loaded model that is malformed")]
+    OssieDocument,
+    #[error("Entropy semantic model metric {0} is also defined by a contract metric or another semantic model")]
+    OssieMetricCollision(MetricName),
+    #[error("Entropy semantic models exceed the metric entity budget")]
+    OssieMetricBudget,
     #[error("Entropy declares model {0} more than once")]
     DuplicateModel(ModelName),
     #[error("Entropy models exceed the configured definition budget")]
@@ -187,6 +194,7 @@ impl EntropyCatalog {
         let mut metrics = Vec::new();
         let mut relationships = Vec::new();
         let mut names = BTreeSet::new();
+        let mut executables = Executables::new();
         let mut remaining = self.definition_bound.get();
         for product in snapshot.products() {
             for port in product.output_ports() {
@@ -234,6 +242,7 @@ impl EntropyCatalog {
                 }
                 let mut contract_models = BTreeMap::new();
                 let mut contract_discovery_only = false;
+                let mut contract_executables = Vec::new();
                 for schema in contract.schema() {
                     let name = match ModelName::parse(schema.name()) {
                         Ok(name) => name,
@@ -247,6 +256,18 @@ impl EntropyCatalog {
                         return Err(CatalogError::DuplicateModel(name));
                     }
                     contract_models.insert(name.as_str().to_owned(), binding.kind.dialect());
+                    contract_executables.push((
+                        schema.name().to_owned(),
+                        Executable {
+                            model: name.clone(),
+                            dialect: binding.kind.dialect(),
+                            columns: schema
+                                .properties()
+                                .iter()
+                                .map(|property| property.physical_name().unwrap_or_else(|| property.name()).to_owned())
+                                .collect(),
+                        },
+                    ));
                     let model = binding.kind.table(&server, schema).and_then(|table| {
                         bound_model(schema, name.clone(), binding.source.clone(), table, binding.kind.dialect())
                             .map_err(CatalogError::Model)
@@ -276,6 +297,13 @@ impl EntropyCatalog {
                     self.count_unexecutable_contract(contract, counts);
                     continue;
                 }
+                if let Some(id) = port.contract_id() {
+                    executables.extend(
+                        contract_executables
+                            .into_iter()
+                            .map(|(schema, executable)| ((id.to_owned(), schema), executable)),
+                    );
+                }
                 relationships.extend(crate::relationships::convert(contract, binding.kind.dialect())?);
                 for metric in crate::metrics::certified(contract, &self.metric_property, &self.audience, &contract_models)? {
                     let bytes = serde_json::to_vec(&metric).map_err(|_cause| CatalogError::ModelBudget)?.len();
@@ -283,6 +311,24 @@ impl EntropyCatalog {
                     metrics.push(metric);
                 }
             }
+        }
+        let model_dialects: BTreeMap<String, IdentifierDialect> = executables
+            .values()
+            .map(|executable| (executable.model.as_str().to_owned(), executable.dialect))
+            .collect();
+        let mut taken: BTreeSet<MetricName> = metrics.iter().map(|metric| metric.name().clone()).collect();
+        for metric in crate::ossie::metrics(
+            snapshot.semantic_models(),
+            &executables,
+            &self.audience,
+            &model_dialects,
+            &mut taken,
+            counts,
+            sutura_http_client::DEFAULT_MAX_ENTITIES,
+        )? {
+            let bytes = serde_json::to_vec(&metric).map_err(|_cause| CatalogError::ModelBudget)?.len();
+            remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
+            metrics.push(metric);
         }
         for contract in snapshot.unreferenced_contracts().values() {
             for schema in contract.schema() {

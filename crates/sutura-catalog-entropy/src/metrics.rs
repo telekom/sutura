@@ -34,39 +34,46 @@ pub(crate) fn certified(
     let entries: Vec<Entry> = serde_json::from_value(value.value().clone()).map_err(|_cause| CatalogError::MetricDocument)?;
     entries
         .into_iter()
-        .map(|entry| {
-            let model = entry
-                .definition
-                .get("model")
-                .and_then(serde_json::Value::as_str)
-                .ok_or(CatalogError::MetricDocument)?;
-            let dialect = models.get(model).copied().ok_or(CatalogError::MetricModel)?;
-            let content = serde_json::to_string(&entry.definition).map_err(|_cause| CatalogError::MetricDocument)?;
-            let content = decode(&content, dialect, models, &BTreeMap::new()).map_err(|_cause| CatalogError::MetricDocument)?;
-            let time_column =
-                ColumnName::parse_for_dialect(content.time_column(), dialect).map_err(|_cause| CatalogError::MetricDocument)?;
-            let dimensions = content
-                .dimensions()
-                .iter()
-                .cloned()
-                .map(|dimension| dimension.into_domain().map_err(|_cause| CatalogError::MetricDocument))
-                .collect::<Result<Vec<_>, _>>()?;
-            Metric::new(
-                entry.name,
-                ModelName::parse(content.model()).map_err(|_cause| CatalogError::MetricDocument)?,
-                content.measure().clone(),
-                content.required_filters().to_vec(),
-                time_column,
-                content.grains().iter().copied().collect(),
-                dimensions,
-                content
-                    .anchor()
-                    .cloned()
-                    .map(sutura_domain::catalog::metric_document::SuturaAnchor::into_domain),
-                Description::parse(content.description()).map_err(|_cause| CatalogError::MetricDocument)?,
-                audience.clone(),
-            )
-            .map_err(CatalogError::Definitions)
-        })
+        .map(|entry| from_definition(entry.name, &entry.definition, audience, models))
         .collect()
+}
+
+/// A certified metric from its definition document, under every check a contract-authored one gets.
+pub(crate) fn from_definition(
+    name: MetricName,
+    definition: &serde_json::Value,
+    audience: &Audience,
+    models: &BTreeMap<String, IdentifierDialect>,
+) -> Result<Metric, CatalogError> {
+    let model = definition
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(CatalogError::MetricDocument)?;
+    let dialect = models.get(model).copied().ok_or(CatalogError::MetricModel)?;
+    let content = serde_json::to_string(definition).map_err(|_cause| CatalogError::MetricDocument)?;
+    let content = decode(&content, dialect, models, &BTreeMap::new()).map_err(|_cause| CatalogError::MetricDocument)?;
+    let time_column =
+        ColumnName::parse_for_dialect(content.time_column(), dialect).map_err(|_cause| CatalogError::MetricDocument)?;
+    let dimensions = content
+        .dimensions()
+        .iter()
+        .cloned()
+        .map(|dimension| dimension.into_domain().map_err(|_cause| CatalogError::MetricDocument))
+        .collect::<Result<Vec<_>, _>>()?;
+    Metric::new(
+        name,
+        ModelName::parse(content.model()).map_err(|_cause| CatalogError::MetricDocument)?,
+        content.measure().clone(),
+        content.required_filters().to_vec(),
+        time_column,
+        content.grains().iter().copied().collect(),
+        dimensions,
+        content
+            .anchor()
+            .cloned()
+            .map(sutura_domain::catalog::metric_document::SuturaAnchor::into_domain),
+        Description::parse(content.description()).map_err(|_cause| CatalogError::MetricDocument)?,
+        audience.clone(),
+    )
+    .map_err(CatalogError::Definitions)
 }

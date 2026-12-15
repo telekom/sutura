@@ -19,6 +19,7 @@ use crate::sources::SourceRegistry;
 pub struct EntropySettings {
     auth: EntropyAuth,
     bindings: Vec<EntropyBinding>,
+    semantic_models: bool,
 }
 
 /// How sutura signs in. A deployment declares exactly one, and either is presented as
@@ -151,11 +152,21 @@ impl EntropySettings {
             }
             bindings.push(binding);
         }
-        Ok(Self { auth, bindings })
+        Ok(Self {
+            auth,
+            bindings,
+            semantic_models: raw.semantic_models.unwrap_or(false),
+        })
     }
 
     pub const fn auth(&self) -> &EntropyAuth {
         &self.auth
+    }
+
+    /// Whether to read the marketplace's Ossie semantic models. Off unless written `true`, so a key
+    /// without access to them keeps loading.
+    pub const fn semantic_models(&self) -> bool {
+        self.semantic_models
     }
 
     /// Every binding, in declaration order; no two can match one server.

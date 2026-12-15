@@ -230,4 +230,29 @@ catalogs:
         assert!(refused.contains("EntropyKeyOnOtherKind"), "{refused}");
         assert!(refused.contains(r#"key: "api_key_file""#), "{refused}");
     }
+
+    #[test]
+    fn semantic_models_are_read_only_when_asked_for() {
+        let held = |catalog: &str| {
+            let settings = load(catalog).expect("the entry loads");
+            format!("{:?}", settings.catalogs().each().next().expect("one catalog"))
+        };
+        assert!(held(&format!("{HEAD}{API_KEY}")).contains("semantic_models: false"));
+        assert!(held(&format!("{HEAD}{API_KEY}\n    semantic_models: true")).contains("semantic_models: true"));
+    }
+
+    #[test]
+    fn semantic_models_on_another_kind_is_refused_naming_it() {
+        let refused = refusal(
+            "
+  - name: docs
+    kind: markdown
+    version: docs-1
+    dir: /srv/catalog
+    data_dir: /srv/data
+    semantic_models: true",
+        );
+        assert!(refused.contains("EntropyKeyOnOtherKind"), "{refused}");
+        assert!(refused.contains(r#"key: "semantic_models""#), "{refused}");
+    }
 }
