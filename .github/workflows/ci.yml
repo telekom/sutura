@@ -156,7 +156,7 @@ jobs:
   classify:
     if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
     runs-on: rust-mcp-16core
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -166,13 +166,9 @@ jobs:
       # `fuzz-compile` (#2095); already ORed with `run_all` inside the classifier, so no composite
       # needed here the way `postgres_driver` above needs one.
       fuzz_compile: ${{ steps.classify.outputs.fuzz_compile }}
-      tested_commit: ${{ steps.pr-verdict.outputs.tested_commit }}
+      suite-plan: ${{ steps.select.outputs.suite-plan }}
       tested_run_id: ${{ steps.pr-verdict.outputs.run_id }}
-      green_jobs: ${{ steps.pr-verdict.outputs.green_jobs }}
       causality_reused: ${{ steps.pr-verdict.outputs.causality_reused }}
-      main_tested_commit: ${{ steps.main-verdict.outputs.tested_commit }}
-      main_green_jobs: ${{ steps.main-verdict.outputs.green_jobs }}
-      main_suite_receipts: ${{ steps.main-verdict.outputs.suite_receipts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,21 +179,13 @@ jobs:
         with:
           minimum-gb: "25"
 
+      # The planner uses the same three read stores on every event.
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
-        if: github.event_name != 'pull_request'
         with:
           extra_nix_config: |
             fallback = true
             extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
             extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
-
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
-        if: github.event_name == 'pull_request'
-        with:
-          extra_nix_config: |
-            fallback = true
-            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org https://sutura-prs.cachix.org
-            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens= sutura-prs.cachix.org-1:UTZrp8XfnC5a3XIvdtADv3/s+vQ686Ac7doOEu2Gizw=
 
       - name: Base for classification
         id: base
@@ -252,6 +240,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash nix/ci-main-verdict.sh
 
+      - name: Select integration suites
+        id: select
+        env:
+          ALL_CHECKS: ${{ inputs.run-all-checks || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          LIVE_ELIGIBLE: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
+          TESTED_COMMIT: ${{ steps.pr-verdict.outputs.tested_commit }}
+          GREEN_JOBS: ${{ steps.pr-verdict.outputs.green_jobs }}
+          MAIN_TESTED_COMMIT: ${{ steps.main-verdict.outputs.tested_commit }}
+          MAIN_GREEN_JOBS: ${{ steps.main-verdict.outputs.green_jobs }}
+          MAIN_SUITE_RECEIPTS: ${{ steps.main-verdict.outputs.suite_receipts }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: bash nix/ci-suite-plan.sh
+
   # The aggregate requires the fast verdict alongside the test results.
   identity-classify:
     if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
@@ -290,7 +292,7 @@ jobs:
 
       # A formatting failure still owes the authoritative secret scan.
       - name: Secrets
-        if: ${{ always() && github.event_name != 'push' }}
+        if: ${{ always() }}
         run: nix run .#betterleaks -- dir . --config devco/gitleaks.toml --redact --verbose
 
       - name: Format
@@ -1224,32 +1226,18 @@ jobs:
             echo "posted a new comment on pull request $PR_NUMBER"
           fi
 
-  qa-plan:
+  qa:
     needs: [classify]
     if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
     uses: $/.github/workflows/qa.yml
     with:
-      plan-only: true
       fast-checked: true
       run-all-checks: ${{ inputs.run-all-checks || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
-      tested-commit: ${{ needs.classify.outputs.tested_commit }}
-      green-jobs: ${{ needs.classify.outputs.green_jobs }}
-      main-tested-commit: ${{ needs.classify.outputs.main_tested_commit }}
-      main-green-jobs: ${{ needs.classify.outputs.main_green_jobs }}
-      main-suite-receipts: ${{ needs.classify.outputs.main_suite_receipts }}
-
-  qa:
-    needs: [classify, qa-plan]
-    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
-    uses: $/.github/workflows/qa.yml
-    with:
-      fast-checked: true
-      run-all-checks: ${{ inputs.run-all-checks || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
-      suite-plan: ${{ needs.qa-plan.outputs.suite-plan }}
+      suite-plan: ${{ needs.classify.outputs.suite-plan }}
 
   e2e-datahub-adbc:
-    needs: [classify, qa-plan]
-    if: contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    needs: [classify]
+    if: contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: rust-mcp-16core
     timeout-minutes: 75
     permissions:
@@ -1280,8 +1268,8 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP"/sutura-bq-key.*
 
   bigquery-conformance:
-    needs: [classify, qa-plan]
-    if: contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'bigquery-conformance') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    needs: [classify]
+    if: contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'bigquery-conformance') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: rust-mcp-16core
     timeout-minutes: 60
     permissions:
@@ -1771,7 +1759,6 @@ jobs:
       ci,
       classify,
       identity-classify,
-      qa-plan,
       qa,
       queue-suite-receipt,
       bigquery-conformance,
@@ -1788,11 +1775,11 @@ jobs:
         env:
           CI_RESULT: ${{ needs.ci.result }}
           FAST_RESULT: ${{ needs.identity-classify.result }}
-          PLAN_RESULT: ${{ needs.qa-plan.result }}
+          PLAN_RESULT: ${{ needs.classify.result }}
           QA_RESULT: ${{ needs.qa.result }}
-          BQ_REQUIRED: ${{ contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'bigquery-conformance') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
+          BQ_REQUIRED: ${{ contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'bigquery-conformance') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
           BQ_RESULT: ${{ needs.bigquery-conformance.result }}
-          DATAHUB_REQUIRED: ${{ contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
+          DATAHUB_REQUIRED: ${{ contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
           DATAHUB_RESULT: ${{ needs.e2e-datahub-adbc.result }}
           RELEASE_PUSH: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(release):') }}
           RELEASE_RESULT: ${{ needs.release-status.result }}
@@ -1842,14 +1829,14 @@ jobs:
 
   queue-suite-receipt:
     name: queue-suite-receipt (${{ matrix.suite }}) from PR run ${{ needs.classify.outputs.tested_run_id }}
-    needs: [classify, qa-plan, qa]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.qa.result == 'success' && fromJSON(needs.qa-plan.outputs.suite-plan || '{"reused":[]}').reused[0] != null }}
+    needs: [classify, qa]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.qa.result == 'success' && fromJSON(needs.classify.outputs.suite-plan || '{"reused":[]}').reused[0] != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.qa-plan.outputs.suite-plan || '{"reused":[]}').reused }}
+        suite: ${{ fromJSON(needs.classify.outputs.suite-plan || '{"reused":[]}').reused }}
     steps:
       - env:
           SUITE_ID: ${{ matrix.suite }}

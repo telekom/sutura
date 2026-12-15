@@ -51,6 +51,7 @@ mod dial {
     }
 
     /// A TLS server configuration presenting `certificate`.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn server_config(certificate: &rcgen::Certificate, key: &rcgen::KeyPair) -> Arc<rustls::ServerConfig> {
         let chain: Vec<CertificateDer<'static>> = vec![certificate.der().clone()];
         let key = PrivateKeyDer::try_from(key.serialize_der()).expect("a generated key is a private key");

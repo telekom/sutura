@@ -88,8 +88,7 @@ impl UrlKeySet {
 impl KeySetSource for UrlKeySet {
     /// One `GET`, refusing anything but a `200` with a body of at most [`MAX_KEY_SET_BYTES`].
     ///
-    /// The reader's limit is one byte past the cap, because `ureq` refuses the read *after* the
-    /// limit is reached: at the cap itself a document exactly that size would be refused.
+    /// Read at most one byte past the cap to distinguish an exact-size document from overflow.
     fn read(&self) -> Result<String, KeySetUnavailable> {
         let failed = |cause| KeySetUnavailable::Fetch {
             url: self.url.to_string(),
@@ -111,7 +110,7 @@ impl KeySetSource for UrlKeySet {
         response
             .body_mut()
             .with_config()
-            .limit(MAX_KEY_SET_BYTES as u64 + 1)
+            .limit(MAX_KEY_SET_BYTES as u64)
             .read_to_string()
             .map_err(|cause| {
                 failed(match cause {

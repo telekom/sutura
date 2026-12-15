@@ -57,6 +57,7 @@ pub(super) struct Node {
 }
 
 impl Node {
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     pub(super) fn answering(replies: impl IntoIterator<Item = Reply>) -> Self {
         let issued = rcgen::generate_simple_self_signed([String::from("localhost")]).expect("a pair generates");
         let anchor = issued.cert.der().clone();

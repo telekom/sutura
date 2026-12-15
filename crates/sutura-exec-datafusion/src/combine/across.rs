@@ -677,6 +677,7 @@ impl NodeIdentity {
     ///
     /// [`NotAnIdentity`] if an authority certificate is not a trust anchor, or the key does not
     /// belong to the chain.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     pub fn new(
         chain: Vec<CertificateDer<'static>>,
         key: PrivateKeyDer<'static>,

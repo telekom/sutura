@@ -664,6 +664,7 @@ mod redirect {
 
     /// Opens TLS presenting `certificate` on a connection the fake listener accepted, so it speaks TNS
     /// inside it.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn tls(certificate: &rcgen::Certificate, key: &rcgen::KeyPair) -> impl FnOnce(TcpStream) -> Option<Tls> + Send + 'static {
         let key = rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).expect("a generated key is a private key");
         let config = Arc::new(

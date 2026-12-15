@@ -104,6 +104,7 @@ pub(super) fn client_presenting(
     )
 }
 
+#[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
 fn client_builder(certificate: &str) -> ConfigBuilder<ClientConfig, WantsClientCert> {
     let mut roots = RootCertStore::empty();
     for entry in CertificateDer::pem_slice_iter(certificate.as_bytes()) {

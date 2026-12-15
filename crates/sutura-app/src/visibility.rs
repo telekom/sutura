@@ -25,7 +25,7 @@
 //! linked* is held; a source refusing the listing, or an outage, is asked again on the next miss.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use sutura_domain::identity::{CredentialBroker, Presented, PrincipalChain, RequestContext, SourceSet};
@@ -52,11 +52,12 @@ type ErasedListing = Box<dyn Fn(&Presented, Deadline) -> Result<VisibleTables, E
 
 /// Each declared source's listing for one caller.
 type Listings = BTreeMap<SourceName, VisibleTables>;
+type SharedListings = Arc<Listings>;
 
 /// One caller's listings, every declared source's, and when they were read.
 struct Listed {
     at: Instant,
-    tables: Listings,
+    tables: SharedListings,
 }
 
 /// What the cache holds for one chain: its listings, or that the broker answered it *not linked*.
@@ -81,24 +82,72 @@ impl Held {
     }
 }
 
-/// One listing in flight for a chain. Whoever started it lists; a concurrent miss for the same chain
-/// waits for `landed`, inside its own deadline, and then reads the cache.
+/// A safe failure class shared with waiters without cloning an erased cause.
+#[derive(Clone, Copy)]
+enum SharedFailure {
+    Compile,
+    Warehouse,
+    Broker,
+    NotLinked,
+    Miswired,
+}
+
+impl SharedFailure {
+    const fn of(failure: &SurfaceFailure) -> Self {
+        match failure {
+            SurfaceFailure::Compile { .. } => Self::Compile,
+            SurfaceFailure::Warehouse { .. } => Self::Warehouse,
+            SurfaceFailure::Broker { .. } => Self::Broker,
+            SurfaceFailure::NotLinked { .. } => Self::NotLinked,
+            SurfaceFailure::Miswired { .. } => Self::Miswired,
+        }
+    }
+
+    fn into_failure(self) -> SurfaceFailure {
+        let cause = || ErasedCause::from("a concurrent catalog visibility listing failed");
+        match self {
+            Self::Compile => SurfaceFailure::Compile { cause: cause() },
+            Self::Warehouse => SurfaceFailure::Warehouse { cause: cause() },
+            Self::Broker => SurfaceFailure::Broker { cause: cause() },
+            Self::NotLinked => SurfaceFailure::NotLinked { cause: cause() },
+            Self::Miswired => SurfaceFailure::Miswired { cause: cause() },
+        }
+    }
+}
+
+type FlightOutcome = Result<SharedListings, SharedFailure>;
+
+#[derive(Default)]
+struct FlightState {
+    done: bool,
+    outcome: Option<FlightOutcome>,
+}
+
+/// One listing in flight for a chain. Waiters share the same success or failure class.
 #[derive(Default)]
 struct Flight {
     #[expect(clippy::disallowed_types, reason = "see `CatalogVisibility::cache`")]
-    done: std::sync::Mutex<bool>,
+    state: std::sync::Mutex<FlightState>,
     landed: std::sync::Condvar,
 }
 
 impl Flight {
     /// Whether the flight landed within `left`.
     fn landed_within(&self, left: Duration) -> bool {
-        let done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
-        *self
-            .landed
-            .wait_timeout_while(done, left, |done| !*done)
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        self.landed
+            .wait_timeout_while(state, left, |state| !state.done)
             .unwrap_or_else(PoisonError::into_inner)
             .0
+            .done
+    }
+
+    fn complete(&self, outcome: FlightOutcome) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).outcome = Some(outcome);
+    }
+
+    fn outcome(&self) -> Option<FlightOutcome> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).outcome.clone()
     }
 }
 
@@ -111,13 +160,16 @@ struct Leading<'a> {
 
 impl Drop for Leading<'_> {
     fn drop(&mut self) {
-        *self.flight.done.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        let mut flights = self.visibility.flights.lock().unwrap_or_else(PoisonError::into_inner);
+        if flights
+            .get(self.chain)
+            .is_some_and(|flight| Arc::ptr_eq(flight, &self.flight))
+        {
+            flights.remove(self.chain);
+        }
+        drop(flights);
+        self.flight.state.lock().unwrap_or_else(PoisonError::into_inner).done = true;
         self.flight.landed.notify_all();
-        self.visibility
-            .flights
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(self.chain);
     }
 }
 
@@ -230,14 +282,22 @@ impl CatalogVisibility {
     /// Whether [`Self::hidden_from`] would dial for `chain` now: a source declared, and neither a
     /// listing nor a refusal held fresh for it.
     pub(crate) fn dials_for(&self, chain: &PrincipalChain) -> bool {
-        !self.listings.is_empty() && matches!(self.cached(chain), Ok(None))
+        if self.listings.is_empty() {
+            return false;
+        }
+        !self
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chain)
+            .is_some_and(Held::fresh)
     }
 
     /// The chain's held listings, its held refusal, or `None` when nothing fresh is held.
-    fn cached(&self, chain: &PrincipalChain) -> Result<Option<Listings>, SurfaceFailure> {
+    fn cached(&self, chain: &PrincipalChain) -> Result<Option<SharedListings>, SurfaceFailure> {
         let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let held = match cache.get(chain).filter(|held| held.fresh()) {
-            Some(Held::Listed(listed)) => Some(listed.tables.clone()),
+            Some(Held::Listed(listed)) => Some(Arc::clone(&listed.tables)),
             Some(Held::NotLinked(_)) => {
                 return Err(SurfaceFailure::NotLinked {
                     cause: ErasedCause::from("the broker answered this caller not linked moments ago"),
@@ -258,29 +318,52 @@ impl CatalogVisibility {
         warehouses: &Warehouses<W>,
         context: &RequestContext,
         deadline: Deadline,
-    ) -> Result<Listings, SurfaceFailure>
+    ) -> Result<SharedListings, SurfaceFailure>
     where
         W: Warehouse,
         B: CredentialBroker,
         B::Error: Send + Sync,
     {
         let chain = context.chain();
-        let (flight, leads) = self.boarded(chain);
-        if leads {
-            let _leading = Leading {
-                visibility: self,
-                chain,
-                flight,
-            };
-            return self.list(broker, warehouses, context, deadline);
+        loop {
+            if deadline.remaining_at(Instant::now()).is_none() {
+                return Err(SurfaceFailure::Warehouse {
+                    cause: ErasedCause::from("catalog visibility did not start inside this request's deadline"),
+                });
+            }
+            let (flight, leads) = self.boarded(chain);
+            if leads {
+                let _leading = Leading {
+                    visibility: self,
+                    chain,
+                    flight: Arc::clone(&flight),
+                };
+                let result = match self.cached(chain) {
+                    Ok(Some(tables)) => Ok(tables),
+                    Ok(None) => self.list(broker, warehouses, context, deadline),
+                    Err(failure) => Err(failure),
+                };
+                flight.complete(result.as_ref().map(Arc::clone).map_err(SharedFailure::of));
+                return result;
+            }
+            if !flight.landed_within(deadline.remaining_at(Instant::now()).unwrap_or_default()) {
+                return Err(SurfaceFailure::Warehouse {
+                    cause: ErasedCause::from(
+                        "another request listing for this caller did not finish inside this request's deadline",
+                    ),
+                });
+            }
+            if deadline.remaining_at(Instant::now()).is_none() {
+                return Err(SurfaceFailure::Warehouse {
+                    cause: ErasedCause::from(
+                        "another request listing for this caller did not finish inside this request's deadline",
+                    ),
+                });
+            }
+            if let Some(outcome) = flight.outcome() {
+                return outcome.map_err(SharedFailure::into_failure);
+            }
         }
-        if !flight.landed_within(deadline.remaining_at(Instant::now()).unwrap_or_default()) {
-            return Err(SurfaceFailure::Warehouse {
-                cause: ErasedCause::from("another request listing for this caller did not finish inside this request's deadline"),
-            });
-        }
-        self.cached(chain)?
-            .map_or_else(|| self.list(broker, warehouses, context, deadline), Ok)
     }
 
     /// The flight in progress for `chain`, or a new one this request leads - `true` when it leads.
@@ -302,7 +385,7 @@ impl CatalogVisibility {
         warehouses: &Warehouses<W>,
         context: &RequestContext,
         deadline: Deadline,
-    ) -> Result<Listings, SurfaceFailure>
+    ) -> Result<SharedListings, SurfaceFailure>
     where
         W: Warehouse,
         B: CredentialBroker,
@@ -312,6 +395,11 @@ impl CatalogVisibility {
         let mut every_source_granted = true;
         for (source, listing) in &self.listings {
             let requested = SourceSet::of(source.clone());
+            if deadline.remaining_at(Instant::now()).is_none() {
+                return Err(SurfaceFailure::Warehouse {
+                    cause: ErasedCause::from("catalog visibility did not start inside this request's deadline"),
+                });
+            }
             let minted = broker.mint(context, &requested).map_err(|cause| {
                 let failure = broker_failure(Box::new(cause));
                 if matches!(failure, SurfaceFailure::NotLinked { .. }) {
@@ -340,12 +428,13 @@ impl CatalogVisibility {
             let shown = listing(presented, deadline).map_err(|cause| SurfaceFailure::Warehouse { cause })?;
             tables.insert(source.clone(), shown);
         }
+        let tables = Arc::new(tables);
         if every_source_granted {
             self.hold(
                 context.chain().clone(),
                 Held::Listed(Listed {
                     at: Instant::now(),
-                    tables: tables.clone(),
+                    tables: Arc::clone(&tables),
                 }),
             );
         }
@@ -368,3 +457,6 @@ impl CatalogVisibility {
         cache.insert(chain, held);
     }
 }
+
+#[cfg(test)]
+mod tests;

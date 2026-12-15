@@ -78,7 +78,181 @@ fn an_unsupported_inventory_does_not_veto_a_mixed_provider_filter() {
         active,
         BTreeMap::from([(String::from("local"), Some(String::from("next-local")))])
     );
-    assert_eq!(pages.len(), 1, "the locally unsupported provider contributes an empty page");
+    assert!(
+        pages.is_empty(),
+        "the unresolved refusal cannot contribute a successful empty page"
+    );
+}
+
+#[test]
+fn unsupported_filter_refusals_do_not_become_complete_empty_pages() {
+    use std::collections::{BTreeMap, BTreeSet};
+    use sutura_domain::catalog::{CatalogSearchFacet, CatalogSearchFilter, CatalogSearchRequest, CatalogSearchSubtype};
+    use sutura_domain::model::ModelName;
+
+    let cases = [
+        (
+            "subtype",
+            CatalogSearchFilter::new(Some(CatalogSearchSubtype::Table), None, None, None),
+        ),
+        (
+            "domain",
+            CatalogSearchFilter::new(None, None, Some(String::from("missing")), None),
+        ),
+        (
+            "has",
+            CatalogSearchFilter::new(None, None, None, Some(CatalogSearchFacet::Lineage)),
+        ),
+    ];
+    for (field, filter) in cases {
+        let request = CatalogSearchRequest::new(None, filter, 10, None, vec![ModelName::parse("visible").unwrap()]).unwrap();
+        let mut active = BTreeMap::from([(String::from("provider"), None)]);
+        let mut pages = Vec::new();
+        super::super::retain_valid_filter_refusals(
+            vec![(String::from("provider"), field, vec![String::from("known")])],
+            BTreeSet::new(),
+            false,
+            &request,
+            &mut active,
+            &mut pages,
+        )
+        .unwrap();
+        assert!(pages.is_empty(), "{field} refusal must not synthesize a complete empty page");
+        assert!(
+            active.is_empty(),
+            "{field} refusal must not leave a refused provider in the cursor"
+        );
+    }
+}
+
+#[test]
+fn federated_platform_refusal_remains_partial_across_healthy_provider_pages() {
+    use crate::catalog_search_cursor::CursorCodec;
+    use crate::catalog_search_identity::SearchOwnership;
+    use crate::catalog_search_merge::MergeOrder;
+    use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+    use sutura_domain::catalog::{Definitions, Description, Model};
+    use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
+    use sutura_domain::model::{ModelName, QualifiedTable, SourceName};
+    use sutura_domain::pinned::view::ScopedView;
+    use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
+
+    struct InvalidPlatform;
+
+    impl CatalogSearch for InvalidPlatform {
+        type Error = std::io::Error;
+
+        fn refusal(&self, _request: &CatalogSearchRequest) -> Option<CatalogSearchRefusal> {
+            Some(CatalogSearchRefusal::invalid_filter("platform", [String::from("oracle")]))
+        }
+
+        fn search(&self, _request: &CatalogSearchRequest, _deadline: Deadline) -> Result<CatalogSearchPage, Self::Error> {
+            Err(std::io::Error::other("refusal should stop provider search"))
+        }
+    }
+
+    let source = SourceName::parse("metadata").expect("source");
+    let models: Vec<_> = ["refused", "a", "b"]
+        .into_iter()
+        .map(|name| {
+            Model::new(
+                ModelName::parse(name).expect("name"),
+                source.clone(),
+                QualifiedTable::parse(name).expect("table"),
+                Vec::<sutura_domain::catalog::Column>::new(),
+                Description::parse("").expect("description"),
+            )
+        })
+        .collect();
+    let mut ownership = SearchOwnership::default();
+    ownership.record("refused", [&models[0]]).expect("owner");
+    ownership.record("healthy", [&models[1], &models[2]]).expect("owner");
+    let definitions = Definitions::assemble(models, Vec::new(), Vec::new()).expect("definitions");
+    let capabilities = MetadataCapabilities::of(
+        DefinitionCapabilities::of([DefinitionKind::Structure]),
+        KnowledgeCapabilities::none(),
+    );
+    let pinned = PinnedDefinitions::pin(
+        DefinitionVersion::parse("v1").expect("version"),
+        definitions,
+        Knowledge::none(),
+        ContributionManifest::single(source, Contribution::of(capabilities)),
+    )
+    .expect("pin");
+    let view = ScopedView::everything(&pinned);
+    let providers = vec![
+        SearchProvider::new(String::from("refused"), Arc::new(InvalidPlatform)),
+        SearchProvider::new(String::from("healthy"), Arc::new(Paged(true))),
+    ];
+    let request = CatalogSearchRequest::new(
+        None,
+        CatalogSearchFilter::new(None, Some(String::from("missing")), None, None),
+        1,
+        None,
+        Vec::new(),
+    )
+    .expect("request");
+    let codec = CursorCodec::new([7; 32]);
+    let deadline = Deadline::opened_at(Instant::now(), Budget::parse(Duration::from_secs(5)).expect("budget"));
+    let first = super::super::search(
+        &providers,
+        false,
+        &ownership,
+        &view,
+        &request,
+        MergeOrder::Grouped,
+        &codec,
+        None,
+        deadline,
+    )
+    .expect("partial first page");
+    assert!(!first.complete);
+    assert!(first.after.is_some());
+    assert_eq!(
+        first.per_catalog[0].coverage,
+        sutura_domain::catalog::CatalogSearchFacetCoverage::Unavailable
+    );
+    assert_eq!(
+        first.facet_coverage,
+        sutura_domain::catalog::CatalogSearchFacetCoverage::Unavailable
+    );
+    let first_failure = first
+        .failed
+        .iter()
+        .map(|failure| serde_json::to_value(failure).expect("failure"))
+        .find(|failure| failure["reason"] == "invalid_filter")
+        .expect("invalid filter failure");
+    assert_eq!(first_failure["catalog"], "refused");
+    assert_eq!(first_failure["field"], "platform");
+    assert_eq!(first_failure["allowed_values"], serde_json::json!(["oracle"]));
+
+    let second = super::super::search(
+        &providers,
+        false,
+        &ownership,
+        &view,
+        &request,
+        MergeOrder::Grouped,
+        &codec,
+        first.after.as_deref(),
+        deadline,
+    )
+    .expect("partial terminal page");
+    assert!(!second.complete);
+    assert!(second.after.is_none());
+    assert_eq!(
+        second.facet_coverage,
+        sutura_domain::catalog::CatalogSearchFacetCoverage::Unavailable
+    );
+    let second_failure = second
+        .failed
+        .iter()
+        .map(|failure| serde_json::to_value(failure).expect("failure"))
+        .find(|failure| failure["reason"] == "invalid_filter")
+        .expect("invalid filter remains present");
+    assert_eq!(second_failure["catalog"], "refused");
+    assert_eq!(second_failure["field"], "platform");
+    assert_eq!(second_failure["allowed_values"], serde_json::json!(["oracle"]));
 }
 
 struct MissingFacetMapping;

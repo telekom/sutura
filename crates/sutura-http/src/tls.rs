@@ -387,6 +387,7 @@ impl Termination {
     ///
     /// Called before the socket is bound, so a configuration mistake is a process that does not
     /// start rather than a port that accepts connections and fails every handshake.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     pub fn prepare(material: &TlsMaterial) -> Result<Self, TlsNotUsable> {
         // An explicit provider rather than `CryptoProvider::install_default`, which is process
         // global and would make this library's behaviour depend on whether something else got there

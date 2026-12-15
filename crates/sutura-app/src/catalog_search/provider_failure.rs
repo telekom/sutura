@@ -8,8 +8,15 @@ pub enum ProviderFailureReason {
     Unavailable,
     /// A provider ran out of time.
     DeadlineExceeded,
+    /// The provider exceeded the successful page bound.
+    PageLimit,
     /// A requested facet requires configuration.
     FacetNotConfigured { setting: &'static str },
+    /// A catalog cannot evaluate the requested filter value.
+    InvalidFilter {
+        field: &'static str,
+        allowed_values: Vec<String>,
+    },
 }
 
 impl From<RetryableFailure> for ProviderFailureReason {
@@ -17,6 +24,7 @@ impl From<RetryableFailure> for ProviderFailureReason {
         match value {
             RetryableFailure::Unavailable => Self::Unavailable,
             RetryableFailure::DeadlineExceeded => Self::DeadlineExceeded,
+            RetryableFailure::PageLimit => Self::PageLimit,
         }
     }
 }

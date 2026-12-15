@@ -226,6 +226,7 @@ impl Fixture {
         )
     }
 
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn ask(&self, served: &Served) -> (u16, serde_json::Value) {
         let address = address(served);
         let token = self

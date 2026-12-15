@@ -68,6 +68,7 @@ pub fn issue_for(name: &str) -> Issued {
 }
 
 #[must_use]
+#[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
 pub fn server_config(issued: &Issued) -> Arc<rustls::ServerConfig> {
     let chain: Vec<CertificateDer<'static>> = vec![issued.certificate.der().clone()];
     let key = PrivateKeyDer::try_from(issued.key.serialize_der()).expect("a generated key is a usable private key");

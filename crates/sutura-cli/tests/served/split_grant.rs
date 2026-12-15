@@ -256,6 +256,7 @@ mod tests {
         }
 
         /// The example's question asked of `serving` over TLS by [`CALLER`]: the status and the body.
+        #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
         fn ask(&self, serving: &Serving) -> (u16, serde_json::Value) {
             let token = self.issuer.mint(&accepted_by(CALLER)).expect("the issuer signs a token");
             let mut roots = rustls::RootCertStore::empty();

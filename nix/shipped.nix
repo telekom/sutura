@@ -206,7 +206,7 @@ let
       alsoForbidden = [ "tokio-postgres" "sqlparser" "datafusion-sql" ];
       # PER-ARTEFACT ESCAPE from the shared `forbidden` list below - `github.com/telekom/
       # sutura#685` step 4, used at step 5. `features` above now carries `bigquery`, `tls`,
-      # `datahub` and `openmetadata`, and each pulls `ring` and `ureq` - so this entry states BY NAME that
+      # `datahub` and `openmetadata`, which collectively pull `ring` and `ureq` - so this entry states that
       # `checks.shipped-features` must stop banning both for it, rather than the alternative that
       # would make the check go quiet instead: editing the shared `forbidden` list itself, which
       # would silently permit both crates for every artefact, including a future default-off one
@@ -227,7 +227,7 @@ let
       allFeatures = [ ];
       features = [ ];
       alsoForbidden = [ "tokio-postgres" ];
-      # Its API-server client is `ureq` over rustls, which links `ring`.
+      # Its API-server client is `ureq` over rustls.
       permit = [ "ring" "ureq" ];
     }
   ];

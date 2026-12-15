@@ -28,20 +28,14 @@
 //!
 //! So they differ by whether a cancelled run still owes the obligation:
 //!
-//! * `Secrets` takes `always() && github.event_name != 'push'`. A committed credential is
-//!   **already disclosed** by the time any gate runs, so there is nothing to defer to the next
-//!   push, and `always()` is the only form with a step-level witness of surviving a
-//!   cancellation. The `!= 'push'` conjunct is #985 D2: the merge queue already ran the same
-//!   tree, so push `ci` is reduced to its 3 unique outputs and the secret scan runs only on
-//!   pull request and merge group. The usual argument against `always()` does not reach here:
-//!   `!cancelled()` is preferred for `pr-cache` because that job takes a **paid runner** and
-//!   `always()` would start it after somebody pressed cancel. This is a two-second step inside
-//!   a runner already held, so defeating a cancel costs two seconds.
+//! * `Secrets` takes `always()`. A credential is already disclosed by the time the gate
+//!   runs. This job scans ordinary PR, merge queue and non-release push checkouts. Release tags
+//!   keep the QA workflow's scan.
 //! * `Licensing` takes `!cancelled() && github.event_name != 'push'`. It is a `nix build`, so
 //!   `always()` would extend a cancelled job by a real amount, and its value is
 //!   **merge-blocking**: a licence violation cannot merge whatever this run says, so deferring
 //!   it to the next push costs a round trip and not a guarantee. Cancel should mean cancel
-//!   here. The `!= 'push'` conjunct is #985 D2, for the same reason as `Secrets`.
+//!   here. The `!= 'push'` conjunct is #985 D2: the queue checks the landed tree.
 //! * `Chart` takes `!cancelled() && github.event_name != 'push'`, for `Licensing`'s own reason:
 //!   a `nix build` over `charts/sutura` (#149 branch 1), merge-blocking, and cheap enough that
 //!   `always()` buys nothing a cancelled run would rather skip. The `!= 'push'` conjunct is
@@ -90,7 +84,7 @@ struct Obligation {
 const REQUIRED: &[Obligation] = &[
     Obligation {
         step: "Secrets",
-        condition: "always() && github.event_name != 'push'",
+        condition: "always()",
     },
     Obligation {
         step: "Licensing",
@@ -244,7 +238,7 @@ fn pull_request_types(text: &str) -> Option<Vec<&str>> {
 
 /// The CI and reusable QA jobs skip the main release bump. Release calls full QA on its tag.
 const RELEASE_SKIP_CLAUSE: &str = "!startsWith(github.event.head_commit.message || '', 'chore(release):')";
-const RELEASE_SKIP: &[&str] = &["ci", "classify", "identity-classify", "qa", "qa-plan"];
+const RELEASE_SKIP: &[&str] = &["ci", "classify", "identity-classify", "qa"];
 
 /// How many release-skip rows this rule holds, for the success line.
 pub(super) const fn release_skip_held() -> usize {
@@ -255,11 +249,11 @@ pub(super) const fn release_skip_held() -> usize {
 const PINNED_JOB_IF: &[(&str, &str)] = &[
     (
         "bigquery-conformance",
-        "contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'bigquery-conformance') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')",
+        "contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'bigquery-conformance') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')",
     ),
     (
         "e2e-datahub-adbc",
-        "contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')",
+        "contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')",
     ),
 ];
 
@@ -503,7 +497,7 @@ mod tests {
     fn a_tree_missing_the_chart_step_names_it_rather_than_a_count() {
         let found = check(concat!(
             "jobs:\n  ci:\n    steps:\n",
-            "      - name: Secrets\n        if: ${{ always() && github.event_name != 'push' }}\n        run: true\n",
+            "      - name: Secrets\n        if: ${{ always() }}\n        run: true\n",
             "      - name: Licensing\n        if: ${{ !cancelled() && github.event_name != 'push' }}\n        run: true\n",
         ));
         assert!(
@@ -786,14 +780,15 @@ mod tests {
             ),
             (
                 "ci",
-                "      tested-commit: ${{ needs.classify.outputs.tested_commit }}",
-                "      tested-commit: ${{ needs.classify.outputs.green_jobs }}",
+                "          TESTED_COMMIT: ${{ steps.pr-verdict.outputs.tested_commit }}",
+                "          TESTED_COMMIT: ${{ steps.pr-verdict.outputs.green_jobs }}",
             ),
             (
                 "ci",
-                "      green-jobs: ${{ needs.classify.outputs.green_jobs }}",
-                "      green-jobs: ${{ needs.classify.outputs.tested_commit }}",
+                "          GREEN_JOBS: ${{ steps.pr-verdict.outputs.green_jobs }}",
+                "          GREEN_JOBS: ${{ steps.pr-verdict.outputs.tested_commit }}",
             ),
+            ("ci", "        run: bash nix/ci-suite-plan.sh", "        run: true"),
             (
                 "ci",
                 "name: QA checkout (${{ github.sha }})",
