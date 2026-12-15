@@ -1,9 +1,16 @@
 ---
-title: Entropy Data
-description: Read marketplace products and contracts as queryable catalog definitions.
+title: Entropy Data (experimental)
+description: Experimental. Read marketplace products and contracts as queryable catalog definitions.
 ---
 
-# Entropy Data
+# Entropy Data (experimental)
+
+!!! warning "Experimental"
+
+    This catalog is verified against a disposable Entropy Community Edition marketplace and a
+    loopback fixture, not yet against a hosted instance in CI. Release builds do not include it:
+    build `sutura-cli` with `--features entropy`. Its configuration and behaviour can change
+    without notice until a CI venue verifies it against a hosted instance.
 
 Build with the optional `entropy` feature to read an Entropy Data marketplace.
 Entropy Data Open Data Product Standard (ODPS v1) output ports may refer to an Open Data Contract Standard (ODCS v3) contract. The reader loads product details, referenced contracts, and the paged contract index. It accepts ODCS v3 contracts and ODPS v1 products. A matching source binding supplies the warehouse for each product-linked schema. Bindings are optional: schemas with no server or no matching binding remain visible as metadata-only models. Contracts that no product references are also visible as metadata-only models; their server declarations never create a source binding.

@@ -95,6 +95,8 @@ duckdb = ["dep:sutura-exec-duckdb"]
 # `bigquery` above: the adapter crate's own feature gates its reader module, and this crate's
 # feature is what an operator building `sutura` types.
 datahub = ["dep:sutura-catalog-datahub", "sutura-catalog-datahub/http"]
+# EXPERIMENTAL: the Entropy Data marketplace catalog reader (issue #1729), for `catalog.kind: entropy`.
+# Default-off, in no release's `features`, until a CI venue verifies it against a hosted instance.
 entropy = ["dep:sutura-catalog-entropy", "dep:sutura-http-client"]
 
 # The OpenMetadata metadata adapter's HTTP reader (issue #152), for `sutura serve`'s
