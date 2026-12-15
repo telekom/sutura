@@ -956,11 +956,10 @@ the_formula_and_the_classification_are_never_surfaced # crates/sutura-catalog-en
 a_concept_text_a_description_refuses_is_dropped_and_counted_without_losing_the_model # crates/sutura-catalog-entropy does not exist on main merge-base
 a_description_with_no_room_for_the_concept_keeps_the_contract_prose_and_counts # crates/sutura-catalog-entropy does not exist on main merge-base
 links_past_the_per_level_cap_are_counted_and_ignored # crates/sutura-catalog-entropy does not exist on main merge-base
-a_link_names_its_namespace_and_concept_by_the_last_two_segments # crates/sutura-catalog-entropy does not exist on main merge-base
-generated_namespace_and_id_pairs_round_trip_through_a_link # crates/sutura-catalog-entropy does not exist on main merge-base
-arbitrary_text_never_panics_and_never_resolves_outside_the_set # crates/sutura-catalog-entropy does not exist on main merge-base
-a_link_resolves_by_namespace_and_id_or_by_iri # crates/sutura-catalog-entropy does not exist on main merge-base
-a_repeated_concept_or_iri_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+a_link_beneath_the_base_names_its_namespace_and_concept # crates/sutura-catalog-entropy does not exist on main merge-base
+arbitrary_text_never_panics_and_never_resolves_outside_the_base_or_the_iri # crates/sutura-catalog-entropy does not exist on main merge-base
+a_link_resolves_by_namespace_and_id_beneath_the_base_or_by_iri # crates/sutura-catalog-entropy does not exist on main merge-base
+a_repeated_concept_or_an_unsafe_id_is_refused # crates/sutura-catalog-entropy does not exist on main merge-base
 only_a_semantics_definition_is_a_concept_link # crates/sutura-catalog-entropy does not exist on main merge-base
 concepts_are_read_per_namespace_with_the_bearer_on_the_configured_origin # crates/sutura-catalog-entropy does not exist on main merge-base
 concepts_are_not_requested_unless_asked_for # crates/sutura-catalog-entropy does not exist on main merge-base
@@ -977,3 +976,10 @@ a_concept_word_finds_the_model_it_is_linked_to # crates/sutura-catalog-entropy d
 without_the_read_a_concept_word_finds_nothing # crates/sutura-catalog-entropy does not exist on main merge-base
 a_concept_never_reveals_a_model_the_caller_cannot_see # crates/sutura-catalog-entropy does not exist on main merge-base
 the_formula_and_classification_are_not_searchable # crates/sutura-catalog-entropy does not exist on main merge-base
+a_link_base_is_an_https_semantics_prefix # crates/sutura-catalog-entropy does not exist on main merge-base
+a_link_under_another_organisation_or_host_resolves_nothing # crates/sutura-catalog-entropy does not exist on main merge-base
+a_listed_concept_iri_resolves_even_outside_the_base # crates/sutura-catalog-entropy does not exist on main merge-base
+urls_built_from_the_base_a_namespace_and_an_id_resolve # crates/sutura-catalog-entropy does not exist on main merge-base
+a_url_that_leaves_the_base_never_resolves # crates/sutura-catalog-entropy does not exist on main merge-base
+an_iri_two_concepts_share_resolves_neither_and_is_counted_once # crates/sutura-catalog-entropy does not exist on main merge-base
+a_link_to_another_organisation_describes_nothing_and_is_counted # crates/sutura-catalog-entropy does not exist on main merge-base

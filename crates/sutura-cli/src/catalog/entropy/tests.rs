@@ -223,9 +223,12 @@ fn semantic_concepts_true_reaches_the_reader_through_the_composition_root() {
         };
         format!("{:?}", entry.open().expect("the entry starts"))
     };
-    let on = read("    semantic_concepts: true\n");
+    let on = read("    semantic_concepts: true\n    concept_link_base: https://marketplace.example.com/acme/semantics/\n");
     let off = read("");
     drop(std::fs::remove_dir_all(&dir));
-    assert!(on.contains("semantic_concepts: true"), "{on}");
-    assert!(off.contains("semantic_concepts: false"), "{off}");
+    assert!(
+        on.contains(r#"semantic_concepts: Some(ConceptLinkBase("https://marketplace.example.com/acme/semantics/"))"#),
+        "{on}"
+    );
+    assert!(off.contains("semantic_concepts: None"), "{off}");
 }

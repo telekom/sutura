@@ -1,4 +1,5 @@
 use sutura_catalog_entropy::catalog::{Backend, Binding, EntropyCatalog};
+use sutura_catalog_entropy::concept::ConceptLinkBase;
 use sutura_catalog_entropy::http::Reader;
 use sutura_config::SourceKind;
 use sutura_config::catalog::EntropyAuth;
@@ -47,6 +48,11 @@ pub(super) fn open(
             ))
         }
     };
+    let link_base = entropy
+        .semantic_concepts()
+        .map(ConceptLinkBase::parse)
+        .transpose()
+        .map_err(|cause| format!("{setting}.concept_link_base: {cause}"))?;
     let bindings = entropy
         .bindings()
         .iter()
@@ -88,7 +94,7 @@ pub(super) fn open(
         settings.version().clone(),
         Reader::new(endpoint, agent, credential, bounds)
             .with_semantic_models(entropy.semantic_models())
-            .with_semantic_concepts(entropy.semantic_concepts()),
+            .with_semantic_concepts(link_base),
         bindings,
         settings.max_definitions_bytes(),
         settings

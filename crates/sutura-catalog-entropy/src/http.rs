@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use sutura_http_client::token::{BorrowedBearer, TokenSource, TokenUnavailable, UnusableToken};
 use sutura_http_client::{Budget, Endpoint, ReadBounds, RotatingAgent};
 
-use crate::concept::{Concept, ConceptError, Concepts, MAX_CONCEPTS, MAX_NAMESPACES};
+use crate::concept::{Concept, ConceptError, ConceptLinkBase, Concepts, MAX_CONCEPTS, MAX_NAMESPACES};
 use crate::document::{Contract, Product, SpecificationError};
 
 type ContractMap = BTreeMap<String, Contract>;
@@ -21,7 +21,7 @@ pub struct Reader {
     credential: TokenSource,
     bounds: ReadBounds,
     semantic_models: bool,
-    semantic_concepts: bool,
+    semantic_concepts: Option<ConceptLinkBase>,
 }
 
 /// A product and contract snapshot. Contracts shared by ports are fetched once.
@@ -78,6 +78,8 @@ pub enum ReadError {
     SemanticConceptsPaged,
     #[error("Entropy semantic concepts exceed the namespace or concept budget")]
     ConceptBudget,
+    #[error("Entropy returned the same semantic namespace twice")]
+    RepeatedNamespace,
     #[error("Entropy returned an invalid semantic concept")]
     Concept(#[from] ConceptError),
     #[error("Entropy returned an invalid resource ID")]
@@ -119,7 +121,7 @@ impl Reader {
             credential,
             bounds,
             semantic_models: false,
-            semantic_concepts: false,
+            semantic_concepts: None,
         }
     }
 
@@ -131,10 +133,11 @@ impl Reader {
     }
 
     /// Also reads the semantic namespaces and their concepts, as descriptive metadata only. A
-    /// non-success answer, a next page or a list over budget then refuses the snapshot.
+    /// non-success answer, a next page or a list over budget then refuses the snapshot. A contract
+    /// link resolves to a concept only beneath `base`.
     #[must_use]
-    pub const fn with_semantic_concepts(mut self, read: bool) -> Self {
-        self.semantic_concepts = read;
+    pub fn with_semantic_concepts(mut self, base: Option<ConceptLinkBase>) -> Self {
+        self.semantic_concepts = base;
         self
     }
 
@@ -183,10 +186,9 @@ impl Reader {
         } else {
             Vec::new()
         };
-        let concepts = if self.semantic_concepts {
-            Some(read.concepts()?)
-        } else {
-            None
+        let concepts = match &self.semantic_concepts {
+            Some(base) => Some(read.concepts(base.clone())?),
+            None => None,
         };
         Ok(Snapshot {
             products,
@@ -258,7 +260,7 @@ impl Read<'_> {
         Ok(documents)
     }
 
-    fn concepts(&mut self) -> Result<Concepts, ReadError> {
+    fn concepts(&mut self, base: ConceptLinkBase) -> Result<Concepts, ReadError> {
         const ROOT: &str = "/api/semantics/experimental/namespaces";
         let (namespaces, next): (Vec<Namespace>, _) = self.get(ROOT, "semantic namespace list")?;
         if next {
@@ -267,13 +269,13 @@ impl Read<'_> {
         if namespaces.len() > MAX_NAMESPACES {
             return Err(ReadError::ConceptBudget);
         }
-        let mut concepts = Concepts::default();
+        let mut concepts = Concepts::new(base);
         let mut seen = BTreeSet::new();
-        for Namespace { namespace } in namespaces {
-            if !seen.insert(namespace.clone()) {
-                return Err(ReadError::Document("semantic namespace"));
+        for Namespace { namespace } in &namespaces {
+            if !seen.insert(namespace.as_str()) {
+                return Err(ReadError::RepeatedNamespace);
             }
-            let path = format!("{}/concepts", id_path(ROOT, &namespace)?);
+            let path = format!("{}/concepts", id_path(ROOT, namespace)?);
             let (listed, next): (Vec<Concept>, _) = self.get(&path, "semantic concept list")?;
             if next {
                 return Err(ReadError::SemanticConceptsPaged);
@@ -282,7 +284,7 @@ impl Read<'_> {
                 if concepts.len() >= MAX_CONCEPTS {
                     return Err(ReadError::ConceptBudget);
                 }
-                concepts.insert(&namespace, concept)?;
+                concepts.insert(namespace, concept)?;
             }
         }
         Ok(concepts)

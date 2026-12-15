@@ -18,8 +18,14 @@ fn marketplace(rest: Vec<Scripted>) -> FakeServer {
     FakeServer::start(answers)
 }
 
+const BASE: &str = "https://h.example/acme/semantics/";
+
+fn base() -> ConceptLinkBase {
+    ConceptLinkBase::parse(BASE).expect("a link base")
+}
+
 fn read(server: &FakeServer, bytes: u64) -> Result<Snapshot, ReadError> {
-    reader_over(server, 5, bytes).with_semantic_concepts(true).snapshot()
+    reader_over(server, 5, bytes).with_semantic_concepts(Some(base())).snapshot()
 }
 
 #[test]
@@ -28,7 +34,7 @@ fn concepts_are_read_per_namespace_with_the_bearer_on_the_configured_origin() {
     let snapshot = read(&server, 0x0001_0000).expect("namespaces and concepts are readable");
     let concepts = snapshot.concepts().expect("asked for");
     assert_eq!(concepts.len(), 2);
-    assert!(concepts.resolve("https://h.example/semantics/finance/mrr").is_some());
+    assert!(concepts.resolve("https://h.example/acme/semantics/finance/mrr").is_some());
     let requests = server.finish();
     assert_eq!(
         requests[2].request_line(),
@@ -155,9 +161,6 @@ fn a_repeated_concept_or_namespace_is_refused() {
         Scripted::ok(&json!([])),
     ]);
     let refused = read(&namespaces_twice, 0x0001_0000).err();
-    assert!(
-        matches!(refused, Some(ReadError::Document("semantic namespace"))),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Some(ReadError::RepeatedNamespace)), "{refused:?}");
     drop(namespaces_twice.finish());
 }

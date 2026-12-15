@@ -33,8 +33,8 @@ pub mod environment;
 pub mod rdbms;
 pub use crate::catalog::domain_tag::{DomainUrn, InvalidDomainUrn, InvalidTagUrn, TagUrn};
 pub use crate::catalog::entropy::{
-    EntropyAuth, EntropyBinding, EntropyOidc, EntropySettings, FieldName, FieldValue, InvalidBinding, InvalidEntropyCatalog,
-    ServerMatch,
+    EntropyAuth, EntropyBinding, EntropyOidc, EntropySettings, FieldName, FieldValue, InvalidBinding, InvalidConceptLinkBase,
+    InvalidEntropyCatalog, ServerMatch,
 };
 pub use crate::catalog::environment::{EnvironmentToken, InvalidEnvironmentToken};
 pub use crate::catalog::foundry::{FoundryAuth, FoundrySettings, InvalidFoundryCatalog};

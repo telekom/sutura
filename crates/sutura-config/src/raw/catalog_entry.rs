@@ -287,6 +287,10 @@ pub(crate) struct RawCatalog {
     /// Also read the marketplace's semantic concepts as descriptive metadata. Absent is `false`.
     #[serde(default)]
     pub(crate) semantic_concepts: Option<bool>,
+    /// With `semantic_concepts: true`: the marketplace's own link prefix,
+    /// `https://<host>/<organization>/semantics/`. A concept link resolves only beneath it.
+    #[serde(default)]
+    pub(crate) concept_link_base: Option<String>,
 }
 
 /// An entropy catalog's `oidc:` block, as read.

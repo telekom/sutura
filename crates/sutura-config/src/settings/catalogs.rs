@@ -58,21 +58,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
             refuse_rdbms_keys(&settings, raw_catalog)?;
         }
         if kind != CatalogKind::Entropy {
-            let written = [
-                ("api_key_file", raw_catalog.api_key_file.is_some()),
-                ("oidc", raw_catalog.oidc.is_some()),
-                ("bindings", raw_catalog.bindings.is_some()),
-                ("semantic_models", raw_catalog.semantic_models.is_some()),
-                ("semantic_concepts", raw_catalog.semantic_concepts.is_some()),
-            ];
-            if let Some((key, _)) = written.into_iter().find(|&(_, written)| written) {
-                return Err(SettingsError::Catalog {
-                    cause: InvalidCatalogSettings::EntropyKeyOnOtherKind {
-                        name: settings.name().clone(),
-                        key,
-                    },
-                });
-            }
+            refuse_entropy_keys(&settings, raw_catalog)?;
         }
         if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Datahub | CatalogKind::Entropy) && raw_catalog.audience.is_some() {
             return Err(SettingsError::Catalog {
@@ -760,6 +746,27 @@ fn parse_tag_urns(name: &SourceName, key: &'static str, written: Option<&[String
             })
         })
         .collect()
+}
+
+/// Refuses an entropy-only key on a catalog of another kind.
+fn refuse_entropy_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
+    let written = [
+        ("api_key_file", raw.api_key_file.is_some()),
+        ("oidc", raw.oidc.is_some()),
+        ("bindings", raw.bindings.is_some()),
+        ("semantic_models", raw.semantic_models.is_some()),
+        ("semantic_concepts", raw.semantic_concepts.is_some()),
+        ("concept_link_base", raw.concept_link_base.is_some()),
+    ];
+    match written.into_iter().find(|&(_, written)| written) {
+        Some((key, _)) => Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::EntropyKeyOnOtherKind {
+                name: settings.name().clone(),
+                key,
+            },
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Refuses an rdbms-only key on a catalog of another kind. The raw shape knows these keys, so

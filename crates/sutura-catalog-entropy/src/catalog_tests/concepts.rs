@@ -2,12 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use sutura_domain::catalog::AudienceGrant;
+use sutura_domain::catalog::{AudienceGrant, DefinitionsByteBound};
 use sutura_domain::model::{AudienceId, ColumnName};
 
 use super::*;
+use crate::concept::ConceptLinkBase;
 
-const LINK: &str = "https://marketplace.example/semantics/finance";
+const BASE: &str = "https://marketplace.example/acme/semantics/";
+const LINK: &str = "https://marketplace.example/acme/semantics/finance";
 
 pub(super) fn link(concept: &str) -> Value {
     json!({"type": "semantics", "url": format!("{LINK}/{concept}")})
@@ -74,6 +76,16 @@ pub(super) fn listed() -> Vec<Scripted> {
 }
 
 pub(super) fn catalog_over(server: &FakeServer, read_concepts: bool, bound: bool, audience: Audience) -> EntropyCatalog {
+    catalog_bounded(server, read_concepts, bound, audience, DefinitionsByteBound::default())
+}
+
+pub(super) fn catalog_bounded(
+    server: &FakeServer,
+    read_concepts: bool,
+    bound: bool,
+    audience: Audience,
+    definitions: DefinitionsByteBound,
+) -> EntropyCatalog {
     let bounds = ReadBounds::parse(5, 0x0010_0000).expect("valid read bounds");
     let reader = Reader::new(
         Endpoint::parse(&server.endpoint()).expect("loopback endpoint"),
@@ -82,7 +94,7 @@ pub(super) fn catalog_over(server: &FakeServer, read_concepts: bool, bound: bool
             .expect("a bearer value"),
         bounds,
     )
-    .with_semantic_concepts(read_concepts);
+    .with_semantic_concepts(read_concepts.then(|| ConceptLinkBase::parse(BASE).expect("a link base")));
     let bindings = if bound {
         vec![
             Binding::new(
@@ -101,7 +113,7 @@ pub(super) fn catalog_over(server: &FakeServer, read_concepts: bool, bound: bool
         DefinitionVersion::parse("fixture").expect("valid version"),
         reader,
         bindings,
-        DefinitionsByteBound::default(),
+        definitions,
         String::from("sutura_metrics"),
         audience,
     )
@@ -282,4 +294,21 @@ fn links_past_the_per_level_cap_are_counted_and_ignored() {
     drop(server.finish());
     assert_eq!(model.terms().len(), crate::concept::MAX_LINKS_PER_LEVEL);
     assert_eq!(catalog.load_status().counts().get("concept_link_over_cap"), Some(&2));
+}
+
+#[test]
+fn a_link_to_another_organisation_describes_nothing_and_is_counted() {
+    let mut foreign = contract(&postgres());
+    foreign["schema"][0]["authoritativeDefinitions"] = json!([
+        {"type": "semantics", "url": "https://marketplace.example/other/semantics/finance/customer"},
+        {"type": "semantics", "url": "https://elsewhere.example/acme/semantics/finance/customer"}
+    ]);
+    foreign["authoritativeDefinitions"] = json!([]);
+    let server = serve(&foreign, listed());
+    let catalog = catalog_over(&server, true, true, Audience::Open);
+    let model = orders(&catalog.load().expect("loads"));
+    drop(server.finish());
+    assert_eq!(model.description(), "Customer orders.");
+    assert_eq!(model.tags().count(), 0);
+    assert_eq!(catalog.load_status().counts().get("unresolved_concept_link"), Some(&3));
 }

@@ -81,19 +81,22 @@ The free-text `formula` on a native concept is metadata only. sutura does not re
 
 ## Semantic concepts
 
-Set `semantic_concepts: true` on the catalog entry to also read the marketplace's native semantic concepts and show them as descriptive metadata on the models and fields they are linked to. It is off by default. The semantics API is **experimental** and may change, and it needs an organization-scoped key; when the option is on, a 403, a 404 or any other non-success answer refuses the load.
+Set `semantic_concepts: true` and `concept_link_base` on the catalog entry to also read the marketplace's native semantic concepts and show them as descriptive metadata on the models and fields they are linked to. It is off by default. The semantics API is **experimental** and may change, and it needs an organization-scoped key; when the option is on, a 403, a 404 or any other non-success answer refuses the load.
 
 ```yaml
 catalogs:
   - name: marketplace
     kind: entropy
     semantic_concepts: true
+    concept_link_base: https://marketplace.example.com/acme/semantics/
     # ...
 ```
 
+`concept_link_base` is the marketplace's own concept link prefix, `https://<host>/<organization>/semantics/`. It is required when `semantic_concepts` is on and refused when it is off. It must be an `https` URL, or an `http` URL on a loopback IP address, with no credentials, query or fragment, and it must end in `/semantics/`.
+
 What is read: `GET /api/semantics/experimental/namespaces`, then `GET /api/semantics/experimental/namespaces/{namespace}/concepts` for each namespace. Both go through the same bounded reader as every other read: same sign-in, deadline, response byte cap, no redirects, one origin. A next page, a body that is not a list, a repeated concept or IRI, more than 256 namespaces and more than 20,000 concepts each refuse the load.
 
-A contract names a concept with an ODCS `authoritativeDefinitions` entry of type `semantics`. Its `url` ends in `/semantics/<namespace>/<concept id>`, or equals the concept's `iri`. The link can sit at three levels:
+A contract names a concept with an ODCS `authoritativeDefinitions` entry of type `semantics`. The link resolves only if its `url` starts with `concept_link_base` and the rest is `<namespace>/<concept id>`, or if it equals a listed concept's exact `iri`. The rest must be exactly two segments, each percent-decoded once and neither `.` nor `..`; a query, a fragment and one trailing slash are ignored. A link to another organisation or another host resolves nothing, even when it names a namespace and concept that exist here, because the concept it names is not this marketplace's. The base is compared as text, so a differently spelled equivalent URL, such as another host case, does not match. The link can sit at three levels:
 
 - the **contract root**: describes every model of that contract;
 - a **schema**: describes that model;

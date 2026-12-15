@@ -241,14 +241,71 @@ catalogs:
         assert!(held(&format!("{HEAD}{API_KEY}\n    semantic_models: true")).contains("semantic_models: true"));
     }
 
+    const BASE: &str = "https://marketplace.example.com/acme/semantics/";
+
     #[test]
-    fn semantic_concepts_are_read_only_when_asked_for() {
+    fn semantic_concepts_are_read_only_when_asked_for_and_carry_their_link_base() {
         let held = |catalog: &str| {
             let settings = load(catalog).expect("the entry loads");
             format!("{:?}", settings.catalogs().each().next().expect("one catalog"))
         };
-        assert!(held(&format!("{HEAD}{API_KEY}")).contains("semantic_concepts: false"));
-        assert!(held(&format!("{HEAD}{API_KEY}\n    semantic_concepts: true")).contains("semantic_concepts: true"));
+        assert!(held(&format!("{HEAD}{API_KEY}")).contains("semantic_concepts: None"));
+        let on = held(&format!(
+            "{HEAD}{API_KEY}\n    semantic_concepts: true\n    concept_link_base: {BASE}"
+        ));
+        assert!(on.contains(&format!("semantic_concepts: Some({BASE:?})")), "{on}");
+    }
+
+    #[test]
+    fn semantic_concepts_without_a_link_base_is_refused_naming_it() {
+        let refused = refusal(&format!("{HEAD}{API_KEY}\n    semantic_concepts: true"));
+        assert!(refused.contains("Missing"), "{refused}");
+        assert!(refused.contains(r#"key: "concept_link_base""#), "{refused}");
+    }
+
+    #[test]
+    fn a_link_base_without_semantic_concepts_is_refused_naming_it() {
+        for off in ["", "\n    semantic_concepts: false"] {
+            let refused = refusal(&format!("{HEAD}{API_KEY}{off}\n    concept_link_base: {BASE}"));
+            assert!(refused.contains("Unread"), "{refused}");
+            assert!(refused.contains(r#"key: "concept_link_base""#), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_unusable_link_base_is_refused_with_its_fault() {
+        for (base, fault) in [
+            ("http://marketplace.example.com/acme/semantics/", "Scheme"),
+            ("https://marketplace.example.com/acme/semantics", "Path"),
+            ("https://marketplace.example.com/acme/semantics/?x=1", "Parts"),
+            ("https://user@marketplace.example.com/acme/semantics/", "Parts"),
+            ("https://marketplace.example.com/acme/../semantics/", "Path"),
+        ] {
+            let refused = refusal(&format!(
+                "{HEAD}{API_KEY}\n    semantic_concepts: true\n    concept_link_base: {base}"
+            ));
+            assert!(refused.contains("ConceptLinkBase"), "{base}: {refused}");
+            assert!(refused.contains(fault), "{base}: {refused}");
+        }
+        load(&format!(
+            "{HEAD}{API_KEY}\n    semantic_concepts: true\n    concept_link_base: http://127.0.0.1:8080/acme/semantics/"
+        ))
+        .expect("a loopback http base loads");
+    }
+
+    #[test]
+    fn a_link_base_on_another_kind_is_refused_naming_it() {
+        let refused = refusal(
+            "
+  - name: docs
+    kind: markdown
+    version: docs-1
+    dir: /srv/catalog
+    data_dir: /srv/data
+    concept_link_base: https://marketplace.example.com/acme/semantics/",
+        );
+        assert!(refused.contains("EntropyKeyOnOtherKind"), "{refused}");
+        assert!(refused.contains(r#"key: "concept_link_base""#), "{refused}");
     }
 
     #[test]

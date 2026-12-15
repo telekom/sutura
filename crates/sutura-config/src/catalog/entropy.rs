@@ -20,7 +20,8 @@ pub struct EntropySettings {
     auth: EntropyAuth,
     bindings: Vec<EntropyBinding>,
     semantic_models: bool,
-    semantic_concepts: bool,
+    /// The link base the concept links resolve beneath; `Some` exactly when concepts are read.
+    semantic_concepts: Option<String>,
 }
 
 /// How sutura signs in. A deployment declares exactly one, and either is presented as
@@ -98,6 +99,9 @@ pub enum InvalidEntropyCatalog {
     /// A file named relative to wherever the process happens to start.
     #[error("`{key}` is `{path}`, which is not an absolute path")]
     RelativePath { key: &'static str, path: String },
+    /// `concept_link_base` is held to the shape the reader needs, so a bad one never starts.
+    #[error("`concept_link_base` is not usable: {0}")]
+    ConceptLinkBase(#[source] InvalidConceptLinkBase),
     #[error("`bindings[{position}]` is not usable")]
     Binding {
         position: usize,
@@ -109,6 +113,19 @@ pub enum InvalidEntropyCatalog {
     /// bindings claim.
     #[error("`bindings[{first}]` and `bindings[{second}]` can match one server - give them a field with different values")]
     OverlappingBindings { first: usize, second: usize },
+}
+
+/// Why a `concept_link_base` cannot anchor concept links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidConceptLinkBase {
+    #[error("it is not a URL")]
+    NotUrl,
+    #[error("it must be an https URL, or an http URL on a loopback address")]
+    Scheme,
+    #[error("it must not carry credentials, a query or a fragment")]
+    Parts,
+    #[error("it must end in `/semantics/` and hold no `.` or `..` segment")]
+    Path,
 }
 
 /// Why one `bindings:` entry is not usable.
@@ -154,11 +171,25 @@ impl EntropySettings {
             }
             bindings.push(binding);
         }
+        let semantic_concepts = match (raw.semantic_concepts.unwrap_or(false), raw.concept_link_base.as_deref()) {
+            (true, Some(base)) => Some(concept_link_base(base)?),
+            (true, None) => {
+                return Err(InvalidEntropyCatalog::Missing {
+                    key: "concept_link_base",
+                });
+            }
+            (false, Some(_)) => {
+                return Err(InvalidEntropyCatalog::Unread {
+                    key: "concept_link_base",
+                });
+            }
+            (false, None) => None,
+        };
         Ok(Self {
             auth,
             bindings,
             semantic_models: raw.semantic_models.unwrap_or(false),
-            semantic_concepts: raw.semantic_concepts.unwrap_or(false),
+            semantic_concepts,
         })
     }
 
@@ -172,10 +203,11 @@ impl EntropySettings {
         self.semantic_models
     }
 
-    /// Whether to read the marketplace's semantic concepts as descriptive metadata. Off unless
-    /// written `true`: the experimental API needs an organization-scoped key.
-    pub const fn semantic_concepts(&self) -> bool {
-        self.semantic_concepts
+    /// The `concept_link_base` when the marketplace's semantic concepts are read as descriptive
+    /// metadata; `None` unless `semantic_concepts: true`, because the experimental API needs an
+    /// organization-scoped key.
+    pub fn semantic_concepts(&self) -> Option<&str> {
+        self.semantic_concepts.as_deref()
     }
 
     /// Every binding, in declaration order; no two can match one server.
@@ -307,6 +339,31 @@ impl ServerMatch {
                 .iter()
                 .all(|(name, value)| other.fields.get(name).is_none_or(|theirs| theirs == value))
     }
+}
+
+/// `https://<host>/<organization>/semantics/`, or the same over `http` on a loopback address. A link
+/// resolves to a concept by namespace and ID only beneath it, so this is the marketplace's own.
+fn concept_link_base(raw: &str) -> Result<String, InvalidEntropyCatalog> {
+    let fault = InvalidEntropyCatalog::ConceptLinkBase;
+    let text = raw.trim();
+    let url = url::Url::parse(text).map_err(|_cause| fault(InvalidConceptLinkBase::NotUrl))?;
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    match url.scheme() {
+        "https" if !host.is_empty() => {}
+        "http" if sutura_domain::source::host_is_loopback(host) => {}
+        _ => return Err(fault(InvalidConceptLinkBase::Scheme)),
+    }
+    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return Err(fault(InvalidConceptLinkBase::Parts));
+    }
+    if !url.path().ends_with("/semantics/") || text.split('/').any(|segment| matches!(segment, "." | "..")) {
+        return Err(fault(InvalidConceptLinkBase::Path));
+    }
+    Ok(text.to_owned())
 }
 
 /// A required text key, trimmed.
