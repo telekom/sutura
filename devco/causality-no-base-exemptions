@@ -26,6 +26,7 @@ product_index_follows_the_public_link_and_keeps_discovering_products # crates/su
 contract_index_discovers_standalone_documents_and_deduplicates_linked_ids # crates/sutura-catalog-entropy does not exist on main merge-base
 a_token_minted_at_another_origin_authorizes_every_read # crates/sutura-catalog-entropy does not exist on main merge-base
 a_refused_client_stops_the_read_before_any_api_request # crates/sutura-catalog-entropy does not exist on main merge-base
+an_entropy_catalog_opens_beside_another_catalog_kind # CatalogKind::Entropy does not exist on the base, so the cell has no base run to turn red
 a_read_stops_at_the_answer_witness # names the streamed-batch read (batches.rs, declared in lib.rs) the base lacks; the base run reverts lib.rs, so the module is not compiled there
 a_number_of_seventeen_or_more_digits_stays_exact # names the streamed-batch read (batches.rs, declared in lib.rs) the base lacks; the base run reverts lib.rs, so the module is not compiled there
 an_unusable_physical_table_is_discovered_but_not_bound_to_a_source # crates/sutura-catalog-entropy does not exist on main merge-base
