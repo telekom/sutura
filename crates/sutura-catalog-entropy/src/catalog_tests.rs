@@ -8,14 +8,15 @@ use sutura_http_client::test_support::{FakeServer, Scripted};
 use sutura_http_client::{Endpoint, ReadBounds, fixed};
 
 use crate::catalog::{Backend, Binding, EntropyCatalog};
-use crate::http::{Credential, Reader};
+use crate::http::Reader;
 
 fn catalog(server: &FakeServer, bindings: Vec<Binding>) -> EntropyCatalog {
     let bounds = ReadBounds::parse(5, 0x0001_0000).expect("valid read bounds");
     let reader = Reader::new(
         Endpoint::parse(&server.endpoint()).expect("loopback endpoint"),
         fixed(bounds, None),
-        Credential::ApiKey(sutura_domain::identity::Secret::new(String::from("fixture-token"))),
+        sutura_http_client::token::TokenSource::fixed(sutura_domain::identity::Secret::new("fixture-token"))
+            .expect("a bearer value"),
         bounds,
     );
     EntropyCatalog::new(

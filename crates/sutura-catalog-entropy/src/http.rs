@@ -5,28 +5,19 @@ use std::fmt::Write as _;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use sutura_domain::identity::Secret;
-use sutura_http_client::delegation::{ClientCredentials, ClientCredentialsFailed};
-use sutura_http_client::token::{BorrowedBearer, UnusableToken};
+use sutura_http_client::token::{BorrowedBearer, TokenSource, TokenUnavailable, UnusableToken};
 use sutura_http_client::{Budget, Endpoint, ReadBounds, RotatingAgent};
 
 use crate::document::{Contract, Product, SpecificationError};
 
 type ContractMap = BTreeMap<String, Contract>;
 
-/// A deployment credential used to read the marketplace snapshot.
-#[derive(Debug)]
-pub enum Credential {
-    ApiKey(Secret),
-    Client(Box<ClientCredentials>),
-}
-
 /// A marketplace reader pinned to one origin.
 #[derive(Debug)]
 pub struct Reader {
     endpoint: Endpoint,
     agent: RotatingAgent,
-    credential: Credential,
+    credential: TokenSource,
     bounds: ReadBounds,
 }
 
@@ -53,7 +44,7 @@ impl Snapshot {
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("Entropy client credentials were refused")]
-    Credentials(#[source] ClientCredentialsFailed),
+    Credentials(#[source] TokenUnavailable),
     #[error("Entropy credential is not usable as a bearer token")]
     Bearer(#[from] UnusableToken),
     #[error("Entropy catalog read exceeded its deadline")]
@@ -91,7 +82,7 @@ struct Read<'a> {
 type Response<T> = Result<(T, bool), ReadError>;
 
 impl Reader {
-    pub const fn new(endpoint: Endpoint, agent: RotatingAgent, credential: Credential, bounds: ReadBounds) -> Self {
+    pub const fn new(endpoint: Endpoint, agent: RotatingAgent, credential: TokenSource, bounds: ReadBounds) -> Self {
         Self {
             endpoint,
             agent,
@@ -106,19 +97,12 @@ impl Reader {
     /// successful response bodies. Entity caps bound the number of detail lookups.
     pub fn snapshot(&self) -> Result<Snapshot, ReadError> {
         let budget = Budget::opened(self.bounds.timeout());
-        let issued;
-        let bearer = match &self.credential {
-            Credential::ApiKey(key) => key,
-            Credential::Client(client) => {
-                issued = client.bearer().map_err(ReadError::Credentials)?;
-                &issued
-            }
-        };
+        let issued = self.credential.bearer(budget).map_err(ReadError::Credentials)?;
         let mut read = Read {
             reader: self,
             budget,
             remaining_bytes: self.bounds.max_response_bytes(),
-            bearer: BorrowedBearer::of(bearer)?,
+            bearer: BorrowedBearer::of(issued.secret())?,
         };
         let ids = read.product_ids()?;
         let mut products = Vec::with_capacity(ids.len());

@@ -91,8 +91,8 @@ pub enum UnusableClientId {
     Unusable,
 }
 
-/// This deployment's client at the identity provider and its secret: `client_secret_post` for an
-/// exchange, `client_secret_basic` for [`ClientCredentials`].
+/// This deployment's client at the identity provider and its secret (`client_secret_post` for an
+/// exchange; a [`crate::token::ClientCredentials`] grant may use `client_secret_basic`).
 ///
 /// **The most sensitive value in the deployment**: in a delegation exchange, whoever holds it can
 /// obtain a pool-audience token for any subject whose inbound token they also hold; in a
@@ -214,7 +214,7 @@ pub(crate) fn post_capped(
     post_with_authorization(agent, endpoint, timeout, cap, None, form)
 }
 
-fn post_with_authorization(
+pub(crate) fn post_with_authorization(
     agent: &sutura_tls::Rotating<ureq::Agent>,
     endpoint: &TokenEndpoint,
     timeout: core::time::Duration,
@@ -387,10 +387,8 @@ fn claims_of(token: &str) -> Option<serde_json::Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-mod client_credentials;
 mod linked;
 mod pool;
-pub use client_credentials::{ClientCredentials, ClientCredentialsFailed, Scope, UnusableScope};
 pub use linked::{BrokeredLogin, StoredAnswer};
 pub use pool::{GOOGLE_STS, GoogleSts};
 

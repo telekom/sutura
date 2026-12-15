@@ -1,7 +1,8 @@
 use sutura_catalog_entropy::catalog::{Backend, Binding, EntropyCatalog};
-use sutura_catalog_entropy::http::{Credential, Reader};
+use sutura_catalog_entropy::http::Reader;
 use sutura_config::catalog::EntropyAuth;
-use sutura_http_client::delegation::{ClientCredentials, ExchangeClient, Scope, TokenEndpoint};
+use sutura_http_client::delegation::{ExchangeClient, TokenEndpoint};
+use sutura_http_client::token::{ClientAuth, ClientCredentials, Scopes, TokenSource};
 use sutura_http_client::{DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, ReadBounds, rotating_agent};
 
 pub(super) fn open(
@@ -24,27 +25,25 @@ pub(super) fn open(
         rotating_agent(bounds, outbound.cloned()).map_err(|cause| format!("Entropy outbound TLS: {cause}"))?;
     let credential = match entropy.auth() {
         EntropyAuth::ApiKey { file } => {
-            Credential::ApiKey(crate::password_file::read_key(&format!("{setting}.api_key_file"), file)?)
+            TokenSource::fixed(crate::password_file::read_key(&format!("{setting}.api_key_file"), file)?)
+                .map_err(|cause| format!("{setting}.api_key_file: {cause}"))?
         }
         EntropyAuth::Oidc(oidc) => {
             let endpoint =
                 TokenEndpoint::parse(oidc.token_endpoint()).map_err(|cause| format!("{setting}.oidc.token_endpoint: {cause}"))?;
-            let scope = oidc
-                .scope()
-                .map(Scope::parse)
-                .transpose()
+            let scopes = Scopes::parse(oidc.scope().into_iter().flat_map(|scope| scope.split(' ')))
                 .map_err(|cause| format!("{setting}.oidc.scope: {cause}"))?;
             let secret =
                 crate::password_file::read_key(&format!("{setting}.oidc.client_secret_file"), oidc.client_secret_file())?;
             let client =
                 ExchangeClient::new(oidc.client_id(), secret).map_err(|cause| format!("{setting}.oidc.client_id: {cause}"))?;
-            Credential::Client(Box::new(ClientCredentials::new(
+            TokenSource::ClientCredentials(ClientCredentials::at(
                 endpoint,
                 client,
-                scope,
+                scopes,
+                ClientAuth::Basic,
                 agent.clone(),
-                bounds,
-            )))
+            ))
         }
     };
     let bindings = entropy
