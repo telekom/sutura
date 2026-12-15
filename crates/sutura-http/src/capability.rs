@@ -593,11 +593,9 @@ mod tests {
             .route("/v1/rogue", axum::routing::get(|| async { axum::http::StatusCode::OK }))
             .route_layer(axum::middleware::from_fn_with_state(state.clone(), require_capability))
             .route_layer(axum::middleware::from_fn_with_state(state, super::establish_asked));
-        let (status, body) = crate::testing::call(
-            &app,
-            crate::testing::request("GET", "/v1/rogue", None, axum::body::Body::empty()),
-        )
-        .await;
+        let mut rogue = crate::testing::request("GET", "/v1/rogue", None, axum::body::Body::empty());
+        rogue.extensions_mut().insert(crate::correlation::Drawn([7; 16]));
+        let (status, body) = crate::testing::call(&app, rogue).await;
         assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR, "{body}");
         assert!(body.contains(r#""code":"internal""#), "{body}");
     }
