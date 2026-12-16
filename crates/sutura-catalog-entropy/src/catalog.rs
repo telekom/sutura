@@ -711,7 +711,7 @@ impl EntropyCatalog {
 /// whatever order the products came: a name two contracts both write is not one either may keep. A
 /// contract several ports reach the same way is one claimant. A contract no port reaches yields to
 /// every routed claimant, and contests the name only with its own kind. A contract a port reaches but
-/// the plan does not serve (ambiguous, conflicting, unbound) still claims its names: what became of
+/// the plan does not serve (ambiguous or conflicting server) still claims its names: what became of
 /// one claimant never frees the name for another.
 fn contested<'a>(
     plan: &Plan<'a>,

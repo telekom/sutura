@@ -1017,3 +1017,4 @@ linked_and_standalone_contracts_share_one_entity_cap # crates/sutura-catalog-ent
 a_withheld_contracts_metric_name_is_not_served_from_another_contract # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_forced_to_metadata_by_a_same_name_schema_still_holds_its_metric_name # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_with_no_query_route_holds_its_metric_name_against_contracts_and_semantic_metrics # crates/sutura-catalog-entropy does not exist on main merge-base
+a_contract_list_entry_without_a_schema_is_fetched_by_id # crates/sutura-catalog-entropy does not exist on main merge-base
