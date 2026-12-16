@@ -12,8 +12,7 @@ pub struct Product {
     api_version: Option<String>,
     kind: Option<String>,
     data_product_specification: Option<String>,
-    #[serde(default)]
-    output_ports: Vec<Port>,
+    output_ports: Option<Vec<Port>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,13 +182,14 @@ impl Product {
     pub const fn id(&self) -> &str {
         self.id.as_str()
     }
-    /// Whether a list entry names its specification, as a product's own document does. A bare
-    /// `{"id": ...}` entry does not, and is fetched by ID.
+    /// Whether a list entry is a whole product document: it names its specification and its output
+    /// ports. A bare or cut-down entry does not, and is fetched by ID, so no port server is bound
+    /// that the product's own document would conflict with.
     pub const fn carries_specification(&self) -> bool {
-        self.kind.is_some() && self.api_version.is_some()
+        self.kind.is_some() && self.api_version.is_some() && self.output_ports.is_some()
     }
     pub fn output_ports(&self) -> &[Port] {
-        &self.output_ports
+        self.output_ports.as_deref().unwrap_or_default()
     }
 }
 

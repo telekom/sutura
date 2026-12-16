@@ -255,6 +255,24 @@ fn a_bare_list_entry_is_still_fetched_by_id() {
 }
 
 #[test]
+fn a_list_entry_without_output_ports_is_fetched_by_id() {
+    let mut cut_down = full_product("a", "ca");
+    cut_down.as_object_mut().expect("an object").remove("outputPorts");
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([cut_down])),
+        Scripted::ok(&json!([full_contract("ca")])),
+        Scripted::ok(&full_product("a", "ca")),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("a cut-down entry falls back to its own document");
+    assert_eq!(snapshot.products()[0].output_ports().len(), 1);
+    assert_eq!(snapshot.contracts().len(), 1);
+    let requests = server.finish();
+    assert_eq!(requests[2].request_line(), "GET /api/dataproducts/a HTTP/1.1");
+}
+
+#[test]
 fn a_list_entry_is_held_to_the_same_specification_check_and_skipped() {
     let mut legacy = full_contract("ca");
     legacy["apiVersion"] = json!("v2.0.0");
