@@ -117,6 +117,7 @@ What a model and field get: the contract's own description stays first and is ne
 Limits, stated plainly:
 
 - A concept is metadata only. It never changes who can see a model, a query plan, or a result, and it never becomes a certified metric.
+- Concept text is searchable and counted in the catalog load status. It is not yet in the `GET /v1/catalog` listing of a queryable model, which returns that model's metrics only; a metadata-only model's description, tags and terms are returned there (follow-up: github.com/telekom/sutura#2253).
 - The free-text `formula` is never read, compiled or parsed, and is not searchable.
 - A concept's `classification` is ignored. It does not change visibility; the catalog `audience` alone decides that.
 - Search matches a concept's words only on models the caller can already see; a hidden model returns no hit and no count.
