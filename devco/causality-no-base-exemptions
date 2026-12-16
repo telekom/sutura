@@ -3,9 +3,7 @@
 # An added test the base run produced no result for ("not run at base") is red on neither tree, so
 # `just causality` refuses it unless this file names it. Legitimate entries: a feature-gated test
 # the reconstruction leaves out, or a test whose module is declared in a file the base run reverts.
-#
 #   <test_fn_name> # <why this test produces no base result>
-#
 # Refused on every run: a line with no reason, and a name that matches no `fn` in the tree (stale).
 # The key is the bare fn name, so one entry exempts every scoped test of that name. Delete an entry
 # with its reason once its test runs at base - nothing refuses one that merely stopped being needed.
@@ -1005,3 +1003,4 @@ an_invalid_concept_or_namespace_is_skipped # crates/sutura-catalog-entropy does 
 a_contract_the_ports_bind_differently_is_dropped_whole # crates/sutura-catalog-entropy does not exist on main merge-base
 two_semantic_metrics_with_one_name_are_both_skipped # crates/sutura-catalog-entropy does not exist on main merge-base
 a_product_that_fails_its_check_is_skipped_and_the_others_are_read # crates/sutura-catalog-entropy does not exist on main merge-base
+the_boot_reads_each_declared_catalog_once # calls catalog::load_for_serving, which does not exist on base, so the test cannot compile there; the served datahub/openmetadata/entropy cells that script one load are the red-on-base proof

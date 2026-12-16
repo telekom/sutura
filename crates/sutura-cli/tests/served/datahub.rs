@@ -272,15 +272,14 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port is free");
             let addr = listener.local_addr().expect("the listener has an address");
             let (done, finished) = std::sync::mpsc::channel();
-            let mut pages = pages_with_discovery_metadata();
-            pages.extend(pages_with_discovery_metadata());
+            let pages = pages_with_discovery_metadata();
             let (page_tx, page_rx) = std::sync::mpsc::channel();
             for page in pages {
                 drop(page_tx.send(page));
             }
             drop(page_tx);
             drop(thread::spawn(move || {
-                for _ in 0..8 {
+                for _ in 0..4 {
                     let Ok((mut stream, _)) = listener.accept() else { break };
                     let mut request = Vec::new();
                     let mut chunk = [0_u8; 4096];
@@ -357,17 +356,14 @@ mod tests {
     fn a_datahub_catalog_answers_a_certified_question_from_the_served_binary() {
         let case = "datahub-answer";
         let data = DataDir::prepared(case);
-        // The composition root loads `DataHubCatalog` TWICE at boot - once here for `catalog::load`
-        // (so the engine can be opened for the sources the catalog names) and once inside
-        // `LocalService::start_composed`, which loads the catalog it serves rather than trusting the
-        // bundle it was handed (`crates/sutura-cli/src/serve.rs` says so). Each `load()` reads the
-        // three pages, so the fake must answer SIX connections: `happy_path_answers()` twice. Because
+        // The composition root loads `DataHubCatalog` ONCE at boot (`catalog::load_for_serving`), and
+        // the engine is opened for, and the service serves, that one bundle. The load reads the
+        // three pages, so the fake must answer THREE connections: `happy_path_answers()`. Because
         // every response carries `Connection: close`, the reader opens a fresh connection per page,
-        // so after boot the fake has served exactly those six and `finish()` (below) returns what
-        // the server already sent - no waiting on a seventh. Once boot is done no question reads the
+        // so after boot the fake has served exactly those three and `finish()` (below) returns what
+        // the server already sent - no waiting on a fourth. Once boot is done no question reads the
         // fake again (`DataHubCatalog` read its snapshot at load).
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data));
 
@@ -422,8 +418,7 @@ mod tests {
     fn a_declared_platform_routes_its_models_to_the_named_source() {
         let case = "datahub-platform-routed";
         let data = DataDir::prepared(case);
-        let mut answers = pages_on("snowflake");
-        answers.extend(pages_on("snowflake"));
+        let answers = pages_on("snowflake");
         let server = FakeServer::start(answers);
         let routed = settings(&server, &data)
             .replace(
@@ -465,9 +460,8 @@ mod tests {
     /// answer the plaintext sibling asserts.
     ///
     /// **The fake and the corpus.** A loopback TLS server presenting an `rcgen`-issued IP-SAN leaf
-    /// and answering the SAME `happy_path_answers()` (twice - `catalog::load` plus
-    /// `LocalService::start_composed` read the three pages each, exactly as the plaintext sibling
-    /// reasons), so a deployment declaring that leaf's own certificate as its anchor stores
+    /// and answering the SAME `happy_path_answers()` (once - `catalog::load_for_serving`
+    /// reads the three pages, exactly as the plaintext sibling reasons), so a deployment declaring that leaf's own certificate as its anchor stores
     /// verifies it. `security.outbound` is anchors only, so no client identity is involved.
     #[test]
     fn a_declared_anchor_bundle_lets_the_served_datahub_catalog_boot_and_answer() {
@@ -475,8 +469,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issued = issue();
         let bundle = data.bundle_file("declared-root.pem", &issued.certificate);
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let tls = TlsDataHub::start(&issued, answers);
         let deployment = start_configured(case, &settings_with_anchors(&tls, &data, &bundle));
 
@@ -520,7 +513,7 @@ mod tests {
     }
 
     /// A loopback TLS `DataHub` fake answering the given scripted pages, presenting one leaf. The
-    /// deployment's catalog is read twice (load plus serve), so the corpus below carries six pages.
+    /// deployment's catalog is read once, so the corpus below carries three pages.
     struct TlsDataHub {
         addr: std::net::SocketAddr,
         handle: Option<thread::JoinHandle<()>>,
@@ -668,8 +661,7 @@ mod tests {
     /// Boots a datahub deployment and returns its `/catalog` listing.
     fn served_listing(case: &str) -> serde_json::Value {
         let data = DataDir::prepared(case);
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data));
         let reply = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(TOKEN));
@@ -723,8 +715,7 @@ mod tests {
     fn a_metadata_only_datahub_catalog_discovers_models_and_refuses_queries_without_a_source() {
         let case = "datahub-metadata-only";
         let data = DataDir::prepared(case);
-        let mut answers = pages_with_finance_tag();
-        answers.extend(pages_with_finance_tag());
+        let answers = pages_with_finance_tag();
         let server = FakeServer::start(answers);
         let yaml = settings(&server, &data).replace("    metric_property:", "    metadata_only: true\n    metric_property:");
         let mut yaml = yaml
@@ -762,8 +753,7 @@ mod tests {
 
         let case = "datahub-bound-after-discovery";
         let data = DataDir::prepared(case);
-        let mut answers = pages_with_finance_tag();
-        answers.extend(pages_with_finance_tag());
+        let answers = pages_with_finance_tag();
         let server = FakeServer::start(answers);
         let yaml = settings(&server, &data).replace(
             "    metric_property:",
@@ -781,8 +771,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issuer = an_issuer();
         let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
-        let mut answers = pages_with_finance_tag();
-        answers.extend(pages_with_finance_tag());
+        let answers = pages_with_finance_tag();
         let server = FakeServer::start(answers);
         let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path()).replace(
             "    metric_property:",
@@ -821,8 +810,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issuer = an_issuer();
         let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
-        let mut answers = pages_with_finance_tag();
-        answers.extend(pages_with_finance_tag());
+        let answers = pages_with_finance_tag();
         let server = FakeServer::start(answers);
         let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path())
             .replace(
@@ -963,8 +951,7 @@ mod tests {
         let case = "datahub-no-echo";
         let data = DataDir::prepared(case);
         std::fs::write(data.token_file(), format!("{CANARY}\n")).expect("the token file is writable");
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let leaked = crate::no_echo::bearer_echoed(case, CANARY, answers, |server| settings(server, &data));
         assert!(leaked.is_empty(), "the catalog token was sent back or logged: {leaked:?}");
     }

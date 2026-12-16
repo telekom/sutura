@@ -113,14 +113,10 @@ mod tests {
     /// skip, the `markdown` one healthy with its models kept and not degraded.
     #[test]
     fn a_mixed_deployment_with_one_empty_datahub_catalog_starts_and_reports_it_degraded() {
-        // The composition root loads a `Mixed` catalog's entries TWICE at boot, from two distinct
-        // call sites, each calling `mixed::load_mixed` directly rather than one reloading the other:
-        // `crate::catalog::load`, called from `crates/sutura-cli/src/serve.rs:251` before the engine
-        // is opened (to size it), and `crate::catalog::start_composed`'s own `Mixed` arm at
-        // `catalog.rs:391`. Two `load_mixed` calls, each reading the datahub catalog's three pages
-        // once, so the fake must answer SIX connections: `zero_model_answers()` twice.
-        let mut answers = zero_model_answers();
-        answers.extend(zero_model_answers());
+        // The composition root loads a `Mixed` catalog's entries ONCE at boot, in
+        // `crate::catalog::load_for_serving`, which reads the datahub catalog's three pages, so the
+        // fake must answer THREE connections: `zero_model_answers()`.
+        let answers = zero_model_answers();
         let server = FakeServer::start(answers);
         let deployment = start_configured("mixed-datahub-degraded", &settings(&server));
 
@@ -163,13 +159,13 @@ mod tests {
 
         // Every connection the fake served answered the datahub catalog's own pages - no secret and
         // no bearer here (the catalog declares no auth beyond `token_file`'s absence), so what is
-        // worth proving is that the composition root actually read all six scripted connections
+        // worth proving is that the composition root actually read all three scripted connections
         // rather than this assertion hiding a request count that silently changed.
         let authorizations = server.finish();
         assert_eq!(
             authorizations.len(),
-            6,
-            "both `load_mixed` call sites must each read the datahub catalog's three pages: {authorizations:?}"
+            3,
+            "the boot must read the datahub catalog's three pages exactly once: {authorizations:?}"
         );
     }
 }

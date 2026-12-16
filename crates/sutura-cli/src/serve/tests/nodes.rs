@@ -79,9 +79,9 @@ fn a_node_declaring_others_exports_the_worker_slots_it_wants() {
     )
     .expect("the overlay loads");
     let catalogs = crate::catalog::open_catalog(settings.catalogs(), None).expect("the example catalog opens");
-    let pinned = crate::catalog::load(&catalogs).expect("the example catalog loads");
+    let loaded = crate::catalog::load_for_serving(&catalogs).expect("the example catalog loads");
     let opened = super::super::open_engine(
-        &pinned,
+        &loaded.bundle,
         settings.sources(),
         settings.runtime(),
         settings.server().request_timeout(),
@@ -96,7 +96,7 @@ fn a_node_declaring_others_exports_the_worker_slots_it_wants() {
     let built = super::super::nodes::combiner(Some(&tls), runtime(), None);
     let _ignored = (std::fs::remove_file(&certificate), std::fs::remove_file(&key));
     let (combiner, _) = built.expect("a signed node with its authority plans across the declared nodes");
-    let service = super::super::compose::shared_identity_service(&catalogs, files.engines, combiner, None, &settings)
+    let service = super::super::compose::shared_identity_service(loaded, files.engines, combiner, None, &settings)
         .expect("the example serves");
     let admission = sutura_runtime::Admission::from_settings(settings.runtime());
     let state = sutura_http::ServiceState::new(service, std::sync::Arc::new(settings), admission);
