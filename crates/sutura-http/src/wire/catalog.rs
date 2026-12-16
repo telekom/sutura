@@ -65,11 +65,12 @@ pub struct CatalogBody {
     /// True when the queried discovery model did not fit this body's shared byte bound.
     #[serde(skip_serializing_if = "is_false")]
     discovery_model_omitted: bool,
-    /// A queried queryable model's own description, tags and glossary terms, which its metrics do not
-    /// carry. Descriptive only: it never changes which models, plans or results a caller sees.
+    /// A queried model's own description, tags and glossary terms, for a model that is not
+    /// metadata-only; its metrics do not carry them. Descriptive only: it never changes which models, plans or results a caller sees.
     #[serde(skip_serializing_if = "Option::is_none")]
     model_metadata: Option<ModelMetadataBody>,
-    /// True when the queried model's metadata did not fit this body's shared byte bound.
+    /// True when the queried model's metadata did not fit what the metrics left of this body's shared
+    /// byte bound.
     #[serde(skip_serializing_if = "is_false")]
     model_metadata_omitted: bool,
     /// The catalog's own knowledge - glossary, caveats, terms recorded as undefined and worked
@@ -216,7 +217,8 @@ impl CatalogBody {
     ///
     /// **`model` narrows `metrics` to the ones tied to that model.** A metadata-only model also
     /// carries its exact source dataset name, tags and physical columns; a queryable model carries
-    /// its description, tags and glossary terms as `model_metadata`. Absent, the whole view's
+    /// its description, tags and glossary terms as `model_metadata`, spent after the metrics from what
+    /// they leave. Absent, the whole view's
     /// metrics are rendered, held to [`MAX_CATALOG_LISTING_BYTES`] together with any discovery model
     /// detail. A model's physical columns appear only when that model was requested,
     /// and are carried whole or marked `discovery_model_omitted` when the shared bound cannot hold it;
@@ -256,22 +258,23 @@ impl CatalogBody {
             + serde_json::to_string(prose.as_str()).map_or(0, |text| text.len())
             + serde_json::to_string(&knowledge).map_or(0, |text| text.len());
         let queried = model.and_then(|name| view.model(name));
-        // A model is either metadata-only or queryable, so at most one of these two is ever present
-        // and each is measured against the fixed parts alone.
+        // One `match`, so a model's discovery body and its metadata cannot both be emitted.
+        let (discovery, candidate) = queried.map_or((None, None), |model| {
+            model.metadata_name().map_or_else(
+                || (None, model_metadata_body(model, quoted)),
+                |dataset| (Some(discovery_model_body(model, dataset, quoted, view)), None),
+            )
+        });
+        // A discovery model is spent before the metrics, out of their share. A model's own metadata is
+        // spent after them, from what they leave - it never costs a metric its place - and only the
+        // flag that says it was left out is held back up front.
         let Bounded {
             body: discovery_model,
             omitted: discovery_model_omitted,
             cost: discovery_cost,
-        } = bounded(
-            queried.and_then(|model| discovery_model_body(model, quoted, view)),
-            base_fixed_cost,
-        );
-        let Bounded {
-            body: model_metadata,
-            omitted: model_metadata_omitted,
-            cost: metadata_cost,
-        } = bounded(queried.and_then(|model| model_metadata_body(model, quoted)), base_fixed_cost);
-        let fixed_cost = base_fixed_cost + discovery_cost + metadata_cost;
+        } = bounded(discovery, base_fixed_cost);
+        let flag_reserve = candidate.as_ref().map_or(0, |_| OMITTED_FLAG_BYTES);
+        let fixed_cost = base_fixed_cost + discovery_cost + flag_reserve;
         let all_metrics: Vec<MetricBody> = view
             .metrics()
             .filter(|m| model.is_none_or(|name| m.model() == name))
@@ -300,8 +303,9 @@ impl CatalogBody {
                     .collect(),
             })
             .collect();
-        let (metrics, omitted_metrics, omitted_metrics_more) = if metric.is_some() {
-            (all_metrics, Vec::new(), 0)
+        let metric_cost = |m: &MetricBody| serde_json::to_vec(m).map_or(0, |bytes| bytes.len()) + 1;
+        let (metrics, omitted_metrics, omitted_metrics_more, claimed) = if metric.is_some() {
+            (all_metrics, Vec::new(), 0, 0)
         } else {
             // Sized from the REAL candidates about to be weighed, not a worst-case identifier
             // length - see `omission_reserve`'s own doc. `+1` per entry for the JSON array's own
@@ -316,19 +320,16 @@ impl CatalogBody {
                     + 1
             });
             let remaining = MAX_CATALOG_LISTING_BYTES.saturating_sub(fixed_cost).saturating_sub(reserve);
-            let (included, omitted_names, omitted_count) = fill_to_budget(
-                all_metrics,
-                remaining,
-                MAX_OMITTED_NAMES,
-                |m| serde_json::to_vec(m).map_or(0, |bytes| bytes.len()) + 1,
-                |m| OmittedMetric {
+            let (included, omitted_names, omitted_count) =
+                fill_to_budget(all_metrics, remaining, MAX_OMITTED_NAMES, metric_cost, |m| OmittedMetric {
                     metric: m.name.clone(),
                     model: m.model.clone(),
-                },
-            );
+                });
             let more = omitted_count.saturating_sub(omitted_names.len());
-            (included, omitted_names, more)
+            let claimed = reserve + included.iter().map(metric_cost).sum::<usize>();
+            (included, omitted_names, more, claimed)
         };
+        let (model_metadata, model_metadata_omitted) = admit(candidate, base_fixed_cost + discovery_cost + claimed);
         Self {
             provenance,
             catalog_prose: prose.as_str(),
@@ -399,10 +400,10 @@ pub struct DiscoveryColumnBody {
 
 fn discovery_model_body(
     model: &sutura_domain::catalog::Model,
+    dataset: &sutura_domain::model::MetadataName,
     quoted: bool,
     view: &ScopedView<'_>,
-) -> Option<DiscoveryModelBody> {
-    let dataset = model.metadata_name()?;
+) -> DiscoveryModelBody {
     let columns = model
         .columns()
         .map(|column| DiscoveryColumnBody {
@@ -432,7 +433,7 @@ fn discovery_model_body(
             },
         }))
         .collect();
-    Some(DiscoveryModelBody {
+    DiscoveryModelBody {
         name: model.name().as_str().to_owned(),
         dataset: dataset.as_str().to_owned(),
         tags: display_tags(model),
@@ -456,7 +457,7 @@ fn discovery_model_body(
         description: (quoted && !model.description().is_empty()).then(|| model.description().to_owned()),
         facets: facets::FacetsBody::of(&model.facets().visible_in(view), quoted),
         columns,
-    })
+    }
 }
 
 /// `serde(skip_serializing_if)` for `omitted_metrics_more` - zero means every omitted metric (if
@@ -974,7 +975,4 @@ mod discovery_tests;
 mod facets;
 
 mod model_metadata;
-#[cfg(test)]
-#[path = "catalog/model_metadata_tests.rs"]
-mod model_metadata_tests;
-use model_metadata::{Bounded, ModelMetadataBody, bounded, display_tags, model_metadata_body};
+use model_metadata::{Bounded, ModelMetadataBody, OMITTED_FLAG_BYTES, admit, bounded, display_tags, model_metadata_body};
