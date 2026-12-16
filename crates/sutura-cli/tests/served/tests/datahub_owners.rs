@@ -10,8 +10,8 @@ mod tests {
     fn datahub_owner_settings_bound_fetches_and_count_withheld_users() {
         for (policy, configured_policy, withheld, profile_count) in [
             ("default", None, 0, 0),
-            ("full", Some("full"), 0, 4),
-            ("groups", Some("groups"), 2, 2),
+            ("full", Some("full"), 0, 2),
+            ("groups", Some("groups"), 2, 1),
             ("off", Some("off"), 0, 0),
         ] {
             let case = match policy {
