@@ -208,13 +208,12 @@ fn receipt_setup_preserves_registered_tables_for_later_queries() {
 }
 
 #[test]
-fn the_completion_cap_covers_the_measured_tail_and_stays_under_the_served_request_timeout() {
+fn the_completion_cap_covers_the_measured_tail_within_the_request_timeout_bounds() {
     const MEASURED_TAIL: Duration = Duration::from_secs(36);
-    const SERVED_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
-    assert!(super::COMPLETION_TIMEOUT > MEASURED_TAIL, "{:?}", super::COMPLETION_TIMEOUT);
-    assert!(
-        super::COMPLETION_TIMEOUT < SERVED_REQUEST_TIMEOUT,
-        "{:?}",
-        super::COMPLETION_TIMEOUT
-    );
+    const REQUEST_TIMEOUT_DEFAULT: Duration = Duration::from_secs(30);
+    const REQUEST_TIMEOUT_CEILING: Duration = Duration::from_secs(300);
+    let cap = super::COMPLETION_TIMEOUT;
+    assert!(cap > MEASURED_TAIL, "{cap:?}");
+    assert!(cap >= REQUEST_TIMEOUT_DEFAULT, "{cap:?}");
+    assert!(cap < REQUEST_TIMEOUT_CEILING, "{cap:?}");
 }
