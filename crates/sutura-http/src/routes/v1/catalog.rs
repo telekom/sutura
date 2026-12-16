@@ -96,9 +96,13 @@ pub(crate) struct CatalogQuery {
 /// and digest that identify the snapshot.
 ///
 /// `model` accepts a canonical model name or an exact raw discovery dataset name, and narrows the
-/// answer to one model's own metrics and discovery metadata where available - mirroring `sutura-mcp`'s
-/// `describe_catalog(model: ...)`, `crate::openapi::tests::both_transports_describe_the_same_tools`'s
-/// reason to exist. `metric` narrows to one metric's own entry instead - the way to read back a
+/// answer to one model's own metrics and discovery metadata where available. A model that is not
+/// metadata-only also returns its description, tags and glossary terms as `model_metadata`, after the
+/// metrics and from what they leave of the byte bound, with `model_metadata_omitted` set when it does not
+/// fit; `prompt.catalog_prose: omitted` withholds the description and terms. `sutura-mcp`'s
+/// `describe_catalog(model: ...)` is its counterpart,
+/// `crate::openapi::tests::both_transports_describe_the_same_tools`'s reason to exist, and serves a
+/// model's text only with `prompt.list_physical_schema`. `metric` narrows to one metric's own entry instead - the way to read back a
 /// single metric a previous listing named in `omitted_metrics` but left out. Give at most one of
 /// the two; both together is `400`. Omit both for the whole catalog.
 #[utoipa::path(

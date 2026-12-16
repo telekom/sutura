@@ -58,3 +58,23 @@ async fn a_query_key_this_route_does_not_take_is_refused_as_not_a_question() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains(r#""code":"not_a_question""#), "{body}");
 }
+
+#[tokio::test]
+async fn the_catalog_route_serves_a_queryable_models_description_unless_prose_is_omitted() {
+    let quoted = over(two_source_bundle(), fake_warehouse(), settings(Environment::Development, ""));
+    let (status, body) = call(&quoted, request("GET", "/v1/catalog?model=customers", None, Body::empty())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""model_metadata":{"description":"Customers, one row per customer.""#),
+        "{body}"
+    );
+
+    let omitted = over(
+        two_source_bundle(),
+        fake_warehouse(),
+        settings(Environment::Development, "prompt:\n  catalog_prose: omitted\n"),
+    );
+    let (status, body) = call(&omitted, request("GET", "/v1/catalog?model=customers", None, Body::empty())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("Customers, one row per customer."), "{body}");
+}

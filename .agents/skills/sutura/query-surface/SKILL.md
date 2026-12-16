@@ -39,7 +39,10 @@ visible in the code; these rules are not:
   under the default `catalog_prose: quoted`. HTTP under `omitted` is held by
   `note_bodies_reach_a_caller_over_http_only_under_the_quoted_prose_setting`, MCP by
   `note_bodies_reach_the_mcp_catalog_only_under_the_quoted_prose_setting`; no cell compares the two
-  transports under `omitted`.
+  transports under `omitted`. A deliberate divergence: HTTP `?model=` serves a non-metadata-only
+  model's description, tags and terms as `model_metadata` always, MCP only with
+  `prompt.list_physical_schema`, and HTTP keeps tags under `omitted` where MCP's text half labels them
+  untrusted prose.
 - **The OpenAPI document is built at startup and served**, not dumped, so a missing path attribute
   fails to compile rather than producing a page with a gap.
 - **The attribution document is deliberately WIDER than any one binary**, which is the opposite of an
