@@ -511,6 +511,88 @@ fn a_contract_dropped_as_ambiguous_still_holds_its_metric_name() {
     }
 }
 
+fn metric_names(bundle: &PinnedDefinitions) -> Vec<&str> {
+    bundle.definitions().metrics().keys().map(MetricName::as_str).collect()
+}
+
+#[test]
+fn a_withheld_contracts_metric_name_is_not_served_from_another_contract() {
+    for swap in [false, true] {
+        let (mut products, mut contracts) = contested_victim();
+        products.push(product("p-other", &[("other", "other", None)]));
+        contracts.push(with_metrics(contract("other", &["invoices"]), &[revenue("invoices")]));
+        if swap {
+            products = reordered(products);
+        }
+        let (outcome, _status) = load(&products, &contracts, None);
+        let bundle = outcome.expect("the rest of the marketplace loads");
+        assert_eq!(routed(&bundle), ["invoices"]);
+        assert!(metric_names(&bundle).is_empty(), "swap {swap}: {:?}", metric_names(&bundle));
+    }
+}
+
+#[test]
+fn a_contract_forced_to_metadata_by_a_same_name_schema_still_holds_its_metric_name() {
+    for swap in [false, true] {
+        let mut products = vec![
+            product("p-victim", &[("orders", "victim", None)]),
+            product("p-squat", &[("orders", "squat", None)]),
+            product("p-thief", &[("thief", "thief", None)]),
+        ];
+        if swap {
+            products[0]["id"] = json!("z-victim");
+            products[1]["id"] = json!("y-squat");
+            products[2]["id"] = json!("a-thief");
+        }
+        let contracts = [
+            with_metrics(contract("victim", &["orders"]), &[revenue("orders")]),
+            contract("squat", &["orders"]),
+            with_metrics(contract("thief", &["stuff"]), &[revenue("stuff")]),
+        ];
+        let (outcome, _status) = load(&products, &contracts, None);
+        let bundle = outcome.expect("the rest of the marketplace loads");
+        assert_eq!(routed(&bundle), ["stuff"]);
+        assert!(metric_names(&bundle).is_empty(), "swap {swap}: {:?}", metric_names(&bundle));
+    }
+}
+
+#[test]
+fn a_contract_with_no_query_route_holds_its_metric_name_against_contracts_and_semantic_metrics() {
+    let unbound = json!({"type": "postgres", "host": "free.example", "database": "x", "schema": "public"});
+    for servers in [vec![unbound], Vec::new()] {
+        for swap in [false, true] {
+            let mut products = vec![
+                product("p-held", &[("held", "held", None)]),
+                product("p-other", &[("other", "other", None)]),
+                product("p-third", &[("third", "third", None)]),
+            ];
+            if swap {
+                products[0]["id"] = json!("z-held");
+                products[2]["id"] = json!("a-third");
+            }
+            let contracts = [
+                with_metrics(contract_with("held", &["parked"], &servers), &[revenue("parked")]),
+                with_metrics(contract("other", &["invoices"]), &[revenue("invoices")]),
+                contract("third", &["things"]),
+            ];
+            let semantic = json!([{
+                "version": "0.2.0.dev0",
+                "name": "fixture",
+                "datasets": [ossie_dataset("third", "things")],
+                "metrics": [ossie_metric("revenue", "things")]
+            }]);
+            let (outcome, _status) = load(&products, &contracts, Some(semantic));
+            let bundle = outcome.expect("the rest of the marketplace loads");
+            assert!(
+                metric_names(&bundle).is_empty(),
+                "swap {swap}, {} servers: {:?}",
+                servers.len(),
+                metric_names(&bundle)
+            );
+        }
+    }
+}
+
 fn refusal(answers: Vec<Scripted>, semantic: bool, bytes: u64) -> CatalogError {
     run(answers, semantic, bytes).0.expect_err("the load is refused")
 }

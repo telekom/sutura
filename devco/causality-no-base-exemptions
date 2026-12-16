@@ -1014,3 +1014,6 @@ a_load_with_more_named_causes_than_assemblies_is_refused_and_otherwise_settles #
 a_format_or_bidi_control_character_is_not_echoed # crates/sutura-catalog-entropy does not exist on main merge-base
 compiled_metrics_are_bounded_even_when_every_one_collides # crates/sutura-catalog-entropy does not exist on main merge-base
 linked_and_standalone_contracts_share_one_entity_cap # crates/sutura-catalog-entropy does not exist on main merge-base
+a_withheld_contracts_metric_name_is_not_served_from_another_contract # crates/sutura-catalog-entropy does not exist on main merge-base
+a_contract_forced_to_metadata_by_a_same_name_schema_still_holds_its_metric_name # crates/sutura-catalog-entropy does not exist on main merge-base
+a_contract_with_no_query_route_holds_its_metric_name_against_contracts_and_semantic_metrics # crates/sutura-catalog-entropy does not exist on main merge-base
