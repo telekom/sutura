@@ -206,3 +206,15 @@ fn receipt_setup_preserves_registered_tables_for_later_queries() {
             }
         });
 }
+
+#[test]
+fn the_completion_cap_covers_the_measured_tail_and_stays_under_the_served_request_timeout() {
+    const MEASURED_TAIL: Duration = Duration::from_secs(36);
+    const SERVED_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+    assert!(super::COMPLETION_TIMEOUT > MEASURED_TAIL, "{:?}", super::COMPLETION_TIMEOUT);
+    assert!(
+        super::COMPLETION_TIMEOUT < SERVED_REQUEST_TIMEOUT,
+        "{:?}",
+        super::COMPLETION_TIMEOUT
+    );
+}
