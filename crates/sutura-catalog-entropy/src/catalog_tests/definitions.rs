@@ -91,3 +91,51 @@ fn two_linked_contracts_with_one_model_name_are_both_dropped() {
     assert_eq!(status.counts().get("duplicate_model"), Some(&2), "{status:?}");
     drop(server.finish());
 }
+
+/// One product with a port per contract, each contract declaring the metric name twice, so the
+/// consistency check names one of them per round.
+fn repeated_metrics(count: usize) -> (Vec<Value>, Value) {
+    let contracts: Vec<Value> = (0..count)
+        .map(|index| {
+            let model = format!("model_{index}");
+            let mut metrics = metric_over(&model);
+            let entry = metrics[0]["value"][0].clone();
+            metrics[0]["value"][0]["name"] = json!(format!("revenue_{index}"));
+            metrics[0]["value"].as_array_mut().expect("a list").push(entry);
+            metrics[0]["value"][1]["name"] = json!(format!("revenue_{index}"));
+            contract(&format!("contract-{index}"), &model, &metrics)
+        })
+        .collect();
+    let ports: Vec<Value> = (0..count)
+        .map(|index| json!({"name": format!("port_{index}"), "contractId": format!("contract-{index}")}))
+        .collect();
+    let product = json!({"id": "product-1", "kind": "DataProduct", "apiVersion": "v1.0.0", "outputPorts": ports});
+    (contracts, product)
+}
+
+#[test]
+fn a_load_with_more_named_causes_than_assemblies_is_refused_and_otherwise_settles() {
+    let outcome = |rounds: usize| {
+        let (contracts, product) = repeated_metrics(3);
+        let server = FakeServer::start(vec![
+            Scripted::ok(&json!([{"id": "product-1"}])),
+            Scripted::ok(&json!(contracts)),
+            Scripted::ok(&product),
+        ]);
+        let binding = Binding::new(
+            Backend::Postgres,
+            String::from("postgres"),
+            BTreeMap::from([(String::from("host"), String::from("db.example"))]),
+            SourceName::parse("warehouse").expect("valid source name"),
+        )
+        .expect("binding has a field beyond type");
+        let catalog = catalog(&server, vec![binding]).with_assemblies(rounds);
+        let loaded = catalog.load();
+        drop(server.finish());
+        loaded
+    };
+    assert!(matches!(outcome(3), Err(CatalogError::Reassembly)));
+    let settled = outcome(4).expect("one more assembly settles the three causes");
+    assert_eq!(settled.definitions().models().len(), 3);
+    assert!(settled.definitions().metrics().is_empty());
+}

@@ -21,6 +21,10 @@ use crate::model::{ModelError, bound_model, discovery_model};
 use crate::ossie::{Executable, Executables};
 use crate::report::{Report, SkipReason};
 
+/// The most times one load is assembled: the first, and one more for each metric or relationship the
+/// consistency check names.
+const MAX_ASSEMBLIES: usize = 32;
+
 /// A server predicate and the source that was checked against that server's kind.
 #[derive(Debug)]
 pub struct Binding {
@@ -123,6 +127,7 @@ pub struct EntropyCatalog {
     definition_bound: DefinitionsByteBound,
     metric_property: String,
     audience: Audience,
+    reassembly_rounds: usize,
     last_status: Mutex<Option<sutura_domain::pinned::CatalogLoadStatus>>,
 }
 
@@ -148,6 +153,8 @@ pub enum CatalogError {
     OssieMetricBudget,
     #[error("Entropy models exceed the configured definition budget")]
     ModelBudget,
+    #[error("Entropy definitions stayed inconsistent after the most assemblies a load may take")]
+    Reassembly,
     #[error("Entropy catalog has no usable models")]
     Empty,
     #[error(transparent)]
@@ -305,8 +312,17 @@ impl EntropyCatalog {
             definition_bound,
             metric_property,
             audience,
+            reassembly_rounds: MAX_ASSEMBLIES,
             last_status: Mutex::new(None),
         }
+    }
+
+    /// Lowers how many times a load is assembled before it is refused.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn with_assemblies(mut self, rounds: usize) -> Self {
+        self.reassembly_rounds = rounds;
+        self
     }
 
     #[must_use]
@@ -338,10 +354,11 @@ impl EntropyCatalog {
     }
 
     /// Assembles, and while the consistency check refuses one metric or relationship by name, assembles
-    /// again without it. Each round excludes a name not excluded before, so it ends.
+    /// again without it. The check names one cause per round, so the rounds are capped: a load that
+    /// still has causes after that many assemblies is refused as [`CatalogError::Reassembly`].
     fn settle(&self, snapshot: &Snapshot, concepts: Option<&Concepts>, report: &mut Report) -> Result<Definitions, CatalogError> {
         let mut excluded = Exclusions::default();
-        loop {
+        for _ in 0..self.reassembly_rounds {
             let mut attempt = Report::default();
             let outcome = self.assemble(snapshot, concepts, &excluded, &mut attempt);
             if let Err(CatalogError::Definitions(cause)) = &outcome
@@ -352,6 +369,7 @@ impl EntropyCatalog {
             report.merge(attempt);
             return outcome;
         }
+        Err(CatalogError::Reassembly)
     }
 
     /// How a port reaches its contract, or why it does not.
