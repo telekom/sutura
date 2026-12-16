@@ -13,6 +13,9 @@
   },
   "overrides": {
     "dompurify": "^3.4.16",
-    "image-size": "^2.0.3"
+    "image-size": "^2.0.3",
+    "@nuxt/kit": {
+      "semver": "^7.8.6"
+    }
   }
 }
