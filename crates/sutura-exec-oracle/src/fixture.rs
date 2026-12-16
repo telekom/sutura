@@ -50,8 +50,10 @@ pub enum FixtureError {
     /// A fresh snapshot-probe connection could not be opened.
     #[error("the fixture snapshot probe could not open its connection")]
     SnapshotConnect(#[source] OracleError),
-    /// The server refused a fixture statement.
-    #[error("the tier refused the fixture statement for {subject} (Oracle code {:?})", cause.ora_code())]
+    /// A fixture statement failed: the server refused it, or the driver lost the connection or
+    /// the protocol under it. The message ends with the driver's own text, since the code is
+    /// `None` for everything but a server refusal.
+    #[error("the tier refused the fixture statement for {subject} (Oracle code {:?}): {}", cause.ora_code(), detail(cause))]
     Statement {
         subject: String,
         #[source]
@@ -69,6 +71,20 @@ pub enum FixtureError {
         #[source]
         cause: Unloadable,
     },
+}
+
+/// The driver's text and, after each `: `, the text of every nested cause - the io error a
+/// `stream operation failed` wraps, say - which `DriverError`'s `Display` leaves to `source()`
+/// and a one-line message therefore loses.
+fn detail(driver: &DriverError) -> String {
+    let mut text = driver.0.to_string();
+    let mut nested = std::error::Error::source(&driver.0);
+    while let Some(cause) = nested {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        nested = cause.source();
+    }
+    text
 }
 
 /// Why there is no fixture credential to connect with.
@@ -189,7 +205,25 @@ impl FixtureCredential {
 
 #[cfg(test)]
 mod tests {
-    use super::{FixtureCredential, UnconfiguredFixture};
+    use super::{FixtureCredential, FixtureError, UnconfiguredFixture};
+    use crate::DriverError;
+
+    /// **A statement that failed below the server names why.** A reset connection reaches
+    /// `FixtureError::Statement` as a driver error with no Oracle code; the message must carry
+    /// the driver's text and the io cause under it, or a tier failure reads as an unexplained `None`.
+    #[test]
+    fn a_statement_lost_below_the_server_names_its_cause() {
+        let reset = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset by peer");
+        let refused = FixtureError::Statement {
+            subject: String::from("loading text_prefilter"),
+            cause: DriverError::from(oracledb::Error::from(reset)),
+        };
+        assert_eq!(
+            refused.to_string(),
+            "the tier refused the fixture statement for loading text_prefilter (Oracle code None): \
+             stream operation failed: connection reset by peer"
+        );
+    }
 
     #[test]
     fn an_absent_variable_is_refused_and_named() {

@@ -180,6 +180,14 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Oracle tier container logs
+        if: failure() && matrix.id == 'oracle-tier'
+        run: |
+          name=$(docker ps -a --format '{{.Names}}' | grep -E -- '-oracle-1$') || { echo "::warning::no container for oracle"; exit 0; }
+          echo "::group::docker logs $name"
+          docker logs --tail 300 "$name" 2>&1 || true
+          echo "::endgroup::"
+
   demo:
     if: ${{ !inputs.plan-only && contains(fromJSON(inputs.suite-plan || '{}').selected, 'demo-container') }}
     uses: $/.github/workflows/demo-container.yml
