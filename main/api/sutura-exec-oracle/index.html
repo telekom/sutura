@@ -3039,7 +3039,7 @@ then types each column off <code>sutura_domain::warehouse::csv::infer</code> and
 <li><code>Admin</code> - The administrator's dial was refused before a statement ran.</li>
 <li><code>SnapshotNeedsSharedUser</code> - The snapshot probe needs a fresh session under the declared shared user.</li>
 <li><code>SnapshotConnect</code> - A fresh snapshot-probe connection could not be opened.</li>
-<li><code>Statement</code> - The server refused a fixture statement.</li>
+<li><code>Statement</code> - A fixture statement failed: the server refused it, or the driver lost the connection or the protocol under it, or a socket call timed out. The message ends with the driver's own text, since the code is <code>None</code> for everything but a server refusal.</li>
 <li><code>Read</code></li>
 <li><code>Unloadable</code></li>
 </ul>
