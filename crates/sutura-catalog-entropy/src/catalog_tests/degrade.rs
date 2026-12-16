@@ -726,3 +726,28 @@ fn what_makes_the_catalog_untrustworthy_still_refuses_the_load() {
     ]
     "#);
 }
+
+#[test]
+fn a_contract_declaring_many_names_twice_is_held_not_refused() {
+    let named = |name: String| {
+        let mut metric = revenue("orders");
+        metric["name"] = json!(name);
+        metric
+    };
+    let metrics: Vec<Value> = (0..40)
+        .flat_map(|index| [named(format!("m_{index}")), named(format!("m_{index}"))])
+        .collect();
+    let products = [
+        product("p-many", &[("orders", "many", None)]),
+        product("p-ok", &[("stuff", "ok", None)]),
+    ];
+    let contracts = [
+        with_metrics(contract("many", &["orders"]), &metrics),
+        contract("ok", &["stuff"]),
+    ];
+    let (outcome, status) = load(&products, &contracts, None);
+    let bundle = outcome.expect("forty duplicated names must not refuse the load");
+    assert_eq!(routed(&bundle), ["orders", "stuff"]);
+    assert!(metric_names(&bundle).is_empty(), "{:?}", metric_names(&bundle));
+    assert_eq!(status.counts().get("contested_metric"), Some(&80), "{status:?}");
+}

@@ -92,31 +92,10 @@ fn two_linked_contracts_with_one_model_name_are_both_dropped() {
     drop(server.finish());
 }
 
-/// One product with a port per contract, each contract declaring the metric name twice, so the
-/// consistency check names one of them per round.
-fn repeated_metrics(count: usize) -> (Vec<Value>, Value) {
-    let contracts: Vec<Value> = (0..count)
-        .map(|index| {
-            let model = format!("model_{index}");
-            let mut metrics = metric_over(&model);
-            let entry = metrics[0]["value"][0].clone();
-            metrics[0]["value"][0]["name"] = json!(format!("revenue_{index}"));
-            metrics[0]["value"].as_array_mut().expect("a list").push(entry);
-            metrics[0]["value"][1]["name"] = json!(format!("revenue_{index}"));
-            contract(&format!("contract-{index}"), &model, &metrics)
-        })
-        .collect();
-    let ports: Vec<Value> = (0..count)
-        .map(|index| json!({"name": format!("port_{index}"), "contractId": format!("contract-{index}")}))
-        .collect();
-    let product = json!({"id": "product-1", "kind": "DataProduct", "apiVersion": "v1.0.0", "outputPorts": ports});
-    (contracts, product)
-}
-
 #[test]
-fn a_load_with_more_named_causes_than_assemblies_is_refused_and_otherwise_settles() {
+fn a_load_that_spends_its_assemblies_is_refused_and_a_clean_one_settles_in_one() {
     let outcome = |rounds: usize| {
-        let (contracts, product) = repeated_metrics(3);
+        let (contracts, product) = single_contract();
         let server = FakeServer::start(vec![
             Scripted::ok(&json!([{"id": "product-1"}])),
             Scripted::ok(&json!(contracts)),
@@ -131,15 +110,20 @@ fn a_load_with_more_named_causes_than_assemblies_is_refused_and_otherwise_settle
         .expect("binding has a field beyond type");
         let catalog = catalog(&server, vec![binding]).with_assemblies(rounds);
         let loaded = catalog.load();
-        let status = catalog.load_status();
         drop(server.finish());
-        (loaded, status)
+        loaded
     };
-    let (refused, status) = outcome(3);
-    assert!(matches!(refused, Err(CatalogError::Reassembly)));
-    assert_eq!(status.counts().get("inconsistent_metric"), Some(&4), "{status:?}");
-    assert_eq!(status.offenders().len(), 4);
-    let settled = outcome(4).0.expect("one more assembly settles the three causes");
-    assert_eq!(settled.definitions().models().len(), 3);
-    assert!(settled.definitions().metrics().is_empty());
+    assert!(matches!(outcome(0), Err(CatalogError::Reassembly)));
+    let settled = outcome(1).expect("one assembly settles a load with nothing to exclude");
+    assert_eq!(settled.definitions().models().len(), 1);
+}
+
+/// One product with one port to one contract that declares nothing to exclude.
+fn single_contract() -> (Vec<Value>, Value) {
+    let contracts = vec![contract("contract-0", "model_0", &metric_over("model_0"))];
+    let product = json!({
+        "id": "product-1", "kind": "DataProduct", "apiVersion": "v1.0.0",
+        "outputPorts": [{"name": "port_0", "contractId": "contract-0"}]
+    });
+    (contracts, product)
 }

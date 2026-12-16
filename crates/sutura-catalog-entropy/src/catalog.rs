@@ -550,7 +550,9 @@ impl EntropyCatalog {
                 if !bound {
                     held.insert(name.clone());
                 }
-                writers.entry(name).or_default().insert(id);
+                if !writers.entry(name.clone()).or_default().insert(id) {
+                    held.insert(name);
+                }
             }
         }
         held.extend(writers.iter().filter(|(_, ids)| ids.len() > 1).map(|(name, _)| name.clone()));
