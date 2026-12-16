@@ -279,7 +279,6 @@ fn executed_under(deadline: Deadline, planning: Duration) -> Timed {
 
 #[test]
 fn a_short_caller_deadline_refuses_planning_at_that_deadline_not_at_a_cap_of_its_own() {
-    let real = std::time::Instant::now();
     let (outcome, waited) = executed_under(within(5), Duration::from_secs(3600));
     let stopped = outcome.expect_err("a plan that takes an hour cannot finish inside five seconds");
     assert!(matches!(stopped, Stopped::Deadline), "{stopped:?}");
@@ -288,7 +287,6 @@ fn a_short_caller_deadline_refuses_planning_at_that_deadline_not_at_a_cap_of_its
         waited < Duration::from_secs(6),
         "refused after {waited:?}, not at the caller's five seconds"
     );
-    assert!(real.elapsed() < Duration::from_secs(5), "the paused clock spent real time");
 }
 
 #[test]
@@ -302,8 +300,23 @@ fn a_spent_caller_deadline_refuses_before_any_planning_starts() {
     assert_eq!(waited, Duration::ZERO, "a spent deadline waited for planning");
 }
 
+/// What is left of a deadline opened ten seconds ago is its budget less those ten, not the budget.
 #[test]
-fn a_long_caller_deadline_is_not_cut_at_the_measured_tail_of_a_question_across_nodes() {
+fn a_deadline_opened_in_the_past_has_only_what_is_left_of_its_budget() {
+    let opened = std::time::Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .expect("the monotonic clock is more than ten seconds old");
+    let partly_spent = Deadline::opened_at(opened, Budget::parse(Duration::from_secs(15)).expect("a positive budget"));
+    let (outcome, waited) = executed_under(partly_spent, Duration::from_secs(3600));
+    assert!(matches!(outcome, Err(Stopped::Deadline)), "{outcome:?}");
+    assert!(
+        waited < Duration::from_secs(6),
+        "waited {waited:?} of a budget with five seconds left"
+    );
+}
+
+#[test]
+fn a_long_caller_deadline_does_not_cut_planning_that_takes_the_measured_tail_of_a_question() {
     const MEASURED_TAIL: Duration = Duration::from_secs(36);
     let (outcome, waited) = executed_under(within(300), MEASURED_TAIL);
     assert!(

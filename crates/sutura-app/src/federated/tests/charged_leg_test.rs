@@ -116,6 +116,10 @@ impl FederationCombiner for Misuses {
         self.0.node_lost(error)
     }
 
+    fn deadline_exceeded(&self, error: &Self::Error) -> bool {
+        self.0.deadline_exceeded(error)
+    }
+
     fn execute<R>(&self, cut: Cut<'_>, runner: &R, _working_set_bytes: u64, _deadline: Deadline) -> Executed<R, Self>
     where
         R: LegRunner + Sync,

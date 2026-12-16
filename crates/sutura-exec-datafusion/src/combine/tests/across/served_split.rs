@@ -778,6 +778,7 @@ use tonic::transport::Server;
 use super::Tls;
 
 mod ends;
+mod stalled;
 mod tokens;
 use ends::EndPeer;
 use tokens::{Handed, ReadsWithTokens};
