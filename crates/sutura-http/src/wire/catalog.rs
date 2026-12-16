@@ -65,6 +65,13 @@ pub struct CatalogBody {
     /// True when the queried discovery model did not fit this body's shared byte bound.
     #[serde(skip_serializing_if = "is_false")]
     discovery_model_omitted: bool,
+    /// A queried queryable model's own description, tags and glossary terms, which its metrics do not
+    /// carry. Descriptive only: it never changes which models, plans or results a caller sees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_metadata: Option<ModelMetadataBody>,
+    /// True when the queried model's metadata did not fit this body's shared byte bound.
+    #[serde(skip_serializing_if = "is_false")]
+    model_metadata_omitted: bool,
     /// The catalog's own knowledge - glossary, caveats, terms recorded as undefined and worked
     /// examples - as text, the same text the agent surface's `describe_catalog` returns for this
     /// caller.
@@ -208,10 +215,12 @@ impl CatalogBody {
     /// function exists to close. A second argument cannot be left out.
     ///
     /// **`model` narrows `metrics` to the ones tied to that model.** A metadata-only model also
-    /// carries its exact source dataset name, tags and physical columns. Absent, the whole view's
+    /// carries its exact source dataset name, tags and physical columns; a queryable model carries
+    /// its description, tags and glossary terms as `model_metadata`. Absent, the whole view's
     /// metrics are rendered, held to [`MAX_CATALOG_LISTING_BYTES`] together with any discovery model
     /// detail. A model's physical columns appear only when that model was requested,
-    /// and are carried whole or marked `discovery_model_omitted` when the shared bound cannot hold it.
+    /// and are carried whole or marked `discovery_model_omitted` when the shared bound cannot hold it;
+    /// `model_metadata` follows the same rule under `model_metadata_omitted`.
     /// `model` naming nothing this caller may see is this function's caller's own job to refuse
     /// before reaching it - see `crate::routes::v1::catalog::catalog`.
     ///
@@ -246,20 +255,23 @@ impl CatalogBody {
         let base_fixed_cost = serde_json::to_vec(&provenance).map_or(0, |bytes| bytes.len())
             + serde_json::to_string(prose.as_str()).map_or(0, |text| text.len())
             + serde_json::to_string(&knowledge).map_or(0, |text| text.len());
-        let mut discovery_model = model
-            .and_then(|name| view.model(name))
-            .and_then(|model| discovery_model_body(model, quoted, view));
-        let discovery_model_omitted = discovery_model.as_ref().is_some_and(|body| {
-            base_fixed_cost + serde_json::to_vec(body).map_or(0, |bytes| bytes.len()) + 64 > MAX_CATALOG_LISTING_BYTES
-        });
-        if discovery_model_omitted {
-            discovery_model = None;
-        }
-        let fixed_cost = base_fixed_cost
-            + discovery_model.as_ref().map_or_else(
-                || usize::from(discovery_model_omitted) * 32,
-                |body| serde_json::to_vec(body).map_or(0, |bytes| bytes.len()) + 64,
-            );
+        let queried = model.and_then(|name| view.model(name));
+        // A model is either metadata-only or queryable, so at most one of these two is ever present
+        // and each is measured against the fixed parts alone.
+        let Bounded {
+            body: discovery_model,
+            omitted: discovery_model_omitted,
+            cost: discovery_cost,
+        } = bounded(
+            queried.and_then(|model| discovery_model_body(model, quoted, view)),
+            base_fixed_cost,
+        );
+        let Bounded {
+            body: model_metadata,
+            omitted: model_metadata_omitted,
+            cost: metadata_cost,
+        } = bounded(queried.and_then(|model| model_metadata_body(model, quoted)), base_fixed_cost);
+        let fixed_cost = base_fixed_cost + discovery_cost + metadata_cost;
         let all_metrics: Vec<MetricBody> = view
             .metrics()
             .filter(|m| model.is_none_or(|name| m.model() == name))
@@ -325,6 +337,8 @@ impl CatalogBody {
             omitted_metrics_more,
             discovery_model,
             discovery_model_omitted,
+            model_metadata,
+            model_metadata_omitted,
             knowledge,
         }
     }
@@ -421,11 +435,7 @@ fn discovery_model_body(
     Some(DiscoveryModelBody {
         name: model.name().as_str().to_owned(),
         dataset: dataset.as_str().to_owned(),
-        tags: model
-            .tags()
-            .map(|tag| tag.strip_prefix("urn:li:tag:").unwrap_or(tag))
-            .map(str::to_owned)
-            .collect(),
+        tags: display_tags(model),
         terms: if quoted { model.terms().to_vec() } else { Vec::new() },
         owners: if quoted { model.owners().to_vec() } else { Vec::new() },
         lineage: model.lineage().visible_in(view),
@@ -962,3 +972,9 @@ use view_facets::ViewFacetsBody;
 mod discovery_tests;
 
 mod facets;
+
+mod model_metadata;
+#[cfg(test)]
+#[path = "catalog/model_metadata_tests.rs"]
+mod model_metadata_tests;
+use model_metadata::{Bounded, ModelMetadataBody, bounded, display_tags, model_metadata_body};
