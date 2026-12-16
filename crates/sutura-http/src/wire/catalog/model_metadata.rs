@@ -4,8 +4,8 @@ use sutura_app::catalog_budget::MAX_CATALOG_LISTING_BYTES;
 use sutura_domain::catalog::Model;
 
 /// What a model that is not metadata-only says about itself, carried next to its metrics on `?model=`.
-/// A metadata-only model carries the same three fields inside `DiscoveryModelBody`, which a model with
-/// no dataset or physical columns of that kind has nothing to fill.
+/// A metadata-only model carries the same three fields inside `DiscoveryModelBody`; a model that is
+/// not metadata-only has no source dataset to fill it.
 ///
 /// Descriptive only: nothing here selects, widens or parameterizes what executes.
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]

@@ -216,8 +216,8 @@ impl CatalogBody {
     /// function exists to close. A second argument cannot be left out.
     ///
     /// **`model` narrows `metrics` to the ones tied to that model.** A metadata-only model also
-    /// carries its exact source dataset name, tags and physical columns; a queryable model carries
-    /// its description, tags and glossary terms as `model_metadata`, spent after the metrics from what
+    /// carries its exact source dataset name, tags and physical columns; a model that is not metadata-only
+    /// carries its description, tags and glossary terms as `model_metadata`, spent after the metrics from what
     /// they leave. Absent, the whole view's
     /// metrics are rendered, held to [`MAX_CATALOG_LISTING_BYTES`] together with any discovery model
     /// detail. A model's physical columns appear only when that model was requested,
@@ -258,7 +258,7 @@ impl CatalogBody {
             + serde_json::to_string(prose.as_str()).map_or(0, |text| text.len())
             + serde_json::to_string(&knowledge).map_or(0, |text| text.len());
         let queried = model.and_then(|name| view.model(name));
-        // One `match`, so a model's discovery body and its metadata cannot both be emitted.
+        // One `map_or_else` with disjoint arms, so a model's discovery body and its metadata cannot both be emitted.
         let (discovery, candidate) = queried.map_or((None, None), |model| {
             model.metadata_name().map_or_else(
                 || (None, model_metadata_body(model, quoted)),
