@@ -7,9 +7,11 @@ description: Experimental. Read marketplace products and contracts as queryable 
 
 !!! warning "Experimental"
 
-    This catalog is verified against a loopback fixture and, with API-key sign-in over plain loopback
-    HTTP, a disposable Entropy Community Edition marketplace. OAuth sign-in, TLS and paging are
-    covered only by loopback fakes, and no CI job has run it against a hosted instance. Release builds do not include it:
+    This catalog is verified against a loopback fixture, a disposable Entropy Community Edition
+    marketplace over plain loopback HTTP, and, by hand and once, a hosted test instance: API-key and
+    OAuth client-credentials sign-in over TLS, a catalog of about a hundred products, search and
+    certified-metric queries. No CI job has run it against a hosted instance, and the hosted run
+    was small. Release builds do not include it:
     build `sutura-cli` with `--features entropy`. Its configuration and behaviour can change
     without notice until a CI venue verifies it against a hosted instance.
 
@@ -58,6 +60,8 @@ Set the named ODCS custom property to an array of entries. Each entry supplies t
 ```
 
 Set `physicalName` on a schema or column when the warehouse name differs from the contract name. A schema-level foreign key within one contract can become a many-to-one join when its target column is unique or is the whole primary key. Composite and property-level relationships refuse the load.
+
+A read costs about two requests per product (its detail and its contract), one after another. A hosted instance answered each in about a quarter of a second, so a catalog of about a hundred products took about 25 seconds and can pass the default read deadline when a proxy adds latency. Set `deadline_seconds` on the catalog entry to a value that fits the marketplace, and expect a catalog of a thousand products to need minutes. A product whose output port and contract name different servers refuses the whole read; one bad product therefore blocks the catalog until it is fixed in the marketplace. An agent identity that signs in with OAuth cannot read semantic models or concepts: the marketplace answers 403, so leave `semantic_models` and `semantic_concepts` off for it.
 
 The adapter searches the loaded snapshot. The deadline covers the marketplace scan, and the response byte cap covers the combined product index, details, contract and semantic-model list bodies and, with `semantic_concepts`, the namespace and concept list bodies. Runtime query identity and spending policy come from each source's configuration.
 
