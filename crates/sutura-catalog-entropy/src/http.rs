@@ -249,24 +249,34 @@ impl Reader {
 
 impl Read<'_> {
     /// Every listed product, by ID. The list is read once and its entries stand in for a product's own
-    /// document when they carry its specification; a bare entry is fetched by ID as before.
+    /// document when they carry its specification; a bare entry is fetched by ID as before. An entry
+    /// that does not parse as a product is skipped on its own, and its ID still counts: a repeated ID
+    /// refuses the read, parsed or not.
     fn product_index(&mut self, skipped: &mut Report) -> Result<ProductIndex, ReadError> {
         let mut index = BTreeMap::new();
+        let mut listed = BTreeSet::new();
         for page in 0..sutura_http_client::DEFAULT_MAX_ENTITIES {
-            let (entries, next): (Vec<Product>, _) = self.get(&format!("/api/dataproducts?p={page}"), "product index")?;
+            let (entries, next): (Vec<serde_json::Value>, _) =
+                self.get(&format!("/api/dataproducts?p={page}"), "product index")?;
             if next && entries.is_empty() {
                 return Err(ReadError::Document("product pagination"));
             }
             for entry in entries {
-                if index.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
+                if listed.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
                     return Err(ReadError::Entities);
                 }
-                if validate_id(entry.id()).is_err() {
+                let Some(id) = listed_id(&entry).map(str::to_owned) else {
                     skipped.skip(SkipReason::InvalidProductId, UNNAMED, None);
                     continue;
-                }
-                if index.insert(entry.id().to_owned(), entry).is_some() {
+                };
+                if !listed.insert(id.clone()) {
                     return Err(ReadError::RepeatedProduct);
+                }
+                match serde_json::from_value::<Product>(entry) {
+                    Ok(product) => {
+                        index.insert(product.id().to_owned(), product);
+                    }
+                    Err(_cause) => skipped.skip(SkipReason::InvalidProduct, &id, None),
                 }
             }
             if !next {
@@ -276,26 +286,34 @@ impl Read<'_> {
         Err(ReadError::Entities)
     }
 
-    /// Every listed contract, by ID: the first entry of a repeated ID stands.
+    /// Every listed contract, by ID: the first entry of a repeated ID stands. An entry that does not
+    /// parse as a contract is skipped on its own, and still holds its ID.
     fn contract_index(&mut self, skipped: &mut Report) -> Result<ContractMap, ReadError> {
         let mut contracts = BTreeMap::new();
+        let mut listed = BTreeSet::new();
         for page in 0..sutura_http_client::DEFAULT_MAX_ENTITIES {
-            let (entries, next): (Vec<Contract>, _) = self.get(&format!("/api/datacontracts?p={page}"), "contract index")?;
+            let (entries, next): (Vec<serde_json::Value>, _) =
+                self.get(&format!("/api/datacontracts?p={page}"), "contract index")?;
             if next && entries.is_empty() {
                 return Err(ReadError::Document("contract pagination"));
             }
-            for contract in entries {
-                let Some(id) = contract.id().filter(|id| validate_id(id).is_ok()).map(str::to_owned) else {
+            for entry in entries {
+                let Some(id) = listed_id(&entry).map(str::to_owned) else {
                     skipped.skip(SkipReason::InvalidContractId, UNNAMED, None);
                     continue;
                 };
-                if contracts.contains_key(&id) {
+                if !listed.insert(id.clone()) {
                     continue;
                 }
-                if contracts.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
+                if listed.len() > sutura_http_client::DEFAULT_MAX_ENTITIES {
                     return Err(ReadError::Entities);
                 }
-                contracts.insert(id, contract);
+                match serde_json::from_value::<Contract>(entry) {
+                    Ok(contract) => {
+                        contracts.insert(id, contract);
+                    }
+                    Err(_cause) => skipped.skip(SkipReason::InvalidContract, &id, None),
+                }
             }
             if !next {
                 return Ok(contracts);
@@ -405,6 +423,14 @@ impl Read<'_> {
         let document = serde_json::from_slice(&body).map_err(|_cause| ReadError::Document(kind))?;
         Ok((document, next))
     }
+}
+
+/// The valid identifier a list entry carries, however the rest of it parses.
+fn listed_id(entry: &serde_json::Value) -> Option<&str> {
+    entry
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| validate_id(id).is_ok())
 }
 
 fn advertises_next(header: &str) -> bool {

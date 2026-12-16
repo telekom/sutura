@@ -319,6 +319,58 @@ fn a_product_that_fails_its_check_is_skipped_and_the_others_are_read() {
     drop(server.finish());
 }
 
+#[test]
+fn a_list_entry_that_does_not_parse_is_skipped_and_the_others_are_read() {
+    let mut product = full_product("bad-product", "ca");
+    product["outputPorts"] = json!("not a list");
+    let mut contract = full_contract("bad-contract");
+    contract["schema"] = json!({"not": "a list"});
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([product, full_product("good", "ca"), 7])),
+        Scripted::ok(&json!([full_contract("ca"), contract, "text"])),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("one entry that does not parse does not refuse the read");
+    assert_eq!(snapshot.products().iter().map(Product::id).collect::<Vec<_>>(), ["good"]);
+    assert_eq!(snapshot.contracts().keys().map(String::as_str).collect::<Vec<_>>(), ["ca"]);
+    insta::assert_debug_snapshot!(skips(&snapshot), @r#"
+    [
+        (
+            "invalid_contract",
+            "bad-contract",
+            None,
+        ),
+        (
+            "invalid_contract_id",
+            "(unnamed)",
+            None,
+        ),
+        (
+            "invalid_product",
+            "bad-product",
+            None,
+        ),
+        (
+            "invalid_product_id",
+            "(unnamed)",
+            None,
+        ),
+    ]
+    "#);
+    drop(server.finish());
+}
+
+#[test]
+fn a_repeated_id_refuses_the_read_even_when_the_entry_does_not_parse() {
+    let mut broken = full_product("p", "ca");
+    broken["outputPorts"] = json!("not a list");
+    let server = FakeServer::start(vec![Scripted::ok(&json!([broken, full_product("p", "ca")]))]);
+    let cause = reader_for(&server).snapshot().expect_err("the repeated id is fatal");
+    assert!(matches!(cause, ReadError::RepeatedProduct), "{cause:?}");
+    drop(server.finish());
+}
+
 type Offender = (&'static str, String, Option<String>);
 
 /// The retained offenders of a snapshot as `(reason code, owner, element)`.
