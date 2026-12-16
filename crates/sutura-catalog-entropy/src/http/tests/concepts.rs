@@ -174,17 +174,19 @@ fn a_repeated_concept_or_namespace_is_skipped_and_resolves_nothing() {
         4,
         "a repeated namespace's concepts are not requested"
     );
-    {
-        let server = marketplace(vec![
-            Scripted::ok(&json!([{"namespace": "a/b"}, {"namespace": "ok"}])),
-            Scripted::ok(&json!([concept("fine"), {"id": ""}, {"id": "line\nbreak"}])),
-        ]);
-        let snapshot = read(&server, 0x0001_0000).expect("invalid entries do not refuse the read");
-        assert_eq!(snapshot.concepts().map(Concepts::len), Some(1));
-        assert_eq!(snapshot.skipped().counts().get("invalid_concept_namespace"), Some(&1));
-        assert_eq!(snapshot.skipped().counts().get("invalid_concept"), Some(&2));
-        drop(server.finish());
-    }
+}
+
+#[test]
+fn an_invalid_concept_or_namespace_is_skipped() {
+    let server = marketplace(vec![
+        Scripted::ok(&json!([{"namespace": "a/b"}, {"namespace": "ok"}])),
+        Scripted::ok(&json!([concept("fine"), {"id": ""}, {"id": "line\nbreak"}])),
+    ]);
+    let snapshot = read(&server, 0x0001_0000).expect("invalid entries do not refuse the read");
+    assert_eq!(snapshot.concepts().map(Concepts::len), Some(1));
+    assert_eq!(snapshot.skipped().counts().get("invalid_concept_namespace"), Some(&1));
+    assert_eq!(snapshot.skipped().counts().get("invalid_concept"), Some(&2));
+    drop(server.finish());
 }
 
 #[test]

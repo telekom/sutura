@@ -998,3 +998,10 @@ two_linked_contracts_with_one_model_name_are_both_dropped # crates/sutura-catalo
 two_matching_bindings_skip_the_port_and_leave_nothing_to_load # crates/sutura-catalog-entropy does not exist on main merge-base
 offenders_are_bounded_per_reason_while_counts_stay_exact # crates/sutura-catalog-entropy does not exist on main merge-base
 every_reason_code_is_distinct # crates/sutura-catalog-entropy does not exist on main merge-base
+a_merge_never_widens_the_bound # crates/sutura-catalog-entropy does not exist on main merge-base
+an_unsafe_or_oversized_identifier_is_not_echoed # crates/sutura-catalog-entropy does not exist on main merge-base
+one_bad_key_leaves_the_contracts_other_keys # crates/sutura-catalog-entropy does not exist on main merge-base
+an_invalid_concept_or_namespace_is_skipped # crates/sutura-catalog-entropy does not exist on main merge-base
+a_contract_the_ports_bind_differently_is_dropped_whole # crates/sutura-catalog-entropy does not exist on main merge-base
+two_semantic_metrics_with_one_name_are_both_skipped # crates/sutura-catalog-entropy does not exist on main merge-base
+a_product_that_fails_its_check_is_skipped_and_the_others_are_read # crates/sutura-catalog-entropy does not exist on main merge-base

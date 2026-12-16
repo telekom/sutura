@@ -354,30 +354,32 @@ fn a_contract_reached_by_two_products_the_same_way_is_one_claim() {
     let bundle = outcome.expect("one contract through two ports loads");
     assert_eq!(routed(&bundle), ["orders"]);
     assert!(status.is_empty(), "{status:?}");
-    {
-        let servers = [
-            good_server(),
-            json!({"type": "postgres", "host": "both.example", "database": "other", "schema": "public"}),
-        ];
-        let products = [
-            product(
-                "p-a",
-                &[
-                    ("first", "split", Some(json!({"host": "db.example"}))),
-                    ("second", "split", Some(json!({"host": "both.example"}))),
-                ],
-            ),
-            product("p-good", &[("orders", "good", None)]),
-        ];
-        let contracts = [
-            contract_with("split", &["split_model"], &servers),
-            contract("good", &["orders"]),
-        ];
-        let (outcome, status) = load(&products, &contracts, None);
-        let bundle = outcome.expect("the good contract loads");
-        assert_eq!(names(&bundle), ["orders"]);
-        assert_eq!(status.counts().get("ambiguous_binding"), Some(&2));
-    }
+}
+
+#[test]
+fn a_contract_the_ports_bind_differently_is_dropped_whole() {
+    let servers = [
+        good_server(),
+        json!({"type": "postgres", "host": "both.example", "database": "other", "schema": "public"}),
+    ];
+    let products = [
+        product(
+            "p-a",
+            &[
+                ("first", "split", Some(json!({"host": "db.example"}))),
+                ("second", "split", Some(json!({"host": "both.example"}))),
+            ],
+        ),
+        product("p-good", &[("orders", "good", None)]),
+    ];
+    let contracts = [
+        contract_with("split", &["split_model"], &servers),
+        contract("good", &["orders"]),
+    ];
+    let (outcome, status) = load(&products, &contracts, None);
+    let bundle = outcome.expect("the good contract loads");
+    assert_eq!(names(&bundle), ["orders"]);
+    assert_eq!(status.counts().get("ambiguous_binding"), Some(&2));
 }
 
 #[test]

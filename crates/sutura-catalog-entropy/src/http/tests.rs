@@ -277,44 +277,46 @@ fn a_list_entry_is_held_to_the_same_specification_check_and_skipped() {
     ]
     "#);
     assert_eq!(server.finish().len(), 2, "the refused contract was not fetched again");
-    {
-        let mut legacy = full_product("old", "ca");
-        legacy["apiVersion"] = json!("v0.9.0");
-        let mut dps = full_product("dps", "ca");
-        dps["dataProductSpecification"] = json!("0.0.1");
-        let server = FakeServer::start(vec![
-            Scripted::ok(&json!([legacy, dps, full_product("good", "cb")])),
-            Scripted::ok(&json!([full_contract("ca"), full_contract("cb")])),
-        ]);
-        let snapshot = reader_for(&server)
-            .snapshot()
-            .expect("a bad product does not refuse the read");
-        assert_eq!(snapshot.products().iter().map(Product::id).collect::<Vec<_>>(), ["good"]);
-        insta::assert_debug_snapshot!(skips(&snapshot), @r#"
-        [
-            (
-                "legacy_product",
-                "dps",
-                None,
-            ),
-            (
-                "unsupported_product",
-                "old",
-                None,
-            ),
-        ]
-        "#);
-        assert_eq!(
-            snapshot
-                .unreferenced_contracts()
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["ca"],
-            "a contract only a skipped product linked is listed as standalone metadata, with no route"
-        );
-        drop(server.finish());
-    }
+}
+
+#[test]
+fn a_product_that_fails_its_check_is_skipped_and_the_others_are_read() {
+    let mut legacy = full_product("old", "ca");
+    legacy["apiVersion"] = json!("v0.9.0");
+    let mut dps = full_product("dps", "ca");
+    dps["dataProductSpecification"] = json!("0.0.1");
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([legacy, dps, full_product("good", "cb")])),
+        Scripted::ok(&json!([full_contract("ca"), full_contract("cb")])),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("a bad product does not refuse the read");
+    assert_eq!(snapshot.products().iter().map(Product::id).collect::<Vec<_>>(), ["good"]);
+    insta::assert_debug_snapshot!(skips(&snapshot), @r#"
+    [
+        (
+            "legacy_product",
+            "dps",
+            None,
+        ),
+        (
+            "unsupported_product",
+            "old",
+            None,
+        ),
+    ]
+    "#);
+    assert_eq!(
+        snapshot
+            .unreferenced_contracts()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["ca"],
+        "a contract only a skipped product linked is listed as standalone metadata, with no route"
+    );
+    drop(server.finish());
 }
 
 type Offender = (&'static str, String, Option<String>);

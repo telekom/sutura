@@ -443,15 +443,17 @@ fn a_semantic_metric_named_like_a_contract_metric_yields_to_it() {
     assert_eq!(status.counts().get("ossie_metric_collision"), Some(&1));
     assert_eq!(status.offenders().len(), 1);
     server.finish();
-    {
-        let (catalog, server) = listed(vec![model(
-            "contract-1",
-            vec![good("revenue"), good("revenue"), good("kept")],
-        )]);
-        assert_eq!(metric_names(&catalog), ["kept"]);
-        assert_eq!(catalog.load_status().counts().get("ossie_metric_collision"), Some(&2));
-        server.finish();
-    }
+}
+
+#[test]
+fn two_semantic_metrics_with_one_name_are_both_skipped() {
+    let (catalog, server) = listed(vec![model(
+        "contract-1",
+        vec![good("revenue"), good("revenue"), good("kept")],
+    )]);
+    assert_eq!(metric_names(&catalog), ["kept"]);
+    assert_eq!(catalog.load_status().counts().get("ossie_metric_collision"), Some(&2));
+    server.finish();
 }
 
 #[test]

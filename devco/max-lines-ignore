@@ -106,7 +106,7 @@ vendor/**
 
 [warn]
 
-# THREE hand-written files are listed here, and the claim this section makes is unchanged by the
+# FOUR hand-written files are listed here, and the claim this section makes is unchanged by the
 # count: an entry here is a promise to split a file, not a way to silence the gate, and it keeps
 # printing until somebody keeps that promise. This paragraph is maintained BY HAND - the
 # inert-exemption rule is literal-scoped for the reason argued three sections up, so it cannot see
@@ -154,3 +154,11 @@ vendor/**
 # file was honest to offset them - the alternative was a decision written nowhere near its site,
 # which is the thing the reason paragraphs here exist to prevent.
 flake.nix
+
+# The causality no-base exemption list, one line per test. The causality gate reads a test by its
+# bare function name, so a new test in a crate that does not exist on the merge base needs exactly
+# one line here, and a line cannot be shared or shortened: the file grows with the test count. A
+# split by crate is not supported by the gate, which reads this one path. `[warn]` rather than
+# `[silent]` because it is hand-written and the debt stays visible; the way out is for the gate to
+# accept a per-crate list, not for this file to be trimmed by merging tests.
+devco/causality-no-base-exemptions

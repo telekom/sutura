@@ -70,21 +70,23 @@ fn a_unique_or_single_primary_key_target_is_many_to_one() {
         assert_eq!(join["name"], "orders_customer_id_customers_customer_id_fk", "{flags}");
         assert_eq!(join["join_type"], json!(JoinType::ManyToOne), "{flags}");
     }
-    {
-        let contract: Contract = serde_json::from_value(json!({
-            "schema": [
-                {"name": "customers", "properties": [{"name": "customer_id", "unique": true}]},
-                {
-                    "name": "orders",
-                    "properties": [{"name": "customer_id"}],
-                    "relationships": [fk("customers.customer_id"), fk("elsewhere.customer_id")]
-                }
-            ]
-        }))
-        .expect("contract fixture");
-        let converted = convert(&contract, IdentifierDialect::Postgres);
-        assert_eq!((converted.joins.len(), converted.refused), (1, vec!["orders"]));
-    }
+}
+
+#[test]
+fn one_bad_key_leaves_the_contracts_other_keys() {
+    let contract: Contract = serde_json::from_value(json!({
+        "schema": [
+            {"name": "customers", "properties": [{"name": "customer_id", "unique": true}]},
+            {
+                "name": "orders",
+                "properties": [{"name": "customer_id"}],
+                "relationships": [fk("customers.customer_id"), fk("elsewhere.customer_id")]
+            }
+        ]
+    }))
+    .expect("contract fixture");
+    let converted = convert(&contract, IdentifierDialect::Postgres);
+    assert_eq!((converted.joins.len(), converted.refused), (1, vec!["orders"]));
 }
 
 #[test]

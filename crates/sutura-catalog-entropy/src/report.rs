@@ -270,25 +270,29 @@ mod tests {
         assert_eq!(report.counts().get("conflicting_server"), Some(&12));
         assert_eq!(report.total(), 13);
         assert_eq!(report.status().offenders().len(), OFFENDERS_PER_REASON + 1);
-        {
-            let fill = |from: usize| {
-                let mut report = Report::default();
-                for index in from..from + 4 {
-                    report.skip(SkipReason::InvalidMetric, "contract", Some(&format!("metric-{index}")));
-                }
-                report
-            };
-            let mut merged = fill(0);
-            merged.merge(fill(4));
-            assert_eq!(merged.counts().get("invalid_metric"), Some(&8));
-            assert_eq!(merged.offenders().count(), OFFENDERS_PER_REASON);
-        }
-        {
+    }
+
+    #[test]
+    fn an_unsafe_or_oversized_identifier_is_not_echoed() {
+        let mut report = Report::default();
+        report.skip(SkipReason::InvalidMetric, "bad\nid", Some(&"x".repeat(MAX_ECHOED_BYTES + 1)));
+        let skip = report.offenders().next().expect("retained");
+        assert_eq!((skip.urn(), skip.element()), (UNNAMED, Some(UNNAMED)));
+    }
+
+    #[test]
+    fn a_merge_never_widens_the_bound() {
+        let fill = |from: usize| {
             let mut report = Report::default();
-            report.skip(SkipReason::InvalidMetric, "bad\nid", Some(&"x".repeat(MAX_ECHOED_BYTES + 1)));
-            let skip = report.offenders().next().expect("retained");
-            assert_eq!((skip.urn(), skip.element()), (UNNAMED, Some(UNNAMED)));
-        }
+            for index in from..from + 4 {
+                report.skip(SkipReason::InvalidMetric, "contract", Some(&format!("metric-{index}")));
+            }
+            report
+        };
+        let mut merged = fill(0);
+        merged.merge(fill(4));
+        assert_eq!(merged.counts().get("invalid_metric"), Some(&8));
+        assert_eq!(merged.offenders().count(), OFFENDERS_PER_REASON);
     }
 
     #[test]
