@@ -2,6 +2,8 @@
 //! entry's configured `catalogs.<name>.precedence` weight - see `catalog.rs`'s module header for
 //! why a deployment may mix kinds at all and how a collision between two contributors resolves.
 
+#[cfg(feature = "entropy")]
+use super::entropy::open as open_one_entropy_catalog;
 #[cfg(feature = "foundry")]
 use super::foundry::open_one as open_one_foundry_catalog;
 #[cfg(feature = "cube")]
@@ -79,6 +81,9 @@ pub(crate) enum MixedCatalog {
     OpenApi(Box<crate::openapi::OpenApiSource>),
     #[cfg(feature = "foundry")]
     Foundry(sutura_catalog_foundry::FoundryCatalog<sutura_catalog_foundry::http::HttpOntologyReader>),
+    // Boxed: the reader, its token source and the binding table make this one of the largest variants.
+    #[cfg(feature = "entropy")]
+    Entropy(Box<sutura_catalog_entropy::catalog::EntropyCatalog>),
     #[cfg(feature = "rdbms")]
     Rdbms(native::Rdbms),
 }
@@ -120,6 +125,8 @@ impl MixedCatalog {
             Self::OpenApi(catalog) => catalog.definitions_bound(),
             #[cfg(feature = "foundry")]
             Self::Foundry(catalog) => catalog.definitions_bound(),
+            #[cfg(feature = "entropy")]
+            Self::Entropy(catalog) => catalog.definitions_bound(),
             #[cfg(feature = "rdbms")]
             Self::Rdbms(catalog) => catalog.definitions_bound(),
         }
@@ -143,6 +150,8 @@ impl MixedCatalog {
             Self::OpenApi(catalog) => catalog.load_status(),
             #[cfg(feature = "foundry")]
             Self::Foundry(catalog) => catalog.load_status(),
+            #[cfg(feature = "entropy")]
+            Self::Entropy(catalog) => catalog.load_status(),
             #[cfg(feature = "rdbms")]
             Self::Rdbms(catalog) => catalog.load_status(),
         }
@@ -192,6 +201,11 @@ impl MixedCatalog {
                 .load()
                 .map(|bundle| (Loaded::Linked(bundle), None))
                 .map_err(|cause| flatten(&cause)),
+            #[cfg(feature = "entropy")]
+            Self::Entropy(catalog) => catalog
+                .load()
+                .map(|bundle| (Loaded::Linked(bundle), None))
+                .map_err(|cause| flatten(&cause)),
             #[cfg(feature = "rdbms")]
             Self::Rdbms(catalog) => catalog
                 .load_with_allowlist()
@@ -207,7 +221,13 @@ pub(crate) fn open_mixed_catalogs(
     catalogs: &sutura_config::Catalogs,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<OpenedCatalogs, String> {
-    #[cfg(not(any(feature = "datahub", feature = "openmetadata", feature = "cube", feature = "openapi")))]
+    #[cfg(not(any(
+        feature = "datahub",
+        feature = "openmetadata",
+        feature = "cube",
+        feature = "openapi",
+        feature = "entropy"
+    )))]
     let _: Option<&sutura_tls::Declared> = outbound;
     #[cfg(feature = "rdbms")]
     refuse_oracle_dictionaries(catalogs, cfg!(feature = "oracle"))?;
@@ -291,6 +311,16 @@ pub(crate) fn open_mixed_catalogs(
                     return Err(String::from(
                         "catalog.kind: rdbms names a metadata adapter this binary was not built to link - build \
                          sutura-cli with --features rdbms, or declare markdown catalogs",
+                    ));
+                }
+                #[cfg(feature = "entropy")]
+                sutura_config::CatalogKind::Entropy => {
+                    MixedCatalog::Entropy(Box::new(open_one_entropy_catalog(settings, outbound)?))
+                }
+                #[cfg(not(feature = "entropy"))]
+                sutura_config::CatalogKind::Entropy => {
+                    return Err(String::from(
+                        "catalog.kind: entropy requires a binary built with the entropy feature",
                     ));
                 }
             };
@@ -568,3 +598,6 @@ fn record_allowlist(allowlists: &mut Vec<NativeAllowlist>, allowlist: Option<Nat
 fn record_allowlist(_allowlists: &mut Vec<NativeAllowlist>, _allowlist: Option<NativeAllowlist>) -> Result<(), String> {
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

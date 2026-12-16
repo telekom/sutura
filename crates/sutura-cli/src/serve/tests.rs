@@ -410,6 +410,8 @@ mod postgres;
 #[cfg(not(feature = "agent"))]
 mod agent;
 
+mod entropy;
+
 #[cfg(not(feature = "flight"))]
 mod flight;
 

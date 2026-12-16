@@ -69,6 +69,7 @@ pub(crate) const QUESTION_CODES: &[Label] = &[
     label("identity_unavailable"),
     label("insufficient_scope"),
     label("internal"),
+    label("method_not_allowed"),
     label("no_randomness"),
     label("not_a_question"),
     label("rate_limited"),
@@ -411,6 +412,9 @@ mod tests {
             Failure::IdentityNotLinked,
             Failure::AtCapacity { retry_after_seconds: 1 },
             Failure::NoRandomness,
+            Failure::MethodNotAllowed {
+                allow: crate::problem::AllowedMethods::new([axum::http::Method::GET]),
+            },
             Failure::UnusableBillTo {
                 cause: crate::problem::UnusableBillTo::RawStatement,
             },
@@ -434,7 +438,8 @@ mod tests {
                 | Failure::IdentityUnavailable
                 | Failure::IdentityNotLinked
                 | Failure::AtCapacity { .. }
-                | Failure::NoRandomness => {}
+                | Failure::NoRandomness
+                | Failure::MethodNotAllowed { .. } => {}
             }
             assert!(
                 super::QUESTION_CODES.contains(&sutura_runtime::metrics::label(failure.code())),

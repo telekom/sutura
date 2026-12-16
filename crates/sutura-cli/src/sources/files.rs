@@ -117,7 +117,7 @@ pub(super) fn from_the_built_in_declaration(
 /// `crate::serve`'s `build_engine` makes.
 ///
 /// **The table set comes back because it is evidence rather than bookkeeping.** [`sutura_app::preflight::refuse_unattached`]
-/// compares it against the bundle a service re-loads, and the two bundles are two loads.
+/// compares it against the bundle the service serves, which `sutura serve` and `sutura mcp` read once.
 pub(super) fn open(
     source: &SourceName,
     posture: &sutura_domain::source::SourcePosture,

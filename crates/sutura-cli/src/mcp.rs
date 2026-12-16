@@ -6,7 +6,7 @@
 //! process and speaks the Model Context Protocol on its pipes.
 //!
 //! **Since issue #970 it reads `catalogs:` (and `sources:`) the way `crate::serve` does, over the
-//! SAME opener - `crate::catalog::open_catalog`/`load`/`start_composed`** - instead of opening
+//! SAME opener - `crate::catalog::open_catalog`/`load_for_serving`/`start_composed`** - instead of opening
 //! only a directory argument. That is the point of #970: a shared-service-user deployment can now
 //! switch its catalog by configuration on the stdio agent surface. The directory arguments are
 //! gone, because `Settings::load` always yields a declared markdown catalog from `defaults.yaml`,
@@ -59,7 +59,7 @@ type Served<W> = (
 ///
 /// Whatever [`crate::catalog::open_catalog`] refuses for the declared catalog kind a build did not
 /// link (the same message `sutura serve` gives, since both dispatch it), whatever
-/// [`crate::catalog::load`] refuses while reading the declared directories, and whatever
+/// [`crate::catalog::load_for_serving`] refuses while reading the declared directories, and whatever
 /// [`crate::sources::open_engine`] refuses for the declared `sources:` tree. Serving never begins
 /// before all three have succeeded, so a refusal is a message on standard error and a non-zero
 /// exit, never a surface a peer has been told it can ask questions through.
@@ -75,10 +75,10 @@ pub(crate) fn mcp() -> ExitCode {
         // is refused here with the same operator-facing message `serve` gives - both roots call
         // `crate::catalog::open_catalog`, so the refusal cannot drift.
         let catalogs = crate::catalog::open_catalog(settings.catalogs(), outbound.as_ref())?;
-        // The bundle the engine must attach for. `crate::catalog::load` composes the opened
-        // catalogs; `open_engine` then reads the `sources:` tree. A no-source deployment has no
+        // The ONE read of the catalogs, and the bundle the engine must attach for AND the service
+        // serves; `open_engine` then reads the `sources:` tree. A no-source deployment has no
         // declared data system, which `open_engine` refuses by name.
-        let pinned = crate::catalog::load(&catalogs)?;
+        let loaded = crate::catalog::load_for_serving(&catalogs)?;
         // The exhaustive match is here for the reason `crate::commands::query`'s is: the service is
         // monomorphised per adapter, so a third linked adapter is a compile error at this line.
         //
@@ -86,14 +86,14 @@ pub(crate) fn mcp() -> ExitCode {
         // directory for a settings-less invocation to name the way `query` must. The engine is
         // opened from the declared sources alone, exactly as `sutura serve` opens it.
         match open_engine(
-            &pinned,
+            &loaded.bundle,
             settings.sources(),
             settings.runtime(),
             settings.server().request_timeout(),
             None,
             outbound.as_ref(),
         )? {
-            Opened::Files(opened) => serve(&catalogs, opened, &settings),
+            Opened::Files(opened) => serve(loaded, opened, &settings),
             #[cfg(feature = "bigquery")]
             Opened::BigQuery(opened) => {
                 // **The pre-flight, and this line is where its ORDER is decided** - the same order
@@ -108,52 +108,44 @@ pub(crate) fn mcp() -> ExitCode {
                 // default, because the engine is GIVEN its tables - `refuse_unattached`, inside
                 // `mcp_service`, is that arm's version of this check and compares the two sets it has.
                 //
-                // **The parity is one-sided, and saying so is the point.** `refuse_unattached` closes
-                // the window between this root's TWO loads: `crate::catalog::load` above is the
-                // first, this pre-flight reads that bundle, and the second load inside
-                // `crate::catalog::start_composed` (via `LocalService::start_composed`) is the
-                // second. So a model added to the catalog directory between the two is caught on a
-                // `files` source and caught by nothing on a `bigquery` one - the same gap
-                // `crate::serve`'s root states at its own call site, open here for the same reason.
-                // Closing it is an architecture decision rather than a call-site move:
-                // `LocalService` exposes no accessor for the engines it was handed, so there is
-                // nothing to re-ask once the second load has happened.
-                refuse_absent_tables(&pinned, &opened.engines)?;
-                serve(&catalogs, opened, &settings)
+                // The bundle read here is the bundle `serve` starts, so a model cannot appear
+                // between this pre-flight and the service: the catalogs are read once.
+                refuse_absent_tables(&loaded.bundle, &opened.engines)?;
+                serve(loaded, opened, &settings)
             }
             #[cfg(feature = "postgres")]
             Opened::Postgres(opened) => {
                 // A `postgres` source attaches nothing and reports no table inventory, so
                 // `refuse_absent_tables` has nothing to add - the same reasoning `crate::serve`'s own
                 // arm carries. A mistyped `table:` is caught on the first question against it.
-                serve(&catalogs, opened, &settings)
+                serve(loaded, opened, &settings)
             }
             #[cfg(feature = "clickhouse")]
             Opened::ClickHouse(opened) => {
                 // A `clickhouse` source attaches nothing and reports no table inventory, for the
                 // `postgres` arm's reason exactly - `AdbcClickHouseWarehouse` takes the port's default
                 // `preflight`, so `refuse_absent_tables` would have nothing to add.
-                serve(&catalogs, opened, &settings)
+                serve(loaded, opened, &settings)
             }
             #[cfg(feature = "oracle")]
             Opened::Oracle(opened) => {
                 // The `clickhouse` arm's reason: `OracleWarehouse` takes the port's default `preflight`.
-                serve(&catalogs, opened, &settings)
+                serve(loaded, opened, &settings)
             }
             #[cfg(feature = "duckdb")]
             Opened::Duckdb(opened) => {
                 // The `clickhouse` arm's reason: `DuckDbWarehouse` takes the port's default `preflight`.
-                serve(&catalogs, opened, &settings)
+                serve(loaded, opened, &settings)
             }
             #[cfg(feature = "cube")]
             Opened::Cube(opened) => {
                 // The `clickhouse` arm's reason: `CubeWarehouse` takes the port's default `preflight`.
-                serve(&catalogs, opened, &settings)
+                serve(loaded, opened, &settings)
             }
             #[cfg(feature = "foundry")]
             Opened::Foundry(opened) => {
                 // Foundry owns its table inventory; an unknown table is refused by the endpoint.
-                serve(&catalogs, opened, &settings)
+                serve(loaded, opened, &settings)
             }
         }
     })())
@@ -163,16 +155,12 @@ pub(crate) fn mcp() -> ExitCode {
 /// pipes.
 /// Generic in the adapter, so the match arms above share every line after them - including the
 /// runtime, the startup notice and the bounded teardown, none of which is a per-adapter decision.
-fn serve<W>(
-    catalogs: &crate::catalog::OpenedCatalogs,
-    opened: OpenedWith<W>,
-    settings: &sutura_config::Settings,
-) -> Result<(), String>
+fn serve<W>(loaded: crate::catalog::Loaded, opened: OpenedWith<W>, settings: &sutura_config::Settings) -> Result<(), String>
 where
     W: sutura_domain::warehouse::Warehouse + Send + Sync + 'static,
     W::Error: Send + Sync,
 {
-    let (service, prose, admission, reply, instructions, operator_instructions) = mcp_service(catalogs, opened, settings)?;
+    let (service, prose, admission, reply, instructions, operator_instructions) = mcp_service(loaded, opened, settings)?;
     // The limit printed beside the mode, the way `banner::announce_token_class` prints the token
     // class: a pipe has no header a token could arrive in, so this surface grants every capability
     // to whoever can reach the process - except `RunSql`, which is stripped unless
@@ -235,8 +223,8 @@ where
 ///
 /// **Literally the same composition, not a parallel one.** [`crate::catalog::start_composed`] is
 /// the place this binary builds a service from the declared catalogs - the constructor that takes
-/// an audit sink and re-runs every anchor, plus the unattached-table check that closes the gap its
-/// second catalog load leaves. Issue #970 is what moved that one constructor to the crate root so
+/// an audit sink and re-runs every anchor, over the bundle [`crate::catalog::load_for_serving`] read
+/// once. Issue #970 is what moved that one constructor to the crate root so
 /// `sutura mcp` uses it the way `sutura serve` does. `sutura query` still goes through
 /// `commands::started` (`LocalService::start`, not `start_composed`) - a third, simpler
 /// composition over a single directory argument rather than declared `catalogs:`, unchanged by
@@ -254,7 +242,7 @@ where
 /// whole `Settings` rather than the values it needs**, so all four are READ here and not handed
 /// in; `#266`'s `H1` is what a caller-supplied setting costs.
 fn mcp_service<W>(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     opened: OpenedWith<W>,
     settings: &sutura_config::Settings,
 ) -> Result<Served<W>, String>
@@ -278,12 +266,12 @@ where
     //
     // **The service is built by [`crate::catalog::start_composed`], the ONE
     // `LocalService::start_composed` match `sutura serve` shares** (issue #970 moved it to the
-    // crate root). It takes the declared catalogs, the engines this root opened and the broker the
-    // declaration minted, and re-loads every catalog and re-runs every anchor - the same contract
-    // `commands::started` stated. The unattached-table check is what closes the gap its second
-    // catalog load leaves, exactly as it does there and in `crate::serve`.
+    // crate root). It takes the loaded bundle, the engines this root opened and the broker the
+    // declaration minted, and validates the bundle and re-runs every anchor - the same contract
+    // `commands::started` stated. The unattached-table check compares the served tables with the
+    // ones the engine attached, as it does in `crate::serve`.
     let service = crate::catalog::start_composed(
-        catalogs,
+        loaded,
         opened.engines,
         opened.broker,
         crate::catalog::one_node_combiner()?,
@@ -395,7 +383,7 @@ mod tests {
     fn example_composition(
         overlay: &str,
     ) -> (
-        crate::catalog::OpenedCatalogs,
+        crate::catalog::Loaded,
         crate::sources::OpenedWith<sutura_exec_datafusion::DataFusionWarehouse>,
         sutura_config::Settings,
     ) {
@@ -426,13 +414,13 @@ mod tests {
         // which is what a `markdown`-kind deployment of every feature combination opens here. The
         // load composes the bundle the engine must attach for.
         let catalogs = crate::catalog::open_catalog(settings.catalogs(), None).expect("the example markdown catalog opens");
-        let pinned = crate::catalog::load(&catalogs).expect("the example catalog loads");
+        let loaded = crate::catalog::load_for_serving(&catalogs).expect("the example catalog loads");
         // An exhaustive match into an `Option` rather than a refutable `let`: `clippy::unreachable`
         // is denied here, and a match is also what makes a third linked adapter a compile error in
         // this test the way it is in the command itself. The engine is opened from the declared
         // `sources:` alone - no `data` directory, which is the point of #970.
         let opened = match crate::sources::open_engine(
-            &pinned,
+            &loaded.bundle,
             settings.sources(),
             settings.runtime(),
             settings.server().request_timeout(),
@@ -458,7 +446,7 @@ mod tests {
             crate::sources::Opened::Foundry(_) => None,
         }
         .expect("the example declares a files source");
-        (catalogs, opened, settings)
+        (loaded, opened, settings)
     }
 
     /// THE claim of issue #110, end to end: the `mcp` command's own composition serves every tool
@@ -477,7 +465,7 @@ mod tests {
     fn the_mcp_composition_serves_every_tool_the_surface_declares() {
         let (catalog, opened, settings) = example_composition("");
         let (service, prose, admission, reply, instructions, operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the example bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the example bundle is fit to serve");
         assert_eq!(prose, sutura_app::prompt::CatalogProse::Quoted);
         let service = std::sync::Arc::new(service);
         let runtime = tokio::runtime::Runtime::new().expect("a runtime starts");
@@ -550,7 +538,7 @@ mod tests {
     fn the_mcp_composition_serves_the_rendered_prompt_as_initialize_instructions() {
         let (catalog, opened, settings) = example_composition("");
         let (service, prose, admission, reply, instructions, operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the example bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the example bundle is fit to serve");
         let service = std::sync::Arc::new(service);
         let runtime = tokio::runtime::Runtime::new().expect("a runtime starts");
 
@@ -600,7 +588,7 @@ mod tests {
     fn the_mcp_composition_honours_the_prose_setting_it_was_configured_with() {
         let (catalog, opened, settings) = example_composition("prompt:\n  catalog_prose: omitted\n");
         let (service, prose, admission, reply, instructions, operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the example bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the example bundle is fit to serve");
         assert_eq!(prose, sutura_app::prompt::CatalogProse::Omitted);
         let service = std::sync::Arc::new(service);
         let runtime = tokio::runtime::Runtime::new().expect("a runtime starts");
@@ -666,7 +654,7 @@ mod tests {
     fn the_mcp_composition_bounds_execution_with_the_number_it_was_configured_with() {
         let (catalog, opened, settings) = example_composition("");
         let (service, _prose, admission, _reply, _instructions, _operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the example bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the example bundle is fit to serve");
         assert_eq!(admission.bound(), settings.runtime().max_concurrent_queries().count());
         assert_eq!(admission.wait(), settings.runtime().admission_timeout().duration());
         drop(service);
@@ -674,7 +662,7 @@ mod tests {
         let (catalog, opened, settings) =
             example_composition("runtime:\n  max_concurrent_queries: 3\n  admission_timeout_seconds: 1\n");
         let (service, _prose, admission, _reply, _instructions, _operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the example bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the example bundle is fit to serve");
         assert_eq!(admission.bound(), 3, "the configured bound did not reach the surface");
         assert_eq!(admission.wait(), std::time::Duration::from_secs(1));
         drop(service);
@@ -703,13 +691,13 @@ mod tests {
     fn the_mcp_composition_bounds_the_reply_with_the_number_it_was_configured_with() {
         let (catalog, opened, settings) = example_composition("");
         let (service, _prose, _admission, reply, _instructions, _operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the example bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the example bundle is fit to serve");
         assert_eq!(reply, settings.server().request_timeout());
         drop(service);
 
         let (catalog, opened, settings) = example_composition("server:\n  request_timeout_seconds: 7\n");
         let (service, _prose, _admission, reply, _instructions, _operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the example bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the example bundle is fit to serve");
         assert_eq!(reply.seconds(), 7, "the configured reply deadline did not reach the surface");
         drop(service);
     }
@@ -723,7 +711,7 @@ mod tests {
     fn okf_composition(
         dir: &Path,
     ) -> (
-        crate::catalog::OpenedCatalogs,
+        crate::catalog::Loaded,
         crate::sources::OpenedWith<sutura_exec_datafusion::DataFusionWarehouse>,
         sutura_config::Settings,
     ) {
@@ -754,9 +742,9 @@ mod tests {
         )
         .expect("the okf test settings load");
         let catalogs = crate::catalog::open_catalog(settings.catalogs(), None).expect("the okf catalog opens");
-        let pinned = crate::catalog::load(&catalogs).expect("the okf catalog loads");
+        let loaded = crate::catalog::load_for_serving(&catalogs).expect("the okf catalog loads");
         let opened = match crate::sources::open_engine(
-            &pinned,
+            &loaded.bundle,
             settings.sources(),
             settings.runtime(),
             settings.server().request_timeout(),
@@ -782,7 +770,7 @@ mod tests {
             crate::sources::Opened::Foundry(_) => None,
         }
         .expect("the okf deployment declares a files source");
-        (catalogs, opened, settings)
+        (loaded, opened, settings)
     }
 
     /// `sutura mcp` opens a declared `catalog.kind: okf` the same way `sutura serve` does, and
@@ -796,7 +784,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("the okf scratch directory is creatable");
         let (catalog, opened, settings) = okf_composition(&dir);
         let (service, prose, admission, reply, instructions, operator_instructions) =
-            mcp_service(&catalog, opened, &settings).expect("the okf bundle is fit to serve");
+            mcp_service(catalog, opened, &settings).expect("the okf bundle is fit to serve");
         let service = std::sync::Arc::new(service);
         let runtime = tokio::runtime::Runtime::new().expect("a runtime starts");
 

@@ -95,6 +95,9 @@ duckdb = ["dep:sutura-exec-duckdb"]
 # `bigquery` above: the adapter crate's own feature gates its reader module, and this crate's
 # feature is what an operator building `sutura` types.
 datahub = ["dep:sutura-catalog-datahub", "sutura-catalog-datahub/http"]
+# EXPERIMENTAL: the Entropy Data marketplace catalog reader (issue #1729), for `catalog.kind: entropy`.
+# Default-off, in no release's `features`, until a CI venue verifies it against a hosted instance.
+entropy = ["dep:sutura-catalog-entropy", "dep:sutura-http-client"]
 
 # The OpenMetadata metadata adapter's HTTP reader (issue #152), for `sutura serve`'s
 # `catalog.kind: openmetadata`, and with it the outbound HTTP stack that reader needs.
@@ -244,6 +247,7 @@ sutura-http-client = { workspace = true, optional = true }
 # The DataHub metadata adapter, behind the `datahub` feature above. Optional for the same reason
 # `sutura-exec-bigquery` is: absent, not merely unused, from a build that did not ask for it.
 sutura-catalog-datahub = { workspace = true, optional = true }
+sutura-catalog-entropy = { workspace = true, optional = true }
 # The OpenMetadata metadata adapter, behind the `openmetadata` feature above. Optional for the same
 # reason `sutura-catalog-datahub` is: absent, not merely unused, from a build that did not ask for
 # it - the outbound HTTP stack that comes with it stays out of the default build.

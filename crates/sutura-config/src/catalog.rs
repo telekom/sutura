@@ -28,9 +28,14 @@ pub use links::LinkPolicy;
 pub use owner_policy::{InvalidOwnerPolicy, OwnerPolicy};
 pub use platform_scope::{InvalidPlatformScope, PlatformScope};
 pub mod domain_tag;
+pub mod entropy;
 pub mod environment;
 pub mod rdbms;
 pub use crate::catalog::domain_tag::{DomainUrn, InvalidDomainUrn, InvalidTagUrn, TagUrn};
+pub use crate::catalog::entropy::{
+    EntropyAuth, EntropyBinding, EntropyOidc, EntropySettings, FieldName, FieldValue, InvalidBinding, InvalidConceptLinkBase,
+    InvalidEntropyCatalog, ServerMatch,
+};
 pub use crate::catalog::environment::{EnvironmentToken, InvalidEnvironmentToken};
 pub use crate::catalog::foundry::{FoundryAuth, FoundrySettings, InvalidFoundryCatalog};
 // `DataHubPlatform` and `PlatformInstanceKey` live in `sutura-domain`, not here - this crate and
@@ -125,6 +130,11 @@ pub enum CatalogKind {
     /// **Openable behind `sutura-cli`'s default-off `openapi` feature; a build without it refuses
     /// this kind by name**, the stand [`Self::Openmetadata`] makes. It takes the same reader fields.
     OpenApi,
+    /// A data product marketplace's REST API: data products and the data contracts their ports
+    /// name.
+    ///
+    /// **Declarable, and refused by name by every build**: no build links its reader yet.
+    Entropy,
 }
 /// The configured word did not name a kind of catalog this build has.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -145,6 +155,7 @@ impl CatalogKind {
         "cube",
         "foundry",
         "openapi",
+        "entropy",
     ];
 
     /// Reads the configured word.
@@ -159,6 +170,7 @@ impl CatalogKind {
             "cube" => Ok(Self::Cube),
             "foundry" => Ok(Self::Foundry),
             "openapi" => Ok(Self::OpenApi),
+            "entropy" => Ok(Self::Entropy),
             other => Err(UnknownCatalogKind {
                 found: String::from(other),
             }),
@@ -179,6 +191,7 @@ impl CatalogKind {
             Self::Cube => "cube",
             Self::Foundry => "foundry",
             Self::OpenApi => "openapi",
+            Self::Entropy => "entropy",
         }
     }
 
@@ -204,7 +217,7 @@ impl CatalogKind {
             Self::Okf | Self::DataContract => CatalogPrecedence::new(10),
             Self::Rdbms => CatalogPrecedence::new(20),
             Self::OpenApi => CatalogPrecedence::new(30),
-            Self::Datahub | Self::Openmetadata | Self::Cube | Self::Foundry => CatalogPrecedence::new(40),
+            Self::Datahub | Self::Openmetadata | Self::Cube | Self::Entropy | Self::Foundry => CatalogPrecedence::new(40),
         }
     }
 }
@@ -227,13 +240,13 @@ pub struct CatalogSettings {
     dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     version: DefinitionVersion,
-    /// `catalog.kind: datahub` only - see [`Self::with_datahub_reader`]. `None` for every other
-    /// kind, and for a `datahub` entry before that step runs.
+    /// `catalog.kind: datahub`, `entropy` and the HTTP readers - see [`Self::with_datahub_reader`].
+    /// `None` for every other kind, and for such an entry before that step runs.
     endpoint: Option<String>,
     /// `catalog.kind: datahub` only - the settings-declared file a composition root reads the
     /// personal access token from at boot. Never the token itself.
     token_file: Option<PathBuf>,
-    /// `catalog.kind: datahub` only - the deployment-chosen structured property name.
+    /// `catalog.kind: datahub` and `entropy` - the deployment-chosen property name.
     metric_property: Option<String>,
     data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     /// `DataHub` models are discoverable but cannot be planned for execution.
@@ -313,6 +326,8 @@ pub struct CatalogSettings {
     definitions_bound: DefinitionsByteBound,
     /// `catalog.kind: rdbms` only, all or nothing. `None` for every other kind.
     rdbms: Option<RdbmsSettings>,
+    /// `catalog.kind: entropy` only. `None` for every other kind.
+    entropy: Option<EntropySettings>,
     /// `github.com/telekom/sutura#2127` - every kind, not one mixed pair alone: which contributor
     /// wins a same-entity collision in a mixed-kind deployment. [`Self::parse_optional`] fills
     /// [`CatalogKind::default_precedence`] for the entry's kind; [`Self::with_precedence`]
@@ -353,7 +368,7 @@ impl CatalogSettings {
                 name: "catalogs[].data_dir",
             });
         }
-        if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Foundry) {
+        if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Entropy | CatalogKind::Foundry) {
             if dir.is_none() {
                 return Err(InvalidCatalogSettings::EmptyPath { name: "catalogs[].dir" });
             }
@@ -399,6 +414,7 @@ impl CatalogSettings {
             refresh_seconds: None,
             definitions_bound: DefinitionsByteBound::default(),
             rdbms: None,
+            entropy: None,
             precedence: kind.default_precedence(),
             foundry: None,
         })
@@ -483,8 +499,35 @@ impl CatalogSettings {
         self.rdbms.as_ref()
     }
 
-    /// Adds a `catalog.kind: foundry` entry's endpoint and its `foundry:` settings. The endpoint
-    /// is checked as [`Self::with_http_reader`] checks it; the token comes from `foundry`.
+    /// Adds a `catalog.kind: entropy` entry's endpoint, metric property, sign-in and bindings.
+    /// `parse_catalogs` calls this only when `kind` parsed as [`CatalogKind::Entropy`].
+    pub fn with_entropy(
+        mut self,
+        endpoint: String,
+        metric_property: String,
+        entropy: EntropySettings,
+    ) -> Result<Self, InvalidCatalogSettings> {
+        for (field, value) in [("endpoint", &endpoint), ("metric_property", &metric_property)] {
+            if value.trim().is_empty() {
+                return Err(InvalidCatalogSettings::MissingForReader { kind: "entropy", field });
+            }
+        }
+        if endpoint.contains('@') {
+            return Err(InvalidCatalogSettings::CredentialsInEndpoint { name: self.name });
+        }
+        self.endpoint = Some(endpoint);
+        self.metric_property = Some(metric_property);
+        self.entropy = Some(entropy);
+        Ok(self)
+    }
+
+    /// The entropy-only settings, `Some` exactly for a `kind: entropy` entry read from settings.
+    #[inline]
+    pub const fn entropy(&self) -> Option<&EntropySettings> {
+        self.entropy.as_ref()
+    }
+
+    /// Adds the Foundry reader settings.
     pub fn with_foundry(mut self, endpoint: String, foundry: FoundrySettings) -> Result<Self, InvalidCatalogSettings> {
         if endpoint.trim().is_empty() {
             return Err(InvalidCatalogSettings::MissingForReader {
@@ -840,13 +883,13 @@ impl CatalogSettings {
         self.kind
     }
 
-    /// The declared catalog directory. Required for every kind except `rdbms` and `foundry`.
+    /// The declared catalog directory. Required for every kind except `rdbms`, `entropy`, and `foundry`.
     #[inline]
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
     }
 
-    /// The declared data directory. Required for every kind except `rdbms` and `foundry`.
+    /// The declared data directory. Required for every kind except `rdbms`, `entropy`, and `foundry`.
     #[inline]
     pub fn data_dir(&self) -> Option<&Path> {
         self.data_dir.as_deref()
@@ -856,7 +899,8 @@ impl CatalogSettings {
     pub const fn version(&self) -> &DefinitionVersion {
         &self.version
     }
-    /// The declared `DataHub` endpoint, once [`Self::with_datahub_reader`] has run.
+    /// The declared endpoint, once [`Self::with_datahub_reader`], [`Self::with_http_reader`] or
+    /// [`Self::with_entropy`] has run.
     #[inline]
     pub fn endpoint(&self) -> Option<&str> {
         self.endpoint.as_deref()
@@ -868,7 +912,8 @@ impl CatalogSettings {
         self.token_file.as_deref()
     }
 
-    /// The deployment-chosen structured property name, once [`Self::with_datahub_reader`] has run.
+    /// The deployment-chosen property name, once [`Self::with_datahub_reader`] or
+    /// [`Self::with_entropy`] has run.
     #[inline]
     pub fn metric_property(&self) -> Option<&str> {
         self.metric_property.as_deref()

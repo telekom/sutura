@@ -4,7 +4,9 @@
 //! **The one client-credentials implementation in the workspace.** A Foundry catalog reader, a
 //! shared Foundry source and an impersonating Foundry source's startup identity all build theirs
 //! with [`ClientCredentials::declared`] from one declared block, and mint through
-//! [`TokenSource::bearer`].
+//! [`TokenSource::bearer`]. An Entropy catalog reader declares its token endpoint outright, on
+//! another host than its API, through [`ClientCredentials::at`], and authenticates by
+//! [`ClientAuth::Basic`].
 //!
 //! **Either way the holder acts as the deployment.** The token is this process's own, not a
 //! caller's, so every caller sees what it sees.
@@ -16,6 +18,7 @@
 
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use sutura_domain::identity::Secret;
 
 use crate::delegation::{ExchangeClient, TokenEndpoint, Unsent};
@@ -180,13 +183,25 @@ struct Minted {
     fresh_until: Instant,
 }
 
-/// The client-credentials grant: this deployment's client, posted to a token endpoint on the
-/// reader's own origin.
+/// How the client authenticates at the token endpoint (RFC 6749 section 2.3.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClientAuth {
+    /// `client_secret_post`: the identifier and secret in the form body.
+    #[default]
+    Post,
+    /// `client_secret_basic`: HTTP Basic over the form-encoded identifier and secret, the one method
+    /// every authorization server must support. The body carries the grant alone.
+    Basic,
+}
+
+/// The client-credentials grant: this deployment's client, posted to a token endpoint - on the
+/// reader's own origin unless declared outright by [`ClientCredentials::at`].
 #[derive(Debug)]
 pub struct ClientCredentials {
     endpoint: TokenEndpoint,
     client: ExchangeClient,
     scopes: Scopes,
+    auth: ClientAuth,
     agent: RotatingAgent,
     minted: parking_lot::Mutex<Option<Minted>>,
 }
@@ -211,13 +226,29 @@ impl ClientCredentials {
                 origin: String::from(origin.as_str()),
             });
         }
-        Ok(Self {
+        Ok(Self::at(endpoint, client, scopes, ClientAuth::Post, agent))
+    }
+
+    /// A grant at a token endpoint declared on its own, which may be on another host than the API the
+    /// token is presented to - an identity provider apart from the service. **The client secret goes
+    /// to that host**, so the endpoint must be one the operator wrote down, never one derived from
+    /// anything a server returned.
+    #[must_use]
+    pub const fn at(
+        endpoint: TokenEndpoint,
+        client: ExchangeClient,
+        scopes: Scopes,
+        auth: ClientAuth,
+        agent: RotatingAgent,
+    ) -> Self {
+        Self {
             endpoint,
             client,
             scopes,
+            auth,
             agent,
             minted: parking_lot::Mutex::new(None),
-        })
+        }
     }
 
     /// A grant from one declared block: the token endpoint is `origin` plus `token_path`, so it is on
@@ -262,18 +293,32 @@ impl ClientCredentials {
     }
 
     fn mint(&self, left: Duration) -> Result<Granted, TokenUnavailable> {
-        let mut form = vec![("grant_type", CLIENT_CREDENTIALS), ("client_id", self.client.id())];
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the client secret is the value this request exists to send; it goes into one form \
-                      body to the declared endpoint and into no error"
-        )]
-        form.push(("client_secret", self.client.secret().expose_secret()));
+        let mut form = vec![("grant_type", CLIENT_CREDENTIALS)];
+        let authorization = match self.auth {
+            ClientAuth::Post => {
+                form.push(("client_id", self.client.id()));
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the client secret is the value this request exists to send; it goes into one form \
+                              body to the declared endpoint and into no error"
+                )]
+                form.push(("client_secret", self.client.secret().expose_secret()));
+                None
+            }
+            ClientAuth::Basic => Some(basic(&self.client)),
+        };
         if !self.scopes.as_str().is_empty() {
             form.push(("scope", self.scopes.as_str()));
         }
-        let (status, text) = crate::delegation::post_capped(&self.agent, &self.endpoint, left, MAX_TOKEN_RESPONSE_BYTES, &form)
-            .map_err(|unsent| match unsent {
+        let (status, text) = crate::delegation::post_with_authorization(
+            &self.agent,
+            &self.endpoint,
+            left,
+            MAX_TOKEN_RESPONSE_BYTES,
+            authorization.as_ref(),
+            &form,
+        )
+        .map_err(|unsent| match unsent {
             Unsent::Unreachable(cause) => TokenUnavailable::Unreachable(Box::new(cause)),
             Unsent::TooLarge(cap) => TokenUnavailable::TooLarge { cap },
         })?;
@@ -283,6 +328,41 @@ impl ClientCredentials {
         )]
         answered(status, text.expose_secret())
     }
+}
+
+/// The `Authorization` value over the form-encoded identifier and secret, as RFC 6749 asks. A token
+/// endpoint that does not decode them refuses an identifier or secret outside `[A-Za-z0-9*-._]`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the client secret is the value the grant exists to send; it is encoded straight into the \
+              header value, itself a Secret, and no error carries it"
+)]
+fn basic(client: &ExchangeClient) -> Secret {
+    let pair = Secret::new(format!(
+        "{}:{}",
+        form_encoded(client.id()),
+        form_encoded(client.secret().expose_secret())
+    ));
+    Secret::new(format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(pair.expose_secret())
+    ))
+}
+
+/// `application/x-www-form-urlencoded`, which RFC 6749 asks of both halves of a Basic credential.
+fn form_encoded(raw: &str) -> String {
+    let mut encoded = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || b"*-._".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            for nibble in [byte >> 4, byte & 0xF] {
+                encoded.extend(char::from_digit(u32::from(nibble), 16).map(|digit| digit.to_ascii_uppercase()));
+            }
+        }
+    }
+    encoded
 }
 
 /// A minted token and the lifetime its answer declared.
@@ -547,4 +627,6 @@ mod tests {
         }
         assert_eq!(Scopes::parse([]).expect("no scope is a scope list").as_str(), "");
     }
+
+    mod basic;
 }

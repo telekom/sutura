@@ -206,6 +206,31 @@ impl Coverage {
         }
     }
 
+    /// Remove explicitly exempted base-unavailable selectors from the numerator, retaining their
+    /// names in the denominator rather than reporting them as measured.
+    pub(super) fn without_base(&self, omitted: &[String]) -> Option<Self> {
+        match self {
+            Self::Measured {
+                measured,
+                unmeasured,
+                not_runnable,
+            } => Some(Self::Measured {
+                measured: measured.checked_sub(omitted.len())?,
+                unmeasured: unmeasured.iter().cloned().chain(omitted.iter().cloned()).collect(),
+                not_runnable: not_runnable.clone(),
+            }),
+            Self::Unknown {
+                measured,
+                unestablished,
+                not_runnable,
+            } => Some(Self::Unknown {
+                measured: measured.checked_sub(omitted.len())?,
+                unestablished: unestablished.clone(),
+                not_runnable: not_runnable.clone(),
+            }),
+        }
+    }
+
     /// The sentence a verdict cites, for the evidence `attributed` presents.
     ///
     /// **THE ONLY ROUTE TO A LINE CARRYING [`MEASURED`]**, and that is the mechanism rather than

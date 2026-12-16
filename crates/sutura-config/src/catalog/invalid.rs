@@ -1,7 +1,7 @@
 use super::{
-    DataHubPlatform, InvalidDataHubPlatform, InvalidDefinitionsByteBound, InvalidDomainUrn, InvalidEnvironmentToken,
-    InvalidFoundryCatalog, InvalidPlatformInstanceKey, InvalidPlatformScope, InvalidRdbmsCatalog, InvalidTagUrn,
-    PlatformInstanceKey, SourceName,
+    DataHubPlatform, InvalidDataHubPlatform, InvalidDefinitionsByteBound, InvalidDomainUrn, InvalidEntropyCatalog,
+    InvalidEnvironmentToken, InvalidFoundryCatalog, InvalidPlatformInstanceKey, InvalidPlatformScope, InvalidRdbmsCatalog,
+    InvalidTagUrn, PlatformInstanceKey, SourceName,
 };
 
 /// Why a catalog configuration is not usable.
@@ -119,6 +119,16 @@ pub enum InvalidCatalogSettings {
     /// A platform was written with no source.
     #[error("`catalogs.{name}.platforms.{platform}` names no source - write a declared `sources:` alias")]
     PlatformWithoutSource { name: SourceName, platform: DataHubPlatform },
+    /// A `catalog.kind: entropy` entry's own keys are not usable.
+    #[error("`catalogs.{name}` is `kind: entropy` and is not usable")]
+    Entropy {
+        name: SourceName,
+        #[source]
+        cause: InvalidEntropyCatalog,
+    },
+    /// A catalog of another kind wrote an entropy-only key, a key nothing would read.
+    #[error("`catalogs.{name}.{key}` is read only when `kind` is `entropy` - remove it, or write `kind: entropy`")]
+    EntropyKeyOnOtherKind { name: SourceName, key: &'static str },
     /// A catalog of another kind wrote `platforms`, a key nothing would read.
     #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
     PlatformsOnOtherKind { name: SourceName },

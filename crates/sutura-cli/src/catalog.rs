@@ -28,6 +28,8 @@ mod datahub;
 use datahub::open_one_datahub_catalog;
 #[cfg(feature = "rdbms")]
 mod descriptions;
+#[cfg(feature = "entropy")]
+mod entropy;
 pub(crate) mod mixed;
 mod raw_sql;
 
@@ -65,6 +67,8 @@ pub(crate) type Started<W, B> = LocalService<W, sutura_runtime::TracingAuditSink
 /// not one generic catalog type the way `OpenedSources` is one generic `Warehouse`.
 #[derive(Debug)]
 pub(crate) enum OpenedCatalogs {
+    #[cfg(feature = "entropy")]
+    Entropy(Vec<sutura_catalog_entropy::catalog::EntropyCatalog>),
     Markdown(Vec<LocalCatalog>),
     #[cfg(feature = "datahub")]
     Datahub(Vec<sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>>),
@@ -179,6 +183,16 @@ fn open_catalog_without_descriptions(
             "catalog.kind: openapi names an EXPERIMENTAL metadata adapter this binary was not built to link - \
              build sutura-cli with --features openapi, or declare markdown catalogs",
         )),
+        #[cfg(feature = "entropy")]
+        sutura_config::CatalogKind::Entropy => catalogs
+            .each()
+            .map(|entry| entropy::open(entry, outbound))
+            .collect::<Result<Vec<_>, _>>()
+            .map(OpenedCatalogs::Entropy),
+        #[cfg(not(feature = "entropy"))]
+        sutura_config::CatalogKind::Entropy => Err(String::from(
+            "catalog.kind: entropy requires a binary built with the entropy feature",
+        )),
         sutura_config::CatalogKind::Foundry => foundry::open_foundry_catalogs(catalogs, outbound),
         // `Rdbms` is openable behind the `rdbms` feature; a build without it gets the not-linked
         // refusal `open_rdbms_catalogs` returns, which names the feature.
@@ -189,11 +203,12 @@ fn open_catalog_without_descriptions(
     }
 }
 
-/// Loads every opened catalog and composes them into one pinned bundle.
+/// Loads every opened catalog and composes them into one pinned bundle, without the search parts.
 ///
-/// **The bundle this returns is the bundle `LocalService` validates**, because `main` hands the
-/// same opened catalogs to `LocalService::start_composed`, which loads them itself - the two
-/// bundles are the same values, which is what "validate what you serve" needs.
+/// **A boot that serves does not call this**: [`load_for_serving`] is the one load `sutura serve`
+/// and `sutura mcp` make, and the bundle it returns is the one [`start_composed`] serves. This
+/// bundle-only load is for the callers that read a catalog and never serve it (a reading worker,
+/// the status report, tests).
 pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, String> {
     let started = std::time::Instant::now();
     tracing::info!(phase = "catalog_load", "catalog startup phase started");
@@ -211,6 +226,8 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
         #[cfg(feature = "foundry")]
         OpenedCatalogs::Foundry(catalogs) => load_each(catalogs),
         OpenedCatalogs::DataContract(catalogs) => load_each(catalogs),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(catalogs) => load_each(catalogs),
         #[cfg(feature = "rdbms")]
         OpenedCatalogs::Rdbms(catalogs) => load_rdbms_only(catalogs),
         OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries).map(|(bundle, _per_catalog)| bundle),
@@ -231,6 +248,24 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
 pub(crate) fn load_with_per_catalog_status(catalogs: &OpenedCatalogs) -> mixed::MixedLoadWithStatus {
     match catalogs {
         OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(entries) => {
+            let bound = DefinitionsByteBound::composed(entries.iter().map(SemanticCatalog::definitions_bound));
+            let bundles = load_bundles(entries)?;
+            let statuses = entries
+                .iter()
+                .zip(&bundles)
+                .map(|(entry, bundle)| {
+                    let models = bundle.definitions().models().len();
+                    sutura_domain::pinned::PerCatalogStatus::new(
+                        entry.name().to_string(),
+                        entry.load_status().with_model_count(models),
+                    )
+                })
+                .collect();
+            let bundle = assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))?;
+            Ok((bundle, statuses))
+        }
         other => load(other).map(|bundle| (bundle, Vec::new())),
     }
 }
@@ -313,6 +348,8 @@ pub(crate) fn load_status(catalogs: &OpenedCatalogs) -> sutura_domain::pinned::C
         #[cfg(feature = "foundry")]
         OpenedCatalogs::Foundry(catalogs) => merged(catalogs),
         OpenedCatalogs::DataContract(catalogs) => merged(catalogs),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(catalogs) => merged(catalogs),
         #[cfg(feature = "rdbms")]
         OpenedCatalogs::Rdbms(catalogs) => merged(catalogs),
         OpenedCatalogs::Mixed(entries) => {
@@ -330,62 +367,33 @@ pub(crate) fn one_node_combiner() -> Result<sutura_exec_datafusion::DataFusionCo
     sutura_exec_datafusion::DataFusionCombiner::new().map_err(|cause| format!("{cause}\ncould not build the federation combiner"))
 }
 
-/// The single place either composition root turns [`OpenedCatalogs`] into a serving
-/// [`sutura_http::LocalService`].
+/// Everything one load of the declared catalogs yields, held between the load and the start.
 ///
-/// **Moved here so `crate::serve` (whose `started` erases the adapter to `Arc<dyn Surface>`)
-/// and `crate::mcp` (whose transport wants the concrete type over one warehouse) dispatch the
-/// SAME `LocalService::start_composed` match rather than two copies that could diverge.**
-/// `sutura-app` genericises over the catalog type parameter; the adapter `W` and the broker `B`
-/// stay this fn's own generics, because the two roots differ on the broker exactly where serve's
-/// `shared_identity_service` does - a `bigquery` build attaches the principal-presenting broker
-/// and every other shape the static one.
-///
-/// The working-set bytes, the spend ledger and the row ceiling are read from the settings here, the
-/// same values each root read before, so neither caller names a number the other could pick
-/// differently. The combiner is the caller's, because only `serve` can plan one across nodes, and
-/// the sink is always [`sutura_runtime::TracingAuditSink`] - this process installs no subscriber,
-/// so a record is written onto a dispatcher that discards it until a composition installs one,
-/// the same limit `commands::started` states.
-///
-/// **It returns the CONCRETE service, not an erased object, and each root decides how far to
-/// erase.** `serve` needs `Arc<dyn Surface>` for the transport; `mcp`'s `serve_stdio` is generic
-/// over a sized `S: Surface` and keeps the concrete type. What is shared - and what cannot drift -
-/// is the `start_composed` match that builds the service from whichever catalog kind was opened.
+/// **The bundle that is validated is the bundle that is served.** The composition root reads the
+/// catalogs ONCE with [`load_for_serving`], opens the engines and runs every pre-flight over
+/// `bundle`, then hands the whole value to [`start_composed`], which serves that same bundle. There
+/// is no second read for a catalog edited in between to differ in, so nothing needs to compare the
+/// two.
+pub(crate) struct Loaded {
+    pub(crate) bundle: PinnedDefinitions,
+    per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus>,
+    ownership: sutura_app::catalog_search_identity::SearchOwnership,
+    providers: Vec<sutura_app::catalog_search::SearchProvider>,
+    status: sutura_domain::pinned::CatalogLoadStatus,
+}
+
+/// Reads every opened catalog ONCE, composes them, and keeps what the start needs: the ownership
+/// and search providers, each catalog's own status and the merged load status.
 ///
 /// # Errors
 ///
-/// Whatever `LocalService::start_composed` refuses while loading the catalogs a second time and
-/// re-running the anchors.
-#[expect(
-    clippy::type_complexity,
-    reason = "the lint fires on this function's two-generic SIGNATURE (W and B, each with its own \
-              bound), not on the return type the Started<W, B> alias already names - so the alias \
-              does not silence it, and the expectation must still be here for -D warnings to pass"
-)]
-pub(crate) fn start_composed<W, B>(
-    catalogs: &OpenedCatalogs,
-    engines: sutura_app::Warehouses<W>,
-    broker: B,
-    combiner: sutura_exec_datafusion::DataFusionCombiner,
-    settings: &sutura_config::Settings,
-) -> Result<Started<W, B>, String>
-where
-    W: sutura_domain::warehouse::Warehouse + Send + Sync + 'static,
-    W::Error: Send + Sync,
-    B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
-    B::Error: Send + Sync,
-{
-    raw_sql::check_deployment(&engines, settings)?;
-    let working_set_bytes = settings.runtime().working_set().bytes().get() as u64;
-    let spend_ledger = sutura_app::SpendLedger::new(
-        settings
-            .spend_budget()
-            .map(|budget| sutura_app::SpendBudget::new(budget.ceiling_bytes(), budget.window())),
-    );
+/// Whatever each catalog's `load` refuses, the composition refuses, a mixed deployment's checks
+/// refuse (native dictionary authorities, ownership collisions) - the refusals [`load`] and the
+/// start's old second load made, now made once.
+pub(crate) fn load_for_serving(catalogs: &OpenedCatalogs) -> Result<Loaded, String> {
     let started = std::time::Instant::now();
-    tracing::info!(phase = "catalog_load_and_validation", "catalog startup phase started");
-    let service = (|| {
+    tracing::info!(phase = "catalog_load", "catalog startup phase started");
+    let result = (|| {
         macro_rules! single {
             ($load:expr) => {
                 $load.map(|(bundle, ownership, providers)| (bundle, Vec::new(), ownership, providers))
@@ -405,14 +413,97 @@ where
             #[cfg(feature = "foundry")]
             OpenedCatalogs::Foundry(entries) => single!(mixed::load_local_with_ownership(entries)),
             OpenedCatalogs::DataContract(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "entropy")]
+            OpenedCatalogs::Entropy(entries) => single!(mixed::load_local_with_ownership(entries)),
             #[cfg(feature = "rdbms")]
             OpenedCatalogs::Rdbms(entries) => single!(load_rdbms_with_ownership(entries)),
             OpenedCatalogs::Mixed(entries) => mixed::load_mixed_with_ownership(entries),
         }?;
+        let status = load_status(catalogs).with_model_count(bundle.definitions().models().len());
+        Ok(Loaded {
+            bundle,
+            per_catalog,
+            ownership,
+            providers,
+            status,
+        })
+    })();
+    tracing::info!(
+        phase = "catalog_load",
+        elapsed_ms = started.elapsed().as_millis(),
+        succeeded = result.is_ok(),
+        "catalog startup phase completed"
+    );
+    result
+}
+
+/// The single place either composition root turns a [`Loaded`] catalog into a serving
+/// [`sutura_http::LocalService`].
+///
+/// **Moved here so `crate::serve` (whose `started` erases the adapter to `Arc<dyn Surface>`)
+/// and `crate::mcp` (whose transport wants the concrete type over one warehouse) build the SAME
+/// service rather than two copies that could diverge.** `sutura-app` genericises over the catalog
+/// type parameter; the adapter `W` and the broker `B` stay this fn's own generics, because the two
+/// roots differ on the broker exactly where serve's `shared_identity_service` does - a `bigquery`
+/// build attaches the principal-presenting broker and every other shape the static one.
+///
+/// It does NOT read a catalog: it serves the bundle [`load_for_serving`] returned, which is the
+/// bundle the caller opened its engines for.
+///
+/// The working-set bytes, the spend ledger and the row ceiling are read from the settings here, the
+/// same values each root read before, so neither caller names a number the other could pick
+/// differently. The combiner is the caller's, because only `serve` can plan one across nodes, and
+/// the sink is always [`sutura_runtime::TracingAuditSink`] - this process installs no subscriber,
+/// so a record is written onto a dispatcher that discards it until a composition installs one,
+/// the same limit `commands::started` states.
+///
+/// **It returns the CONCRETE service, not an erased object, and each root decides how far to
+/// erase.** `serve` needs `Arc<dyn Surface>` for the transport; `mcp`'s `serve_stdio` is generic
+/// over a sized `S: Surface` and keeps the concrete type.
+///
+/// # Errors
+///
+/// Whatever the raw-SQL deployment check or `LocalService::start_pinned` refuses while validating
+/// the bundle and re-running the anchors.
+#[expect(
+    clippy::type_complexity,
+    reason = "the lint fires on this function's two-generic SIGNATURE (W and B, each with its own \
+              bound), not on the return type the Started<W, B> alias already names - so the alias \
+              does not silence it, and the expectation must still be here for -D warnings to pass"
+)]
+pub(crate) fn start_composed<W, B>(
+    loaded: Loaded,
+    engines: sutura_app::Warehouses<W>,
+    broker: B,
+    combiner: sutura_exec_datafusion::DataFusionCombiner,
+    settings: &sutura_config::Settings,
+) -> Result<Started<W, B>, String>
+where
+    W: sutura_domain::warehouse::Warehouse + Send + Sync + 'static,
+    W::Error: Send + Sync,
+    B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
+    B::Error: Send + Sync,
+{
+    raw_sql::check_deployment(&engines, settings)?;
+    let working_set_bytes = settings.runtime().working_set().bytes().get() as u64;
+    let spend_ledger = sutura_app::SpendLedger::new(
+        settings
+            .spend_budget()
+            .map(|budget| sutura_app::SpendBudget::new(budget.ceiling_bytes(), budget.window())),
+    );
+    let started = std::time::Instant::now();
+    tracing::info!(phase = "catalog_validation", "catalog startup phase started");
+    let Loaded {
+        bundle,
+        per_catalog,
+        ownership,
+        providers,
+        status,
+    } = loaded;
+    let service = (|| {
         let codec = sutura_app::catalog_search_cursor::CursorCodec::generate().map_err(|cause| flatten(&cause))?;
         let search =
             sutura_app::catalog_search::SearchRegistry::new(providers, ownership, String::from(bundle.digest().as_str()), codec);
-        let status = load_status(catalogs).with_model_count(bundle.definitions().models().len());
         let service = LocalService::start_pinned(
             bundle,
             engines,
@@ -436,7 +527,7 @@ where
         Ok(service)
     })();
     tracing::info!(
-        phase = "catalog_load_and_validation",
+        phase = "catalog_validation",
         elapsed_ms = started.elapsed().as_millis(),
         succeeded = service.is_ok(),
         "catalog startup phase completed"
@@ -454,11 +545,18 @@ where
     C: SemanticCatalog,
 {
     let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
-    let bundles = catalogs
+    let bundles = load_bundles(catalogs)?;
+    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+}
+
+fn load_bundles<C>(catalogs: &[C]) -> Result<Vec<PinnedDefinitions>, String>
+where
+    C: SemanticCatalog,
+{
+    catalogs
         .iter()
         .map(|catalog| catalog.load().map_err(|cause| flatten(&cause)))
-        .collect::<Result<Vec<_>, String>>()?;
-    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+        .collect()
 }
 
 /// Logs the resolved `max_definitions_bytes` bound a catalog opens with - `github.com/telekom/sutura#2071`

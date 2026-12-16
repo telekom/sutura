@@ -1,13 +1,7 @@
 #![forbid(unsafe_code)]
 //! The composed deployment over HTTP. See `served/README.md` for the harness rationale.
 
-// `cfg(test)` because clippy honours `allow-expect-in-tests` only inside a `#[cfg(test)]` item
-// (`crates/sutura-cli/tests/example.rs`); without it every `expect` here and in the harness errs.
-// `cfg(unix)` and `cfg(test)` as TWO attributes rather than `cfg(all(test, unix))`, which is not a
-// style choice: clippy looks for a literal `#[cfg(test)]` on an ancestor module to decide whether
-// `allow-expect-in-tests` applies and whether `tests_outside_test_module` fires, and it does not
-// see through an `all(..)`. Written the other way this module was thirty-five lint errors.
-//
+// Separate `cfg(test)` and `cfg(unix)` attributes are required by the test lints.
 // The harness carries the same two attributes for the same two reasons - a `#[cfg(test)]` on the
 // declaration is what puts a literal one on `harness`'s own ancestor chain - and it is declared here
 // at the top level rather than inside `mod tests` because a `#[path]` inside an inline module
@@ -83,6 +77,10 @@ mod openmetadata;
 #[cfg(test)]
 #[path = "served/datacontract.rs"]
 mod datacontract;
+
+#[cfg(all(unix, test, feature = "entropy", feature = "duckdb"))]
+#[path = "served/entropy.rs"]
+mod entropy;
 // `catalog.kind: rdbms`, served (#970) - see `served/rdbms.rs`'s module header. `postgres` for the
 // tier fixture, `rdbms` so a build without the reader parses nothing naming it.
 #[cfg(unix)]

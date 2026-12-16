@@ -302,3 +302,168 @@ fn an_accepted_claim_body_can_follow_the_existing_held_retry() {
         assert_eq!(verdict, expected, "{case}");
     }
 }
+
+#[test]
+fn a_summary_cannot_hide_a_scoped_test_without_a_completed_result() {
+    use super::base::{BaseOutcome, report_base_scoped};
+    use super::fixtures::{named, scoped};
+    use super::no_base::Exemptions;
+    use super::provenance::Moved;
+    use super::reverted::Reverted;
+
+    let tests = scoped("p", "crates/p/src/lib.rs", &["ran", "missing"]);
+    let outcome = BaseOutcome::RedByAssertion {
+        failed: vec![String::from("p tests::ran")],
+    };
+    let output = "FAIL [ 0.1s] (1/2) p tests::ran\nSummary [ 0.1s] 2 tests run: 1 passed, 1 failed\n";
+    assert_eq!(
+        report_base_scoped(
+            &outcome,
+            output,
+            true,
+            &named(2),
+            &Moved::Nothing,
+            &Reverted::Behaviour,
+            &tests,
+            &Exemptions::default(),
+        ),
+        Verdict::Fail,
+    );
+}
+
+#[test]
+fn a_scoped_launch_failure_is_refused_even_when_exempt() {
+    use super::base::{BaseOutcome, report_base_scoped};
+    use super::fixtures::{named, scoped};
+    use super::no_base::Exemptions;
+    use super::provenance::Moved;
+    use super::reverted::Reverted;
+
+    let tests = scoped("p", "crates/p/src/lib.rs", &["ran", "missing"]);
+    let outcome = BaseOutcome::RedByAssertion {
+        failed: vec![String::from("p tests::ran")],
+    };
+    let output = "FAIL [ 0.1s] (1/2) p tests::ran\nXFAIL [ 0.1s] (2/2) p tests::missing\nSummary [ 0.1s] 2 tests run: 1 passed, 1 failed\n";
+    let exemptions = Exemptions::parse("missing # absent at base\n", |_| true).unwrap();
+    assert_eq!(
+        report_base_scoped(
+            &outcome,
+            output,
+            true,
+            &named(2),
+            &Moved::Nothing,
+            &Reverted::Behaviour,
+            &tests,
+            &exemptions,
+        ),
+        Verdict::Fail,
+    );
+}
+
+/// The retry must retain a base-runnable sibling while accounting for a new package that vanished.
+#[test]
+fn a_missing_base_package_is_omitted_only_with_a_named_exemption() {
+    assert_eq!(
+        (missing_package_fixture(true), missing_package_fixture(false)),
+        (Verdict::Pass, Verdict::Fail)
+    );
+}
+
+fn missing_package_fixture(exempt: bool) -> Verdict {
+    use std::path::Path;
+    use std::process::Command;
+
+    assert!(
+        std::env::var_os("NEXTEST").is_some(),
+        "this fixture changes cwd; run under just test"
+    );
+    let dir = std::env::temp_dir().join(format!("sutura-missing-base-package-{}-{exempt}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(dir.join("crates/existing/src")).unwrap();
+    let write = |path: &str, content: &str| {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+    };
+    let git = |args: &[&str]| {
+        let mut command = Command::new("git");
+        crate::repo::strip_git_env(&mut command);
+        let output = command.current_dir(&dir).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    let lock = |root: &Path| {
+        let output = Command::new("cargo")
+            .current_dir(root)
+            .args(["generate-lockfile", "--offline"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "lock: {}", String::from_utf8_lossy(&output.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "user@example.com"]);
+    git(&["config", "user.name", "fixture"]);
+    write("flake.nix", "{}\n");
+    write(".gitignore", "target/\n");
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/existing\"]\nresolver = \"2\"\n[profile.ci]\ninherits = \"dev\"\n",
+    );
+    write(
+        "crates/existing/Cargo.toml",
+        "[package]\nname = \"existing\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write("crates/existing/src/lib.rs", "pub fn value() -> u8 { 1 }\n");
+    lock(&dir);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    let base = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/existing\", \"crates/fresh\"]\nresolver = \"2\"\n[profile.ci]\ninherits = \"dev\"\n",
+    );
+    write(
+        "crates/existing/Cargo.toml",
+        "[package]\nname = \"existing\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dev-dependencies]\nfresh = { path = \"../fresh\" }\n",
+    );
+    write(
+        "crates/existing/src/lib.rs",
+        "pub fn value() -> u8 { 2 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn held() { assert_eq!(fresh::new_feature(), 7); }\n}\n",
+    );
+    write(
+        "crates/existing/tests/proof.rs",
+        "#[test]\nfn sibling_regression() { assert_eq!(existing::value(), 2); }\n",
+    );
+    write(
+        "crates/fresh/Cargo.toml",
+        "[package]\nname = \"fresh\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write("crates/fresh/src/lib.rs", "pub fn new_feature() -> u8 { 7 }\n");
+    write(
+        "crates/fresh/tests/proof.rs",
+        "#[test]\nfn fresh_only() { assert_eq!(fresh::new_feature(), 7); }\n",
+    );
+    if exempt {
+        write(
+            "devco/causality-no-base-exemptions",
+            "fresh_only # the package is absent on base\n",
+        );
+    }
+    lock(&dir);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "add package and regression"]);
+    let original = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    let verdict = super::run(&[String::from("--since"), base]);
+    std::env::set_current_dir(original).unwrap();
+    drop(std::fs::remove_dir_all(dir));
+    verdict
+}

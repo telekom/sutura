@@ -161,8 +161,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issuer = an_issuer();
         let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
-        let mut answers = pages_with_two_invalid_columns();
-        answers.extend(pages_with_two_invalid_columns());
+        let answers = pages_with_two_invalid_columns();
         let server = FakeServer::start(answers);
         let yaml = settings(&server, &data, &issuer, published.path()).replace(LOOPBACK, crate::harness::AGENT_LOOPBACK);
         let deployment = start_configured(case, &yaml);
@@ -236,8 +235,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issuer = an_issuer();
         let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
-        let mut answers = pages_with_an_extra_unmapped_dataset();
-        answers.extend(pages_with_an_extra_unmapped_dataset());
+        let answers = pages_with_an_extra_unmapped_dataset();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data, &issuer, published.path()));
 
@@ -277,8 +275,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issuer = an_issuer();
         let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
-        let mut answers = pages_with_an_extra_unmapped_dataset();
-        answers.extend(pages_with_an_extra_unmapped_dataset());
+        let answers = pages_with_an_extra_unmapped_dataset();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data, &issuer, published.path()));
 
@@ -316,8 +313,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issuer = an_issuer();
         let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
-        let mut answers = pages_with_an_extra_unmapped_dataset();
-        answers.extend(pages_with_an_extra_unmapped_dataset());
+        let answers = pages_with_an_extra_unmapped_dataset();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data, &issuer, published.path()));
 
@@ -432,11 +428,10 @@ mod tests {
         let token_file = token_file.join("token");
         std::fs::write(&token_file, "pat-under-test\n").expect("the token file is writable");
 
-        // `catalog::load` (sizing) and `mixed::load_mixed` (composing) each read the datahub
-        // catalog's three pages once - `served/mixed_datahub_degraded.rs`'s own accounting - so the
-        // fake must answer SIX connections.
-        let mut answers = instances_only_answers();
-        answers.extend(instances_only_answers());
+        // `catalog::load_for_serving` reads the datahub catalog's three pages once -
+        // `served/mixed_datahub_degraded.rs`'s own accounting - so the fake must answer THREE
+        // connections.
+        let answers = instances_only_answers();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &instances_only_settings(&server, &token_file));
 

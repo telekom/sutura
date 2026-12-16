@@ -103,6 +103,13 @@ impl AddedTest {
         self.name.as_str()
     }
 
+    /// The workspace package that owns this test's nextest selector.
+    pub(super) fn package(&self) -> &str {
+        match &self.binary {
+            Binary::Package(package) | Binary::Target(package, _) => package.as_str(),
+        }
+    }
+
     /// The repository-relative path of the file that declares this test.
     pub(crate) fn file(&self) -> &str {
         &self.file

@@ -292,6 +292,33 @@ pub enum Failure {
     /// **A refusal and not an unlabelled answer**: under `shared-service-user` a job runs as the
     /// deployment, and the label is the only thing that joins it to the audit record of who asked.
     NoRandomness,
+    /// The route exists and not under this method. `405`, with the methods it does answer.
+    ///
+    /// Raised only where `crate::capability::governed` names the route under another method; a
+    /// route no row names stays [`Self::Internal`]. `allow` is built from the table, never from the
+    /// request, so no caller text reaches the header.
+    MethodNotAllowed { allow: AllowedMethods },
+}
+
+/// The value of an `Allow` header: the methods one route answers, in table order, never empty.
+#[derive(Debug)]
+pub struct AllowedMethods(String);
+
+impl AllowedMethods {
+    pub(crate) fn new(methods: impl IntoIterator<Item = axum::http::Method>) -> Self {
+        let mut value = String::new();
+        for method in methods {
+            if !value.is_empty() {
+                value.push_str(", ");
+            }
+            value.push_str(method.as_str());
+        }
+        Self(value)
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl Failure {
@@ -307,6 +334,7 @@ impl Failure {
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Timeout => StatusCode::REQUEST_TIMEOUT,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::MethodNotAllowed { .. } => StatusCode::METHOD_NOT_ALLOWED,
             Self::Unavailable | Self::IdentityUnavailable | Self::AtCapacity { .. } | Self::NoRandomness => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -341,7 +369,8 @@ impl Failure {
             | Self::Unavailable
             | Self::IdentityUnavailable
             | Self::IdentityNotLinked
-            | Self::NoRandomness => None,
+            | Self::NoRandomness
+            | Self::MethodNotAllowed { .. } => None,
         }
     }
 
@@ -371,6 +400,7 @@ impl Failure {
             Self::IdentityNotLinked => agent_metadata(AgentFailure::IdentityNotLinked),
             Self::AtCapacity { .. } => agent_metadata(AgentFailure::AtCapacity),
             Self::NoRandomness => ("no_randomness", None),
+            Self::MethodNotAllowed { .. } => ("method_not_allowed", None),
         }
     }
 
@@ -413,6 +443,7 @@ impl Failure {
             // which the status and `Retry-After` say.
             Self::AtCapacity { .. } => String::from("this service is at capacity; no question could be started in time. Retry"),
             Self::NoRandomness => String::from("this service could not draw an id for the request, so it ran nothing; retry"),
+            Self::MethodNotAllowed { ref allow } => format!("this route answers only: {}", allow.0),
         }
     }
 
@@ -428,9 +459,12 @@ impl Failure {
         let outcome = crate::metrics::QuestionOutcome::failed(&self);
         let status = self.status();
         let body = axum::Json(body);
-        let mut response = match self.retry_after() {
-            Some(seconds) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
-            None => (status, body).into_response(),
+        let mut response = match (self.retry_after(), &self) {
+            (Some(seconds), _) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
+            (None, Self::MethodNotAllowed { allow }) => {
+                (status, [(axum::http::header::ALLOW, allow.0.as_str())], body).into_response()
+            }
+            (None, _) => (status, body).into_response(),
         };
         response.extensions_mut().insert(outcome);
         response

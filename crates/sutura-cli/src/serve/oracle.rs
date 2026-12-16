@@ -44,7 +44,7 @@ pub(crate) fn open_oracle(
 /// mix's Oracle source already does (`kind`'s header).
 #[cfg(feature = "oracle")]
 pub(super) fn served<B>(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     engines: sutura_app::Warehouses<super::OracleSource>,
     broker: B,
     combiner: sutura_exec_datafusion::DataFusionCombiner,
@@ -56,11 +56,11 @@ where
 {
     let tls = settings.server().tls();
     if !super::nodes::read_by_a_peer(&engines, tls) {
-        return super::compose::started(catalogs, engines, broker, combiner, None, settings);
+        return super::compose::started(loaded, engines, broker, combiner, None, settings);
     }
     let erased = engines.into_mapped(|oracle| super::kind::AnyWarehouse::Oracle(Box::new(oracle)));
     let engines = super::nodes::splitting(erased, tls, settings.runtime());
-    super::compose::started(catalogs, engines, broker, combiner, None, settings)
+    super::compose::started(loaded, engines, broker, combiner, None, settings)
 }
 
 /// The refusal for a build that did not link the Oracle adapter - `open_clickhouse`'s twin shape.

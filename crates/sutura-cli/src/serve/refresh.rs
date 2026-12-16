@@ -227,6 +227,8 @@ fn poll_erased(
         OpenedCatalogs::Mixed(entries) => crate::catalog::mixed::load_mixed_with_ownership(entries),
         OpenedCatalogs::Markdown(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
         OpenedCatalogs::Okf(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
         OpenedCatalogs::DataContract(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),
         #[cfg(feature = "cube")]
         OpenedCatalogs::Cube(entries) => crate::catalog::mixed::load_local_with_ownership(entries).map(without_status),

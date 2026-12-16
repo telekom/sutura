@@ -1,0 +1,68 @@
+{
+  "kind": "DataContract",
+  "apiVersion": "v3.1.0",
+  "id": "monthly",
+  "team": {
+    "name": "fixture-team"
+  },
+  "schema": [
+    {
+      "name": "subscriptions",
+      "physicalName": "fct_subscription_monthly",
+      "properties": [
+        {
+          "name": "month",
+          "physicalType": "DATE"
+        },
+        {
+          "name": "mrr_cents",
+          "physicalType": "BIGINT"
+        },
+        {
+          "name": "status",
+          "physicalType": "VARCHAR"
+        }
+      ]
+    }
+  ],
+  "customProperties": [
+    {
+      "property": "sutura_metrics",
+      "value": [
+        {
+          "name": "recurring_revenue",
+          "definition": {
+            "model": "subscriptions",
+            "measure": {
+              "simple": {
+                "aggregate": "sum",
+                "column": "mrr_cents"
+              }
+            },
+            "time_column": "month",
+            "grains": [
+              "month"
+            ],
+            "required_filters": [
+              {
+                "equals": {
+                  "column": "status",
+                  "value": "active"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "version": "1.0.0",
+  "status": "active",
+  "servers": [
+    {
+      "server": "fixture",
+      "type": "duckdb",
+      "database": "warehouse"
+    }
+  ]
+}

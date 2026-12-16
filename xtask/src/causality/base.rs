@@ -382,7 +382,7 @@ fn passes(text: &str) -> Vec<String> {
 
 fn nextest_result(trimmed: &str) -> Option<String> {
     let (status, rest) = strip_retry(trimmed).split_once(" [")?;
-    if !matches!(status, "PASS" | "LEAK" | "XFAIL") && !is_failing(status) {
+    if !matches!(status, "PASS" | "LEAK") && !is_failing(status) {
         return None;
     }
     let (_, named) = rest.split_once(']')?;

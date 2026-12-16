@@ -10,8 +10,8 @@ mod tests {
     fn datahub_owner_settings_bound_fetches_and_count_withheld_users() {
         for (policy, configured_policy, withheld, profile_count) in [
             ("default", None, 0, 0),
-            ("full", Some("full"), 0, 4),
-            ("groups", Some("groups"), 2, 2),
+            ("full", Some("full"), 0, 2),
+            ("groups", Some("groups"), 2, 1),
             ("off", Some("off"), 0, 0),
         ] {
             let case = match policy {
@@ -21,7 +21,7 @@ mod tests {
                 _ => "datahub-owners-off",
             };
             let data = DataDir::prepared(case);
-            let answers_for_load = || {
+            let answers = {
                 let mut answers = match policy {
                     "default" => pages_with_ownership(&serde_json::json!([
                         {"owner":"urn:li:dataset:opaque","type":"DATAOWNER"}
@@ -48,9 +48,6 @@ mod tests {
                 }
                 answers
             };
-            // The composition root loads the catalog twice. Repeat the complete page/profile sequence.
-            let mut answers = answers_for_load();
-            answers.extend(answers_for_load());
             let server = FakeServer::start(answers);
             let owners_setting = configured_policy.map_or_else(String::new, |value| format!("    owners: {value}\n"));
             let yaml = settings(&server, &data).replace(
@@ -72,7 +69,7 @@ mod tests {
                 .iter()
                 .filter(|request| request.request_line().starts_with("GET /openapi/v3/entity/dataset?"))
                 .collect::<Vec<_>>();
-            assert_eq!(dataset_requests.len(), 2, "two catalog loads: {requests:?}");
+            assert_eq!(dataset_requests.len(), 1, "one catalog load: {requests:?}");
             assert!(
                 dataset_requests
                     .iter()

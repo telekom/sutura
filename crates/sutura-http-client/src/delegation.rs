@@ -91,7 +91,8 @@ pub enum UnusableClientId {
     Unusable,
 }
 
-/// This deployment's client at the identity provider and its secret (`client_secret_post`).
+/// This deployment's client at the identity provider and its secret (`client_secret_post` for an
+/// exchange; a [`crate::token::ClientCredentials`] grant may use `client_secret_basic`).
 ///
 /// **The most sensitive value in the deployment**: in a delegation exchange, whoever holds it can
 /// obtain a pool-audience token for any subject whose inbound token they also hold; in a
@@ -210,21 +211,42 @@ pub(crate) fn post_capped(
     cap: u64,
     form: &[(&str, &str)],
 ) -> Result<Answer, Unsent> {
-    let mut response = agent
+    post_with_authorization(agent, endpoint, timeout, cap, None, form)
+}
+
+pub(crate) fn post_with_authorization(
+    agent: &sutura_tls::Rotating<ureq::Agent>,
+    endpoint: &TokenEndpoint,
+    timeout: core::time::Duration,
+    cap: u64,
+    authorization: Option<&Secret>,
+    form: &[(&str, &str)],
+) -> Result<Answer, Unsent> {
+    let mut request = agent
         .current()
         .post(endpoint.as_str())
         .config()
         .timeout_global(Some(Budget::socket(timeout)))
-        .build()
-        .send_form(form.iter().copied())
-        .map_err(Unsent::Unreachable)?;
+        .build();
+    if let Some(value) = authorization {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the authorization value goes directly into the header"
+        )]
+        let with = request.header("authorization", value.expose_secret());
+        request = with;
+    }
+    let mut response = request.send_form(form.iter().copied()).map_err(Unsent::Unreachable)?;
     let text = Secret::new(
         response
             .body_mut()
             .with_config()
             .limit(cap.saturating_add(cap.max(1024)))
             .read_to_string()
-            .map_err(Unsent::Unreachable)?,
+            .map_err(|cause| match cause {
+                ureq::Error::BodyExceedsLimit(_) => Unsent::TooLarge(cap),
+                cause => Unsent::Unreachable(cause),
+            })?,
     );
     #[expect(clippy::disallowed_methods, reason = "only the length is read")]
     if text.expose_secret().len() as u64 > cap {

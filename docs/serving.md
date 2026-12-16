@@ -456,7 +456,7 @@ deployment instead. The fix is a grant at the data system. `address_outside_doma
 outside a `domain_delegation` source's `address_domains`. A `403` with no `outcome` is `insufficient_scope`.
 
 Other failures have one shape, `{"code", "status", "detail"}`. These codes are common: `unauthorized` (`401`),
-`too_large` (`413`, the request body), `host_not_allowed` (`403`), `unavailable` and `identity_unavailable` (`503`),
+`too_large` (`413`, the request body), `host_not_allowed` (`403`), `method_not_allowed` (`405`, with an `Allow` header listing the route's methods), `unavailable` and `identity_unavailable` (`503`),
 `rate_limited` (`429`), `at_capacity` (`503` with `Retry-After`), `no_randomness` (`503`: the host gave no
 randomness for the id that labels the request's jobs, so nothing ran), and `identity_not_linked` (`403`: the caller
 has not linked the account that a source runs them as at the identity provider). A request that waits longer than `server.request_timeout_seconds` gets

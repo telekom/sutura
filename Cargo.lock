@@ -4592,6 +4592,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sutura-catalog-entropy"
+version = "0.33.1"
+dependencies = [
+ "insta",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "sutura-catalog-local",
+ "sutura-domain",
+ "sutura-http-client",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
 name = "sutura-catalog-foundry"
 version = "0.33.1"
 dependencies = [
@@ -4715,6 +4731,7 @@ dependencies = [
  "sutura-catalog-cube",
  "sutura-catalog-datacontract",
  "sutura-catalog-datahub",
+ "sutura-catalog-entropy",
  "sutura-catalog-foundry",
  "sutura-catalog-local",
  "sutura-catalog-okf",

@@ -11,9 +11,9 @@ use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
 use crate::catalog::{
-    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EnvironmentToken, FacetPolicy,
-    FoundrySettings, InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances, PlatformScope,
-    RdbmsSettings, TagUrn,
+    CatalogKind, CatalogSettings, Catalogs, DataHubPlatform, DatabaseSources, DomainUrn, EntropySettings, EnvironmentToken,
+    FacetPolicy, FoundrySettings, InvalidCatalogSettings, InvalidPlatformScope, PlatformInstanceKey, PlatformInstances,
+    PlatformScope, RdbmsSettings, TagUrn,
 };
 use crate::raw::{RawCatalog, RawSettings};
 use crate::sources::SourceRegistry;
@@ -57,7 +57,10 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         if kind != CatalogKind::Rdbms {
             refuse_rdbms_keys(&settings, raw_catalog)?;
         }
-        if kind != CatalogKind::Rdbms && kind != CatalogKind::Datahub && raw_catalog.audience.is_some() {
+        if kind != CatalogKind::Entropy {
+            refuse_entropy_keys(&settings, raw_catalog)?;
+        }
+        if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Datahub | CatalogKind::Entropy) && raw_catalog.audience.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::AudienceOnOtherKind {
                     name: settings.name().clone(),
@@ -138,6 +141,23 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                         .with_http_reader(endpoint, PathBuf::from(token_file))
                         .map_err(|cause| SettingsError::Catalog { cause })?
                         .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+                }
+                CatalogKind::Entropy => {
+                    let refuse = |cause| SettingsError::Catalog {
+                        cause: InvalidCatalogSettings::Entropy {
+                            name: settings.name().clone(),
+                            cause,
+                        },
+                    };
+                    let entropy = EntropySettings::parse(raw_catalog, sources).map_err(refuse)?;
+                    let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
+                    let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
+                    let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
+                    settings
+                        .with_entropy(endpoint, metric_property, entropy)
+                        .map_err(|cause| SettingsError::Catalog { cause })?
+                        .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+                        .with_datahub_audience(audience)
                 }
                 CatalogKind::Foundry => {
                     let foundry = FoundrySettings::parse(raw_catalog.foundry.as_ref(), raw_catalog.token_file.as_deref())
@@ -726,6 +746,27 @@ fn parse_tag_urns(name: &SourceName, key: &'static str, written: Option<&[String
             })
         })
         .collect()
+}
+
+/// Refuses an entropy-only key on a catalog of another kind.
+fn refuse_entropy_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Result<(), SettingsError> {
+    let written = [
+        ("api_key_file", raw.api_key_file.is_some()),
+        ("oidc", raw.oidc.is_some()),
+        ("bindings", raw.bindings.is_some()),
+        ("semantic_models", raw.semantic_models.is_some()),
+        ("semantic_concepts", raw.semantic_concepts.is_some()),
+        ("concept_link_base", raw.concept_link_base.is_some()),
+    ];
+    match written.into_iter().find(|&(_, written)| written) {
+        Some((key, _)) => Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::EntropyKeyOnOtherKind {
+                name: settings.name().clone(),
+                key,
+            },
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Refuses an rdbms-only key on a catalog of another kind. The raw shape knows these keys, so

@@ -225,9 +225,8 @@ mod tests {
     #[test]
     fn a_metric_on_postgres_grouped_by_a_dimension_on_clickhouse_equals_the_one_source_golden() {
         let case = "federated-demo";
-        // The catalog is read twice at boot, three pages each.
-        let mut answers = pages();
-        answers.extend(pages());
+        // The catalog is read once at boot, three pages.
+        let answers = pages();
         let catalog = FakeServer::start(answers);
         let Some((settings, _loaded)) = federated_settings(case, &catalog.endpoint()) else {
             return;

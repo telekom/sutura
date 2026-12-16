@@ -60,7 +60,43 @@ pub(crate) fn report_base_scoped(
     scoped: &[AddedTest],
     exemptions: &Exemptions,
 ) -> Verdict {
-    let (measured, unreported) = state_the_gap(earned(outcome, coverage), outcome, coverage, output, scoped, moved);
+    let launch_failures = output
+        .lines()
+        .filter_map(|line| super::strip_retry(line.trim()).strip_prefix("XFAIL ["))
+        .map(|rest| format!("FAIL [{rest}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let failed = results(&launch_failures);
+    if failed.iter().any(|line| super::is_scoped(line, scoped)) {
+        eprintln!("xtask test-causality: FAILED - a scoped base test failed to launch");
+        return Verdict::Fail;
+    }
+    // A summary count cannot establish which scoped tests ran. Check each key even if the
+    // summary is absent, inflated by duplicate cells, or disagrees with the per-test lines.
+    let completed = results(output);
+    let missing: Vec<&AddedTest> = if reported_per_test(outcome) {
+        scoped
+            .iter()
+            .filter(|test| {
+                !completed
+                    .iter()
+                    .any(|line| super::is_scoped(line, std::slice::from_ref(*test)))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !scoped.is_empty() && missing.len() == scoped.len() {
+        eprintln!("xtask test-causality: FAILED - no scoped test produced a completed base result");
+        return Verdict::Fail;
+    }
+    let absent: Vec<String> = missing.iter().map(|test| String::from(test.name())).collect();
+    let Some(actual) = coverage.without_base(&absent) else {
+        eprintln!("xtask test-causality: FAILED - missing results exceed the scoped test count");
+        return Verdict::Fail;
+    };
+    let (measured, _) = state_the_gap(earned(outcome, &actual), outcome, &actual, output, scoped, moved);
+    let unreported = missing;
     // ONE CALL SITE, and the DECISION beside it is pure. It was a loop in each red arm, and review
     // measured what that cost: deleting the one in `RedOutsideTheDiff` reddened nothing, because
     // every test of that arm goes through a wrapper passing `Reverted::Behaviour`. The choice of
@@ -68,24 +104,28 @@ pub(crate) fn report_base_scoped(
     // itself is still uncovered, which is true of every printed line here and is why `remedies`
     // keeps its wording in pure functions.
     reverted::verdict::emit_contradiction(outcome, reverted, &mut reverted::verdict::to_stdout);
-    let verdict = evaluate_verdict(outcome, output, retried, moved, &measured);
-    // AFTER the outcome's own verdict, so its diagnosis is printed too, and it can only add a FAIL.
     let refused: Vec<&AddedTest> = unreported
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|test| !exemptions.exempts(test.name()))
         .collect();
-    if refused.is_empty() {
-        return verdict;
+    for test in &unreported {
+        if exemptions.exempts(test.name()) {
+            println!("  not run at base: {} in {} (exempt, not measured)", test.name(), test.file());
+        }
     }
-    eprintln!(
-        "xtask test-causality: FAILED - {} added test(s) produced no base result and are not exempted",
-        refused.len()
-    );
-    for test in refused {
-        let (name, file) = (test.name(), test.file());
-        eprintln!("  {name} in {file}: make it run at base, or exempt it in {PATH} as `{name} # <why>`");
+    if !refused.is_empty() {
+        eprintln!(
+            "xtask test-causality: FAILED - {} added test(s) produced no base result and are not exempted",
+            refused.len()
+        );
+        for test in refused {
+            let (name, file) = (test.name(), test.file());
+            eprintln!("  {name} in {file}: make it run at base, or exempt it in {PATH} as `{name} # <why>`");
+        }
+        return Verdict::Fail;
     }
-    Verdict::Fail
+    evaluate_verdict(outcome, output, retried, moved, &measured)
 }
 
 fn evaluate_verdict(outcome: &BaseOutcome, output: &str, retried: bool, moved: &Moved, measured: &str) -> Verdict {
@@ -335,14 +375,9 @@ fn sibling_verdict(red: &[String], green: &[String], measured: &str) -> Verdict 
 /// 8 of them orphaned (their file sits in `remove:`, never compiled at base), and nextest's own
 /// `2 tests run` line said so twenty lines above a verdict that never read it.
 ///
-/// Returns the scope's tests the base run produced no result for beside the sentence, empty when
-/// they cannot be named: the summary is unreadable or not smaller than the scope, or the per-test
-/// lines do not account for it. That last case is FAIL-OPEN for the caller's refusal - it states
-/// the gap and names nobody.
-///
-/// Silent whenever [`tests_run`] cannot read a number, or the number it reads is not smaller than
-/// the scope: an unreadable or matching summary has nothing to correct, and this function may only
-/// ever narrow a claim, never widen one.
+/// This explanatory helper names a summary gap only when the per-test lines reconcile with it.
+/// The caller independently accounts for every scoped key before deciding a verdict, including when
+/// the summary is missing or disagrees; a missing line may be a false refusal, never a proof.
 fn state_the_gap<'a>(
     measured: String,
     outcome: &BaseOutcome,

@@ -20,6 +20,7 @@
     feature = "clickhouse",
     feature = "cube",
     feature = "datahub",
+    feature = "entropy",
     feature = "foundry",
     feature = "node",
     feature = "openapi",

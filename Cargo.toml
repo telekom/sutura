@@ -14,6 +14,7 @@ members = [
   "crates/sutura-domain",
   # Declaring source: conformance is against its declaration; see docs/adr/0016.
   "crates/sutura-catalog-datahub",
+  "crates/sutura-catalog-entropy",
   "crates/sutura-catalog-local",
   # Declaring source: capabilities and limits are in docs/adr/0011.
   "crates/sutura-catalog-rdbms",
@@ -123,6 +124,7 @@ repository = "https://github.com/telekom/sutura"
 sutura-domain = { path = "crates/sutura-domain" }
 sutura-catalog-local = { path = "crates/sutura-catalog-local" }
 sutura-catalog-datahub = { path = "crates/sutura-catalog-datahub" }
+sutura-catalog-entropy = { path = "crates/sutura-catalog-entropy" }
 sutura-catalog-rdbms = { path = "crates/sutura-catalog-rdbms" }
 sutura-catalog-okf = { path = "crates/sutura-catalog-okf" }
 sutura-catalog-datacontract = { path = "crates/sutura-catalog-datacontract" }
@@ -171,9 +173,6 @@ sutura-config = { path = "crates/sutura-config" }
 sutura-runtime = { path = "crates/sutura-runtime" }
 sutura-search-wire = { path = "crates/sutura-search-wire" }
 sutura-http = { path = "crates/sutura-http" }
-# The agent surface, now that a composition root links it: `sutura mcp` on `sutura-cli` is what the
-# earlier absence of this entry deferred, and the absent-crate comment below it records the previous
-# state rather than deleting it. `cargo xtask unused-deps` keeps this line honest in either direction.
 sutura-mcp = { path = "crates/sutura-mcp" }
 # Not shipped and not under `crates/`: the developer workflow. A LIBRARY as well as a binary,
 # because a test harness has to be able to learn where a provisioned service is listening and

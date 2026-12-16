@@ -624,7 +624,7 @@ pub(crate) struct RawOutbound {
 }
 
 mod catalog_entry;
-pub(crate) use catalog_entry::RawCatalog;
+pub(crate) use catalog_entry::{RawCatalog, RawEntropyBinding, RawEntropyOidc};
 
 mod inbound;
 pub(crate) use inbound::RawInbound;
