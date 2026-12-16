@@ -132,8 +132,9 @@ refusal with one mode is a struct, which that gate does not read. Each refusal g
 - **A node in the middle of the combine sees that question's rows.** The grant stops a node from
   pulling a stream for a question it was not given. It does not hide the rows of the question the
   node was given. A node with the authority's certificate is trusted with what it is sent.
-- **The grant does not expire on its own.** The combine is handed no deadline, so a grant is good
-  for as long as its node keeps the question's key.
+- **The grant does not expire on its own.** The grant's own lifetime does not read the request's
+  deadline (`docs/adr/0029`'s eighth amendment), so a grant is good for as long as its node keeps the
+  question's key.
 - **The grant does not name the caller.** The combine is handed no subject, so a grant says which
   question a stream belongs to, not on whose behalf it runs.
 - **The grant binds a question, not a stage or a partition.** Every stage node of a question holds

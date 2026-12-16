@@ -341,7 +341,7 @@ pub enum ExecuteError<L, C> {
     Leg(L),
     /// The leg results did not stand for the plan's legs: this workspace's own defect.
     Miswired(LegsMiswired),
-    /// The combine failed, which [`FederationCombiner`]'s eight predicates classify.
+    /// The combine failed, which [`FederationCombiner`]'s nine predicates classify.
     Combine(C),
 }
 
@@ -428,7 +428,7 @@ pub type Executed<R, C> = Result<ResultBatches, ExecuteError<<R as LegRunner>::E
 /// An adapter never calls another adapter and this does not change that: the combine is called from
 /// the application, above every adapter, exactly where `FederatedPlan::combine` was called from.
 ///
-/// # Every method but the cut's two, the demand and the relayed row ceiling is required, and that is the mechanism
+/// # Every method but the cut's two, the demand and the defaulted predicates is required, and that is the mechanism
 ///
 /// [`Warehouse`](crate::warehouse::Warehouse) defaults its four classifying predicates, because an
 /// adapter with no memory pool has an honest `None` to give. A combiner does not: there is one
@@ -522,9 +522,11 @@ pub trait FederationCombiner {
     /// that quietly ignored it would be an overstated control rather than a missing one.
     ///
     /// `deadline` is the served question's own, the one every leg already ran under. An implementor
-    /// that waits on anything - a node, a task, a stream - bounds the wait by what is left of it
-    /// and answers a spent one as [`Self::deadline_exceeded`], never as a cap of its own that could
-    /// outlive the request.
+    /// that waits on a node or a task bounds the wait by what is left of it, and answers a deadline
+    /// that is spent - before it starts or by the time a failure is seen - as
+    /// [`Self::deadline_exceeded`], never as a cap of its own that could outlive the request. **The
+    /// limit:** a combine on one node is bounded by memory and not by time, and nothing here
+    /// interrupts a native read already running.
     ///
     /// # Errors
     ///

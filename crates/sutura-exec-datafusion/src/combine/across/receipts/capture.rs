@@ -27,8 +27,10 @@ type Submission = (usize, Vec<Execution>);
 
 /// Maximum silence between notifications while [`SubmissionCapture::finish`] waits for active
 /// native work. This is not a total lifetime bound: each notification restarts it. Returning an
-/// error does not cancel native work that is already running. The worker completion callback has
-/// its own overall deadline in `receipts.rs`; that bounds the callback wait, not the native work.
+/// error does not cancel native work that is already running. The worker completion callback's overall
+/// deadline is the caller's, from `receipts.rs`; that bounds the callback wait, not the native work.
+/// **The limit:** this fixed silence bound is the one cap left in the barrier, so it can refuse a
+/// correct answer the caller still had time for, when a native read outlives its dropped stream.
 const STALLED: Duration = if cfg!(test) {
     Duration::from_secs(5)
 } else {

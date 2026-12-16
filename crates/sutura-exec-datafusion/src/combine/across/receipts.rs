@@ -24,13 +24,12 @@ pub(super) struct CaptureDistributed;
 
 /// Why [`executing`] did not hand back a stream.
 ///
-/// **There is no cap of this operation's own.** The completion barrier and physical planning run
-/// to the served request's [`Deadline`], which the combiner port carries here, so the barrier can
-/// neither cut a correct answer the caller still had time for nor outlive the request. A question
-/// across two reading nodes at scale factor 10 took 12 to 16 s typically and 32 to 36 s on a loaded
-/// shared runner; a fixed number was a guess that refused it at 30 s. **The limit:** this covers
-/// planning and the barrier's own deadline, and a stream that fails after the deadline passed
-/// still surfaces as the engine's error, not as [`Self::Deadline`].
+/// **There is no cap of this operation's own.** Physical planning and the completion barrier run to
+/// the served request's [`Deadline`], which the combiner port carries here, so neither can cut a
+/// correct answer the caller still had time for or outlive the request. **The limits:** a failure
+/// the stream raises after the deadline passed reaches this seam as the engine's error, and
+/// `collecting::collected` reads it as the deadline; and `capture::STALLED`, a fixed silence bound
+/// on a native read that outlived its stream, is a cap of its own inside the barrier.
 #[derive(Debug, thiserror::Error)]
 pub(in crate::combine) enum Stopped {
     /// The caller's deadline had no time left, or ran out while the plan was being built.

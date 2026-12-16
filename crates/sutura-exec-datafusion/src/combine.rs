@@ -213,7 +213,8 @@ pub enum CombineError {
         #[source]
         cause: datafusion::error::DataFusionError,
     },
-    /// The caller's deadline passed while the combine waited on the engine.
+    /// The caller's deadline passed while the combine planned or ran, which includes an engine failure
+    /// seen once it was spent.
     ///
     /// Carries no number: the budget is the served request's own, which the node answering the
     /// caller holds, and `FederationCombiner::deadline_exceeded` is the predicate that says so.

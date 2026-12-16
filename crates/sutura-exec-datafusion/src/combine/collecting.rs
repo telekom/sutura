@@ -26,15 +26,12 @@ use sutura_domain::warehouse::deadline::Deadline;
 /// predicate the combiner port has to say it with. Routing it through `Unannounced` instead would
 /// reach the caller as a data-system failure inviting a retry.
 ///
-/// `deadline` is the served request's own: with `distributed`, planning and the completion barrier
-/// run to what is left of it, and a spent one is [`CombineError::DeadlineExceeded`].
-#[cfg_attr(
-    not(feature = "distributed"),
-    expect(
-        unused_variables,
-        reason = "only the distributed completion barrier waits on the caller's deadline"
-    )
-)]
+/// `deadline` is the served request's own. With `distributed`, planning and the completion barrier
+/// run to what is left of it. **Any engine or stream failure seen once it is spent is
+/// [`CombineError::DeadlineExceeded`]**, because the barrier's own timeout reaches the stream as an
+/// engine error and the request ran out of time whatever the engine called it. **The limit:** this
+/// reads the clock after the failure, so a failure that arrives first for another reason stays what
+/// it was, and a combine on one node without `distributed` has no wait of its own to bound.
 pub(super) async fn collected(
     frame: datafusion::prelude::DataFrame,
     ceiling_bytes: u64,
@@ -51,7 +48,7 @@ pub(super) async fn collected(
         if pool::exhausted(&cause) {
             CombineError::Exhausted { ceiling_bytes }
         } else {
-            CombineError::Execute { cause }
+            out_of_time(deadline, CombineError::Execute { cause })
         }
     };
     #[cfg(feature = "distributed")]
@@ -75,6 +72,18 @@ pub(super) async fn collected(
     drop(stream);
     let answered = accumulating.finish();
     #[cfg(feature = "distributed")]
-    let answered = answered.with_executions(across::completed(capture, working_set)?);
+    let answered =
+        answered.with_executions(across::completed(capture, working_set).map_err(|error| out_of_time(deadline, error))?);
     Ok(answered)
+}
+
+/// `error` as [`CombineError::DeadlineExceeded`] when it is an engine failure and `deadline` has no
+/// time left, which is how the barrier's own timeout and a nearly spent budget reach this seam.
+fn out_of_time(deadline: Deadline, error: CombineError) -> CombineError {
+    match error {
+        CombineError::Execute { .. } if deadline.remaining_at(std::time::Instant::now()).is_none() => {
+            CombineError::DeadlineExceeded
+        }
+        other => other,
+    }
 }
