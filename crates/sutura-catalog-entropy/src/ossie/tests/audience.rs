@@ -44,14 +44,13 @@ fn a_restricted_catalog_audience_reaches_every_model_and_metric() {
     });
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
+        Scripted::ok(&json!([linked, standalone])),
         Scripted::ok(&json!({
             "id": "product-1",
             "kind": "DataProduct",
             "apiVersion": "v1.0.0",
             "outputPorts": [{"name": "subscriptions", "contractId": "contract-1"}]
         })),
-        Scripted::ok(&linked),
-        Scripted::ok(&json!([linked, standalone])),
         Scripted::ok(&json!([model("contract-1", vec![good("semantic_revenue")])])),
     ]);
     let bounds = ReadBounds::parse(5, 0x0001_0000).expect("valid read bounds");

@@ -4603,6 +4603,7 @@ dependencies = [
  "sutura-domain",
  "sutura-http-client",
  "thiserror 2.0.21",
+ "tracing",
  "ureq",
 ]
 

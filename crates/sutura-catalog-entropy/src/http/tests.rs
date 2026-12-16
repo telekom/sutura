@@ -11,9 +11,9 @@ fn product_details_resolve_a_shared_contract_once_on_the_configured_origin() {
     let ports = json!([{"name": "a", "contractId": "schema:1"}, {"name": "b", "contractId": "schema:1"}]);
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "p"}])),
+        Scripted::ok(&json!([])),
         Scripted::ok(&json!({"id": "p", "kind": "DataProduct", "apiVersion": "v1.0.0", "outputPorts": ports})),
         Scripted::ok(&json!({"id": "schema:1", "kind": "DataContract", "apiVersion": "v3.1.0"})),
-        Scripted::ok(&json!([])),
     ]);
     let bounds = ReadBounds::parse(5, 0x0001_0000).expect("positive bounds");
     let reader = Reader::new(
@@ -27,10 +27,10 @@ fn product_details_resolve_a_shared_contract_once_on_the_configured_origin() {
     assert_eq!(snapshot.contracts().len(), 1);
     let requests = server.finish();
     assert_eq!(requests[0].request_line(), "GET /api/dataproducts?p=0 HTTP/1.1");
-    assert_eq!(requests[1].request_line(), "GET /api/dataproducts/p HTTP/1.1");
-    assert_eq!(requests[2].request_line(), "GET /api/datacontracts/schema%3A1 HTTP/1.1");
-    assert_eq!(requests[2].authorization(), Some("Bearer fixture-token"));
-    assert_eq!(requests[3].request_line(), "GET /api/datacontracts?p=0 HTTP/1.1");
+    assert_eq!(requests[1].request_line(), "GET /api/datacontracts?p=0 HTTP/1.1");
+    assert_eq!(requests[2].request_line(), "GET /api/dataproducts/p HTTP/1.1");
+    assert_eq!(requests[3].request_line(), "GET /api/datacontracts/schema%3A1 HTTP/1.1");
+    assert_eq!(requests[3].authorization(), Some("Bearer fixture-token"));
 }
 
 #[test]
@@ -46,9 +46,9 @@ fn product_index_follows_the_public_link_and_keeps_discovering_products() {
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "first"}])).with_header("Link", r#"</api/dataproducts?p=1>; rel="next""#),
         Scripted::ok(&json!([{"id": "second"}])),
+        Scripted::ok(&json!([])),
         Scripted::ok(&json!({"id": "first", "kind": "DataProduct", "apiVersion": "v1.0.0"})),
         Scripted::ok(&json!({"id": "second", "kind": "DataProduct", "apiVersion": "v1.0.0"})),
-        Scripted::ok(&json!([])),
     ]);
     let bounds = ReadBounds::parse(5, 0x0001_0000).expect("positive bounds");
     let reader = Reader::new(
@@ -62,9 +62,9 @@ fn product_index_follows_the_public_link_and_keeps_discovering_products() {
     let requests = server.finish();
     assert_eq!(requests[0].request_line(), "GET /api/dataproducts?p=0 HTTP/1.1");
     assert_eq!(requests[1].request_line(), "GET /api/dataproducts?p=1 HTTP/1.1");
-    assert_eq!(requests[2].request_line(), "GET /api/dataproducts/first HTTP/1.1");
-    assert_eq!(requests[3].request_line(), "GET /api/dataproducts/second HTTP/1.1");
-    assert_eq!(requests[4].request_line(), "GET /api/datacontracts?p=0 HTTP/1.1");
+    assert_eq!(requests[2].request_line(), "GET /api/datacontracts?p=0 HTTP/1.1");
+    assert_eq!(requests[3].request_line(), "GET /api/dataproducts/first HTTP/1.1");
+    assert_eq!(requests[4].request_line(), "GET /api/dataproducts/second HTTP/1.1");
 }
 
 #[test]
@@ -82,15 +82,14 @@ fn contract_index_discovers_standalone_documents_and_deduplicates_linked_ids() {
     let second = contract("second");
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product"}])),
+        Scripted::ok(&json!([linked, standalone.clone()])).with_header("Link", r#"</api/datacontracts?p=1>; rel="next""#),
+        Scripted::ok(&json!([standalone, second])),
         Scripted::ok(&json!({
             "id": "product",
             "kind": "DataProduct",
             "apiVersion": "v1.0.0",
             "outputPorts": [{"name": "linked", "contractId": "linked"}]
         })),
-        Scripted::ok(&linked),
-        Scripted::ok(&json!([linked, standalone.clone()])).with_header("Link", r#"</api/datacontracts?p=1>; rel="next""#),
-        Scripted::ok(&json!([standalone, second])),
     ]);
     let bounds = ReadBounds::parse(5, 0x0001_0000).expect("positive bounds");
     let reader = Reader::new(
@@ -106,8 +105,9 @@ fn contract_index_discovers_standalone_documents_and_deduplicates_linked_ids() {
     assert!(snapshot.unreferenced_contracts().contains_key("standalone"));
     assert!(snapshot.unreferenced_contracts().contains_key("second"));
     let requests = server.finish();
-    assert_eq!(requests[3].request_line(), "GET /api/datacontracts?p=0 HTTP/1.1");
-    assert_eq!(requests[4].request_line(), "GET /api/datacontracts?p=1 HTTP/1.1");
+    assert_eq!(requests[1].request_line(), "GET /api/datacontracts?p=0 HTTP/1.1");
+    assert_eq!(requests[2].request_line(), "GET /api/datacontracts?p=1 HTTP/1.1");
+    assert_eq!(requests.len(), 4, "the linked contract came from the list: no request by ID");
 }
 
 #[test]
@@ -117,8 +117,8 @@ fn a_token_minted_at_another_origin_authorizes_every_read() {
     }))]);
     let api = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "p"}])),
-        Scripted::ok(&json!({"id": "p", "kind": "DataProduct", "apiVersion": "v1.0.0"})),
         Scripted::ok(&json!([])),
+        Scripted::ok(&json!({"id": "p", "kind": "DataProduct", "apiVersion": "v1.0.0"})),
     ]);
     let bounds = ReadBounds::parse(5, 0x0001_0000).expect("positive bounds");
     let grant = ClientCredentials::at(
@@ -163,7 +163,7 @@ fn a_refused_client_stops_the_read_before_any_api_request() {
         TokenSource::ClientCredentials(grant),
         bounds,
     );
-    let refused = reader.snapshot().err().expect("a refused client reads nothing");
+    let refused = reader.snapshot().expect_err("a refused client reads nothing");
     assert!(matches!(refused, ReadError::Credentials(_)), "{refused:?}");
     drop(identity.finish());
     assert!(api.finish().is_empty(), "the API was asked without a token");
@@ -172,3 +172,160 @@ fn a_refused_client_stops_the_read_before_any_api_request() {
 mod concepts;
 
 mod limits;
+
+fn full_contract(id: &str) -> serde_json::Value {
+    json!({"id": id, "kind": "DataContract", "apiVersion": "v3.1.0", "schema": [{"name": "orders"}]})
+}
+
+fn full_product(id: &str, contract: &str) -> serde_json::Value {
+    json!({"id": id, "kind": "DataProduct", "apiVersion": "v1.0.0", "outputPorts": [{"name": "orders", "contractId": contract}]})
+}
+
+fn reader_for(server: &FakeServer) -> Reader {
+    let bounds = ReadBounds::parse(5, 0x0001_0000).expect("positive bounds");
+    Reader::new(
+        Endpoint::parse(&server.endpoint()).expect("loopback endpoint"),
+        sutura_http_client::fixed(bounds, None),
+        TokenSource::fixed(Secret::new("fixture-token")).expect("a bearer value"),
+        bounds,
+    )
+}
+
+#[test]
+fn full_list_entries_are_read_without_a_request_per_item() {
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([full_product("a", "ca"), full_product("b", "cb")])),
+        Scripted::ok(&json!([full_contract("ca"), full_contract("cb")])),
+    ]);
+    let snapshot = reader_for(&server).snapshot().expect("the lists carry every document");
+    assert_eq!(snapshot.products().len(), 2);
+    assert_eq!(snapshot.contracts().len(), 2);
+    assert!(snapshot.unreferenced_contracts().is_empty());
+    let requests = server.finish();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.request_line().to_owned())
+            .collect::<Vec<_>>(),
+        ["GET /api/dataproducts?p=0 HTTP/1.1", "GET /api/datacontracts?p=0 HTTP/1.1"],
+        "two list requests and nothing by ID"
+    );
+}
+
+#[test]
+fn a_snapshot_from_lists_equals_a_snapshot_from_details() {
+    let products = [full_product("a", "ca"), full_product("b", "cb")];
+    let contracts = [full_contract("ca"), full_contract("cb"), full_contract("loose")];
+    let from_lists = FakeServer::start(vec![Scripted::ok(&json!(products)), Scripted::ok(&json!(contracts))]);
+    let listed = reader_for(&from_lists).snapshot().expect("list read");
+    drop(from_lists.finish());
+    let bare = FakeServer::start(vec![
+        Scripted::ok(&json!([{"id": "a"}, {"id": "b"}])),
+        Scripted::ok(&json!([{"id": "ca"}, {"id": "cb"}, full_contract("loose")])),
+        Scripted::ok(&products[0]),
+        Scripted::ok(&contracts[0]),
+        Scripted::ok(&products[1]),
+        Scripted::ok(&contracts[1]),
+    ]);
+    let detailed = reader_for(&bare).snapshot().expect("detail read");
+    assert_eq!(bare.finish().len(), 6);
+    assert_eq!(
+        format!("{listed:#?}"),
+        format!("{detailed:#?}"),
+        "the same snapshot either way"
+    );
+}
+
+#[test]
+fn a_bare_list_entry_is_still_fetched_by_id() {
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([full_product("a", "ca"), {"id": "b"}])),
+        Scripted::ok(&json!([full_contract("ca"), {"id": "cb"}])),
+        Scripted::ok(&full_product("b", "cb")),
+        Scripted::ok(&full_contract("cb")),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("bare entries fall back to their own documents");
+    assert_eq!(snapshot.products().len(), 2);
+    assert_eq!(snapshot.contracts().len(), 2);
+    let requests = server.finish();
+    assert_eq!(requests[2].request_line(), "GET /api/dataproducts/b HTTP/1.1");
+    assert_eq!(requests[3].request_line(), "GET /api/datacontracts/cb HTTP/1.1");
+}
+
+#[test]
+fn a_list_entry_is_held_to_the_same_specification_check_and_skipped() {
+    let mut legacy = full_contract("ca");
+    legacy["apiVersion"] = json!("v2.0.0");
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([full_product("a", "ca"), full_product("b", "cb")])),
+        Scripted::ok(&json!([legacy, full_contract("cb")])),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("one unsupported contract does not refuse the read");
+    assert_eq!(snapshot.products().len(), 2);
+    assert_eq!(snapshot.contracts().keys().map(String::as_str).collect::<Vec<_>>(), ["cb"]);
+    insta::assert_debug_snapshot!(skips(&snapshot), @r#"
+    [
+        (
+            "unsupported_contract",
+            "ca",
+            None,
+        ),
+    ]
+    "#);
+    assert_eq!(server.finish().len(), 2, "the refused contract was not fetched again");
+}
+
+#[test]
+fn a_product_that_fails_its_check_is_skipped_and_the_others_are_read() {
+    let mut legacy = full_product("old", "ca");
+    legacy["apiVersion"] = json!("v0.9.0");
+    let mut dps = full_product("dps", "ca");
+    dps["dataProductSpecification"] = json!("0.0.1");
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([legacy, dps, full_product("good", "cb")])),
+        Scripted::ok(&json!([full_contract("ca"), full_contract("cb")])),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("a bad product does not refuse the read");
+    assert_eq!(snapshot.products().iter().map(Product::id).collect::<Vec<_>>(), ["good"]);
+    insta::assert_debug_snapshot!(skips(&snapshot), @r#"
+    [
+        (
+            "legacy_product",
+            "dps",
+            None,
+        ),
+        (
+            "unsupported_product",
+            "old",
+            None,
+        ),
+    ]
+    "#);
+    assert_eq!(
+        snapshot
+            .unreferenced_contracts()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["ca"],
+        "a contract only a skipped product linked is listed as standalone metadata, with no route"
+    );
+    drop(server.finish());
+}
+
+type Offender = (&'static str, String, Option<String>);
+
+/// The retained offenders of a snapshot as `(reason code, owner, element)`.
+fn skips(snapshot: &Snapshot) -> Vec<Offender> {
+    snapshot
+        .skipped()
+        .offenders()
+        .map(|skip| (skip.reason().code(), skip.urn().to_owned(), skip.element().map(str::to_owned)))
+        .collect()
+}

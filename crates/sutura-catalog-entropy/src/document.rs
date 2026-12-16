@@ -89,7 +89,7 @@ pub struct CustomProperty {
 }
 
 /// A server selected from an output port and its referenced contract.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct ResolvedServer<'a> {
     kind: &'a str,
     fields: BTreeMap<&'a str, &'a Value>,
@@ -148,7 +148,7 @@ fn fields(values: &BTreeMap<String, Value>) -> impl Iterator<Item = (&str, &Valu
     values.iter().map(|(name, value)| (name.as_str(), value))
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
 pub enum SpecificationError {
     #[error("the marketplace returned legacy DPS; ODPS v1 is required")]
     LegacyProduct,
@@ -183,6 +183,11 @@ impl Product {
     pub const fn id(&self) -> &str {
         self.id.as_str()
     }
+    /// Whether a list entry names its specification, as a product's own document does. A bare
+    /// `{"id": ...}` entry does not, and is fetched by ID.
+    pub const fn carries_specification(&self) -> bool {
+        self.kind.is_some() && self.api_version.is_some()
+    }
     pub fn output_ports(&self) -> &[Port] {
         &self.output_ports
     }
@@ -208,6 +213,10 @@ impl Contract {
     }
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
+    }
+    /// Whether a list entry names its specification, as a contract's own document does.
+    pub const fn carries_specification(&self) -> bool {
+        self.kind.is_some() && self.api_version.is_some()
     }
     pub fn servers(&self) -> &[Server] {
         &self.servers

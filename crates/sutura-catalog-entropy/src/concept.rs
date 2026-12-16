@@ -6,7 +6,7 @@
 //! compile the one or let the other change who sees a model.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -191,6 +191,8 @@ pub struct Concepts {
     by_iri: BTreeMap<String, IriOwner>,
     ambiguous: usize,
     total: usize,
+    /// Keys listed more than once. A repeated key resolves to none of its copies.
+    withdrawn: BTreeSet<ConceptKey>,
 }
 
 impl Concepts {
@@ -201,6 +203,7 @@ impl Concepts {
             by_iri: BTreeMap::new(),
             ambiguous: 0,
             total: 0,
+            withdrawn: BTreeSet::new(),
         }
     }
 
@@ -221,11 +224,16 @@ impl Concepts {
         if concept.id.is_empty() || concept.id.chars().any(char::is_control) {
             return Err(ConceptError::Id);
         }
+        let key = (namespace.to_owned(), concept.id.clone());
+        if self.withdrawn.contains(&key) {
+            return Err(ConceptError::Repeated);
+        }
         if self
             .by_key
             .get(namespace)
             .is_some_and(|in_namespace| in_namespace.contains_key(&concept.id))
         {
+            self.withdraw(key);
             return Err(ConceptError::Repeated);
         }
         if let Some(iri) = concept.iri.as_deref().filter(|iri| !iri.is_empty()) {
@@ -252,6 +260,22 @@ impl Concepts {
         }
         self.total += 1;
         Ok(())
+    }
+
+    /// Removes a concept listed twice, with the IRI it alone owned, so that no copy resolves.
+    fn withdraw(&mut self, key: ConceptKey) {
+        let (namespace, id) = &key;
+        if let Some(in_namespace) = self.by_key.get_mut(namespace)
+            && let Some(removed) = in_namespace.remove(id)
+        {
+            self.total -= 1;
+            if let Some(iri) = removed.iri.as_deref()
+                && matches!(self.by_iri.get(iri), Some(IriOwner::One(owner)) if *owner == key)
+            {
+                self.by_iri.remove(iri);
+            }
+        }
+        self.withdrawn.insert(key);
     }
 
     /// The concept a link URL names: a listed concept's exact IRI, else a URL beneath the link base

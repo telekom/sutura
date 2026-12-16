@@ -7,6 +7,7 @@ use sutura_domain::model::{ColumnName, IdentifierDialect, MetricName, ModelName}
 
 use crate::catalog::CatalogError;
 use crate::document::Contract;
+use crate::report::{Report, SkipReason};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,27 +16,47 @@ struct Entry {
     definition: serde_json::Value,
 }
 
+/// The certified metrics a contract declares, each under every check the decoder holds it to. A metric
+/// that is malformed, names a model outside the contract or is refused by the decoder is skipped and
+/// counted against `contract_id`; the contract's other metrics stay. A property that is repeated or not
+/// a list names no metric safely, so it yields none.
 pub(crate) fn certified(
     contract: &Contract,
+    contract_id: &str,
     property: &str,
     audience: &Audience,
     models: &BTreeMap<String, IdentifierDialect>,
-) -> Result<Vec<Metric>, CatalogError> {
+    report: &mut Report,
+) -> Vec<Metric> {
     let mut properties = contract
         .custom_properties()
         .iter()
         .filter(|entry| entry.property() == property);
     let Some(value) = properties.next() else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     if properties.next().is_some() {
-        return Err(CatalogError::MetricDocument);
+        report.skip(SkipReason::InvalidMetric, contract_id, None);
+        return Vec::new();
     }
-    let entries: Vec<Entry> = serde_json::from_value(value.value().clone()).map_err(|_cause| CatalogError::MetricDocument)?;
-    entries
-        .into_iter()
-        .map(|entry| from_definition(entry.name, &entry.definition, audience, models))
-        .collect()
+    let Some(listed) = value.value().as_array() else {
+        report.skip(SkipReason::InvalidMetric, contract_id, None);
+        return Vec::new();
+    };
+    let mut metrics = Vec::with_capacity(listed.len());
+    for raw in listed {
+        let Ok(entry) = Entry::deserialize(raw) else {
+            report.skip(SkipReason::InvalidMetric, contract_id, None);
+            continue;
+        };
+        let name = entry.name.as_str().to_owned();
+        match from_definition(entry.name, &entry.definition, audience, models) {
+            Ok(metric) => metrics.push(metric),
+            Err(CatalogError::MetricModel) => report.skip(SkipReason::MetricModel, contract_id, Some(&name)),
+            Err(_cause) => report.skip(SkipReason::InvalidMetric, contract_id, Some(&name)),
+        }
+    }
+    metrics
 }
 
 /// A certified metric from its definition document, under every check a contract-authored one gets.

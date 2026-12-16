@@ -64,12 +64,11 @@ fn marketplace(contract_servers: &[Value], physical_name: Option<&str>, product_
         "servers": contract_servers,
         "schema": [schema]
     });
-    let mut answers = vec![Scripted::ok(&json!([{"id": "product-1"}])), Scripted::ok(&product)];
-    if product_linked {
-        answers.push(Scripted::ok(&contract));
-    }
-    answers.push(Scripted::ok(&json!([contract])));
-    FakeServer::start(answers)
+    FakeServer::start(vec![
+        Scripted::ok(&json!([{"id": "product-1"}])),
+        Scripted::ok(&json!([contract])),
+        Scripted::ok(&product),
+    ])
 }
 
 fn discovered(catalog: &EntropyCatalog) {
@@ -94,7 +93,7 @@ fn a_contract_without_a_server_is_discovered_without_a_source_binding() {
     let status = catalog.load_status();
     assert_eq!(status.total(), 1);
     assert_eq!(status.counts().get("missing_server"), Some(&1));
-    assert_eq!(server.finish().len(), 4);
+    assert_eq!(server.finish().len(), 3);
 }
 
 #[test]
@@ -111,7 +110,7 @@ fn a_contract_with_no_matching_source_is_discovered_and_counted_once() {
     let status = catalog.load_status();
     assert_eq!(status.total(), 1);
     assert_eq!(status.counts().get("unbound_server"), Some(&1));
-    assert_eq!(server.finish().len(), 4);
+    assert_eq!(server.finish().len(), 3);
 }
 
 #[test]
@@ -135,7 +134,7 @@ fn an_unusable_physical_table_is_discovered_but_not_bound_to_a_source() {
     let status = catalog.load_status();
     assert_eq!(status.total(), 1);
     assert_eq!(status.counts().get("unusable_physical_model"), Some(&1));
-    assert_eq!(server.finish().len(), 4);
+    assert_eq!(server.finish().len(), 3);
 }
 
 #[test]
@@ -158,18 +157,18 @@ fn a_standalone_contract_is_discovered_as_metadata_without_using_its_server() {
 fn a_product_port_without_a_contract_is_counted_and_does_not_hide_other_catalog_models() {
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
-        Scripted::ok(&json!({
-            "id": "product-1",
-            "kind": "DataProduct",
-            "apiVersion": "v1.0.0",
-            "outputPorts": [{"name": "unlinked", "type": "postgres"}]
-        })),
         Scripted::ok(&json!([{
             "id": "standalone",
             "kind": "DataContract",
             "apiVersion": "v3.1.0",
             "schema": [{"name": "orders", "properties": [{"name": "order_id", "physicalType": "integer"}]}]
         }])),
+        Scripted::ok(&json!({
+            "id": "product-1",
+            "kind": "DataProduct",
+            "apiVersion": "v1.0.0",
+            "outputPorts": [{"name": "unlinked", "type": "postgres"}]
+        })),
     ]);
     let catalog = catalog(&server, Vec::new());
 
@@ -186,5 +185,7 @@ mod binding;
 mod concepts;
 
 mod definitions;
+
+mod degrade;
 
 mod search;
