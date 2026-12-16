@@ -81,7 +81,10 @@ does not make a physical name queryable, and it does not certify a metric.
 **`describe_catalog` takes two optional, mutually exclusive arguments, `model` and `metric`**, on
 the agent tool and on `GET /v1/catalog` alike. `model` is the same identifier the physical schema
 prints as `model <name>`; given one, the answer narrows to that model's own metrics (and, where
-physical schema is on, that model's own columns and relationships) and nothing else. `metric` is
+physical schema is on, that model's own columns and relationships) and nothing else - except that
+`GET /v1/catalog` also returns a model that is not metadata-only's description, tags and glossary
+terms as `model_metadata`, with or without physical schema, where the agent tool returns them only
+with it. `metric` is
 one metric's own name; given one, the answer narrows to exactly that metric's own entry instead,
 emitted whole - the way to read back a single metric a byte-bounded listing below named but left
 out. A name that parses but names nothing the caller may see, for either argument - unknown or real
@@ -95,8 +98,9 @@ the fixed parts first (the notice, the catalog's own knowledge - counted once pe
 tool's result, since its structured and its text half both carry that knowledge independently -
 the operator's instructions, and the provenance trailer), then whatever remains goes to the metrics
 pool, then whatever the metrics pool did not spend goes to the physical-schema pool (relationships
-counted there too). `GET /v1/catalog` carries no physical schema at all, so it has nothing to spend
-on that last pool, but it IS held to the same budget on its metrics. **Metric descriptions and their
+counted there too). `GET /v1/catalog` carries no physical schema at all, so it has no such pool; the
+last pool it spends is a queried model's `model_metadata`, after the metrics, from what they leave. It
+is held to the same budget on its metrics. **Metric descriptions and their
 `allowed_values` ARE counted** against this budget: they are the part of the metrics pool a widely
 authored catalog can make large, so leaving them uncounted would defeat the bound's own point.
 
