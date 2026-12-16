@@ -46,7 +46,9 @@ use url::Url;
 
 use super::{Authority, listening, roomy, served, servers};
 use crate::combine::across::{lost, relayed};
-use crate::combine::tests::{UNBOUNDED, batches_of, combined, combiner, fact_linked, fan_in_plan, leaf, link, sum_plan, typed};
+use crate::combine::tests::{
+    UNBOUNDED, batches_of, combined, combiner, deadline, fact_linked, fan_in_plan, leaf, link, sum_plan, typed,
+};
 use crate::combine::{CombineError, DataFusionCombiner, Nodes, PartitionReader, SplitScan, StreamBound};
 
 /// Each partition's link value, by its index: partition `j` holds the one row of `c{links[j]}`.
@@ -242,7 +244,7 @@ fn granting(combiner: &DataFusionCombiner, links: Links) -> (Answer, usize) {
         caller: caller(),
         read_here: AtomicUsize::new(0),
     };
-    let answer = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED);
+    let answer = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED, deadline());
     (answer, runner.read_here.into_inner())
 }
 
@@ -388,7 +390,7 @@ fn a_granted_lookup_whose_link_repeats_is_refused_though_no_fact_row_joins_it() 
     let nodes = planning(&servers, &authority, both_readers(&geo)).reading(source("geo"), both_readers(&geo));
     let combiner = DataFusionCombiner::across(nodes).expect("a combiner builds");
 
-    let answer = combiner.execute(combiner.plan(&sum_plan(true)), &NoFactRow, UNBOUNDED);
+    let answer = combiner.execute(combiner.plan(&sum_plan(true)), &NoFactRow, UNBOUNDED, deadline());
 
     assert!(
         matches!(answer, Err(ExecuteError::Combine(CombineError::AmbiguousLink))),
@@ -486,7 +488,7 @@ fn a_granted_lookup_no_node_is_declared_as_reading_is_refused_before_an_earlier_
     let nodes = planning(&servers, &authority, both_readers(&crm)).reading(source("crm"), both_readers(&crm));
     let combiner = DataFusionCombiner::across(nodes).expect("a combiner builds");
 
-    let answer = combiner.execute(combiner.plan(&fan_in_plan()), &GrantingTwo, UNBOUNDED);
+    let answer = combiner.execute(combiner.plan(&fan_in_plan()), &GrantingTwo, UNBOUNDED, deadline());
 
     assert!(
         matches!(
@@ -776,6 +778,7 @@ use tonic::transport::Server;
 use super::Tls;
 
 mod ends;
+mod stalled;
 mod tokens;
 use ends::EndPeer;
 use tokens::{Handed, ReadsWithTokens};
@@ -923,7 +926,7 @@ fn a_granted_lookup_read_with_the_callers_token_hands_it_to_each_partition_read_
         schema: Arc::clone(whole(DISTINCT).schema()),
     };
 
-    let answer = combiner.execute(combiner.plan(&sum_plan(true)), &runner, UNBOUNDED);
+    let answer = combiner.execute(combiner.plan(&sum_plan(true)), &runner, UNBOUNDED, deadline());
 
     answer.expect("a granted lookup read with the caller's token answered");
     let handed: Vec<_> = geo.iter().flat_map(|peer| peer.handed.lock().clone()).collect();
@@ -977,7 +980,7 @@ fn a_reading_worker_hands_its_reader_the_end_of_the_grant_it_admitted_the_token_
         schema: Arc::clone(whole(DISTINCT).schema()),
     };
 
-    let answer = combiner.execute(combiner.plan(&sum_plan(true)), &runner, UNBOUNDED);
+    let answer = combiner.execute(combiner.plan(&sum_plan(true)), &runner, UNBOUNDED, deadline());
 
     answer.expect("a granted lookup read with the caller's token answered");
     let an_hour = Duration::from_secs(3600);

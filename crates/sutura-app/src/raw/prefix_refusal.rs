@@ -16,6 +16,7 @@ use sutura_domain::plan::{
 };
 use sutura_domain::raw::{RawOutcome, RawRefusalReason, RawStatement};
 use sutura_domain::warehouse::ResultBatches;
+use sutura_domain::warehouse::deadline::Deadline;
 
 use super::{RunSqlScope, answer_sql};
 use crate::tests::{asked_by_a_person, shared, source, test_deadline};
@@ -31,7 +32,13 @@ struct RefusingPrefixedCombiner;
 impl FederationCombiner for RefusingPrefixedCombiner {
     type Error = NothingCombined;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         Err(NothingCombined)
     }
 

@@ -13,7 +13,7 @@ use sutura_domain::warehouse::{ResultBatches, Value};
 
 use crate::combine::CombineError;
 
-use super::fixtures::{UNBOUNDED, combined, combiner, fact, fact_row, lookup, sum_plan};
+use super::fixtures::{UNBOUNDED, combined, combiner, deadline, fact, fact_row, lookup, sum_plan};
 
 /// Why a fake leg or partition did not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +101,7 @@ fn every_partition_of_a_split_lookup_leg_is_read_once_and_answers_as_the_whole_l
     let combiner = combiner();
 
     let answered = combiner
-        .execute(combiner.plan(&plan), &runner, UNBOUNDED)
+        .execute(combiner.plan(&plan), &runner, UNBOUNDED, deadline())
         .expect("a split lookup leg answers")
         .to_rows()
         .expect("a combined answer decodes");
@@ -122,7 +122,7 @@ fn a_partition_that_does_not_read_is_the_lookup_legs_error() {
     let runner = SplitRunner::new(three_rows(), both(), vec![Ok(north()), Err(Fault::Unread), Ok(south())]);
     let combiner = combiner();
 
-    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED);
+    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED, deadline());
 
     assert!(
         matches!(answered, Err(ExecuteError::Leg(Fault::Unread))),
@@ -137,7 +137,7 @@ fn a_partition_error_is_not_retried_as_the_whole_leg() {
     let runner = SplitRunner::new(three_rows(), both(), vec![Ok(north()), Err(Fault::OverBound)]);
     let combiner = combiner();
 
-    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED);
+    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED, deadline());
 
     assert!(
         matches!(answered, Err(ExecuteError::Leg(Fault::OverBound))),
@@ -156,7 +156,7 @@ fn a_link_value_two_partitions_both_carry_is_refused_as_ambiguous() {
     let runner = SplitRunner::new(three_rows(), both(), vec![Ok(north()), Ok(north())]);
     let combiner = combiner();
 
-    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED);
+    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED, deadline());
 
     assert!(
         matches!(answered, Err(ExecuteError::Combine(CombineError::AmbiguousLink))),
@@ -170,7 +170,7 @@ fn a_split_into_no_partitions_is_refused_as_miswired_not_combined() {
     let runner = SplitRunner::new(three_rows(), both(), Vec::new());
     let combiner = combiner();
 
-    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED);
+    let answered = combiner.execute(combiner.plan(&plan), &runner, UNBOUNDED, deadline());
 
     assert!(
         matches!(answered, Err(ExecuteError::Miswired(LegsMiswired::NoPartition))),

@@ -108,7 +108,13 @@ impl Combiner {
 impl FederationCombiner for Combiner {
     type Error = core::fmt::Error;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         Err(core::fmt::Error)
     }
 

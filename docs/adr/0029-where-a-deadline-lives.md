@@ -201,9 +201,8 @@ in the audit record's leg entries and not in the caller's sentence.
 `DataFusion` plan over batches already in memory now - `sutura_domain::plan::FederationCombiner`,
 implemented in `sutura-exec-datafusion` - bounded by the working-set ceiling and not by time. The
 last thing the deadline bounds is the last leg; a combine that outruns the reply margin surfaces as
-the transport's `408`. Stated rather than closed: the port's signature carries no `Deadline`, so
-there is nowhere for a caller to hand one over, and the combiner's own `block_on` has no timeout
-around it. **Closing it is the same change the adapters' own deadlines were** - a
+the transport's `408`. Stated rather than closed: the port's signature carried no `Deadline`, so
+there was nowhere for a caller to hand one over (the eighth amendment gives it one). **Closing it is the same change the adapters' own deadlines were** - a
 `tokio::time::timeout` around the combine, which the engine's `Warehouse::execute` already does for a
 leg - and it is not made here.
 
@@ -421,3 +420,26 @@ margin existed, only later. The margin narrows the window; it does not add an in
 `a_policy_search_leg_past_its_deadline_reaches_the_caller_by_name_ahead_of_the_408`, proving the
 named refusal is what a caller sees ahead of the transport's `408` under a slow adapter over the
 real transport.
+
+## Eighth amendment, 2026-12-16: the combiner port carries the deadline
+
+`FederationCombiner::{combine, execute}` and `DrillAcrossCombiner::{merge, execute_across}` take the
+request's `Deadline` by value, and `sutura_app::federated` hands them the same one every leg ran
+under. The only implementor, `sutura-exec-datafusion`, uses it where the combine waits: physical
+planning and the completion barrier of a combine across nodes run to what is left of it, in place of
+a fixed cap of the operation's own that could refuse a correct answer the caller still had time for
+or outlive the request.
+
+Running out is `RefusalReason::DeadlineExceeded` naming the request budget, through the port
+predicate `FederationCombiner::deadline_exceeded`: a deadline already spent when the combine
+starts (with `distributed` built), one that runs out during planning, and an engine or stream failure seen once it is spent,
+because the barrier's own timeout reaches the stream as an engine error.
+
+**What this does not close.** A combine on one node is still bounded by memory and not by time, and
+a native worker read already running can outlive the deadline. An engine failure is read against the
+clock after it arrives, so one that arrives first for another reason keeps that reason. The barrier
+keeps one cap of its own, `STALLED` (30 s of silence while it waits for a native read that outlived
+its stream), which can refuse a correct answer the caller had time for. The predicate defaults to
+`false`: an implementor that waits and keeps the default answers a spent deadline as an internal
+failure. Held by `receipts/tests.rs`, `combine/tests/refusals.rs`,
+`combine/tests/across/served_split/stalled.rs` and `federated/tests/combine_deadline_test.rs`.

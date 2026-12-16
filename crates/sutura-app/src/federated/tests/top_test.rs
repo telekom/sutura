@@ -8,6 +8,7 @@
 //! file rather than fail loud.
 
 use super::*;
+use sutura_domain::warehouse::deadline::Deadline;
 
 /// `federated_plan()` asking for its top one group by the metric.
 pub(super) fn top_one_plan() -> sutura_domain::plan::FederatedPlan {
@@ -147,6 +148,7 @@ impl sutura_domain::plan::FederationCombiner for Combined {
         _plan: &sutura_domain::plan::FederatedPlan,
         _legs: sutura_domain::plan::federated::Legs<'_>,
         _working_set_bytes: u64,
+        _deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
         Ok(self.0.clone())
     }

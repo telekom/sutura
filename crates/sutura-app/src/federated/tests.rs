@@ -332,6 +332,11 @@ mod charged_leg_test;
 #[cfg(test)]
 mod across_test;
 
+/// The deadline a combine runs under and the refusal a combine that ran out of it is, split out for
+/// the same `max-lines` reason.
+#[cfg(test)]
+mod combine_deadline_test;
+
 #[test]
 fn a_federated_fact_preflight_refusal_is_not_a_partial_answer() {
     let shared = shared();

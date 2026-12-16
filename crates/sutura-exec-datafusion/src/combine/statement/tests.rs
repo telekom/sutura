@@ -683,3 +683,13 @@ mod bounds;
 mod logged;
 #[cfg(test)]
 mod scan_only;
+
+/// The local part's own refusal for a spent deadline reaches the caller as the deadline: `within`
+/// polls the work before its timer, so that refusal can arrive before the timeout does.
+#[test]
+fn a_local_part_that_ran_out_of_the_deadline_is_the_deadline_and_not_an_unplanned_statement() {
+    let stopped: StatementStopped<()> = super::local_stop(crate::combine::CombineError::DeadlineExceeded);
+    assert!(matches!(stopped, StatementStopped::DeadlineExceeded), "{stopped:?}");
+    let exhausted: StatementStopped<()> = super::local_stop(crate::combine::CombineError::Exhausted { ceiling_bytes: 1 });
+    assert!(matches!(exhausted, StatementStopped::AnswerTooLarge), "{exhausted:?}");
+}

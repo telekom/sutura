@@ -208,11 +208,12 @@ where
     // **The combine.** The row cap applies to the ANSWER and not to a leg - a leg carries none - and
     // a leg's refusal wins over a combine failure; see [`settled`].
     let runner = LegsAtTheirSources::<W, B, C>::new(charged, warehouses, (&credentials, &labels), deadline);
-    let executed = combiner.execute(cut, &runner, working_set_bytes);
+    let executed = combiner.execute(cut, &runner, working_set_bytes, deadline);
     let mut assembled = match settled::<W, B, C>(
         combiner,
         &credentials,
         executed,
+        deadline,
         ceilings.federated(),
         governed::split_source(plan),
     ) {
@@ -336,7 +337,8 @@ where
 
 /// What a combine produced, or the answer a failure of it is.
 ///
-/// A leg's refusal wins over a combine failure, and a combine failure is a refusal whenever
+/// A leg's refusal wins over a combine failure, a combine that ran out of `deadline` is
+/// [`crate::deadline_exceeded`] naming its budget, and any other combine failure is a refusal whenever
 /// [`governed::refusal_split`] reads one off it under `ceiling`, naming `split` for a leg a reading
 /// node did not certify.
 ///
@@ -347,6 +349,7 @@ fn settled<W, B, C>(
     combiner: &C,
     credentials: &BoundToTheRequest,
     executed: Ran<W, B, C>,
+    deadline: Deadline,
     ceiling: FederatedRowCeiling,
     split: Option<&SourceName>,
 ) -> Settled<W, B, C>
@@ -374,6 +377,12 @@ where
         }
         Err(ExecuteError::Combine(cause)) => cause,
     };
+    if combiner.deadline_exceeded(&cause) {
+        return Err(Box::new(Ok(Answered::refused(
+            credentials,
+            crate::deadline_exceeded(deadline),
+        ))));
+    }
     Err(Box::new(
         governed::refusal_split(combiner, &cause, ceiling, split).map_or_else(
             || Err(ServiceError::Combine { cause }),

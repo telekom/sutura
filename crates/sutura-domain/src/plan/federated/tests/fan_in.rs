@@ -15,6 +15,15 @@ use crate::plan::{
 };
 use crate::warehouse::ResultBatches;
 use crate::warehouse::arrow::of_rows;
+use crate::warehouse::deadline::{Budget, Deadline};
+
+/// A deadline no test here comes near: none of them is about time.
+fn deadline() -> Deadline {
+    Deadline::opened_at(
+        std::time::Instant::now(),
+        Budget::parse(std::time::Duration::from_secs(60)).expect("sixty seconds is a budget"),
+    )
+}
 
 fn link(leg: usize) -> PlanKey {
     PlanKey::new(
@@ -298,7 +307,7 @@ fn each_lookup_leg_that_does_not_answer_ends_the_answer_with_no_rows() {
     for lookup in plan.lookups().legs() {
         let runner = FailingOne { failing: lookup.leg() };
         let combiner = RefusingCombiner;
-        let outcome = combiner.execute(combiner.plan(&plan), &runner, 1 << 20);
+        let outcome = combiner.execute(combiner.plan(&plan), &runner, 1 << 20, deadline());
         match outcome {
             Err(ExecuteError::Leg(source)) => assert_eq!(source, lookup.leg().source().as_str()),
             other => panic!("a lookup leg on {} did not answer, got {other:?}", lookup.leg().source()),

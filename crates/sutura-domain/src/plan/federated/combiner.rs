@@ -44,6 +44,7 @@ use crate::plan::federated::{FederatedAnswerRefusal, FederatedPlan, LegSide, Loo
 use crate::plan::leg::LegPlan;
 use crate::plan::split::{Granted, PartitionReader};
 use crate::warehouse::ResultBatches;
+use crate::warehouse::deadline::Deadline;
 
 mod statement;
 pub use statement::{
@@ -340,7 +341,7 @@ pub enum ExecuteError<L, C> {
     Leg(L),
     /// The leg results did not stand for the plan's legs: this workspace's own defect.
     Miswired(LegsMiswired),
-    /// The combine failed, which [`FederationCombiner`]'s eight predicates classify.
+    /// The combine failed, which [`FederationCombiner`]'s nine predicates classify.
     Combine(C),
 }
 
@@ -427,7 +428,7 @@ pub type Executed<R, C> = Result<ResultBatches, ExecuteError<<R as LegRunner>::E
 /// An adapter never calls another adapter and this does not change that: the combine is called from
 /// the application, above every adapter, exactly where `FederatedPlan::combine` was called from.
 ///
-/// # Every method but the cut's two, the demand and the relayed row ceiling is required, and that is the mechanism
+/// # Every method but the cut's two, the demand and the defaulted predicates is required, and that is the mechanism
 ///
 /// [`Warehouse`](crate::warehouse::Warehouse) defaults its four classifying predicates, because an
 /// adapter with no memory pool has an honest `None` to give. A combiner does not: there is one
@@ -446,9 +447,11 @@ pub type Executed<R, C> = Result<ResultBatches, ExecuteError<<R as LegRunner>::E
 /// answers a stage another node refused over the federated row ceiling as the `503` a dead data
 /// system produces - nothing but review sees that either. [`Self::leg_not_certified`] and
 /// [`Self::partition_did_not_fit`] default to `false` and [`Self::no_reading_node`] to `None` for the
-/// same reason, and with the same limit.
+/// same reason, and with the same limit. [`Self::deadline_exceeded`] defaults to `false`:
+/// **the limit:** a combiner that waits and inherits it answers a spent deadline as an internal
+/// failure rather than a deadline refusal - nothing but review sees that.
 ///
-/// # What the domain may ask about an implementor's error, and why it is eight predicates
+/// # What the domain may ask about an implementor's error, and why it is nine predicates
 ///
 /// `Self::Error` is the implementor's own type, so nothing above this port can tell *the pool would
 /// not grow* from *the plan would not build*. The questions split the same way the query path's
@@ -485,7 +488,11 @@ pub type Executed<R, C> = Result<ResultBatches, ExecuteError<<R as LegRunner>::E
 ///   reads - [`RefusalReason::SourceUnavailable`](crate::query::RefusalReason::SourceUnavailable),
 ///   naming that source.
 ///
-/// All eight are predicates rather than conversions, for the reason
+/// * [`Self::deadline_exceeded`] is the caller's deadline passing during the combine -
+///   [`RefusalReason::DeadlineExceeded`](crate::query::RefusalReason::DeadlineExceeded), as a leg
+///   that ran out of time is.
+///
+/// All nine are predicates rather than conversions, for the reason
 /// [`Warehouse::working_set_exhausted`](crate::warehouse::Warehouse::working_set_exhausted) gives:
 /// an implementor that could return a [`RefusalReason`](crate::query::RefusalReason) could mint any
 /// of them from a failure of its own. Everything else leaves as the implementor's typed error and
@@ -514,10 +521,23 @@ pub trait FederationCombiner {
     /// answer** - the bound is the reason a two-source question is executable at all, so a combiner
     /// that quietly ignored it would be an overstated control rather than a missing one.
     ///
+    /// `deadline` is the served question's own, the one every leg already ran under. An implementor
+    /// that waits on a node or a task bounds the wait by what is left of it, and answers a deadline
+    /// that is spent - before it starts or by the time a failure is seen - as
+    /// [`Self::deadline_exceeded`], never as a cap of its own that could outlive the request. **The
+    /// limit:** a combine on one node is bounded by memory and not by time, and nothing here
+    /// interrupts a native read already running.
+    ///
     /// # Errors
     ///
-    /// [`Self::Error`], which the eight predicates below classify.
-    fn combine(&self, plan: &FederatedPlan, legs: Legs<'_>, working_set_bytes: u64) -> Result<ResultBatches, Self::Error>;
+    /// [`Self::Error`], which the nine predicates below classify.
+    fn combine(
+        &self,
+        plan: &FederatedPlan,
+        legs: Legs<'_>,
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error>;
 
     /// Was this failure the working-set ceiling refusing a reservation, and what was the ceiling?
     ///
@@ -538,6 +558,16 @@ pub trait FederationCombiner {
     ///
     /// `None` is every other failure. Required rather than defaulted - see the trait's own header.
     fn workers_not_ready(&self, error: &Self::Error) -> Option<WorkersShort>;
+
+    /// Was this failure the caller's deadline passing while the combine waited?
+    ///
+    /// `true` is answered as [`RefusalReason::DeadlineExceeded`](crate::query::RefusalReason::DeadlineExceeded)
+    /// naming the budget of the deadline `combine` was handed, which this node holds, so the
+    /// combiner has no number to carry. `false` is every other failure. Defaulted - see the trait's
+    /// own header for the limit.
+    fn deadline_exceeded(&self, _error: &Self::Error) -> bool {
+        false
+    }
 
     /// Was this failure a node the combine was planned onto that could not be reached?
     ///
@@ -604,7 +634,7 @@ pub trait FederationCombiner {
     /// # Errors
     ///
     /// [`ExecuteError`].
-    fn execute<R>(&self, cut: Cut<'_>, runner: &R, working_set_bytes: u64) -> Executed<R, Self>
+    fn execute<R>(&self, cut: Cut<'_>, runner: &R, working_set_bytes: u64, deadline: Deadline) -> Executed<R, Self>
     where
         R: LegRunner + Sync,
         R::Error: Send,
@@ -662,7 +692,9 @@ pub trait FederationCombiner {
             second_fact: second_fact.as_ref(),
             lookups,
         };
-        let mut combined = self.combine(plan, legs, working_set_bytes).map_err(ExecuteError::Combine)?;
+        let mut combined = self
+            .combine(plan, legs, working_set_bytes, deadline)
+            .map_err(ExecuteError::Combine)?;
         let local = combined.take_executions();
         let mut executions = fact.take_executions();
         if let Some(second) = &mut second_fact {
@@ -721,7 +753,13 @@ pub struct NothingCombined;
 impl FederationCombiner for RefusingCombiner {
     type Error = NothingCombined;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         Err(NothingCombined)
     }
 

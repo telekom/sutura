@@ -102,7 +102,8 @@ tonic = { workspace = true }
 # the graph via `adbc_driver_manager` (`sutura-exec-bigquery`'s own dev-dependencies), so this is a
 # new edge, not a new crate.
 regex = { workspace = true }
-tokio = { workspace = true, features = ["net"] }
+# `test-util` for `combine::across::receipts::tests`, which pauses the clock to run a 36 s wait in no time.
+tokio = { workspace = true, features = ["net", "test-util"] }
 # The node authorities those nodes' certificates are signed by.
 rcgen = { workspace = true }
 # The body a counting layer wraps, to read the length a call's first gRPC message declares

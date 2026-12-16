@@ -5,6 +5,7 @@ use sutura_domain::plan::WorkersShort;
 use sutura_domain::plan::federated::{FederatedAnswerRefusal, FederatedPlan, FederationCombiner, Legs};
 use sutura_domain::query::RefusalReason;
 use sutura_domain::warehouse::ResultBatches;
+use sutura_domain::warehouse::deadline::Deadline;
 
 use super::refusal;
 
@@ -16,7 +17,13 @@ struct Lost {
 impl FederationCombiner for Lost {
     type Error = core::fmt::Error;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         Err(core::fmt::Error)
     }
 

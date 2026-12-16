@@ -278,19 +278,27 @@ where
             .execute_logical_plan(plan)
             .await
             .map_err(|cause| CombineError::Execute { cause })?;
-        collected(frame, question.working_set_bytes(), working_set).await
+        collected(frame, question.working_set_bytes(), working_set, question.deadline()).await
     })
     .ok_or(StatementStopped::DeadlineExceeded)?;
-    let answered = match local {
-        Ok(answered) => answered,
-        Err(CombineError::Exhausted { .. }) => return Err(StatementStopped::AnswerTooLarge),
-        Err(cause) => return Err(unplanned("the local part did not run", &cause)),
-    };
+    let answered = local.map_err(local_stop)?;
     let (columns, rows) = answered
         .to_rows()
         .map_err(|cause| unplanned("the answer did not read as rows", &cause))?
         .into_parts();
     Ok(RawRows::of(columns, rows))
+}
+
+/// Why the local part of a statement did not answer.
+///
+/// A failure seen once the caller's deadline was spent is the deadline, and not a plan that did not
+/// run: `within` polls the work before its timer, so the work's own refusal can arrive first.
+fn local_stop<S>(cause: CombineError) -> StatementStopped<S> {
+    match cause {
+        CombineError::Exhausted { .. } => StatementStopped::AnswerTooLarge,
+        CombineError::DeadlineExceeded => StatementStopped::DeadlineExceeded,
+        cause => unplanned("the local part did not run", &cause),
+    }
 }
 
 /// The statement's rows, or why it got none.

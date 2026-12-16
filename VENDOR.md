@@ -65,8 +65,9 @@ channel. One terminal task message carries bounded opaque receipts; the query-ow
 checks identity, duplication, missing completion and aggregate bounds before successful EOF. The
 head stream is dropped before cancellation and draining; the original non-opt-in shutdown order
 is retained. The worker hook receives the actual final plan, or the base plan when no task ran,
-and must finalize every started native read before returning. Its bounds are a capture-operation
-limit, not a caller deadline, and receipts disclose execution rather than attest a peer.
+and must finalize every started native read before returning. Its completion deadline is the caller's
+own, handed through the combiner port, and the capture's `STALLED` silence bound is a fixed cap of
+its own; receipts disclose execution rather than attest a peer.
 
 The schema change belongs to the pinned upstream `codegen` generator; generated Rust must come
 from it, never a hand-written delta. Its generator manifest is not transitively locked by the

@@ -683,7 +683,11 @@ fn a_dimension_named_like_the_remote_join_column_still_answers() {
     );
     let results = [fact, lookup];
     let legs = sutura_domain::plan::Legs::assign(&plan, &results).expect("one result per leg, in plan order");
-    let answer = sutura_domain::plan::FederationCombiner::combine(&combiner, &plan, legs, 1 << 20)
+    let deadline = sutura_domain::warehouse::deadline::Deadline::opened_at(
+        std::time::Instant::now(),
+        sutura_domain::warehouse::deadline::Budget::parse(std::time::Duration::from_secs(60)).expect("a budget"),
+    );
+    let answer = sutura_domain::plan::FederationCombiner::combine(&combiner, &plan, legs, 1 << 20, deadline)
         .expect("a question whose dimension is named like the remote join column still combines")
         .to_rows()
         .expect("the combined answer decodes");

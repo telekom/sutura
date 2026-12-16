@@ -468,7 +468,7 @@ where
         .collect::<Result<Vec<_>, _>>()?;
     let legs = Legs::assign(plan, &results).expect("one result per leg of the plan, in its order");
     combiner
-        .combine(plan, legs, WORKING_SET_BYTES)
+        .combine(plan, legs, WORKING_SET_BYTES, corpus::deadline())
         .map_err(|cause| not_answered(Stage::Combine(cause)))?
         .to_rows()
         .map_err(|cause| Fault::Unreadable {

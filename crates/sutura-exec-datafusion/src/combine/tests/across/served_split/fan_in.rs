@@ -20,6 +20,7 @@ use super::{
     Answer, Asked, Authority, FixtureReader, NULL, Peer, TIME_BUCKET_LABEL, UNBOUNDED, batches_of, both_readers, caller, grant,
     label, leaf, linked, listening, planning, roomy, served, servers, source, text,
 };
+use crate::combine::tests::deadline;
 use crate::combine::{DataFusionCombiner, Nodes, PartitionReader};
 use tokio::runtime::Runtime;
 
@@ -91,7 +92,7 @@ pub(super) fn asked_filling(plan: &FederatedPlan, runner: &GrantingGeoAndCrm) ->
         .reading(source("geo"), both_readers(&readers))
         .reading(source("crm"), both_readers(&readers));
     let combiner = DataFusionCombiner::across(nodes).expect("a combiner builds");
-    let answer = combiner.execute(combiner.plan(plan), runner, UNBOUNDED);
+    let answer = combiner.execute(combiner.plan(plan), runner, UNBOUNDED, deadline());
     let mut asked: Partitions = readers.iter().flat_map(|peer| peer.asked.lock().clone()).collect();
     asked.sort();
     (answer, asked)
@@ -149,5 +150,5 @@ where
         .reading(source("geo"), both_readers(&readers))
         .reading(source("crm"), both_readers(&readers));
     let combiner = DataFusionCombiner::across(nodes).map_err(ExecuteError::Combine)?;
-    combiner.execute(combiner.plan(plan), runner, UNBOUNDED)
+    combiner.execute(combiner.plan(plan), runner, UNBOUNDED, deadline())
 }
