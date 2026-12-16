@@ -3340,6 +3340,7 @@ read moved off the runtime - against <code>schema</code>. A failure is relayed a
 <p>Refuses a split lookup <code>leg</code> holding two rows that share one value of every link column <code>on</code>, none
 of them null, as <code>CombineError::AmbiguousLink</code>, counted across <code>nodes</code> under a working set of
 <code>ceiling_bytes</code>.</p>
+<p>The count stops at <code>deadline</code>.</p>
 <h1 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h1>
 <p><code>CombineError::AmbiguousLink</code> for such a pair, or why the check could not run.</p>
 <h2 id="use-schemaref"><code>use SchemaRef</code><a class="headerlink" href="#use-schemaref" title="Permanent link">&para;</a></h2>
