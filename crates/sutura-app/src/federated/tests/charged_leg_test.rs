@@ -4,6 +4,7 @@
 //! Both fakes live in this `#[cfg(test)]` file for the reason `dry_run_count_test` states.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use sutura_domain::warehouse::deadline::Deadline;
 
 use super::*;
 use sutura_domain::plan::federated::{
@@ -89,8 +90,14 @@ enum Runs {
 impl FederationCombiner for Misuses {
     type Error = CombineError;
 
-    fn combine(&self, plan: &FederatedPlan, legs: Legs<'_>, working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
-        self.0.combine(plan, legs, working_set_bytes)
+    fn combine(
+        &self,
+        plan: &FederatedPlan,
+        legs: Legs<'_>,
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
+        self.0.combine(plan, legs, working_set_bytes, deadline)
     }
 
     fn working_set_exhausted(&self, error: &Self::Error) -> Option<u64> {
@@ -109,7 +116,7 @@ impl FederationCombiner for Misuses {
         self.0.node_lost(error)
     }
 
-    fn execute<R>(&self, cut: Cut<'_>, runner: &R, _working_set_bytes: u64) -> Executed<R, Self>
+    fn execute<R>(&self, cut: Cut<'_>, runner: &R, _working_set_bytes: u64, _deadline: Deadline) -> Executed<R, Self>
     where
         R: LegRunner + Sync,
         R::Error: Send,
@@ -133,8 +140,14 @@ impl FederationCombiner for Misuses {
 }
 
 impl DrillAcrossCombiner for Misuses {
-    fn merge(&self, plan: &DrillAcrossPlan, arms: &[ArmLegs<'_>], working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
-        self.0.merge(plan, arms, working_set_bytes)
+    fn merge(
+        &self,
+        plan: &DrillAcrossPlan,
+        arms: &[ArmLegs<'_>],
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
+        self.0.merge(plan, arms, working_set_bytes, deadline)
     }
 }
 

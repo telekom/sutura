@@ -26,6 +26,15 @@ use crate::combine::{CombineError, DataFusionCombiner};
 /// A ceiling wide enough that only the ceiling cell exercises the refusal.
 pub(super) const UNBOUNDED: u64 = 1 << 30;
 
+/// A deadline no combine here comes near: none of these tests is about time.
+pub(super) fn deadline() -> sutura_domain::warehouse::deadline::Deadline {
+    use sutura_domain::warehouse::deadline::{Budget, Deadline};
+    Deadline::opened_at(
+        std::time::Instant::now(),
+        Budget::parse(std::time::Duration::from_secs(600)).expect("ten minutes is a budget"),
+    )
+}
+
 pub(super) const FACT: &str = "fct_subscription_monthly";
 
 pub(super) fn combiner() -> DataFusionCombiner {
@@ -659,7 +668,7 @@ pub(super) fn try_combine_every(
         .zip(every)
         .map(|(leg, batches)| LegResult::of(leg, batches.clone()))
         .collect();
-    combiner().combine(plan, assigned(plan, &results), ceiling)
+    combiner().combine(plan, assigned(plan, &results), ceiling, deadline())
 }
 
 /// The results assigned to the plan's legs, which cannot fail for results taken off them in order.

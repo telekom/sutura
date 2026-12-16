@@ -8,7 +8,9 @@ use std::sync::Arc;
 use sutura_domain::plan::{FederatedPlan, FederatedRowCeiling, FederationCombiner as _, LegResult};
 use sutura_domain::warehouse::Value;
 
-use super::{Authority, UNBOUNDED, assigned, fact, fact_row, listening, lookup, roomy, served, servers, sum_plan, text};
+use super::{
+    Authority, UNBOUNDED, assigned, deadline, fact, fact_row, listening, lookup, roomy, served, servers, sum_plan, text,
+};
 use crate::combine::{DataFusionCombiner, Nodes};
 
 /// The legs of `sum_plan`: five families of one customer in the north, so five answer rows between
@@ -45,7 +47,7 @@ fn a_combine_whose_final_stage_task_passes_the_row_ceiling_is_refused_typed() {
     let plan = sum_plan(true);
     let results = five_families(&plan);
     let refused = across
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect_err("a combine whose final stage passed the row ceiling answered");
     assert_eq!(format!("{refused:?}"), "RowsOverCeiling");
 }

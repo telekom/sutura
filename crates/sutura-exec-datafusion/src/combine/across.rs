@@ -182,7 +182,7 @@ mod once;
 
 mod receipts;
 pub use receipts::{RecordingSubmission, SubmissionCapture};
-pub(super) use receipts::{completed, executing};
+pub(super) use receipts::{Stopped, completed, executing};
 
 pub use ceiling::WorkerRefusal;
 pub use grant::TaskGrant;

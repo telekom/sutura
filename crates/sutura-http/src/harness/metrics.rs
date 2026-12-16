@@ -639,7 +639,13 @@ struct CombinesTo(usize);
 impl FederationCombiner for CombinesTo {
     type Error = NothingCombined;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         let columns = [String::from("revenue")];
         // A one-column answer is always well formed, so `NothingCombined` is the arm nothing reaches.
         of_rows(&columns, &vec![vec![Value::Integer(1)]; self.0]).map_err(|_malformed| NothingCombined)
@@ -668,6 +674,7 @@ impl DrillAcrossCombiner for CombinesTo {
         _plan: &DrillAcrossPlan,
         _arms: &[ArmLegs<'_>],
         _working_set_bytes: u64,
+        _deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
         Err(NothingCombined)
     }

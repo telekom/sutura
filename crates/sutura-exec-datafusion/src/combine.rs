@@ -75,6 +75,7 @@ use datafusion::prelude::{SessionConfig, SessionContext};
 use sutura_domain::model::{Aggregate, SourceName};
 use sutura_domain::plan::{FederatedAnswerRefusal, FederatedPlan, FederationCombiner, InternalLabel, LegAt, Legs, WorkersShort};
 use sutura_domain::query::MAX_LOOKUP_LEGS;
+use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::execution::{Execution, PlanStage};
 use sutura_domain::warehouse::{ResultBatches, UnannouncedBatch};
 
@@ -212,6 +213,12 @@ pub enum CombineError {
         #[source]
         cause: datafusion::error::DataFusionError,
     },
+    /// The caller's deadline passed while the combine waited on the engine.
+    ///
+    /// Carries no number: the budget is the served request's own, which the node answering the
+    /// caller holds, and `FederationCombiner::deadline_exceeded` is the predicate that says so.
+    #[error("the caller's deadline passed during the combine")]
+    DeadlineExceeded,
     /// The ceiling refused a reservation.
     ///
     /// **Carries the ceiling, because nothing else can.** `Warehouse::working_set_exhausted` reads
@@ -528,9 +535,10 @@ impl DataFusionCombiner {
         context: &SessionContext,
         working_set: WorkingSet,
         ceiling_bytes: u64,
+        deadline: Deadline,
     ) -> Result<ResultBatches, CombineError> {
-        let (logical, executions) = arm_plan(plan, legs, context, ceiling_bytes, working_set).await?;
-        executed(context, logical, answer_labels(plan), 1, ceiling_bytes, working_set)
+        let (logical, executions) = arm_plan(plan, legs, context, ceiling_bytes, working_set, deadline).await?;
+        executed(context, logical, answer_labels(plan), 1, ceiling_bytes, working_set, deadline)
             .await
             .map(|rows| rows.with_prior_executions(executions))
     }
@@ -545,6 +553,7 @@ async fn executed(
     measures: usize,
     ceiling_bytes: u64,
     working_set: WorkingSet,
+    deadline: Deadline,
 ) -> Result<ResultBatches, CombineError> {
     let execution = Execution::DataFusion {
         source: None,
@@ -567,7 +576,7 @@ async fn executed(
             actual,
         });
     }
-    let answered = collected(frame, ceiling_bytes, working_set).await?;
+    let answered = collected(frame, ceiling_bytes, working_set, deadline).await?;
     refuse_non_finite(&answered, measures)?;
     Ok(answered.with_execution(execution))
 }
@@ -583,6 +592,7 @@ async fn arm_plan(
     context: &SessionContext,
     ceiling_bytes: u64,
     working_set: WorkingSet,
+    deadline: Deadline,
 ) -> Result<(LogicalPlan, Vec<Execution>), CombineError> {
     let fact = LegSchema::of(FACT, legs.fact().schema())?;
     let lookups = legs
@@ -682,16 +692,16 @@ async fn arm_plan(
         }
         let own = plan.link_labels(position);
         let on: Vec<&str> = own.iter().map(String::as_str).collect();
-        executions.extend(refuse_ambiguous_link(context, table, &on, ceiling_bytes, working_set).await?);
+        executions.extend(refuse_ambiguous_link(context, table, &on, ceiling_bytes, working_set, deadline).await?);
     }
     // The second fact is joined on every link AND the bucket, so a second row for one tuple of them
     // fans every first-fact row under it out exactly as a second lookup row would.
     if second_fact.is_some() {
         let on: Vec<&str> = links.iter().map(String::as_str).chain([plan.bucket_label()]).collect();
-        executions.extend(refuse_ambiguous_link(context, SECOND_FACT_TABLE, &on, ceiling_bytes, working_set).await?);
+        executions.extend(refuse_ambiguous_link(context, SECOND_FACT_TABLE, &on, ceiling_bytes, working_set, deadline).await?);
         // A cast can make two first-fact groups one key, and each would meet the second fact's row.
         if casts.fact.is_some() {
-            executions.extend(refuse_ambiguous_link(context, FACT_TABLE, &on, ceiling_bytes, working_set).await?);
+            executions.extend(refuse_ambiguous_link(context, FACT_TABLE, &on, ceiling_bytes, working_set, deadline).await?);
         }
     }
 
@@ -747,15 +757,31 @@ fn working_set_of(bytes: u64) -> WorkingSet {
 impl FederationCombiner for DataFusionCombiner {
     type Error = CombineError;
 
-    fn combine(&self, plan: &FederatedPlan, legs: Legs<'_>, working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        plan: &FederatedPlan,
+        legs: Legs<'_>,
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         let run = |context: &SessionContext, working_set| {
-            self.runtime()?
-                .block_on(Self::assembled(plan, &legs, context, working_set, working_set_bytes))
+            self.runtime()?.block_on(Self::assembled(
+                plan,
+                &legs,
+                context,
+                working_set,
+                working_set_bytes,
+                deadline,
+            ))
         };
         if let Some(source) = served::granted(&legs).next() {
             return served::combined(self, source, &legs, working_set_bytes, run);
         }
         self.placed(working_set_bytes, several(plan.sources()).then(|| legs_held(&legs)), run)
+    }
+
+    fn deadline_exceeded(&self, error: &Self::Error) -> bool {
+        matches!(*error, CombineError::DeadlineExceeded)
     }
 
     fn working_set_exhausted(&self, error: &Self::Error) -> Option<u64> {
@@ -823,6 +849,7 @@ impl FederationCombiner for DataFusionCombiner {
             | CombineError::Build { .. }
             | CombineError::Analyze { .. }
             | CombineError::Execute { .. }
+            | CombineError::DeadlineExceeded
             | CombineError::Exhausted { .. }
             | CombineError::Unannounced { .. }
             | CombineError::SchemaMismatch { .. }
@@ -932,6 +959,7 @@ async fn refuse_ambiguous_link(
     on: &[&str],
     ceiling_bytes: u64,
     working_set: WorkingSet,
+    deadline: Deadline,
 ) -> Result<Vec<Execution>, CombineError> {
     let probe = probe_label();
     let scanned = scan(context, table).await?;
@@ -958,7 +986,7 @@ async fn refuse_ambiguous_link(
         .execute_logical_plan(logical)
         .await
         .map_err(|cause| CombineError::Analyze { cause })?;
-    let mut found = collected(frame, ceiling_bytes, working_set).await?;
+    let mut found = collected(frame, ceiling_bytes, working_set, deadline).await?;
     if found.rows() > 0 {
         return Err(CombineError::AmbiguousLink);
     }

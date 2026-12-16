@@ -459,7 +459,7 @@ fn forwarded_bigquery_native_read_keeps_its_descriptor_receipt() {
         grant: Mutex::new(Some(grant)),
     };
     let mut answer = combiner
-        .execute(combiner.plan(&plan), &actual, 1 << 30)
+        .execute(combiner.plan(&plan), &actual, 1 << 30, deadline())
         .unwrap_or_else(|cause| {
             assert!(
                 matches!(

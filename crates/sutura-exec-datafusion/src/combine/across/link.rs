@@ -20,6 +20,7 @@
 use std::sync::Arc;
 
 use datafusion::common::TableReference;
+use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::execution::Execution;
 
 use super::{Nodes, SplitScan, lost, relayed};
@@ -33,6 +34,8 @@ const LOOKUP: &str = "lookup";
 /// of them null, as [`CombineError::AmbiguousLink`], counted across `nodes` under a working set of
 /// `ceiling_bytes`.
 ///
+/// The count stops at `deadline`.
+///
 /// # Errors
 ///
 /// [`CombineError::AmbiguousLink`] for such a pair, or why the check could not run.
@@ -41,6 +44,7 @@ pub async fn refuse_ambiguous_split(
     leg: SplitScan,
     on: &[&str],
     ceiling_bytes: u64,
+    deadline: Deadline,
 ) -> Result<Vec<Execution>, CombineError> {
     let working_set = working_set_of(ceiling_bytes);
     let context = nodes.session(working_set)?;
@@ -48,7 +52,7 @@ pub async fn refuse_ambiguous_split(
         .register_table(TableReference::bare(LOOKUP), Arc::new(leg))
         .map(|_replaced| ())
         .map_err(|cause| CombineError::Register { side: LOOKUP, cause })?;
-    refuse_ambiguous_link(&context, LOOKUP, on, ceiling_bytes, working_set)
+    refuse_ambiguous_link(&context, LOOKUP, on, ceiling_bytes, working_set, deadline)
         .await
         .map_err(|error| relayed(lost(error)))
 }

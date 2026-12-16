@@ -615,6 +615,7 @@ fn a_combined_answer_past_the_result_budget_is_refused_and_never_cut_short() {
                 frame,
                 CEILING as u64,
                 crate::pool::WorkingSet::of_bytes(core::num::NonZeroUsize::new(CEILING).expect("a positive ceiling")),
+                deadline(),
             )
             .await
         })

@@ -19,7 +19,7 @@ use tonic::codegen::http;
 use tower::util::MapRequestLayer;
 use url::Url;
 
-use super::{Authority, Tls, UNBOUNDED, assigned, legs, listening, roomy, served, servers, sum_plan};
+use super::{Authority, Tls, UNBOUNDED, assigned, deadline, legs, listening, roomy, served, servers, sum_plan};
 use crate::combine::{DataFusionCombiner, Nodes};
 use tonic::transport::Server;
 
@@ -152,7 +152,7 @@ fn a_feed_cut_on_a_served_link_under_an_operator_is_a_lost_node_here() {
     let plan = sum_plan(true);
     let results = legs(&plan);
     let refused = across
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect_err("a combine whose feeds were cut answered");
     assert!(across.node_lost(&refused), "{refused:?}");
 }

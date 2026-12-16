@@ -31,7 +31,7 @@ use tonic::transport::server::Connected;
 use tower::util::MapRequestLayer;
 use url::Url;
 
-use super::{UNBOUNDED, assigned, combiner, fact, fact_linked, fact_row, lookup, lookup_linked, sum_plan, text};
+use super::{UNBOUNDED, assigned, combiner, deadline, fact, fact_linked, fact_row, lookup, lookup_linked, sum_plan, text};
 use crate::combine::across::StageReadsASource;
 use crate::combine::{CombineError, DataFusionCombiner, NodeIdentity, Nodes};
 use crate::pool::WorkingSet;
@@ -178,7 +178,7 @@ fn a_combine_across_three_nodes_answers_what_one_node_answers_and_sends_both_oth
     let results = legs(&plan);
     let answer = |combiner: &DataFusionCombiner| {
         combiner
-            .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+            .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
             .expect("this combine answers")
             .to_rows()
             .expect("a combined answer decodes")
@@ -276,7 +276,7 @@ fn every_call_a_combine_across_nodes_makes_carries_its_grant_and_only_an_install
     let plan = sum_plan(true);
     let results = legs(&plan);
     let answered = across
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect("this combine answers")
         .to_rows()
         .expect("a combined answer decodes");
@@ -424,7 +424,7 @@ fn a_question_one_node_refuses_for_its_working_set_three_nodes_answer_exactly() 
     let results = wide(&plan);
     let one = combiner();
     let answer = one
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect("one roomy node answers")
         .to_rows()
         .expect("a combined answer decodes");
@@ -437,7 +437,7 @@ fn a_question_one_node_refuses_for_its_working_set_three_nodes_answer_exactly() 
     // The widest ceiling, halving from a roomy one, that one node refuses for its working set.
     let mut working_set = UNBOUNDED;
     let refused = loop {
-        match one.combine(&plan, assigned(&plan, &results), working_set) {
+        match one.combine(&plan, assigned(&plan, &results), working_set, deadline()) {
             Ok(_) => working_set >>= 1,
             Err(refused) => break refused,
         }
@@ -464,7 +464,7 @@ fn a_question_one_node_refuses_for_its_working_set_three_nodes_answer_exactly() 
     let across =
         DataFusionCombiner::across(Nodes::declared(own, own_url, others, authority.identity(&node))).expect("a combiner builds");
     let spread = across
-        .combine(&plan, assigned(&plan, &results), working_set)
+        .combine(&plan, assigned(&plan, &results), working_set, deadline())
         .expect("three nodes answer what one refused")
         .to_rows()
         .expect("a combined answer decodes");
@@ -495,7 +495,7 @@ fn a_stage_sent_to_another_node_is_no_larger_for_a_leg_of_a_hundred_thousand_row
     let plan = sum_plan(true);
     let results = wide(&plan);
     let answer = across
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect("three nodes answer a leg of a hundred thousand rows")
         .to_rows()
         .expect("a combined answer decodes");
@@ -541,7 +541,7 @@ fn a_stage_another_node_cannot_hold_in_its_own_working_set_refuses_the_question_
     let plan = sum_plan(true);
     let results = legs(&plan);
     let refused = across
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect_err("a combine with a stage over another node's working set answered");
     assert_eq!(across.working_set_exhausted(&refused), Some(UNBOUNDED), "{refused:?}");
     assert!(
@@ -569,7 +569,7 @@ fn a_question_planned_onto_a_node_nothing_listens_on_is_refused_as_that_node_los
     let plan = sum_plan(true);
     let results = legs(&plan);
     let refused = across
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect_err("a combine planned onto a node nothing listens on answered");
     // The engine's own failure is what a lost node is read from, so one still left as that failure
     // was not read as a lost node at all.
@@ -710,7 +710,9 @@ fn a_node_another_authority_signed_is_sent_no_stage() {
     let plan = sum_plan(true);
     let results = legs(&plan);
     assert!(
-        across.combine(&plan, assigned(&plan, &results), UNBOUNDED).is_err(),
+        across
+            .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
+            .is_err(),
         "a combine whose stages were planned onto another authority's nodes answered"
     );
     for (other, count) in sent.iter().enumerate() {
@@ -868,7 +870,7 @@ fn a_node_declared_by_a_host_is_dialled_where_it_resolves_and_one_resolving_nowh
     let results = legs(&plan);
     let answer = |combiner: &DataFusionCombiner| {
         combiner
-            .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+            .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
             .expect("this combine answers")
             .to_rows()
             .expect("a combined answer decodes")

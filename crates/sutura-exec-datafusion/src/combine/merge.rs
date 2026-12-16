@@ -26,6 +26,7 @@ use datafusion::prelude::SessionContext;
 use sutura_domain::plan::{Arm, ArmLegs, DrillAcrossCombiner, DrillAcrossPlan, LocalArm};
 use sutura_domain::query::{TopBy, TopDirection};
 use sutura_domain::warehouse::ResultBatches;
+use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::execution::Execution;
 
 use super::arm::{above_expression, leaf_labels, qualified, scan, schema_mismatch};
@@ -41,7 +42,13 @@ const MERGED: &str = "merged";
 const NEXT: &str = "next_arm";
 
 impl DrillAcrossCombiner for DataFusionCombiner {
-    fn merge(&self, plan: &DrillAcrossPlan, arms: &[ArmLegs<'_>], working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn merge(
+        &self,
+        plan: &DrillAcrossPlan,
+        arms: &[ArmLegs<'_>],
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         let legs_bytes = several(plan.sources()).then(|| {
             arms.iter()
                 .map(|arm| match *arm {
@@ -52,7 +59,7 @@ impl DrillAcrossCombiner for DataFusionCombiner {
         });
         self.placed(working_set_bytes, legs_bytes, |context, working_set| {
             self.runtime()?
-                .block_on(merged(plan, arms, context, working_set, working_set_bytes))
+                .block_on(merged(plan, arms, context, working_set, working_set_bytes, deadline))
         })
     }
 }
@@ -63,6 +70,7 @@ async fn merged(
     context: &SessionContext,
     working_set: WorkingSet,
     ceiling_bytes: u64,
+    deadline: Deadline,
 ) -> Result<ResultBatches, CombineError> {
     if arms.len() != plan.arms().len() {
         return Err(CombineError::ArmsMiswired {
@@ -77,14 +85,14 @@ async fn merged(
         first_legs,
         &grouped,
         context,
-        (ceiling_bytes, working_set),
+        (ceiling_bytes, working_set, deadline),
     )
     .await?;
     let first_kinds = kinds_of(&first, &grouped)?;
     let mut running = aliased(first, MERGED)?;
     let mut measures = vec![plan.arms().first().measure_label()];
     for (index, (arm, legs)) in plan.arms().iter().zip(arms).enumerate().skip(1) {
-        let (next, submitted) = cut(index, arm, legs, &grouped, context, (ceiling_bytes, working_set)).await?;
+        let (next, submitted) = cut(index, arm, legs, &grouped, context, (ceiling_bytes, working_set, deadline)).await?;
         executions.extend(submitted);
         agreeing_kinds(&grouped, plan.bucket_label(), &first_kinds, &kinds_of(&next, &grouped)?)?;
         running = joined_with(running, next, &grouped, &measures, arm.measure_label())?;
@@ -113,7 +121,7 @@ async fn merged(
         })
         .and_then(LogicalPlanBuilder::build)
         .map_err(|cause| CombineError::Build { cause })?;
-    executed(context, logical, labels, measures.len(), ceiling_bytes, working_set)
+    executed(context, logical, labels, measures.len(), ceiling_bytes, working_set, deadline)
         .await
         .map(|rows| rows.with_prior_executions(executions))
 }
@@ -125,10 +133,12 @@ async fn cut(
     legs: &ArmLegs<'_>,
     grouped: &[&str],
     context: &SessionContext,
-    (ceiling_bytes, working_set): (u64, WorkingSet),
+    (ceiling_bytes, working_set, deadline): (u64, WorkingSet, Deadline),
 ) -> Result<(LogicalPlan, Vec<Execution>), CombineError> {
     match (arm, legs) {
-        (Arm::Joined(joined), ArmLegs::Joined(legs)) => arm_plan(joined, legs, context, ceiling_bytes, working_set).await,
+        (Arm::Joined(joined), ArmLegs::Joined(legs)) => {
+            arm_plan(joined, legs, context, ceiling_bytes, working_set, deadline).await
+        }
         (Arm::Local(local), ArmLegs::Local { metric, batches }) if *metric == arm.metric() => {
             local_plan(local, grouped, context, batches)
                 .await
@@ -276,6 +286,7 @@ mod tests {
         PlanKey, PlanTerm, ResultLabel, StatementTables, labels,
     };
     use sutura_domain::warehouse::arrow::of_row_set;
+    use sutura_domain::warehouse::deadline::{Budget, Deadline};
     use sutura_domain::warehouse::execution::Execution;
     use sutura_domain::warehouse::{Accumulating, Real, ResultBatches, ResultBudget, RowSet, Value};
 
@@ -283,6 +294,13 @@ mod tests {
 
     const FACT: &str = "fct_usage";
     const UNBOUNDED: u64 = 1 << 30;
+
+    fn deadline() -> Deadline {
+        Deadline::opened_at(
+            std::time::Instant::now(),
+            Budget::parse(std::time::Duration::from_secs(600)).expect("ten minutes is a budget"),
+        )
+    }
 
     fn combiner() -> DataFusionCombiner {
         DataFusionCombiner::new().expect("a combiner builds")
@@ -464,7 +482,7 @@ mod tests {
             .zip(results)
             .map(|(metric, batches)| ArmLegs::Local { metric, batches })
             .collect();
-        combiner().merge(plan, &arms, ceiling)
+        combiner().merge(plan, &arms, ceiling, deadline())
     }
 
     fn rows(plan: &DrillAcrossPlan, results: &[&ResultBatches]) -> Vec<Vec<Value>> {
@@ -570,7 +588,9 @@ mod tests {
             } else {
                 [local, ArmLegs::Joined(legs)]
             };
-            let mut batches = combiner().merge(&drill, &arms, UNBOUNDED).expect("the arms merge");
+            let mut batches = combiner()
+                .merge(&drill, &arms, UNBOUNDED, deadline())
+                .expect("the arms merge");
             let records = batches.take_executions();
             let answered = batches.to_rows().expect("the answer decodes");
 
@@ -667,7 +687,9 @@ mod tests {
         let results = results_of(&joined_plan, [revenue.clone(), revenue.clone()]);
         let legs = Legs::assign(&joined_plan, &results).expect("one result per leg");
 
-        let none = combiner().merge(&plan, &[], UNBOUNDED).expect_err("no results for two arms");
+        let none = combiner()
+            .merge(&plan, &[], UNBOUNDED, deadline())
+            .expect_err("no results for two arms");
         let one = merged(&plan, &[&revenue], UNBOUNDED).expect_err("one result for two arms");
         let wrong = combiner()
             .merge(
@@ -680,6 +702,7 @@ mod tests {
                     ArmLegs::Joined(legs),
                 ],
                 UNBOUNDED,
+                deadline(),
             )
             .expect_err("a joined arm's legs where a local arm's result belongs");
 
@@ -814,7 +837,7 @@ mod tests {
         ];
 
         let error = combiner()
-            .merge(&plan, &swapped, UNBOUNDED)
+            .merge(&plan, &swapped, UNBOUNDED, deadline())
             .expect_err("each result is under the other arm's metric");
 
         assert!(matches!(error, CombineError::ArmsMiswired { arm: 0 }), "{error:?}");

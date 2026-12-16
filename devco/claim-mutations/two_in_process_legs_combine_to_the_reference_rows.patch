@@ -6,9 +6,9 @@ diff --git a/crates/sutura-conformance/src/execute.rs b/crates/sutura-conformanc
          .collect::<Result<Vec<_>, _>>()?;
      let legs = Legs::assign(plan, &results).expect("one result per leg of the plan, in its order");
 -    combiner
--        .combine(plan, legs, WORKING_SET_BYTES)
+-        .combine(plan, legs, WORKING_SET_BYTES, corpus::deadline())
 -        .map_err(|cause| not_answered(Stage::Combine(cause)))?
-+    let _unjoined = combiner.combine(plan, legs, WORKING_SET_BYTES);
++    let _unjoined = combiner.combine(plan, legs, WORKING_SET_BYTES, corpus::deadline());
 +    results[0]
 +        .batches()
          .to_rows()

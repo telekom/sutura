@@ -15,7 +15,7 @@ use tonic::transport::Server;
 use tonic::{Code, Status};
 use url::Url;
 
-use super::{Authority, Tls, UNBOUNDED, assigned, legs, listening, roomy, served, servers, sum_plan};
+use super::{Authority, Tls, UNBOUNDED, assigned, deadline, legs, listening, roomy, served, servers, sum_plan};
 use crate::combine::{CombineError, DataFusionCombiner, Nodes};
 
 /// The code a node refuses a stage over the federated row ceiling under, as it crosses a link.
@@ -84,7 +84,7 @@ fn failed_across(status: Status) -> CombineError {
     let plan = sum_plan(true);
     let results = legs(&plan);
     across
-        .combine(&plan, assigned(&plan, &results), UNBOUNDED)
+        .combine(&plan, assigned(&plan, &results), UNBOUNDED, deadline())
         .expect_err("a combine with a stage another node failed answered")
 }
 

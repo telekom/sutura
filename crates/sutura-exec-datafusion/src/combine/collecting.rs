@@ -8,6 +8,7 @@ use futures_util::StreamExt as _;
 use std::sync::Arc;
 use sutura_domain::warehouse::ResultBatches;
 use sutura_domain::warehouse::arrow::{Accumulating, UnannouncedBatch};
+use sutura_domain::warehouse::deadline::Deadline;
 
 /// A frame's batches, streamed into the guard, checked against the frame's own announced schema and
 /// charged against the byte budget as they arrive.
@@ -24,10 +25,21 @@ use sutura_domain::warehouse::arrow::{Accumulating, UnannouncedBatch};
 /// refused operator reservation means, from the same number, and `working_set_exhausted` is the one
 /// predicate the combiner port has to say it with. Routing it through `Unannounced` instead would
 /// reach the caller as a data-system failure inviting a retry.
+///
+/// `deadline` is the served request's own: with `distributed`, planning and the completion barrier
+/// run to what is left of it, and a spent one is [`CombineError::DeadlineExceeded`].
+#[cfg_attr(
+    not(feature = "distributed"),
+    expect(
+        unused_variables,
+        reason = "only the distributed completion barrier waits on the caller's deadline"
+    )
+)]
 pub(super) async fn collected(
     frame: datafusion::prelude::DataFrame,
     ceiling_bytes: u64,
     working_set: WorkingSet,
+    deadline: Deadline,
 ) -> Result<ResultBatches, CombineError> {
     let budget = working_set.result_budget();
     let announced = Arc::clone(frame.schema().inner());
@@ -43,7 +55,12 @@ pub(super) async fn collected(
         }
     };
     #[cfg(feature = "distributed")]
-    let (mut stream, capture) = across::executing(frame, working_set).await.map_err(exhaustion)?;
+    let (mut stream, capture) = across::executing(frame, working_set, deadline)
+        .await
+        .map_err(|stopped| match stopped {
+            across::Stopped::Deadline => CombineError::DeadlineExceeded,
+            across::Stopped::Engine(cause) => exhaustion(cause),
+        })?;
     #[cfg(not(feature = "distributed"))]
     let mut stream = frame.execute_stream().await.map_err(exhaustion)?;
     let mut accumulating = Accumulating::announcing(announced, usize::MAX, budget);

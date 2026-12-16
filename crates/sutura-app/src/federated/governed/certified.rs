@@ -6,6 +6,7 @@ use sutura_domain::plan::federated::{FederatedAnswerRefusal, FederatedPlan, Fede
 use sutura_domain::plan::{FederatedRowCeiling, WorkersShort};
 use sutura_domain::query::RefusalReason;
 use sutura_domain::warehouse::ResultBatches;
+use sutura_domain::warehouse::deadline::Deadline;
 
 use super::refusal_split;
 
@@ -15,7 +16,13 @@ struct NotCertified;
 impl FederationCombiner for NotCertified {
     type Error = core::fmt::Error;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         Err(core::fmt::Error)
     }
 

@@ -134,7 +134,7 @@ mod stages {
     impl FederationCombiner for FailingCombiner {
         type Error = NotAnswered;
 
-        fn combine(&self, _: &FederatedPlan, _: Legs<'_>, _: u64) -> Result<ResultBatches, Self::Error> {
+        fn combine(&self, _: &FederatedPlan, _: Legs<'_>, _: u64, _: Deadline) -> Result<ResultBatches, Self::Error> {
             Err(NotAnswered)
         }
 
@@ -156,7 +156,7 @@ mod stages {
     }
 
     impl DrillAcrossCombiner for FailingCombiner {
-        fn merge(&self, _: &DrillAcrossPlan, _: &[ArmLegs<'_>], _: u64) -> Result<ResultBatches, Self::Error> {
+        fn merge(&self, _: &DrillAcrossPlan, _: &[ArmLegs<'_>], _: u64, _: Deadline) -> Result<ResultBatches, Self::Error> {
             Err(NotAnswered)
         }
     }

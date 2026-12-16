@@ -11,10 +11,19 @@ use datafusion::prelude::{SessionConfig, SessionContext};
 use futures_util::{StreamExt as _, poll};
 use sutura_domain::model::SourceName;
 use sutura_domain::warehouse::ResultBatches;
+use sutura_domain::warehouse::deadline::{Budget, Deadline};
 use sutura_domain::warehouse::execution::{Execution, PlanStage};
 
 use super::{CaptureDistributed, SubmissionCapture, TaskReceiptBudget, completed, executing};
 use crate::pool::WorkingSet;
+
+/// A deadline opened now with `seconds` to spend.
+fn within(seconds: u64) -> Deadline {
+    Deadline::opened_at(
+        std::time::Instant::now(),
+        Budget::parse(Duration::from_secs(seconds)).expect("a positive budget"),
+    )
+}
 
 fn facts(source: &str) -> ResultBatches {
     ResultBatches::none_under(Arc::new(Schema::empty())).with_execution(Execution::DataFusion {
@@ -139,7 +148,7 @@ fn worker_capture_accepts_only_a_witnessed_local_plan_without_worker_receipts() 
             let context = SessionContext::new_with_config(SessionConfig::new().with_extension(Arc::new(CaptureDistributed)));
             let frame = context.sql("SELECT 7 AS n").await.expect("a constant plans");
             let working_set = WorkingSet::of_bytes(core::num::NonZeroUsize::new(1 << 20).expect("a positive bound"));
-            let (mut stream, capture) = executing(frame, working_set)
+            let (mut stream, capture) = executing(frame, working_set, within(60))
                 .await
                 .expect("the local physical plan is witnessed");
             assert!(capture.is_none());
@@ -182,7 +191,9 @@ fn receipt_setup_preserves_registered_tables_for_later_queries() {
             let working_set = WorkingSet::of_bytes(core::num::NonZeroUsize::new(1 << 20).expect("a positive bound"));
             for _ in 0..2 {
                 let frame = context.sql("SELECT n FROM fact").await.expect("the registered table plans");
-                let (mut stream, capture) = executing(frame, working_set).await.expect("the table plan is witnessed");
+                let (mut stream, capture) = executing(frame, working_set, within(60))
+                    .await
+                    .expect("the table plan is witnessed");
                 let mut values = Vec::new();
                 while let Some(batch) = stream.next().await {
                     let batch = batch.expect("the registered table executes");
@@ -205,16 +216,4 @@ fn receipt_setup_preserves_registered_tables_for_later_queries() {
                 );
             }
         });
-}
-
-#[test]
-fn the_completion_cap_covers_the_measured_tail_and_stays_under_the_served_request_timeout() {
-    const MEASURED_TAIL: Duration = Duration::from_secs(36);
-    const SERVED_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
-    assert!(super::COMPLETION_TIMEOUT > MEASURED_TAIL, "{:?}", super::COMPLETION_TIMEOUT);
-    assert!(
-        super::COMPLETION_TIMEOUT < SERVED_REQUEST_TIMEOUT,
-        "{:?}",
-        super::COMPLETION_TIMEOUT
-    );
 }

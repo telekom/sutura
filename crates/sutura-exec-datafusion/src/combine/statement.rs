@@ -278,7 +278,7 @@ where
             .execute_logical_plan(plan)
             .await
             .map_err(|cause| CombineError::Execute { cause })?;
-        collected(frame, question.working_set_bytes(), working_set).await
+        collected(frame, question.working_set_bytes(), working_set, question.deadline()).await
     })
     .ok_or(StatementStopped::DeadlineExceeded)?;
     let answered = match local {

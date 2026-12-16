@@ -28,6 +28,7 @@ use url::Url;
 
 use super::served_split::FixtureReader;
 use super::{Authority, listening, roomy, served, servers};
+use crate::combine::tests::deadline;
 use crate::combine::{CombineError, Nodes, PartitionReader, SplitScan, StreamBound, refuse_ambiguous_split};
 
 /// More partitions than there are nodes, so the engine repartitions them by link value rather than
@@ -128,7 +129,7 @@ fn checked(values: Values) -> Checked {
         StreamBound::new(1000, 1 << 20),
     )
     .expect("a split leg is granted");
-    let answer = servers.block_on(refuse_ambiguous_split(&nodes, leg, &["link"], CEILING));
+    let answer = servers.block_on(refuse_ambiguous_split(&nodes, leg, &["link"], CEILING, deadline()));
     Checked {
         answer,
         elsewhere,

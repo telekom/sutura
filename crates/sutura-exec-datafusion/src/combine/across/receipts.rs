@@ -1,7 +1,6 @@
-//! A fresh bounded receipt barrier per physical execution; no caller deadline reaches this seam.
+//! A fresh bounded receipt barrier per physical execution, bounded by the caller's deadline.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use datafusion::common::DataFusionError;
 use datafusion::common::tree_node::{TreeNode as _, TreeNodeRecursion};
@@ -9,6 +8,7 @@ use datafusion::execution::SessionStateBuilder;
 use datafusion::physical_plan::ExecutionPlan;
 use datafusion::prelude::DataFrame;
 use datafusion_distributed::{CompletionRequest, QueryCompletion, TaskCompletionProducer};
+use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::execution::{Execution, wire};
 
 use super::partition::PartitionScanExec;
@@ -22,24 +22,39 @@ pub use capture::{RecordingSubmission, SubmissionCapture};
 /// Installed only on sessions that plan distributed executions.
 pub(super) struct CaptureDistributed;
 
-// The combiner port has no caller Deadline. This caps this operation, not the served request, so it
-// must stay under the served request timeout. A TPC-H question across two reading nodes at scale
-// factor 10 took 12 to 16 s typically and 32 to 36 s on a loaded shared runner, so 30 s refused a
-// correct answer; 120 s leaves the measured tail a margin.
-const COMPLETION_TIMEOUT: Duration = Duration::from_secs(120);
+/// Why [`executing`] did not hand back a stream.
+///
+/// **There is no cap of this operation's own.** The completion barrier and physical planning run
+/// to the served request's [`Deadline`], which the combiner port carries here, so the barrier can
+/// neither cut a correct answer the caller still had time for nor outlive the request. A question
+/// across two reading nodes at scale factor 10 took 12 to 16 s typically and 32 to 36 s on a loaded
+/// shared runner; a fixed number was a guess that refused it at 30 s. **The limit:** this covers
+/// planning and the barrier's own deadline, and a stream that fails after the deadline passed
+/// still surfaces as the engine's error, not as [`Self::Deadline`].
+#[derive(Debug, thiserror::Error)]
+pub(in crate::combine) enum Stopped {
+    /// The caller's deadline had no time left, or ran out while the plan was being built.
+    #[error("the caller's deadline passed before the physical plan was ready")]
+    Deadline,
+    /// The engine refused or failed.
+    #[error(transparent)]
+    Engine(#[from] DataFusionError),
+}
 
 pub(in crate::combine) async fn executing(
     frame: DataFrame,
     working_set: WorkingSet,
-) -> Result<(datafusion::execution::SendableRecordBatchStream, Option<Arc<QueryCompletion>>), DataFusionError> {
+    deadline: Deadline,
+) -> Result<(datafusion::execution::SendableRecordBatchStream, Option<Arc<QueryCompletion>>), Stopped> {
+    let remaining = deadline.remaining_at(std::time::Instant::now()).ok_or(Stopped::Deadline)?;
     let (state, logical) = frame.into_parts();
     if state.config().get_extension::<CaptureDistributed>().is_none() {
         return Ok((DataFrame::new(state, logical).execute_stream().await?, None));
     }
     let limit = wire::byte_limit(working_set.bytes());
     let count = limit.checked_div(64).unwrap_or_default().max(1);
-    let deadline = tokio::time::Instant::now() + COMPLETION_TIMEOUT;
-    let capture = Arc::new(QueryCompletion::new(count, count, limit, deadline)?);
+    let until = tokio::time::Instant::now().checked_add(remaining).ok_or(Stopped::Deadline)?;
+    let capture = Arc::new(QueryCompletion::new(count, count, limit, until)?);
     let mut builder = SessionStateBuilder::new_from_existing(state);
     let config = builder
         .config()
@@ -49,9 +64,9 @@ pub(in crate::combine) async fn executing(
     let state = builder.with_config(config).build();
     let frame = DataFrame::new(state, logical);
     let context = Arc::new(frame.task_ctx());
-    let plan = tokio::time::timeout_at(deadline, frame.create_physical_plan())
+    let plan = tokio::time::timeout_at(until, frame.create_physical_plan())
         .await
-        .map_err(|cause| DataFusionError::External(Box::new(cause)))??;
+        .map_err(|_elapsed| Stopped::Deadline)??;
     let mut distributed = 0usize;
     let mut source_leaves = false;
     plan.apply(|node| {
@@ -62,9 +77,7 @@ pub(in crate::combine) async fn executing(
         Ok(TreeNodeRecursion::Continue)
     })?;
     if distributed > 1 || (distributed == 0 && source_leaves) {
-        return Err(DataFusionError::Execution(String::from(
-            "physical plan has no single worker completion scope",
-        )));
+        return Err(DataFusionError::Execution(String::from("physical plan has no single worker completion scope")).into());
     }
     // Execute exactly the inspected Arc. Local plans without source leaves submit no worker tasks.
     let stream = datafusion::physical_plan::execute_stream(plan, context)?;

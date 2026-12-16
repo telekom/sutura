@@ -70,7 +70,8 @@ where
     let mut assembled = match settled::<W, B, C>(
         combiner,
         &credentials,
-        combiner.execute_across(plan, &runner, working_set_bytes),
+        combiner.execute_across(plan, &runner, working_set_bytes, deadline),
+        deadline,
         ceilings.federated(),
         // A drill-across splits no leg, so no reading node is asked to certify one.
         None,
