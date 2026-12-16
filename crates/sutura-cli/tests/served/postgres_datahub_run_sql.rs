@@ -27,15 +27,7 @@ fn answers(table: &str) -> Vec<Scripted> {
         }]
     });
     let empty = serde_json::json!({"entities": []});
-    [
-        Scripted::ok(&dataset),
-        Scripted::ok(&empty),
-        Scripted::ok(&empty),
-        Scripted::ok(&dataset),
-        Scripted::ok(&empty),
-        Scripted::ok(&empty),
-    ]
-    .into()
+    [Scripted::ok(&dataset), Scripted::ok(&empty), Scripted::ok(&empty)].into()
 }
 
 #[test]

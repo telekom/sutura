@@ -40,10 +40,6 @@ mod tests {
                         Scripted::ok(&product),
                         Scripted::ok(&contract),
                         Scripted::ok(&contract_index),
-                        Scripted::ok(&index),
-                        Scripted::ok(&product),
-                        Scripted::ok(&contract),
-                        Scripted::ok(&contract_index),
                     ]
                     .into_iter()
                     .collect(),

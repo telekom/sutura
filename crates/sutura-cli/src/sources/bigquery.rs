@@ -214,14 +214,8 @@ pub(super) fn open(
 /// surface serves, which is a window nothing re-reads and therefore nothing interesting. What a
 /// pre-flight establishes is that a table EXISTS: not that the model's columns are on it, and not
 /// that a question's identity may read it - an anchor is what covers both, for the metrics that have
-/// one. And it reads the bundle loaded FIRST, so a model added to the catalog directory between this
-/// root's two loads is caught on a `files` source by [`sutura_app::preflight::refuse_unattached`] and is not
-/// caught here. That window is open in this root exactly as it is in serve: [`crate::mcp`]'s
-/// `catalog.load()` is load one and this check reads it, `LocalService::start` inside `mcp_service`
-/// loads a second time, and `refuse_unattached` closes the gap for the `Files` arm only. Closing it
-/// here is an architecture decision rather than a call-site move - `sutura_app::surface::LocalService`
-/// exposes no accessor for the engines it was given, so there is nothing to re-ask after the second
-/// load.
+/// one. The bundle it reads is the one the service serves: `sutura serve` and `sutura mcp` read the
+/// catalogs once.
 ///
 /// # Errors
 ///

@@ -34,14 +34,14 @@ pub(crate) fn open_cube(
 /// `impersonation-at-source` source sends each caller's exchanged token as the bearer.
 #[cfg(feature = "cube")]
 pub(super) fn served(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     engines: sutura_app::Warehouses<super::CubeSource>,
     combiner: sutura_exec_datafusion::DataFusionCombiner,
     settings: &sutura_config::Settings,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<super::Serving, String> {
     let broker = super::broker::build_broker(settings.sources(), outbound)?;
-    super::compose::started(catalogs, engines, broker, combiner, None, settings)
+    super::compose::started(loaded, engines, broker, combiner, None, settings)
 }
 
 /// The refusal for a build that did not link the Cube adapter - `open_oracle`'s twin shape.
@@ -202,18 +202,20 @@ mod tests {
         let Ok(crate::serve::OpenedSources::Cube(engines)) = opened else {
             panic!("a cube-only registry opens the Cube arm");
         };
+        let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/single-player");
         let catalog = CatalogSettings::parse(
             SourceName::parse("structure").expect("a test name is a name"),
             CatalogKind::Markdown,
-            std::path::PathBuf::from("/nowhere/catalog"),
-            std::path::PathBuf::from("/nowhere/data"),
+            example.join("catalog"),
+            example.join("data"),
             DefinitionVersion::parse("test-1").expect("a test version is a version"),
         )
         .expect("a directory and a version are a settings");
         let catalogs = crate::catalog::open_catalog(&Catalogs::parse(vec![catalog]).expect("one name is a registry"), None)
             .expect("a markdown catalog opens");
+        let loaded = crate::catalog::load_for_serving(&catalogs).expect("the example catalog loads");
         let error = super::served(
-            &catalogs,
+            loaded,
             engines,
             crate::catalog::one_node_combiner().expect("a combiner on one node builds"),
             &settings,

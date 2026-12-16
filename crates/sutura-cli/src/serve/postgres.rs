@@ -53,18 +53,18 @@ pub(crate) fn open_postgres(
 /// reads as the default here, and only review checks that.
 #[cfg(feature = "postgres")]
 pub(super) fn served(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     engines: sutura_app::Warehouses<super::PostgresSource>,
     combiner: sutura_exec_datafusion::DataFusionCombiner,
     settings: &sutura_config::Settings,
 ) -> Result<super::Serving, String> {
     let tls = settings.server().tls();
     if !super::nodes::read_by_a_peer(&engines, tls) {
-        return super::compose::shared_identity_service(catalogs, engines, combiner, None, settings);
+        return super::compose::shared_identity_service(loaded, engines, combiner, None, settings);
     }
     let erased = engines.into_mapped(|postgres| super::kind::AnyWarehouse::Postgres(Box::new(postgres)));
     let engines = super::nodes::splitting(erased, tls, settings.runtime());
-    super::compose::shared_identity_service(catalogs, engines, combiner, None, settings)
+    super::compose::shared_identity_service(loaded, engines, combiner, None, settings)
 }
 
 /// The refusal for a build that did not link the `Postgres` adapter.

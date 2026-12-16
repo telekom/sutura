@@ -35,7 +35,7 @@ type Served = (
 /// pre-flight boot ran - the tables `exclude_object_types` leaves out - over every refreshed bundle.
 #[cfg(feature = "foundry")]
 pub(super) fn served(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     engines: sutura_app::Warehouses<super::FoundrySource>,
     combiner: sutura_exec_datafusion::DataFusionCombiner,
     gate: Option<sutura_app::surface::AdoptionGate<super::FoundrySource>>,
@@ -44,7 +44,7 @@ pub(super) fn served(
 ) -> Result<Served, String> {
     let broker = super::broker::build_broker(settings.sources(), outbound)?;
     Ok((
-        super::compose::started(catalogs, engines, broker, combiner, gate, settings)?,
+        super::compose::started(loaded, engines, broker, combiner, gate, settings)?,
         None,
     ))
 }

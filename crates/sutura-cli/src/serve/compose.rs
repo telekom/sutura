@@ -15,8 +15,8 @@ pub(super) fn install_telemetry(settings: &Settings) -> Result<(), String> {
     Ok(())
 }
 
-/// Loads the catalogs a second time through their ports, composes them, verifies every anchor, and
-/// erases the adapter.
+/// Starts the service over the bundle already loaded, verifies every anchor, and erases the adapter.
+///
 /// Generic in the adapter AND the broker, and the second generic is what lets the two arms below
 /// differ: a `files` deployment has no impersonating source, so its broker is the static one; a
 /// `bigquery` deployment gets `DeclaredPrincipalBroker`, presenting each subject's own verified
@@ -32,7 +32,7 @@ pub(super) fn install_telemetry(settings: &Settings) -> Result<(), String> {
 /// transport needs (`Arc<dyn Surface>`) and the agent surface's does not (that one is generic
 /// over a sized `S: Surface`).
 pub(super) fn started<W, B>(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     engines: sutura_app::Warehouses<W>,
     broker: B,
     combiner: DataFusionCombiner,
@@ -46,7 +46,7 @@ where
     B::Error: Send + Sync,
 {
     let visibility = super::visibility::declared(settings)?;
-    crate::catalog::start_composed(catalogs, engines, broker, combiner, settings).map(|service| {
+    crate::catalog::start_composed(loaded, engines, broker, combiner, settings).map(|service| {
         // Before the erasure: the narrowing is held by the service, so every transport over it -
         // `/v1/catalog` and the agent surface alike - reads one decision.
         let service = match visibility {
@@ -70,7 +70,7 @@ where
 /// adapter linked, no adapter in this build declares `PerSubjectCredential` and every impersonating
 /// entry is already refused at its own posture cross-check, so the static broker is the whole truth.
 pub(super) fn mixed<W>(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     engines: sutura_app::Warehouses<W>,
     combiner: DataFusionCombiner,
     gate: Option<sutura_app::surface::AdoptionGate<W>>,
@@ -110,7 +110,7 @@ where
         feature = "node"
     )))]
     let broker = StaticCredentialBroker::from_registry(settings.sources());
-    started(catalogs, engines, broker, combiner, gate, settings)
+    started(loaded, engines, broker, combiner, gate, settings)
 }
 
 /// The service for every shape whose adapter cannot carry a per-subject credential at all.
@@ -129,9 +129,9 @@ where
 ///
 /// # Errors
 ///
-/// Whatever [`started`] refuses while loading the catalogs a second time and re-running the anchors.
+/// Whatever [`started`] refuses while validating the loaded bundle and re-running the anchors.
 pub(super) fn shared_identity_service<W>(
-    catalogs: &crate::catalog::OpenedCatalogs,
+    loaded: crate::catalog::Loaded,
     engines: sutura_app::Warehouses<W>,
     combiner: DataFusionCombiner,
     gate: Option<sutura_app::surface::AdoptionGate<W>>,
@@ -142,7 +142,7 @@ where
     W::Error: Send + Sync,
 {
     started(
-        catalogs,
+        loaded,
         engines,
         StaticCredentialBroker::from_registry(settings.sources()),
         combiner,

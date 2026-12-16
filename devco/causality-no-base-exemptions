@@ -988,3 +988,4 @@ an_iri_two_concepts_share_is_counted_and_resolves_neither_without_refusing_the_l
 concept_text_past_the_definitions_bound_is_dropped_and_counted # crates/sutura-catalog-entropy does not exist on main merge-base
 concept_text_that_leaves_no_room_for_a_metric_is_dropped_and_counted # crates/sutura-catalog-entropy does not exist on main merge-base
 a_concept_reveals_only_the_visible_model_of_two # crates/sutura-catalog-entropy does not exist on main merge-base
+the_boot_reads_each_declared_catalog_once # calls catalog::load_for_serving, which does not exist on base, so the test cannot compile there; the served datahub/openmetadata/entropy cells that script one load are the red-on-base proof

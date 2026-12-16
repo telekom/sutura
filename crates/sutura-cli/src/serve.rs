@@ -251,7 +251,9 @@ pub(crate) fn run() -> Result<(), String> {
     // reader against the same CA set its `bigquery` wire is verified against - never a second read
     // of the bundle (`outbound::resolve` resolved it once, above).
     let catalogs = crate::catalog::open_catalog(settings.catalogs(), outbound.as_ref())?;
-    let pinned = crate::catalog::load(&catalogs)?;
+    // The ONE read of the declared catalogs at boot, and what every later step uses: the engines are
+    // opened for this bundle, the pre-flights check it, and the service below serves it.
+    let loaded = crate::catalog::load_for_serving(&catalogs)?;
     // Read here, before `settings` moves into the state below: all `refresh::drive` needs of the
     // declared catalogs is their shortest `refresh_seconds`, and it runs from inside
     // `serve_until_stopped`, where a runtime is already running - `#975`.
@@ -261,18 +263,17 @@ pub(crate) fn run() -> Result<(), String> {
     // `catalog.data_dir` stays what it always was - the catalog's own directory - and is no longer
     // where a source's files are found.
     let opened = open_engine(
-        &pinned,
+        &loaded.bundle,
         settings.sources(),
         settings.runtime(),
         settings.server().request_timeout(),
         outbound.as_ref(),
     )
-    .or_else(|cause| kind::discovery_engine(&pinned, &settings).ok_or(cause))?;
-    // `LocalService::start_composed` loads the declared catalogs a SECOND time - and composes them -
-    // rather than being handed the bundle above, and that is deliberate: the bundle it validates has
-    // to be the bundle it serves, and the only way to guarantee that is for the same call to do
-    // both. The load above exists so the engine can be opened for the sources the catalog actually
-    // names, which has to happen first. For N catalogs the assembler is what makes the two bundles
+    .or_else(|cause| kind::discovery_engine(&loaded.bundle, &settings).ok_or(cause))?;
+    // The service below is started from `loaded`, the SAME bundle the engine above was opened for -
+    // the catalogs are read once, so the bundle that is validated is the bundle that is served and
+    // no model can appear between a first read and a second. `LocalService::start_pinned` validates
+    // it and re-runs every anchor.
     //
     // The audit sink is named here too, and it is the third port this root attaches. A deployment
     // that wants records somewhere else replaces this one argument; a deployment that attaches
@@ -302,7 +303,7 @@ pub(crate) fn run() -> Result<(), String> {
             // its lifetime and the check below for this statement.
             let gate = adoption_gate(Some(files.attached.clone()), false);
             (
-                shared_identity_service(&catalogs, files.engines, combiner, gate, &settings)?,
+                shared_identity_service(loaded, files.engines, combiner, gate, &settings)?,
                 Some(files.attached),
             )
         }
@@ -335,7 +336,7 @@ pub(crate) fn run() -> Result<(), String> {
             // `serve_until_stopped(` put this call after the transport's in the text and the gate
             // went red, correctly - the order it reads is an order a person reads too. What was
             // extracted instead is the per-shape broker choice.
-            boot::refuse_absent_tables(&pinned, &engines)?;
+            boot::refuse_absent_tables(&loaded.bundle, &engines)?;
             // **The broker that makes an impersonating source answerable, and it is the only one
             // this crate can attach.** The exchanging broker's HTTP hops went with the `wire` half
             // and the broker itself is deleted, but the ADBC driver DOES take a subject's own
@@ -347,7 +348,7 @@ pub(crate) fn run() -> Result<(), String> {
             // declaration this build cannot honour.
             let broker = broker::build_broker(settings.sources(), outbound.as_ref())?;
             (
-                compose::started(&catalogs, engines, broker, combiner, adoption_gate(None, true), &settings)?,
+                compose::started(loaded, engines, broker, combiner, adoption_gate(None, true), &settings)?,
                 None,
             )
         }
@@ -358,7 +359,7 @@ pub(crate) fn run() -> Result<(), String> {
             // as a WARN rather than a refusal, so the call would add a misleading permission
             // sentence and nothing else. A mistyped `table:` is caught on the first question against
             // it, as the port itself documents. A source a declared peer reads is split as a mix's is.
-            (postgres::served(&catalogs, engines, combiner, &settings)?, None)
+            (postgres::served(loaded, engines, combiner, &settings)?, None)
         }
         #[cfg(feature = "clickhouse")]
         OpenedSources::ClickHouse(engines) => {
@@ -366,7 +367,7 @@ pub(crate) fn run() -> Result<(), String> {
             // takes the port's default `preflight`, so there is nothing for the table check to read. The
             // declared-map broker, because an `impersonation-at-source` source switches per subject.
             let broker = broker::build_broker(settings.sources(), outbound.as_ref())?;
-            (clickhouse::served(&catalogs, engines, broker, combiner, &settings)?, None)
+            (clickhouse::served(loaded, engines, broker, combiner, &settings)?, None)
         }
         #[cfg(feature = "oracle")]
         OpenedSources::Oracle(engines) => {
@@ -376,30 +377,27 @@ pub(crate) fn run() -> Result<(), String> {
             // question's session with the asker's own token. A source a declared peer reads is split as
             // a mix's is.
             let broker = broker::build_broker(settings.sources(), outbound.as_ref())?;
-            (oracle::served(&catalogs, engines, broker, combiner, &settings)?, None)
+            (oracle::served(loaded, engines, broker, combiner, &settings)?, None)
         }
         #[cfg(feature = "cube")]
         OpenedSources::Cube(engines) => {
             // No pre-flight, for the `Postgres` arm's reason: `CubeWarehouse` takes the port's
             // default `preflight`.
-            (
-                cube::served(&catalogs, engines, combiner, &settings, outbound.as_ref())?,
-                None,
-            )
+            (cube::served(loaded, engines, combiner, &settings, outbound.as_ref())?, None)
         }
         #[cfg(feature = "duckdb")]
         OpenedSources::Duckdb(engines) => {
             // No pre-flight, for the `Postgres` arm's reason: `DuckDbWarehouse` takes the port's
             // default `preflight`. The file's tables are checked by the first anchor or question.
-            (shared_identity_service(&catalogs, engines, combiner, None, &settings)?, None)
+            (shared_identity_service(loaded, engines, combiner, None, &settings)?, None)
         }
         #[cfg(feature = "foundry")]
         OpenedSources::Foundry(engines) => {
             // A Foundry source answers the pre-flight with the tables its `exclude_object_types`
             // leaves out, so a model naming one by API name is refused here and on every refresh.
-            boot::refuse_absent_tables(&pinned, &engines)?;
+            boot::refuse_absent_tables(&loaded.bundle, &engines)?;
             foundry::served(
-                &catalogs,
+                loaded,
                 engines,
                 combiner,
                 adoption_gate(None, true),
@@ -412,35 +410,23 @@ pub(crate) fn run() -> Result<(), String> {
             // over whichever kinds this mix opened. A `files` entry answers `NotReported` here for
             // the first time (its `preflight` takes the port's default), which `boot.rs`'s own doc
             // says is informational rather than a defect.
-            boot::refuse_absent_tables(&pinned, &mixed.engines)?;
+            boot::refuse_absent_tables(&loaded.bundle, &mixed.engines)?;
             let engines = nodes::splitting(mixed.engines, settings.server().tls(), settings.runtime());
             let gate = adoption_gate(mixed.attached.clone(), true);
-            let served = compose::mixed(&catalogs, engines, combiner, gate, &settings, outbound.as_ref())?;
+            let served = compose::mixed(loaded, engines, combiner, gate, &settings, outbound.as_ref())?;
             (served, mixed.attached)
         }
     };
-    // And this closes the gap between the two loads. `attached` is what the FIRST bundle's models
-    // needed; the service serves the SECOND. A model added to the catalog directory between the two
-    // calls is therefore served with no table registered behind it, and `answer` cannot see that -
-    // its only check on the engine is that the source NAME matches. The failure would arrive as a
-    // query-time error for whoever asked first, which is precisely the trade this startup sequence
-    // exists to avoid: a bundle that does not hold together must stop the process, not one question.
+    // **There is no gap between two loads to close, because there is one load.** `attached` is what
+    // the loaded bundle's models needed and the service serves that same bundle, so the check below
+    // compares a bundle with itself on the engine's own table set - a defence against an adapter
+    // that attached something other than it was asked to, not against a catalog edited in between.
     //
-    // **`None` for a data system this process attached nothing to, and what that costs has CHANGED
-    // rather than gone away - which is the whole of issue 120.** The check compares the served
-    // bundle's tables against the tables the engine holds, and the engine holds them because `attach`
-    // put them there. A `BigQuery` source has no attach step: the tables live in the dataset. That
-    // used to mean a `bigquery` deployment whose catalog names a table the dataset does not hold
-    // STARTED, and the first question against that model failed - where a `files` deployment in the
-    // same state did not start at all. `boot::refuse_absent_tables`, in the `BigQuery` arm above
-    // (and, since `telekom/sutura#112`, in the mixed one too), is that asymmetry closed: one
-    // metadata read per dataset, and a refusal naming the model and the table.
-    //
-    // **What is still narrower here than on the files path, stated because it is the whole remaining
-    // gap:** the pre-flight reads the bundle loaded FIRST, so a model added to the catalog directory
-    // between this root's two loads is caught below on `files` and is not caught at all on
-    // `bigquery`.
-    log_catalog_ready(&service, attached, &pinned, &settings)?;
+    // **`None` for a data system this process attached nothing to**: a `BigQuery` source has no
+    // attach step, the tables live in the dataset, and `boot::refuse_absent_tables` (in the
+    // `BigQuery` arm above, and in the mixed one) reads the dataset's own metadata instead and
+    // refuses naming the model and the table.
+    log_catalog_ready(&service, attached, &settings)?;
 
     // 7. The router, then the runtime, then serving. In that order: see the note on this function.
     // `socket` was already decided, above - bound early only for an `own: 0` deployment, otherwise
@@ -524,29 +510,24 @@ pub(crate) fn run() -> Result<(), String> {
     served
 }
 
-/// Closes the gap between the two loads, then logs that the catalog is ready - moved out by the
-/// thousand-line limit. `attached` is what the FIRST bundle's models needed; `service` serves the
-/// SECOND, so a model added to the catalog directory between the two calls is caught here rather
-/// than surfacing as a query-time error later. `None` for a data system this process attached
-/// nothing to (e.g. `BigQuery`, where `boot::refuse_absent_tables` already closed the same gap by
-/// reading the dataset's own metadata) - narrower than the `files` path, which this call still
-/// catches for: a model added between the two loads is caught here only on `files`.
+/// Checks the served bundle's tables against the ones the engine attached, then logs that the
+/// catalog is ready - moved out by the thousand-line limit. `None` for a data system this process
+/// attached nothing to (e.g. `BigQuery`, where `boot::refuse_absent_tables` reads the dataset's own
+/// metadata instead).
 fn log_catalog_ready(
     service: &Serving,
     attached: Option<std::collections::BTreeSet<sutura_domain::model::TableName>>,
-    pinned: &PinnedDefinitions,
     settings: &Settings,
 ) -> Result<(), String> {
     let served = service.definitions();
-    files::refuse_changed_object_bindings(&files::object_bindings(pinned.definitions()), served.definitions())?;
     if let Some(attached) = attached {
         sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&served), &attached)
             .map_err(|changed| changed.to_string())?;
     }
     tracing::info!(google_endpoints = ?settings.google_endpoints(), "Google API destinations");
     tracing::info!(
-        definition_version = %pinned.version(),
-        metrics = pinned.definitions().metrics().len(),
+        definition_version = %served.version(),
+        metrics = served.definitions().metrics().len(),
         "catalog loaded and every anchor reproduced its number"
     );
     Ok(())
@@ -846,7 +827,7 @@ where
 /// and a CSV has to be sniffed.
 ///
 /// The set of tables comes back with the engine because it is evidence rather than bookkeeping: it is
-/// what [`sutura_app::preflight::refuse_unattached`] compares the SERVED bundle against, and the two bundles are two loads.
+/// what [`sutura_app::preflight::refuse_unattached`] compares the SERVED bundle against.
 ///
 /// **`with_worker_threads` and not `new`, and that is the whole of what `runtime.engine_worker_threads`
 /// does.** The engine drives its own runtime and every request `block_on`s it from a blocking-pool

@@ -21,7 +21,7 @@ mod tests {
                 _ => "datahub-owners-off",
             };
             let data = DataDir::prepared(case);
-            let answers_for_load = || {
+            let answers = {
                 let mut answers = match policy {
                     "default" => pages_with_ownership(&serde_json::json!([
                         {"owner":"urn:li:dataset:opaque","type":"DATAOWNER"}
@@ -48,9 +48,6 @@ mod tests {
                 }
                 answers
             };
-            // The composition root loads the catalog twice. Repeat the complete page/profile sequence.
-            let mut answers = answers_for_load();
-            answers.extend(answers_for_load());
             let server = FakeServer::start(answers);
             let owners_setting = configured_policy.map_or_else(String::new, |value| format!("    owners: {value}\n"));
             let yaml = settings(&server, &data).replace(
