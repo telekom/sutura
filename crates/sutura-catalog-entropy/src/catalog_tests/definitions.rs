@@ -46,13 +46,7 @@ fn linked(first: &Value, second: &Value) -> (EntropyCatalog, FakeServer) {
             ]
         })),
     ]);
-    let binding = Binding::new(
-        Backend::Postgres,
-        String::from("postgres"),
-        BTreeMap::from([(String::from("host"), String::from("db.example"))]),
-        SourceName::parse("warehouse").expect("valid source name"),
-    )
-    .expect("binding has a field beyond type");
+    let binding = warehouse();
     (catalog(&server, vec![binding]), server)
 }
 
@@ -102,30 +96,36 @@ fn warehouse() -> Binding {
     .expect("binding has a field beyond type")
 }
 
-fn load_with_assemblies(
-    contracts: &[Value],
-    product: &Value,
-    rounds: usize,
-) -> Result<sutura_domain::pinned::PinnedDefinitions, CatalogError> {
+/// A load's outcome and the status it left behind.
+type Loaded = (
+    Result<sutura_domain::pinned::PinnedDefinitions, CatalogError>,
+    sutura_domain::pinned::CatalogLoadStatus,
+);
+
+fn load_with_assemblies(contracts: &[Value], product: &Value, rounds: usize) -> Loaded {
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
         Scripted::ok(&json!(contracts)),
         Scripted::ok(product),
     ]);
     let binding = warehouse();
-    let loaded = catalog(&server, vec![binding]).with_assemblies(rounds).load();
+    let catalog = catalog(&server, vec![binding]).with_assemblies(rounds);
+    let loaded = catalog.load();
+    let status = catalog.load_status();
     drop(server.finish());
-    loaded
+    (loaded, status)
 }
 
 #[test]
 fn a_load_that_spends_its_assemblies_is_refused_and_a_clean_one_settles_in_one() {
     let (contracts, product) = single_contract();
     assert!(matches!(
-        load_with_assemblies(&contracts, &product, 0),
+        load_with_assemblies(&contracts, &product, 0).0,
         Err(CatalogError::Reassembly)
     ));
-    let settled = load_with_assemblies(&contracts, &product, 1).expect("one assembly settles a load with nothing to exclude");
+    let settled = load_with_assemblies(&contracts, &product, 1)
+        .0
+        .expect("one assembly settles a load with nothing to exclude");
     assert_eq!(settled.definitions().models().len(), 1);
 }
 
@@ -142,10 +142,12 @@ fn a_metric_the_consistency_check_names_is_dropped_by_one_more_assembly() {
         "outputPorts": [{"name": "port_0", "contractId": "contract-0"}]
     });
     assert!(matches!(
-        load_with_assemblies(&contracts, &product, 1),
+        load_with_assemblies(&contracts, &product, 1).0,
         Err(CatalogError::Reassembly)
     ));
-    let settled = load_with_assemblies(&contracts, &product, 2).expect("a second assembly drops the named metric");
+    let (loaded, status) = load_with_assemblies(&contracts, &product, 2);
+    let settled = loaded.expect("a second assembly drops the named metric");
+    assert_eq!(status.counts().get("inconsistent_metric"), Some(&1), "{status:?}");
     let names: Vec<&str> = settled
         .definitions()
         .metrics()
