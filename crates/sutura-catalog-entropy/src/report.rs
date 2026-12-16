@@ -26,7 +26,8 @@ pub const UNNAMED: &str = "(unnamed)";
 const MAX_ECHOED_BYTES: usize = 128;
 
 /// Whether `ch` is a Unicode format character (general category Cf), a line or paragraph separator,
-/// which can reorder, hide or split what a log line shows.
+/// a variation selector, a combining grapheme joiner or a Hangul filler: characters that reorder, hide
+/// or split what a log line shows.
 const fn is_invisible(ch: char) -> bool {
     matches!(
         ch,
@@ -98,6 +99,7 @@ pub enum SkipReason {
     InvalidMetric,
     MetricModel,
     InconsistentMetric,
+    ContestedMetric,
     RelationshipWithoutExecutableModel,
     MetricWithoutExecutableModel,
     ConceptTextOverBudget,
@@ -145,6 +147,7 @@ impl SkipReason {
             Self::InvalidMetric => "invalid_metric",
             Self::MetricModel => "metric_model",
             Self::InconsistentMetric => "inconsistent_metric",
+            Self::ContestedMetric => "contested_metric",
             Self::RelationshipWithoutExecutableModel => "relationship_without_executable_model",
             Self::MetricWithoutExecutableModel => "metric_without_executable_model",
             Self::ConceptTextOverBudget => "concept_text_over_budget",
@@ -389,6 +392,7 @@ mod tests {
             SkipReason::InvalidMetric,
             SkipReason::MetricModel,
             SkipReason::InconsistentMetric,
+            SkipReason::ContestedMetric,
             SkipReason::RelationshipWithoutExecutableModel,
             SkipReason::MetricWithoutExecutableModel,
             SkipReason::ConceptTextOverBudget,

@@ -273,6 +273,22 @@ fn a_list_entry_without_output_ports_is_fetched_by_id() {
 }
 
 #[test]
+fn a_contract_list_entry_without_a_schema_is_fetched_by_id() {
+    let cut_down = json!({"id": "ca", "kind": "DataContract", "apiVersion": "v3.1.0"});
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([full_product("a", "ca")])),
+        Scripted::ok(&json!([cut_down])),
+        Scripted::ok(&full_contract("ca")),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("a cut-down entry falls back to its own document");
+    assert_eq!(snapshot.contracts()["ca"].schema().len(), 1);
+    let requests = server.finish();
+    assert_eq!(requests[2].request_line(), "GET /api/datacontracts/ca HTTP/1.1");
+}
+
+#[test]
 fn a_list_entry_is_held_to_the_same_specification_check_and_skipped() {
     let mut legacy = full_contract("ca");
     legacy["apiVersion"] = json!("v2.0.0");

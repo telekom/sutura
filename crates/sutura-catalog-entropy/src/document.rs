@@ -34,8 +34,7 @@ pub struct Contract {
     data_contract_specification: Option<String>,
     #[serde(default)]
     servers: Vec<Server>,
-    #[serde(default)]
-    schema: Vec<Schema>,
+    schema: Option<Vec<Schema>>,
     #[serde(default)]
     custom_properties: Vec<CustomProperty>,
     #[serde(default)]
@@ -214,15 +213,16 @@ impl Contract {
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
     }
-    /// Whether a list entry names its specification, as a contract's own document does.
+    /// Whether a list entry is a whole contract document: it names its specification and its schema
+    /// list. A cut-down entry does not, and is fetched by ID rather than trusted as an empty contract.
     pub const fn carries_specification(&self) -> bool {
-        self.kind.is_some() && self.api_version.is_some()
+        self.kind.is_some() && self.api_version.is_some() && self.schema.is_some()
     }
     pub fn servers(&self) -> &[Server] {
         &self.servers
     }
     pub fn schema(&self) -> &[Schema] {
-        &self.schema
+        self.schema.as_deref().unwrap_or_default()
     }
     pub fn custom_properties(&self) -> &[CustomProperty] {
         &self.custom_properties

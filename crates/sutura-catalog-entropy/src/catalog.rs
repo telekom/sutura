@@ -229,6 +229,9 @@ type Plan<'a> = BTreeMap<&'a str, Served<'a>>;
 /// route, but their names stay claimed.
 type Withheld<'a> = BTreeMap<&'a str, &'a Contract>;
 
+/// The held metric names, then every name a reached contract declares.
+type MetricClaims = (BTreeSet<MetricName>, BTreeSet<MetricName>);
+
 /// A schema, as the id of its contract and its name.
 type SchemaKey<'a> = (&'a str, &'a str);
 
@@ -283,6 +286,7 @@ struct Context<'a> {
     concepts: Option<&'a Concepts>,
     excluded: &'a Exclusions,
     dropped: &'a BTreeSet<SchemaKey<'a>>,
+    held: &'a BTreeSet<MetricName>,
 }
 
 /// What one assembly has built so far.
@@ -355,20 +359,24 @@ impl EntropyCatalog {
 
     /// Assembles, and while the consistency check refuses one metric or relationship by name, assembles
     /// again without it. The check names one cause per round, so the rounds are capped: a load that
-    /// still has causes after that many assemblies is refused as [`CatalogError::Reassembly`].
+    /// still has causes after that many assemblies is refused as [`CatalogError::Reassembly`], with the
+    /// last assembly's skips kept in the report.
     fn settle(&self, snapshot: &Snapshot, concepts: Option<&Concepts>, report: &mut Report) -> Result<Definitions, CatalogError> {
         let mut excluded = Exclusions::default();
+        let mut last = Report::default();
         for _ in 0..self.reassembly_rounds {
             let mut attempt = Report::default();
             let outcome = self.assemble(snapshot, concepts, &excluded, &mut attempt);
             if let Err(CatalogError::Definitions(cause)) = &outcome
                 && excluded.absorb(cause)
             {
+                last = attempt;
                 continue;
             }
             report.merge(attempt);
             return outcome;
         }
+        report.merge(last);
         Err(CatalogError::Reassembly)
     }
 
@@ -458,10 +466,12 @@ impl EntropyCatalog {
     ) -> Result<Definitions, CatalogError> {
         let (plan, withheld) = self.plan(snapshot, report);
         let dropped = contested(&plan, &withheld, snapshot, report);
+        let (held, declared) = self.metric_claims(&plan, &withheld);
         let cx = Context {
             concepts,
             excluded,
             dropped: &dropped,
+            held: &held,
         };
         let mut parts = Parts {
             models: Vec::new(),
@@ -494,11 +504,7 @@ impl EntropyCatalog {
             .metrics
             .iter()
             .map(|metric| metric.name().clone())
-            .chain(
-                withheld
-                    .values()
-                    .flat_map(|contract| crate::metrics::declared_names(contract, &self.metric_property)),
-            )
+            .chain(declared)
             .collect();
         for metric in crate::ossie::metrics(
             snapshot.semantic_models(),
@@ -526,6 +532,29 @@ impl EntropyCatalog {
         }
         Definitions::assemble_bounded(parts.models, parts.relationships, parts.metrics, self.definition_bound)
             .map_err(CatalogError::Definitions)
+    }
+
+    /// The metric names to hold, and every name a reached contract declares. A name declared by more
+    /// than one contract, or by one that is withheld or has no query route, is held: no contract serves
+    /// it. Every declared name is claimed against the semantic-model metrics, whatever became of the
+    /// contract that wrote it.
+    fn metric_claims(&self, plan: &Plan<'_>, withheld: &Withheld<'_>) -> MetricClaims {
+        let mut writers: BTreeMap<MetricName, BTreeSet<&str>> = BTreeMap::new();
+        let mut held = BTreeSet::new();
+        let reached = plan
+            .iter()
+            .map(|(&id, served)| (id, served.contract, matches!(served.route, Route::Bound { .. })))
+            .chain(withheld.iter().map(|(&id, &contract)| (id, contract, false)));
+        for (id, contract, bound) in reached {
+            for name in crate::metrics::declared_names(contract, &self.metric_property) {
+                if !bound {
+                    held.insert(name.clone());
+                }
+                writers.entry(name).or_default().insert(id);
+            }
+        }
+        held.extend(writers.iter().filter(|(_, ids)| ids.len() > 1).map(|(name, _)| name.clone()));
+        (held, writers.into_keys().collect())
     }
 
     /// Builds the models, relationships and certified metrics of a contract whose server matched one
@@ -614,6 +643,10 @@ impl EntropyCatalog {
             }
         }
         for metric in crate::metrics::certified(contract, id, &self.metric_property, &self.audience, &contract_models, report) {
+            if cx.held.contains(metric.name()) {
+                report.skip(SkipReason::ContestedMetric, id, Some(metric.name().as_str()));
+                continue;
+            }
             if cx.excluded.metrics.contains(metric.name()) {
                 report.skip(SkipReason::InconsistentMetric, id, Some(metric.name().as_str()));
                 continue;
@@ -678,7 +711,7 @@ impl EntropyCatalog {
 /// whatever order the products came: a name two contracts both write is not one either may keep. A
 /// contract several ports reach the same way is one claimant. A contract no port reaches yields to
 /// every routed claimant, and contests the name only with its own kind. A contract a port reaches but
-/// the plan does not serve (ambiguous, conflicting, unbound) still claims its names: what became of
+/// the plan does not serve (ambiguous or conflicting server) still claims its names: what became of
 /// one claimant never frees the name for another.
 fn contested<'a>(
     plan: &Plan<'a>,
