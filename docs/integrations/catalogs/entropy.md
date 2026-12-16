@@ -117,7 +117,7 @@ What a model and field get: the contract's own description stays first and is ne
 Limits, stated plainly:
 
 - A concept is metadata only. It never changes who can see a model, a query plan, or a result, and it never becomes a certified metric.
-- Concept text is searchable and counted in the catalog load status. It is not yet in the `GET /v1/catalog` listing of a queryable model, which returns that model's metrics only; a metadata-only model's description, tags and terms are returned there (follow-up: github.com/telekom/sutura#2253).
+- Concept text is searchable and counted in the catalog load status. `GET /v1/catalog?model=<name>` returns a queryable model's description, tags and glossary terms as `model_metadata`, next to its metrics, for a caller who may see that model. The `prompt.catalog_prose: omitted` setting withholds the description and terms, as for every other description. They share the listing's 128 KiB byte bound: text that does not fit is left out whole and flagged `model_metadata_omitted`, never cut short. Only the HTTP listing changed; the `describe_catalog` tool on `/mcp` is unchanged.
 - The free-text `formula` is never read, compiled or parsed, and is not searchable.
 - A concept's `classification` is ignored. It does not change visibility; the catalog `audience` alone decides that.
 - Search matches a concept's words only on models the caller can already see; a hidden model returns no hit and no count.

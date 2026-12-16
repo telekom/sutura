@@ -359,7 +359,7 @@ up to the bound plus an `omitted_metrics` list, never a metric cut off mid-way; 
 it, and `omitted_metrics_more` carries the count past that list's own cap. As on the agent surface, the FIRST metric
 is always included even if it alone is larger than what remained, so a body can land over the bound by that one
 metric's own size - see [the agent prompt](agent-prompt.md)'s own note on this for the exact shape of that overshoot.
-`?model=<name>` narrows the answer to one named model's own metrics. `?metric=<name>` narrows it to exactly that one
+`?model=<name>` narrows the answer to one named model's own metrics. For a queryable model it also carries that model's description, tags and glossary terms as `model_metadata`, for a caller who may see the model; `prompt.catalog_prose: omitted` withholds the description and terms. It spends the same byte bound as the metrics: metadata that does not fit is left out whole and flagged `model_metadata_omitted`. `?metric=<name>` narrows it to exactly that one
 metric's own entry instead, read back whole and outside the byte bound - the way to read back a metric a previous,
 byte-bounded listing named in `omitted_metrics` but left out. Give at most one of the two. A name that does not parse
 as a model or a metric name is `400 not_a_question`; a name that parses but names nothing this caller may see
