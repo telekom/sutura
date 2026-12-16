@@ -6357,10 +6357,13 @@ apply one visibility rule and this body holds no second copy of it.</p>
 OPEN: it ships the prose of a deployment that asked for none, which is the defect this
 function exists to close. A second argument cannot be left out.</p>
 <p><strong><code>model</code> narrows <code>metrics</code> to the ones tied to that model.</strong> A metadata-only model also
-carries its exact source dataset name, tags and physical columns. Absent, the whole view's
+carries its exact source dataset name, tags and physical columns; a model that is not metadata-only
+carries its description, tags and glossary terms as <code>model_metadata</code>, spent after the metrics from what
+they leave. Absent, the whole view's
 metrics are rendered, held to <code>MAX_CATALOG_LISTING_BYTES</code> together with any discovery model
 detail. A model's physical columns appear only when that model was requested,
-and are carried whole or marked <code>discovery_model_omitted</code> when the shared bound cannot hold it.
+and are carried whole or marked <code>discovery_model_omitted</code> when the shared bound cannot hold it;
+<code>model_metadata</code> follows the same rule under <code>model_metadata_omitted</code>.
 <code>model</code> naming nothing this caller may see is this function's caller's own job to refuse
 before reaching it - see <code>crate::routes::v1::catalog::catalog</code>.</p>
 <p><strong><code>metric</code> narrows to that one metric's own entry, emitted whole regardless of

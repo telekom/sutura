@@ -2943,7 +2943,10 @@ does not make a physical name queryable, and it does not certify a metric.</p>
 <p><strong><code>describe_catalog</code> takes two optional, mutually exclusive arguments, <code>model</code> and <code>metric</code></strong>, on
 the agent tool and on <code>GET /v1/catalog</code> alike. <code>model</code> is the same identifier the physical schema
 prints as <code>model &lt;name&gt;</code>; given one, the answer narrows to that model's own metrics (and, where
-physical schema is on, that model's own columns and relationships) and nothing else. <code>metric</code> is
+physical schema is on, that model's own columns and relationships) and nothing else - except that
+<code>GET /v1/catalog</code> also returns the description, tags and glossary terms of a model that is not
+metadata-only as <code>model_metadata</code>, with or without physical schema, where the agent tool returns them only
+with it. <code>metric</code> is
 one metric's own name; given one, the answer narrows to exactly that metric's own entry instead,
 emitted whole - the way to read back a single metric a byte-bounded listing below named but left
 out. A name that parses but names nothing the caller may see, for either argument - unknown or real
@@ -2956,8 +2959,9 @@ the fixed parts first (the notice, the catalog's own knowledge - counted once pe
 tool's result, since its structured and its text half both carry that knowledge independently -
 the operator's instructions, and the provenance trailer), then whatever remains goes to the metrics
 pool, then whatever the metrics pool did not spend goes to the physical-schema pool (relationships
-counted there too). <code>GET /v1/catalog</code> carries no physical schema at all, so it has nothing to spend
-on that last pool, but it IS held to the same budget on its metrics. <strong>Metric descriptions and their
+counted there too). <code>GET /v1/catalog</code> carries no physical schema at all, so it has no such pool; the
+last pool it spends is a queried model's <code>model_metadata</code>, after the metrics, from what they leave. It
+is held to the same budget on its metrics. <strong>Metric descriptions and their
 <code>allowed_values</code> ARE counted</strong> against this budget: they are the part of the metrics pool a widely
 authored catalog can make large, so leaving them uncounted would defeat the bound's own point.</p>
 <p>Under the budget nothing changes. Over it, whole items are included up to the bound - never one
