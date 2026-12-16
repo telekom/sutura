@@ -25,7 +25,7 @@ pkgs.buildNpmPackage {
     ];
   };
 
-  npmDepsHash = "sha256-DwG7aDNFG5BccWM20Cw3CPNv8B17ZOPWd9Ll0tsxqYQ=";
+  npmDepsHash = "sha256-hee7lc1R32qClroZhGeGbLbmjg/xZGGcdFojWeZlMeE=";
   npmFlags = [ "--ignore-scripts" ];
 
   # The deck embeds the two diagrams and the mark that the docs site already ships, so there is
