@@ -59,6 +59,19 @@ pub(crate) fn certified(
     metrics
 }
 
+/// The metric names a contract declares, whether or not their definitions decode: a name the contract
+/// writes is its own even when the metric is not served.
+pub(crate) fn declared_names<'a>(contract: &'a Contract, property: &'a str) -> impl Iterator<Item = MetricName> + 'a {
+    contract
+        .custom_properties()
+        .iter()
+        .filter(move |entry| entry.property() == property)
+        .filter_map(|entry| entry.value().as_array())
+        .flatten()
+        .filter_map(|raw| raw.get("name")?.as_str())
+        .filter_map(|name| MetricName::parse(name).ok())
+}
+
 /// A certified metric from its definition document, under every check a contract-authored one gets.
 pub(crate) fn from_definition(
     name: MetricName,

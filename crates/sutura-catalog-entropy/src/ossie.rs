@@ -192,7 +192,9 @@ const DOCUMENT_SUBJECT: &str = "semantic_model";
 /// counted, and so is one that is malformed. A metric that does not compile is counted and left out. A
 /// metric whose name a contract metric already holds (`claimed`) or that two documents both define is
 /// skipped, so the contract's metric wins and an Ossie name can never replace another; a name the
-/// final consistency check refused (`excluded`) is skipped too. Only the metric entity budget refuses.
+/// final consistency check refused (`excluded`) is skipped too. Only the metric entity budget refuses:
+/// `limit` bounds the metrics compiled as well as the metrics kept, so a flood of colliding names
+/// cannot grow the working set.
 pub(crate) fn metrics(
     documents: &[Value],
     executables: &Executables,
@@ -237,6 +239,7 @@ pub(crate) fn metrics(
         }
         for metric in &document.metrics {
             match compile(metric, &by_name, audience, models) {
+                Ok(_) if compiled.len() >= limit => return Err(CatalogError::OssieMetricBudget),
                 Ok(metric) => compiled.push(metric),
                 Err(refusal) => report.count(refusal.reason()),
             }

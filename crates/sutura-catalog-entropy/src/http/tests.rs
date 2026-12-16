@@ -255,6 +255,24 @@ fn a_bare_list_entry_is_still_fetched_by_id() {
 }
 
 #[test]
+fn a_list_entry_without_output_ports_is_fetched_by_id() {
+    let mut cut_down = full_product("a", "ca");
+    cut_down.as_object_mut().expect("an object").remove("outputPorts");
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([cut_down])),
+        Scripted::ok(&json!([full_contract("ca")])),
+        Scripted::ok(&full_product("a", "ca")),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("a cut-down entry falls back to its own document");
+    assert_eq!(snapshot.products()[0].output_ports().len(), 1);
+    assert_eq!(snapshot.contracts().len(), 1);
+    let requests = server.finish();
+    assert_eq!(requests[2].request_line(), "GET /api/dataproducts/a HTTP/1.1");
+}
+
+#[test]
 fn a_list_entry_is_held_to_the_same_specification_check_and_skipped() {
     let mut legacy = full_contract("ca");
     legacy["apiVersion"] = json!("v2.0.0");
@@ -317,6 +335,66 @@ fn a_product_that_fails_its_check_is_skipped_and_the_others_are_read() {
         "a contract only a skipped product linked is listed as standalone metadata, with no route"
     );
     drop(server.finish());
+}
+
+#[test]
+fn a_list_entry_that_does_not_parse_is_skipped_and_the_others_are_read() {
+    let mut product = full_product("bad-product", "ca");
+    product["outputPorts"] = json!("not a list");
+    let mut contract = full_contract("bad-contract");
+    contract["schema"] = json!({"not": "a list"});
+    let server = FakeServer::start(vec![
+        Scripted::ok(&json!([product, full_product("good", "ca"), 7])),
+        Scripted::ok(&json!([full_contract("ca"), contract, "text"])),
+    ]);
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("one entry that does not parse does not refuse the read");
+    assert_eq!(snapshot.products().iter().map(Product::id).collect::<Vec<_>>(), ["good"]);
+    assert_eq!(snapshot.contracts().keys().map(String::as_str).collect::<Vec<_>>(), ["ca"]);
+    insta::assert_debug_snapshot!(skips(&snapshot), @r#"
+    [
+        (
+            "invalid_contract",
+            "bad-contract",
+            None,
+        ),
+        (
+            "invalid_contract_id",
+            "(unnamed)",
+            None,
+        ),
+        (
+            "invalid_product",
+            "bad-product",
+            None,
+        ),
+        (
+            "invalid_product_id",
+            "(unnamed)",
+            None,
+        ),
+    ]
+    "#);
+    drop(server.finish());
+}
+
+#[test]
+fn a_repeated_id_refuses_the_read_even_when_the_entry_does_not_parse() {
+    let mut broken = full_product("p", "ca");
+    broken["outputPorts"] = json!("not a list");
+    let server = FakeServer::start(vec![Scripted::ok(&json!([broken, full_product("p", "ca")]))]);
+    let cause = reader_for(&server).snapshot().expect_err("the repeated id is fatal");
+    assert!(matches!(cause, ReadError::RepeatedProduct), "{cause:?}");
+    drop(server.finish());
+}
+
+#[test]
+fn linked_and_standalone_contracts_share_one_entity_cap() {
+    within_entities(3, 2, 5).expect("under the cap");
+    assert!(matches!(within_entities(3, 3, 5), Err(ReadError::Entities)));
+    assert!(matches!(within_entities(6, 0, 5), Err(ReadError::Entities)));
+    assert!(matches!(within_entities(usize::MAX, 1, 5), Err(ReadError::Entities)));
 }
 
 type Offender = (&'static str, String, Option<String>);

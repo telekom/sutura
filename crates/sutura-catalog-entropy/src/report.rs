@@ -3,8 +3,10 @@
 //!
 //! One bad item (a port, a schema, a relationship, a metric, a listed document) is skipped, logged and
 //! counted; the rest of the marketplace still loads. The reason codes are the single list of what can
-//! be skipped, and a skip names no remote free text: the subject is a product or contract identifier
-//! the reader has already validated, or a fixed placeholder.
+//! be skipped. The only remote text a skip echoes is a product, contract, port, schema, metric,
+//! namespace or concept identifier or name, at most 128 bytes with no control or format character
+//! (bidirectional overrides and zero-width characters included); anything else echoes as a fixed
+//! placeholder.
 
 use std::collections::BTreeMap;
 
@@ -23,9 +25,38 @@ pub const UNNAMED: &str = "(unnamed)";
 /// The longest identifier a skip echoes, in bytes.
 const MAX_ECHOED_BYTES: usize = 128;
 
+/// Whether `ch` is a Unicode format character (general category Cf), a line or paragraph separator,
+/// which can reorder, hide or split what a log line shows.
+const fn is_invisible(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{AD}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61C}'
+            | '\u{6DD}'
+            | '\u{70F}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
 /// `text` when it is safe to put in a log line or a status, else [`UNNAMED`].
 fn echoed(text: &str) -> &str {
-    if text.is_empty() || text.len() > MAX_ECHOED_BYTES || text.chars().any(char::is_control) {
+    if text.is_empty() || text.len() > MAX_ECHOED_BYTES || text.chars().any(|ch| ch.is_control() || is_invisible(ch)) {
         UNNAMED
     } else {
         text
@@ -42,6 +73,8 @@ pub enum SkipReason {
     ContractIdMismatch,
     InvalidProductId,
     InvalidContractId,
+    InvalidProduct,
+    InvalidContract,
     InvalidNamespace,
     RepeatedNamespace,
     InvalidConcept,
@@ -87,6 +120,8 @@ impl SkipReason {
             Self::ContractIdMismatch => "contract_id_mismatch",
             Self::InvalidProductId => "invalid_product_id",
             Self::InvalidContractId => "invalid_contract_id",
+            Self::InvalidProduct => "invalid_product",
+            Self::InvalidContract => "invalid_contract",
             Self::InvalidNamespace => "invalid_concept_namespace",
             Self::RepeatedNamespace => "repeated_concept_namespace",
             Self::InvalidConcept => "invalid_concept",
@@ -281,6 +316,29 @@ mod tests {
     }
 
     #[test]
+    fn a_format_or_bidi_control_character_is_not_echoed() {
+        for hostile in [
+            "pay\u{202E}gnp",
+            "a\u{200B}b",
+            "a\u{2066}b",
+            "a\u{FEFF}b",
+            "a\u{2028}b",
+            "a\u{E0041}b",
+        ] {
+            let mut report = Report::default();
+            report.skip(SkipReason::InvalidMetric, "contract", Some(hostile));
+            let skip = report.offenders().next().expect("retained");
+            assert_eq!(skip.element(), Some(UNNAMED), "{hostile:?} was echoed");
+        }
+        let mut report = Report::default();
+        report.skip(SkipReason::InvalidMetric, "contract", Some("za\u{17c}\u{f3}_revenue"));
+        assert_eq!(
+            report.offenders().next().expect("retained").element(),
+            Some("za\u{17c}\u{f3}_revenue")
+        );
+    }
+
+    #[test]
     fn a_merge_never_widens_the_bound() {
         let fill = |from: usize| {
             let mut report = Report::default();
@@ -306,6 +364,8 @@ mod tests {
             SkipReason::ContractIdMismatch,
             SkipReason::InvalidProductId,
             SkipReason::InvalidContractId,
+            SkipReason::InvalidProduct,
+            SkipReason::InvalidContract,
             SkipReason::InvalidNamespace,
             SkipReason::RepeatedNamespace,
             SkipReason::InvalidConcept,

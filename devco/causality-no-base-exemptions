@@ -1004,3 +1004,13 @@ a_contract_the_ports_bind_differently_is_dropped_whole # crates/sutura-catalog-e
 two_semantic_metrics_with_one_name_are_both_skipped # crates/sutura-catalog-entropy does not exist on main merge-base
 a_product_that_fails_its_check_is_skipped_and_the_others_are_read # crates/sutura-catalog-entropy does not exist on main merge-base
 the_boot_reads_each_declared_catalog_once # calls catalog::load_for_serving, which does not exist on base, so the test cannot compile there; the served datahub/openmetadata/entropy cells that script one load are the red-on-base proof
+a_contract_dropped_as_ambiguous_still_claims_its_model_name # crates/sutura-catalog-entropy does not exist on main merge-base
+a_contract_whose_port_server_conflicts_still_claims_its_model_name # crates/sutura-catalog-entropy does not exist on main merge-base
+a_contract_dropped_as_ambiguous_still_holds_its_metric_name # crates/sutura-catalog-entropy does not exist on main merge-base
+a_list_entry_that_does_not_parse_is_skipped_and_the_others_are_read # crates/sutura-catalog-entropy does not exist on main merge-base
+a_repeated_id_refuses_the_read_even_when_the_entry_does_not_parse # crates/sutura-catalog-entropy does not exist on main merge-base
+a_list_entry_without_output_ports_is_fetched_by_id # crates/sutura-catalog-entropy does not exist on main merge-base
+a_load_with_more_named_causes_than_assemblies_is_refused_and_otherwise_settles # crates/sutura-catalog-entropy does not exist on main merge-base
+a_format_or_bidi_control_character_is_not_echoed # crates/sutura-catalog-entropy does not exist on main merge-base
+compiled_metrics_are_bounded_even_when_every_one_collides # crates/sutura-catalog-entropy does not exist on main merge-base
+linked_and_standalone_contracts_share_one_entity_cap # crates/sutura-catalog-entropy does not exist on main merge-base

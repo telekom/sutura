@@ -21,6 +21,10 @@ use crate::model::{ModelError, bound_model, discovery_model};
 use crate::ossie::{Executable, Executables};
 use crate::report::{Report, SkipReason};
 
+/// The most times one load is assembled: the first, and one more for each metric or relationship the
+/// consistency check names.
+const MAX_ASSEMBLIES: usize = 32;
+
 /// A server predicate and the source that was checked against that server's kind.
 #[derive(Debug)]
 pub struct Binding {
@@ -123,6 +127,7 @@ pub struct EntropyCatalog {
     definition_bound: DefinitionsByteBound,
     metric_property: String,
     audience: Audience,
+    reassembly_rounds: usize,
     last_status: Mutex<Option<sutura_domain::pinned::CatalogLoadStatus>>,
 }
 
@@ -148,6 +153,8 @@ pub enum CatalogError {
     OssieMetricBudget,
     #[error("Entropy models exceed the configured definition budget")]
     ModelBudget,
+    #[error("Entropy definitions stayed inconsistent after the most assemblies a load may take")]
+    Reassembly,
     #[error("Entropy catalog has no usable models")]
     Empty,
     #[error(transparent)]
@@ -217,6 +224,10 @@ struct Served<'a> {
 
 /// The contracts a load serves, by contract id.
 type Plan<'a> = BTreeMap<&'a str, Served<'a>>;
+
+/// The contracts a port reaches that the plan does not serve, by contract id. They are served no
+/// route, but their names stay claimed.
+type Withheld<'a> = BTreeMap<&'a str, &'a Contract>;
 
 /// A schema, as the id of its contract and its name.
 type SchemaKey<'a> = (&'a str, &'a str);
@@ -301,8 +312,17 @@ impl EntropyCatalog {
             definition_bound,
             metric_property,
             audience,
+            reassembly_rounds: MAX_ASSEMBLIES,
             last_status: Mutex::new(None),
         }
+    }
+
+    /// Lowers how many times a load is assembled before it is refused.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn with_assemblies(mut self, rounds: usize) -> Self {
+        self.reassembly_rounds = rounds;
+        self
     }
 
     #[must_use]
@@ -334,10 +354,11 @@ impl EntropyCatalog {
     }
 
     /// Assembles, and while the consistency check refuses one metric or relationship by name, assembles
-    /// again without it. Each round excludes a name not excluded before, so it ends.
+    /// again without it. The check names one cause per round, so the rounds are capped: a load that
+    /// still has causes after that many assemblies is refused as [`CatalogError::Reassembly`].
     fn settle(&self, snapshot: &Snapshot, concepts: Option<&Concepts>, report: &mut Report) -> Result<Definitions, CatalogError> {
         let mut excluded = Exclusions::default();
-        loop {
+        for _ in 0..self.reassembly_rounds {
             let mut attempt = Report::default();
             let outcome = self.assemble(snapshot, concepts, &excluded, &mut attempt);
             if let Err(CatalogError::Definitions(cause)) = &outcome
@@ -348,6 +369,7 @@ impl EntropyCatalog {
             report.merge(attempt);
             return outcome;
         }
+        Err(CatalogError::Reassembly)
     }
 
     /// How a port reaches its contract, or why it does not.
@@ -372,7 +394,7 @@ impl EntropyCatalog {
     /// The contracts to serve. A port whose contract is missing, whose server conflicts or is ambiguous,
     /// or whose server matches several bindings is skipped, and so are all the ports of a contract they
     /// route differently: nothing is bound on a guess.
-    fn plan<'a>(&'a self, snapshot: &'a Snapshot, report: &mut Report) -> Plan<'a> {
+    fn plan<'a>(&'a self, snapshot: &'a Snapshot, report: &mut Report) -> (Plan<'a>, Withheld<'a>) {
         let mut reached: BTreeMap<&str, Vec<Reach<'a>>> = BTreeMap::new();
         for product in snapshot.products() {
             for port in product.output_ports() {
@@ -415,7 +437,16 @@ impl EntropyCatalog {
                 }
             }
         }
-        plan
+        let withheld = snapshot
+            .products()
+            .iter()
+            .flat_map(Product::output_ports)
+            .filter_map(Port::contract_id)
+            .filter(|id| !plan.contains_key(id))
+            .filter_map(|id| snapshot.contracts().get_key_value(id))
+            .map(|(id, contract)| (id.as_str(), contract))
+            .collect();
+        (plan, withheld)
     }
 
     fn assemble(
@@ -425,8 +456,8 @@ impl EntropyCatalog {
         excluded: &Exclusions,
         report: &mut Report,
     ) -> Result<Definitions, CatalogError> {
-        let plan = self.plan(snapshot, report);
-        let dropped = contested(&plan, snapshot, report);
+        let (plan, withheld) = self.plan(snapshot, report);
+        let dropped = contested(&plan, &withheld, snapshot, report);
         let cx = Context {
             concepts,
             excluded,
@@ -459,7 +490,16 @@ impl EntropyCatalog {
             .values()
             .map(|executable| (executable.model.as_str().to_owned(), executable.dialect))
             .collect();
-        let claimed: BTreeSet<MetricName> = parts.metrics.iter().map(|metric| metric.name().clone()).collect();
+        let claimed: BTreeSet<MetricName> = parts
+            .metrics
+            .iter()
+            .map(|metric| metric.name().clone())
+            .chain(
+                withheld
+                    .values()
+                    .flat_map(|contract| crate::metrics::declared_names(contract, &self.metric_property)),
+            )
+            .collect();
         for metric in crate::ossie::metrics(
             snapshot.semantic_models(),
             &parts.executables,
@@ -637,11 +677,22 @@ impl EntropyCatalog {
 /// The schemas whose model name more than one schema claims. None of the claimants is served, in
 /// whatever order the products came: a name two contracts both write is not one either may keep. A
 /// contract several ports reach the same way is one claimant. A contract no port reaches yields to
-/// every routed claimant, and contests the name only with its own kind.
-fn contested<'a>(plan: &Plan<'a>, snapshot: &'a Snapshot, report: &mut Report) -> BTreeSet<SchemaKey<'a>> {
+/// every routed claimant, and contests the name only with its own kind. A contract a port reaches but
+/// the plan does not serve (ambiguous, conflicting, unbound) still claims its names: what became of
+/// one claimant never frees the name for another.
+fn contested<'a>(
+    plan: &Plan<'a>,
+    withheld: &Withheld<'a>,
+    snapshot: &'a Snapshot,
+    report: &mut Report,
+) -> BTreeSet<SchemaKey<'a>> {
     let mut claims: BTreeMap<ModelName, Vec<SchemaKey<'a>>> = BTreeMap::new();
-    for (&id, served) in plan {
-        for schema in served.contract.schema() {
+    let claimants = plan
+        .iter()
+        .map(|(&id, served)| (id, served.contract))
+        .chain(withheld.iter().map(|(&id, &contract)| (id, contract)));
+    for (id, contract) in claimants {
+        for schema in contract.schema() {
             if let Ok(name) = ModelName::parse(schema.name()) {
                 claims.entry(name).or_default().push((id, schema.name()));
             }
@@ -650,8 +701,10 @@ fn contested<'a>(plan: &Plan<'a>, snapshot: &'a Snapshot, report: &mut Report) -
     let mut dropped = BTreeSet::new();
     let mut drop_all = |claimants: &[SchemaKey<'a>], report: &mut Report| {
         for &(id, schema) in claimants {
-            report.skip(SkipReason::DuplicateModel, id, Some(schema));
-            dropped.insert((id, schema));
+            if !withheld.contains_key(id) {
+                report.skip(SkipReason::DuplicateModel, id, Some(schema));
+                dropped.insert((id, schema));
+            }
         }
     };
     for claimants in claims.values().filter(|claimants| claimants.len() > 1) {
