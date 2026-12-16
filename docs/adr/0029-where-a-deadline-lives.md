@@ -432,7 +432,7 @@ or outlive the request.
 
 Running out is `RefusalReason::DeadlineExceeded` naming the request budget, through the port
 predicate `FederationCombiner::deadline_exceeded`: a deadline already spent when the combine
-starts, one that runs out during planning, and an engine or stream failure seen once it is spent,
+starts (with `distributed` built), one that runs out during planning, and an engine or stream failure seen once it is spent,
 because the barrier's own timeout reaches the stream as an engine error.
 
 **What this does not close.** A combine on one node is still bounded by memory and not by time, and

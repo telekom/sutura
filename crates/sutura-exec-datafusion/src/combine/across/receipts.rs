@@ -26,10 +26,13 @@ pub(super) struct CaptureDistributed;
 ///
 /// **There is no cap of this operation's own.** Physical planning and the completion barrier run to
 /// the served request's [`Deadline`], which the combiner port carries here, so neither can cut a
-/// correct answer the caller still had time for or outlive the request. **The limits:** a failure
-/// the stream raises after the deadline passed reaches this seam as the engine's error, and
-/// `collecting::collected` reads it as the deadline; and `capture::STALLED`, a fixed silence bound
-/// on a native read that outlived its stream, is a cap of its own inside the barrier.
+/// correct answer the caller still had time for or outlive the request. **The limits:** no cell holds
+/// this for the barrier in the long direction, because a paused clock does not reach a peer and a
+/// clamp of 30 s or more on the barrier alone needs more than that much real time across nodes to
+/// show. The short direction is held to the deadline plus a tolerance. A failure the stream raises
+/// after the deadline passed reaches this seam as the engine's error, and `collecting::collected`
+/// reads it as the deadline. `capture::STALLED`, a fixed silence bound on a native read that
+/// outlived its stream, is a cap of its own inside the barrier.
 #[derive(Debug, thiserror::Error)]
 pub(in crate::combine) enum Stopped {
     /// The caller's deadline had no time left, or ran out while the plan was being built.

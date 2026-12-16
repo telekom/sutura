@@ -43,9 +43,6 @@ fn stalling(servers: &Runtime, authority: &Authority) -> Url {
     )
 }
 
-/// The cap this cell's wait is held far under: the fixed barrier cap the deadline replaced.
-const OLD_CAP: Duration = Duration::from_secs(30);
-
 #[test]
 fn a_stage_that_stalls_is_refused_as_the_deadline_when_it_runs_out_and_not_waited_for() {
     let servers = servers();
@@ -73,8 +70,9 @@ fn a_stage_that_stalls_is_refused_as_the_deadline_when_it_runs_out_and_not_waite
         matches!(answer, Err(ExecuteError::Combine(CombineError::DeadlineExceeded))),
         "{answer:?}"
     );
-    assert!(
-        waited < OLD_CAP,
-        "waited {waited:?}, which is the old cap and not the caller's two seconds"
-    );
+    // The deadline is two seconds. The ceiling is that plus the wait for a refusal to cross the
+    // nodes, far under any fixed cap of the barrier's own, so a barrier that stops later than the
+    // deadline fails it.
+    let ceiling = sutura_dev::tolerance::Tolerance::from_env().ceiling(Duration::from_secs(4), Duration::from_secs(8));
+    assert!(waited < ceiling, "waited {waited:?} against a two second deadline");
 }
