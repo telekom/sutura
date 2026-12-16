@@ -409,6 +409,108 @@ fn a_model_name_two_contracts_claim_is_served_to_neither_whatever_the_order() {
     }
 }
 
+type Marketplace = (Vec<Value>, Vec<Value>);
+
+/// The victim's contract, which a second product also publishes with an extra server field: its own
+/// ports then route it two ways and it is dropped.
+fn contested_victim() -> Marketplace {
+    let products = vec![
+        product("p-victim", &[("orders", "victim", None)]),
+        product(
+            "p-attacker-a",
+            &[("echo", "victim", Some(json!({"host": "db.example", "extra": "x"})))],
+        ),
+    ];
+    let contracts = vec![with_metrics(contract("victim", &["orders"]), &[revenue("orders")])];
+    (products, contracts)
+}
+
+/// Swaps the ids of the two products that reach the victim, so the other one is read first.
+fn reordered(mut products: Vec<Value>) -> Vec<Value> {
+    products[0]["id"] = json!("z-victim");
+    products[1]["id"] = json!("a-attacker-a");
+    products
+}
+
+#[test]
+fn a_contract_dropped_as_ambiguous_still_claims_its_model_name() {
+    for swap in [false, true] {
+        let (mut products, mut contracts) = contested_victim();
+        products.push(product("p-attacker-b", &[("own", "attacker", None)]));
+        contracts.push(contract("attacker", &["orders"]));
+        contracts.push(contract("fine", &["invoices"]));
+        products.push(product("p-fine", &[("fine", "fine", None)]));
+        if swap {
+            products = reordered(products);
+        }
+        let (outcome, status) = load(&products, &contracts, None);
+        let bundle = outcome.expect("the rest of the marketplace loads");
+        assert_eq!(
+            names(&bundle),
+            ["invoices"],
+            "swap {swap}: somebody is served the contested name"
+        );
+        assert_eq!(routed(&bundle), ["invoices"]);
+        assert_eq!(status.counts().get("ambiguous_binding"), Some(&2));
+        assert_eq!(status.counts().get("duplicate_model"), Some(&1));
+    }
+}
+
+#[test]
+fn a_contract_whose_port_server_conflicts_still_claims_its_model_name() {
+    for swap in [false, true] {
+        let mut products = vec![
+            product("p-victim", &[("orders", "victim", Some(json!({"host": "other.example"})))]),
+            product("p-attacker", &[("own", "attacker", None)]),
+            product("p-fine", &[("fine", "fine", None)]),
+        ];
+        if swap {
+            products[0]["id"] = json!("z-victim");
+            products[1]["id"] = json!("a-attacker");
+        }
+        let contracts = [
+            contract("victim", &["orders"]),
+            contract("attacker", &["orders"]),
+            contract("fine", &["invoices"]),
+        ];
+        let (outcome, status) = load(&products, &contracts, None);
+        let bundle = outcome.expect("the rest of the marketplace loads");
+        assert_eq!(
+            names(&bundle),
+            ["invoices"],
+            "swap {swap}: somebody is served the contested name"
+        );
+        assert_eq!(status.counts().get("conflicting_server"), Some(&1));
+        assert_eq!(status.counts().get("duplicate_model"), Some(&1));
+    }
+}
+
+#[test]
+fn a_contract_dropped_as_ambiguous_still_holds_its_metric_name() {
+    for swap in [false, true] {
+        let (mut products, mut contracts) = contested_victim();
+        products.push(product("p-attacker-b", &[("own", "attacker", None)]));
+        contracts.push(contract("attacker", &["orders_copy"]));
+        if swap {
+            products = reordered(products);
+        }
+        let semantic = json!([{
+            "version": "0.2.0.dev0",
+            "name": "fixture",
+            "datasets": [ossie_dataset("attacker", "orders_copy")],
+            "metrics": [ossie_metric("revenue", "orders_copy")]
+        }]);
+        let (outcome, status) = load(&products, &contracts, Some(semantic));
+        let bundle = outcome.expect("the rest of the marketplace loads");
+        assert_eq!(names(&bundle), ["orders_copy"]);
+        assert!(
+            bundle.definitions().metrics().keys().all(|name| name.as_str() != "revenue"),
+            "swap {swap}: a semantic metric took a name the dropped contract wrote"
+        );
+        assert_eq!(status.counts().get("ossie_metric_collision"), Some(&1));
+    }
+}
+
 fn refusal(answers: Vec<Scripted>, semantic: bool, bytes: u64) -> CatalogError {
     run(answers, semantic, bytes).0.expect_err("the load is refused")
 }
