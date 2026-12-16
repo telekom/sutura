@@ -1148,6 +1148,8 @@
       
         
       
+        
+      
     
     
     
@@ -1208,6 +1210,34 @@
     
   
     DataHub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integrations/catalogs/entropy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entropy Data (experimental)
   
 
     
@@ -3885,7 +3915,7 @@ not a strict JSON wire-size limit.</p>
 deployment instead. The fix is a grant at the data system. <code>address_outside_domains</code> means the caller's address is
 outside a <code>domain_delegation</code> source's <code>address_domains</code>. A <code>403</code> with no <code>outcome</code> is <code>insufficient_scope</code>.</p>
 <p>Other failures have one shape, <code>{"code", "status", "detail"}</code>. These codes are common: <code>unauthorized</code> (<code>401</code>),
-<code>too_large</code> (<code>413</code>, the request body), <code>host_not_allowed</code> (<code>403</code>), <code>unavailable</code> and <code>identity_unavailable</code> (<code>503</code>),
+<code>too_large</code> (<code>413</code>, the request body), <code>host_not_allowed</code> (<code>403</code>), <code>method_not_allowed</code> (<code>405</code>, with an <code>Allow</code> header listing the route's methods), <code>unavailable</code> and <code>identity_unavailable</code> (<code>503</code>),
 <code>rate_limited</code> (<code>429</code>), <code>at_capacity</code> (<code>503</code> with <code>Retry-After</code>), <code>no_randomness</code> (<code>503</code>: the host gave no
 randomness for the id that labels the request's jobs, so nothing ran), and <code>identity_not_linked</code> (<code>403</code>: the caller
 has not linked the account that a source runs them as at the identity provider). A request that waits longer than <code>server.request_timeout_seconds</code> gets
