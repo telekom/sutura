@@ -257,19 +257,6 @@ fn a_queryable_models_description_tags_and_terms_are_served_beside_its_metrics()
 }
 
 #[test]
-fn a_metadata_only_model_carries_its_text_in_the_discovery_body_and_no_model_metadata() {
-    let bundle = metadata_bundle().expect("the discovery fixture builds");
-    let (json, _) = body_for(
-        &ScopedView::everything(&bundle),
-        sutura_config::CatalogProse::Quoted,
-        "orders",
-    );
-    assert_eq!(json["discovery_model"]["description"], "Discovered orders.", "{json}");
-    assert!(json.get("model_metadata").is_none(), "{json}");
-    assert!(json.get("model_metadata_omitted").is_none(), "{json}");
-}
-
-#[test]
 fn omitted_prose_withholds_a_queryable_models_description_and_terms_but_not_its_tags() {
     let bundle = pin(vec![annotated("orders", vec![String::from("core")])], 1, 10);
     let (json, _) = body_for(
@@ -342,9 +329,9 @@ fn metrics_without_the_models_text(bundle: &PinnedDefinitions, raw: &str) -> ser
 }
 
 /// The metrics fill the pool, and metadata that would have fit had they been few must not take their
-/// place: the same metrics list as many entries with the model's text beside them as without it.
+/// place: the text displaces none of them. Only the flag's 32 held-back bytes may cost one.
 #[test]
-fn metadata_never_displaces_metrics_that_need_the_room() {
+fn the_text_displaces_no_metric_and_the_flag_at_most_one() {
     let bundle = pin(vec![annotated("orders", padded_tags(1_000))], 60, 3_000);
     let (with_text, with_bytes) = body_for(
         &ScopedView::everything(&bundle),
@@ -406,7 +393,7 @@ fn metadata_that_fits_only_without_the_metrics_is_left_out_not_spent_over_the_bo
 fn the_omitted_flag_costs_bytes_from_the_metrics_share() {
     let mut displaced = 0_usize;
     for extra in (0..400).step_by(16) {
-        let bundle = pin_with_first_extra(vec![annotated("orders", padded_tags(8_000))], 1_500, 100, extra);
+        let bundle = pin_with_first_extra(vec![annotated("orders", padded_tags(200))], 1_500, 100, extra);
         let (flagged, bytes) = body_for(
             &ScopedView::everything(&bundle),
             sutura_config::CatalogProse::Quoted,

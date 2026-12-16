@@ -82,8 +82,8 @@ does not make a physical name queryable, and it does not certify a metric.
 the agent tool and on `GET /v1/catalog` alike. `model` is the same identifier the physical schema
 prints as `model <name>`; given one, the answer narrows to that model's own metrics (and, where
 physical schema is on, that model's own columns and relationships) and nothing else - except that
-`GET /v1/catalog` also returns a model that is not metadata-only's description, tags and glossary
-terms as `model_metadata`, with or without physical schema, where the agent tool returns them only
+`GET /v1/catalog` also returns the description, tags and glossary terms of a model that is not
+metadata-only as `model_metadata`, with or without physical schema, where the agent tool returns them only
 with it. `metric` is
 one metric's own name; given one, the answer narrows to exactly that metric's own entry instead,
 emitted whole - the way to read back a single metric a byte-bounded listing below named but left
