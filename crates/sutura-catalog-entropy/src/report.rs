@@ -32,6 +32,14 @@ const fn is_invisible(ch: char) -> bool {
     matches!(
         ch,
         '\u{AD}'
+            | '\u{34F}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180B}'..='\u{180D}'
+            | '\u{180F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FFA0}'
+            | '\u{E0100}'..='\u{E01EF}'
             | '\u{600}'..='\u{605}'
             | '\u{61C}'
             | '\u{6DD}'
@@ -327,6 +335,15 @@ mod tests {
             "a\u{FEFF}b",
             "a\u{2028}b",
             "a\u{E0041}b",
+            "a\u{34F}b",
+            "a\u{FE0F}b",
+            "a\u{E0100}b",
+            "a\u{180B}b",
+            "a\u{180F}b",
+            "a\u{115F}b",
+            "a\u{1160}b",
+            "a\u{3164}b",
+            "a\u{FFA0}b",
         ] {
             let mut report = Report::default();
             report.skip(SkipReason::InvalidMetric, "contract", Some(hostile));
