@@ -359,20 +359,24 @@ impl EntropyCatalog {
 
     /// Assembles, and while the consistency check refuses one metric or relationship by name, assembles
     /// again without it. The check names one cause per round, so the rounds are capped: a load that
-    /// still has causes after that many assemblies is refused as [`CatalogError::Reassembly`].
+    /// still has causes after that many assemblies is refused as [`CatalogError::Reassembly`], with the
+    /// last assembly's skips kept in the report.
     fn settle(&self, snapshot: &Snapshot, concepts: Option<&Concepts>, report: &mut Report) -> Result<Definitions, CatalogError> {
         let mut excluded = Exclusions::default();
+        let mut last = Report::default();
         for _ in 0..self.reassembly_rounds {
             let mut attempt = Report::default();
             let outcome = self.assemble(snapshot, concepts, &excluded, &mut attempt);
             if let Err(CatalogError::Definitions(cause)) = &outcome
                 && excluded.absorb(cause)
             {
+                last = attempt;
                 continue;
             }
             report.merge(attempt);
             return outcome;
         }
+        report.merge(last);
         Err(CatalogError::Reassembly)
     }
 

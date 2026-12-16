@@ -131,11 +131,15 @@ fn a_load_with_more_named_causes_than_assemblies_is_refused_and_otherwise_settle
         .expect("binding has a field beyond type");
         let catalog = catalog(&server, vec![binding]).with_assemblies(rounds);
         let loaded = catalog.load();
+        let status = catalog.load_status();
         drop(server.finish());
-        loaded
+        (loaded, status)
     };
-    assert!(matches!(outcome(3), Err(CatalogError::Reassembly)));
-    let settled = outcome(4).expect("one more assembly settles the three causes");
+    let (refused, status) = outcome(3);
+    assert!(matches!(refused, Err(CatalogError::Reassembly)));
+    assert_eq!(status.counts().get("inconsistent_metric"), Some(&4), "{status:?}");
+    assert_eq!(status.offenders().len(), 4);
+    let settled = outcome(4).0.expect("one more assembly settles the three causes");
     assert_eq!(settled.definitions().models().len(), 3);
     assert!(settled.definitions().metrics().is_empty());
 }
