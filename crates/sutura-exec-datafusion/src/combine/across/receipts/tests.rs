@@ -4,9 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use datafusion::arrow::array::Int64Array;
-use datafusion::arrow::datatypes::{DataType, Field, Schema};
+use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::catalog::{Session, TableProvider};
 use datafusion::datasource::MemTable;
+use datafusion::error::DataFusionError;
+use datafusion::logical_expr::{Expr, TableType};
+use datafusion::physical_plan::ExecutionPlan;
+use datafusion::physical_plan::empty::EmptyExec;
 use datafusion::prelude::{SessionConfig, SessionContext};
 use futures_util::{StreamExt as _, poll};
 use sutura_domain::model::SourceName;
@@ -14,7 +19,7 @@ use sutura_domain::warehouse::ResultBatches;
 use sutura_domain::warehouse::deadline::{Budget, Deadline};
 use sutura_domain::warehouse::execution::{Execution, PlanStage};
 
-use super::{CaptureDistributed, SubmissionCapture, TaskReceiptBudget, completed, executing};
+use super::{CaptureDistributed, Stopped, SubmissionCapture, TaskReceiptBudget, completed, executing};
 use crate::pool::WorkingSet;
 
 /// A deadline opened now with `seconds` to spend.
@@ -216,4 +221,94 @@ fn receipt_setup_preserves_registered_tables_for_later_queries() {
                 );
             }
         });
+}
+
+/// A table whose physical planning waits `delay` on the runtime's clock before it answers.
+#[derive(Debug)]
+struct SlowToPlan {
+    schema: SchemaRef,
+    delay: Duration,
+}
+
+#[async_trait::async_trait]
+impl TableProvider for SlowToPlan {
+    fn schema(&self) -> SchemaRef {
+        Arc::clone(&self.schema)
+    }
+
+    fn table_type(&self) -> TableType {
+        TableType::Base
+    }
+
+    async fn scan(
+        &self,
+        _: &dyn Session,
+        _: Option<&Vec<usize>>,
+        _: &[Expr],
+        _: Option<usize>,
+    ) -> Result<Arc<dyn ExecutionPlan>, DataFusionError> {
+        tokio::time::sleep(self.delay).await;
+        Ok(Arc::new(EmptyExec::new(Arc::clone(&self.schema))))
+    }
+}
+
+/// What `executing` answered, and how long it took on the paused clock.
+type Timed = (Result<(), Stopped>, Duration);
+
+/// What `executing` answered for a table that takes `planning` to plan under `deadline`, and how long
+/// that took on the paused runtime clock, which a wait advances without spending any real time.
+fn executed_under(deadline: Deadline, planning: Duration) -> Timed {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("a fixture runtime builds")
+        .block_on(async {
+            let context = SessionContext::new_with_config(SessionConfig::new().with_extension(Arc::new(CaptureDistributed)));
+            let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, false)]));
+            context
+                .register_table("slow", Arc::new(SlowToPlan { schema, delay: planning }))
+                .expect("the fixture table is registered");
+            let frame = context.sql("SELECT n FROM slow").await.expect("the registered table plans");
+            let working_set = WorkingSet::of_bytes(core::num::NonZeroUsize::new(1 << 20).expect("a positive bound"));
+            let started = tokio::time::Instant::now();
+            let outcome = executing(frame, working_set, deadline).await.map(|_stream| ());
+            (outcome, started.elapsed())
+        })
+}
+
+#[test]
+fn a_short_caller_deadline_refuses_planning_at_that_deadline_not_at_a_cap_of_its_own() {
+    let real = std::time::Instant::now();
+    let (outcome, waited) = executed_under(within(5), Duration::from_secs(3600));
+    let stopped = outcome.expect_err("a plan that takes an hour cannot finish inside five seconds");
+    assert!(matches!(stopped, Stopped::Deadline), "{stopped:?}");
+    insta::assert_snapshot!(stopped.to_string(), @"the caller's deadline passed before the physical plan was ready");
+    assert!(
+        waited < Duration::from_secs(6),
+        "refused after {waited:?}, not at the caller's five seconds"
+    );
+    assert!(real.elapsed() < Duration::from_secs(5), "the paused clock spent real time");
+}
+
+#[test]
+fn a_spent_caller_deadline_refuses_before_any_planning_starts() {
+    let opened = std::time::Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .expect("the monotonic clock is more than ten seconds old");
+    let spent = Deadline::opened_at(opened, Budget::parse(Duration::from_secs(1)).expect("a positive budget"));
+    let (outcome, waited) = executed_under(spent, Duration::from_secs(3600));
+    assert!(matches!(outcome, Err(Stopped::Deadline)), "{outcome:?}");
+    assert_eq!(waited, Duration::ZERO, "a spent deadline waited for planning");
+}
+
+#[test]
+fn a_long_caller_deadline_is_not_cut_at_the_measured_tail_of_a_question_across_nodes() {
+    const MEASURED_TAIL: Duration = Duration::from_secs(36);
+    let (outcome, waited) = executed_under(within(300), MEASURED_TAIL);
+    assert!(
+        outcome.is_ok(),
+        "a plan that takes {MEASURED_TAIL:?} inside a 300 s deadline was refused: {outcome:?}"
+    );
+    assert!(waited >= MEASURED_TAIL, "{waited:?}");
 }

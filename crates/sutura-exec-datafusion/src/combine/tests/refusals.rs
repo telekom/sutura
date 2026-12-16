@@ -632,6 +632,43 @@ fn a_combined_answer_past_the_result_budget_is_refused_and_never_cut_short() {
     );
 }
 
+/// **A combine with no time left is the port's deadline refusal.** `collected` is called directly
+/// for the reason the test above gives: the deadline is read where the engine's plan is built.
+#[cfg(feature = "distributed")]
+#[test]
+fn a_combine_past_the_callers_deadline_is_the_ports_deadline_refusal() {
+    use sutura_domain::warehouse::deadline::{Budget, Deadline};
+
+    let opened = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(10))
+        .expect("the monotonic clock is more than ten seconds old");
+    let spent = Deadline::opened_at(opened, Budget::parse(std::time::Duration::from_secs(1)).expect("a budget"));
+    let context = datafusion::prelude::SessionContext::new();
+    let combiner = combiner();
+    let refused = combiner
+        .runtime()
+        .expect("the combiner holds its runtime")
+        .block_on(async {
+            let frame = context.sql("SELECT 1 AS n").await.expect("a constant plans");
+            crate::combine::collected(
+                frame,
+                1024,
+                crate::pool::WorkingSet::of_bytes(core::num::NonZeroUsize::new(1024).expect("a positive ceiling")),
+                spent,
+            )
+            .await
+        })
+        .expect_err("a spent deadline answers nothing");
+
+    assert!(matches!(refused, CombineError::DeadlineExceeded), "{refused:?}");
+    assert!(
+        combiner.deadline_exceeded(&refused),
+        "the port reads it as the deadline refusal"
+    );
+    assert_eq!(combiner.answer_not_well_formed(&refused), None, "never the question's fault");
+    assert_eq!(combiner.working_set_exhausted(&refused), None, "and not the ceiling");
+}
+
 #[test]
 fn a_combiner_keyed_to_a_subject_discriminates_and_discloses_nothing() {
     // `docs/adr/0039` step 5's wiring, and the property is the NEGATIVE one: two subjects on one
