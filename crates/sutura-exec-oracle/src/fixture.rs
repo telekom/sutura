@@ -75,13 +75,16 @@ pub enum FixtureError {
     },
 }
 
-/// How long a fixture load waits on one socket read or write of the tier.
+/// The driver's call timeout for a fixture load: how long one blocked read or write on the tier's
+/// socket may wait.
 ///
-/// A fixture load has no caller deadline, and its connection arrives with the ten seconds of
-/// [`crate::DIAL_DEADLINE`] still set as its call timeout, a bound that constant documents as the
-/// connect's. One server-side stall of a statement past it would kill the load with no Oracle
-/// code. `set_call_timeout(None)` would wait forever, which a stalled tier must not be allowed to
-/// do to a CI job, so the load gets its own deliberate bound.
+/// The driver applies it as the socket's read and write timeout (`set_timeout` in its transport), so
+/// it bounds each blocked socket operation, not a statement or the whole load. A load has no caller
+/// deadline, and its connection arrives with the ten seconds of [`crate::DIAL_DEADLINE`] still set as
+/// its call timeout, a bound that constant documents as the connect's. A server that stays silent
+/// longer than that on one read fails the load with `CallTimeoutExceeded`, which has no Oracle
+/// code. `set_call_timeout(None)` would wait forever, which a stalled tier must not be allowed to do
+/// to a CI job, so the load gets its own deliberate bound.
 pub(crate) const LOAD_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 const _: () = assert!(LOAD_CALL_TIMEOUT.as_secs() > crate::DIAL_DEADLINE.as_secs());
