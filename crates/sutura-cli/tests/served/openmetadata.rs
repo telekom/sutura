@@ -155,10 +155,10 @@ mod tests {
             reply.body
         );
 
-        // **`token_file` actually reaches the wire.** All four page requests must carry the bearer -
+        // **`token_file` actually reaches the wire.** Both page requests must carry the bearer -
         // `finish()` returns every request's `authorization` header.
         let authorizations = server.finish();
-        assert_eq!(authorizations.len(), 4, "two reads of two pages each");
+        assert_eq!(authorizations.len(), 2, "one read of two pages");
         assert!(
             authorizations
                 .iter()

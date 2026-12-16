@@ -69,7 +69,7 @@ mod tests {
                 .iter()
                 .filter(|request| request.request_line().starts_with("GET /openapi/v3/entity/dataset?"))
                 .collect::<Vec<_>>();
-            assert_eq!(dataset_requests.len(), 2, "two catalog loads: {requests:?}");
+            assert_eq!(dataset_requests.len(), 1, "one catalog load: {requests:?}");
             assert!(
                 dataset_requests
                     .iter()

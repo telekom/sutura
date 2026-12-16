@@ -35,14 +35,9 @@ mod tests {
                     .expect("valid standalone contract fixture");
                 let contract_index = json!([contract, standalone]);
                 let fixture_server = FakeServer::start(
-                    [
-                        Scripted::ok(&index),
-                        Scripted::ok(&product),
-                        Scripted::ok(&contract),
-                        Scripted::ok(&contract_index),
-                    ]
-                    .into_iter()
-                    .collect(),
+                    [Scripted::ok(&index), Scripted::ok(&contract_index), Scripted::ok(&product)]
+                        .into_iter()
+                        .collect(),
                 );
                 (fixture_server.endpoint(), key_file, Some(fixture_server))
             }
@@ -95,7 +90,11 @@ sources:
         assert_eq!(metadata.json()["discovery_model"]["columns"][0]["name"], "order_id");
         if let Some(fixture_server) = fixture_server {
             let requests = fixture_server.finish();
-            assert_eq!(requests.len(), 8);
+            assert_eq!(
+                requests.len(),
+                3,
+                "one load: product list, contract list, the bare product entry by id"
+            );
         }
     }
 }

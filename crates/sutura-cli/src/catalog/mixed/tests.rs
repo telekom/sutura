@@ -65,14 +65,13 @@ fn an_entropy_catalog_composes_with_a_markdown_catalog() {
         });
         let server = FakeServer::start(vec![
             Scripted::ok(&serde_json::json!([{"id": "product-1"}])),
+            Scripted::ok(&serde_json::json!([contract])),
             Scripted::ok(&serde_json::json!({
                 "id": "product-1",
                 "kind": "DataProduct",
                 "apiVersion": "v1.0.0",
                 "outputPorts": [{"name": "orders", "contractId": "contract-1"}]
             })),
-            Scripted::ok(&contract),
-            Scripted::ok(&serde_json::json!([contract])),
         ]);
         let overlay = format!(
             "security:\n  identity: single-user\n  single_user_because: a composition-root test\n\
@@ -142,14 +141,13 @@ fn the_boot_reads_each_declared_catalog_once() {
     });
     let server = FakeServer::start(vec![
         Scripted::ok(&serde_json::json!([{"id": "product-1"}])),
+        Scripted::ok(&serde_json::json!([contract])),
         Scripted::ok(&serde_json::json!({
             "id": "product-1",
             "kind": "DataProduct",
             "apiVersion": "v1.0.0",
             "outputPorts": [{"name": "orders", "contractId": "contract-1"}]
         })),
-        Scripted::ok(&contract),
-        Scripted::ok(&serde_json::json!([contract])),
     ]);
     let overlay = format!(
         "security:\n  identity: single-user\n  single_user_because: a composition-root test\n\
@@ -172,7 +170,7 @@ fn the_boot_reads_each_declared_catalog_once() {
     assert_eq!(loaded.bundle.definitions().models().len(), 2);
     assert_eq!(
         server.finish().len(),
-        4,
+        3,
         "the entropy catalog is read once: one request per scripted answer"
     );
     drop(std::fs::remove_dir_all(&root));
