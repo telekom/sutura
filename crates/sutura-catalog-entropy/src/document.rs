@@ -183,6 +183,11 @@ impl Product {
     pub const fn id(&self) -> &str {
         self.id.as_str()
     }
+    /// Whether a list entry names its specification, as a product's own document does. A bare
+    /// `{"id": ...}` entry does not, and is fetched by ID.
+    pub const fn carries_specification(&self) -> bool {
+        self.kind.is_some() && self.api_version.is_some()
+    }
     pub fn output_ports(&self) -> &[Port] {
         &self.output_ports
     }
@@ -208,6 +213,10 @@ impl Contract {
     }
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
+    }
+    /// Whether a list entry names its specification, as a contract's own document does.
+    pub const fn carries_specification(&self) -> bool {
+        self.kind.is_some() && self.api_version.is_some()
     }
     pub fn servers(&self) -> &[Server] {
         &self.servers

@@ -988,3 +988,7 @@ an_iri_two_concepts_share_is_counted_and_resolves_neither_without_refusing_the_l
 concept_text_past_the_definitions_bound_is_dropped_and_counted # crates/sutura-catalog-entropy does not exist on main merge-base
 concept_text_that_leaves_no_room_for_a_metric_is_dropped_and_counted # crates/sutura-catalog-entropy does not exist on main merge-base
 a_concept_reveals_only_the_visible_model_of_two # crates/sutura-catalog-entropy does not exist on main merge-base
+full_list_entries_are_read_without_a_request_per_item # crates/sutura-catalog-entropy does not exist on main merge-base
+a_snapshot_from_lists_equals_a_snapshot_from_details # crates/sutura-catalog-entropy does not exist on main merge-base
+a_bare_list_entry_is_still_fetched_by_id # crates/sutura-catalog-entropy does not exist on main merge-base
+a_list_entry_is_held_to_the_same_specification_check # crates/sutura-catalog-entropy does not exist on main merge-base

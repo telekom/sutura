@@ -35,6 +35,7 @@ fn metric_over(model: &str) -> Value {
 fn linked(first: &Value, second: &Value) -> (EntropyCatalog, FakeServer) {
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
+        Scripted::ok(&json!([first, second])),
         Scripted::ok(&json!({
             "id": "product-1",
             "kind": "DataProduct",
@@ -44,9 +45,6 @@ fn linked(first: &Value, second: &Value) -> (EntropyCatalog, FakeServer) {
                 {"name": "second", "contractId": "contract-2"}
             ]
         })),
-        Scripted::ok(first),
-        Scripted::ok(second),
-        Scripted::ok(&json!([first, second])),
     ]);
     let binding = Binding::new(
         Backend::Postgres,

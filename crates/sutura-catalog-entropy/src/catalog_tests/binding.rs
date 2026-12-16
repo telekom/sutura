@@ -40,7 +40,7 @@ fn loaded(server: Value, bindings: Vec<Binding>) -> (sutura_domain::catalog::Mod
     let catalog = catalog(&fake, bindings);
     let model = orders(&catalog);
     let unbound = catalog.load_status().counts().get("unbound_server").copied().unwrap_or(0);
-    assert_eq!(fake.finish().len(), 4);
+    assert_eq!(fake.finish().len(), 3);
     (model, unbound)
 }
 
@@ -94,5 +94,5 @@ fn two_matching_bindings_refuse_the_load() {
         vec![postgres(&[("host", "db.example")]), postgres(&[("database", "ledger")])],
     );
     assert!(matches!(catalog.load().err(), Some(CatalogError::AmbiguousBinding)));
-    assert_eq!(fake.finish().len(), 4);
+    assert_eq!(fake.finish().len(), 3);
 }

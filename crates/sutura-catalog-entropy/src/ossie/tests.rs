@@ -105,14 +105,13 @@ fn marketplace_with(
     edit(&mut contract);
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
+        Scripted::ok(&json!([contract])),
         Scripted::ok(&json!({
             "id": "product-1",
             "kind": "DataProduct",
             "apiVersion": "v1.0.0",
             "outputPorts": [{"name": "subscriptions", "contractId": "contract-1"}]
         })),
-        Scripted::ok(&contract),
-        Scripted::ok(&json!([contract])),
         semantic,
     ]);
     let bounds = ReadBounds::parse(5, bound).expect("valid read bounds");
@@ -307,8 +306,8 @@ fn a_listed_model_becomes_a_certified_metric_over_the_bounded_reader() {
     assert_eq!(metric_names(&catalog), ["recurring_revenue"]);
     assert_eq!(catalog.load_status().total(), 0);
     let requests = server.finish();
-    assert_eq!(requests[4].request_line(), "GET /api/insights/semantic-models HTTP/1.1");
-    assert_eq!(requests[4].authorization(), Some("Bearer fixture-token"));
+    assert_eq!(requests[3].request_line(), "GET /api/insights/semantic-models HTTP/1.1");
+    assert_eq!(requests[3].authorization(), Some("Bearer fixture-token"));
 }
 
 #[test]

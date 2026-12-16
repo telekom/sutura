@@ -12,6 +12,7 @@ use crate::concept::{Concept, ConceptError, ConceptLinkBase, Concepts, MAX_CONCE
 use crate::document::{Contract, Product, SpecificationError};
 
 type ContractMap = BTreeMap<String, Contract>;
+type ProductIndex = BTreeMap<String, Product>;
 
 /// A marketplace reader pinned to one origin.
 #[derive(Debug)]
@@ -25,6 +26,7 @@ pub struct Reader {
 }
 
 /// A product and contract snapshot. Contracts shared by ports are fetched once.
+#[cfg_attr(test, derive(Debug))]
 pub struct Snapshot {
     products: Vec<Product>,
     contracts: BTreeMap<String, Contract>,
@@ -95,11 +97,6 @@ pub enum ReadError {
 }
 
 #[derive(Deserialize)]
-struct ProductId {
-    id: String,
-}
-
-#[derive(Deserialize)]
 struct Namespace {
     namespace: String,
 }
@@ -154,12 +151,18 @@ impl Reader {
             remaining_bytes: self.bounds.max_response_bytes(),
             bearer: BorrowedBearer::of(issued.secret())?,
         };
-        let ids = read.product_ids()?;
-        let mut products = Vec::with_capacity(ids.len());
+        let index = read.product_index()?;
+        let mut indexed = read.contract_index()?;
+        let mut products = Vec::with_capacity(index.len());
         let mut contracts = BTreeMap::new();
-        for id in ids {
-            let path = id_path("/api/dataproducts", &id)?;
-            let (product, _): (Product, _) = read.get(&path, "product")?;
+        for (id, listed) in index {
+            let product = if listed.carries_specification() {
+                listed
+            } else {
+                let path = id_path("/api/dataproducts", &id)?;
+                let (product, _): (Product, _) = read.get(&path, "product")?;
+                product
+            };
             product.check_specification()?;
             if product.id() != id {
                 return Err(ReadError::Document("product ID"));
@@ -169,8 +172,14 @@ impl Reader {
                     if contracts.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
                         return Err(ReadError::Entities);
                     }
-                    let path = id_path("/api/datacontracts", contract_id)?;
-                    let (contract, _): (Contract, _) = read.get(&path, "contract")?;
+                    let contract = match indexed.remove(contract_id) {
+                        Some(listed) if listed.carries_specification() => listed,
+                        _ => {
+                            let path = id_path("/api/datacontracts", contract_id)?;
+                            let (contract, _): (Contract, _) = read.get(&path, "contract")?;
+                            contract
+                        }
+                    };
                     contract.check_specification()?;
                     if contract.id() != Some(contract_id) {
                         return Err(ReadError::Document("contract ID"));
@@ -180,7 +189,10 @@ impl Reader {
             }
             products.push(product);
         }
-        let unreferenced_contracts = read.unreferenced_contracts(&contracts)?;
+        for contract in indexed.values() {
+            contract.check_specification()?;
+        }
+        let unreferenced_contracts = indexed;
         let semantic_models = if self.semantic_models {
             read.semantic_models()?
         } else {
@@ -201,29 +213,33 @@ impl Reader {
 }
 
 impl Read<'_> {
-    fn product_ids(&mut self) -> Result<BTreeSet<String>, ReadError> {
-        let mut ids = BTreeSet::new();
+    /// Every listed product, by ID. The list is read once and its entries stand in for a product's own
+    /// document when they carry its specification; a bare entry is fetched by ID as before.
+    fn product_index(&mut self) -> Result<ProductIndex, ReadError> {
+        let mut index = BTreeMap::new();
         for page in 0..sutura_http_client::DEFAULT_MAX_ENTITIES {
-            let (entries, next): (Vec<ProductId>, _) = self.get(&format!("/api/dataproducts?p={page}"), "product index")?;
+            let (entries, next): (Vec<Product>, _) = self.get(&format!("/api/dataproducts?p={page}"), "product index")?;
             if next && entries.is_empty() {
                 return Err(ReadError::Document("product pagination"));
             }
             for entry in entries {
-                if ids.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
+                if index.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
                     return Err(ReadError::Entities);
                 }
-                if !ids.insert(entry.id) {
+                validate_id(entry.id())?;
+                if index.insert(entry.id().to_owned(), entry).is_some() {
                     return Err(ReadError::RepeatedProduct);
                 }
             }
             if !next {
-                return Ok(ids);
+                return Ok(index);
             }
         }
         Err(ReadError::Entities)
     }
 
-    fn unreferenced_contracts(&mut self, linked: &ContractMap) -> Result<ContractMap, ReadError> {
+    /// Every listed contract, by ID: the first entry of a repeated ID stands.
+    fn contract_index(&mut self) -> Result<ContractMap, ReadError> {
         let mut contracts = BTreeMap::new();
         for page in 0..sutura_http_client::DEFAULT_MAX_ENTITIES {
             let (entries, next): (Vec<Contract>, _) = self.get(&format!("/api/datacontracts?p={page}"), "contract index")?;
@@ -231,16 +247,15 @@ impl Read<'_> {
                 return Err(ReadError::Document("contract pagination"));
             }
             for contract in entries {
-                let id = contract.id().ok_or(ReadError::Document("contract ID"))?;
-                validate_id(id)?;
-                if linked.contains_key(id) || contracts.contains_key(id) {
+                let id = contract.id().ok_or(ReadError::Document("contract ID"))?.to_owned();
+                validate_id(&id)?;
+                if contracts.contains_key(&id) {
                     continue;
                 }
-                contract.check_specification()?;
-                if linked.len() + contracts.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
+                if contracts.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
                     return Err(ReadError::Entities);
                 }
-                contracts.insert(id.to_owned(), contract);
+                contracts.insert(id, contract);
             }
             if !next {
                 return Ok(contracts);

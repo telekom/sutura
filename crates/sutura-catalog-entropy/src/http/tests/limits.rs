@@ -28,9 +28,9 @@ fn the_byte_budget_is_combined_across_bodies() {
     let answers = || {
         vec![
             Scripted::ok(&json!([{"id": "a"}, {"id": "b"}])),
+            Scripted::ok(&json!([])),
             Scripted::ok(&padded("a")),
             Scripted::ok(&padded("b")),
-            Scripted::ok(&json!([])),
         ]
     };
     let each = serde_json::to_vec(&padded("a")).expect("a document").len() as u64;
@@ -118,11 +118,12 @@ fn an_empty_page_advertising_next_is_refused() {
 fn a_detail_whose_id_differs_from_the_index_is_refused() {
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "listed"}])),
+        Scripted::ok(&json!([])),
         Scripted::ok(&product("served")),
     ]);
     let refused = reader_over(&server, 5, 0x0001_0000).snapshot().err();
     assert!(matches!(refused, Some(ReadError::Document("product ID"))), "{refused:?}");
-    assert_eq!(server.finish().len(), 2);
+    assert_eq!(server.finish().len(), 3);
 }
 
 #[test]

@@ -60,12 +60,11 @@ pub(super) fn postgres() -> Value {
 pub(super) fn serve(contract: &Value, concept_answers: Vec<Scripted>) -> FakeServer {
     let mut answers = vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
+        Scripted::ok(&json!([contract])),
         Scripted::ok(&json!({
             "id": "product-1", "kind": "DataProduct", "apiVersion": "v1.0.0",
             "outputPorts": [{"name": "orders", "contractId": "contract-1"}]
         })),
-        Scripted::ok(contract),
-        Scripted::ok(&json!([contract])),
     ];
     answers.extend(concept_answers);
     FakeServer::start(answers)
@@ -207,7 +206,7 @@ fn nothing_is_attached_or_counted_unless_concepts_were_asked_for() {
     assert_eq!(model.tags().count(), 0);
     assert_eq!(model.terms(), &[] as &[String]);
     assert!(catalog.load_status().counts().is_empty());
-    assert_eq!(server.finish().len(), 4, "no semantics request was made");
+    assert_eq!(server.finish().len(), 3, "no semantics request was made");
 }
 
 #[test]
