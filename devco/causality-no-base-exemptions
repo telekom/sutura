@@ -1019,3 +1019,4 @@ a_contract_forced_to_metadata_by_a_same_name_schema_still_holds_its_metric_name 
 a_contract_with_no_query_route_holds_its_metric_name_against_contracts_and_semantic_metrics # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_list_entry_without_a_schema_is_fetched_by_id # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_declaring_many_names_twice_is_held_not_refused # crates/sutura-catalog-entropy does not exist on main merge-base
+a_metric_the_consistency_check_names_is_dropped_by_one_more_assembly # crates/sutura-catalog-entropy does not exist on main merge-base
