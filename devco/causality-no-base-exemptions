@@ -1024,3 +1024,4 @@ basic_auth_sends_the_form_encoded_client_in_the_header_and_only_the_grant_in_the
 a_basic_grant_sends_its_scopes_form_encoded_in_the_body # new test file declared from a file that is reverted at the merge-base - no base result to compare
 a_matched_route_no_row_names_is_still_refused_as_internal # new test file declared from a file that is reverted at the merge-base - no base result to compare
 a_node_declaring_others_exports_the_worker_slots_it_wants # new test file declared from a file that is reverted at the merge-base - no base result to compare
+a_declared_entropy_catalog_reaches_the_linked_reader # new test file declared from a file that is reverted at the merge-base - no base result to compare
