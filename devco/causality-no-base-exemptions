@@ -1020,12 +1020,7 @@ a_contract_with_no_query_route_holds_its_metric_name_against_contracts_and_seman
 a_contract_list_entry_without_a_schema_is_fetched_by_id # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_declaring_many_names_twice_is_held_not_refused # crates/sutura-catalog-entropy does not exist on main merge-base
 a_metric_the_consistency_check_names_is_dropped_by_one_more_assembly # crates/sutura-catalog-entropy does not exist on main merge-base
-a_declared_entropy_catalog_reaches_the_linked_reader # new test file declared from a file that is reverted at the merge-base - no base result to compare
 basic_auth_sends_the_form_encoded_client_in_the_header_and_only_the_grant_in_the_body # new test file declared from a file that is reverted at the merge-base - no base result to compare
 a_basic_grant_sends_its_scopes_form_encoded_in_the_body # new test file declared from a file that is reverted at the merge-base - no base result to compare
 a_matched_route_no_row_names_is_still_refused_as_internal # new test file declared from a file that is reverted at the merge-base - no base result to compare
-an_entropy_catalog_can_load_without_source_bindings_for_metadata_discovery # new test file declared from a file that is reverted at the merge-base - no base result to compare
-every_governed_route_answers_405_with_allow_to_every_other_method_and_logs_no_error # new test file declared from a file that is reverted at the merge-base - no base result to compare
-the_allow_header_is_present_and_the_body_is_the_problem_shape # new test file declared from a file that is reverted at the merge-base - no base result to compare
-head_on_a_governed_get_route_runs_under_the_get_capability # new test file declared from a file that is reverted at the merge-base - no base result to compare
 a_node_declaring_others_exports_the_worker_slots_it_wants # new test file declared from a file that is reverted at the merge-base - no base result to compare
