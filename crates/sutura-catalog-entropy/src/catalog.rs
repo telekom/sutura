@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use parking_lot::Mutex;
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use sutura_domain::catalog::{Audience, Definitions, DefinitionsByteBound, InconsistentDefinitions, Model};
+use sutura_domain::catalog::{Audience, Definitions, DefinitionsByteBound, InconsistentDefinitions, Metric, Model, Relationship};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeCapabilities, KnowledgeInput};
 use sutura_domain::model::{
-    DatasetName, IdentifierDialect, MetricName, ModelName, ProjectName, QualifiedTable, SourceName, TableName, TableQualifier,
+    DatasetName, IdentifierDialect, MetricName, ModelName, ProjectName, QualifiedTable, RelationshipName, SourceName, TableName,
+    TableQualifier,
 };
 use sutura_domain::pinned::{
     CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
@@ -14,10 +15,11 @@ use sutura_domain::pinned::{
 
 use crate::annotation::Annotation;
 use crate::concept::Concepts;
-use crate::document::{Contract, ResolvedServer, Schema, resolve_server};
+use crate::document::{Contract, Port, Product, ResolvedServer, Schema, resolve_server};
 use crate::http::{ReadError, Reader, Snapshot};
 use crate::model::{ModelError, bound_model, discovery_model};
 use crate::ossie::{Executable, Executables};
+use crate::report::{Report, SkipReason};
 
 /// A server predicate and the source that was checked against that server's kind.
 #[derive(Debug)]
@@ -124,43 +126,26 @@ pub struct EntropyCatalog {
     last_status: Mutex<Option<sutura_domain::pinned::CatalogLoadStatus>>,
 }
 
+/// Why a load is refused. Only a failure of the whole read, a budget, or an empty result is here: a bad
+/// item is a [`SkipReason`] in the load's [`Report`], not an error.
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
     #[error(transparent)]
     Read(#[from] ReadError),
     #[error("Entropy server binding must match at least one field beyond the server type")]
     NoBindingFields,
-    #[error("Entropy product {product:?} port {port:?} cannot resolve its server")]
-    PortServer {
-        product: String,
-        port: String,
-        #[source]
-        cause: crate::document::ServerError,
-    },
-    #[error("Entropy output port matches more than one source binding")]
-    AmbiguousBinding,
     #[error("Entropy server must supply a text value for {0}")]
     ServerField(&'static str),
     #[error("Entropy DuckDB catalog or schema qualifiers cannot identify the attached database file")]
     UnsupportedDuckdbLocation,
     #[error("Entropy schema has an invalid table identifier")]
     Table,
-    #[error("Entropy schema has an invalid model name")]
-    ModelName,
-    #[error("Entropy relationship is unsupported, unresolved, or lacks unique target evidence")]
-    Relationship,
     #[error("Entropy certified metric property is malformed or repeated")]
     MetricDocument,
     #[error("Entropy certified metric names a model outside its contract")]
     MetricModel,
-    #[error("Entropy returned a semantic model for a loaded model that is malformed")]
-    OssieDocument,
-    #[error("Entropy semantic model metric {0} is also defined by a contract metric or another semantic model")]
-    OssieMetricCollision(MetricName),
     #[error("Entropy semantic models exceed the metric entity budget")]
     OssieMetricBudget,
-    #[error("Entropy declares model {0} more than once")]
-    DuplicateModel(ModelName),
     #[error("Entropy models exceed the configured definition budget")]
     ModelBudget,
     #[error("Entropy catalog has no usable models")]
@@ -173,6 +158,129 @@ pub enum CatalogError {
     Knowledge(#[source] InconsistentKnowledge),
     #[error("Entropy definitions cannot be pinned")]
     Digest(#[source] NotDigestible),
+}
+
+impl CatalogError {
+    /// Why a schema that cannot be bound to its table stays metadata only.
+    const fn unusable(&self) -> SkipReason {
+        match self {
+            Self::ServerField(_) => SkipReason::ServerField,
+            Self::UnsupportedDuckdbLocation => SkipReason::UnsupportedDuckdbLocation,
+            _ => SkipReason::UnusablePhysicalModel,
+        }
+    }
+}
+
+/// How one contract is reached: as discovery metadata with no query route, or bound to a source.
+enum Route<'a> {
+    Discovery(SkipReason),
+    Bound {
+        index: usize,
+        binding: &'a Binding,
+        server: ResolvedServer<'a>,
+    },
+}
+
+impl PartialEq for Route<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Discovery(left), Self::Discovery(right)) => left == right,
+            (
+                Self::Bound {
+                    index: left,
+                    server: left_server,
+                    ..
+                },
+                Self::Bound {
+                    index: right,
+                    server: right_server,
+                    ..
+                },
+            ) => left == right && left_server == right_server,
+            _ => false,
+        }
+    }
+}
+
+struct Reach<'a> {
+    product: &'a Product,
+    port: &'a Port,
+    contract: &'a Contract,
+    route: Route<'a>,
+}
+
+/// A contract that some port reaches and every port reaching it routes the same way.
+struct Served<'a> {
+    contract: &'a Contract,
+    route: Route<'a>,
+}
+
+/// The contracts a load serves, by contract id.
+type Plan<'a> = BTreeMap<&'a str, Served<'a>>;
+
+/// A schema, as the id of its contract and its name.
+type SchemaKey<'a> = (&'a str, &'a str);
+
+/// Metrics and relationships the consistency check named as the cause of a refusal. A load that hit
+/// one is assembled again without them.
+#[derive(Default)]
+struct Exclusions {
+    metrics: BTreeSet<MetricName>,
+    relationships: BTreeSet<RelationshipName>,
+}
+
+impl Exclusions {
+    /// Whether `cause` names a metric or relationship not yet excluded, which is now.
+    fn absorb(&mut self, cause: &InconsistentDefinitions) -> bool {
+        use InconsistentDefinitions as Cause;
+        match cause {
+            Cause::DuplicateMetric { metric }
+            | Cause::DuplicateDimension { metric, .. }
+            | Cause::UnknownModel { metric, .. }
+            | Cause::UnknownTermModel { metric, .. }
+            | Cause::UnknownMeasureColumn { metric, .. }
+            | Cause::UnknownRequiredFilterColumn { metric, .. }
+            | Cause::UnknownTimeColumn { metric, .. }
+            | Cause::NoGrains { metric }
+            | Cause::UnknownRelationship { metric, .. }
+            | Cause::UnknownDimensionColumn { metric, .. }
+            | Cause::RelationshipNotFromMetricModel { metric, .. }
+            | Cause::JoinWouldDuplicateRows { metric, .. }
+            | Cause::ChainDoesNotJoinUp { metric, .. }
+            | Cause::EmptyAllowlist { metric, .. }
+            | Cause::TooManyValues { metric, .. }
+            | Cause::DimensionShadowsTimeBucket { metric, .. }
+            | Cause::DimensionShadowsMeasure { metric, .. }
+            | Cause::TwoDimensionsOneLabel { metric, .. }
+            | Cause::LabelShadowsTable { metric, .. }
+            | Cause::CrossModelTermHasNoEmptyValue { metric, .. }
+            | Cause::CrossModelTermDoesNotReaggregate { metric, .. }
+            | Cause::AnchorOnCrossModelRatio { metric } => self.metrics.insert(metric.clone()),
+            Cause::DuplicateRelationship { relationship }
+            | Cause::RelationshipFromUnknownModel { relationship, .. }
+            | Cause::RelationshipToUnknownModel { relationship, .. }
+            | Cause::RelationshipUnknownColumn { relationship, .. }
+            | Cause::RelationshipComparisonContradicted { relationship, .. }
+            | Cause::RelationshipObjectStoreModel { relationship, .. } => self.relationships.insert(relationship.clone()),
+            _ => false,
+        }
+    }
+}
+
+/// What one assembly reads besides the snapshot.
+struct Context<'a> {
+    concepts: Option<&'a Concepts>,
+    excluded: &'a Exclusions,
+    dropped: &'a BTreeSet<SchemaKey<'a>>,
+}
+
+/// What one assembly has built so far.
+struct Parts {
+    models: Vec<Model>,
+    relationships: Vec<Relationship>,
+    metrics: Vec<Metric>,
+    executables: Executables,
+    remaining: usize,
 }
 
 impl EntropyCatalog {
@@ -204,279 +312,373 @@ impl EntropyCatalog {
 
     /// The definitions of one snapshot. Concept text never refuses the load: when it leaves a later
     /// model or metric without room, the whole load is built again without it.
-    fn definitions(&self, snapshot: &Snapshot, counts: &mut Counts) -> Result<Definitions, CatalogError> {
+    fn definitions(&self, snapshot: &Snapshot, report: &mut Report) -> Result<Definitions, CatalogError> {
         let ambiguous = snapshot.concepts().map_or(0, Concepts::ambiguous_iris);
         if ambiguous > 0 {
-            *counts.entry("ambiguous_concept_iri").or_default() += ambiguous;
+            report.count_many(SkipReason::AmbiguousConceptIri.code(), ambiguous);
         }
-        let mut attempt = Counts::new();
-        match self.assemble(snapshot, snapshot.concepts(), &mut attempt) {
+        let mut attempt = Report::default();
+        match self.settle(snapshot, snapshot.concepts(), &mut attempt) {
             Err(CatalogError::ModelBudget | CatalogError::Definitions(InconsistentDefinitions::DefinitionsTooLarge { .. }))
                 if snapshot.concepts().is_some() =>
             {
-                let definitions = self.assemble(snapshot, None, counts)?;
-                bump(counts, "concept_text_over_budget");
+                let definitions = self.settle(snapshot, None, report)?;
+                report.count(SkipReason::ConceptTextOverBudget.code());
                 Ok(definitions)
             }
             outcome => {
-                merge(counts, attempt);
+                report.merge(attempt);
                 outcome
             }
         }
+    }
+
+    /// Assembles, and while the consistency check refuses one metric or relationship by name, assembles
+    /// again without it. Each round excludes a name not excluded before, so it ends.
+    fn settle(&self, snapshot: &Snapshot, concepts: Option<&Concepts>, report: &mut Report) -> Result<Definitions, CatalogError> {
+        let mut excluded = Exclusions::default();
+        loop {
+            let mut attempt = Report::default();
+            let outcome = self.assemble(snapshot, concepts, &excluded, &mut attempt);
+            if let Err(CatalogError::Definitions(cause)) = &outcome
+                && excluded.absorb(cause)
+            {
+                continue;
+            }
+            report.merge(attempt);
+            return outcome;
+        }
+    }
+
+    /// How a port reaches its contract, or why it does not.
+    fn route<'a>(&'a self, port: &'a Port, contract: &'a Contract) -> Result<Route<'a>, SkipReason> {
+        let Some(server) = resolve_server(port, contract).map_err(SkipReason::from)? else {
+            return Ok(Route::Discovery(SkipReason::MissingServer));
+        };
+        let mut matching = self
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, binding)| binding.matches(&server));
+        let Some((index, binding)) = matching.next() else {
+            return Ok(Route::Discovery(SkipReason::UnboundServer));
+        };
+        if matching.next().is_some() {
+            return Err(SkipReason::AmbiguousBinding);
+        }
+        Ok(Route::Bound { index, binding, server })
+    }
+
+    /// The contracts to serve. A port whose contract is missing, whose server conflicts or is ambiguous,
+    /// or whose server matches several bindings is skipped, and so are all the ports of a contract they
+    /// route differently: nothing is bound on a guess.
+    fn plan<'a>(&'a self, snapshot: &'a Snapshot, report: &mut Report) -> Plan<'a> {
+        let mut reached: BTreeMap<&str, Vec<Reach<'a>>> = BTreeMap::new();
+        for product in snapshot.products() {
+            for port in product.output_ports() {
+                let Some((id, contract)) = port
+                    .contract_id()
+                    .and_then(|id| snapshot.contracts().get(id).map(|contract| (id, contract)))
+                else {
+                    report.skip(SkipReason::MissingContract, product.id(), Some(port.name()));
+                    continue;
+                };
+                match self.route(port, contract) {
+                    Ok(route) => reached.entry(id).or_default().push(Reach {
+                        product,
+                        port,
+                        contract,
+                        route,
+                    }),
+                    Err(reason) => report.skip(reason, product.id(), Some(port.name())),
+                }
+            }
+        }
+        let mut plan = Plan::new();
+        for (id, ports) in reached {
+            let agree = ports
+                .first()
+                .is_some_and(|first| ports.iter().all(|reach| reach.route == first.route));
+            if agree {
+                if let Some(first) = ports.into_iter().next() {
+                    plan.insert(
+                        id,
+                        Served {
+                            contract: first.contract,
+                            route: first.route,
+                        },
+                    );
+                }
+            } else {
+                for reach in &ports {
+                    report.skip(SkipReason::AmbiguousBinding, reach.product.id(), Some(reach.port.name()));
+                }
+            }
+        }
+        plan
     }
 
     fn assemble(
         &self,
         snapshot: &Snapshot,
         concepts: Option<&Concepts>,
-        counts: &mut Counts,
+        excluded: &Exclusions,
+        report: &mut Report,
     ) -> Result<Definitions, CatalogError> {
-        let mut models = Vec::new();
-        let mut metrics = Vec::new();
-        let mut relationships = Vec::new();
-        let mut names = BTreeSet::new();
-        let mut executables = Executables::new();
-        let mut remaining = self.definition_bound.get();
-        for product in snapshot.products() {
-            for port in product.output_ports() {
-                let contract = port.contract_id().and_then(|id| snapshot.contracts().get(id));
-                let Some(contract) = contract else {
-                    bump(counts, "missing_contract");
-                    continue;
-                };
-                let server = resolve_server(port, contract).map_err(|cause| CatalogError::PortServer {
-                    product: product.id().to_owned(),
-                    port: port.name().to_owned(),
-                    cause,
-                })?;
-                let Some(server) = server else {
-                    self.push_discovery_models(
-                        concepts,
-                        contract,
-                        Some("missing_server"),
-                        &mut names,
-                        &mut models,
-                        counts,
-                        &mut remaining,
-                    )?;
-                    self.count_unexecutable_contract(contract, counts);
-                    continue;
-                };
-                let mut matching = self.bindings.iter().filter(|binding| binding.matches(&server));
-                let Some(binding) = matching.next() else {
-                    self.push_discovery_models(
-                        concepts,
-                        contract,
-                        Some("unbound_server"),
-                        &mut names,
-                        &mut models,
-                        counts,
-                        &mut remaining,
-                    )?;
-                    self.count_unexecutable_contract(contract, counts);
-                    continue;
-                };
-                if matching.next().is_some() {
-                    return Err(CatalogError::AmbiguousBinding);
-                }
-                let mut contract_models = BTreeMap::new();
-                let mut contract_discovery_only = false;
-                let mut contract_executables = Vec::new();
-                for schema in contract.schema() {
-                    let name = match ModelName::parse(schema.name()) {
-                        Ok(name) => name,
-                        Err(_cause) => {
-                            bump(counts, "invalid_model_name");
-                            contract_discovery_only = true;
-                            continue;
+        let plan = self.plan(snapshot, report);
+        let dropped = contested(&plan, snapshot, report);
+        let cx = Context {
+            concepts,
+            excluded,
+            dropped: &dropped,
+        };
+        let mut parts = Parts {
+            models: Vec::new(),
+            relationships: Vec::new(),
+            metrics: Vec::new(),
+            executables: Executables::new(),
+            remaining: self.definition_bound.get(),
+        };
+        for (&id, served) in &plan {
+            match &served.route {
+                Route::Discovery(reason) => {
+                    for schema in served.contract.schema() {
+                        if !dropped.contains(&(id, schema.name())) {
+                            self.push_discovery_model(&cx, id, served.contract, schema, Some(*reason), &mut parts, report)?;
                         }
-                    };
-                    if !names.insert(name.clone()) {
-                        return Err(CatalogError::DuplicateModel(name));
                     }
-                    contract_models.insert(name.as_str().to_owned(), binding.kind.dialect());
-                    contract_executables.push((
-                        schema.name().to_owned(),
-                        Executable {
-                            model: name.clone(),
-                            dialect: binding.kind.dialect(),
-                            columns: schema
-                                .properties()
-                                .iter()
-                                .map(|property| property.physical_name().unwrap_or_else(|| property.name()).to_owned())
-                                .collect(),
-                        },
-                    ));
-                    let annotation = Annotation::resolve(concepts, contract, schema, &mut |reason| bump(counts, reason));
-                    let built = build_within(&annotation, remaining, counts, |annotation, counts| {
-                        let (model, discovery_only) = match binding.model(&server, schema, name.clone(), annotation) {
-                            Ok(model) => (model, false),
-                            Err(_cause) => {
-                                match discovery_model(schema, name.clone(), annotation, &mut |reason| bump(counts, reason)) {
-                                    Ok(model) => {
-                                        bump(counts, "unusable_physical_model");
-                                        (model, true)
-                                    }
-                                    Err(_cause) => {
-                                        bump(counts, "invalid_discovery_model");
-                                        return None;
-                                    }
-                                }
-                            }
-                        };
-                        Some((model.with_audience(self.audience.clone()), discovery_only))
-                    })?;
-                    let Some((model, discovery_only, bytes)) = built else {
-                        contract_discovery_only = true;
-                        continue;
-                    };
-                    contract_discovery_only |= discovery_only;
-                    remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
-                    models.push(model);
+                    self.count_unexecutable_contract(id, served.contract, report);
                 }
-                if contract_discovery_only {
-                    self.count_unexecutable_contract(contract, counts);
-                    continue;
-                }
-                if let Some(id) = port.contract_id() {
-                    executables.extend(
-                        contract_executables
-                            .into_iter()
-                            .map(|(schema, executable)| ((id.to_owned(), schema), executable)),
-                    );
-                }
-                relationships.extend(crate::relationships::convert(contract, binding.kind.dialect())?);
-                for metric in crate::metrics::certified(contract, &self.metric_property, &self.audience, &contract_models)? {
-                    let bytes = serde_json::to_vec(&metric).map_err(|_cause| CatalogError::ModelBudget)?.len();
-                    remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
-                    metrics.push(metric);
+                Route::Bound { binding, server, .. } => {
+                    self.bind_contract(&cx, id, served.contract, binding, server, &mut parts, report)?;
                 }
             }
         }
-        let model_dialects: BTreeMap<String, IdentifierDialect> = executables
+        let model_dialects: BTreeMap<String, IdentifierDialect> = parts
+            .executables
             .values()
             .map(|executable| (executable.model.as_str().to_owned(), executable.dialect))
             .collect();
-        let mut taken: BTreeSet<MetricName> = metrics.iter().map(|metric| metric.name().clone()).collect();
+        let claimed: BTreeSet<MetricName> = parts.metrics.iter().map(|metric| metric.name().clone()).collect();
         for metric in crate::ossie::metrics(
             snapshot.semantic_models(),
-            &executables,
+            &parts.executables,
             &self.audience,
             &model_dialects,
-            &mut taken,
-            counts,
+            &claimed,
+            &excluded.metrics,
+            report,
             sutura_http_client::DEFAULT_MAX_ENTITIES,
         )? {
             let bytes = serde_json::to_vec(&metric).map_err(|_cause| CatalogError::ModelBudget)?.len();
-            remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
-            metrics.push(metric);
+            parts.remaining = parts.remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
+            parts.metrics.push(metric);
         }
-        for contract in snapshot.unreferenced_contracts().values() {
+        for (id, contract) in snapshot.unreferenced_contracts() {
             for schema in contract.schema() {
-                if ModelName::parse(schema.name()).is_ok_and(|name| names.contains(&name)) {
-                    bump(counts, "duplicate_unreferenced_model");
-                    continue;
+                if !dropped.contains(&(id.as_str(), schema.name())) {
+                    self.push_discovery_model(&cx, id, contract, schema, None, &mut parts, report)?;
                 }
-                self.push_discovery_model(
-                    concepts,
-                    contract,
-                    schema,
-                    None,
-                    &mut names,
-                    &mut models,
-                    counts,
-                    &mut remaining,
-                )?;
             }
         }
-        if models.is_empty() {
+        if parts.models.is_empty() {
             return Err(CatalogError::Empty);
         }
-        Definitions::assemble_bounded(models, relationships, metrics, self.definition_bound).map_err(CatalogError::Definitions)
+        Definitions::assemble_bounded(parts.models, parts.relationships, parts.metrics, self.definition_bound)
+            .map_err(CatalogError::Definitions)
     }
 
-    fn push_discovery_models(
+    /// Builds the models, relationships and certified metrics of a contract whose server matched one
+    /// binding. A schema that cannot be a model, or that the table cannot be built for, is left out or
+    /// kept as metadata only, and then the contract's relationships and metrics are left out with it.
+    fn bind_contract(
         &self,
-        concepts: Option<&Concepts>,
+        cx: &Context<'_>,
+        id: &str,
         contract: &Contract,
-        reason: Option<&'static str>,
-        names: &mut BTreeSet<ModelName>,
-        models: &mut Vec<Model>,
-        counts: &mut Counts,
-        remaining: &mut usize,
+        binding: &Binding,
+        server: &ResolvedServer<'_>,
+        parts: &mut Parts,
+        report: &mut Report,
     ) -> Result<(), CatalogError> {
+        let dialect = binding.kind.dialect();
+        let mut contract_models = BTreeMap::new();
+        let mut discovery_only = false;
+        let mut contract_executables = Vec::new();
         for schema in contract.schema() {
-            self.push_discovery_model(concepts, contract, schema, reason, names, models, counts, remaining)?;
+            let Ok(name) = ModelName::parse(schema.name()) else {
+                report.skip(SkipReason::InvalidModelName, id, Some(schema.name()));
+                discovery_only = true;
+                continue;
+            };
+            if cx.dropped.contains(&(id, schema.name())) {
+                discovery_only = true;
+                continue;
+            }
+            contract_models.insert(name.as_str().to_owned(), dialect);
+            contract_executables.push((
+                schema.name().to_owned(),
+                Executable {
+                    model: name.clone(),
+                    dialect,
+                    columns: schema
+                        .properties()
+                        .iter()
+                        .map(|property| property.physical_name().unwrap_or_else(|| property.name()).to_owned())
+                        .collect(),
+                },
+            ));
+            let annotation = Annotation::resolve(cx.concepts, contract, schema, &mut |reason| report.count(reason));
+            let built = build_within(&annotation, parts.remaining, report, |annotation, report| {
+                let (model, discovery_only) = match binding.model(server, schema, name.clone(), annotation) {
+                    Ok(model) => (model, false),
+                    Err(cause) => match discovery_model(schema, name.clone(), annotation, &mut |reason| report.count(reason)) {
+                        Ok(model) => {
+                            report.skip(cause.unusable(), id, Some(schema.name()));
+                            (model, true)
+                        }
+                        Err(_cause) => {
+                            report.skip(SkipReason::InvalidDiscoveryModel, id, Some(schema.name()));
+                            return None;
+                        }
+                    },
+                };
+                Some((model.with_audience(self.audience.clone()), discovery_only))
+            })?;
+            let Some((model, only, bytes)) = built else {
+                discovery_only = true;
+                continue;
+            };
+            discovery_only |= only;
+            parts.remaining = parts.remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
+            parts.models.push(model);
+        }
+        if discovery_only {
+            self.count_unexecutable_contract(id, contract, report);
+            return Ok(());
+        }
+        parts.executables.extend(
+            contract_executables
+                .into_iter()
+                .map(|(schema, executable)| ((id.to_owned(), schema), executable)),
+        );
+        let converted = crate::relationships::convert(contract, dialect);
+        for schema in converted.refused {
+            report.skip(SkipReason::InvalidRelationship, id, Some(schema));
+        }
+        for join in converted.joins {
+            if cx.excluded.relationships.contains(join.name()) {
+                report.skip(SkipReason::InconsistentRelationship, id, Some(join.name().as_str()));
+            } else {
+                parts.relationships.push(join);
+            }
+        }
+        for metric in crate::metrics::certified(contract, id, &self.metric_property, &self.audience, &contract_models, report) {
+            if cx.excluded.metrics.contains(metric.name()) {
+                report.skip(SkipReason::InconsistentMetric, id, Some(metric.name().as_str()));
+                continue;
+            }
+            let bytes = serde_json::to_vec(&metric).map_err(|_cause| CatalogError::ModelBudget)?.len();
+            parts.remaining = parts.remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
+            parts.metrics.push(metric);
         }
         Ok(())
     }
 
     fn push_discovery_model(
         &self,
-        concepts: Option<&Concepts>,
+        cx: &Context<'_>,
+        id: &str,
         contract: &Contract,
         schema: &Schema,
-        reason: Option<&'static str>,
-        names: &mut BTreeSet<ModelName>,
-        models: &mut Vec<sutura_domain::catalog::Model>,
-        counts: &mut Counts,
-        remaining: &mut usize,
+        reason: Option<SkipReason>,
+        parts: &mut Parts,
+        report: &mut Report,
     ) -> Result<(), CatalogError> {
-        let name = match ModelName::parse(schema.name()) {
-            Ok(name) => name,
-            Err(_cause) => {
-                bump(counts, "invalid_model_name");
-                return Ok(());
-            }
+        let Ok(name) = ModelName::parse(schema.name()) else {
+            report.skip(SkipReason::InvalidModelName, id, Some(schema.name()));
+            return Ok(());
         };
-        if !names.insert(name.clone()) {
-            return Err(CatalogError::DuplicateModel(name));
-        }
-        let annotation = Annotation::resolve(concepts, contract, schema, &mut |reason| bump(counts, reason));
-        let built = build_within(&annotation, *remaining, counts, |annotation, counts| {
-            discovery_model(schema, name.clone(), annotation, &mut |reason| bump(counts, reason))
+        let annotation = Annotation::resolve(cx.concepts, contract, schema, &mut |reason| report.count(reason));
+        let built = build_within(&annotation, parts.remaining, report, |annotation, attempt| {
+            discovery_model(schema, name.clone(), annotation, &mut |reason| attempt.count(reason))
                 .ok()
                 .map(|model| (model.with_audience(self.audience.clone()), ()))
         })?;
         let Some((model, (), bytes)) = built else {
-            bump(counts, "invalid_discovery_model");
+            report.skip(SkipReason::InvalidDiscoveryModel, id, Some(schema.name()));
             return Ok(());
         };
         if let Some(reason) = reason {
-            bump(counts, reason);
+            report.skip(reason, id, Some(schema.name()));
         }
-        *remaining = remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
-        models.push(model);
+        parts.remaining = parts.remaining.checked_sub(bytes).ok_or(CatalogError::ModelBudget)?;
+        parts.models.push(model);
         Ok(())
     }
 
-    fn count_unexecutable_contract(&self, contract: &crate::document::Contract, counts: &mut Counts) {
+    fn count_unexecutable_contract(&self, id: &str, contract: &Contract, report: &mut Report) {
         for schema in contract.schema() {
             for _ in schema.relationships() {
-                bump(counts, "relationship_without_executable_model");
+                report.skip(SkipReason::RelationshipWithoutExecutableModel, id, Some(schema.name()));
             }
         }
         for property in contract.custom_properties() {
             if property.property() == self.metric_property {
                 let metric_count = property.value().as_array().map_or(1, Vec::len);
                 for _ in 0..metric_count {
-                    bump(counts, "metric_without_executable_model");
+                    report.skip(SkipReason::MetricWithoutExecutableModel, id, None);
                 }
             }
         }
     }
 }
 
-type Counts = BTreeMap<&'static str, usize>;
-
-fn bump(counts: &mut Counts, reason: &'static str) {
-    *counts.entry(reason).or_default() += 1;
-}
-
-fn merge(counts: &mut Counts, from: Counts) {
-    for (reason, count) in from {
-        *counts.entry(reason).or_default() += count;
+/// The schemas whose model name more than one schema claims. None of the claimants is served, in
+/// whatever order the products came: a name two contracts both write is not one either may keep. A
+/// contract several ports reach the same way is one claimant. A contract no port reaches yields to
+/// every routed claimant, and contests the name only with its own kind.
+fn contested<'a>(plan: &Plan<'a>, snapshot: &'a Snapshot, report: &mut Report) -> BTreeSet<SchemaKey<'a>> {
+    let mut claims: BTreeMap<ModelName, Vec<SchemaKey<'a>>> = BTreeMap::new();
+    for (&id, served) in plan {
+        for schema in served.contract.schema() {
+            if let Ok(name) = ModelName::parse(schema.name()) {
+                claims.entry(name).or_default().push((id, schema.name()));
+            }
+        }
     }
+    let mut dropped = BTreeSet::new();
+    let mut drop_all = |claimants: &[SchemaKey<'a>], report: &mut Report| {
+        for &(id, schema) in claimants {
+            report.skip(SkipReason::DuplicateModel, id, Some(schema));
+            dropped.insert((id, schema));
+        }
+    };
+    for claimants in claims.values().filter(|claimants| claimants.len() > 1) {
+        drop_all(claimants, report);
+    }
+    let mut standalone: BTreeMap<ModelName, Vec<SchemaKey<'a>>> = BTreeMap::new();
+    let mut yielded = Vec::new();
+    for (id, contract) in snapshot.unreferenced_contracts() {
+        for schema in contract.schema() {
+            let Ok(name) = ModelName::parse(schema.name()) else {
+                continue;
+            };
+            if claims.contains_key(&name) {
+                yielded.push((id.as_str(), schema.name()));
+            } else {
+                standalone.entry(name).or_default().push((id.as_str(), schema.name()));
+            }
+        }
+    }
+    for claimants in standalone.values().filter(|claimants| claimants.len() > 1) {
+        drop_all(claimants, report);
+    }
+    for (id, schema) in yielded {
+        report.skip(SkipReason::DuplicateUnreferencedModel, id, Some(schema));
+        dropped.insert((id, schema));
+    }
+    dropped
 }
 
 /// A model, what its builder returned beside it, and its serialized size; `None` for a schema that
@@ -489,23 +691,23 @@ type Built<T> = Option<(Model, T, usize)>;
 fn build_within<T>(
     annotation: &Annotation,
     remaining: usize,
-    counts: &mut Counts,
-    build: impl Fn(&Annotation, &mut Counts) -> Option<(Model, T)>,
+    report: &mut Report,
+    build: impl Fn(&Annotation, &mut Report) -> Option<(Model, T)>,
 ) -> Result<Built<T>, CatalogError> {
-    let mut attempt = Counts::new();
+    let mut attempt = Report::default();
     let Some((model, extra)) = build(annotation, &mut attempt) else {
-        merge(counts, attempt);
+        report.merge(attempt);
         return Ok(None);
     };
     let bytes = serialized_len(&model)?;
     if bytes <= remaining || annotation.is_empty() {
-        merge(counts, attempt);
+        report.merge(attempt);
         return Ok(Some((model, extra, bytes)));
     }
-    bump(counts, "concept_text_over_budget");
-    let mut plain = Counts::new();
+    report.count(SkipReason::ConceptTextOverBudget.code());
+    let mut plain = Report::default();
     let rebuilt = build(&Annotation::default(), &mut plain);
-    merge(counts, plain);
+    report.merge(plain);
     rebuilt
         .map(|(model, extra)| serialized_len(&model).map(|bytes| (model, extra, bytes)))
         .transpose()
@@ -541,8 +743,14 @@ impl SemanticCatalog for EntropyCatalog {
     }
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
-        let mut counts = BTreeMap::new();
-        let definitions = self.definitions(&self.reader.snapshot()?, &mut counts)?;
+        let snapshot = self.reader.snapshot()?;
+        let mut built = Report::default();
+        let outcome = self.definitions(&snapshot, &mut built);
+        let mut report = snapshot.into_skipped();
+        report.merge(built);
+        report.log(&self.name);
+        *self.last_status.lock() = Some(report.status());
+        let definitions = outcome?;
         let knowledge = Knowledge::assemble(&definitions, KnowledgeInput::none()).map_err(CatalogError::Knowledge)?;
         let pinned = PinnedDefinitions::pin(
             self.version.clone(),
@@ -551,9 +759,6 @@ impl SemanticCatalog for EntropyCatalog {
             ContributionManifest::single(self.name.clone(), Contribution::of(Self::capabilities())),
         )
         .map_err(CatalogError::Digest)?;
-        let total = counts.values().sum();
-        let status = sutura_domain::pinned::CatalogLoadStatus::new(total, counts);
-        *self.last_status.lock() = Some(status);
         Ok(pinned)
     }
 

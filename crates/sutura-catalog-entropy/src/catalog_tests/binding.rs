@@ -87,12 +87,12 @@ fn a_field_absent_or_non_text_never_matches() {
 }
 
 #[test]
-fn two_matching_bindings_refuse_the_load() {
+fn two_matching_bindings_skip_the_port_and_leave_nothing_to_load() {
     let fake = marketplace(&[server(&json!({}))], None, true);
     let catalog = catalog(
         &fake,
         vec![postgres(&[("host", "db.example")]), postgres(&[("database", "ledger")])],
     );
-    assert!(matches!(catalog.load().err(), Some(CatalogError::AmbiguousBinding)));
+    assert!(matches!(catalog.load().err(), Some(CatalogError::Empty)));
     assert_eq!(fake.finish().len(), 3);
 }

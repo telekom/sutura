@@ -255,13 +255,75 @@ fn a_bare_list_entry_is_still_fetched_by_id() {
 }
 
 #[test]
-fn a_list_entry_is_held_to_the_same_specification_check() {
+fn a_list_entry_is_held_to_the_same_specification_check_and_skipped() {
     let mut legacy = full_contract("ca");
     legacy["apiVersion"] = json!("v2.0.0");
     let server = FakeServer::start(vec![
-        Scripted::ok(&json!([full_product("a", "ca")])),
-        Scripted::ok(&json!([legacy])),
+        Scripted::ok(&json!([full_product("a", "ca"), full_product("b", "cb")])),
+        Scripted::ok(&json!([legacy, full_contract("cb")])),
     ]);
-    let refused = reader_for(&server).snapshot().err();
-    assert!(matches!(refused, Some(ReadError::Specification(_))), "{refused:?}");
+    let snapshot = reader_for(&server)
+        .snapshot()
+        .expect("one unsupported contract does not refuse the read");
+    assert_eq!(snapshot.products().len(), 2);
+    assert_eq!(snapshot.contracts().keys().map(String::as_str).collect::<Vec<_>>(), ["cb"]);
+    insta::assert_debug_snapshot!(skips(&snapshot), @r#"
+    [
+        (
+            "unsupported_contract",
+            "ca",
+            None,
+        ),
+    ]
+    "#);
+    assert_eq!(server.finish().len(), 2, "the refused contract was not fetched again");
+    {
+        let mut legacy = full_product("old", "ca");
+        legacy["apiVersion"] = json!("v0.9.0");
+        let mut dps = full_product("dps", "ca");
+        dps["dataProductSpecification"] = json!("0.0.1");
+        let server = FakeServer::start(vec![
+            Scripted::ok(&json!([legacy, dps, full_product("good", "cb")])),
+            Scripted::ok(&json!([full_contract("ca"), full_contract("cb")])),
+        ]);
+        let snapshot = reader_for(&server)
+            .snapshot()
+            .expect("a bad product does not refuse the read");
+        assert_eq!(snapshot.products().iter().map(Product::id).collect::<Vec<_>>(), ["good"]);
+        insta::assert_debug_snapshot!(skips(&snapshot), @r#"
+        [
+            (
+                "legacy_product",
+                "dps",
+                None,
+            ),
+            (
+                "unsupported_product",
+                "old",
+                None,
+            ),
+        ]
+        "#);
+        assert_eq!(
+            snapshot
+                .unreferenced_contracts()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["ca"],
+            "a contract only a skipped product linked is listed as standalone metadata, with no route"
+        );
+        drop(server.finish());
+    }
+}
+
+type Offender = (&'static str, String, Option<String>);
+
+/// The retained offenders of a snapshot as `(reason code, owner, element)`.
+fn skips(snapshot: &Snapshot) -> Vec<Offender> {
+    snapshot
+        .skipped()
+        .offenders()
+        .map(|skip| (skip.reason().code(), skip.urn().to_owned(), skip.element().map(str::to_owned)))
+        .collect()
 }

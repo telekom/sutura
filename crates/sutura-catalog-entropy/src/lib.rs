@@ -7,6 +7,7 @@ pub mod concept;
 pub mod document;
 pub mod http;
 pub mod model;
+pub mod report;
 
 #[cfg(test)]
 mod document_tests;

@@ -115,24 +115,33 @@ fn an_empty_page_advertising_next_is_refused() {
 }
 
 #[test]
-fn a_detail_whose_id_differs_from_the_index_is_refused() {
+fn a_detail_whose_id_differs_from_the_index_is_skipped() {
     let server = FakeServer::start(vec![
-        Scripted::ok(&json!([{"id": "listed"}])),
+        Scripted::ok(&json!([{"id": "listed"}, {"id": "fine"}])),
         Scripted::ok(&json!([])),
+        Scripted::ok(&product("fine")),
         Scripted::ok(&product("served")),
     ]);
-    let refused = reader_over(&server, 5, 0x0001_0000).snapshot().err();
-    assert!(matches!(refused, Some(ReadError::Document("product ID"))), "{refused:?}");
-    assert_eq!(server.finish().len(), 3);
+    let snapshot = reader_over(&server, 5, 0x0001_0000)
+        .snapshot()
+        .expect("a mis-identified product does not refuse the read");
+    assert_eq!(snapshot.products().len(), 1);
+    assert_eq!(snapshot.skipped().counts().get("product_id_mismatch"), Some(&1));
+    assert_eq!(server.finish().len(), 4);
 }
 
 #[test]
-fn an_unsafe_resource_id_is_refused_before_any_request() {
+fn an_unsafe_resource_id_is_skipped_before_any_request_by_that_id() {
     for id in ["a/b", "..", ".", "a\\b", "line\nbreak", ""] {
-        let server = FakeServer::start(vec![Scripted::ok(&json!([{"id": id}]))]);
-        let refused = reader_over(&server, 5, 0x0001_0000).snapshot().err();
-        assert!(matches!(refused, Some(ReadError::InvalidId)), "{id:?}: {refused:?}");
-        assert_eq!(server.finish().len(), 1, "{id:?} reached a detail request");
+        let server = FakeServer::start(vec![Scripted::ok(&json!([{"id": id}])), Scripted::ok(&json!([]))]);
+        let snapshot = reader_over(&server, 5, 0x0001_0000)
+            .snapshot()
+            .expect("an unsafe ID is skipped, not refused");
+        assert!(snapshot.products().is_empty(), "{id:?}");
+        assert_eq!(snapshot.skipped().counts().get("invalid_product_id"), Some(&1), "{id:?}");
+        let offender = snapshot.skipped().offenders().next().expect("retained");
+        assert_eq!(offender.urn(), crate::report::UNNAMED, "{id:?} was echoed");
+        assert_eq!(server.finish().len(), 2, "{id:?} reached a detail request");
     }
 }
 

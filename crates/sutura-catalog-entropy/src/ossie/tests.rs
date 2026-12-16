@@ -391,25 +391,27 @@ fn a_semantic_answer_that_is_not_a_list_is_refused() {
 }
 
 #[test]
-fn a_loaded_model_that_is_malformed_refuses_the_load() {
+fn a_loaded_model_that_is_malformed_is_skipped_and_counted() {
     let mut malformed = model("contract-1", vec![]);
     malformed["datasets"][0]["fields"] = json!("not a list");
-    let (catalog, server) = listed(vec![malformed]);
-    assert!(matches!(catalog.load().err(), Some(CatalogError::OssieDocument)));
+    let (catalog, server) = listed(vec![malformed, model("contract-1", vec![good("kept")])]);
+    assert_eq!(metric_names(&catalog), ["kept"]);
+    assert_eq!(catalog.load_status().counts().get("ossie_document"), Some(&1));
     server.finish();
 }
 
 #[test]
-fn a_dataset_named_twice_refuses_the_load() {
-    let mut twice = model("contract-1", vec![]);
+fn a_dataset_named_twice_is_skipped_and_counted() {
+    let mut twice = model("contract-1", vec![good("lost")]);
     twice["datasets"] = json!([dataset("contract-1"), dataset("contract-1")]);
     let (catalog, server) = listed(vec![twice]);
-    assert!(matches!(catalog.load().err(), Some(CatalogError::OssieDocument)));
+    assert_eq!(metric_names(&catalog), Vec::<String>::new());
+    assert_eq!(catalog.load_status().counts().get("ossie_document"), Some(&1));
     server.finish();
 }
 
 #[test]
-fn a_semantic_metric_named_like_a_contract_metric_refuses_the_load() {
+fn a_semantic_metric_named_like_a_contract_metric_yields_to_it() {
     let contract_metric = json!([{
         "property": "sutura_metrics",
         "value": [{
@@ -424,21 +426,32 @@ fn a_semantic_metric_named_like_a_contract_metric_refuses_the_load() {
     }]);
     let (catalog, server) = marketplace(
         contract_metric,
-        Scripted::ok(&json!([model("contract-1", vec![good("recurring_revenue")])])),
+        Scripted::ok(&json!([model("contract-1", vec![good("recurring_revenue"), good("other")])])),
         0x0001_0000,
     );
-    assert!(matches!(
-        catalog.load().err(),
-        Some(CatalogError::OssieMetricCollision(name)) if name.as_str() == "recurring_revenue"
-    ));
+    let bundle = catalog.load().expect("a collision skips the metric, not the load");
+    let metrics = bundle.definitions().metrics();
+    assert_eq!(
+        metrics.keys().map(MetricName::as_str).collect::<Vec<_>>(),
+        ["other", "recurring_revenue"]
+    );
+    let winner = metrics
+        .get(&MetricName::parse("recurring_revenue").expect("a name"))
+        .expect("the contract metric");
+    assert!(serde_json::to_string(winner).expect("serializes").contains("mrr_cents"));
+    let status = catalog.load_status();
+    assert_eq!(status.counts().get("ossie_metric_collision"), Some(&1));
+    assert_eq!(status.offenders().len(), 1);
     server.finish();
-}
-
-#[test]
-fn two_semantic_metrics_with_one_name_refuse_the_load() {
-    let (catalog, server) = listed(vec![model("contract-1", vec![good("revenue"), good("revenue")])]);
-    assert!(matches!(catalog.load().err(), Some(CatalogError::OssieMetricCollision(_))));
-    server.finish();
+    {
+        let (catalog, server) = listed(vec![model(
+            "contract-1",
+            vec![good("revenue"), good("revenue"), good("kept")],
+        )]);
+        assert_eq!(metric_names(&catalog), ["kept"]);
+        assert_eq!(catalog.load_status().counts().get("ossie_metric_collision"), Some(&2));
+        server.finish();
+    }
 }
 
 #[test]
@@ -451,8 +464,9 @@ fn the_metric_count_is_bounded() {
         &executables,
         &Audience::Open,
         &models,
-        &mut BTreeSet::<MetricName>::new(),
-        &mut BTreeMap::new(),
+        &BTreeSet::<MetricName>::new(),
+        &BTreeSet::new(),
+        &mut crate::report::Report::default(),
         1,
     );
     assert!(matches!(refused, Err(CatalogError::OssieMetricBudget)));

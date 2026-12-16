@@ -57,12 +57,15 @@ fn linked(first: &Value, second: &Value) -> (EntropyCatalog, FakeServer) {
 }
 
 #[test]
-fn a_contract_metric_on_another_contracts_model_is_refused() {
+fn a_contract_metric_on_another_contracts_model_is_skipped_and_counted() {
     let (catalog, server) = linked(
         &contract("contract-1", "orders", &metric_over("invoices")),
         &contract("contract-2", "invoices", &json!([])),
     );
-    assert!(matches!(catalog.load().err(), Some(CatalogError::MetricModel)));
+    let bundle = catalog.load().expect("one bad metric does not refuse the load");
+    assert_eq!(bundle.definitions().models().len(), 2);
+    assert!(bundle.definitions().metrics().is_empty());
+    assert_eq!(catalog.load_status().counts().get("metric_model"), Some(&1));
     drop(server.finish());
 }
 
@@ -78,14 +81,13 @@ fn a_contract_metric_on_its_own_model_loads() {
 }
 
 #[test]
-fn two_linked_contracts_with_one_model_name_refuse() {
+fn two_linked_contracts_with_one_model_name_are_both_dropped() {
     let (catalog, server) = linked(
         &contract("contract-1", "orders", &json!([])),
         &contract("contract-2", "orders", &json!([])),
     );
-    assert!(matches!(
-        catalog.load().err(),
-        Some(CatalogError::DuplicateModel(name)) if name.as_str() == "orders"
-    ));
+    assert!(matches!(catalog.load().err(), Some(CatalogError::Empty)));
+    let status = catalog.load_status();
+    assert_eq!(status.counts().get("duplicate_model"), Some(&2), "{status:?}");
     drop(server.finish());
 }

@@ -9,7 +9,8 @@ use sutura_http_client::token::{BorrowedBearer, TokenSource, TokenUnavailable, U
 use sutura_http_client::{Budget, Endpoint, ReadBounds, RotatingAgent};
 
 use crate::concept::{Concept, ConceptError, ConceptLinkBase, Concepts, MAX_CONCEPTS, MAX_NAMESPACES};
-use crate::document::{Contract, Product, SpecificationError};
+use crate::document::{Contract, Product};
+use crate::report::{Report, SkipReason, UNNAMED};
 
 type ContractMap = BTreeMap<String, Contract>;
 type ProductIndex = BTreeMap<String, Product>;
@@ -33,6 +34,7 @@ pub struct Snapshot {
     unreferenced_contracts: BTreeMap<String, Contract>,
     semantic_models: Vec<serde_json::Value>,
     concepts: Option<Concepts>,
+    skipped: Report,
 }
 
 impl Snapshot {
@@ -58,6 +60,17 @@ impl Snapshot {
     pub const fn concepts(&self) -> Option<&Concepts> {
         self.concepts.as_ref()
     }
+
+    /// What the read skipped instead of refusing: products, contracts, namespaces and concepts that
+    /// are legacy, unsupported, mis-identified or repeated. None of it is in the snapshot.
+    pub const fn skipped(&self) -> &Report {
+        &self.skipped
+    }
+
+    /// Hands the read's skips on to the load that builds on them.
+    pub fn into_skipped(self) -> Report {
+        self.skipped
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,18 +93,12 @@ pub enum ReadError {
     SemanticConceptsPaged,
     #[error("Entropy semantic concepts exceed the namespace or concept budget")]
     ConceptBudget,
-    #[error("Entropy returned the same semantic namespace twice")]
-    RepeatedNamespace,
-    #[error("Entropy returned an invalid semantic concept")]
-    Concept(#[from] ConceptError),
     #[error("Entropy returned an invalid resource ID")]
     InvalidId,
     #[error("Entropy request could not be completed")]
     Request,
     #[error("Entropy refused the request (HTTP {0})")]
     Status(u16),
-    #[error(transparent)]
-    Specification(#[from] SpecificationError),
     #[error("Entropy returned an invalid {0} document")]
     Document(&'static str),
 }
@@ -151,10 +158,12 @@ impl Reader {
             remaining_bytes: self.bounds.max_response_bytes(),
             bearer: BorrowedBearer::of(issued.secret())?,
         };
-        let index = read.product_index()?;
-        let mut indexed = read.contract_index()?;
+        let mut skipped = Report::default();
+        let index = read.product_index(&mut skipped)?;
+        let mut indexed = read.contract_index(&mut skipped)?;
         let mut products = Vec::with_capacity(index.len());
         let mut contracts = BTreeMap::new();
+        let mut refused = BTreeSet::new();
         for (id, listed) in index {
             let product = if listed.carries_specification() {
                 listed
@@ -163,35 +172,60 @@ impl Reader {
                 let (product, _): (Product, _) = read.get(&path, "product")?;
                 product
             };
-            product.check_specification()?;
+            if let Err(cause) = product.check_specification() {
+                skipped.skip(SkipReason::Specification(cause), &id, None);
+                continue;
+            }
             if product.id() != id {
-                return Err(ReadError::Document("product ID"));
+                skipped.skip(SkipReason::ProductIdMismatch, &id, None);
+                continue;
             }
             for contract_id in product.output_ports().iter().filter_map(|port| port.contract_id()) {
-                if !contracts.contains_key(contract_id) {
-                    if contracts.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
-                        return Err(ReadError::Entities);
-                    }
-                    let contract = match indexed.remove(contract_id) {
-                        Some(listed) if listed.carries_specification() => listed,
-                        _ => {
-                            let path = id_path("/api/datacontracts", contract_id)?;
-                            let (contract, _): (Contract, _) = read.get(&path, "contract")?;
-                            contract
+                if contracts.contains_key(contract_id) || refused.contains(contract_id) {
+                    continue;
+                }
+                if contracts.len() + refused.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
+                    return Err(ReadError::Entities);
+                }
+                let contract = match indexed.remove(contract_id) {
+                    Some(listed) if listed.carries_specification() => Some(listed),
+                    _ => match id_path("/api/datacontracts", contract_id) {
+                        Ok(path) => Some(read.get::<Contract>(&path, "contract")?.0),
+                        Err(_cause) => {
+                            skipped.skip(SkipReason::InvalidContractId, UNNAMED, None);
+                            None
                         }
-                    };
-                    contract.check_specification()?;
-                    if contract.id() != Some(contract_id) {
-                        return Err(ReadError::Document("contract ID"));
+                    },
+                };
+                let usable = contract.and_then(|contract| match contract.check_specification() {
+                    Err(cause) => {
+                        skipped.skip(SkipReason::Specification(cause), contract_id, None);
+                        None
                     }
-                    contracts.insert(contract_id.to_owned(), contract);
+                    Ok(()) if contract.id() != Some(contract_id) => {
+                        skipped.skip(SkipReason::ContractIdMismatch, contract_id, None);
+                        None
+                    }
+                    Ok(()) => Some(contract),
+                });
+                match usable {
+                    Some(contract) => {
+                        contracts.insert(contract_id.to_owned(), contract);
+                    }
+                    None => {
+                        refused.insert(contract_id.to_owned());
+                    }
                 }
             }
             products.push(product);
         }
-        for contract in indexed.values() {
-            contract.check_specification()?;
-        }
+        indexed.retain(|id, contract| match contract.check_specification() {
+            Ok(()) => true,
+            Err(cause) => {
+                skipped.skip(SkipReason::Specification(cause), id, None);
+                false
+            }
+        });
         let unreferenced_contracts = indexed;
         let semantic_models = if self.semantic_models {
             read.semantic_models()?
@@ -199,7 +233,7 @@ impl Reader {
             Vec::new()
         };
         let concepts = match &self.semantic_concepts {
-            Some(base) => Some(read.concepts(base.clone())?),
+            Some(base) => Some(read.concepts(base.clone(), &mut skipped)?),
             None => None,
         };
         Ok(Snapshot {
@@ -208,6 +242,7 @@ impl Reader {
             unreferenced_contracts,
             semantic_models,
             concepts,
+            skipped,
         })
     }
 }
@@ -215,7 +250,7 @@ impl Reader {
 impl Read<'_> {
     /// Every listed product, by ID. The list is read once and its entries stand in for a product's own
     /// document when they carry its specification; a bare entry is fetched by ID as before.
-    fn product_index(&mut self) -> Result<ProductIndex, ReadError> {
+    fn product_index(&mut self, skipped: &mut Report) -> Result<ProductIndex, ReadError> {
         let mut index = BTreeMap::new();
         for page in 0..sutura_http_client::DEFAULT_MAX_ENTITIES {
             let (entries, next): (Vec<Product>, _) = self.get(&format!("/api/dataproducts?p={page}"), "product index")?;
@@ -226,7 +261,10 @@ impl Read<'_> {
                 if index.len() >= sutura_http_client::DEFAULT_MAX_ENTITIES {
                     return Err(ReadError::Entities);
                 }
-                validate_id(entry.id())?;
+                if validate_id(entry.id()).is_err() {
+                    skipped.skip(SkipReason::InvalidProductId, UNNAMED, None);
+                    continue;
+                }
                 if index.insert(entry.id().to_owned(), entry).is_some() {
                     return Err(ReadError::RepeatedProduct);
                 }
@@ -239,7 +277,7 @@ impl Read<'_> {
     }
 
     /// Every listed contract, by ID: the first entry of a repeated ID stands.
-    fn contract_index(&mut self) -> Result<ContractMap, ReadError> {
+    fn contract_index(&mut self, skipped: &mut Report) -> Result<ContractMap, ReadError> {
         let mut contracts = BTreeMap::new();
         for page in 0..sutura_http_client::DEFAULT_MAX_ENTITIES {
             let (entries, next): (Vec<Contract>, _) = self.get(&format!("/api/datacontracts?p={page}"), "contract index")?;
@@ -247,8 +285,10 @@ impl Read<'_> {
                 return Err(ReadError::Document("contract pagination"));
             }
             for contract in entries {
-                let id = contract.id().ok_or(ReadError::Document("contract ID"))?.to_owned();
-                validate_id(&id)?;
+                let Some(id) = contract.id().filter(|id| validate_id(id).is_ok()).map(str::to_owned) else {
+                    skipped.skip(SkipReason::InvalidContractId, UNNAMED, None);
+                    continue;
+                };
                 if contracts.contains_key(&id) {
                     continue;
                 }
@@ -275,7 +315,7 @@ impl Read<'_> {
         Ok(documents)
     }
 
-    fn concepts(&mut self, base: ConceptLinkBase) -> Result<Concepts, ReadError> {
+    fn concepts(&mut self, base: ConceptLinkBase, skipped: &mut Report) -> Result<Concepts, ReadError> {
         const ROOT: &str = "/api/semantics/experimental/namespaces";
         let (namespaces, next): (Vec<Namespace>, _) = self.get(ROOT, "semantic namespace list")?;
         if next {
@@ -284,22 +324,36 @@ impl Read<'_> {
         if namespaces.len() > MAX_NAMESPACES {
             return Err(ReadError::ConceptBudget);
         }
-        let mut concepts = Concepts::new(base);
-        let mut seen = BTreeSet::new();
+        let mut occurrences: BTreeMap<&str, usize> = BTreeMap::new();
         for Namespace { namespace } in &namespaces {
-            if !seen.insert(namespace.as_str()) {
-                return Err(ReadError::RepeatedNamespace);
+            *occurrences.entry(namespace.as_str()).or_default() += 1;
+        }
+        let mut concepts = Concepts::new(base);
+        let mut read = 0_usize;
+        for Namespace { namespace } in &namespaces {
+            if occurrences.get(namespace.as_str()).is_some_and(|count| *count > 1) {
+                skipped.skip(SkipReason::RepeatedNamespace, namespace, None);
+                continue;
             }
-            let path = format!("{}/concepts", id_path(ROOT, namespace)?);
-            let (listed, next): (Vec<Concept>, _) = self.get(&path, "semantic concept list")?;
+            let Ok(root) = id_path(ROOT, namespace) else {
+                skipped.skip(SkipReason::InvalidNamespace, namespace, None);
+                continue;
+            };
+            let (listed, next): (Vec<Concept>, _) = self.get(&format!("{root}/concepts"), "semantic concept list")?;
             if next {
                 return Err(ReadError::SemanticConceptsPaged);
             }
             for concept in listed {
-                if concepts.len() >= MAX_CONCEPTS {
+                if read >= MAX_CONCEPTS {
                     return Err(ReadError::ConceptBudget);
                 }
-                concepts.insert(namespace, concept)?;
+                read += 1;
+                let id = concept.id().to_owned();
+                match concepts.insert(namespace, concept) {
+                    Ok(()) => {}
+                    Err(ConceptError::Id) => skipped.skip(SkipReason::InvalidConcept, namespace, None),
+                    Err(ConceptError::Repeated) => skipped.skip(SkipReason::RepeatedConcept, namespace, Some(&id)),
+                }
             }
         }
         Ok(concepts)

@@ -89,7 +89,7 @@ pub struct CustomProperty {
 }
 
 /// A server selected from an output port and its referenced contract.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct ResolvedServer<'a> {
     kind: &'a str,
     fields: BTreeMap<&'a str, &'a Value>,
@@ -148,7 +148,7 @@ fn fields(values: &BTreeMap<String, Value>) -> impl Iterator<Item = (&str, &Valu
     values.iter().map(|(name, value)| (name.as_str(), value))
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
 pub enum SpecificationError {
     #[error("the marketplace returned legacy DPS; ODPS v1 is required")]
     LegacyProduct,

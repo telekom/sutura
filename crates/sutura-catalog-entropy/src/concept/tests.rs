@@ -265,10 +265,14 @@ fn a_link_resolves_by_namespace_and_id_beneath_the_base_or_by_iri() {
 }
 
 #[test]
-fn a_repeated_concept_or_an_unsafe_id_is_refused() {
+fn a_repeated_concept_is_withdrawn_with_its_iri_and_an_unsafe_id_is_refused() {
     let mut concepts = Concepts::new(base());
     concepts.insert("finance", concept("mrr", Some("urn:a"))).expect("inserted");
+    assert!(concepts.resolve("urn:a").is_some());
     assert_eq!(concepts.insert("finance", concept("mrr", None)), Err(ConceptError::Repeated));
+    assert!(concepts.resolve("urn:a").is_none(), "no copy of a repeated concept resolves");
+    assert_eq!(concepts.insert("finance", concept("mrr", None)), Err(ConceptError::Repeated));
+    concepts.insert("finance", concept("arr", None)).expect("inserted");
     assert_eq!(concepts.insert("sales", concept("", None)), Err(ConceptError::Id));
     assert_eq!(concepts.insert("sales", concept("a\nb", None)), Err(ConceptError::Id));
     assert_eq!(concepts.len(), 1);

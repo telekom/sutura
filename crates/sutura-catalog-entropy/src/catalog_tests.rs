@@ -186,4 +186,6 @@ mod concepts;
 
 mod definitions;
 
+mod degrade;
+
 mod search;

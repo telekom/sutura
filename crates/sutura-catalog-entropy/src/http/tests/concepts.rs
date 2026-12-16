@@ -148,21 +148,43 @@ fn more_namespaces_than_the_budget_are_refused() {
 }
 
 #[test]
-fn a_repeated_concept_or_namespace_is_refused() {
-    let twice = marketplace(vec![namespaces(), Scripted::ok(&json!([concept("mrr"), concept("mrr")]))]);
-    let refused = read(&twice, 0x0001_0000).err();
-    assert!(
-        matches!(refused, Some(ReadError::Concept(ConceptError::Repeated))),
-        "{refused:?}"
-    );
+fn a_repeated_concept_or_namespace_is_skipped_and_resolves_nothing() {
+    let twice = marketplace(vec![
+        namespaces(),
+        Scripted::ok(&json!([concept("mrr"), concept("arr"), concept("mrr")])),
+    ]);
+    let snapshot = read(&twice, 0x0001_0000).expect("a repeated concept does not refuse the read");
+    let concepts = snapshot.concepts().expect("asked for");
+    assert_eq!(concepts.len(), 1, "neither copy of the repeated concept stays");
+    assert!(concepts.resolve(&format!("{BASE}finance/mrr")).is_none());
+    assert!(concepts.resolve(&format!("{BASE}finance/arr")).is_some());
+    assert_eq!(snapshot.skipped().counts().get("repeated_concept"), Some(&1));
     drop(twice.finish());
     let namespaces_twice = marketplace(vec![
-        Scripted::ok(&json!([{"namespace": "a"}, {"namespace": "a"}])),
-        Scripted::ok(&json!([])),
+        Scripted::ok(&json!([{"namespace": "a"}, {"namespace": "a"}, {"namespace": "b"}])),
+        Scripted::ok(&json!([concept("kept")])),
     ]);
-    let refused = read(&namespaces_twice, 0x0001_0000).err();
-    assert!(matches!(refused, Some(ReadError::RepeatedNamespace)), "{refused:?}");
-    drop(namespaces_twice.finish());
+    let snapshot = read(&namespaces_twice, 0x0001_0000).expect("a repeated namespace does not refuse the read");
+    let concepts = snapshot.concepts().expect("asked for");
+    assert_eq!(concepts.len(), 1, "only the namespace listed once is read");
+    assert!(concepts.resolve(&format!("{BASE}b/kept")).is_some());
+    assert_eq!(snapshot.skipped().counts().get("repeated_concept_namespace"), Some(&2));
+    assert_eq!(
+        namespaces_twice.finish().len(),
+        4,
+        "a repeated namespace's concepts are not requested"
+    );
+    {
+        let server = marketplace(vec![
+            Scripted::ok(&json!([{"namespace": "a/b"}, {"namespace": "ok"}])),
+            Scripted::ok(&json!([concept("fine"), {"id": ""}, {"id": "line\nbreak"}])),
+        ]);
+        let snapshot = read(&server, 0x0001_0000).expect("invalid entries do not refuse the read");
+        assert_eq!(snapshot.concepts().map(Concepts::len), Some(1));
+        assert_eq!(snapshot.skipped().counts().get("invalid_concept_namespace"), Some(&1));
+        assert_eq!(snapshot.skipped().counts().get("invalid_concept"), Some(&2));
+        drop(server.finish());
+    }
 }
 
 #[test]

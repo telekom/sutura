@@ -2,7 +2,7 @@
 //!
 //! The marketplace lists Ossie documents next to its contracts. A metric is read only when it is one
 //! aggregate over one field of a dataset that resolves to a loaded, executable model. Anything else
-//! is refused and counted; a document about no loaded model is skipped and counted.
+//! is skipped and counted; a document about no loaded model is skipped and counted.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +12,7 @@ use sutura_domain::catalog::{Audience, Metric};
 use sutura_domain::model::{Grain, IdentifierDialect, MetricName, ModelName};
 
 use crate::catalog::CatalogError;
+use crate::report::{Report, SkipReason};
 
 pub mod expression;
 
@@ -182,22 +183,28 @@ fn target(dataset: &PeekDataset) -> Option<(String, String)> {
     Some((data.data_contract, data.schema))
 }
 
+/// What an Ossie document is listed under in a skip: it has no owner identifier of its own.
+const DOCUMENT_SUBJECT: &str = "semantic_model";
+
 /// The metrics of every document whose datasets all resolve to an executable model.
 ///
 /// A document that does not resolve - the marketplace's own built-in model among them - is skipped and
-/// counted. A resolved document that is malformed, or a metric name two sources both define, refuses
-/// the load; a metric that does not compile is counted and left out.
+/// counted, and so is one that is malformed. A metric that does not compile is counted and left out. A
+/// metric whose name a contract metric already holds (`claimed`) or that two documents both define is
+/// skipped, so the contract's metric wins and an Ossie name can never replace another; a name the
+/// final consistency check refused (`excluded`) is skipped too. Only the metric entity budget refuses.
 pub(crate) fn metrics(
     documents: &[Value],
     executables: &Executables,
     audience: &Audience,
     models: &BTreeMap<String, IdentifierDialect>,
-    taken: &mut BTreeSet<MetricName>,
-    counts: &mut BTreeMap<&'static str, usize>,
+    claimed: &BTreeSet<MetricName>,
+    excluded: &BTreeSet<MetricName>,
+    report: &mut Report,
     limit: usize,
 ) -> Result<Vec<Metric>, CatalogError> {
     let mut compiled = Vec::new();
-    for value in documents {
+    for (position, value) in documents.iter().enumerate() {
         let targets = Peek::deserialize(value).ok().and_then(|peek| {
             (!peek.datasets.is_empty())
                 .then(|| peek.datasets.iter().map(target).collect::<Option<Vec<_>>>())
@@ -209,11 +216,15 @@ pub(crate) fn metrics(
                 .map(|key| executables.get(&key))
                 .collect::<Option<Vec<_>>>()
         });
+        let position = position.to_string();
         let Some(resolved) = resolved else {
-            *counts.entry("ossie_model_not_loaded").or_default() += 1;
+            report.skip(SkipReason::OssieModelNotLoaded, DOCUMENT_SUBJECT, Some(&position));
             continue;
         };
-        let document = Document::deserialize(value).map_err(|_cause| CatalogError::OssieDocument)?;
+        let Ok(document) = Document::deserialize(value) else {
+            report.skip(SkipReason::OssieDocument, DOCUMENT_SUBJECT, Some(&position));
+            continue;
+        };
         let by_name: Datasets<'_> = document
             .datasets
             .iter()
@@ -221,24 +232,36 @@ pub(crate) fn metrics(
             .map(|(dataset, executable)| (dataset.name.as_str(), (dataset, executable)))
             .collect();
         if by_name.len() != document.datasets.len() {
-            return Err(CatalogError::OssieDocument);
+            report.skip(SkipReason::OssieDocument, DOCUMENT_SUBJECT, Some(&position));
+            continue;
         }
         for metric in &document.metrics {
             match compile(metric, &by_name, audience, models) {
-                Ok(metric) => {
-                    if !taken.insert(metric.name().clone()) {
-                        return Err(CatalogError::OssieMetricCollision(metric.name().clone()));
-                    }
-                    if compiled.len() >= limit {
-                        return Err(CatalogError::OssieMetricBudget);
-                    }
-                    compiled.push(metric);
-                }
-                Err(refusal) => *counts.entry(refusal.reason()).or_default() += 1,
+                Ok(metric) => compiled.push(metric),
+                Err(refusal) => report.count(refusal.reason()),
             }
         }
     }
-    Ok(compiled)
+    let mut seen = BTreeSet::new();
+    let repeated: BTreeSet<MetricName> = compiled
+        .iter()
+        .filter(|metric| !seen.insert(metric.name()))
+        .map(|metric| metric.name().clone())
+        .collect();
+    let mut kept = Vec::with_capacity(compiled.len());
+    for metric in compiled {
+        let name = metric.name().as_str().to_owned();
+        if excluded.contains(metric.name()) {
+            report.skip(SkipReason::InconsistentMetric, DOCUMENT_SUBJECT, Some(&name));
+        } else if claimed.contains(metric.name()) || repeated.contains(metric.name()) {
+            report.skip(SkipReason::OssieMetricCollision, DOCUMENT_SUBJECT, Some(&name));
+        } else if kept.len() >= limit {
+            return Err(CatalogError::OssieMetricBudget);
+        } else {
+            kept.push(metric);
+        }
+    }
+    Ok(kept)
 }
 
 /// The definition document `metric_document::decode` reads, in the field order it is snapshotted in.
