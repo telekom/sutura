@@ -1003,7 +1003,7 @@ an_invalid_concept_or_namespace_is_skipped # crates/sutura-catalog-entropy does 
 a_contract_the_ports_bind_differently_is_dropped_whole # crates/sutura-catalog-entropy does not exist on main merge-base
 two_semantic_metrics_with_one_name_are_both_skipped # crates/sutura-catalog-entropy does not exist on main merge-base
 a_product_that_fails_its_check_is_skipped_and_the_others_are_read # crates/sutura-catalog-entropy does not exist on main merge-base
-the_boot_reads_each_declared_catalog_once # calls catalog::load_for_serving, which does not exist on base, so the test cannot compile there; the served datahub/openmetadata/entropy cells that script one load are the red-on-base proof
+the_boot_reads_each_declared_catalog_once # calls catalog::load_for_serving, which does not exist on base, so the test cannot compile there; the served datahub/openmetadata cells that script one load are the red-on-base proof
 a_contract_dropped_as_ambiguous_still_claims_its_model_name # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_whose_port_server_conflicts_still_claims_its_model_name # crates/sutura-catalog-entropy does not exist on main merge-base
 a_contract_dropped_as_ambiguous_still_holds_its_metric_name # crates/sutura-catalog-entropy does not exist on main merge-base
