@@ -285,11 +285,17 @@ mod acceptance {
         let fixture = directory.join(format!("{STALLED}.csv"));
         std::fs::write(&fixture, "id\n1\n2\n").expect("the fixture writes");
         let table = TableName::parse(STALLED).expect("a table name");
+        let started = std::time::Instant::now();
         let loaded = warehouse.load_csv(&table, &fixture);
+        let stalled_for = started.elapsed();
         let dropped = admin.execute(&format!("DROP TRIGGER SYSTEM.\"{trigger}\""), &[]);
         drop(std::fs::remove_dir_all(&directory));
         dropped.expect("the stalling trigger is dropped");
         loaded.expect("a stall longer than the dial bound is the load's to wait out");
+        assert!(
+            stalled_for >= std::time::Duration::from_secs(u64::from(STALL_SECONDS)),
+            "the trigger did not stall the load ({stalled_for:?}), so the cell proved nothing"
+        );
 
         let counted = admin
             .query_row(&format!("SELECT COUNT(*) FROM \"{cell}\".\"{STALLED}\""), &[])
