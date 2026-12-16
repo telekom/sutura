@@ -463,6 +463,7 @@ impl OracleWarehouse {
     #[cfg(feature = "fixtures")]
     pub fn load_text_policy_fixture(&self) -> Result<(), FixtureError> {
         let guard = fixture::snapshot::lock(self);
+        fixture::bound_load(&self.connection, "the text-policy fixture")?;
         for sql in [
             r#"DROP TABLE IF EXISTS "policy_text" PURGE"#,
             r#"CREATE TABLE "policy_text" ("id" NUMBER(19,0), "label" VARCHAR2(4000), "script" CLOB, "national" NCLOB, "native_number" NUMBER)"#,

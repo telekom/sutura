@@ -220,4 +220,84 @@ mod acceptance {
         );
         drop(std::fs::remove_dir_all(&directory));
     }
+
+    /// The table the stalling trigger below waits on the creation of.
+    const STALLED: &str = "stalled_create";
+
+    /// Longer than the ten seconds a fixture connection arrives with as its call timeout, shorter
+    /// than the load's own bound.
+    const STALL_SECONDS: u32 = 12;
+
+    /// **A fixture load rides out a server-side stall longer than the dial bound.** A schema trigger
+    /// owned by the administrator sleeps `STALL_SECONDS` inside the `CREATE TABLE` the load issues, so
+    /// the connection sees no byte for longer than `DIAL_DEADLINE`. Without the load's own call timeout
+    /// the driver reports `CallTimeoutExceeded`, which carries no Oracle code.
+    #[test]
+    #[ignore = "requires just oracle-acceptance"]
+    fn a_load_stalled_past_the_dial_bound_still_completes() {
+        let endpoint = provisioned::here(Path::new(env!("CARGO_MANIFEST_DIR")), "oracle")
+            .endpoint()
+            .cloned()
+            .expect("the named acceptance task requires an Oracle endpoint");
+        let tier = FixtureCredential::from_env().expect("the named task sets the fixture credential");
+        let cell = CellName::of(std::process::id(), 1);
+        let own = tier
+            .provision_cell(endpoint.host(), endpoint.port(), &cell)
+            .expect("the administrator creates the cell's user");
+        let budget = ResultBudget::of_bytes(core::num::NonZeroUsize::new(1024 * 1024).expect("a mebibyte is positive"));
+        let warehouse = OracleWarehouse::connect_fixture(
+            corpus::source(),
+            corpus::posture(),
+            endpoint.host(),
+            endpoint.port(),
+            &own,
+            budget,
+        )
+        .expect("the adapter opens the cell's own user");
+
+        let anchors = std::fs::read_to_string(
+            std::env::var("SUTURA_ORACLE_TIER_CA").expect("the acceptance task sets SUTURA_ORACLE_TIER_CA"),
+        )
+        .expect("the tier's certificate authority is readable");
+        let password = std::env::var("SUTURA_DEV_PASSWORD").expect("the acceptance task sets SUTURA_DEV_PASSWORD");
+        let admin = oracledb::connect(
+            oracledb::Config::default()
+                .set_connect_string(&format!("tcps://{}:{}/FREEPDB1", endpoint.host(), endpoint.port()))
+                .expect("the discovered endpoint is an Oracle connect string")
+                .set_trust_anchors_pem(&anchors)
+                .expect("the tier's certificate authority is an anchor")
+                .set_credentials("SYSTEM", &password),
+        )
+        .expect("the tier's administrator logs in");
+        let trigger = format!("{cell}_STALL");
+        admin
+            .execute(
+                &format!(
+                    "CREATE OR REPLACE TRIGGER SYSTEM.\"{trigger}\" AFTER CREATE ON \"{cell}\".SCHEMA \
+                     BEGIN IF ORA_DICT_OBJ_NAME = '{STALLED}' THEN DBMS_SESSION.SLEEP({STALL_SECONDS}); END IF; END;"
+                ),
+                &[],
+            )
+            .expect("the administrator creates the stalling schema trigger");
+
+        let directory = std::env::temp_dir().join(format!("sutura-oracle-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let fixture = directory.join(format!("{STALLED}.csv"));
+        std::fs::write(&fixture, "id\n1\n2\n").expect("the fixture writes");
+        let table = TableName::parse(STALLED).expect("a table name");
+        let loaded = warehouse.load_csv(&table, &fixture);
+        let dropped = admin.execute(&format!("DROP TRIGGER SYSTEM.\"{trigger}\""), &[]);
+        drop(std::fs::remove_dir_all(&directory));
+        dropped.expect("the stalling trigger is dropped");
+        loaded.expect("a stall longer than the dial bound is the load's to wait out");
+
+        let counted = admin
+            .query_row(&format!("SELECT COUNT(*) FROM \"{cell}\".\"{STALLED}\""), &[])
+            .expect("the loaded table counts");
+        assert_eq!(
+            counted.get::<i64>(0).expect("the row count"),
+            2,
+            "both rows loaded after the stall"
+        );
+    }
 }
