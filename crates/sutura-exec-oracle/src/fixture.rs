@@ -20,6 +20,8 @@
 //! `sutura_exec_clickhouse`'s per-open database, in the namespace Oracle has. `OracleWarehouse::load_csv`
 //! then types each column off `sutura_domain::warehouse::csv::infer` and loads the rows.
 
+use std::time::Duration;
+
 use sutura_domain::identity::Secret;
 
 use crate::{DriverError, OracleError};
@@ -50,8 +52,10 @@ pub enum FixtureError {
     /// A fresh snapshot-probe connection could not be opened.
     #[error("the fixture snapshot probe could not open its connection")]
     SnapshotConnect(#[source] OracleError),
-    /// The server refused a fixture statement.
-    #[error("the tier refused the fixture statement for {subject} (Oracle code {:?})", cause.ora_code())]
+    /// A fixture statement failed: the server refused it, or the driver lost the connection or
+    /// the protocol under it, or a socket call timed out. The message ends with the driver's own text, since the code is
+    /// `None` for everything but a server refusal.
+    #[error("the fixture statement failed for {subject} (Oracle code {:?}): {}", cause.ora_code(), detail(cause))]
     Statement {
         subject: String,
         #[source]
@@ -69,6 +73,44 @@ pub enum FixtureError {
         #[source]
         cause: Unloadable,
     },
+}
+
+/// The driver's call timeout for a fixture load: how long one blocked read or write on the tier's
+/// socket may wait.
+///
+/// The driver applies it as the socket's read and write timeout (`set_timeout` in its transport), so
+/// it bounds each blocked socket operation, not a statement or the whole load. A load has no caller
+/// deadline, and its connection arrives with the ten seconds of [`crate::DIAL_DEADLINE`] still set as
+/// its call timeout, a bound that constant documents as the connect's. A server that stays silent
+/// longer than that on one read fails the load with `CallTimeoutExceeded`, which has no Oracle
+/// code. `set_call_timeout(None)` would wait forever, which a stalled tier must not be allowed to do
+/// to a CI job, so the load gets its own deliberate bound.
+pub(crate) const LOAD_CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+const _: () = assert!(LOAD_CALL_TIMEOUT.as_secs() > crate::DIAL_DEADLINE.as_secs());
+
+/// Sets [`LOAD_CALL_TIMEOUT`] on `connection`, naming `subject` if the driver refuses it.
+pub(crate) fn bound_load(connection: &oracledb::Connection, subject: &str) -> Result<(), FixtureError> {
+    connection
+        .set_call_timeout(Some(LOAD_CALL_TIMEOUT))
+        .map_err(|cause| FixtureError::Statement {
+            subject: format!("bounding the call timeout for {subject}"),
+            cause: DriverError::from(cause),
+        })
+}
+
+/// The driver's text and, after each `: `, the text of every nested cause - the io error a
+/// `stream operation failed` wraps, say - which `DriverError`'s `Display` leaves to `source()`
+/// and a one-line message therefore loses.
+fn detail(driver: &DriverError) -> String {
+    let mut text = driver.0.to_string();
+    let mut nested = std::error::Error::source(&driver.0);
+    while let Some(cause) = nested {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        nested = cause.source();
+    }
+    text
 }
 
 /// Why there is no fixture credential to connect with.
@@ -189,7 +231,25 @@ impl FixtureCredential {
 
 #[cfg(test)]
 mod tests {
-    use super::{FixtureCredential, UnconfiguredFixture};
+    use super::{FixtureCredential, FixtureError, UnconfiguredFixture};
+    use crate::DriverError;
+
+    /// **A statement that failed below the server names why.** A reset connection reaches
+    /// `FixtureError::Statement` as a driver error with no Oracle code; the message must carry
+    /// the driver's text and the io cause under it, or a tier failure reads as an unexplained `None`.
+    #[test]
+    fn a_statement_lost_below_the_server_names_its_cause() {
+        let reset = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset by peer");
+        let refused = FixtureError::Statement {
+            subject: String::from("loading text_prefilter"),
+            cause: DriverError::from(oracledb::Error::from(reset)),
+        };
+        assert_eq!(
+            refused.to_string(),
+            "the fixture statement failed for loading text_prefilter (Oracle code None): \
+             stream operation failed: connection reset by peer"
+        );
+    }
 
     #[test]
     fn an_absent_variable_is_refused_and_named() {

@@ -67,6 +67,7 @@ crates/sutura-exec-oracle/tests/flashback.rs::the_flashback_probe_refuses_a_user
 crates/sutura-exec-oracle/tests/flashback.rs::the_flashback_probe_refuses_grant_any_privilege_and_grant_any_role
 crates/sutura-exec-oracle/tests/flashback.rs::the_flashback_probe_refuses_the_privilege_through_any_role
 crates/sutura-exec-oracle/tests/importer.rs::a_loaded_fixture_has_the_declared_types_its_null_cells_and_every_row_back
+crates/sutura-exec-oracle/tests/importer.rs::a_load_stalled_past_the_dial_bound_still_completes
 crates/sutura-exec-oracle/tests/legacy_verifier.rs::an_account_with_only_an_11g_verifier_logs_in_only_with_the_opt_in
 crates/sutura-cli/tests/served/oracle_native.rs::a_server_failing_statement_over_native_encryption_logs_the_ora_code
 crates/sutura-cli/tests/served/oracle_native.rs::oracle_legacy_logins_reach_both_production_paths_only_with_the_opt_in

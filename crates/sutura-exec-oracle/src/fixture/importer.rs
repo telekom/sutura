@@ -266,6 +266,7 @@ pub(crate) fn load(warehouse: &OracleWarehouse, table: &TableName, path: &Path) 
     };
     let _guard = warehouse.execution_lock.lock();
     let connection = &warehouse.connection;
+    super::bound_load(connection, &format!("loading {table}"))?;
     connection
         .execute(&loaded.drop_statement(), &[])
         .map_err(refused("dropping"))?;
