@@ -389,6 +389,14 @@ fn a_repeated_id_refuses_the_read_even_when_the_entry_does_not_parse() {
     drop(server.finish());
 }
 
+#[test]
+fn linked_and_standalone_contracts_share_one_entity_cap() {
+    within_entities(3, 2, 5).expect("under the cap");
+    assert!(matches!(within_entities(3, 3, 5), Err(ReadError::Entities)));
+    assert!(matches!(within_entities(6, 0, 5), Err(ReadError::Entities)));
+    assert!(matches!(within_entities(usize::MAX, 1, 5), Err(ReadError::Entities)));
+}
+
 type Offender = (&'static str, String, Option<String>);
 
 /// The retained offenders of a snapshot as `(reason code, owner, element)`.

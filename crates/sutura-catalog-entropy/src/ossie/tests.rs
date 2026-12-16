@@ -474,6 +474,24 @@ fn the_metric_count_is_bounded() {
     assert!(matches!(refused, Err(CatalogError::OssieMetricBudget)));
 }
 
+#[test]
+fn compiled_metrics_are_bounded_even_when_every_one_collides() {
+    let documents = [model("contract-1", vec![good("same"), good("same"), good("same")])];
+    let executables = BTreeMap::from([((String::from("contract-1"), String::from("subscriptions")), executable())]);
+    let models = BTreeMap::from([(String::from("subscriptions"), IdentifierDialect::Postgres)]);
+    let refused = super::metrics(
+        &documents,
+        &executables,
+        &Audience::Open,
+        &models,
+        &BTreeSet::<MetricName>::new(),
+        &BTreeSet::new(),
+        &mut crate::report::Report::default(),
+        2,
+    );
+    assert!(matches!(refused, Err(CatalogError::OssieMetricBudget)));
+}
+
 mod skips;
 
 mod audience;

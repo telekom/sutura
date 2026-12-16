@@ -227,6 +227,11 @@ impl Reader {
             }
         });
         let unreferenced_contracts = indexed;
+        within_entities(
+            contracts.len(),
+            unreferenced_contracts.len(),
+            sutura_http_client::DEFAULT_MAX_ENTITIES,
+        )?;
         let semantic_models = if self.semantic_models {
             read.semantic_models()?
         } else {
@@ -423,6 +428,14 @@ impl Read<'_> {
         let document = serde_json::from_slice(&body).map_err(|_cause| ReadError::Document(kind))?;
         Ok((document, next))
     }
+}
+
+/// Linked and standalone contracts share one entity cap, so a marketplace cannot hold twice the cap.
+const fn within_entities(linked: usize, standalone: usize, cap: usize) -> Result<(), ReadError> {
+    if linked.saturating_add(standalone) > cap {
+        return Err(ReadError::Entities);
+    }
+    Ok(())
 }
 
 /// The valid identifier a list entry carries, however the rest of it parses.
