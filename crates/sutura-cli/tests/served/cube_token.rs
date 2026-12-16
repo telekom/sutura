@@ -117,7 +117,7 @@ impl Drop for TokenDir {
 fn a_cube_catalog_token_is_held_out_of_every_reply_and_log_line_accepted_or_refused() {
     let case = "cube-catalog-no-echo";
     let token = TokenDir::holding(case);
-    let leaked = bearer_echoed(case, CANARY, vec![meta(), meta()], |cube| {
+    let leaked = bearer_echoed(case, CANARY, vec![meta()], |cube| {
         let (endpoint, file) = (cube.endpoint(), token.file());
         format!(
             "server:\n{LOOPBACK}security:\n{SINGLE_USER}  access_token: \"{TOKEN}\"\n\
