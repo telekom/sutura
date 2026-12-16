@@ -22,11 +22,8 @@ pub use capture::{RecordingSubmission, SubmissionCapture};
 /// Installed only on sessions that plan distributed executions.
 pub(super) struct CaptureDistributed;
 
-// The combiner port has no caller Deadline. This caps this operation, not the served request, so it
-// must stay under the served request timeout. A TPC-H question across two reading nodes at scale
-// factor 10 took 12 to 16 s typically and 32 to 36 s on a loaded shared runner, so 30 s refused a
-// correct answer; 120 s leaves the measured tail a margin.
-const COMPLETION_TIMEOUT: Duration = Duration::from_secs(120);
+// The combiner port has no caller Deadline. This caps this operation, not the served request.
+const COMPLETION_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(in crate::combine) async fn executing(
     frame: DataFrame,
