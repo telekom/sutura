@@ -93,6 +93,7 @@ impl Windows {
         self.by_subject
             .retain(|_, open| now.saturating_duration_since(open.started_at) < window);
         self.sweep_at = SWEEP_FLOOR.max(self.len().saturating_mul(2));
+        self.by_subject.shrink_to(self.sweep_at);
     }
 }
 
@@ -130,7 +131,7 @@ pub struct SpendLedger {
     ///
     /// A plain atomic rather than a field inside the same `Mutex`: nothing here re-reads it
     /// alongside a window, so a lock shared with `windows` would only widen the critical section
-    /// `charge`'s own `#[expect]` already argues for keeping tight. See
+    /// `charge` holds the lock for. See
     /// [`Self::spent_bytes_total`] for why monotonicity is the whole point of this field existing
     /// beside a gauge that already reports headroom.
     total_spent_bytes: AtomicU64,
@@ -399,6 +400,28 @@ mod tests {
         assert_eq!(ledger.headroom_bytes(later), Some(900), "a live window is never swept");
         assert_eq!(ledger.charge(&subject("new-0"), 900, later), Charge::Admitted);
         assert!(matches!(ledger.charge(&subject("new-0"), 1, later), Charge::Refused { .. }));
+    }
+
+    #[test]
+    fn a_sweep_inside_the_window_keeps_a_subject_near_its_ceiling() {
+        let ledger = SpendLedger::new(Some(SpendBudget::new(1_000, Duration::from_secs(60))));
+        let now = Instant::now();
+        assert_eq!(ledger.charge(&subject("heavy"), 950, now), Charge::Admitted);
+        // 1024 tracked subjects is the size at which the next first charge sweeps.
+        for id in 0..1_023 {
+            assert_eq!(ledger.charge(&subject(&format!("other-{id}")), 1, now), Charge::Admitted);
+        }
+        let inside_the_window = now + Duration::from_secs(59);
+        assert_eq!(ledger.charge(&subject("newcomer"), 1, inside_the_window), Charge::Admitted);
+        let tracked = ledger.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
+        assert_eq!(tracked, 1_025, "nothing has elapsed, so a sweep drops no window");
+        assert!(
+            matches!(
+                ledger.charge(&subject("heavy"), 100, inside_the_window),
+                Charge::Refused { .. }
+            ),
+            "a window with a second left is not elapsed"
+        );
     }
 
     #[test]
