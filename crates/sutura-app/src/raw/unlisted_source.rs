@@ -1,5 +1,5 @@
 //! #2106's review: a source this caller's scope does not list must stay unreachable even when a
-//! statement names it explicitly - `tables()`'s pre-existing scope filter, not the resolver, is
+//! statement names it explicitly - `eligible()`'s pre-existing scope filter, not the resolver, is
 //! what has to hold this, and the resolver gaining a source-prefix reading must not change it.
 //! Declared here rather than in `tests.rs`, so the base run, which restores this file, does not
 //! compile it.
