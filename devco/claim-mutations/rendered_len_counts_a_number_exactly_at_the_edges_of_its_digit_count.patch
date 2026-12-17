@@ -1,0 +1,11 @@
+--- a/crates/sutura-domain/src/warehouse/cell.rs
++++ b/crates/sutura-domain/src/warehouse/cell.rs
+@@ -134,7 +134,7 @@
+             Self::Null => 4,
+             Self::Text(ref v) => v.len(),
+             Self::Integer(v) => {
+-                let digits = v.unsigned_abs().checked_ilog10().map_or(1, |tens| tens as usize + 1);
++                let digits = v.unsigned_abs().checked_ilog10().map_or(0, |tens| tens as usize + 1);
+                 digits + usize::from(v < 0)
+             }
+             Self::Real(v) => {
