@@ -61,6 +61,41 @@ struct Window {
     spent_bytes: u64,
 }
 
+/// The fewest tracked subjects at which a charge sweeps elapsed windows out of the map.
+const SWEEP_FLOOR: usize = 1_024;
+
+/// Every subject's open window, and the size at which the next sweep of elapsed ones runs.
+struct Windows {
+    by_subject: HashMap<Subject, Window>,
+    sweep_at: usize,
+}
+
+impl Windows {
+    fn new() -> Self {
+        Self {
+            by_subject: HashMap::new(),
+            sweep_at: SWEEP_FLOOR,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.by_subject.len()
+    }
+
+    /// Drops every window that has elapsed, which a later charge or read treats exactly as one that
+    /// was never opened: the subject starts a fresh window with its full ceiling.
+    ///
+    /// The next sweep waits until the map holds twice what survived, so a map full of live windows
+    /// is scanned once per doubling rather than once per new subject. **That is amortisation, not a
+    /// cap:** a subject is never refused for how many others are tracked, because a refusal at a
+    /// size would let subject churn lock out everyone after it.
+    fn sweep(&mut self, now: Instant, window: Duration) {
+        self.by_subject
+            .retain(|_, open| now.saturating_duration_since(open.started_at) < window);
+        self.sweep_at = SWEEP_FLOOR.max(self.len().saturating_mul(2));
+    }
+}
+
 /// What one charge against the ledger decided.
 ///
 /// `pub(crate)`, not `pub`: nothing outside this crate calls [`SpendLedger::charge`] - only
@@ -89,7 +124,7 @@ pub struct SpendLedger {
         clippy::disallowed_types,
         reason = "charge() is a synchronous method, never held across an await point, so it cannot deadlock an executor - the same argument `sutura_runtime::testing::Capture` already makes for its own std Mutex"
     )]
-    windows: std::sync::Mutex<HashMap<Subject, Window>>,
+    windows: std::sync::Mutex<Windows>,
     /// Every byte admitted since this ledger was built, across every subject and every window
     /// that has since reset - **never reset itself**, unlike the per-subject windows above.
     ///
@@ -108,7 +143,7 @@ impl SpendLedger {
     pub fn new(budget: Option<SpendBudget>) -> Self {
         Self {
             budget,
-            windows: std::sync::Mutex::new(HashMap::new()),
+            windows: std::sync::Mutex::new(Windows::new()),
             total_spent_bytes: AtomicU64::new(0),
         }
     }
@@ -131,25 +166,30 @@ impl SpendLedger {
     /// `now` is a parameter rather than read inside, so a test can assert a fixed-window reset
     /// without sleeping - the same shape `Deadline::remaining_at(Instant::now())` already takes at
     /// its call sites.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the guard has to live for the whole function: `window`, borrowed from it, is read \
-                  and written across every branch below, and a compiled attempt to inline the lock \
-                  into one chained expression does not borrow-check - E0716, temporary dropped while \
-                  still borrowed"
-    )]
     pub(crate) fn charge(&self, subject: &Subject, estimated_bytes: u64, now: Instant) -> Charge {
         let Some(budget) = self.budget else {
             return Charge::Admitted;
         };
         let mut windows = self.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let window = windows.entry(subject.clone()).or_insert_with(|| Window {
-            started_at: now,
-            spent_bytes: 0,
-        });
-        // Lazy reset: a window that has elapsed is not swept on a timer, it is noticed the next
-        // time this subject is charged - which is every window this ledger needs to track, because
-        // a subject that never asks again never needs one.
+        #[expect(
+            clippy::single_match_else,
+            clippy::option_if_let_else,
+            reason = "`map_or_else` cannot borrow `windows` for the miss while `get_mut` still holds it, and the match is what lets the key be cloned only on a miss"
+        )]
+        let window = match windows.by_subject.get_mut(subject) {
+            Some(window) => window,
+            None => {
+                if windows.len() >= windows.sweep_at {
+                    windows.sweep(now, budget.window);
+                }
+                windows.by_subject.entry(subject.clone()).or_insert(Window {
+                    started_at: now,
+                    spent_bytes: 0,
+                })
+            }
+        };
+        // Lazy reset: a window that has elapsed is noticed the next time this subject is charged.
+        // Windows of subjects that never return are swept out once the map outgrows `sweep_at`.
         if now.saturating_duration_since(window.started_at) >= budget.window {
             window.started_at = now;
             window.spent_bytes = 0;
@@ -189,6 +229,7 @@ impl SpendLedger {
             .windows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .by_subject
             .values()
             .filter(|window| now.saturating_duration_since(window.started_at) < budget.window)
             .map(|window| budget.ceiling_bytes.saturating_sub(window.spent_bytes))
@@ -337,6 +378,27 @@ mod tests {
         assert_eq!(ledger.charge(&subject("bob"), 900, now), Charge::Admitted);
         // Alice has 900 left, bob has 100 left - the gauge must read bob's, the worse case.
         assert_eq!(ledger.headroom_bytes(now), Some(100));
+    }
+
+    #[test]
+    fn elapsed_windows_leave_the_map_while_live_ones_keep_their_headroom() {
+        let ledger = SpendLedger::new(Some(SpendBudget::new(1_000, Duration::from_secs(60))));
+        let now = Instant::now();
+        for id in 0..3_000 {
+            assert_eq!(ledger.charge(&subject(&format!("old-{id}")), 100, now), Charge::Admitted);
+        }
+        let later = now + Duration::from_secs(61);
+        for id in 0..3_000 {
+            assert_eq!(ledger.charge(&subject(&format!("new-{id}")), 100, later), Charge::Admitted);
+        }
+        let tracked = ledger.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
+        assert!(
+            tracked < 6_000,
+            "{tracked} windows are tracked, none of the 3000 elapsed ones swept"
+        );
+        assert_eq!(ledger.headroom_bytes(later), Some(900), "a live window is never swept");
+        assert_eq!(ledger.charge(&subject("new-0"), 900, later), Charge::Admitted);
+        assert!(matches!(ledger.charge(&subject("new-0"), 1, later), Charge::Refused { .. }));
     }
 
     #[test]
