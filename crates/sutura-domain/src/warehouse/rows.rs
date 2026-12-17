@@ -117,10 +117,17 @@ impl RowSet {
     }
 }
 
-// ClickHouse and Oracle collect domain rows before `of_row_set` clones each column and builds
-// Arrow arrays. Charge three copies of the row estimate for that conversion peak. One incoming row
-// is decoded before `push` can refuse it; ClickHouse also holds its separately bounded wire body.
+// ClickHouse and Oracle collect domain rows before `of_row_set` builds Arrow arrays straight from
+// them. Charge two copies of the row estimate for that conversion peak: the rows and the arrays.
+// One incoming row is decoded before `push` can refuse it; ClickHouse also holds its separately
+// bounded wire body.
 // Postgres and DuckDB do not use this collector: both answer over ADBC and hand on its batches.
+
+/// How many copies of a row's estimate are charged: the collected row and the Arrow array cell that
+/// `of_row_set` builds from it. **A limit:** the arrays are sized by their own layout, not by this
+/// estimate, so the factor is an approximation that holds because a `Value` is wider than the array
+/// cell it becomes.
+const ROW_COPIES: usize = 2;
 
 /// Why a row-collecting stream was refused under a byte budget.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -197,7 +204,7 @@ impl Budgeted {
         let row = core::mem::size_of::<Vec<Value>>()
             .saturating_add(cells.len().saturating_mul(core::mem::size_of::<Value>()))
             .saturating_add(rendered);
-        let spending = self.bytes.saturating_add(row.saturating_mul(3));
+        let spending = self.bytes.saturating_add(row.saturating_mul(ROW_COPIES));
         if spending > self.most_bytes {
             return Err(RowBudgetExceeded::OverBudget {
                 most_bytes: self.most_bytes,
@@ -289,7 +296,7 @@ mod tests {
         let one_row_cost = core::mem::size_of::<Vec<crate::warehouse::Value>>()
             .saturating_add(single.len().saturating_mul(core::mem::size_of::<crate::warehouse::Value>()))
             .saturating_add(single.iter().map(crate::warehouse::Value::rendered_len).sum::<usize>())
-            .saturating_mul(3);
+            .saturating_mul(2);
         let mut collected = Budgeted::collecting(budget(one_row_cost));
         collected
             .push(single)
