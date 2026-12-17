@@ -156,16 +156,33 @@ impl Execution {
             Self::DataFusion {
                 source, logical_plan, ..
             } => (logical_plan.len() as u64).saturating_add(source.as_ref().map_or(0, |name| name.as_str().len() as u64)),
-            Self::Cube { source, query } => (source.as_str().len() as u64).saturating_add(query.to_string().len() as u64),
+            Self::Cube { source, query } => (source.as_str().len() as u64).saturating_add(json_len(query)),
             Self::Node {
                 source,
                 query,
                 parameters,
             } => (source.as_str().len() as u64)
-                .saturating_add(serde_json::to_value(query).map_or(u64::MAX, |value| value.to_string().len() as u64))
+                .saturating_add(json_len(query))
                 .saturating_add(parameters_len(parameters)),
         }
     }
+}
+
+/// The bytes `value` serialises to, counted as they are written and never held; `u64::MAX` for one
+/// that does not serialise, so it can only be over any bound.
+fn json_len(value: &impl serde::Serialize) -> u64 {
+    struct Counting(u64);
+    impl std::io::Write for Counting {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len() as u64);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counting = Counting(0);
+    serde_json::to_writer(&mut counting, value).map_or(u64::MAX, |()| counting.0)
 }
 
 /// A successful production result without the native submissions that produced it.
