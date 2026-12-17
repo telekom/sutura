@@ -32,7 +32,9 @@ use crate::client::Client;
 use crate::constants;
 use crate::error::Error;
 use crate::messages::Message;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
+use crate::row_sink::RowSink;
 use crate::write_buffer::WriteBuffer;
 
 pub struct MarkerMessage {
@@ -49,10 +51,12 @@ impl Message for MarkerMessage {
     fn deserialize(
         &mut self,
         _client: &Client,
-        resp: &mut Response,
+        _resp: &mut Response,
+        buf: &mut ReadBuffer,
+        _row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
-        resp.advance(2)?;
-        self.marker_type = resp.read_u8()?;
+        buf.read_bytes(2)?;
+        self.marker_type = buf.read_u8()?;
         Ok(())
     }
 
@@ -60,9 +64,14 @@ impl Message for MarkerMessage {
         constants::PACKET_TYPE_MARKER
     }
 
-    fn serialize(&self, _client: &Client, buf: &mut WriteBuffer) {
+    fn serialize(
+        &self,
+        _client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         buf.write_u8(1);
         buf.write_u8(0);
         buf.write_u8(self.marker_type);
+        Ok(())
     }
 }

@@ -60,14 +60,19 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 // -----------------------------------------------------------------------------
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use aes::cipher::BlockModeDecrypt;
+use aes::cipher::BlockModeEncrypt;
+use aes::cipher::KeyIvInit;
 use aes::cipher::block_padding::NoPadding;
-use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use base64ct::Encoding;
 use rand::RngExt;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::PrivateKeyDer;
 use rustls::pki_types::pem::PemObject;
 use sha2::Digest;
-use std::collections::HashMap;
 
 use crate::client::Client;
 use crate::config::AuthType;
@@ -77,6 +82,7 @@ use crate::constants;
 use crate::error::Error;
 use crate::messages::Message;
 use crate::ora_version::OracleVersion;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
 use crate::transport::Transport;
 use crate::write_buffer::WriteBuffer;
@@ -508,6 +514,53 @@ impl AuthMessage {
             .map_err(|_| Error::invalid_auth_response(key))
     }
 
+    /// Adds the pairs required for IAM authentication.
+    fn add_pairs_for_iam_auth(
+        &mut self,
+        transport: &Transport,
+        description: &Description,
+        private_key: Vec<u8>,
+    ) -> Result<(), Error> {
+        // build header required for IAM authentication
+        let peer_addr = transport.peer_addr()?;
+        let auth_header = format!(
+            "date: {}\n(request-target): {}\nhost: {}:{}",
+            jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S GMT"),
+            description.service_name(),
+            peer_addr.ip(),
+            peer_addr.port()
+        );
+        self.add_pair("AUTH_HEADER", &auth_header, 0);
+
+        // build signature required for IAM authentication
+        let key = PrivateKeyDer::from_pem_slice(&private_key)
+            .map_err(|e| Error::private_key_invalid(e.to_string()))?;
+        let provider =
+            CryptoProvider::get_default().cloned().unwrap_or_else(|| {
+                Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+            });
+        let signing_key = provider
+            .key_provider
+            .load_private_key(key)
+            .map_err(|e| Error::private_key_invalid(e.to_string()))?;
+        let signer = signing_key
+            .choose_scheme(&[rustls::SignatureScheme::RSA_PKCS1_SHA256])
+            .ok_or_else(|| {
+                Error::private_key_invalid(String::from(
+                    "an RSA private key is required",
+                ))
+            })?;
+        let signature = signer
+            .sign(auth_header.as_bytes())
+            .map_err(|e| Error::private_key_invalid(e.to_string()))?;
+        self.add_pair(
+            "AUTH_SIGNATURE",
+            &base64ct::Base64::encode_string(&signature),
+            0,
+        );
+        Ok(())
+    }
+
     /// Encrypts a password and adds a key/value pair containing the encrypted
     /// password.
     fn encrypt_password(
@@ -533,15 +586,15 @@ impl AuthMessage {
     /// Encrypts the main password (and the new password, if applicable).
     fn encrypt_passwords(
         &mut self,
-        client: &mut Client,
+        auth_type: &AuthType,
         combo_key: &LoginKey,
     ) {
         self.encrypt_password(
             "AUTH_PASSWORD",
-            &client.config().get_password_bytes(),
+            &auth_type.get_password_bytes(),
             combo_key,
         );
-        if let Some(new_password) = client.config().get_new_password_bytes() {
+        if let Some(new_password) = auth_type.get_new_password_bytes() {
             self.encrypt_password(
                 "AUTH_NEWPASSWORD",
                 &new_password,
@@ -586,7 +639,7 @@ impl AuthMessage {
     /// server for validation. The verifier type the database asked for is
     /// checked first, so a refused one fails before any value derived from
     /// the password is computed or sent.
-    fn generate_verifier(&mut self, client: &mut Client) -> Result<(), Error> {
+    fn generate_verifier(&mut self, client: &Client) -> Result<(), Error> {
         let verifier_type = self
             .verifier_type
             .ok_or_else(|| Error::invalid_auth_response("AUTH_VFR_DATA"))?;
@@ -602,7 +655,7 @@ impl AuthMessage {
         }
 
         // create password hash
-        let password = client.config().get_password_bytes();
+        let password = client.config().get_auth_type().get_password_bytes();
         let mut password_key = None;
         let password_hash = match verifier {
             Verifier::Pbkdf2 => {
@@ -719,7 +772,7 @@ impl AuthMessage {
         }
 
         // encrypt passwords and store combo key for later use
-        self.encrypt_passwords(client, &combo_key);
+        self.encrypt_passwords(client.config().get_auth_type(), &combo_key);
         self.combo_key = Some(combo_key);
         Ok(())
     }
@@ -736,8 +789,7 @@ impl AuthMessage {
                 _ => crate::enquote_literal(&value),
             }
         } else {
-            let offset_seconds =
-                chrono::Local::now().offset().local_minus_utc();
+            let offset_seconds = jiff::ZonedDateTime::now().offset().seconds();
             let tz_hour = offset_seconds / 3600;
             let tz_minute = (offset_seconds - (tz_hour * 3600)) / 60;
             if tz_hour < 0 || tz_minute < 0 {
@@ -790,50 +842,6 @@ impl AuthMessage {
         } else {
             constants::TTC_RPC_AUTH_PHASE_TWO
         }
-    }
-
-    /// Adds the pairs required for IAM (token + private key) authentication:
-    /// a signed header identifying the service and the address of the
-    /// database the client connected to.
-    fn add_pairs_for_iam_auth(
-        &mut self,
-        transport: &Transport,
-        description: &Description,
-        private_key: Vec<u8>,
-    ) -> Result<(), Error> {
-        let peer_addr = transport.peer_addr()?;
-        let auth_header = format!(
-            "date: {}\n(request-target): {}\nhost: {}:{}",
-            chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT"),
-            description.service_name(),
-            peer_addr.ip(),
-            peer_addr.port()
-        );
-        self.add_pair("AUTH_HEADER", &auth_header, 0);
-        let key = PrivateKeyDer::from_pem_slice(&private_key)
-            .map_err(|e| Error::iam_private_key_invalid(e.to_string()))?;
-        let builder = rustls::ClientConfig::builder();
-        let signing_key = builder
-            .crypto_provider()
-            .key_provider
-            .load_private_key(key)
-            .map_err(|e| Error::iam_private_key_invalid(e.to_string()))?;
-        let signer = signing_key
-            .choose_scheme(&[rustls::SignatureScheme::RSA_PKCS1_SHA256])
-            .ok_or_else(|| {
-                Error::iam_private_key_invalid(String::from(
-                    "an RSA private key is required",
-                ))
-            })?;
-        let signature = signer
-            .sign(auth_header.as_bytes())
-            .map_err(|e| Error::iam_private_key_invalid(e.to_string()))?;
-        self.add_pair(
-            "AUTH_SIGNATURE",
-            &base64ct::Base64::encode_string(&signature),
-            0,
-        );
-        Ok(())
     }
 
     /// Adds the pairs required to authenticate using a token, or a token and
@@ -891,6 +899,15 @@ impl AuthMessage {
             value.to_string()
         } else {
             String::new()
+        }
+    }
+
+    /// Returns the instance ID used to connect to the database.
+    pub(crate) fn get_instance_id(&self) -> Result<usize, Error> {
+        if self.session_data.contains_key("AUTH_INSTANCE_NO") {
+            self.session_number("AUTH_INSTANCE_NO")
+        } else {
+            Ok(1)
         }
     }
 
@@ -972,8 +989,8 @@ impl AuthMessage {
     }
 
     /// Creates a new auth message.
-    pub(crate) fn new() -> AuthMessage {
-        AuthMessage {
+    pub(crate) fn new() -> Self {
+        Self {
             session_data: HashMap::new(),
             pairs: Vec::<Pair>::new(),
             combo_key: None,
@@ -999,13 +1016,14 @@ impl Message for AuthMessage {
     fn deserialize_return_parameters(
         &mut self,
         _client: &Client,
-        resp: &mut Response,
+        _resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let num_params = resp.read_ub2()?;
+        let num_params = buf.read_ub2()?;
         for _ in 0..num_params {
-            let key = resp.read_utf8_with_double_length()?.to_string();
-            let value = resp.read_utf8_with_double_length()?.to_string();
-            let flags = resp.read_ub4()?;
+            let key = buf.read_bytes_with_double_length()?.into_string()?;
+            let value = buf.read_bytes_with_double_length()?.into_string()?;
+            let flags = buf.read_ub4()?;
             // the flags of AUTH_VFR_DATA name the password verifier type
             if key == "AUTH_VFR_DATA" {
                 self.verifier_type = Some(flags);
@@ -1033,7 +1051,7 @@ impl Message for AuthMessage {
             self.pairs.clear();
         }
         if let Some(combo_key) = self.combo_key {
-            self.encrypt_passwords(client, &combo_key);
+            self.encrypt_passwords(client.config().get_auth_type(), &combo_key);
         } else if !self.phase_one {
             if is_password {
                 self.generate_verifier(client)?;
@@ -1079,7 +1097,11 @@ impl Message for AuthMessage {
         self.phase_one
     }
 
-    fn serialize(&self, client: &Client, buf: &mut WriteBuffer) {
+    fn serialize(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         buf.write_function_header(client, self.get_ttc_message_type());
         let user_bytes = client.config().user().unwrap_or_default().as_bytes();
         let has_user = !user_bytes.is_empty();
@@ -1096,6 +1118,7 @@ impl Message for AuthMessage {
         for pair in self.pairs.iter() {
             self.write_pair(buf, pair);
         }
+        Ok(())
     }
 }
 

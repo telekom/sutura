@@ -35,19 +35,37 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use arrow_array::Array;
+use arrow_array::BinaryArray;
+use arrow_array::BooleanArray;
+use arrow_array::Decimal128Array;
+use arrow_array::Decimal256Array;
+use arrow_array::Float32Array;
+use arrow_array::Float64Array;
+use arrow_array::Int64Array;
+use arrow_array::IntervalMonthDayNanoArray;
+use arrow_array::LargeBinaryArray;
+use arrow_array::LargeStringArray;
+use arrow_array::StringArray;
+use arrow_array::TimestampMicrosecondArray;
+use arrow_array::TimestampMillisecondArray;
+use arrow_array::TimestampNanosecondArray;
+use arrow_array::TimestampSecondArray;
+use arrow_array::UInt64Array;
 use arrow_array::cast::AsArray;
-use arrow_array::types::{
-    Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type, UInt16Type,
-    UInt32Type, UInt64Type,
-};
-use arrow_array::{
-    Array, BinaryArray, BooleanArray, Decimal128Array, Decimal256Array,
-    Float32Array, Float64Array, Int64Array, LargeBinaryArray,
-    LargeStringArray, StringArray, TimestampMicrosecondArray,
-    TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray,
-    UInt64Array,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
+use arrow_array::types::Int8Type;
+use arrow_array::types::Int16Type;
+use arrow_array::types::Int32Type;
+use arrow_array::types::Int64Type;
+use arrow_array::types::UInt8Type;
+use arrow_array::types::UInt16Type;
+use arrow_array::types::UInt32Type;
+use arrow_array::types::UInt64Type;
+use arrow_schema::DataType;
+use arrow_schema::Field;
+use arrow_schema::IntervalUnit;
+use arrow_schema::Schema;
+use arrow_schema::TimeUnit;
 use rstest::*;
 
 use common::conn;
@@ -290,11 +308,8 @@ fn test_3805(
         .build()?
         .query_arrow(oracledb::BindParameters::default())?;
     assert_eq!(batch.schema(), schema);
-    let expected = chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
-        .unwrap()
-        .and_hms_nano_opt(3, 4, 5, 123_456_789)
-        .unwrap()
-        .and_utc();
+    let expected: jiff::Timestamp =
+        "2026-01-02T03:04:05.123456789Z".parse().unwrap();
     match unit {
         TimeUnit::Second => assert_eq!(
             batch
@@ -303,7 +318,7 @@ fn test_3805(
                 .downcast_ref::<TimestampSecondArray>()
                 .unwrap()
                 .value(0),
-            expected.timestamp()
+            expected.as_second()
         ),
         TimeUnit::Millisecond => assert_eq!(
             batch
@@ -312,7 +327,7 @@ fn test_3805(
                 .downcast_ref::<TimestampMillisecondArray>()
                 .unwrap()
                 .value(0),
-            expected.timestamp_millis()
+            expected.as_millisecond()
         ),
         TimeUnit::Microsecond => assert_eq!(
             batch
@@ -321,7 +336,7 @@ fn test_3805(
                 .downcast_ref::<TimestampMicrosecondArray>()
                 .unwrap()
                 .value(0),
-            expected.timestamp_micros()
+            expected.as_microsecond()
         ),
         TimeUnit::Nanosecond => assert_eq!(
             batch
@@ -330,7 +345,7 @@ fn test_3805(
                 .downcast_ref::<TimestampNanosecondArray>()
                 .unwrap()
                 .value(0),
-            expected.timestamp_nanos_opt().unwrap()
+            i64::try_from(expected.as_nanosecond()).unwrap()
         ),
     }
     Ok(())
@@ -583,10 +598,7 @@ fn test_3813(
         .build()?
         .query_arrow(oracledb::BindParameters::default())
         .unwrap_err();
-    assert!(matches!(
-        error.kind(),
-        oracledb::ErrorKind::UnsupportedConversion(_, _)
-    ));
+    assert!(matches!(error.kind(), oracledb::ErrorKind::NumericConversion));
     Ok(())
 }
 
@@ -1048,5 +1060,131 @@ fn test_3826(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         assert!(!values.is_null(row));
         assert_eq!(values.value(row).to_string(), "1225");
     }
+    Ok(())
+}
+
+#[rstest]
+/// Fetch Oracle INTERVAL YEAR TO MONTH with a requested Arrow schema.
+#[case::positive("interval '1-2' year(2) to month", Some(14))]
+#[case::negative("interval '-3-6' year(2) to month", Some(-42))]
+#[case::null("cast(null as interval year(2) to month)", None)]
+fn test_3827(
+    conn: oracledb::Connection,
+    #[case] expr: &str,
+    #[case] expected_value: Option<i32>,
+) -> Result<(), oracledb::Error> {
+    let schema = Arc::new(Schema::new(vec![Field::new(
+        "REQUESTED_YM",
+        DataType::Interval(IntervalUnit::MonthDayNano),
+        true,
+    )]));
+    let sql = format!("select {expr} from dual");
+    let batch = conn
+        .statement(&sql)?
+        .with_requested_schema(schema.clone())
+        .build()?
+        .query_arrow(oracledb::BindParameters::default())?;
+    assert_eq!(batch.schema(), schema);
+    assert_eq!(batch.num_rows(), 1);
+    let values = batch
+        .column(0)
+        .as_any()
+        .downcast_ref::<IntervalMonthDayNanoArray>()
+        .unwrap();
+    if let Some(expected_months) = expected_value {
+        assert_eq!(values.value(0).months, expected_months);
+        assert_eq!(values.value(0).days, 0);
+        assert_eq!(values.value(0).nanoseconds, 0);
+    } else {
+        assert!(values.is_null(0));
+    }
+    Ok(())
+}
+
+#[rstest]
+/// Fetch Oracle INTERVAL DAY TO SECOND with a requested Arrow schema.
+#[case::positive(
+    "interval '2 03:04:05.000000006' day(2) to second(9)",
+    Some((2, 11_045_000_000_006))
+)]
+#[case::positive(
+    "interval '-5 02:03:04.987654321' day(2) to second(9)",
+    Some((-5, -7_384_987_654_321))
+)]
+#[case::null("cast(null as interval day(2) to second(9))", None)]
+fn test_3828(
+    conn: oracledb::Connection,
+    #[case] expr: &str,
+    #[case] expected_value: Option<(i32, i64)>,
+) -> Result<(), oracledb::Error> {
+    let schema = Arc::new(Schema::new(vec![Field::new(
+        "REQUESTED_DS",
+        DataType::Interval(IntervalUnit::MonthDayNano),
+        true,
+    )]));
+    let sql = format!("select {expr} from dual");
+    let batch = conn
+        .statement(&sql)?
+        .with_requested_schema(schema.clone())
+        .build()?
+        .query_arrow(oracledb::BindParameters::default())?;
+    assert_eq!(batch.schema(), schema);
+    assert_eq!(batch.num_rows(), 1);
+    let values = batch
+        .column(0)
+        .as_any()
+        .downcast_ref::<IntervalMonthDayNanoArray>()
+        .unwrap();
+    if let Some((expected_days, expected_nanoseconds)) = expected_value {
+        assert_eq!(values.value(0).months, 0);
+        assert_eq!(values.value(0).days, expected_days);
+        assert_eq!(values.value(0).nanoseconds, expected_nanoseconds);
+    } else {
+        assert!(values.is_null(0));
+    }
+    Ok(())
+}
+
+#[rstest]
+#[case::seconds(TimeUnit::Second, 0)]
+#[case::milliseconds(TimeUnit::Millisecond, 0)]
+#[case::microseconds(TimeUnit::Microsecond, 0)]
+#[case::nanoseconds(TimeUnit::Nanosecond, -1)]
+/// test fractional timestamp units before the epoch truncate toward zero
+fn test_3829(
+    conn: oracledb::Connection,
+    #[case] unit: TimeUnit,
+    #[case] expected: i64,
+) -> Result<(), oracledb::Error> {
+    let schema = Arc::new(Schema::new(vec![Field::new(
+        "VALUE",
+        DataType::Timestamp(unit, None),
+        true,
+    )]));
+    let batch = conn
+        .statement(
+            "select timestamp '1969-12-31 23:59:59.999999999' from dual",
+        )?
+        .with_requested_schema(schema)
+        .build()?
+        .query_arrow(oracledb::BindParameters::default())?;
+    let column = batch.column(0).as_any();
+    let value = match unit {
+        TimeUnit::Second => {
+            column.downcast_ref::<TimestampSecondArray>().unwrap().value(0)
+        }
+        TimeUnit::Millisecond => column
+            .downcast_ref::<TimestampMillisecondArray>()
+            .unwrap()
+            .value(0),
+        TimeUnit::Microsecond => column
+            .downcast_ref::<TimestampMicrosecondArray>()
+            .unwrap()
+            .value(0),
+        TimeUnit::Nanosecond => {
+            column.downcast_ref::<TimestampNanosecondArray>().unwrap().value(0)
+        }
+    };
+    assert_eq!(value, expected);
     Ok(())
 }

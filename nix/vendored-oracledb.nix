@@ -31,9 +31,9 @@ let
   # `crates/sutura-exec-oracle/tests/dial.rs` drives it through a fake listener instead.
   # `metadata::` dropped: upstream now reads annotations itself, so this crate keeps no test there.
   # `messages/auth.rs` carries the known-answer vectors of each password verifier.
-  # `floor`: `grep -c '#\[test\]'` over the patched files, 57 passing on 2026-12-01 after `external_auth::` left with the token-auth backport; it counts attribute text.
+  # `floor`: `grep -c '#\[test\]'` over the patched files, 54 on 2026-12-17 after the v26.0.0-beta.7 upgrade released the empty-statement guard and the timestamp year-range guard, which took their three tests with them; it counts attribute text.
   modules = [ "config::base::" "transport::" "messages::execute::" "messages::auth::" "nne::" "response::error_info::" "ora_type::timestamp::" "arrow::fetch::" "client::" ];
-  floor = 57;
+  floor = 54;
 in
 craneLib.mkCargoDerivation (noArtifacts // {
   pname = "vendored-oracledb-tests";

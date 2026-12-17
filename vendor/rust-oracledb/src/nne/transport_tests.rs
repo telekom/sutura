@@ -128,7 +128,7 @@ fn unprotected_marker_packet_is_admitted_then_the_next_data_packet_is_still_auth
     marker[4] = constants::PACKET_TYPE_MARKER;
     server.write_all(&marker).unwrap();
     let received = transport.receive_packet().unwrap();
-    assert_eq!(received.packet_type, constants::PACKET_TYPE_MARKER);
+    assert_eq!(received.packet_type(), constants::PACKET_TYPE_MARKER);
     assert!(
         transport.protection.is_some(),
         "admitting the marker does not drop protection"

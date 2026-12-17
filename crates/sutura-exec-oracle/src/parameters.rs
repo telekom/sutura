@@ -2,6 +2,7 @@
 
 use sutura_domain::warehouse::ParamValue;
 
+use crate::OracleError;
 use crate::datetime::oracle_date;
 
 /// `oracledb::ToDbValue`'s supertrait `ToBuf` lives in a private module of that crate, so no type
@@ -21,12 +22,15 @@ impl OracleParam {
     }
 }
 
-pub(crate) fn bind(params: &[ParamValue]) -> Vec<OracleParam> {
+/// # Errors
+///
+/// [`OracleError::BindRefused`] for a date the driver refuses to encode.
+pub(crate) fn bind(params: &[ParamValue]) -> Result<Vec<OracleParam>, OracleError> {
     params
         .iter()
         .map(|param| match *param {
-            ParamValue::Text(ref v) => OracleParam::Text(v.clone()),
-            ParamValue::Date(d) => OracleParam::Date(oracle_date(d)),
+            ParamValue::Text(ref v) => Ok(OracleParam::Text(v.clone())),
+            ParamValue::Date(d) => oracle_date(d).map(OracleParam::Date),
         })
         .collect()
 }

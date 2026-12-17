@@ -47,9 +47,9 @@ mod connection;
 mod constants;
 mod cursor;
 mod db_info;
+mod db_object;
 mod db_type;
 mod db_value;
-mod dbobject;
 mod end_user_security_context;
 mod error;
 mod exec_result;
@@ -66,6 +66,7 @@ mod pool;
 mod read_buffer;
 mod response;
 mod row;
+mod row_sink;
 mod rowid;
 mod secret_value;
 mod statement;
@@ -73,6 +74,7 @@ mod test_config;
 mod transport;
 mod utils;
 mod vector;
+mod wire_value;
 mod write_buffer;
 
 // public structs
@@ -82,10 +84,12 @@ pub use crate::config::Config;
 pub use crate::config::PoolConfig;
 pub use crate::connection::Connection;
 pub use crate::cursor::Cursor;
+pub use crate::db_object::AssociativeArray;
+pub use crate::db_object::DbObject;
+pub use crate::db_object::DbObjectType;
+pub use crate::db_object::NestedTable;
+pub use crate::db_object::Varray;
 pub use crate::db_type::DbType;
-pub use crate::dbobject::DbCollection;
-pub use crate::dbobject::DbObject;
-pub use crate::dbobject::DbObjectType;
 pub use crate::end_user_security_context::EndUserSecurityContext;
 pub use crate::end_user_security_context::EndUserSecurityContextBuilder;
 pub use crate::error::Error;
@@ -322,6 +326,7 @@ pub mod guide {
     #![doc = include_str!("../doc/table_of_contents.md")]
     #![doc = include_str!("../doc/introduction.md")]
     #![doc = include_str!("../doc/connection_handling.md")]
+    #![doc = include_str!("../doc/authentication_methods.md")]
     #![doc = include_str!("../doc/sql_execution.md")]
     #![doc = include_str!("../doc/plsql_execution.md")]
     #![doc = include_str!("../doc/bind.md")]
@@ -332,6 +337,7 @@ pub mod guide {
     #![doc = include_str!("../doc/json_data_type.md")]
     #![doc = include_str!("../doc/interval_data_type.md")]
     #![doc = include_str!("../doc/vector_data_type.md")]
+    #![doc = include_str!("../doc/objects.md")]
     #![doc = include_str!("../doc/arrow.md")]
     #![doc = include_str!("../doc/ha.md")]
     #![doc = include_str!("../doc/globalization.md")]

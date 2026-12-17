@@ -32,16 +32,38 @@ mod common;
 
 use std::sync::Arc;
 
-use arrow_array::types::{ArrowPrimitiveType, Decimal256Type, Float16Type};
-use arrow_array::{
-    Array, BinaryArray, BooleanArray, Date32Array, Decimal128Array,
-    Decimal256Array, FixedSizeBinaryArray, Float16Array, Float32Array,
-    Float64Array, Int8Array, Int16Array, Int32Array, Int64Array, NullArray,
-    RecordBatch, StringArray, TimestampMicrosecondArray,
-    TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray,
-    UInt8Array, UInt16Array, UInt32Array, UInt64Array,
-};
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
+use arrow_array::Array;
+use arrow_array::BinaryArray;
+use arrow_array::BooleanArray;
+use arrow_array::Date32Array;
+use arrow_array::Decimal128Array;
+use arrow_array::Decimal256Array;
+use arrow_array::FixedSizeBinaryArray;
+use arrow_array::Float16Array;
+use arrow_array::Float32Array;
+use arrow_array::Float64Array;
+use arrow_array::Int8Array;
+use arrow_array::Int16Array;
+use arrow_array::Int32Array;
+use arrow_array::Int64Array;
+use arrow_array::NullArray;
+use arrow_array::RecordBatch;
+use arrow_array::StringArray;
+use arrow_array::TimestampMicrosecondArray;
+use arrow_array::TimestampMillisecondArray;
+use arrow_array::TimestampNanosecondArray;
+use arrow_array::TimestampSecondArray;
+use arrow_array::UInt8Array;
+use arrow_array::UInt16Array;
+use arrow_array::UInt32Array;
+use arrow_array::UInt64Array;
+use arrow_array::types::ArrowPrimitiveType;
+use arrow_array::types::Decimal256Type;
+use arrow_array::types::Float16Type;
+use arrow_schema::DataType;
+use arrow_schema::Field;
+use arrow_schema::Schema;
+use arrow_schema::TimeUnit;
 use rstest::*;
 
 use common::conn;
@@ -619,12 +641,7 @@ fn test_3111(
     let error = conn
         .query_arrow("select :1 from dual", batch)
         .expect_err("out-of-range timestamps must be rejected");
-    assert_eq!(
-        error.kind(),
-        &oracledb::ErrorKind::OutOfRange(
-            "timestamp is outside Oracle range".into()
-        )
-    );
+    assert!(matches!(error.kind(), oracledb::ErrorKind::OutOfRange(_)));
     Ok(())
 }
 
@@ -672,7 +689,7 @@ fn test_3112(
         .statement("select :1 from dual")?
         .with_requested_schema(schema)
         .build()?
-        .query_arrow(input.into())?;
+        .query_arrow(input)?;
     assert_eq!(batch.num_rows(), 4);
     let result =
         batch.column(0).as_any().downcast_ref::<StringArray>().unwrap();
@@ -807,5 +824,39 @@ fn test_3115(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         assert!(!values.is_null(index));
         assert_eq!(values.value(index), *expected);
     }
+    Ok(())
+}
+
+#[rstest]
+#[case(TimeUnit::Second)]
+#[case(TimeUnit::Millisecond)]
+#[case(TimeUnit::Microsecond)]
+#[case(TimeUnit::Nanosecond)]
+/// test Arrow timestamp round trips before the Unix epoch
+fn test_3116(
+    conn: oracledb::Connection,
+    #[case] unit: TimeUnit,
+) -> Result<(), oracledb::Error> {
+    let values = vec![Some(-1)];
+    let array: Arc<dyn Array> = match unit {
+        TimeUnit::Second => Arc::new(TimestampSecondArray::from(values)),
+        TimeUnit::Millisecond => {
+            Arc::new(TimestampMillisecondArray::from(values))
+        }
+        TimeUnit::Microsecond => {
+            Arc::new(TimestampMicrosecondArray::from(values))
+        }
+        TimeUnit::Nanosecond => {
+            Arc::new(TimestampNanosecondArray::from(values))
+        }
+    };
+    let batch =
+        RecordBatch::try_from_iter([("VALUE", array.clone())]).unwrap();
+    let fetched = conn
+        .statement("select :1 from dual")?
+        .with_requested_schema(batch.schema())
+        .build()?
+        .query_arrow(batch)?;
+    assert_eq!(fetched.column(0).to_data(), array.to_data());
     Ok(())
 }

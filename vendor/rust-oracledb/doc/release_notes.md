@@ -13,13 +13,13 @@
     methods on [PoolConfig](crate::PoolConfig)) to control whether a redirect
     sent by the listener is followed, and the error
     [ErrorKind::RedirectNotAllowed](crate::ErrorKind::RedirectNotAllowed).
-1.  The connect phase returns an error when the listener sends a packet type
-    it does not know, a refuse packet whose error number is not a number, or
-    an accept packet that requires unrequested native encryption and integrity, and added the error
-    [ErrorKind::UnknownPacketType](crate::ErrorKind::UnknownPacketType).
+1.  The connect phase accepts an accept packet that requires native network
+    encryption and integrity only when
+    [Config::set_native_encryption()](crate::Config::set_native_encryption)
+    asked for it.
 1.  The driver returns an error for answers it does not support: batch
-    errors and a statement with no SQL and no cursor; and added the error
-    [ErrorKind::EmptyStatement](crate::ErrorKind::EmptyStatement).
+    errors, batch error offsets, batch error messages and array DML row
+    counts.
 1.  The driver returns errors for malformed authentication responses, and
     added the error
     [ErrorKind::InvalidAuthResponse](crate::ErrorKind::InvalidAuthResponse).
@@ -33,14 +33,107 @@
     the errors [ErrorKind::PacketTooShort](crate::ErrorKind::PacketTooShort)
     and
     [ErrorKind::IterationCountTooLarge](crate::ErrorKind::IterationCountTooLarge).
-1.  Token based authentication is upstream's own implementation, backported
-    from `oracle/rust-oracledb` commit `2fa6c57873` ("Added support for token
-    authentication"): see the methods
-    [Config::set_token()](crate::Config::set_token) and
-    [Config::set_token_and_private_key()](crate::Config::set_token_and_private_key)
-    and their [PoolConfig](crate::PoolConfig) counterparts.
 
-# <a name="releasenotes"></a> rust-oracledb Release Notes
+# <a name="releasenotes"></a> 20. rust-oracledb Release Notes
+
+## rust-oracledb 26.0.0-beta.7 (December 17, 2026)
+
+1.  Added support for [token authentication](#tokenauth)
+    ([issue 3](https://github.com/oracle/rust-oracledb/issues/3)).
+1.  Added support for end-user security contexts without an end-user identity
+    and for sending context hashes on subsequent round trips when supported by
+    the database
+    ([issue 60](https://github.com/oracle/rust-oracledb/issues/60)).
+1.  Improved performance by reducing the number of copies made and by keeping
+    track of successfully decoded TTC messages
+    ([issue 73](https://github.com/oracle/rust-oracledb/issues/73) and
+    [issue 89](https://github.com/oracle/rust-oracledb/issues/89)).
+1.  Improved performance of fetching data into Arrow arrays
+    ([issue 85](https://github.com/oracle/rust-oracledb/issues/85)).
+1.  Added [PoolConfig::set_proxy_user()](crate::PoolConfig::set_proxy_user())
+    and improved documentation for
+    [Config::set_credentials()](crate::Config::set_credentials()) as
+    recommended
+    ([issue 92](https://github.com/oracle/rust-oracledb/issues/92)).
+1.  [ExecResult::rows_affected()](crate::ExecResult::rows_affected())
+    and
+    [ExecBatchResult::rows_affected()](crate::ExecBatchResult::rows_affected())
+    now return 0 when executing PL/SQL
+    ([issue 93](https://github.com/oracle/rust-oracledb/issues/93)).
+1.  Adjusted [Statement::execute_batch()](crate::Statement::execute_batch()),
+    [Statement::query_arrow()](crate::Statement::query_arrow()) and
+    [Statement::query_arrow_batches()](crate::Statement::query_arrow_batches())
+    to accept `impl Into<BindParameters>>` like their equivalents on
+    [Connection](crate::Connection)
+    ([issue 94](https://github.com/oracle/rust-oracledb/issues/94)).
+1.  Timestamp constructors now validate inputs and return `Result`
+    ([issue 99](https://github.com/oracle/rust-oracledb/issues/99)).
+1.  Replaced internal Chrono usage with Jiff.  Chrono conversions require the
+    optional `chrono` feature and use `TryFrom`
+    ([issue 102](https://github.com/oracle/rust-oracledb/issues/102)).
+1.  Added [Connection::instance_id()](crate::Connection::instance_id()) since
+    that is necessary when killing sessions on RAC database instances.
+1.  Added internal authentication type and removed ``Config::set_user()``,
+    ``Config::set_password()`` and ``Config::set_new_password()`` in favor of
+    [Config::set_credentials()](crate::Config::set_credentials()) and
+    [Config::set_new_credentials()](crate::Config::set_new_credentials()).
+1.  Added Arrow fetch support for Oracle `INTERVAL YEAR TO MONTH` and
+    `INTERVAL DAY TO SECOND` as `MonthDayNano` intervals by default.
+1.  Added new variants for [BindParameters](crate::BindParameters) for use with
+    a single row of parameters (named or positional).
+1.  Added
+    [PoolConfig::from_connection_config()](crate::PoolConfig::from_connection_config())
+    as a convenience when a connection configuration is already available.
+1.  Split ``DbCollection`` into [AssociativeArray](crate::AssociativeArray),
+    [Varray](crate::Varray) and [NestedTable](crate::NestedTable), with signed
+    keys for associative arrays and unsigned positions for other collections.
+1.  [DbObject](crate::DbObject), the collection types and
+    [Metadata](crate::Metadata) now use method ``db_object_type()``
+    instead of ``object_type()`` as before for consistency. The return type is
+    now always a reference and the method on the ``Metadata`` struct no longer
+    returns an error.
+1.  Database errors that result in a dead connection are now consistently
+    returned as
+    [ErrorKind::DeadConnection](crate::ErrorKind::DeadConnection) and the
+    transport is closed so that subsequent attempts to use the connection will
+    fail consistently.
+1.  Database errors now include the help url when displayed or debugged and can
+    be accessed via [DbError::help_url()](crate::DbError::help_url()).
+1.  Reduced the number of panics by returning errors instead.
+1.  A wallet containing a private key now also uses the certificates as trust
+    anchors
+    ([issue 25](https://github.com/oracle/rust-oracledb/issues/25)).
+1.  Errors are now returned instead of panicking for unknown packet types,
+    non-numeric error codes in refuse packets and requests for Native Network
+    Encryption and Data Integrity (NNE)
+    ([issue 40](https://github.com/oracle/rust-oracledb/issues/40)).
+1.  Correct writing null boolean and DbObject values to the database.
+1.  Ensure that REF cursors use the full execute (and fetch) RPC instead of the
+    simple fetch RPC as some older databases require this.
+1.  An error ([ErrorKind::EmptyStatement](crate::ErrorKind::EmptyStatement)) is
+    now returned when executing a statement that has no SQL text and no
+    associated cursor instead of panicking
+    ([issue 43](https://github.com/oracle/rust-oracledb/issues/43)).
+1.  Use `debug_struct()` for `Error` so that the cause is not lost when
+    debugging errors
+    ([issue 76](https://github.com/oracle/rust-oracledb/issues/76)).
+1.  Fixed bug which prevented connection pools from growing beyond one
+    connection when `min_connections` or `connection_increment` was greater
+    than one
+    ([issue 97](https://github.com/oracle/rust-oracledb/issues/97)).
+1.  Fixed bug which kept DRCP servers busy after connections were returned to
+    a client pool
+    ([issue 98](https://github.com/oracle/rust-oracledb/issues/98)).
+1.  Fixed bug that prevented correct fetching of rows containing LOBs when the
+    table is truncated, dropped and recreated or otherwise invalidated
+    ([issue 106](https://github.com/oracle/rust-oracledb/issues/106)).
+1.  Fixed bug that caused a pool to return a dead connection
+    ([issue 111](https://github.com/oracle/rust-oracledb/issues/111)).
+1.  Fixed bugs that prevented fetching CLOB and BLOB columns from REF cursors
+    as values or LOB locators
+    ([issue 113](https://github.com/oracle/rust-oracledb/issues/113)).
+1.  Updated dependencies to latest released versions.
+
 
 ## rust-oracledb 26.0.0-beta.6 (November 12, 2026)
 

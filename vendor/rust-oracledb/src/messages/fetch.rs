@@ -32,22 +32,19 @@ use crate::client::Client;
 use crate::constants;
 use crate::error::Error;
 use crate::messages::Message;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
-use crate::row::DbRow;
+use crate::row_sink::RowSink;
 use crate::statement::CachedStatement;
 use crate::write_buffer::WriteBuffer;
 
 pub struct FetchMessage<'statement> {
     statement: &'statement mut CachedStatement,
-    last_row: Option<DbRow>,
 }
 
-impl FetchMessage<'_> {
-    pub fn new<'statement>(
-        statement: &'statement mut CachedStatement,
-        last_row: Option<DbRow>,
-    ) -> FetchMessage<'statement> {
-        FetchMessage { statement, last_row }
+impl<'statement> FetchMessage<'statement> {
+    pub fn new(statement: &'statement mut CachedStatement) -> Self {
+        Self { statement }
     }
 }
 
@@ -57,26 +54,33 @@ impl Message for FetchMessage<'_> {
         &mut self,
         client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
-        resp.deserialize_row_data(client, self.statement, true)
+        resp.deserialize_row_data(buf, client, self.statement, row_sink, true)
     }
 
     fn post_deserialize(
         &mut self,
         client: &mut Client,
         resp: &mut Response,
+        _row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
         resp.check_for_statement_error(client, self.statement)
     }
 
     fn pre_deserialize(&mut self, _client: &mut Client, resp: &mut Response) {
-        resp.set_prev_fetch_last_row(self.last_row.take());
         resp.set_num_columns(self.statement.out_metadata().len());
     }
 
-    fn serialize(&self, client: &Client, buf: &mut WriteBuffer) {
+    fn serialize(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         buf.write_function_header(client, constants::TTC_RPC_FETCH);
         buf.write_ub2(self.statement.cursor_id());
         buf.write_ub4(self.statement.options().fetch_array_size());
+        Ok(())
     }
 }

@@ -286,19 +286,13 @@ fn test_3305(
 fn test_3306() -> Result<(), oracledb::Error> {
     let config = oracledb::Config::default()
         .set_token("invalid_token")
-        .set_connect_string("tcp://localhost:1521/service_3306")?;
+        .set_connect_string("localhost/service_3306")?;
     let err = oracledb::connect(config).unwrap_err();
-    assert!(matches!(
-        err.kind(),
-        oracledb::ErrorKind::ExternalAuthRequiresTcps
-    ));
+    assert!(matches!(err.kind(), oracledb::ErrorKind::AuthRequiresTcps));
     let config = oracledb::Config::default()
         .set_token_and_private_key("invalid_token", "invalid_private_key")
-        .set_connect_string("tcp://localhost:1521/service_3306")?;
+        .set_connect_string("localhost/service_3306")?;
     let err = oracledb::connect(config).unwrap_err();
-    assert!(matches!(
-        err.kind(),
-        oracledb::ErrorKind::ExternalAuthRequiresTcps
-    ));
+    assert!(matches!(err.kind(), oracledb::ErrorKind::AuthRequiresTcps));
     Ok(())
 }

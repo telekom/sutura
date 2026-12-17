@@ -78,25 +78,16 @@ impl Config {
         }
     }
 
-    /// Returns the new password to use, if one was configured.
-    pub(crate) fn get_new_password_bytes(&self) -> Option<Vec<u8>> {
-        self.auth_type.get_new_password_bytes()
+    /// Returns the authentication type to use for authenticating with the
+    /// database.
+    pub(crate) fn get_auth_type(&self) -> &AuthType {
+        &self.auth_type
     }
 
     /// Returns the list of options to use when attempting to connect to the
     /// database.
     pub(crate) fn get_options(&self) -> Result<Vec<DescriptionOption>, Error> {
         self.description_list.as_ref().unwrap().get_options(self)
-    }
-
-    /// Returns the password bytes associated with the configuration.
-    pub(crate) fn get_password_bytes(&self) -> Vec<u8> {
-        self.auth_type.get_password_bytes()
-    }
-
-    /// Returns the authentication type associated with the configuration.
-    pub(crate) fn get_auth_type(&self) -> &AuthType {
-        &self.auth_type
     }
 
     /// Returns the wallet password associated with the configuration.
@@ -243,8 +234,9 @@ impl Config {
     }
 
     /// Sets the user name and password to use for connecting to the database.
-    /// If the user is in the form "user\[proxy_user\]", the proxy_user
-    /// portion is saved separately.
+    /// If a proxy user is specified in square brackets, it will be saved
+    /// separately. If one is not specified, any existing proxy user will be
+    /// left untouched.
     pub fn set_credentials(mut self, user: &str, password: &str) -> Self {
         let mut actual_user = user;
         let mut proxy_user: &str = "";
@@ -259,40 +251,6 @@ impl Config {
             self.proxy_user = Some(proxy_user.into());
         }
         self.auth_type = AuthType::password(actual_user, password);
-        self
-    }
-
-    /// Sets the user name, old password and new password to use for
-    /// connecting to the database and changing the password after a
-    /// successful authentication.
-    pub fn set_new_credentials(
-        mut self,
-        user: &str,
-        old_password: &str,
-        new_password: &str,
-    ) -> Self {
-        self.auth_type =
-            AuthType::new_password(user, old_password, new_password);
-        self
-    }
-
-    /// Sets the token to use for token based authentication instead of a
-    /// user name and a password. Note that token based authentication
-    /// requires the use of the tcps protocol.
-    pub fn set_token(mut self, token: &str) -> Self {
-        self.auth_type = AuthType::token(token);
-        self
-    }
-
-    /// Sets the token and private key to use for OCI IAM token based
-    /// authentication instead of a user name and a password. Note that this
-    /// form of authentication requires the use of the tcps protocol.
-    pub fn set_token_and_private_key(
-        mut self,
-        token: &str,
-        private_key: &str,
-    ) -> Self {
-        self.auth_type = AuthType::token_and_private_key(token, private_key);
         self
     }
 
@@ -319,6 +277,21 @@ impl Config {
         connect_string_parser::validate_network_name(&machine)?;
         self.machine = Some(machine);
         Ok(self)
+    }
+
+    /// Sets the user name and old password to use for connecting to the
+    /// database and also the new password to use. Upon successful
+    /// authentication, the password of the user will be changed to the
+    /// specified value.
+    pub fn set_new_credentials(
+        mut self,
+        user: &str,
+        old_password: &str,
+        new_password: &str,
+    ) -> Self {
+        self.auth_type =
+            AuthType::new_password(user, old_password, new_password);
+        self
     }
 
     /// Sets the OS user to use when connecting to the database.
@@ -366,6 +339,23 @@ impl Config {
         self
     }
 
+    /// Sets the OAUTH token to use when connecting to the database.
+    pub fn set_token(mut self, token: &str) -> Self {
+        self.auth_type = AuthType::token(token);
+        self
+    }
+
+    /// Sets the IAM token and private key to use when connecting to the
+    /// database.
+    pub fn set_token_and_private_key(
+        mut self,
+        token: &str,
+        private_key: &str,
+    ) -> Self {
+        self.auth_type = AuthType::token_and_private_key(token, private_key);
+        self
+    }
+
     /// Sets the default transport connect timeout to use when establishing a
     /// connection to the database. If a value is specified in the description
     /// portion of a connect string, that value takes precedence.
@@ -380,10 +370,9 @@ impl Config {
     /// Sets the certificates, in PEM format, that the certificate presented
     /// by the database server is verified against when a TCPS connection is
     /// established. They replace the public certificate roots, which are then
-    /// not trusted. A wallet without a private key still adds its
-    /// certificates to the ones set here. An error is returned if the value
-    /// contains no certificates or contains one that cannot be used as a
-    /// trust anchor.
+    /// not trusted. The certificates of a wallet are still added to the ones
+    /// set here. An error is returned if the value contains no certificates or
+    /// contains one that cannot be used as a trust anchor.
     pub fn set_trust_anchors_pem(
         mut self,
         value: &str,

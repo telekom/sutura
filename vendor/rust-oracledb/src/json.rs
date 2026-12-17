@@ -227,8 +227,8 @@ impl OsonDecoderFieldNamesSeg {
             } else {
                 buf.read_u16be()? as usize
             };
-            let name = buf.read_utf8(len)?;
-            names.push(name.to_string());
+            let name = buf.read_bytes(len)?.into_string()?;
+            names.push(name);
         }
 
         buf.set_pos(base_data_pos + self.seg_size);
@@ -419,75 +419,75 @@ impl OsonDecoder {
             OSON_TYPE_FALSE => Ok(JsonValue::Boolean(false)),
             OSON_TYPE_DATE | OSON_TYPE_TIMESTAMP7 => {
                 let bytes = buf.read_bytes(constants::ORA_TYPE_SIZE_DATE)?;
-                let value = OracleTimestamp::try_from_buf(bytes)?;
+                let value = OracleTimestamp::from_buf(&bytes);
                 Ok(JsonValue::Timestamp(value))
             }
             OSON_TYPE_TIMESTAMP => {
                 let bytes =
                     buf.read_bytes(constants::ORA_TYPE_SIZE_TIMESTAMP)?;
-                let value = OracleTimestamp::try_from_buf(bytes)?;
+                let value = OracleTimestamp::from_buf(&bytes);
                 Ok(JsonValue::Timestamp(value))
             }
             OSON_TYPE_TIMESTAMP_TZ => {
                 let bytes =
                     buf.read_bytes(constants::ORA_TYPE_SIZE_TIMESTAMP_TZ)?;
-                let value = OracleTimestamp::try_from_buf(bytes)?;
+                let value = OracleTimestamp::from_buf(&bytes);
                 Ok(JsonValue::Timestamp(value))
             }
             OSON_TYPE_BINARY_DOUBLE => {
                 let bytes =
                     buf.read_bytes(constants::ORA_TYPE_SIZE_BINARY_DOUBLE)?;
-                let value = f64::from_buf(bytes);
+                let value = f64::from_buf(&bytes);
                 Ok(JsonValue::BinaryDouble(value))
             }
             OSON_TYPE_BINARY_FLOAT => {
                 let bytes =
                     buf.read_bytes(constants::ORA_TYPE_SIZE_BINARY_FLOAT)?;
-                let value = f32::from_buf(bytes);
+                let value = f32::from_buf(&bytes);
                 Ok(JsonValue::BinaryFloat(value))
             }
             OSON_TYPE_INTERVAL_DS => {
                 let bytes =
                     buf.read_bytes(constants::ORA_TYPE_SIZE_INTERVAL_DS)?;
-                let value = OracleIntervalDS::from_buf(bytes);
+                let value = OracleIntervalDS::from_buf(&bytes);
                 Ok(JsonValue::IntervalDS(value))
             }
             OSON_TYPE_INTERVAL_YM => {
                 let bytes =
                     buf.read_bytes(constants::ORA_TYPE_SIZE_INTERVAL_YM)?;
-                let value = OracleIntervalYM::from_buf(bytes);
+                let value = OracleIntervalYM::from_buf(&bytes);
                 Ok(JsonValue::IntervalYM(value))
             }
             OSON_TYPE_BINARY_LENGTH_UINT16 => {
                 let len = buf.read_u16be()? as usize;
                 let bytes = buf.read_bytes(len)?;
-                Ok(JsonValue::Raw(bytes.to_vec()))
+                Ok(JsonValue::Raw(bytes.into_vec()))
             }
             OSON_TYPE_BINARY_LENGTH_UINT32 => {
                 let len = buf.read_u32be()? as usize;
                 let bytes = buf.read_bytes(len)?;
-                Ok(JsonValue::Raw(bytes.to_vec()))
+                Ok(JsonValue::Raw(bytes.into_vec()))
             }
             OSON_TYPE_NUMBER_LENGTH_UINT8 => {
                 let len = buf.read_u8()? as usize;
                 let bytes = buf.read_bytes(len)?;
-                let value = OracleNumber::from_buf(bytes);
+                let value = OracleNumber::from_buf(&bytes);
                 Ok(JsonValue::Number(value))
             }
             OSON_TYPE_STRING_LENGTH_UINT8 => {
                 let len = buf.read_u8()? as usize;
-                let value = buf.read_utf8(len)?;
-                Ok(JsonValue::String(value.to_string()))
+                let value = buf.read_bytes(len)?.into_string()?;
+                Ok(JsonValue::String(value))
             }
             OSON_TYPE_STRING_LENGTH_UINT16 => {
                 let len = buf.read_u16be()? as usize;
-                let value = buf.read_utf8(len)?;
-                Ok(JsonValue::String(value.to_string()))
+                let value = buf.read_bytes(len)?.into_string()?;
+                Ok(JsonValue::String(value))
             }
             OSON_TYPE_STRING_LENGTH_UINT32 => {
                 let len = buf.read_u32be()? as usize;
-                let value = buf.read_utf8(len)?;
-                Ok(JsonValue::String(value.to_string()))
+                let value = buf.read_bytes(len)?.into_string()?;
+                Ok(JsonValue::String(value))
             }
             OSON_TYPE_EXTENDED => {
                 let subtype = buf.read_u8()?;
@@ -495,7 +495,7 @@ impl OsonDecoder {
                     OSON_TYPE_VECTOR => {
                         let len = buf.read_u32be()? as usize;
                         let raw = buf.read_bytes(len)?;
-                        let mut sub = ReadBuffer::from_bytes(raw);
+                        let mut sub = ReadBuffer::new(&raw);
                         let vector = Vector::from_buf_fallible(&mut sub)?;
                         Ok(JsonValue::Vector(vector))
                     }
@@ -504,19 +504,19 @@ impl OsonDecoder {
             }
             0x00 => Ok(JsonValue::String(String::new())),
             0x01..=0x1f => {
-                let value = buf.read_utf8(node_type.into())?;
-                Ok(JsonValue::String(value.to_string()))
+                let value = buf.read_bytes(node_type.into())?.into_string()?;
+                Ok(JsonValue::String(value))
             }
             0x20..=0x2f | 0x60..=0x6f => {
                 let num_bytes = ((node_type & 0x0f) + 1) as usize;
                 let bytes = buf.read_bytes(num_bytes)?;
-                let value = OracleNumber::from_buf(bytes);
+                let value = OracleNumber::from_buf(&bytes);
                 Ok(JsonValue::Number(value))
             }
             0x40..=0x5f => {
                 let num_bytes = (node_type & 0x0f) as usize;
                 let bytes = buf.read_bytes(num_bytes)?;
-                let value = OracleNumber::from_buf(bytes);
+                let value = OracleNumber::from_buf(&bytes);
                 Ok(JsonValue::Number(value))
             }
             _ => Err(Error::unsupported_oson_node_type(node_type)),
@@ -537,29 +537,29 @@ impl OsonDecoder {
 impl OsonEncoder {
     /// Adds a field name to the list of field names and places it in the
     /// correct field names segment.
-    fn add_field_name(&mut self, name: &str) {
+    fn add_field_name(&mut self, name: &str) -> Result<(), Error> {
         let field_name = OsonFieldName::new(name);
         self.field_names.insert(name.to_string());
         if name.len() <= 255 {
-            self.short_field_names_seg.add_name(field_name);
+            self.short_field_names_seg.add_name(field_name)
         } else {
-            self.long_field_names_seg.add_name(field_name);
+            self.long_field_names_seg.add_name(field_name)
         }
     }
 
     /// Determines the set of flags to use for the OSON header.
-    fn determine_flags(&mut self, value: &JsonValue) -> u16 {
+    fn determine_flags(&mut self, value: &JsonValue) -> Result<u16, Error> {
         // if value is a simple scalar, nothing more needs to be done
         let mut flags: u16 = OSON_FLAG_INLINE_LEAF;
         if value.is_scalar() {
-            return flags | OSON_FLAG_IS_SCALAR;
+            return Ok(flags | OSON_FLAG_IS_SCALAR);
         }
 
         // examine all values recursively to determine the unique set of field
         // names and whether they need to be added to the short field names
         // segment (names <= 255 bytes) or the long field names segment
         // (greater than 255 bytes)
-        self.examine_node(value);
+        self.examine_node(value)?;
         self.short_field_names_seg.process_field_names(0);
         let num_short_field_names =
             self.short_field_names_seg.field_names.len();
@@ -580,19 +580,19 @@ impl OsonEncoder {
                 flags |= OSON_FLAG_NUM_FNAMES_UINT32;
             }
         }
-        flags
+        Ok(flags)
     }
 
     /// Encodes the value as OSON encoded bytes into a buffer and returns it.
-    fn encode(&mut self, value: &JsonValue) -> WriteBuffer {
+    fn encode(&mut self, value: &JsonValue) -> Result<WriteBuffer, Error> {
         let mut buf = WriteBuffer::new();
-        let mut flags = self.determine_flags(value);
+        let mut flags = self.determine_flags(value)?;
 
         // encode the values in the tree segment
         let segs = [&self.short_field_names_seg, &self.long_field_names_seg];
         let mut tree_seg =
             OsonEncoderTreeSeg::new(&segs, self.field_id_length);
-        tree_seg.encode_node(value);
+        tree_seg.encode_node(value)?;
         let tree_seg_length = tree_seg.buf.len();
         if tree_seg_length > 65535 {
             flags |= OSON_FLAG_TREE_SEG_UINT32;
@@ -611,21 +611,21 @@ impl OsonEncoder {
 
         // write extended header, if applicable
         if !value.is_scalar() {
-            self.write_extended_header(&mut buf);
+            self.write_extended_header(&mut buf)?;
         }
 
         // write size of tree segment
         if tree_seg_length < 65536 {
-            buf.write_u16be(tree_seg_length.try_into().unwrap());
+            buf.write_u16be(tree_seg_length.try_into()?);
         } else {
-            buf.write_u32be(tree_seg_length.try_into().unwrap());
+            buf.write_u32be(tree_seg_length.try_into()?);
         }
 
         // write remainder of header and any field name segments, if applicable
         if !value.is_scalar() {
             buf.write_u16be(0); // number of "tiny" nodes (always zero)
             for seg in segs {
-                seg.write_to_buf(&mut buf);
+                seg.write_to_buf(&mut buf)?;
             }
         }
 
@@ -633,25 +633,26 @@ impl OsonEncoder {
         buf.write_bytes(tree_seg.buf.get_buf());
 
         // return buffer containing encoded data
-        buf
+        Ok(buf)
     }
 
     /// Examines the value. If is an object, all keys are extracted and unique
     /// names retained. Elements in arrays and the values in objects are then
     /// examined to determine if they contain objects as well.
-    fn examine_node(&mut self, value: &JsonValue) {
+    fn examine_node(&mut self, value: &JsonValue) -> Result<(), Error> {
         if let JsonValue::JsonArray(array) = value {
             for child_value in array {
-                self.examine_node(child_value);
+                self.examine_node(child_value)?;
             }
         } else if let JsonValue::JsonObject(map) = value {
             for (key, child_value) in map {
                 if !self.field_names.contains(key) {
-                    self.add_field_name(key);
+                    self.add_field_name(key)?;
                 }
-                self.examine_node(child_value);
+                self.examine_node(child_value)?;
             }
         }
+        Ok(())
     }
 
     /// Creates a new OSON encoder.
@@ -666,22 +667,25 @@ impl OsonEncoder {
 
     /// Writes the extended header containing informationg about the short and
     /// long field name segments.
-    fn write_extended_header(&self, buf: &mut WriteBuffer) {
+    fn write_extended_header(
+        &self,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         // write the number of short field names
         let num_short_field_names =
             self.short_field_names_seg.field_names.len();
         match self.field_id_length {
-            1 => buf.write_u8(num_short_field_names.try_into().unwrap()),
-            2 => buf.write_u16be(num_short_field_names.try_into().unwrap()),
-            _ => buf.write_u32be(num_short_field_names.try_into().unwrap()),
+            1 => buf.write_u8(num_short_field_names.try_into()?),
+            2 => buf.write_u16be(num_short_field_names.try_into()?),
+            _ => buf.write_u32be(num_short_field_names.try_into()?),
         }
 
         // write the size of the short field names segment
         let short_names_seg_length = self.short_field_names_seg.buf.len();
         if short_names_seg_length < 65536 {
-            buf.write_u16be(short_names_seg_length.try_into().unwrap());
+            buf.write_u16be(short_names_seg_length.try_into()?);
         } else {
-            buf.write_u32be(short_names_seg_length.try_into().unwrap());
+            buf.write_u32be(short_names_seg_length.try_into()?);
         }
 
         // write information about the long field names segment, if applicable
@@ -693,23 +697,28 @@ impl OsonEncoder {
                 secondary_flags = OSON_FLAG_SEC_FNAMES_SEG_UINT16;
             }
             buf.write_u16be(secondary_flags);
-            buf.write_u32be(num_field_names.try_into().unwrap());
-            buf.write_u32be(seg_length.try_into().unwrap());
+            buf.write_u32be(num_field_names.try_into()?);
+            buf.write_u32be(seg_length.try_into()?);
         }
+        Ok(())
     }
 }
 
 impl OsonEncoderFieldNamesSeg {
     /// Adds a name to the field names segment.
-    fn add_name(&mut self, mut field_name: OsonFieldName) {
+    fn add_name(
+        &mut self,
+        mut field_name: OsonFieldName,
+    ) -> Result<(), Error> {
         field_name.offset = self.buf.len();
         if field_name.name.len() <= 255 {
-            self.buf.write_u8(field_name.name.len().try_into().unwrap());
+            self.buf.write_u8(field_name.name.len().try_into()?);
         } else {
-            self.buf.write_u16be(field_name.name.len().try_into().unwrap());
+            self.buf.write_u16be(field_name.name.len().try_into()?);
         }
         self.buf.write_bytes(field_name.name.as_bytes());
         self.field_names.push(field_name);
+        Ok(())
     }
 
     /// Creates a new OSON encoder field names segment.
@@ -730,13 +739,13 @@ impl OsonEncoderFieldNamesSeg {
     }
 
     /// Writes the contents of the field names segment to the buffer.
-    fn write_to_buf(&self, buf: &mut WriteBuffer) {
+    fn write_to_buf(&self, buf: &mut WriteBuffer) -> Result<(), Error> {
         // write array of hash ids
         for field_name in &self.field_names {
             if field_name.name.len() <= 255 {
-                buf.write_u8(field_name.hash_id.try_into().unwrap());
+                buf.write_u8(field_name.hash_id.try_into()?);
             } else {
-                buf.write_u16be(field_name.hash_id.try_into().unwrap());
+                buf.write_u16be(field_name.hash_id.try_into()?);
             }
         }
 
@@ -744,35 +753,41 @@ impl OsonEncoderFieldNamesSeg {
         let seg_length = self.buf.len();
         for field_name in &self.field_names {
             if seg_length < 65536 {
-                buf.write_u16be(field_name.offset.try_into().unwrap());
+                buf.write_u16be(field_name.offset.try_into()?);
             } else {
-                buf.write_u32be(field_name.offset.try_into().unwrap());
+                buf.write_u32be(field_name.offset.try_into()?);
             }
         }
 
         // write the field name data
         buf.write_bytes(self.buf.get_buf());
+        Ok(())
     }
 }
 
 impl OsonEncoderTreeSeg {
     /// Encodes a JSON array node in the tree segment.
-    fn encode_array(&mut self, array: &Vec<JsonValue>) {
-        self.encode_container_header(OSON_TYPE_ARRAY, array.len());
+    fn encode_array(&mut self, array: &Vec<JsonValue>) -> Result<(), Error> {
+        self.encode_container_header(OSON_TYPE_ARRAY, array.len())?;
         let mut offsets_pos = self.buf.reserve_bytes(array.len() * 4);
         let mut offsets: Vec<usize> = Vec::new();
         for value in array {
             offsets.push(self.buf.len());
-            self.encode_node(value);
+            self.encode_node(value)?;
         }
         for offset in offsets {
-            self.buf.write_u32be_at(offset.try_into().unwrap(), offsets_pos);
+            self.buf.write_u32be_at(offset.try_into()?, offsets_pos);
             offsets_pos += 4;
         }
+        Ok(())
     }
 
     /// Encodes the first part of a container node (array/object).
-    fn encode_container_header(&mut self, node_type: u8, num_children: usize) {
+    fn encode_container_header(
+        &mut self,
+        node_type: u8,
+        num_children: usize,
+    ) -> Result<(), Error> {
         let mut final_node_type = node_type;
         final_node_type |= 0x20; // use u32 for offsets
         if num_children > 65535 {
@@ -782,125 +797,134 @@ impl OsonEncoderTreeSeg {
         }
         self.buf.write_u8(final_node_type);
         match num_children {
-            0..=255 => self.buf.write_u8(num_children.try_into().unwrap()),
-            256..=65535 => {
-                self.buf.write_u16be(num_children.try_into().unwrap())
-            }
-            _ => self.buf.write_u32be(num_children.try_into().unwrap()),
+            0..=255 => self.buf.write_u8(num_children.try_into()?),
+            256..=65535 => self.buf.write_u16be(num_children.try_into()?),
+            _ => self.buf.write_u32be(num_children.try_into()?),
         }
+        Ok(())
     }
 
     /// Encodes a node in the tree segment.
-    fn encode_node(&mut self, value: &JsonValue) {
+    fn encode_node(&mut self, value: &JsonValue) -> Result<(), Error> {
         match value {
             JsonValue::JsonArray(array) => self.encode_array(array),
             JsonValue::JsonObject(map) => self.encode_object(map),
-            JsonValue::Null => self.buf.write_u8(OSON_TYPE_NULL),
+            JsonValue::Null => {
+                self.buf.write_u8(OSON_TYPE_NULL);
+                Ok(())
+            }
             JsonValue::BinaryDouble(v) => {
                 self.buf.write_u8(OSON_TYPE_BINARY_DOUBLE);
-                v.to_buf(&mut self.buf, crate::DB_TYPE_BINARY_DOUBLE, false);
+                v.to_buf(&mut self.buf, crate::DB_TYPE_BINARY_DOUBLE, false)
             }
             JsonValue::BinaryFloat(v) => {
                 self.buf.write_u8(OSON_TYPE_BINARY_FLOAT);
-                v.to_buf(&mut self.buf, crate::DB_TYPE_BINARY_FLOAT, false);
+                v.to_buf(&mut self.buf, crate::DB_TYPE_BINARY_FLOAT, false)
             }
-            JsonValue::Boolean(v) => match *v {
-                true => self.buf.write_u8(OSON_TYPE_TRUE),
-                false => self.buf.write_u8(OSON_TYPE_FALSE),
-            },
+            JsonValue::Boolean(v) => {
+                match *v {
+                    true => self.buf.write_u8(OSON_TYPE_TRUE),
+                    false => self.buf.write_u8(OSON_TYPE_FALSE),
+                };
+                Ok(())
+            }
             JsonValue::IntervalDS(v) => {
                 self.buf.write_u8(OSON_TYPE_INTERVAL_DS);
-                v.to_buf(&mut self.buf, crate::DB_TYPE_INTERVAL_DS, false);
+                v.to_buf(&mut self.buf, crate::DB_TYPE_INTERVAL_DS, false)
             }
             JsonValue::IntervalYM(v) => {
                 self.buf.write_u8(OSON_TYPE_INTERVAL_YM);
-                v.to_buf(&mut self.buf, crate::DB_TYPE_INTERVAL_YM, false);
+                v.to_buf(&mut self.buf, crate::DB_TYPE_INTERVAL_YM, false)
             }
             JsonValue::JsonId(v) => {
                 self.buf.write_u8(OSON_TYPE_ID);
                 self.buf.write_bytes_with_length(v);
+                Ok(())
             }
             JsonValue::Number(v) => {
                 self.buf.write_u8(OSON_TYPE_NUMBER_LENGTH_UINT8);
-                v.to_buf(&mut self.buf, crate::DB_TYPE_NUMBER, true);
+                v.to_buf(&mut self.buf, crate::DB_TYPE_NUMBER, true)
             }
             JsonValue::Raw(v) => {
                 if v.len() < 65536 {
                     self.buf.write_u8(OSON_TYPE_BINARY_LENGTH_UINT16);
-                    self.buf.write_u16be(v.len().try_into().unwrap());
+                    self.buf.write_u16be(v.len().try_into()?);
                 } else {
                     self.buf.write_u8(OSON_TYPE_BINARY_LENGTH_UINT32);
-                    self.buf.write_u32be(v.len().try_into().unwrap());
+                    self.buf.write_u32be(v.len().try_into()?);
                 }
                 self.buf.write_bytes(v);
+                Ok(())
             }
             JsonValue::String(v) => {
                 match v.len() {
                     0..=255 => {
                         self.buf.write_u8(OSON_TYPE_STRING_LENGTH_UINT8);
-                        self.buf.write_u8(v.len().try_into().unwrap());
+                        self.buf.write_u8(v.len().try_into()?);
                     }
                     256..=65535 => {
                         self.buf.write_u8(OSON_TYPE_STRING_LENGTH_UINT16);
-                        self.buf.write_u16be(v.len().try_into().unwrap());
+                        self.buf.write_u16be(v.len().try_into()?);
                     }
                     _ => {
                         self.buf.write_u8(OSON_TYPE_STRING_LENGTH_UINT32);
-                        self.buf.write_u32be(v.len().try_into().unwrap());
+                        self.buf.write_u32be(v.len().try_into()?);
                     }
                 }
                 if !v.is_empty() {
                     self.buf.write_bytes(v.as_bytes());
                 }
+                Ok(())
             }
             JsonValue::Timestamp(v) => {
                 if v.is_utc() {
                     self.buf.write_u8(OSON_TYPE_TIMESTAMP_TZ);
-                    v.to_buf(
-                        &mut self.buf,
-                        crate::DB_TYPE_TIMESTAMP_TZ,
-                        false,
-                    );
+                    v.to_buf(&mut self.buf, crate::DB_TYPE_TIMESTAMP_TZ, false)
                 } else if v.nanoseconds() == 0 {
                     self.buf.write_u8(OSON_TYPE_TIMESTAMP7);
-                    v.to_buf(&mut self.buf, crate::DB_TYPE_DATE, false);
+                    v.to_buf(&mut self.buf, crate::DB_TYPE_DATE, false)
                 } else {
                     self.buf.write_u8(OSON_TYPE_TIMESTAMP);
-                    v.to_buf(&mut self.buf, crate::DB_TYPE_TIMESTAMP, false);
+                    v.to_buf(&mut self.buf, crate::DB_TYPE_TIMESTAMP, false)
                 }
             }
             JsonValue::Vector(v) => {
                 let mut encoded = WriteBuffer::new();
-                v.encode(&mut encoded);
+                v.encode(&mut encoded)?;
                 self.buf.write_u8(OSON_TYPE_EXTENDED);
                 self.buf.write_u8(OSON_TYPE_VECTOR);
-                self.buf.write_u32be(encoded.len().try_into().unwrap());
+                self.buf.write_u32be(encoded.len().try_into()?);
                 self.buf.write_bytes(encoded.get_buf());
+                Ok(())
             }
         }
     }
 
     /// Encodes a JSON object node in the tree segment.
-    fn encode_object(&mut self, map: &HashMap<String, JsonValue>) {
-        self.encode_container_header(OSON_TYPE_OBJECT, map.len());
+    fn encode_object(
+        &mut self,
+        map: &HashMap<String, JsonValue>,
+    ) -> Result<(), Error> {
+        self.encode_container_header(OSON_TYPE_OBJECT, map.len())?;
         for key in map.keys() {
             let field_id = *self.field_id_map.get(key).unwrap();
             match self.field_id_length {
-                1 => self.buf.write_u8(field_id.try_into().unwrap()),
-                2 => self.buf.write_u16be(field_id.try_into().unwrap()),
-                _ => self.buf.write_u32be(field_id.try_into().unwrap()),
+                1 => self.buf.write_u8(field_id.try_into()?),
+                2 => self.buf.write_u16be(field_id.try_into()?),
+                _ => self.buf.write_u32be(field_id.try_into()?),
             }
         }
         let mut offsets_pos = self.buf.reserve_bytes(map.len() * 4);
         let mut offsets: Vec<usize> = Vec::new();
         for value in map.values() {
             offsets.push(self.buf.len());
-            self.encode_node(value);
+            self.encode_node(value)?;
         }
         for offset in offsets {
-            self.buf.write_u32be_at(offset.try_into().unwrap(), offsets_pos);
+            self.buf.write_u32be_at(offset.try_into()?, offsets_pos);
             offsets_pos += 4;
         }
+        Ok(())
     }
 
     /// Creates a new OSON encoder tree segment
@@ -951,8 +975,9 @@ impl ToBuf for JsonValue {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         _write_length: bool,
-    ) {
-        buf.write_qlocator(&OsonEncoder::new().encode(self))
+    ) -> Result<(), Error> {
+        buf.write_qlocator(&OsonEncoder::new().encode(self)?);
+        Ok(())
     }
 }
 
@@ -993,6 +1018,6 @@ impl fmt::Debug for JsonValue {
 }
 
 /// Encodes a JSON value into raw OSON bytes.
-pub(crate) fn encode_oson(value: &JsonValue) -> Vec<u8> {
-    OsonEncoder::new().encode(value).get_buf().to_vec()
+pub(crate) fn encode_oson(value: &JsonValue) -> Result<Vec<u8>, Error> {
+    Ok(OsonEncoder::new().encode(value)?.get_buf().to_vec())
 }

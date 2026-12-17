@@ -154,12 +154,15 @@ pub const DB_ERR_NUM_CANNOT_INSERT_NULL: usize = 1400;
 pub const DB_ERR_NUM_CHECK_CONSTRAINT_VIOLATED: usize = 2290;
 pub const DB_ERR_NUM_CHILD_RECORD_FOUND: usize = 2292;
 pub const DB_ERR_NUM_DBOBJECT_CONSTRAINT_VIOLATED: usize = 21525;
+pub const DB_ERR_NUM_EXCEEDED_IDLE_TIME: usize = 2396;
 pub const DB_ERR_NUM_INVALID_SERVICE_NAME: usize = 12514;
 pub const DB_ERR_NUM_INVALID_SID: usize = 12505;
 pub const DB_ERR_NUM_JSON_SERIALIZER_ERROR: usize = 40479;
 pub const DB_ERR_NUM_NO_DATA_FOUND: usize = 1403;
 pub const DB_ERR_NUM_PARENT_KEY_NOT_FOUND: usize = 2291;
+pub const DB_ERR_NUM_SESSION_KILLED: usize = 28;
 pub const DB_ERR_NUM_SESSION_SHUTDOWN: usize = 12572;
+pub const DB_ERR_NUM_SESSION_TERMINATED: usize = 45;
 pub const DB_ERR_NUM_UNIQUE_CONSTRAINT_VIOLATED: usize = 1;
 pub const DB_ERR_NUM_VALUE_LARGER_THAN_PRECISION: usize = 1438;
 
@@ -202,7 +205,7 @@ pub const TTC_MSG_TYPE_PIGGYBACK: u8 = 17;
 pub const TTC_MSG_TYPE_FLUSH_OUT_BINDS: u8 = 19;
 pub const TTC_MSG_TYPE_BIT_VECTOR: u8 = 21;
 pub const TTC_MSG_TYPE_SERVER_SIDE_PIGGYBACK: u8 = 23;
-pub const _TTC_MSG_TYPE_ONEWAY_FN: u8 = 26;
+pub const TTC_MSG_TYPE_ONEWAY_FN: u8 = 26;
 pub const _TTC_MSG_TYPE_IMPLICIT_RESULTSET: u8 = 27;
 pub const TTC_MSG_TYPE_RENEGOTIATE: u8 = 28;
 pub const TTC_MSG_TYPE_END_OF_RESPONSE: u8 = 29;
@@ -240,7 +243,7 @@ pub const TTC_RPC_SET_END_TO_END_ATTR: u8 = 135;
 pub const TTC_RPC_REEXECUTE: u8 = 4;
 pub const TTC_RPC_REEXECUTE_AND_FETCH: u8 = 78;
 pub const _TTC_RPC_SESSION_GET: u8 = 162;
-pub const _TTC_RPC_SESSION_RELEASE: u8 = 163;
+pub const TTC_RPC_SESSION_RELEASE: u8 = 163;
 pub const TTC_RPC_SESSION_STATE: u8 = 176;
 pub const TTC_RPC_SET_KEY_VALUE: u8 = 154;
 pub const _TTC_RPC_SET_SCHEMA: u8 = 152;
@@ -372,6 +375,13 @@ pub const DURATION_OFFSET: u8 = 60;
 
 // OracleNumber constants
 pub const ORA_NUM_MAX_DIGITS: usize = 40;
+
+// database object flags and extent OID
+pub const TTC_OBJ_NON_NULL_OID: u8 = 0x02;
+pub const TTC_OBJ_HAS_EXTENT_OID: u8 = 0x08;
+pub const TTC_OBJ_TOP_LEVEL: u32 = 0x01;
+pub const TTC_EXTENT_OID: [u8; 16] =
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1];
 
 // other constants
 pub const TTC_CHUNK_SIZE: usize = 32767;

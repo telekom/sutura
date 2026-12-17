@@ -35,6 +35,18 @@ use std::os::unix::io::AsRawFd;
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket;
 
+use std::cmp::min;
+use std::env;
+use std::fs;
+use std::io::Read;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::net::TcpStream;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
+
 use pkcs8::DecodePrivateKey;
 use rustls::ClientConfig as TlsClientConfig;
 use rustls::ClientConnection as TlsClientConnection;
@@ -45,23 +57,14 @@ use rustls::pki_types::PrivateKeyDer;
 use rustls::pki_types::TrustAnchor;
 use rustls::pki_types::pem::PemObject;
 use rustls::sign::CertifiedKey;
-
-use crate::nne;
-use std::cmp::min;
-use std::env;
-use std::fs;
-use std::io::{Read, Write};
-use std::net::SocketAddr;
-use std::net::TcpStream;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
 use crate::config::Address;
 use crate::config::Config;
 use crate::constants;
 use crate::error::Error;
+use crate::error::ErrorKind;
+use crate::nne;
 use crate::packet::Packet;
 
 enum LowLevelTransport {
@@ -70,18 +73,33 @@ enum LowLevelTransport {
 }
 
 impl LowLevelTransport {
+    /// Checks the operation on the socket, and if it it fails, checks the type
+    /// of failure to see if the failure has resulted in a dead connection. In
+    /// that case, make sure the socket is marked empty.
+    fn check_op<T>(
+        socket: &mut Option<Self>,
+        operation: impl FnOnce(&mut Self) -> std::io::Result<T>,
+    ) -> Result<T, Error> {
+        let stream = socket.as_mut().ok_or_else(Error::not_connected)?;
+        operation(stream).map_err(|err| {
+            let out_err: Error = err.into();
+            if matches!(out_err.kind(), ErrorKind::DeadConnection) {
+                *socket = None;
+            }
+            out_err
+        })
+    }
+
     /// Flushes all data to the low level transport.
-    fn flush(&mut self) -> Result<(), Error> {
+    fn flush(&mut self) -> std::io::Result<()> {
         match self {
-            Self::Tcp(s) => Ok(s.flush()?),
-            Self::Tls(s) => Ok(s.flush()?),
+            Self::Tcp(s) => s.flush(),
+            Self::Tls(s) => s.flush(),
         }
     }
 
     /// Returns the read timeout associated with the low level transport.
-    pub(crate) fn get_read_timeout(
-        &self,
-    ) -> Result<Option<std::time::Duration>, Error> {
+    fn get_read_timeout(&self) -> Result<Option<std::time::Duration>, Error> {
         match self {
             Self::Tcp(s) => Ok(s.read_timeout()?),
             Self::Tls(s) => Ok(s.sock.read_timeout()?),
@@ -119,27 +137,26 @@ impl LowLevelTransport {
         Ok(Self::Tls(Box::new(tls_stream)))
     }
 
-    /// Returns the address of the database to which the low level transport
-    /// is connected.
+    /// Returns the address of the database to which the low level transport is
+    /// connected.
     fn peer_addr(&self) -> Result<SocketAddr, Error> {
-        let stream = match self {
-            Self::Tcp(s) => s,
-            Self::Tls(s) => &s.sock,
-        };
-        Ok(stream.peer_addr()?)
+        match self {
+            Self::Tcp(s) => Ok(s.peer_addr()?),
+            Self::Tls(s) => Ok(s.sock.peer_addr()?),
+        }
     }
 
     /// Reads bytes from the low level transport and returns the number of
     /// bytes read.
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
-            Self::Tcp(s) => Ok(s.read(buf)?),
-            Self::Tls(s) => Ok(s.read(buf)?),
+            Self::Tcp(s) => s.read(buf),
+            Self::Tls(s) => s.read(buf),
         }
     }
 
     /// Sets the read and write timeouts for the low level transport.
-    pub(crate) fn set_timeout(
+    fn set_timeout(
         &self,
         duration: Option<std::time::Duration>,
     ) -> Result<(), Error> {
@@ -179,9 +196,10 @@ pub(crate) struct Transport {
     socket_num: String,
     max_packet_size: usize,
     read_buf: Vec<u8>,
+    available_bytes: usize,
+    used_bytes: usize,
     write_buf: Vec<u8>,
-    residual_bytes: usize,
-    last_packet_bytes: usize,
+    opened_buf: Vec<u8>,
     full_packet_size: bool,
     print_packets: bool,
     op_num: usize,
@@ -309,35 +327,48 @@ impl Transport {
     /// database. If insufficient bytes have been read, None is returned which
     /// signals that the caller should wait for some more bytes to be received.
     /// A packet shorter than its header is an error.
-    fn extract_packet(&mut self) -> Result<Option<Packet>, Error> {
-        if self.residual_bytes <= 4 {
+    fn extract_packet(&mut self) -> Result<Option<usize>, Error> {
+        // insufficient bytes to read the packet size
+        if self.available_bytes <= 4 {
             return Ok(None);
         }
-        self.last_packet_bytes = self.get_packet_size();
-        if self.last_packet_bytes < 8 && !self.native_requested {
-            return Err(Error::packet_too_short(self.last_packet_bytes));
+
+        // determine packet size and see if enough bytes are available to read
+        // a full packet
+        let packet_size = if self.full_packet_size {
+            let buf = &self.read_buf[0..4];
+            u32::from_be_bytes(buf.try_into().unwrap()) as usize
+        } else {
+            let buf = &self.read_buf[0..2];
+            u16::from_be_bytes(buf.try_into().unwrap()) as usize
+        };
+        if packet_size < 8 && !self.native_requested {
+            return Err(Error::packet_too_short(packet_size));
         }
-        if self.last_packet_bytes < 8
-            || self.last_packet_bytes > self.max_packet_size
-        {
+        if packet_size < 8 || packet_size > self.max_packet_size {
             return Err(Error::native_encryption_refused(
                 "invalid packet length",
             ));
         }
-        if self.residual_bytes < self.last_packet_bytes {
+        if self.available_bytes < packet_size {
             return Ok(None);
         }
-        self.residual_bytes -= self.last_packet_bytes;
-        let packet_buf = &self.read_buf[0..self.last_packet_bytes];
-        if self.print_packets {
-            self.op_num += 1;
-            let header = self.get_op_header("Receiving packet");
-            print_packet(&header, packet_buf);
-        }
-        let mut packet = Packet::new(packet_buf)?;
+
+        // all of the bytes are available so return the packet size
+        self.used_bytes = packet_size;
+        Ok(Some(packet_size))
+    }
+
+    /// Checks the packet of the given size at the start of the read buffer
+    /// and, on a native-encrypted transport, opens it. Returns whether the
+    /// packet to hand out is in `opened_buf` (the header followed by the
+    /// plaintext) rather than in the read buffer.
+    fn check_and_open_packet(&mut self, size: usize) -> Result<bool, Error> {
+        let packet = Packet::new(&self.read_buf[..size])?;
+        let packet_type = packet.packet_type();
         if self.protection.is_some()
-            && packet.packet_type != constants::PACKET_TYPE_DATA
-            && packet.packet_type != constants::PACKET_TYPE_MARKER
+            && packet_type != constants::PACKET_TYPE_DATA
+            && packet_type != constants::PACKET_TYPE_MARKER
         {
             // The protocol's own marker/break packets (TNS break, interrupt and reset
             // acknowledgements) are never encrypted even on a native-encrypted channel,
@@ -350,12 +381,13 @@ impl Transport {
                 "expected a protected {} or an unprotected {}, got an unprotected {}",
                 packet_type_label(constants::PACKET_TYPE_DATA),
                 packet_type_label(constants::PACKET_TYPE_MARKER),
-                packet_type_label(packet.packet_type),
+                packet_type_label(packet_type),
             )));
         }
-        if packet.packet_type == constants::PACKET_TYPE_DATA {
+        if packet_type == constants::PACKET_TYPE_DATA {
             if let Some(protection) = self.protection.as_mut() {
-                let record_len = packet.buf.len();
+                let record = packet.data();
+                let record_len = record.len();
                 let authenticated = self.authenticated;
                 // `open` fails the same way for plaintext, a tampered record, a replay or a
                 // lost sequence number - the wording below names only what was observed (an
@@ -364,11 +396,10 @@ impl Transport {
                 // session's own authentication state, not the record's shape: a record's bytes
                 // can be forged to look sealed or unsealed either way, but whether this session
                 // has completed authentication is this client's own fact.
-                let packet_flags = packet.packet_flags;
-                let data_flags = packet.data_flags;
-                let plaintext_shaped =
-                    looks_like_plaintext_ttc_error(&packet.buf);
-                let opened = protection.open(&packet.buf);
+                let packet_flags = packet.packet_flags();
+                let data_flags = packet.data_flags();
+                let plaintext_shaped = looks_like_plaintext_ttc_error(record);
+                let opened = protection.open(record);
                 // Trace only shape/metadata that is already visible on the wire unsealed
                 // (lengths and flags) plus the pass/fail outcome - never the sealed or opened
                 // bytes themselves and never any key or keystream material.
@@ -378,7 +409,7 @@ impl Transport {
                      open={}",
                     opened.is_ok(),
                 );
-                packet.buf = opened.map_err(|_| {
+                let plaintext = opened.map_err(|_| {
                     if authenticated {
                         Error::native_encryption_refused(format!(
                             "expected a protected DATA packet, got one that did not authenticate \
@@ -393,26 +424,27 @@ impl Transport {
                         ))
                     }
                 })?;
+                self.opened_buf.clear();
+                self.opened_buf.extend_from_slice(
+                    &self.read_buf[..Packet::header_size(packet_type)],
+                );
+                self.opened_buf.extend_from_slice(&plaintext);
+                return Ok(true);
             }
         } else if self.protection.is_some() {
             log::debug!(
                 "extract_packet: recv {} ({} byte record)",
-                packet_type_label(packet.packet_type),
-                packet.buf.len()
-                    + if packet.packet_type == constants::PACKET_TYPE_DATA {
-                        2
-                    } else {
-                        0
-                    },
+                packet_type_label(packet_type),
+                packet.data().len(),
             );
         }
-        Ok(Some(packet))
+        Ok(false)
     }
 
     /// Returns the op header used when displaying packet data.
     fn get_op_header(&self, op: &str) -> String {
         let formatted_date =
-            chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.6f");
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.6f");
 
         format!(
             "{} {} [op {}] on socket {}",
@@ -420,37 +452,28 @@ impl Transport {
         )
     }
 
-    /// Returns the size of the packet by examining the packet header. The
-    /// first few packets use a 16-bit packet size but once negotiation is
-    /// complete a 32-bit packet size is used.
-    fn get_packet_size(&self) -> usize {
-        if self.full_packet_size {
-            let buf = &self.read_buf[0..4];
-            u32::from_be_bytes(buf.try_into().unwrap()) as usize
-        } else {
-            let buf = &self.read_buf[0..2];
-            u16::from_be_bytes(buf.try_into().unwrap()) as usize
-        }
-    }
-
     /// Attempts to read a packet from the stream, if it is connected. The
     /// number of bytes read is returned.
-    fn read_packet(&mut self) -> Result<usize, Error> {
+    fn read_packet(&mut self) -> Result<(), Error> {
         if let Some(deadline) = self.native_deadline {
             self.negotiation_deadline(deadline)?;
         }
-        let buf = &mut self.read_buf[self.residual_bytes..];
-        self.low_level_transport
-            .as_mut()
-            .ok_or_else(Error::not_connected)
-            .and_then(|t| t.read(buf))
+        let buf = &mut self.read_buf[self.available_bytes..];
+        let num_bytes =
+            LowLevelTransport::check_op(&mut self.low_level_transport, |t| {
+                t.read(buf)
+            })?;
+        if num_bytes == 0 {
+            self.low_level_transport = None;
+            Err(Error::dead_connection())
+        } else {
+            self.available_bytes += num_bytes;
+            Ok(())
+        }
     }
 
     /// Writes a packet to the stream, if the stream is currently connected.
     fn write_packet(&mut self) -> Result<(), Error> {
-        if self.low_level_transport.is_none() {
-            return Err(Error::not_connected());
-        }
         if self.print_packets {
             self.op_num += 1;
             let header = self.get_op_header("Sending packet");
@@ -461,20 +484,18 @@ impl Transport {
             if let Some(deadline) = self.native_deadline {
                 self.negotiation_deadline(deadline)?;
             }
-            let written = match self
-                .low_level_transport
-                .as_mut()
-                .ok_or_else(Error::not_connected)?
-                .write(&self.write_buf[offset..])
-            {
-                Ok(written) => written,
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::Interrupted =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(error.into()),
-            };
+            let data = &self.write_buf[offset..];
+            let written =
+                LowLevelTransport::check_op(&mut self.low_level_transport, |t| {
+                    loop {
+                        match t.write(data) {
+                            Err(error)
+                                if error.kind()
+                                    == std::io::ErrorKind::Interrupted => {}
+                            result => return result,
+                        }
+                    }
+                })?;
             if written == 0 {
                 return Err(Error::dead_connection());
             }
@@ -490,8 +511,9 @@ impl Transport {
         if self.native_requested {
             self.read_buf.zeroize();
             self.write_buf.zeroize();
-            self.residual_bytes = 0;
-            self.last_packet_bytes = 0;
+            self.opened_buf.zeroize();
+            self.available_bytes = 0;
+            self.used_bytes = 0;
         }
         if self.print_packets {
             self.op_num += 1;
@@ -581,16 +603,17 @@ impl Transport {
         loop {
             self.negotiation_deadline(deadline)?;
             let packet = self.receive_packet()?;
-            if packet.packet_type != constants::PACKET_TYPE_DATA
-                || packet.data_flags != 0
-                || packet.buf.is_empty()
-                || packet.buf.len() > nne::MAX_NEGOTIATION - data.len()
+            let record = packet.data();
+            if packet.packet_type() != constants::PACKET_TYPE_DATA
+                || packet.data_flags() != 0
+                || record.is_empty()
+                || record.len() > nne::MAX_NEGOTIATION - data.len()
             {
                 return Err(Error::native_encryption_refused(
                     "invalid negotiation packet",
                 ));
             }
-            data.extend_from_slice(&packet.buf);
+            data.extend_from_slice(record);
             if data.len() >= 6 {
                 let length = nne::frame_length(&data)?;
                 if data.len() > length {
@@ -708,9 +731,10 @@ impl Transport {
             socket_num: String::new(),
             max_packet_size: 0,
             read_buf: Vec::new(),
+            available_bytes: 0,
+            used_bytes: 0,
             write_buf: Vec::new(),
-            residual_bytes: 0,
-            last_packet_bytes: 0,
+            opened_buf: Vec::new(),
             full_packet_size: false,
             print_packets: env::var_os("RSO_DEBUG_PACKETS").is_some(),
             op_num: 0,
@@ -733,33 +757,50 @@ impl Transport {
 
     /// Reads data from the database and returns a single packet, or an error
     /// indicating that the connection is no longer valid.
-    pub(crate) fn receive_packet(&mut self) -> Result<Packet, Error> {
-        let result = self.receive_packet_inner();
-        if result.is_err() && self.native_requested {
-            let _ = self.close();
-        }
-        result
+    pub(crate) fn receive_packet(&mut self) -> Result<Packet<'_>, Error> {
+        let opened = match self.receive_packet_inner() {
+            Ok(opened) => opened,
+            Err(err) => {
+                if self.native_requested {
+                    let _ = self.close();
+                }
+                return Err(err);
+            }
+        };
+        Packet::new(if opened {
+            &self.opened_buf[..]
+        } else {
+            &self.read_buf[..self.used_bytes]
+        })
     }
 
-    fn receive_packet_inner(&mut self) -> Result<Packet, Error> {
-        if self.residual_bytes > 0 && self.last_packet_bytes > 0 {
-            let start_pos = self.last_packet_bytes;
-            let end_pos = self.last_packet_bytes + self.residual_bytes;
-            self.read_buf.copy_within(start_pos..end_pos, 0);
-            self.last_packet_bytes = 0;
+    /// Reads from the database until a full packet is available, checks it
+    /// and, when the transport is native-encrypted, opens it. Returns
+    /// whether the packet to hand out is in `opened_buf`.
+    fn receive_packet_inner(&mut self) -> Result<bool, Error> {
+        if self.available_bytes > 0 && self.used_bytes > 0 {
+            if self.available_bytes > self.used_bytes {
+                self.read_buf
+                    .copy_within(self.used_bytes..self.available_bytes, 0);
+
+                self.available_bytes -= self.used_bytes;
+                self.used_bytes = 0;
+            } else {
+                self.available_bytes = 0;
+            }
+            self.used_bytes = 0;
         }
         loop {
-            if let Some(packet) = self.extract_packet()? {
-                return Ok(packet);
+            if let Some(packet_size) = self.extract_packet()? {
+                if self.print_packets {
+                    self.op_num += 1;
+                    let header = self.get_op_header("Receiving packet");
+                    print_packet(&header, &self.read_buf[0..packet_size]);
+                }
+                return self.check_and_open_packet(packet_size);
             }
-            let num_bytes = self.read_packet()?;
-            if num_bytes == 0 {
-                self.low_level_transport = None;
-                break;
-            }
-            self.residual_bytes += num_bytes;
+            self.read_packet()?;
         }
-        Err(Error::dead_connection())
     }
 
     pub(crate) fn send_packets(
@@ -788,10 +829,7 @@ impl Transport {
         data_flags: u16,
         mut data: &[u8],
     ) -> Result<(), Error> {
-        let mut header_size = 8;
-        if packet_type == constants::PACKET_TYPE_DATA {
-            header_size += 2;
-        }
+        let header_size = Packet::header_size(packet_type);
         let overhead = if packet_type == constants::PACKET_TYPE_DATA {
             self.protection.as_ref().map_or(0, nne::Protection::overhead)
         } else {
@@ -845,10 +883,10 @@ impl Transport {
                 break;
             }
         }
-        self.low_level_transport
-            .as_mut()
-            .ok_or_else(Error::not_connected)
-            .and_then(|t| t.flush())
+        LowLevelTransport::check_op(
+            &mut self.low_level_transport,
+            LowLevelTransport::flush,
+        )
     }
 
     /// Sets the maximum packet size for the transport since it may vary for
@@ -974,13 +1012,15 @@ impl CustomClientCertResolver {
         if let Some(key) = private_key {
             let signing_key =
                 self.provider.key_provider.load_private_key(key)?;
-            self.key = Some(Arc::new(CertifiedKey::new(certs, signing_key)));
-        } else {
-            let root_store: &mut rustls::RootCertStore =
-                self.root_store.as_mut().unwrap();
-            for cert in &certs {
-                root_store.add(cert.clone())?;
-            }
+            self.key =
+                Some(Arc::new(CertifiedKey::new(certs.clone(), signing_key)));
+        }
+
+        // add any certificates found in the file to the root store
+        let root_store: &mut rustls::RootCertStore =
+            self.root_store.as_mut().unwrap();
+        for cert in certs.into_iter() {
+            root_store.add(cert)?;
         }
 
         Ok(())

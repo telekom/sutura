@@ -31,37 +31,43 @@
 use crate::constants;
 use crate::error::Error;
 
-pub(crate) struct Packet {
-    pub(crate) packet_type: u8,
-    pub(crate) packet_flags: u8,
-    pub(crate) data_flags: u16,
-    pub(crate) buf: Vec<u8>,
-}
+pub(crate) struct Packet<'buf>(&'buf [u8]);
 
-impl Packet {
-    /// Returns a boolean indicating if the packet contains the end of response
-    /// marker. When the server sends a renegotiation request, however, the end
-    /// of response marker is not sent so this must be caught separately.
-    pub(crate) fn has_end_of_response(&self) -> bool {
-        if self.packet_type != constants::PACKET_TYPE_DATA
-            || self.data_flags & constants::TTC_DATA_FLAGS_END_OF_RESPONSE != 0
-            || self.data_flags & constants::TTC_DATA_FLAGS_EOF != 0
-            || (self.buf.len() > 1
-                && self.buf[0] == constants::TTC_MSG_TYPE_RENEGOTIATE)
-        {
-            true
-        } else if let Some(last_byte) = self.buf.last() {
-            *last_byte == constants::TTC_MSG_TYPE_END_OF_RESPONSE
+impl<'buf> Packet<'buf> {
+    pub(crate) fn data(&self) -> &'buf [u8] {
+        let header_size = Self::header_size(self.packet_type());
+        &self.0[header_size..]
+    }
+
+    /// Returns the data flags (bytes 9 and 10 of the header for data packets).
+    pub(crate) fn data_flags(&self) -> u16 {
+        if self.packet_type() == constants::PACKET_TYPE_DATA {
+            u16::from_be_bytes(self.0[8..10].try_into().unwrap())
         } else {
-            false
+            0
         }
+    }
+
+    /// Returns whether the packet contains the end of response marker.
+    /// marker is sent for non-data packets, nor for renegotiation packets,
+    /// nor for the case
+    pub(crate) fn has_end_of_response(&self) -> bool {
+        let data = self.data();
+        let data_flags = self.data_flags();
+        self.packet_type() != constants::PACKET_TYPE_DATA
+            || data_flags & constants::TTC_DATA_FLAGS_END_OF_RESPONSE != 0
+            || data_flags & constants::TTC_DATA_FLAGS_EOF != 0
+            || (data.len() == 1
+                && data[0] == constants::TTC_MSG_TYPE_END_OF_RESPONSE)
+            || (data.len() > 1
+                && data[0] == constants::TTC_MSG_TYPE_RENEGOTIATE)
     }
 
     /// Returns a boolean indicating if the packet refers to a marker packet
     /// containing a reset marker type.
     pub(crate) fn has_reset_marker(&self) -> bool {
-        if self.packet_type == constants::PACKET_TYPE_MARKER {
-            self.buf.get(2) == Some(&constants::MARKER_TYPE_RESET)
+        if self.packet_type() == constants::PACKET_TYPE_MARKER {
+            self.0.get(10) == Some(&constants::MARKER_TYPE_RESET)
         } else {
             false
         }
@@ -69,35 +75,42 @@ impl Packet {
 
     /// Returns the size of the header. Data packets are 10 bytes (because they
     /// include the data flags, unlike other packets).
-    pub(crate) fn header_size(&self) -> usize {
-        if self.packet_type == constants::PACKET_TYPE_DATA { 10 } else { 8 }
+    pub(crate) fn header_size(packet_type: u8) -> usize {
+        if packet_type == constants::PACKET_TYPE_DATA { 10 } else { 8 }
     }
 
-    /// Creates a new packet from the supplied buffer. A buffer shorter than
+    /// Returns a new packet from the packet buffer. A buffer shorter than
     /// the smallest possible header is an error. A marker packet's body is
     /// never variable-length - it is always the 3 bytes `[1, 0, marker
     /// type]`, so a marker packet too short to carry its own type byte is
     /// the same protocol violation as a packet shorter than its header, not
     /// a marker this driver can read as "not a reset marker" and either
     /// forward as data or wait past it.
-    pub(crate) fn new(data: &[u8]) -> Result<Packet, Error> {
-        if data.len() < 8 {
-            return Err(Error::packet_too_short(data.len()));
-        }
-        let packet_type = data[4];
-        let packet_flags = data[5];
-        let mut data_flags: u16 = 0;
-        let mut buf = &data[8..];
-        if packet_type == constants::PACKET_TYPE_DATA {
-            if data.len() < 10 {
-                return Err(Error::packet_too_short(data.len()));
+    pub(crate) fn new(bytes: &'buf [u8]) -> Result<Self, Error> {
+        let min_len = match bytes.get(4) {
+            None => usize::MAX,
+            Some(&packet_type) => {
+                Self::header_size(packet_type)
+                    + if packet_type == constants::PACKET_TYPE_MARKER {
+                        3
+                    } else {
+                        0
+                    }
             }
-            data_flags = u16::from_be_bytes(data[8..10].try_into().unwrap());
-            buf = &data[10..];
-        } else if packet_type == constants::PACKET_TYPE_MARKER && buf.len() < 3
-        {
-            return Err(Error::packet_too_short(data.len()));
+        };
+        if bytes.len() < min_len {
+            return Err(Error::packet_too_short(bytes.len()));
         }
-        Ok(Packet { packet_type, packet_flags, data_flags, buf: buf.into() })
+        Ok(Self(bytes))
+    }
+
+    /// Returns the packet type (byte 5 of the header).
+    pub(crate) fn packet_type(&self) -> u8 {
+        self.0[4]
+    }
+
+    /// Returns the packet flags (byte 6 of the header).
+    pub(crate) fn packet_flags(&self) -> u8 {
+        self.0[5]
     }
 }

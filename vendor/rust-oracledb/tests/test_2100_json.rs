@@ -103,7 +103,7 @@ fn validate_obj(json: oracledb::JsonValue) {
             map.get("date_key")
         {
             let expected_value =
-                oracledb::OracleTimestamp::new_date(2026, 2, 28);
+                oracledb::OracleTimestamp::new_date(2026, 2, 28).unwrap();
             assert_eq!(value, &expected_value);
         } else {
             panic!("expected date_key value missing or wrong type");
@@ -114,7 +114,7 @@ fn validate_obj(json: oracledb::JsonValue) {
             map.get("tstamp7_key")
         {
             let expected_value =
-                oracledb::OracleTimestamp::new_date(2026, 3, 1);
+                oracledb::OracleTimestamp::new_date(2026, 3, 1).unwrap();
             assert_eq!(value, &expected_value);
         } else {
             panic!("expected tstamp7_key value missing or wrong type");
@@ -132,7 +132,8 @@ fn validate_obj(json: oracledb::JsonValue) {
                 49,
                 25,
                 125_000_000,
-            );
+            )
+            .unwrap();
             assert_eq!(value, &expected_value);
         } else {
             panic!("expected tstamp_key value missing or wrong type");
@@ -150,7 +151,8 @@ fn validate_obj(json: oracledb::JsonValue) {
                 31,
                 25,
                 745_000_000,
-            );
+            )
+            .unwrap();
             assert_eq!(value, &expected_value);
         } else {
             panic!("expected tstamp_tz_key value missing or wrong type");
@@ -251,8 +253,8 @@ fn test_2100(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         r#"
         select json_object(
             'str_key' value 'str_value',
-            'true_key' value true,
-            'false_key' value false,
+            'true_key' value 'true' format json,
+            'false_key' value 'false' format json,
             'null_key' value null,
             'bfloat_key' value to_binary_float(12.625),
             'bdouble_key' value to_binary_double(25.25),
@@ -269,7 +271,7 @@ fn test_2100(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             'string_u8_key' value rpad('A', 64, 'A'),
             'string_u16_key' value rpad('A', 500, 'A')
             returning json
-        )
+        ) from dual
         "#,
         &[],
     )?;
@@ -300,7 +302,7 @@ fn test_2101(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
                 'b_key' value 'value 3'
             )
             returning json
-        )
+        ) from dual
         "#,
         &[],
     )?;
@@ -329,12 +331,12 @@ fn test_2102(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     );
     let str_value = String::from("str_value");
     map.insert("str_key".to_string(), oracledb::JsonValue::String(str_value));
-    let date_value = oracledb::OracleTimestamp::new_date(2026, 2, 28);
+    let date_value = oracledb::OracleTimestamp::new_date(2026, 2, 28)?;
     map.insert(
         "date_key".to_string(),
         oracledb::JsonValue::Timestamp(date_value),
     );
-    let tstamp7_value = oracledb::OracleTimestamp::new_date(2026, 3, 1);
+    let tstamp7_value = oracledb::OracleTimestamp::new_date(2026, 3, 1)?;
     map.insert(
         "tstamp7_key".to_string(),
         oracledb::JsonValue::Timestamp(tstamp7_value),
@@ -347,7 +349,7 @@ fn test_2102(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         49,
         25,
         125_000_000,
-    );
+    )?;
     map.insert(
         "tstamp_key".to_string(),
         oracledb::JsonValue::Timestamp(tstamp_value),
@@ -360,7 +362,7 @@ fn test_2102(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         31,
         25,
         745_000_000,
-    );
+    )?;
     map.insert(
         "tstamp_tz_key".to_string(),
         oracledb::JsonValue::Timestamp(tstamp_tz_value),
@@ -428,7 +430,7 @@ fn test_2103(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
 #[rstest]
 /// test fetching JSON object with vector type
 fn test_2104(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
-    if common::skip_unless_native_json_supported(&conn) {
+    if common::skip_unless_vectors_supported(&conn) {
         return Ok(());
     }
     let expected: Vec<f32> = vec![1.0, 2.0];
@@ -442,7 +444,7 @@ fn test_2104(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             select json_object(
                 'vector' value vector('{}', {}, float32)
                 returning json
-            )
+            ) from dual
             "#,
             vec_str,
             expected.len()
@@ -457,7 +459,7 @@ fn test_2104(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
 #[rstest]
 /// test binding vector in JSON
 fn test_2105(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
-    if common::skip_unless_native_json_supported(&conn) {
+    if common::skip_unless_vectors_supported(&conn) {
         return Ok(());
     }
     let expected = [1.0, 2.0];
@@ -496,7 +498,7 @@ fn test_2107(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     }
     let cursor = conn.query(
         r#"
-        select json_object('metadata' value true returning json) as json_col
+        select json_object('metadata' value 'true' returning json) as json_col
         from dual
         "#,
         &[],
@@ -519,7 +521,7 @@ fn test_2108(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             'items' value json_array(
                 json_object('id' value 1, 'name' value 'alpha'),
                 json_object('id' value 2, 'name' value null,
-                            'active' value true)
+                            'active' value 'true' format json)
                 returning json
             ),
             'count' value 2,

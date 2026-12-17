@@ -345,10 +345,7 @@ mod dial {
         let refused = oracledb::connect(token_login(listener.port(), &certificate.pem()))
             .map(drop)
             .expect_err("a redirect to a plaintext address is refused");
-        assert!(
-            matches!(refused.kind(), oracledb::ErrorKind::ExternalAuthRequiresTcps),
-            "{refused:?}"
-        );
+        assert!(matches!(refused.kind(), oracledb::ErrorKind::AuthRequiresTcps), "{refused:?}");
         assert!(
             !listener.target_was_dialled(Duration::from_secs(2)),
             "the plaintext address the redirect named was dialled"
