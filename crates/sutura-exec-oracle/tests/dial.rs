@@ -198,7 +198,7 @@ mod dial {
         body.extend([0; 12]);
         body.push(0x10);
         let cause = answered_with(2, body);
-        assert!(cause.contains("native network encryption"), "{cause}");
+        assert!(cause.to_lowercase().contains("native network encryption"), "{cause}");
     }
 
     /// A connect to `port` inside `catch_unwind`, so a cell asserts on a connect that does not
