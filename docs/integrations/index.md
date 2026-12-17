@@ -73,7 +73,7 @@ The catalog reads from a metadata platform over its API.
     <span class="sutura-badge">Experimental</span>
     <span class="sutura-badge">Catalog · multi-player governance</span>
 
-    Read data products, contracts, semantic concepts and Ossie metrics from an Entropy Data marketplace.
+    Read data products, contracts, semantic concepts and certified metrics from an Entropy Data marketplace.
 
     [:octicons-arrow-right-24: Entropy Data](catalogs/entropy.md)
 

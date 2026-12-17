@@ -11,19 +11,19 @@ a page here. [Inbound identity](integrations/identity.md) describes how sutura v
 
 ## Catalogs
 
-| Catalog                                                | `kind`                  | Supplies                                      |
-| ------------------------------------------------------ | ----------------------- | --------------------------------------------- |
-| [Markdown catalog](integrations/catalogs/markdown.md)  | `markdown`              | Everything: models, joins, metrics, knowledge |
-| [DataHub](integrations/catalogs/datahub.md)            | `datahub`               | Models, descriptions, joins, metrics          |
-| [OKF](integrations/catalogs/okf.md)                    | `okf`                   | Tables and descriptions                       |
-| [Data Contract](integrations/catalogs/datacontract.md) | `datacontract`          | Tables, types, descriptions, joins            |
-| [OpenMetadata](integrations/catalogs/openmetadata.md)  | `openmetadata`          | Tables, types, descriptions, joins            |
-| [RDBMS dictionary](integrations/catalogs/rdbms.md)     | `rdbms`                 | Tables, types, descriptions                   |
-| [Cube](integrations/data-systems/cube.md#catalog)      | `cube`                  | Models, types, descriptions                   |
-| [Foundry](integrations/catalogs/foundry.md)            | `foundry`               | Experimental: models, types, joins            |
-| [OpenAPI](integrations/catalogs/openapi.md)            | `openapi`               | Experimental: tables, types, joins            |
-| [Entropy Data](integrations/catalogs/entropy.md)       | `entropy`               | Experimental: models, joins, metrics          |
-| [Wren](integrations/catalogs/wren.md)                  | none: an import command | A markdown catalog to review                  |
+| Catalog                                                | `kind`                  | Supplies                                                  |
+| ------------------------------------------------------ | ----------------------- | --------------------------------------------------------- |
+| [Markdown catalog](integrations/catalogs/markdown.md)  | `markdown`              | Everything: models, joins, metrics, knowledge             |
+| [DataHub](integrations/catalogs/datahub.md)            | `datahub`               | Models, descriptions, joins, metrics                      |
+| [OKF](integrations/catalogs/okf.md)                    | `okf`                   | Tables and descriptions                                   |
+| [Data Contract](integrations/catalogs/datacontract.md) | `datacontract`          | Tables, types, descriptions, joins                        |
+| [OpenMetadata](integrations/catalogs/openmetadata.md)  | `openmetadata`          | Tables, types, descriptions, joins                        |
+| [RDBMS dictionary](integrations/catalogs/rdbms.md)     | `rdbms`                 | Tables, types, descriptions                               |
+| [Cube](integrations/data-systems/cube.md#catalog)      | `cube`                  | Models, types, descriptions                               |
+| [Foundry](integrations/catalogs/foundry.md)            | `foundry`               | Experimental: models, types, joins                        |
+| [OpenAPI](integrations/catalogs/openapi.md)            | `openapi`               | Experimental: tables, types, joins                        |
+| [Entropy Data](integrations/catalogs/entropy.md)       | `entropy`               | Experimental: models, types, descriptions, joins, metrics |
+| [Wren](integrations/catalogs/wren.md)                  | none: an import command | A markdown catalog to review                              |
 
 A catalog that supplies part of the model declares the rest as absent. A catalog without metrics
 answers no certified question. A deployment may declare catalogs of more than one `kind` at once;
