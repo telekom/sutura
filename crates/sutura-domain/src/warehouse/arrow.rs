@@ -584,10 +584,8 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
         // to another adapter's `1`.
         DataType::Boolean => Ok(Value::Integer(i64::from(array.as_boolean().value(row)))),
         DataType::Decimal128(_, 0) => {
-            let text = array
-                .as_primitive::<arrow_array::types::Decimal128Type>()
-                .value_as_string(row);
-            Ok(text.parse::<i64>().map_or_else(|_| Value::Text(text), Value::Integer))
+            let array = array.as_primitive::<arrow_array::types::Decimal128Type>();
+            Ok(i64::try_from(array.value(row)).map_or_else(|_| Value::Text(array.value_as_string(row)), Value::Integer))
         }
         DataType::Decimal128(..) => Ok(Value::Text(
             array
@@ -595,10 +593,12 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
                 .value_as_string(row),
         )),
         DataType::Decimal256(_, 0) => {
-            let text = array
-                .as_primitive::<arrow_array::types::Decimal256Type>()
-                .value_as_string(row);
-            Ok(text.parse::<i64>().map_or_else(|_| Value::Text(text), Value::Integer))
+            let array = array.as_primitive::<arrow_array::types::Decimal256Type>();
+            Ok(array
+                .value(row)
+                .to_i128()
+                .and_then(|whole| i64::try_from(whole).ok())
+                .map_or_else(|| Value::Text(array.value_as_string(row)), Value::Integer))
         }
         DataType::Decimal256(..) => Ok(Value::Text(
             array
