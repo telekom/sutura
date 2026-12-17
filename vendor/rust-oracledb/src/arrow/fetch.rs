@@ -123,8 +123,8 @@ pub struct ArrowBatchReader<'params> {
 /// Whether the batch being closed may skip snapshotting its last cell.
 /// Oracle sends a "same as the previous row" marker as the first cell of the
 /// next batch, so a batch that is followed by more rows must keep its last
-/// cell. An empty builder has no cell to keep, and `Column::flush` only
-/// snapshots a non-empty one.
+/// cell. An empty builder has no cell to keep, and `Column::flush(false)`
+/// assumes a non-empty builder, so an empty one must be flushed as final.
 fn is_final_batch(all_data_consumed: bool, pending_rows: usize) -> bool {
     all_data_consumed || pending_rows == 0
 }
