@@ -646,38 +646,111 @@ mod tests {
         });
     }
 
-    // What holds the narrowing: a page a QA entry point names is that suite's input and belongs in
-    // its `paths`, so a `nix/` file naming a page only Rust tests read is a suite the diff above would
-    // skip. LIMIT: this reads the text of `nix/` only. A suite that runs a test binary unfiltered, or
-    // reaches a page through a path built at run time, escapes it; so does a reference in `flake.nix`.
+    // A page at a path boundary on a line, whatever precedes it (`../docs/x.md`, `${self}/docs/x.md`,
+    // `"$root/docs/x.md"`), by its path or by its bare name (`${docs}/x.md`). A longer name, such as
+    // `docs/x.mdx` or `observing.md`, is not it.
+    fn names_page(line: &str, page: &str) -> bool {
+        let name_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        let bare = page.rsplit('/').next().unwrap_or(page);
+        [page, bare].into_iter().any(|needle| {
+            line.match_indices(needle).any(|(at, _)| {
+                let before = line.get(..at).and_then(|head| head.chars().next_back());
+                let after = line
+                    .get(at.saturating_add(needle.len())..)
+                    .and_then(|tail| tail.chars().next());
+                !before.is_some_and(name_char) && !after.is_some_and(name_char)
+            })
+        })
+    }
+
     #[test]
-    fn every_nix_entry_point_leaves_a_test_read_page_alone() {
+    fn a_page_is_named_wherever_a_path_to_it_is_spelled() {
+        let page = "docs/serving.md";
+        for line in [
+            "page = ../docs/serving.md;",
+            "cat ${self}/docs/serving.md",
+            "cat \"$root/docs/serving.md\"",
+            "see docs/serving.md.",
+            "cat ${docs}/serving.md",
+            "pages=(docs/serving.md docs/other.md)",
+        ] {
+            assert!(names_page(line, page), "{line}");
+        }
+        for line in [
+            "cat docs/serving.mdx",
+            "cat observing.md",
+            "cat docs/serving-behind-a-gateway.md",
+            "docs/serving",
+        ] {
+            assert!(!names_page(line, page), "{line}");
+        }
+    }
+
+    // What holds the narrowing: a page a QA entry point names is that suite's input and belongs in its
+    // `paths`, so a file that runs a suite and names a page only Rust tests read is a suite the diff above
+    // would skip. Scanned: every file under `nix/` and `.github/`, `flake.nix`, `justfile` and the manifest,
+    // comment-only lines excepted.
+    //
+    // LIMITS, said plainly. It reads text. It cannot see a path assembled at run time (`"$dir/$name"`), a
+    // spelling split across tokens, or a page a Rust test opens through a computed path: a suite that runs
+    // a test binary UNFILTERED, or whose name filter reaches such a test, escapes it. That last case is held
+    // only by each suite's own named cells (`nix/ci-suite.sh`, the `*-cells.sh` scripts), read by hand when
+    // this was written, not by this test.
+    #[test]
+    fn every_qa_entry_point_leaves_a_test_read_page_alone() {
+        // A message that names a page and reads nothing.
+        const ALLOWED: [(&str, &str); 1] = [(
+            ".github/workflows/cross-link.yml",
+            "which is NOT docs/getting-started.md's --release link",
+        )];
         let root = crate::repo::root().expect("repository root");
+        let pages = super::super::test_read_pages();
+        assert!(pages.len() >= 4, "the rust row lists no test-read pages: {pages:?}");
         let mut seen = 0_usize;
         let mut named = Vec::new();
-        let census = crate::repo::collect_files(&root, &root.join("nix"), &["nix", "sh", "py", "just"]);
-        let inspected = census.inspect(
-            &[],
-            |_| true,
-            |rel, bytes| {
-                seen += 1;
-                let text = String::from_utf8_lossy(bytes);
-                for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))) {
-                    let word = word.trim_end_matches('.');
-                    if super::super::read_by_rust_tests_only(word) {
-                        named.push(format!("{word} in {rel}"));
+        let mut scan = |rel: &str, text: &str| {
+            seen += 1;
+            for line in text.lines().filter(|line| !line.trim_start().starts_with('#')) {
+                for page in &pages {
+                    if names_page(line, page) && !ALLOWED.iter().any(|(file, said)| *file == rel && line.contains(said)) {
+                        named.push(format!("{page} in {rel}: {}", line.trim()));
                     }
                 }
-            },
-        );
-        if let Err(refusal) = inspected {
-            panic!("{}", refusal.describe());
+            }
+        };
+        let extensions = ["nix", "sh", "py", "just", "json", "yaml", "yml", "toml", "sql"];
+        for dir in ["nix", ".github"] {
+            let inspected = crate::repo::collect_files(&root, &root.join(dir), &extensions).inspect(
+                &[],
+                |_| true,
+                |rel, bytes| {
+                    scan(rel, &String::from_utf8_lossy(bytes));
+                },
+            );
+            if let Err(refusal) = inspected {
+                panic!("{}", refusal.describe());
+            }
         }
-        assert!(seen > 20, "the scan reached {seen} file(s) under nix/ - it is broken");
+        for file in ["flake.nix", "justfile", "devco/ci-suites.json"] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|cause| panic!("read {file}: {cause}"));
+            scan(file, &text);
+        }
+        assert!(seen > 100, "the scan reached {seen} file(s) - it is broken");
         assert!(
             named.is_empty(),
-            "a QA entry point names a page selection ignores - add it to that suite's `paths`: {named:?}"
+            "a QA entry point names a page selection ignores - add it to that suite's `paths`: {named:#?}"
         );
+    }
+
+    // An empty diff is not "only pages": no changed path is evidence of nothing, and it runs everything.
+    #[test]
+    fn an_empty_diff_selects_every_suite() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            assert!(affected_suites(&suites, &[], &"0".repeat(40), &metadata).is_none());
+        });
     }
 
     // `ci.yml`'s `causality:` job gates on `needs.classify.outputs.rust == 'true'`, and
