@@ -120,6 +120,15 @@ pub struct ArrowBatchReader<'params> {
     end_of_fetch: bool,
 }
 
+/// Whether the batch being closed may skip snapshotting its last cell.
+/// Oracle sends a "same as the previous row" marker as the first cell of the
+/// next batch, so a batch that is followed by more rows must keep its last
+/// cell. An empty builder has no cell to keep, and `Column::flush` only
+/// snapshots a non-empty one.
+fn is_final_batch(all_data_consumed: bool, pending_rows: usize) -> bool {
+    all_data_consumed || pending_rows == 0
+}
+
 impl<'params> ArrowBatchReader<'params> {
     /// Discards any remaining data that is to be fetched.
     fn discard_data(&mut self) {
@@ -177,7 +186,11 @@ impl<'params> ArrowBatchReader<'params> {
                 self.end_of_fetch = response.is_end_of_fetch();
             }
         }
-        self.row_sink.get_final_batch()
+        let is_final = is_final_batch(
+            self.param_index == self.params.num_rows() && self.end_of_fetch,
+            self.row_sink.pending_row_count(),
+        );
+        self.row_sink.create_batch(is_final)
     }
 
     /// Returns whether any more batches remain. This is true if there are
@@ -522,11 +535,6 @@ impl ArrowRowSink {
     /// Returns the metadata for the columns being fetched.
     pub(crate) fn get_metadata(&self) -> &[Metadata] {
         self.core.get_metadata()
-    }
-
-    /// Returns the final batch.
-    fn get_final_batch(&mut self) -> Result<RecordBatch, Error> {
-        self.create_batch(true)
     }
 
     /// Creates a new Arrow row sink.
@@ -1260,10 +1268,63 @@ fn snapshot_primitive<T: ArrowPrimitiveType>(
 
 #[cfg(test)]
 mod tests {
+    use arrow_array::Int64Array;
     use arrow_schema::DataType;
+    use arrow_schema::Field;
 
+    use super::ArrowValue;
+    use super::Column;
+    use super::ColumnBuilder;
     use super::default_type;
+    use super::is_final_batch;
     use crate::metadata::Metadata;
+    use crate::wire_value::WireValue;
+
+    fn int64_column() -> Column {
+        let metadata = Metadata::new_scalar("N", crate::DB_TYPE_NUMBER, 0);
+        let field = std::sync::Arc::new(Field::new("N", DataType::Int64, true));
+        Column::new(field, metadata).unwrap()
+    }
+
+    fn push(column: &mut Column, value: i64) {
+        let ColumnBuilder::Int64(builder) = &mut column.builder else {
+            unreachable!("the column was built as Int64");
+        };
+        builder.append_value(value);
+    }
+
+    /// A batch cut while more rows follow must keep its last cell, so that
+    /// the duplicate-previous marker opening the next batch resolves to it.
+    #[test]
+    fn a_duplicate_marker_resolves_across_a_non_final_flush() {
+        let mut column = int64_column();
+        push(&mut column, 7);
+        let first = column.flush(false);
+        assert_eq!(first.len(), 1);
+        column.append_value(WireValue::Duplicated).unwrap();
+        let second = column.flush(true);
+        let second = second.as_any().downcast_ref::<Int64Array>().unwrap();
+        assert_eq!(second.values(), &[7]);
+    }
+
+    /// A final flush keeps nothing, so a duplicate marker after it has no
+    /// prior cell: why a batch cut before the end of the data is not final.
+    #[test]
+    fn a_duplicate_marker_after_a_final_flush_has_no_prior_cell() {
+        let mut column = int64_column();
+        push(&mut column, 7);
+        column.flush(true);
+        assert!(matches!(column.last_value, ArrowValue::Empty));
+        assert!(column.append_value(WireValue::Duplicated).is_err());
+    }
+
+    #[test]
+    fn only_the_last_or_an_empty_batch_is_final() {
+        assert!(is_final_batch(true, 3));
+        assert!(is_final_batch(true, 0));
+        assert!(is_final_batch(false, 0));
+        assert!(!is_final_batch(false, 3));
+    }
 
     /// A `NUMBER` with no fixed precision is exact decimal text when
     /// [StatementBuilder::exact_number_text()](crate::StatementBuilder::exact_number_text)
