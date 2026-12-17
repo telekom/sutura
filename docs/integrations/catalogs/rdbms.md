@@ -220,13 +220,13 @@ declaration order.
 
 `precedence` is an optional integer on each catalog entry. Left unset, it defaults by kind:
 
-| Kind                              | Default weight |
-| --------------------------------- | -------------- |
-| `markdown`                        | 0 (lowest)     |
-| `okf`, `datacontract`             | 10             |
-| `rdbms`                           | 20             |
-| `openapi`                         | 30             |
-| `datahub`, `openmetadata`, `cube` | 40 (highest)   |
+| Kind                                                    | Default weight |
+| ------------------------------------------------------- | -------------- |
+| `markdown`                                              | 0 (lowest)     |
+| `okf`, `datacontract`                                   | 10             |
+| `rdbms`                                                 | 20             |
+| `openapi`                                               | 30             |
+| `datahub`, `openmetadata`, `cube`, `entropy`, `foundry` | 40 (highest)   |
 
 A live service-backed catalog outranks a document catalog by default, which in turn outranks the
 `markdown` fallback. This means an existing single-kind deployment is unaffected: today's

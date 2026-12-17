@@ -66,6 +66,16 @@ The catalog reads from a metadata platform over its API.
     Read tables, columns and joins from any metadata API that an OpenAPI document describes.
 
     [:octicons-arrow-right-24: OpenAPI](catalogs/openapi.md)
+-   :material-storefront-outline:{ .lg .middle } __Entropy Data__
+
+    ---
+
+    <span class="sutura-badge">Experimental</span>
+    <span class="sutura-badge">Catalog · multi-player governance</span>
+
+    Read data products, contracts, semantic concepts and Ossie metrics from an Entropy Data marketplace.
+
+    [:octicons-arrow-right-24: Entropy Data](catalogs/entropy.md)
 
 </div>
 
