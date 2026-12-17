@@ -318,12 +318,24 @@ fn a_docs_only_diff_selects_no_category() {
     let docs = super::tests::selected(&["README.md", "docs/adr/0001-x.md"]);
     assert!(!docs.core, "a docs-only diff is not core: {docs:?}");
     assert!(docs.selected.is_empty(), "a docs-only diff selects nothing: {docs:?}");
-    for page in [
-        "crates/sutura-cli/README.md",
-        "docs/serving.md",
-        "vendor/rust-oracledb/doc/arrow.md",
-    ] {
+    for page in ["crates/sutura-cli/README.md", "vendor/rust-oracledb/doc/arrow.md"] {
         let cats = super::tests::selected(&["README.md", page]);
         assert!(cats.core, "{page} is read by a build or a test: {cats:?}");
+    }
+}
+
+/// A page only a Rust test opens is in the `rust` area, which keeps the Rust tests selected, and no
+/// category's input: the four of them used to fall open to `core` and run every QA suite.
+#[test]
+fn a_page_only_a_rust_test_reads_selects_no_category() {
+    for page in [
+        "docs/serving.md",
+        "docs/serving-behind-a-gateway.md",
+        "docs/getting-started.md",
+        "docs/examples/single-player.md",
+    ] {
+        let cats = super::tests::selected(&[page]);
+        assert!(!cats.core && cats.selected.is_empty(), "{page}: {cats:?}");
+        assert!(crate::changes::classify(&[String::from(page)]).needs("rust"), "{page}");
     }
 }

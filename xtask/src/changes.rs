@@ -165,6 +165,17 @@ pub(crate) fn is_docs_only(path: &str) -> bool {
     !one.run_all && one.areas.is_empty() && !one.docs_only.is_empty()
 }
 
+/// A page under `docs/` that only a Rust test opens, which is why `areas::AREAS`'s `rust` row lists it.
+///
+/// It is an input of `checks.nextest`, so it selects `rust`, but it is no input of any QA suite: the
+/// suites run their own named cells and nix checks, and `every_nix_entry_point_leaves_a_test_read_page_alone`
+/// reads those for a page. Without this the page fell through to "matches no category" and every QA suite ran.
+/// A suite that does read a page names it in its `paths` in `devco/ci-suites.json` and is selected by that.
+pub(crate) fn read_by_rust_tests_only(path: &str) -> bool {
+    let one = classify(&[String::from(path)]);
+    path.starts_with("docs/") && !one.run_all && one.areas.contains("rust")
+}
+
 /// Pull in every area that depends on one already matched, until it settles. Iterative
 /// rather than recursive so a future cycle in the table cannot blow the stack.
 fn apply_consumers(result: &mut Classification) {

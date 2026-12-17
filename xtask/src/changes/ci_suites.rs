@@ -118,27 +118,43 @@ fn affected_crates(metadata: &Metadata, paths: &[String]) -> Option<BTreeSet<Str
 
 // None means shared code changed or the affected set could not be established.
 fn affected_suites<'a>(suites: &'a [Suite], paths: &[String], base: &str, metadata: &Metadata) -> Option<Vec<&'a Suite>> {
-    let areas = classify(paths);
-    let categories = affected::derive(paths, Some(base));
     let known: BTreeSet<&str> = metadata.packages.iter().map(|p| p.name.as_str()).collect();
     let complete = suites
         .iter()
         .flat_map(|suite| suite.crates.iter())
         .all(|name| known.contains(name.as_str()));
-    if areas.needs("nix") || areas.run_all || categories.core || !complete {
+    if !complete {
         return None;
     }
-    let crates = affected_crates(metadata, paths)?;
+    let names_path = |suite: &Suite| {
+        suite
+            .paths
+            .iter()
+            .any(|pattern| paths.iter().any(|path| repo::matches(pattern, path)))
+    };
+    // A page only a Rust test reads decides no area, category or crate for a QA suite; a suite that
+    // reads one names it in `paths`. An empty diff is not "only pages": it fails open below.
+    let rest: Vec<String> = paths
+        .iter()
+        .filter(|path| !super::read_by_rust_tests_only(path))
+        .cloned()
+        .collect();
+    if rest.is_empty() && !paths.is_empty() {
+        return Some(suites.iter().filter(|suite| names_path(suite)).collect());
+    }
+    let areas = classify(&rest);
+    let categories = affected::derive(&rest, Some(base));
+    if areas.needs("nix") || areas.run_all || categories.core {
+        return None;
+    }
+    let crates = affected_crates(metadata, &rest)?;
     Some(
         suites
             .iter()
             .filter(|suite| {
                 suite.areas.iter().any(|area| areas.needs(area))
                     || suite.categories.iter().any(|category| categories.needs(category))
-                    || suite
-                        .paths
-                        .iter()
-                        .any(|pattern| paths.iter().any(|path| repo::matches(pattern, path)))
+                    || names_path(suite)
                     || suite.crates.iter().any(|name| crates.contains(name))
             })
             .collect(),
@@ -578,6 +594,90 @@ mod tests {
                 assert!(!ids.contains(oracle_suite), "{oracle_suite} selected by {ids:?}");
             }
         });
+    }
+
+    // The four pages `areas::AREAS`'s `rust` row lists for a Rust test that opens them. None is an
+    // input of a QA suite, so a diff that touches only them ran all of them
+    // (`rust` -> `build` selected `cross-link`, "matches no category" selected the rest).
+    const TEST_READ_PAGES: [&str; 4] = [
+        "docs/serving.md",
+        "docs/serving-behind-a-gateway.md",
+        "docs/getting-started.md",
+        "docs/examples/single-player.md",
+    ];
+
+    #[test]
+    fn a_page_only_a_rust_test_reads_selects_no_qa_suite() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            for page in TEST_READ_PAGES {
+                assert!(super::super::read_by_rust_tests_only(page), "{page}");
+                for paths in [vec![String::from(page)], vec![String::from(page), String::from("README.md")]] {
+                    let selected = affected_suites(&suites, &paths, &base, &metadata)
+                        .unwrap_or_else(|| panic!("{paths:?} is a computable plan"));
+                    let ids: Vec<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
+                    assert!(ids.is_empty(), "{paths:?} selected {ids:?}");
+                }
+            }
+        });
+    }
+
+    // A page beside code narrows nothing and widens nothing: the code alone decides the suites.
+    #[test]
+    fn a_test_read_page_beside_a_datahub_change_selects_what_the_change_selects() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            let ids_of = |paths: &[&str]| {
+                let paths: Vec<String> = paths.iter().map(|path| String::from(*path)).collect();
+                affected_suites(&suites, &paths, &base, &metadata)
+                    .expect("a datahub-only change is a computable plan")
+                    .iter()
+                    .map(|suite| suite.id.clone())
+                    .collect::<BTreeSet<_>>()
+            };
+            let code = "crates/sutura-catalog-datahub/src/lib.rs";
+            assert_eq!(ids_of(&[code, "docs/serving.md"]), ids_of(&[code]));
+        });
+    }
+
+    // What holds the narrowing: a page a QA entry point names is that suite's input and belongs in
+    // its `paths`, so a `nix/` file naming a page only Rust tests read is a suite the diff above would
+    // skip. LIMIT: this reads the text of `nix/` only. A suite that runs a test binary unfiltered, or
+    // reaches a page through a path built at run time, escapes it; so does a reference in `flake.nix`.
+    #[test]
+    fn every_nix_entry_point_leaves_a_test_read_page_alone() {
+        let root = crate::repo::root().expect("repository root");
+        let mut seen = 0_usize;
+        let mut named = Vec::new();
+        let census = crate::repo::collect_files(&root, &root.join("nix"), &["nix", "sh", "py", "just"]);
+        let inspected = census.inspect(
+            &[],
+            |_| true,
+            |rel, bytes| {
+                seen += 1;
+                let text = String::from_utf8_lossy(bytes);
+                for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))) {
+                    let word = word.trim_end_matches('.');
+                    if super::super::read_by_rust_tests_only(word) {
+                        named.push(format!("{word} in {rel}"));
+                    }
+                }
+            },
+        );
+        if let Err(refusal) = inspected {
+            panic!("{}", refusal.describe());
+        }
+        assert!(seen > 20, "the scan reached {seen} file(s) under nix/ - it is broken");
+        assert!(
+            named.is_empty(),
+            "a QA entry point names a page selection ignores - add it to that suite's `paths`: {named:?}"
+        );
     }
 
     // `ci.yml`'s `causality:` job gates on `needs.classify.outputs.rust == 'true'`, and

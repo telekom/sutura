@@ -270,7 +270,10 @@ fn select(paths: &[String], declared: Option<&BTreeSet<String>>, locks: Option<&
             selected.insert(format!("catalog_{tail}"));
         } else if let Some(category) = declared.and_then(|declared| derived_category(path, declared)) {
             selected.insert(category);
-        } else if crate::changes::is_docs_only(path) || repo::matches_any(TOOLING_ONLY_PATHS, path) {
+        } else if crate::changes::is_docs_only(path)
+            || crate::changes::read_by_rust_tests_only(path)
+            || repo::matches_any(TOOLING_ONLY_PATHS, path)
+        {
             reasons.push(format!("{path} selects no category"));
         } else {
             core = true;
