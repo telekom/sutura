@@ -1753,6 +1753,56 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: bash nix/wait-for-release.sh
 
+  # STOPS A PULL REQUEST RUN ONCE A FAST REQUIRED GATE HAS FAILED. The run is red anyway -
+  # `ci-aggregate` requires every one of these - and 38 of the last 40 failed pull request runs
+  # went on to spend a mean of 102 runner-minutes on QA suites and cross/link legs. The edge that
+  # would do it for free, QA `needs` the fast gates, was measured and rejected: it adds the
+  # `causality` (7.7 min) and `identity-classify` (5.5 min) wall time to EVERY green run to save a
+  # failing run's tail.
+  #
+  # IT WAITS FOR EVERY FAST GATE, `pr-cache` AND `crap-comment` rather than firing on the first red.
+  # A cancel kills a job still running and skips one that has not started (`!cancelled()`), and
+  # both of those jobs are meant to survive a red `ci` (see their own comments), so cancelling
+  # earlier would undo that. The wait costs about the gap between the first failure (p50 8.7 min)
+  # and `ci` finishing (p50 10.1 min).
+  #
+  # `failure` ONLY. A skipped or cancelled gate is not a verdict, and acting on one would hide a
+  # QA result behind a gate that never ran. Pull request only: a queue failure removes the entry
+  # and its QA verdict is useful there, and a push to main has nothing to supersede.
+  #
+  # It does not decide the verdict. `ci-aggregate` reads the failed gate itself and names it, and
+  # its own `if:` runs it after this cancel; a run cancelled by this job is therefore RED on the
+  # real cause, never green-by-cancel and never red on a cancelled QA suite. Limit: if
+  # `ci-aggregate` is already running when the cancel lands it is cancelled too, which blocks the
+  # merge just the same but names no cause - hence the check below, and it narrows that window
+  # rather than closing it.
+  #
+  # Same-repository, non-Dependabot pull requests only: the token of a fork or Dependabot run is
+  # read-only, so the cancel would fail rather than be denied.
+  cancel-on-fast-gate-failure:
+    needs: [ci, identity-classify, causality, postgres-linked-driver, shipped-features, pr-cache, crap-comment]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && (needs.ci.result == 'failure' || needs.identity-classify.result == 'failure' || needs.causality.result == 'failure' || needs.postgres-linked-driver.result == 'failure' || needs.shipped-features.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write # cancel this run
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -eu
+          started="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name == "ci-aggregate" and .status != "queued" and .status != "waiting" and .status != "pending") | .status')"
+          if [ -n "$started" ]; then
+            echo "ci-aggregate already $started - nothing left to stop"
+            exit 0
+          fi
+          gh api --method POST "repos/$GH_REPO/actions/runs/$RUN_ID/cancel" > /dev/null
+          echo "cancelled run $RUN_ID: a required fast gate failed"
+
   ci-aggregate:
     runs-on: ubuntu-latest
     needs: [
@@ -1769,7 +1819,11 @@ jobs:
       fuzz-compile,
       release-status,
     ]
-    if: ${{ !cancelled() }}
+    # `always() && (!cancelled() || a fast gate failed)`, not `!cancelled()`: `cancel-on-fast-gate-
+    # failure` cancels this run on a red fast gate, and `!cancelled()` would then skip THIS job and
+    # leave the required context without a verdict. A skipped required job passes, so that would be
+    # green-by-cancel. A run cancelled any other way (a newer push, a person) still skips it.
+    if: ${{ always() && (!cancelled() || needs.ci.result == 'failure' || needs.identity-classify.result == 'failure' || needs.causality.result == 'failure' || needs.postgres-linked-driver.result == 'failure' || needs.shipped-features.result == 'failure') }}
     steps:
       - name: Aggregate the required checks
         env:
@@ -1794,6 +1848,11 @@ jobs:
         run: |
           set -eu
           fail() { echo "ci-aggregate: RED - $*"; exit 1; }
+          # A failed fast gate is named before anything else: after it the run is cancelled and
+          # the QA suites report 'cancelled', which is a symptom and not the cause.
+          for gate in "ci:$CI_RESULT" "fast checks:$FAST_RESULT" "causality:$CAUS_RESULT" "postgres-linked-driver:$PGD_RESULT" "shipped-features:$SHIP_RESULT"; do
+            if [ "${gate#*:}" = failure ]; then fail "${gate%%:*} reported 'failure'"; fi
+          done
           require() {
             if [ "$2" = success ]; then return; fi
             if [ "$3" != true ] && [ "$2" = skipped ]; then return; fi
