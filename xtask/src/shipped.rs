@@ -835,7 +835,7 @@ mod tests {
                 ".github/actions/push-images/action.yml:13",
                 ".github/workflows/cross-link.yml:116",
                 ".github/workflows/release-performance.yml:91",
-                ".github/workflows/release.yml:85",
+                ".github/workflows/release.yml:86",
             ],
             "the set of files spelling the shipped set literally has changed"
         );
@@ -853,8 +853,8 @@ mod tests {
                 ".github/workflows/cross-link.yml:267 -> env.BINARIES",
                 ".github/workflows/release-performance.yml:224 -> env.BINARIES",
                 ".github/workflows/release-performance.yml:326 -> env.BINARIES",
-                ".github/workflows/release.yml:337 -> env.BINARIES",
-                ".github/workflows/release.yml:531 -> env.BINARIES",
+                ".github/workflows/release.yml:354 -> env.BINARIES",
+                ".github/workflows/release.yml:548 -> env.BINARIES",
             ],
             "the set of declarations referencing the shipped set has changed"
         );

@@ -58,7 +58,8 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
     }
     // `gates` runs beside the builds and the plan, and publication is where it is required. Every
     // job that holds a credential or compiles waits for the tag check instead.
-    let release_valid = job_needs(&release, "qa-plan") == ["tag-on-main"]
+    let release_valid = tag_check_holds(&release)
+        && job_needs(&release, "qa-plan") == ["tag-on-main"]
         && job_needs(&release, "build") == ["tag-on-main"]
         && job_needs(&release, "gates") == ["tag-on-main"]
         && step::job(&release, "qa-plan").is_some_and(|lines| {
@@ -104,6 +105,29 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
     out
 }
 
+/// The tag check runs and can fail the release: nothing lets a job past it, and nothing skips it.
+fn tag_check_holds(release: &str) -> bool {
+    // A status function on one of these makes it run, or run past a failed `needs`, whatever came first.
+    let waits = ["gates", "build", "qa-plan", "qa", "bigquery-conformance", "e2e-datahub-adbc"]
+        .iter()
+        .all(|job| {
+            step::job(release, job).is_some_and(|lines| {
+                !lines
+                    .iter()
+                    .any(|line| line.starts_with("    if:") && (line.contains("always()") || line.contains("cancelled()")))
+            })
+        });
+    waits
+        && step::job(release, "tag-on-main").is_some_and(|lines| {
+            lines
+                .iter()
+                .any(|line| line.contains("git merge-base --is-ancestor \"$SHA\" origin/main"))
+                && !lines
+                    .iter()
+                    .any(|line| line.contains("continue-on-error") || line.starts_with("    if:"))
+        })
+}
+
 fn qa_uses_plan(workflow: &str, planner: &str) -> bool {
     job_needs(workflow, "qa") == [planner]
         && step::job(workflow, "qa").is_some_and(|lines| {
@@ -142,7 +166,7 @@ mod tests {
              \x20 tag-on-main:\n\
              \x20   runs-on: ubuntu-latest\n\
              \x20   steps:\n\
-             \x20     - run: echo tag\n\
+             \x20     - run: git merge-base --is-ancestor \"$SHA\" origin/main\n\
              \n\
              \x20 gates:\n\
              \x20   needs: [tag-on-main]\n\
@@ -257,6 +281,27 @@ mod tests {
             ("  qa-plan:\n    needs: [tag-on-main]", "  qa-plan:\n    needs: []"),
             ("  build:\n    needs: [tag-on-main]", "  build:\n    needs: [gates]"),
             ("  gates:\n    needs: [tag-on-main]", "  gates:\n    needs: []"),
+            (
+                "  qa-plan:\n    needs: [tag-on-main]",
+                "  qa-plan:\n    needs: [tag-on-main]\n    if: always()",
+            ),
+            (
+                "  build:\n    needs: [tag-on-main]",
+                "  build:\n    needs: [tag-on-main]\n    if: ${{ !cancelled() }}",
+            ),
+            (
+                "  bigquery-conformance:\n    needs: [qa-plan]",
+                "  bigquery-conformance:\n    needs: [qa-plan]\n    if: ${{ !cancelled() }}",
+            ),
+            (
+                "  e2e-datahub-adbc:\n    needs: [qa-plan]",
+                "  e2e-datahub-adbc:\n    needs: [qa-plan]\n    if: always()",
+            ),
+            (
+                "  tag-on-main:\n    runs-on: ubuntu-latest",
+                "  tag-on-main:\n    runs-on: ubuntu-latest\n    continue-on-error: true",
+            ),
+            ("git merge-base --is-ancestor", "git rev-parse"),
         ] {
             assert_eq!(green.matches(before).count(), 1, "{before}");
             let problems = release_problems(&green.replacen(before, after, 1));
