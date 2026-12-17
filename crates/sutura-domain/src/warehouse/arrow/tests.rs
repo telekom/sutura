@@ -165,6 +165,46 @@ fn every_type_the_interior_maps_answers_what_the_data_source_answers() {
 }
 
 #[test]
+fn a_whole_decimal_is_an_integer_exactly_where_it_fits_an_i64() {
+    // Both edges of `i64`, in both signs, and a `Decimal256` of 2^128 + 5, past even `i128`, where
+    // keeping only the low 128 bits would answer the integer 5 for a number that is not 5.
+    let past_i128 = Decimal256Array::from(vec![i256::from_parts(5, 1)])
+        .with_precision_and_scale(76, 0)
+        .expect("a test wide decimal has a width and no scale");
+    let cases: Vec<Case> = vec![
+        ("negative Decimal128", whole_decimal(-42), Value::Integer(-42)),
+        (
+            "Decimal128 at i64::MIN",
+            whole_decimal(i128::from(i64::MIN)),
+            Value::Integer(i64::MIN),
+        ),
+        (
+            "Decimal128 below i64::MIN",
+            whole_decimal(i128::from(i64::MIN) - 1),
+            Value::Text(String::from("-9223372036854775809")),
+        ),
+        (
+            "Decimal256 at i64::MIN",
+            wide_decimal(i128::from(i64::MIN), 0),
+            Value::Integer(i64::MIN),
+        ),
+        (
+            "Decimal256 below i64::MIN",
+            wide_decimal(i128::from(i64::MIN) - 1, 0),
+            Value::Text(String::from("-9223372036854775809")),
+        ),
+        (
+            "Decimal256 past i128",
+            Arc::new(past_i128),
+            Value::Text(String::from("340282366920938463463374607431768211461")),
+        ),
+    ];
+    for (name, array, expected) in cases {
+        assert_eq!(cell(name, array.as_ref(), 0).expect(name), expected, "{name}");
+    }
+}
+
+#[test]
 fn a_null_of_any_mapped_type_is_null_and_not_the_zero_of_that_type() {
     // The null check is before the match, so this holds for every arm at once - and a regression
     // that moved it into the arms would show up here as `Integer(0)` rather than as `Null`.

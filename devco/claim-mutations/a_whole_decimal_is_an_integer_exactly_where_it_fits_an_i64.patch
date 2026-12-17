@@ -1,0 +1,13 @@
+--- a/crates/sutura-domain/src/warehouse/arrow.rs
++++ b/crates/sutura-domain/src/warehouse/arrow.rs
+@@ -594,9 +594,7 @@
+         )),
+         DataType::Decimal256(_, 0) => {
+             let array = array.as_primitive::<arrow_array::types::Decimal256Type>();
+-            Ok(array
+-                .value(row)
+-                .to_i128()
++            Ok(Some(array.value(row).as_i128())
+                 .and_then(|whole| i64::try_from(whole).ok())
+                 .map_or_else(|| Value::Text(array.value_as_string(row)), Value::Integer))
+         }
