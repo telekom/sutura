@@ -774,9 +774,9 @@ pub fn of_row_set(rows: &RowSet) -> Result<ResultBatches, MalformedRowSet> {
 /// would be the one nobody had read.
 /// **It charges nothing against a [`ResultBudget`], and that is a limit rather than an oversight.**
 /// Its input is rows the caller already holds, so a budget here would check after the spend.
-/// `ClickHouse` and `Oracle` charge their decode loops before calling this conversion.
-/// `Postgres` does not call this function: it rebuilds only a `NUMERIC` column, through
-/// [`arrow_column`].
+/// `Oracle` bounds its rows by the row limit it hands its driver before calling this conversion.
+/// `ClickHouse` answers over ADBC and `Postgres` rebuilds only a `NUMERIC` column, through
+/// [`arrow_column`]; neither calls this function.
 pub fn of_rows(columns: &[String], rows: &[Vec<Value>]) -> Result<ResultBatches, MalformedRowSet> {
     use std::sync::Arc;
 
