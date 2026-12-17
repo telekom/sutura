@@ -1754,8 +1754,9 @@ jobs:
         run: bash nix/wait-for-release.sh
 
   # STOPS A PULL REQUEST RUN ONCE A FAST REQUIRED GATE HAS FAILED. The run is red anyway -
-  # `ci-aggregate` requires every one of these - and 38 of the last 40 failed pull request runs
-  # went on to spend a mean of 102 runner-minutes on QA suites and cross/link legs. The edge that
+  # `ci-aggregate` requires every one of these - and of the last 40 failed pull request runs, 35
+  # failed first on a fast gate (38 had one fail at all) and the 38 spent a mean of 102
+  # runner-minutes on QA suites and cross/link legs after it. The edge that
   # would do it for free, QA `needs` the fast gates, was measured and rejected: it adds the
   # `causality` (7.7 min) and `identity-classify` (5.5 min) wall time to EVERY green run to save a
   # failing run's tail.
@@ -1777,8 +1778,9 @@ jobs:
   # merge just the same but names no cause - hence the check below, and it narrows that window
   # rather than closing it.
   #
-  # Same-repository, non-Dependabot pull requests only: the token of a fork or Dependabot run is
-  # read-only, so the cancel would fail rather than be denied.
+  # Same-repository, non-Dependabot pull requests only, by policy: a fork's token is read-only, and
+  # a Dependabot run's default token is too, so the cancel would fail rather than be denied. A
+  # `permissions:` key can raise the Dependabot one; this does not ask it to.
   cancel-on-fast-gate-failure:
     needs: [ci, identity-classify, causality, postgres-linked-driver, shipped-features, pr-cache, crap-comment]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && (needs.ci.result == 'failure' || needs.identity-classify.result == 'failure' || needs.causality.result == 'failure' || needs.postgres-linked-driver.result == 'failure' || needs.shipped-features.result == 'failure') }}
@@ -1848,11 +1850,6 @@ jobs:
         run: |
           set -eu
           fail() { echo "ci-aggregate: RED - $*"; exit 1; }
-          # A failed fast gate is named before anything else: after it the run is cancelled and
-          # the QA suites report 'cancelled', which is a symptom and not the cause.
-          for gate in "ci:$CI_RESULT" "fast checks:$FAST_RESULT" "causality:$CAUS_RESULT" "postgres-linked-driver:$PGD_RESULT" "shipped-features:$SHIP_RESULT"; do
-            if [ "${gate#*:}" = failure ]; then fail "${gate%%:*} reported 'failure'"; fi
-          done
           require() {
             if [ "$2" = success ]; then return; fi
             if [ "$3" != true ] && [ "$2" = skipped ]; then return; fi
@@ -1864,6 +1861,12 @@ jobs:
             fi
             require "$@"
           }
+          # The gates `cancel-on-fast-gate-failure` acts on are read before QA, which reports
+          # 'cancelled' once the run is stopped: the red names the failed gate, not that symptom.
+          # `ci` and the fast checks are read before QA in both branches below.
+          require_when_selected causality "$CAUS_RESULT" "$CAUS_REQUIRED"
+          require_when_selected postgres-linked-driver "$PGD_RESULT" "$PGD_REQUIRED"
+          require_when_selected shipped-features "$SHIP_RESULT" "$SHIP_REQUIRED"
           if [ "$RELEASE_PUSH" = true ]; then
             if [ "$RELEASE_RESULT" != success ]; then
               fail "release workflow did not publish this release: '$RELEASE_RESULT'"
@@ -1880,9 +1883,6 @@ jobs:
           fi
           require_when_selected bigquery-conformance "$BQ_RESULT" "$BQ_REQUIRED"
           require_when_selected e2e-datahub-adbc "$DATAHUB_RESULT" "$DATAHUB_REQUIRED"
-          require_when_selected causality "$CAUS_RESULT" "$CAUS_REQUIRED"
-          require_when_selected postgres-linked-driver "$PGD_RESULT" "$PGD_REQUIRED"
-          require_when_selected shipped-features "$SHIP_RESULT" "$SHIP_REQUIRED"
           require_when_selected fuzz-compile "$FUZZ_RESULT" "$FUZZ_REQUIRED"
           echo "ci-aggregate: ok - all required checks green"
 
