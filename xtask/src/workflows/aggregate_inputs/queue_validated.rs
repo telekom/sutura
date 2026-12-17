@@ -56,7 +56,11 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
             "queue-validated rule: queue receipts must name inherited suites before the aggregate completes",
         ));
     }
-    let release_valid = job_needs(&release, "qa-plan") == ["gates"]
+    // `gates` runs beside the builds and the plan, and publication is where it is required. Every
+    // job that holds a credential or compiles waits for the tag check instead.
+    let release_valid = job_needs(&release, "qa-plan") == ["tag-on-main"]
+        && job_needs(&release, "build") == ["tag-on-main"]
+        && job_needs(&release, "gates") == ["tag-on-main"]
         && step::job(&release, "qa-plan").is_some_and(|lines| {
             lines.contains(&"    uses: $/.github/workflows/qa.yml")
                 && lines.contains(&"      plan-only: true")
@@ -69,7 +73,7 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
         && qa_uses_plan(&release, "qa-plan")
         && step::job(&release, "qa").is_some_and(|lines| lines.contains(&"      run-all-checks: true"))
         && live_jobs_use_plan(&release, &release_ready)
-        && ["qa-plan", "qa", "bigquery-conformance", "e2e-datahub-adbc"]
+        && ["build", "gates", "qa-plan", "qa", "bigquery-conformance", "e2e-datahub-adbc"]
             .iter()
             .all(|required| job_needs(&release, "publish").iter().any(|need| need == *required));
     if !release_valid {
@@ -135,13 +139,23 @@ mod tests {
     fn release_fixture(qa_plan_with: &str) -> String {
         format!(
             "jobs:\n\
-             \x20 gates:\n\
+             \x20 tag-on-main:\n\
              \x20   runs-on: ubuntu-latest\n\
+             \x20   steps:\n\
+             \x20     - run: echo tag\n\
+             \n\
+             \x20 gates:\n\
+             \x20   needs: [tag-on-main]\n\
              \x20   steps:\n\
              \x20     - run: echo gates\n\
              \n\
+             \x20 build:\n\
+             \x20   needs: [tag-on-main]\n\
+             \x20   steps:\n\
+             \x20     - run: echo build\n\
+             \n\
              \x20 qa-plan:\n\
-             \x20   needs: [gates]\n\
+             \x20   needs: [tag-on-main]\n\
              \x20   uses: $/.github/workflows/qa.yml\n\
              \x20   with:\n\
              {qa_plan_with}\
@@ -172,7 +186,7 @@ mod tests {
              \x20       run: bash nix/ci-live-qa.sh bigquery-conformance\n\
              \n\
              \x20 publish:\n\
-             \x20   needs: [qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]\n\
+             \x20   needs: [build, gates, qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]\n\
              \x20   steps:\n\
              \x20     - run: echo publish\n"
         )
@@ -227,5 +241,26 @@ mod tests {
             !problems.iter().any(|p| p == RELEASE_RULE),
             "a compliant release fixture must not trip the release rule: {problems:?}"
         );
+    }
+
+    /// Publication stays behind `gates`, and the credentialed jobs behind the tag check, whatever
+    /// else runs beside them.
+    #[test]
+    fn a_release_that_publishes_without_gates_or_plans_before_the_tag_check_is_red() {
+        let green = release_fixture("\x20     plan-only: true\n\x20     fast-checked: true\n\x20     run-all-checks: true\n");
+        assert!(!release_problems(&green).iter().any(|p| p == RELEASE_RULE));
+        for (before, after) in [
+            (
+                "needs: [build, gates, qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]",
+                "needs: [build, qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]",
+            ),
+            ("  qa-plan:\n    needs: [tag-on-main]", "  qa-plan:\n    needs: []"),
+            ("  build:\n    needs: [tag-on-main]", "  build:\n    needs: [gates]"),
+            ("  gates:\n    needs: [tag-on-main]", "  gates:\n    needs: []"),
+        ] {
+            assert_eq!(green.matches(before).count(), 1, "{before}");
+            let problems = release_problems(&green.replacen(before, after, 1));
+            assert!(problems.iter().any(|p| p == RELEASE_RULE), "{before}: {problems:?}");
+        }
     }
 }
