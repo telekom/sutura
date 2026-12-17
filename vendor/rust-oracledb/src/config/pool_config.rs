@@ -120,6 +120,19 @@ impl PoolConfig {
         self.connection_config.follow_redirects()
     }
 
+    /// Returns a new `PoolConfig` given a connection configuration.
+    pub fn from_connection_config(connection_config: Config) -> Self {
+        Self {
+            connection_config,
+            min_connections: None,
+            max_connections: None,
+            connection_increment: None,
+            ping_interval: Some(Duration::from_secs(60)),
+            ping_timeout: None,
+            pool_id: String::new(),
+        }
+    }
+
     /// Returns the full connect descriptor associated with the configuration.
     pub fn get_connect_descriptor(&self) -> String {
         self.connection_config.get_connect_descriptor()
@@ -224,43 +237,6 @@ impl PoolConfig {
         self
     }
 
-    /// Sets the new password to use for connecting to the database and
-    /// changing the password in the same step.
-    pub fn set_new_credentials(
-        mut self,
-        user: &str,
-        old_password: &str,
-        new_password: &str,
-    ) -> Self {
-        self.connection_config = self.connection_config.set_new_credentials(
-            user,
-            old_password,
-            new_password,
-        );
-        self
-    }
-
-    /// Sets the token to use to authenticate to the database instead of a
-    /// user name and a password. Note that token authentication requires
-    /// the use of the tcps protocol.
-    pub fn set_token(mut self, value: &str) -> Self {
-        self.connection_config = self.connection_config.set_token(value);
-        self
-    }
-
-    /// Sets the token and private key to use to authenticate to the database
-    /// (IAM). Note that this requires the use of the tcps protocol.
-    pub fn set_token_and_private_key(
-        mut self,
-        token: &str,
-        private_key: &str,
-    ) -> Self {
-        self.connection_config = self
-            .connection_config
-            .set_token_and_private_key(token, private_key);
-        self
-    }
-
     /// Sets the driver name to use when connecting to the database.
     pub fn set_driver_name(mut self, value: impl Into<String>) -> Self {
         self.connection_config = self.connection_config.set_driver_name(value);
@@ -332,6 +308,12 @@ impl PoolConfig {
         Ok(self)
     }
 
+    /// Sets the proxy user to use when connecting to the database.
+    pub fn set_proxy_user(mut self, value: &str) -> Self {
+        self.connection_config = self.connection_config.set_proxy_user(value);
+        self
+    }
+
     /// Sets the size to use for the statement cache associated with the
     /// connection to the database.
     pub fn set_stmtcachesize(mut self, value: usize) -> Self {
@@ -349,10 +331,9 @@ impl PoolConfig {
     /// Sets the certificates, in PEM format, that the certificate presented
     /// by the database server is verified against when a TCPS connection is
     /// established. They replace the public certificate roots, which are then
-    /// not trusted. A wallet without a private key still adds its
-    /// certificates to the ones set here. An error is returned if the value
-    /// contains no certificates or contains one that cannot be used as a
-    /// trust anchor.
+    /// not trusted. The certificates of a wallet are still added to the ones
+    /// set here. An error is returned if the value contains no certificates or
+    /// contains one that cannot be used as a trust anchor.
     pub fn set_trust_anchors_pem(
         mut self,
         value: &str,
@@ -360,6 +341,25 @@ impl PoolConfig {
         self.connection_config =
             self.connection_config.set_trust_anchors_pem(value)?;
         Ok(self)
+    }
+
+    /// Sets the OAUTH token to use when connecting to the database.
+    pub fn set_token(mut self, token: &str) -> Self {
+        self.connection_config = self.connection_config.set_token(token);
+        self
+    }
+
+    /// Sets the IAM token and private key to use when connecting to the
+    /// database.
+    pub fn set_token_and_private_key(
+        mut self,
+        token: &str,
+        private_key: &str,
+    ) -> Self {
+        self.connection_config = self
+            .connection_config
+            .set_token_and_private_key(token, private_key);
+        self
     }
 
     /// Sets the location to use for loading a wallet (ewallet.pem).
@@ -409,14 +409,6 @@ impl PoolConfig {
 
 impl Default for PoolConfig {
     fn default() -> Self {
-        Self {
-            connection_config: Config::default(),
-            min_connections: None,
-            max_connections: None,
-            connection_increment: None,
-            ping_interval: Some(Duration::from_secs(60)),
-            ping_timeout: None,
-            pool_id: String::new(),
-        }
+        Self::from_connection_config(Config::default())
     }
 }

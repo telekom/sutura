@@ -39,9 +39,9 @@ use std::sync::Arc;
 use crate::bind_params::BindParameters;
 use crate::config::Config;
 use crate::cursor::Cursor;
+use crate::db_object::DbObjectType;
 use crate::db_type::DbType;
 use crate::db_value::ToDbValue;
-use crate::dbobject::DbObjectType;
 use crate::end_user_security_context::EndUserSecurityContext;
 use crate::error::Error;
 use crate::exec_result::ExecBatchResult;
@@ -156,10 +156,10 @@ impl Connection {
 
     /// Executes a SQL statement against the database multiple times in one
     /// round trip.
-    pub fn execute_batch<'a>(
+    pub fn execute_batch<'params>(
         &self,
         sql: &str,
-        params: impl Into<BindParameters<'a>>,
+        params: impl Into<BindParameters<'params>>,
     ) -> Result<ExecBatchResult, Error> {
         self.get_impl()?.execute_batch(sql, params.into())
     }
@@ -179,6 +179,11 @@ impl Connection {
     /// The returned handle retains this type, but does not retain the cache.
     pub fn get_type(&self, name: &str) -> Result<Arc<DbObjectType>, Error> {
         self.get_impl()?.get_type(name)
+    }
+
+    /// Returns the instance ID used to connect to the database.
+    pub fn instance_id(&self) -> Result<usize, Error> {
+        Ok(self.get_impl()?.get_instance_id())
     }
 
     /// Returns the instance name used to connect to the database.
@@ -218,10 +223,10 @@ impl Connection {
     #[cfg(feature = "arrow")]
     /// Executes a query against the database and returns a single Arrow
     /// RecordBatch containing the results of the query.
-    pub fn query_arrow<'a>(
+    pub fn query_arrow<'params>(
         &self,
         sql: &str,
-        params: impl Into<BindParameters<'a>>,
+        params: impl Into<BindParameters<'params>>,
     ) -> Result<arrow_array::RecordBatch, Error> {
         self.get_impl()?.query_arrow(sql, params.into())
     }
@@ -274,7 +279,7 @@ impl Connection {
 
     /// Returns the serial number of the connection to the database.
     pub fn serial_num(&self) -> Result<usize, Error> {
-        Ok(self.get_impl()?.get_serial_num())
+        self.get_impl()?.get_serial_num()
     }
 
     /// Returns the service name used to connect to the database.
@@ -284,7 +289,7 @@ impl Connection {
 
     /// Returns the session id of the connection to the database.
     pub fn session_id(&self) -> Result<usize, Error> {
-        Ok(self.get_impl()?.get_session_id())
+        self.get_impl()?.get_session_id()
     }
 
     /// Sets the action associated with the connection. This is the same as

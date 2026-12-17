@@ -30,8 +30,9 @@ use crate::client::ClientRef;
 use crate::constants;
 use crate::db_type::DbType;
 use crate::error::Error;
-use crate::messages::{LobOp, LobOpMessage};
-use crate::response::Response;
+use crate::messages::LobOp;
+use crate::messages::LobOpMessage;
+use crate::read_buffer::ReadBuffer;
 use crate::utils;
 use std::borrow::Cow;
 use std::fmt;
@@ -60,26 +61,22 @@ pub struct Lob {
 
 pub(crate) struct PendingLobData {
     chunk_size: Option<usize>,
-    db_type: &'static DbType,
     locator: Vec<u8>,
     size: Option<usize>,
 }
 
 impl PendingLobData {
     /// Creates pending LOB data from an object attribute's locator.
-    pub(crate) fn from_locator(
-        db_type: &'static DbType,
-        locator: Vec<u8>,
-    ) -> Self {
-        Self { chunk_size: None, db_type, locator, size: None }
+    pub(crate) fn from_locator(locator: Vec<u8>) -> Self {
+        Self { chunk_size: None, locator, size: None }
     }
 
     /// Deserializes LOB data from a database response.
-    pub(crate) fn from_resp(
-        resp: &mut Response,
+    pub(crate) fn from_buf(
+        buf: &mut ReadBuffer,
         db_type: &'static DbType,
     ) -> Result<Option<Self>, Error> {
-        let non_null_indicator = resp.read_ub4()?;
+        let non_null_indicator = buf.read_ub4()?;
         if non_null_indicator == 0 {
             Ok(None)
         } else {
@@ -87,13 +84,12 @@ impl PendingLobData {
                 (None, None)
             } else {
                 (
-                    Some(resp.read_ub8()?.try_into().unwrap()),
-                    Some(resp.read_ub4()?.try_into().unwrap()),
+                    Some(buf.read_ub8()?.try_into().unwrap()),
+                    Some(buf.read_ub4()?.try_into().unwrap()),
                 )
             };
-            // LOB locators are returned as a length-encoded byte sequence.
-            let locator = resp.read_bytes_with_length()?.into_owned();
-            Ok(Some(Self { chunk_size, db_type, locator, size }))
+            let locator = buf.read_bytes_with_length()?.into_vec();
+            Ok(Some(Self { chunk_size, locator, size }))
         }
     }
 
@@ -236,12 +232,21 @@ impl Lob {
         })
     }
 
+    /// Returns the locator for encoding an object attribute.
+    pub(crate) fn locator(&self) -> &[u8] {
+        &self.locator
+    }
+
     /// Creates a LOB from its internal data.
-    pub(crate) fn new(client_ref: ClientRef, data: PendingLobData) -> Self {
+    pub(crate) fn new(
+        client_ref: ClientRef,
+        db_type: &'static DbType,
+        data: PendingLobData,
+    ) -> Self {
         Self {
             client_ref,
             locator: data.locator,
-            db_type: data.db_type,
+            db_type,
             size: data.size,
             chunk_size: data.chunk_size,
             offset: 1,

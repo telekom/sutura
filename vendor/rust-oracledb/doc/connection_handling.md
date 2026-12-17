@@ -323,125 +323,8 @@ connection object goes out of scope.
 
 When connecting to Oracle Database, authentication plays a key role in
 establishing an authorized connection. Rust-oracledb supports various
-Oracle Database authentication methods.
-
-### <a name="dbauthentication"></a> 2.4.1 Database Authentication
-
-Database Authentication is the most basic authentication method that allows
-users to connect to Oracle Database by using a valid database username and
-their associated password. Oracle Database verifies the username and
-password specified in the rust-oracledb connection method with the
-information stored in the database. See [Database Authentication of Users] for
-more information.
-
-[Standalone connections](#standaloneconnection) and
-[pooled connections](#connpooling) can be created in rust-oracledb using
-database authentication. This can be done by specifying the database username
-and the associated password in the
-[Config::set_credentials()](crate::Config::set_credentials) method. An example
-is:
-
-```rust
-// create configuration
-let config = oracledb::Config::default()
-    .set_credentials("hr", "password");
-```
-
-### <a name="proxyauth"></a> 2.4.2 Proxy Authentication
-
-Proxy authentication allows a user (the "session user") to connect to Oracle
-Database using the credentials of a "proxy user". Statements will run as the
-session user. Proxy authentication is generally used in three-tier applications
-where one user owns the schema while multiple end-users access the data. For
-more information about proxy authentication, see the
-[Oracle documentation][client access through a proxy].
-
-An alternative to using proxy users is to set
-[Connection::set_client_identifier](crate::Connection::set_client_identifier)
-after connecting and use its value in statements and in the database, for
-example for [monitoring](#endtoendtracing).
-
-The following proxy examples use these schemas. The `mysessionuser`
-schema is granted access to use the password of `myproxyuser`:
-
-``` sql
-CREATE USER myproxyuser IDENTIFIED BY myproxyuserpw;
-GRANT CREATE SESSION TO myproxyuser;
-
-CREATE USER mysessionuser IDENTIFIED BY itdoesntmatter;
-GRANT CREATE SESSION TO mysessionuser;
-
-ALTER USER mysessionuser GRANT CONNECT THROUGH myproxyuser;
-```
-
-After connecting to the database, the following query can be used to
-show the session and proxy users:
-
-``` sql
-SELECT NVL(SYS_CONTEXT('USERENV', 'PROXY_USER'), 'None'),
-       SYS_CONTEXT('USERENV', 'SESSION_USER')
-FROM DUAL;
-```
-
-Standalone connection examples:
-
-```rust
-// Basic authentication without a proxy
-let config = Config::default()
-    .set_credentials("myproxyuser", "myproxyuserpw")
-    .set_connect_string("localhost:1521/orclpdb")?;
-
-let connection = oracledb::connect(config)?;
-let row = connection.query_row(user_query, &[])?;
-let proxy_user: String = row.get(0)?;
-let session_user: String = row.get(1)?;
-println!("PROXY_USER:   {}", proxy_user);   // PROXY_USER:   None
-println!("SESSION_USER: {}", session_user); // SESSION_USER: MYPROXYUSER
-
-// Basic authentication with a proxy
-let config = Config::default()
-    .set_credentials("myproxyuser[mysessionuser]", "myproxyuserpw")
-    .set_connect_string("localhost:1521/orclpdb")?;
-
-let connection = oracledb::connect(config)?;
-let row = connection.query_row(user_query, &[])?;
-let proxy_user: String = row.get(0)?;
-let session_user: String = row.get(1)?;
-println!("PROXY_USER:   {}", proxy_user);   // PROXY_USER:   MYPROXYUSER
-println!("SESSION_USER: {}", session_user); // SESSION_USER: MYSESSIONUSER
-```
-
-Pooled connection examples:
-
-```rust
-// Basic authentication without a proxy
-let pool_config = PoolConfig::default()
-    .set_credentials("myproxyuser", "myproxyuserpw")
-    .set_connect_string("localhost:1521/orclpdb")?;
-
-let pool = oracledb::create_pool(pool_config)?;
-
-let connection = pool.acquire()?;
-let row = connection.query_row(user_query, &[])?;
-let proxy_user: String = row.get(0)?;
-let session_user: String = row.get(1)?;
-println!("PROXY_USER:   {}", proxy_user);   // PROXY_USER:   None
-println!("SESSION_USER: {}", session_user); // SESSION_USER: MYPROXYUSER
-
-// Basic authentication with a proxy
-let pool_config = PoolConfig::default()
-    .set_credentials("myproxyuser[mysessionuser]", "myproxyuserpw")
-    .set_connect_string("localhost:1521/orclpdb")?;
-
-let pool = oracledb::create_pool(pool_config)?;
-
-let connection = pool.acquire()?;
-let row = connection.query_row(user_query, &[])?;
-let proxy_user: String = row.get(0)?;
-let session_user: String = row.get(1)?;
-println!("PROXY_USER:   {}", proxy_user);   // PROXY_USER:   MYPROXYUSER
-println!("SESSION_USER: {}", session_user); // SESSION_USER: MYSESSIONUSER
-```
+Oracle Database authentication methods which are detailed in
+[Authentication Options](#authentication_methods).
 
 ### <a name="tokenauth"></a> 2.4.3 Token-Based Authentication
 
@@ -745,7 +628,173 @@ can mask performance-impacting configuration issues such as firewalls
 terminating connections. You should monitor [AWR] reports for an unexpectedly
 large connection rate.
 
-## <a name="deepdatasecurity"></a> 2.6 Deep Data Security
+## <a name="drcp"></a> 2.6 Database Resident Connection Pooling (DRCP)
+
+[Database Resident Connection Pooling (DRCP)][drcp] lets Oracle Database share
+server processes among application connections. This can reduce memory use on
+the database host when applications open many connections across multiple
+client processes or application servers. A DRCP pool can be shared by multiple
+applications.
+
+DRCP is useful when applications use the same database credentials and similar
+session settings, perform database work for short periods, and then release
+their connections.
+
+For efficiency, it is recommended that DRCP connections should be used with
+rust-oracledb's local [connection pool](#connpooling). Using DRCP with
+[standalone connections](#standaloneconnection) is not as efficient but does
+allow the database to reuse database server processes which can provide a
+performance benefit for applications that cannot use a local connection pool.
+In this scenario, make sure to configure enough DRCP authentication servers to
+handle the connection load.
+
+For more information about DRCP, see the technical brief
+[Extreme Oracle Database Connection Scalability with DRCP][drcp-tech-brief],
+the user documentation [Oracle Database Concepts Guide][drcp-concepts-guide],
+and [Oracle Database Development Guide][drcp-dev-guide]. For DRCP
+Configuration, see [Oracle Database Administrator's Guide][drcp-admin-guide].
+
+To use DRCP with rust-oracledb, perform the following steps:
+
+1. [Enable and configure DRCP in Oracle Database](#enabledrcp).
+2. [Configure the application to request DRCP pooled servers](#configuredrcp).
+
+### <a name="enabledrcp"></a> 2.6.1 Enabling DRCP in Oracle Database
+
+Oracle Database versions prior to 21c can have a single DRCP connection pool.
+From Oracle Database 21c, each pluggable database can optionally have its own
+pool, or can use the container level pool. From Oracle Database 23.4, you can
+create multiple pools at the pluggable, or container, database level. This
+multi-pool feature is useful where different applications connect to the same
+database, but there is a concern that one application's use of the pool may
+impact other applications. If this is not the case, a single pool may allow
+best resource sharing on the database host.
+
+Note that DRCP is already enabled in Oracle Autonomous Database and pool
+management is different to the steps below.
+
+In a basic deployment, a database administrator can configure a pool using the ``DBMS_CONNECTION_POOL`` package. For example:
+
+```sql
+EXECUTE DBMS_CONNECTION_POOL.CONFIGURE_POOL(
+    pool_name => 'SYS_DEFAULT_CONNECTION_POOL',
+    minsize => 4,
+    maxsize => 40,
+    incrsize => 2,
+    session_cached_cursors => 20,
+    inactivity_timeout => 300,
+    max_think_time => 600,
+    max_use_session => 500000,
+    max_lifetime_session => 86400
+);
+```
+
+Alternatively, the method ``DBMS_CONNECTION_POOL.ALTER_PARAM()`` can
+set a single parameter:
+
+```sql
+EXECUTE DBMS_CONNECTION_POOL.ALTER_PARAM(
+    pool_name => 'SYS_DEFAULT_CONNECTION_POOL',
+    param_name => 'MAX_THINK_TIME',
+    param_value => '1200')
+```
+
+The ``inactivity_timeout`` parameter terminates idle pooled servers, helping
+optimize database resources. To avoid pooled servers permanently being held
+onto by a Rust script, the ``max_think_time`` parameter can be set. The
+parameters ``num_cbrok`` and ``maxconn_cbrok`` can be used to distribute the
+persistent connections from the clients across multiple brokers. This may be
+needed in cases where the operating system per-process descriptor limit is
+small. Some customers have found that having several connection brokers
+improves performance. The ``max_use_session`` and ``max_lifetime_session``
+parameters help protect against any unforeseen problems affecting server
+processes. The default values will be suitable for most users. See the
+[Oracle DRCP documentation][drcp-oracle] for details on these parameters.
+
+In general, if pool parameters are changed, then the pool should be restarted.
+Otherwise, server processes will continue to use old settings.
+
+You can use a ``DBMS_CONNECTION_POOL.RESTORE_DEFAULTS()`` procedure to reset
+all of the values.
+
+When DRCP is used with [Oracle RAC][oracle-rac], each database instance has its
+own connection broker and pool of servers. Each pool has the identical
+configuration. For example, all pools start with ``minsize`` server processes.
+A single DBMS_CONNECTION_POOL command will alter the pool of each instance at
+the same time. The pool needs to be started before connection requests begin.
+The command below does this by bringing up the broker, which registers itself
+with the database listener:
+
+```sql
+EXECUTE DBMS_CONNECTION_POOL.START_POOL()
+```
+
+Once enabled this way, the pool automatically restarts when the database
+instance restarts, unless explicitly stopped with the
+``DBMS_CONNECTION_POOL.STOP_POOL()`` command:
+
+```sql
+EXECUTE DBMS_CONNECTION_POOL.STOP_POOL()
+```
+
+Oracle AI Database 26ai allows a ``DRAINTIME`` argument to be passed to
+``STOP_POOL()``, indicating that the pool will only be closed after the
+specified time. This allows in-progress application work to continue. A
+draintime value of *0* can be used to immediately close the pool. See the
+database documentation on [DBMS_CONNECTION_POOL.STOP_POOL()][stop-pool].
+
+In older Oracle Database versions, the pool cannot be stopped while
+connections are open.
+
+### <a name="configuredrcp"></a> 2.6.2 Configuring Applications to Use DRCP
+
+After DRCP is enabled for the database service, configure rust-oracledb to
+connect through its pooled servers. This can be done by adding
+``SERVER=POOLED`` to the [connect descriptor](#conndescriptor) in
+[PoolConfig::set_connect_string()](crate::PoolConfig::set_connect_string)
+or [Config::set_connect_string()](crate::Config::set_connect_string). For
+example:
+
+```rust
+let config = oracledb::PoolConfig::default()
+    .set_credentials("hr", "password")
+    .set_connect_string(
+        "(DESCRIPTION=
+            (ADDRESS=(PROTOCOL=tcp)(HOST=dbhost.example.com)(PORT=1521))
+            (CONNECT_DATA=(SERVICE_NAME=orclpdb)(SERVER=POOLED)))",
+    )?
+    .set_cclass("orders-service");
+
+let mut pool = oracledb::create_pool(config)?;
+```
+
+The best practice is to specify a name for the connection class when creating a
+connection pool by using
+[PoolConfig::set_cclass()](crate::PoolConfig::set_cclass). This user-chosen
+name provides some partitioning of DRCP session memory so reuse is limited to
+similar applications. It provides maximum pool sharing if multiple application
+processes are started and use the same class name. A class name also allows
+better DRCP usage tracking in the database. In the database monitoring views,
+the class name shown will be the value specified in the application prefixed
+with the user name.
+
+Once DRCP has been enabled and the driver connection pool has been created with
+the appropriate connection string, then your application can get a connection
+that uses DRCP by calling:
+
+```rust
+let connection = pool.acquire()?;
+```
+
+Similar to using a rust-oracledb connection pool, applications should avoid
+keeping pooled connections in scope longer than necessary. A pooled connection
+is returned to the pool when its Connection value is dropped. If the connection
+remains in scope after its database work is complete, consider limiting its
+scope or calling [Connection::close()](crate::Connection::close) to return it
+earlier. This allows the client pool to reuse the connection and helps DRCP
+pooled servers become available to other clients.
+
+## <a name="deepdatasecurity"></a> 2.7 Deep Data Security
 
 Oracle Deep Data Security is a database-enforced data authorization framework
 which enables you to specify application-level security requirements directly
@@ -762,7 +811,7 @@ connection. Once defined, the database uses these end user details to authorize
 and grant access to the data. See [Oracle Deep Data Security] Configuration
 Guide for more information.
 
-### <a name="createendusersecctx"></a> 2.6.1 Creating an End-User Security Context Payload
+### <a name="createendusersecctx"></a> 2.7.1 Creating an End-User Security Context Payload
 
 An End-User Security Context payload can be created for an end-user managed by
 an external Identity and Access Management (IAM) system, such as Oracle Cloud
@@ -815,18 +864,33 @@ An End-User Security Context payload can contain the following values:
 To create an End-User Security Context payload, call
 [EndUserSecurityContext::new()](crate::EndUserSecurityContext::new) or
 [EndUserSecurityContext::builder()](crate::EndUserSecurityContext::builder)
-with an [EndUserIdentity](crate::EndUserIdentity) value and a database access
-token.
+with a required, nonempty database access token. By default, no end-user
+identity is included:
+
+```rust
+let context = oracledb::EndUserSecurityContext::new(database_access_token)?;
+```
+
+This payload omits the end-user token, name, and context identifier. Optional
+identity, data roles and attributes can be supplied through the builder using
+`.end_user_identity()`, `.data_roles()` and `.attributes()` respectively.
+
+On databases that advertise security context hash support, the driver sends
+the full context and its hash on the first round trip after setting a context.
+Subsequent round trips send the hash, plus attributes when supplied. Setting
+the context again causes the full context to be sent again. This optimization
+is automatic and applies to external token identities and contexts containing
+only a database token. Database-managed end-user identities and databases that
+do not advertise hash support continue to receive the full context.
 
 For an end-user managed by an external IAM system, use
 [EndUserIdentity::Token](crate::EndUserIdentity::Token). The token must be
 issued by the external identity provider. For example:
 
 ```rust
-let context = oracledb::EndUserSecurityContext::new(
-    oracledb::EndUserIdentity::Token(end_user_token),
-    database_access_token,
-)?;
+let context = oracledb::EndUserSecurityContext::builder(database_access_token)
+    .end_user_identity(oracledb::EndUserIdentity::Token(end_user_token))
+    .build()?;
 ```
 
 For an end-user locally managed in Oracle Database, use
@@ -835,25 +899,23 @@ the end-user name with `name` and, optionally, an end-user context identifier
 with `key`. For example:
 
 ```rust
-let context = oracledb::EndUserSecurityContext::new(
-    oracledb::EndUserIdentity::DatabaseUser {
+let context = oracledb::EndUserSecurityContext::builder(database_access_token)
+    .end_user_identity(oracledb::EndUserIdentity::DatabaseUser {
         name: "app_end_user".to_string(),
         key: None,
-    },
-    database_access_token,
-)?;
+    })
+    .build()?;
 ```
 
 The optional key value can be used to pass the end-user context identifier:
 
 ```rust
-let context = oracledb::EndUserSecurityContext::new(
-    oracledb::EndUserIdentity::DatabaseUser {
+let context = oracledb::EndUserSecurityContext::builder(database_access_token)
+    .end_user_identity(oracledb::EndUserIdentity::DatabaseUser {
         name: "app_end_user".to_string(),
         key: Some("end_user_context_id".to_string()),
-    },
-    database_access_token,
-)?;
+    })
+    .build()?;
 ```
 
 If the end-user security context payload needs to include data roles and
@@ -876,10 +938,8 @@ attributes.insert(
 
 // Create an end-user security context payload with an IAM-managed
 // end-user token, optional data roles, and optional attributes
-let context = oracledb::EndUserSecurityContext::builder(
-    oracledb::EndUserIdentity::Token(end_user_token),
-    database_access_token,
-)
+let context = oracledb::EndUserSecurityContext::builder(database_access_token)
+.end_user_identity(oracledb::EndUserIdentity::Token(end_user_token))
 .data_roles(vec![
     "hcm_role".to_string()
 ])
@@ -887,7 +947,7 @@ let context = oracledb::EndUserSecurityContext::builder(
 .build()?;
 ```
 
-### <a name="setendusersecctx"></a> 2.6.2 Setting an End-User Security Context Payload
+### <a name="setendusersecctx"></a> 2.7.2 Setting an End-User Security Context Payload
 
 After creating an [EndUserSecurityContext](crate::EndUserSecurityContext),
 attach it to a connection by calling
@@ -909,7 +969,7 @@ Once
 is called, the specified context applies to all subsequent database operations
 executed on that connection for that end user.
 
-### <a name="clearendusersecctx"></a> 2.6.3 Clearing an End-User Security Context Payload
+### <a name="clearendusersecctx"></a> 2.7.3 Clearing an End-User Security Context Payload
 
 To clear an end-user security context payload on a connection, use
 [Connection::clear_end_user_security_context()](crate::Connection::clear_end_user_security_context). For example:
@@ -918,7 +978,7 @@ To clear an end-user security context payload on a connection, use
 connection.clear_end_user_security_context()?;
 ```
 
-## <a name="privilegedconn"></a> 2.7 Privileged Connections
+## <a name="privilegedconn"></a> 2.8 Privileged Connections
 
 The [Config::set_auth_mode()](crate::Config::set_auth_mode) method can be used
 to specify the database privilege that you want to associate with the user.
@@ -932,7 +992,7 @@ let config = oracledb::Config::default()
     .set_auth_mode(oracledb::AUTH_MODE_SYSDBA)?;
 ```
 
-## <a name="netencrypt"></a> 2.8 Securely Encrypting Network Traffic to Oracle Database
+## <a name="netencrypt"></a> 2.9 Securely Encrypting Network Traffic to Oracle Database
 
 Rust-oracledb supports TLS connections when using TCPS-style connection strings
 or descriptors. For encrypted traffic, use TCPS/TLS configuration where
@@ -952,8 +1012,8 @@ let config = oracledb::Config::default()
     .set_connect_string("tcps://dbhost.example.com:1522/service_name")?;
 ```
 
-An error is returned if the PEM text contains no certificates. A wallet that
-contains no private key still adds its certificates to the ones that were set.
+An error is returned if the PEM text contains no certificates. The certificates
+of a wallet are also added to the ones that were set.
 
 See the [Oracle Database Security Guide][oracle-db-security-guide] for more
 configuration information.
@@ -966,26 +1026,27 @@ address in the redirect. To refuse every redirect, call
 [ErrorKind::RedirectNotAllowed](crate::ErrorKind::RedirectNotAllowed). A
 database in a cluster usually needs redirects, so leave the default for it.
 
-## <a name="resetpassword"></a> 2.9 Resetting Passwords
+## <a name="resetpassword"></a> 2.10 Resetting Passwords
 
 After connecting to Oracle Database, passwords can be changed by calling
 [Connection::change_password()](crate::Connection::change_password):
 
 ```rust
-connection.changepassword("oldpwd", "newpwd");
+connection.change_password("oldpwd", "newpwd");
 ```
 
-When a password has expired and you cannot connect directly, you can connect
-and change the password in one operation by using the
-[Config::set_new_password()](crate::Config::set_new_password) method:
+If a password has expired and you cannot connect directly, use the
+[Config::set_new_credentials()](crate::Config::set_new_credentials) method
+to provide the username, current password, and new password when creating the
+connection configuration:
 
 ```rust
 let config = oracledb::Config::default()
-    .set_credentials("hr", "oldpassword")
-    .set_new_password("newpassword")?;
+    .set_new_credentials("hr", "oldpassword", "newpassword");
+let connection = oracledb::Connection::connect(config)?;
 ```
 
-## <a name="autonomousdb"></a> 2.10 Connecting to Oracle Cloud Autonomous Databases
+## <a name="autonomousdb"></a> 2.11 Connecting to Oracle Cloud Autonomous Databases
 
 Rust applications can connect to Oracle Autonomous Database (ADB) in
 Oracle Cloud using one-way TLS (Transport Layer Security) or mutual TLS
@@ -997,14 +1058,14 @@ A database username and password are still required for your application
 connections. Refer to the relevant Oracle Cloud documentation, for example see
 [Create Database Users][create-db-users].
 
-### <a name="onewaytls"></a> 2.10.1 One-way TLS Connection to Oracle Autonomous Database
+### <a name="onewaytls"></a> 2.11.1 One-way TLS Connection to Oracle Autonomous Database
 
 With one-way TLS, the rust-oracledb host machine must be in the Access
 Control List (ACL) of the ADB instance. Applications then connect to
 Oracle ADB by passing the database username, password, and appropriate
 connection string. A wallet is not used.
 
-#### <a name="allowonewaytls"></a> 2.10.1.1 Allowing One-way TLS Access to Oracle Autonomous Database
+#### <a name="allowonewaytls"></a> 2.11.1.1 Allowing One-way TLS Access to Oracle Autonomous Database
 
 To create an ADB instance that allows one-way TLS, choose the access setting
 *Secure access from allowed IPs and VCNs only* in the Oracle Cloud console
@@ -1029,7 +1090,7 @@ Information** section of the ADB instance:
    **Require mutual TLS (mTLS) authentication** check box to disable the mTLS
    requirement on Oracle ADB and click **Save Changes**.
 
-#### <a name="connectonewaytls"></a> 2.10.1.2 Connecting with One-way TLS
+#### <a name="connectonewaytls"></a> 2.11.1.2 Connecting with One-way TLS
 
 When your database has been enabled to allow one-way TLS, you can connect with
 rust-oracledb by following these steps:
@@ -1074,18 +1135,18 @@ contain a CIDR block of `0.0.0.0/0`, however this means *anybody* can
 attempt to connect to your database so you should recreate the database
 immediately after identifying a working, more restrictive ACL.
 
-### <a name="twowaytls"></a> 2.10.2 Mutual TLS (mTLS) Connection to Oracle Autonomous Database
+### <a name="twowaytls"></a> 2.11.2 Mutual TLS (mTLS) Connection to Oracle Autonomous Database
 
 To enable rust-oracledb connections to Oracle Autonomous Database in Oracle
 Cloud using mTLS, a wallet needs to be downloaded from the cloud console. mTLS
 is sometimes called Two-way TLS.
 
-#### <a name="allowmtls"></a> 2.10.2.1 Allowing mTLS Access to Oracle Autonomous Database
+#### <a name="allowmtls"></a> 2.11.2.1 Allowing mTLS Access to Oracle Autonomous Database
 
 When creating an ADB instance in the Oracle Cloud console, choose the access
 setting "Secure access from everywhere".
 
-#### <a name="getwallet"></a> 2.10.2.2 Downloading the Database Wallet
+#### <a name="getwallet"></a> 2.11.2.2 Downloading the Database Wallet
 
 After your Autonomous Database has been enabled to allow mTLS, download its
 `wallet.zip` file which contains the certificate and network configuration
@@ -1100,7 +1161,7 @@ files:
 **Note**: Keep wallet files in a secure location and only share them and
 the password with authorized users.
 
-#### <a name="connectmtls"></a> 2.10.2.3 Connecting with mTLS
+#### <a name="connectmtls"></a> 2.11.2.3 Connecting with mTLS
 
 For rust-oracledb, unzip the [wallet.zip](#getwallet) file. Only two files from
 it are needed:
@@ -1108,6 +1169,12 @@ it are needed:
 - `tnsnames.ora` - Maps TNS Aliases used for application connection strings to
   your database services.
 - `ewallet.pem` - Enables SSL/TLS connections. Keep this file secure.
+  Certificates in this file are used to validate the database's server
+  certificate, even when the file contains a private key. If the file contains
+  a private key, rust-oracledb also uses the key and its certificates to
+  authenticate your application to the database server.
+
+Rust-oracledb does not support `cwallet.sso`.
 
 If you do not have a PEM file, see [Create a PEM File](#createpem).
 
@@ -1145,7 +1212,7 @@ for row in rows {
 }
 ```
 
-#### <a name="easyconnectadb"></a> 2.10.2.4 Using the Easy Connect Syntax with Oracle Autonomous Database
+#### <a name="easyconnectadb"></a> 2.11.2.4 Using the Easy Connect Syntax with Oracle Autonomous Database
 
 This section discuss the parameters for mTLS connection.
 
@@ -1183,16 +1250,20 @@ let connection = oracledb::connect(config)?;
 You must set the
 [Config::set_wallet_location()](crate::Config::set_wallet_location) method to
 the directory containing the `ewallet.pem` file extracted from the
-[wallet.zip](#getwallet) file. The other files, including `tnsnames.ora`, are
+[wallet.zip](#getwallet) file. Rust-oracledb reads the TLS certificates and any
+private key from this PEM file. The other files, including `tnsnames.ora`, are
 not needed when you use the Easy Connect syntax.
+
+Certificates in `ewallet.pem` are used to verify the database server’s
+certificate, including when the wallet contains a private key.
 
 The wallet password needs to be passed as a connection parameter.
 
-#### <a name="createpem"></a> 2.10.2.5 Creating a PEM File
+#### <a name="createpem"></a> 2.11.2.5 Creating a PEM File
 
-For mutual TLS in rust-oracledb mode, the certificate must be Privacy Enhanced
-Mail (PEM) format. If you are using Oracle Autonomous Database, your wallet zip
-file will already include a PEM file.
+For mutual TLS in rust-oracledb mode, wallet certificates and any private key
+must be in Privacy Enhanced Mail (PEM) format. If you are using Oracle
+Autonomous Database, your wallet zip file will already include a PEM file.
 
 If you are using Oracle Autonomous Database and
 your wallet zip file does not already include a PEM file, then you can convert
@@ -1205,15 +1276,21 @@ openssl pkcs12 -in ewallet.p12 -out wallet.pem
 
 Once the PEM file has been created, you can use it by passing its directory
 location in the
-[Config::set_wallet_location()](crate::Config::set_wallet_location).
-
+[Config::set_wallet_location()](crate::Config::set_wallet_location). The PEM
+file may contain a private key. Keep it secure and limit access to authorized
+users.
 
 [AWR]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-56AEF38E-9400-427B-A818-EDEC145F7ACD
 [configure-naming-methods]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-E5358DEA-D619-4B7B-A799-3D2F802500F1
 [conn-descriptor-desc]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-012BCA50-70FC-4951-9473-B6089718FF1C
 [connpool-stop-pool]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-3FF5F327-7BE3-4EA8-844F-29554EE00B5F
 [create-db-users]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-B5846072-995B-4B81-BDCB-AF530BC42847
-[Database Authentication of Users]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-1F783131-CD1C-4EA0-9300-C132651B0700
+[drcp]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-015CA8C1-2386-4626-855D-CC546DDC1086
+[drcp-admin-guide]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-82FF6896-F57E-41CF-89F7-755F3BC9C924>
+[drcp-concepts-guide]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-531EEE8A-B00A-4C03-A2ED-D45D92B3F797
+[drcp-dev-guide]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-015CA8C1-2386-4626-855D-CC546DDC1086
+[drcp-oracle]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-015CA8C1-2386-4626-855D-CC546DDC1086
+[drcp-tech-brief]: https://www.oracle.com/docs/tech/drcp-technical-brief.pdf
 [easy-connect]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-59956F00-4996-4943-8D8B-9720DC67AD5D
 [easy-connect-plus]: https://download.oracle.com/ocomdocs/global/Oracle-Net-Easy-Connect-Plus.pdf
 [https-proxy]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-C672E92D-CE32-4759-9931-92D7960850F7
@@ -1227,7 +1304,7 @@ location in the
 [overview-local-naming-parameters]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&d=GUID-12C94B15-2CE1-4B98-9D0C-8226A9DDF4CB
 [pool-name]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-C2DA6A42-C30A-4E4C-9833-51CB383FE08B
 [resource-managers]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-2BEF5482-CF97-4A85-BD90-9195E41E74EF
+[stop-pool]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-3FF5F327-7BE3-4EA8-844F-29554EE00B5F
 [support-easy-connect-plus]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-8C85D289-6AF3-41BC-848B-BF39D32648BA
 [use-static-pools]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-7DFBA826-7CC0-4D16-B19C-31D168069B54
 [v$session-connect-info]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-9F0DCAEA-A67E-4183-89E7-B1555DC591CE
-[client access through a proxy]: https://www.oracle.com/pls/topic/lookup?ctx=dblatest&id=GUID-D77D0D4A-7483-423A-9767-CBB5854A15CC

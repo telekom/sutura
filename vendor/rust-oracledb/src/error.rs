@@ -43,20 +43,18 @@ use crate::response::ResponseLocation;
 #[non_exhaustive]
 pub enum ErrorKind {
     ArrowOperation,
+    AuthRequiresTcps,
     CallTimeoutExceeded,
     CannotConvertToArrowDecimal(String, u8, i8),
     ColumnTruncated(usize, usize),
     DbError(DbError),
-    DbObjectTypeUnavailable,
     DeadConnection,
-    DifferentTypes(&'static DbType, &'static DbType),
     EmptyStatement,
     EndUserSecurityContextRequiresTcps,
-    ExternalAuthRequiresTcps,
-    IamPrivateKeyInvalid(String),
     IfileCycleDetected(String, String),
     IntegerTooLarge(usize, usize),
     InvalidAuthResponse(String),
+    InternalError(String),
     InvalidBindName(String),
     InvalidColumnIndex(usize),
     InvalidColumnName(String),
@@ -101,6 +99,7 @@ pub enum ErrorKind {
     PoolIncrementZero,
     PoolMaxInvalid,
     PoolNotOpen,
+    PrivateKeyInvalid(String),
     RedirectNotAllowed,
     ServerVersionNotSupported,
     StreamOperation,
@@ -142,7 +141,10 @@ pub struct Error(Box<ErrorInner>);
 
 impl fmt::Debug for Error {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(fmt, "{}", self)?;
+        fmt.debug_struct("Error")
+            .field("kind", &self.0.kind)
+            .field("cause", &self.0.cause)
+            .finish()?;
         if self.0.backtrace.status()
             == std::backtrace::BacktraceStatus::Captured
         {
@@ -158,6 +160,15 @@ impl From<std::io::Error> for Error {
             || e.kind() == std::io::ErrorKind::TimedOut
         {
             Error::new(ErrorKind::CallTimeoutExceeded, None)
+        } else if matches!(
+            e.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::NotConnected
+                | std::io::ErrorKind::UnexpectedEof
+        ) {
+            Error::new(ErrorKind::DeadConnection, Some(Box::new(e)))
         } else {
             Error::new(ErrorKind::StreamOperation, Some(Box::new(e)))
         }
@@ -167,6 +178,24 @@ impl From<std::io::Error> for Error {
 impl From<std::str::Utf8Error> for Error {
     fn from(e: std::str::Utf8Error) -> Error {
         Self::new(ErrorKind::InvalidEncodedString, Some(Box::new(e)))
+    }
+}
+
+impl From<std::num::TryFromIntError> for Error {
+    fn from(e: std::num::TryFromIntError) -> Error {
+        Self::new(ErrorKind::NumericConversion, Some(Box::new(e)))
+    }
+}
+
+impl From<std::num::ParseFloatError> for Error {
+    fn from(e: std::num::ParseFloatError) -> Error {
+        Self::new(ErrorKind::NumericConversion, Some(Box::new(e)))
+    }
+}
+
+impl From<std::num::ParseIntError> for Error {
+    fn from(e: std::num::ParseIntError) -> Error {
+        Self::new(ErrorKind::NumericConversion, Some(Box::new(e)))
     }
 }
 
@@ -185,12 +214,6 @@ impl From<std::string::FromUtf16Error> for Error {
 impl<T> From<std::sync::PoisonError<T>> for Error {
     fn from(_: std::sync::PoisonError<T>) -> Self {
         Self::new(ErrorKind::LockPoisoned, None)
-    }
-}
-
-impl From<std::num::TryFromIntError> for Error {
-    fn from(e: std::num::TryFromIntError) -> Error {
-        Self::new(ErrorKind::NumericConversion, Some(Box::new(e)))
     }
 }
 
@@ -216,16 +239,12 @@ impl From<arrow_schema::ArrowError> for Error {
 impl fmt::Display for Error {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0.kind {
-            ErrorKind::NativeEncryptionRefused(reason) => {
-                write!(fmt, "native encryption refused: {reason}")?
-            }
-            ErrorKind::NativeAlgorithmRefused(service, id) => write!(
-                fmt,
-                "native encryption refused {service} algorithm id {id}"
-            )?,
             ErrorKind::ArrowOperation => {
                 fmt.write_str("Arrow operation failed")?
             }
+            ErrorKind::AuthRequiresTcps => fmt.write_str(
+                "authentication requires use of the tcps protocol",
+            )?,
             ErrorKind::CallTimeoutExceeded => {
                 fmt.write_str("the configured call timeout was exceeded")?
             }
@@ -244,33 +263,14 @@ impl fmt::Display for Error {
             ErrorKind::DbError(db_error) => {
                 fmt.write_str(db_error.message())?
             }
-            ErrorKind::DbObjectTypeUnavailable => {
-                fmt.write_str("database object type is no longer available")?
-            }
             ErrorKind::DeadConnection => {
                 fmt.write_str("the database or network closed the connection")?
             }
-            ErrorKind::DifferentTypes(initial_db_type, subsequent_db_type) => {
-                write!(
-                    fmt,
-                    "database type {} found when all earlier bind data was of \
-                     database type {}",
-                    subsequent_db_type, initial_db_type
-                )?
-            }
             ErrorKind::EmptyStatement => {
-                fmt.write_str("the statement has no SQL and no cursor")?
+                fmt.write_str("statement has no SQL text to execute")?
             }
             ErrorKind::EndUserSecurityContextRequiresTcps => fmt.write_str(
                 "end_user_security_context requires use of the tcps protocol",
-            )?,
-            ErrorKind::ExternalAuthRequiresTcps => fmt.write_str(
-                "external authentication requires use of the tcps protocol",
-            )?,
-            ErrorKind::IamPrivateKeyInvalid(m) => write!(
-                fmt,
-                "private key for OCI IAM token based authentication is \
-                 invalid: {m}"
             )?,
             ErrorKind::IfileCycleDetected(
                 including_file_name,
@@ -285,6 +285,9 @@ impl fmt::Display for Error {
                 "internal error: read integer of length {actual_size} when \
                  expecting an integer of no more than length {max_size}"
             )?,
+            ErrorKind::InternalError(error) => {
+                write!(fmt, "internal error: {error}",)?
+            }
             ErrorKind::InvalidBindName(name) => write!(
                 fmt,
                 "no bind placeholder named \":{name}\" was found \
@@ -380,13 +383,23 @@ impl fmt::Display for Error {
                      (CONNECTION_ID={connection_id})"
             )?,
             ErrorKind::LockPoisoned => fmt.write_str("lock poisoned")?,
+            ErrorKind::NumericConversion => {
+                fmt.write_str("number conversion failed")?
+            }
+            ErrorKind::NativeEncryptionRefused(reason) => {
+                write!(fmt, "native encryption refused: {reason}")?
+            }
+            ErrorKind::NativeAlgorithmRefused(service, id) => write!(
+                fmt,
+                "native encryption refused {service} algorithm id {id}"
+            )?,
             ErrorKind::OutOfData => fmt.write_str("out of data")?,
-            ErrorKind::OutOfRange(m) => write!(fmt, "{}", m)?,
             ErrorKind::PacketTooShort(length) => write!(
                 fmt,
                 "the database sent a packet of {length} bytes, shorter than \
                  its header"
             )?,
+            ErrorKind::OutOfRange(m) => write!(fmt, "{}", m)?,
             ErrorKind::ParseError(s, p) => {
                 write!(fmt, "parse error at position {p} in text {s}")?
             }
@@ -408,9 +421,6 @@ impl fmt::Display for Error {
                 fmt.write_str("no credentials specified")?
             }
             ErrorKind::NoDataFound => fmt.write_str("no data found")?,
-            ErrorKind::NumericConversion => {
-                fmt.write_str("number conversion failed")?
-            }
             ErrorKind::NotConnected => {
                 fmt.write_str("not connected to database")?
             }
@@ -467,6 +477,10 @@ impl fmt::Display for Error {
             ErrorKind::ServerVersionNotSupported => fmt.write_str(
                 "connections to this database server are not supported",
             )?,
+            ErrorKind::PrivateKeyInvalid(s) => write!(
+                fmt,
+                "private key for OCI IAM token authentication is invalid: {s}"
+            )?,
             ErrorKind::StreamOperation => {
                 fmt.write_str("stream operation failed")?
             }
@@ -492,8 +506,8 @@ impl fmt::Display for Error {
             }
             ErrorKind::UnknownPacketType(packet_type) => write!(
                 fmt,
-                "internal error: unknown packet type {packet_type} while \
-                 connecting"
+                "internal error: unknown packet type {} in connect phase",
+                packet_type
             )?,
             ErrorKind::UnknownServerSidePiggyback(opcode) => write!(
                 fmt,
@@ -616,6 +630,10 @@ impl Error {
         }))
     }
 
+    pub(crate) fn auth_requires_tcps() -> Self {
+        Self::new(ErrorKind::AuthRequiresTcps, None)
+    }
+
     #[cfg(feature = "arrow")]
     pub(crate) fn cannot_convert_to_arrow_decimal(
         num: String,
@@ -638,50 +656,33 @@ impl Error {
         )
     }
 
+    /// Returns an error raised by the database.
     pub(crate) fn db_error(db_error: DbError) -> Error {
         Error::new(ErrorKind::DbError(db_error), None)
     }
 
-    /// Returns an error for a nested type whose last strong owner was dropped.
-    pub(crate) fn db_object_type_unavailable() -> Error {
-        Error::new(ErrorKind::DbObjectTypeUnavailable, None)
-    }
-
+    /// Returns a dead connection error that took place because the network
+    /// socket was closed.
     pub(crate) fn dead_connection() -> Error {
         Error::new(ErrorKind::DeadConnection, None)
     }
 
-    pub(crate) fn different_types(
-        initial_db_type: &'static DbType,
-        subsequent_db_type: &'static DbType,
-    ) -> Error {
-        Error::new(
-            ErrorKind::DifferentTypes(initial_db_type, subsequent_db_type),
-            None,
-        )
+    /// Returns a dead connection error that took place because of a database
+    /// error.
+    pub(crate) fn dead_connection_from_db_error(cause: Error) -> Error {
+        Error::new(ErrorKind::DeadConnection, Some(Box::new(cause)))
     }
 
-    /// Creates an error for a statement with no SQL and no cursor.
-    pub(crate) fn empty_statement() -> Error {
-        Error::new(ErrorKind::EmptyStatement, None)
+    /// Creates an error for an empty statement, that is, a statement with no
+    /// SQL text and no cursor associated it it.
+    pub(crate) fn empty_statement() -> Self {
+        Self::new(ErrorKind::EmptyStatement, None)
     }
 
     /// Creates an error for attempting Deep Data Security over a non-TCPS
     /// connection.
     pub(crate) fn end_user_security_context_requires_tcps() -> Error {
         Error::new(ErrorKind::EndUserSecurityContextRequiresTcps, None)
-    }
-
-    /// Creates an error for attempting external authentication over a
-    /// non-TCPS connection.
-    pub(crate) fn external_auth_requires_tcps() -> Error {
-        Error::new(ErrorKind::ExternalAuthRequiresTcps, None)
-    }
-
-    /// Creates an error for a private key that cannot be used for signing the
-    /// request sent for OCI IAM token based authentication.
-    pub(crate) fn iam_private_key_invalid(reason: String) -> Error {
-        Error::new(ErrorKind::IamPrivateKeyInvalid(reason), None)
     }
 
     pub(crate) fn ifile_cycle_detected(
@@ -702,6 +703,10 @@ impl Error {
         actual_size: usize,
     ) -> Error {
         Error::new(ErrorKind::IntegerTooLarge(max_size, actual_size), None)
+    }
+
+    pub(crate) fn internal_error(message: impl Into<String>) -> Error {
+        Error::new(ErrorKind::InternalError(message.into()), None)
     }
 
     pub(crate) fn invalid_auth_response(key: &str) -> Error {
@@ -882,8 +887,8 @@ impl Error {
         Error::new(ErrorKind::NotConnected, None)
     }
 
-    pub(crate) fn not_implemented(feature: String) -> Error {
-        Error::new(ErrorKind::NotImplemented(feature), None)
+    pub(crate) fn not_implemented(feature: impl Into<String>) -> Error {
+        Error::new(ErrorKind::NotImplemented(feature.into()), None)
     }
 
     pub(crate) fn operation_not_supported_on_bfile() -> Error {
@@ -930,6 +935,10 @@ impl Error {
 
     pub(crate) fn pool_not_open() -> Error {
         Error::new(ErrorKind::PoolNotOpen, None)
+    }
+
+    pub(crate) fn private_key_invalid(reason: String) -> Error {
+        Error::new(ErrorKind::PrivateKeyInvalid(reason), None)
     }
 
     pub(crate) fn redirect_not_allowed() -> Error {

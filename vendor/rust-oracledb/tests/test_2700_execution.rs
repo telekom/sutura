@@ -310,7 +310,10 @@ fn test_2711(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let error = conn
         .execute_batch("insert into test_2711 values (:1)", params)
         .expect_err("mixed bind types in a batch must fail");
-    assert!(matches!(error.kind(), oracledb::ErrorKind::DifferentTypes(_, _)));
+    assert!(matches!(
+        error.kind(),
+        oracledb::ErrorKind::UnsupportedConversion(_, _)
+    ));
     Ok(())
 }
 
@@ -782,5 +785,129 @@ fn test_2728(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             expected_value += 1;
         }
     }
+    Ok(())
+}
+
+#[rstest]
+/// Tests rows_affected() for PL/SQL statements is zero.
+fn test_2729(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let result = conn.execute("begin null; end;", &[])?;
+    assert_eq!(result.rows_affected(), 0);
+    let result = conn.execute_batch(
+        "begin null; end;",
+        oracledb::BindParameters::default(),
+    )?;
+    assert_eq!(result.rows_affected(), 0);
+    Ok(())
+}
+
+#[rstest]
+/// Tests define requirements are handled correctly.
+#[case::no_rows(0)]
+#[case::one_row(1)]
+#[case::many_rows(200)]
+fn test_2730(
+    conn: oracledb::Connection,
+    #[case] num_rows: usize,
+) -> Result<(), oracledb::Error> {
+    let table_name = format!("test_2730_{num_rows}");
+    let _guard = common::create_table(
+        &conn,
+        &table_name,
+        "id number primary key, text clob",
+    )?;
+
+    // define method for populating the table
+    let populate_table = || -> Result<(), oracledb::Error> {
+        let sql = format!(
+            r#"
+            insert into {table_name}
+            select level, to_clob(level) from dual
+            connect by level <= 200
+            "#
+        );
+        conn.execute(&sql, &[])?;
+        conn.commit()
+    };
+
+    // define method for fetching from the table and confirming the correct
+    // number of rows were fetched
+    let perform_fetch = || -> Result<(), oracledb::Error> {
+        let sql =
+            format!("select * from {table_name} where rownum <= {num_rows}");
+        let mut count = 0;
+        for row in conn.query(&sql, &[])? {
+            row?;
+            count += 1;
+        }
+        assert_eq!(count, num_rows);
+        Ok(())
+    };
+
+    // populate table and perform two fetches to ensure that the statement is
+    // fully cached
+    populate_table()?;
+    perform_fetch()?;
+    perform_fetch()?;
+
+    // use another connection to truncate the table, then populate the table
+    // and perform two more fetches to ensure that the defines are handled
+    // correctly
+    let other_conn = common::conn();
+    other_conn.execute(&format!("truncate table {table_name}"), &[])?;
+    populate_table()?;
+    perform_fetch()?;
+    perform_fetch()?;
+
+    Ok(())
+}
+
+#[rstest]
+/// Tests handling of attempts to execute an empty statement.
+fn test_2731(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let err = conn.execute("", &[]).unwrap_err();
+    assert_eq!(err.kind(), &oracledb::ErrorKind::EmptyStatement);
+    Ok(())
+}
+
+#[rstest]
+#[case::values(false)]
+#[case::locators(true)]
+/// Tests fetching CLOB and BLOB columns from a REF cursor across batches.
+fn test_2732(
+    conn: oracledb::Connection,
+    #[case] fetch_lobs: bool,
+) -> Result<(), oracledb::Error> {
+    let sql = r#"
+        begin
+            open :cursor for
+                select to_clob('Row ' || level),
+                       to_blob(hextoraw(to_char(level, 'FM0X')))
+                from dual connect by level <= 250;
+        end;
+    "#;
+    let mut builder = conn.statement(sql)?;
+    if fetch_lobs {
+        builder = builder.fetch_lobs();
+    }
+    let mut result = builder.build()?.execute(&[&oracledb::DB_TYPE_CURSOR])?;
+    let cursor: oracledb::Cursor = result.out_bind_data().take("cursor")?;
+    let mut count = 0;
+    for row in cursor {
+        let mut row = row?;
+        let (text, bytes) = if fetch_lobs {
+            let mut text = String::new();
+            let mut bytes = Vec::new();
+            row.take::<oracledb::Lob>(0)?.read_to_string(&mut text)?;
+            row.take::<oracledb::Lob>(1)?.read_to_end(&mut bytes)?;
+            (text, bytes)
+        } else {
+            (row.get(0)?, row.get(1)?)
+        };
+        count += 1;
+        assert_eq!(text, format!("Row {count}"));
+        assert_eq!(bytes, [count]);
+    }
+    assert_eq!(count, 250);
     Ok(())
 }

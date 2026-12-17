@@ -40,7 +40,11 @@ use crate::write_buffer::ToBuf;
 use crate::write_buffer::WriteBuffer;
 
 #[cfg(feature = "arrow")]
-use arrow_array::types::{ArrowPrimitiveType, Decimal256Type, DecimalType};
+use arrow_array::types::ArrowPrimitiveType;
+#[cfg(feature = "arrow")]
+use arrow_array::types::Decimal256Type;
+#[cfg(feature = "arrow")]
+use arrow_array::types::DecimalType;
 
 #[cfg(feature = "arrow")]
 type Decimal256Value = <Decimal256Type as ArrowPrimitiveType>::Native;
@@ -372,8 +376,7 @@ impl FromStr for OracleNumber {
             if num_digits == 0 {
                 decimal_point_index = 0;
             } else if !decimal_point_detected {
-                decimal_point_index =
-                    (num_digits + num_zeros).try_into()?;
+                decimal_point_index = (num_digits + num_zeros).try_into()?;
             }
             Ok(Self {
                 is_positive,
@@ -391,13 +394,13 @@ impl ToBuf for OracleNumber {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         // when the number of digits is zero, the value is itself zero since
         // all leading and trailing zeros are removed; this is a special case
         if self.num_digits == 0 {
             buf.write_u8(1);
             buf.write_u8(128);
-            return;
+            return Ok(());
         }
 
         // each pair of digits is encoded as a base-100 digit; so if the number
@@ -424,12 +427,11 @@ impl ToBuf for OracleNumber {
             if append_sentinel {
                 num_len += 1;
             }
-            buf.write_u8(num_len.try_into().unwrap());
+            buf.write_u8(num_len.try_into()?);
         }
 
         // write exponent
-        let mut exponent: u8 =
-            ((decimal_point_index / 2) + 192).try_into().unwrap();
+        let mut exponent: u8 = ((decimal_point_index / 2) + 192).try_into()?;
         if !self.is_positive {
             exponent = !exponent;
         }
@@ -454,5 +456,6 @@ impl ToBuf for OracleNumber {
         if append_sentinel {
             buf.write_u8(102);
         }
+        Ok(())
     }
 }

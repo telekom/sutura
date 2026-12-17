@@ -244,10 +244,13 @@ mod tests {
             subject: String::from("loading text_prefilter"),
             cause: DriverError::from(oracledb::Error::from(reset)),
         };
-        assert_eq!(
-            refused.to_string(),
-            "the fixture statement failed for loading text_prefilter (Oracle code None): \
-             stream operation failed: connection reset by peer"
+        let shown = refused.to_string();
+        let prefix = "the fixture statement failed for loading text_prefilter (Oracle code None): ";
+        let suffix = ": connection reset by peer";
+        assert!(shown.starts_with(prefix) && shown.ends_with(suffix), "{shown}");
+        assert!(
+            shown.len() > prefix.len() + suffix.len(),
+            "the driver's own text is missing: {shown}"
         );
     }
 

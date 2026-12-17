@@ -136,6 +136,12 @@ pub enum OracleError {
         #[source]
         cause: DriverError,
     },
+    /// The driver refused to encode a bound parameter, so the statement was never sent.
+    #[error("a bound date could not be encoded for Oracle")]
+    BindRefused {
+        #[source]
+        cause: DriverError,
+    },
     /// A `BINARY_DOUBLE` column came back as a value that is not a number.
     #[error("column {column} came back as a value that is not a finite number")]
     NotFinite {
@@ -613,7 +619,7 @@ impl OracleWarehouse {
         connection
             .set_call_timeout(Some(remaining))
             .map_err(|cause| OracleError::CallTimeout { cause: cause.into() })?;
-        let bound = parameters::bind(params);
+        let bound = parameters::bind(params)?;
         let refs: Vec<&dyn oracledb::ToDbValue> = bound.iter().map(OracleParam::as_dyn).collect();
         let stop = batches::Stop {
             budget: self.result_budget,
@@ -635,7 +641,7 @@ impl OracleWarehouse {
         self.connection
             .set_call_timeout(None)
             .map_err(|cause| OracleError::CallTimeout { cause: cause.into() })?;
-        let bound = parameters::bind(params);
+        let bound = parameters::bind(params)?;
         let refs: Vec<&dyn oracledb::ToDbValue> = bound.iter().map(OracleParam::as_dyn).collect();
         let stop = batches::Stop {
             budget: self.result_budget,

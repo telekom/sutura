@@ -30,13 +30,24 @@
 
 mod common;
 
-use arrow_array::{
-    Array, Decimal128Array, Float64Array, Int8Array, Int16Array, Int32Array,
-    Int64Array, LargeBinaryArray, LargeStringArray, StringArray,
-    TimestampMicrosecondArray, TimestampMillisecondArray,
-    TimestampNanosecondArray, TimestampSecondArray,
-};
-use arrow_schema::{DataType, TimeUnit};
+use arrow_array::Array;
+use arrow_array::Decimal128Array;
+use arrow_array::Float64Array;
+use arrow_array::Int8Array;
+use arrow_array::Int16Array;
+use arrow_array::Int32Array;
+use arrow_array::Int64Array;
+use arrow_array::IntervalMonthDayNanoArray;
+use arrow_array::LargeBinaryArray;
+use arrow_array::LargeStringArray;
+use arrow_array::StringArray;
+use arrow_array::TimestampMicrosecondArray;
+use arrow_array::TimestampMillisecondArray;
+use arrow_array::TimestampNanosecondArray;
+use arrow_array::TimestampSecondArray;
+use arrow_schema::DataType;
+use arrow_schema::IntervalUnit;
+use arrow_schema::TimeUnit;
 use rstest::*;
 
 use common::conn;
@@ -303,10 +314,18 @@ fn test_3204(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
 #[rstest]
 /// test fetching LONG and LONG RAW columns as LargeUtf8 and LargeBinary
 fn test_3205(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
-    let _text_guard =
-        common::create_table(&conn, "test_3205_long", "id number, c long")?;
-    let _bytes_guard =
-        common::create_table(&conn, "test_3205_raw", "id number, c long raw")?;
+    let _text_guard = common::create_table_with_options(
+        &conn,
+        "test_3205_long",
+        "id number, c long",
+        "nocompress",
+    )?;
+    let _bytes_guard = common::create_table_with_options(
+        &conn,
+        "test_3205_raw",
+        "id number, c long raw",
+        "nocompress",
+    )?;
     let text = "arrow long value".to_string();
     let bytes = b"arrow long raw value".to_vec();
     conn.execute("insert into test_3205_long values (:1, :2)", &[&1, &text])?;
@@ -370,11 +389,8 @@ fn test_3206(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             &DataType::Timestamp(unit, None)
         );
     }
-    let expected = chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
-        .unwrap()
-        .and_hms_nano_opt(3, 4, 5, 123_456_789)
-        .unwrap()
-        .and_utc();
+    let expected: jiff::Timestamp =
+        "2026-01-02T03:04:05.123456789Z".parse().unwrap();
     assert_eq!(
         batch
             .column(0)
@@ -382,7 +398,7 @@ fn test_3206(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             .downcast_ref::<TimestampSecondArray>()
             .unwrap()
             .value(0),
-        expected.timestamp()
+        expected.as_second()
     );
     assert_eq!(
         batch
@@ -391,7 +407,7 @@ fn test_3206(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             .downcast_ref::<TimestampMillisecondArray>()
             .unwrap()
             .value(0),
-        expected.timestamp_millis()
+        expected.as_millisecond()
     );
     assert_eq!(
         batch
@@ -400,7 +416,7 @@ fn test_3206(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             .downcast_ref::<TimestampMicrosecondArray>()
             .unwrap()
             .value(0),
-        expected.timestamp_micros()
+        expected.as_microsecond()
     );
     assert_eq!(
         batch
@@ -409,7 +425,7 @@ fn test_3206(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             .downcast_ref::<TimestampNanosecondArray>()
             .unwrap()
             .value(0),
-        expected.timestamp_nanos_opt().unwrap()
+        i64::try_from(expected.as_nanosecond()).unwrap()
     );
     Ok(())
 }
@@ -551,7 +567,7 @@ fn test_3210(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         .statement("select cast(:1 as number(9)) as ID from dual")?
         .arrow_batch_size(50)
         .build()?
-        .query_arrow_batches(params.into())?;
+        .query_arrow_batches(params)?;
     let mut sizes = Vec::new();
     let mut ids = Vec::new();
     for batch in batches {
@@ -579,7 +595,7 @@ fn test_3211(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         .statement("select cast(10 / :1 as number(9)) as VALUE from dual")?
         .arrow_batch_size(2)
         .build()?
-        .query_arrow_batches(rows.into())?;
+        .query_arrow_batches(rows)?;
     assert_eq!(batches.next().unwrap()?.num_rows(), 2);
     let error = batches.next().unwrap().unwrap_err();
     let arrow_schema::ArrowError::ExternalError(source) = error else {
@@ -652,11 +668,8 @@ fn test_3215(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         batch.schema().field(0).data_type(),
         &DataType::Timestamp(TimeUnit::Millisecond, Some("UTC".into()))
     );
-    let expected_tstz = chrono::NaiveDate::from_ymd_opt(2025, 10, 31)
-        .unwrap()
-        .and_hms_milli_opt(17, 52, 15, 456)
-        .unwrap()
-        .and_utc();
+    let expected_tstz: jiff::Timestamp =
+        "2025-10-31T17:52:15.456Z".parse().unwrap();
     assert_eq!(
         batch
             .column(0)
@@ -664,7 +677,7 @@ fn test_3215(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             .downcast_ref::<TimestampMillisecondArray>()
             .unwrap()
             .value(0),
-        expected_tstz.timestamp_millis()
+        expected_tstz.as_millisecond()
     );
     Ok(())
 }
@@ -687,11 +700,8 @@ fn test_3216(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         &DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into()))
     );
 
-    let expected_ltz = chrono::NaiveDate::from_ymd_opt(2025, 10, 31)
-        .unwrap()
-        .and_hms_micro_opt(11, 46, 1, 987_654)
-        .unwrap()
-        .and_utc();
+    let expected_ltz: jiff::Timestamp =
+        "2025-10-31T11:46:01.987654Z".parse().unwrap();
     assert_eq!(
         batch
             .column(0)
@@ -699,7 +709,128 @@ fn test_3216(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
             .downcast_ref::<TimestampMicrosecondArray>()
             .unwrap()
             .value(0),
-        expected_ltz.timestamp_micros()
+        expected_ltz.as_microsecond()
     );
+    Ok(())
+}
+
+#[rstest]
+/// Fetch Oracle INTERVAL YEAR TO MONTH as Arrow MonthDayNano by default.
+#[case::positive("interval '25-10' year(2) to month", Some(310))]
+#[case::negative("interval '-2-3' year(2) to month", Some(-27))]
+#[case::null("cast(null as interval year(2) to month)", None)]
+fn test_3217(
+    conn: oracledb::Connection,
+    #[case] expr: &str,
+    #[case] expected_value: Option<i32>,
+) -> Result<(), oracledb::Error> {
+    let sql = format!("select {expr} from dual");
+    let batch = conn.query_arrow(&sql, oracledb::BindParameters::default())?;
+    assert_eq!(batch.num_rows(), 1);
+    assert_eq!(
+        batch.schema().field(0).data_type(),
+        &DataType::Interval(IntervalUnit::MonthDayNano)
+    );
+    let values = batch
+        .column(0)
+        .as_any()
+        .downcast_ref::<IntervalMonthDayNanoArray>()
+        .unwrap();
+    if let Some(expected_months) = expected_value {
+        assert_eq!(values.value(0).months, expected_months);
+        assert_eq!(values.value(0).days, 0);
+        assert_eq!(values.value(0).nanoseconds, 0);
+    } else {
+        assert!(values.is_null(0));
+    }
+    Ok(())
+}
+
+#[rstest]
+/// Fetch Oracle INTERVAL DAY TO SECOND as Arrow MonthDayNano by default.
+#[case::positive(
+    "interval '5 03:04:06.123456789' day(2) to second(9)",
+    Some((5, 11_046_123_456_789))
+)]
+#[case::positive(
+    "interval '-1 02:03:04.987654321' day(2) to second(9)",
+    Some((-1, -7_384_987_654_321))
+)]
+#[case::null("cast(null as interval day(2) to second(9))", None)]
+fn test_3218(
+    conn: oracledb::Connection,
+    #[case] expr: &str,
+    #[case] expected_value: Option<(i32, i64)>,
+) -> Result<(), oracledb::Error> {
+    let sql = format!("select {expr} from dual");
+    let batch = conn.query_arrow(&sql, oracledb::BindParameters::default())?;
+    assert_eq!(
+        batch.schema().field(0).data_type(),
+        &DataType::Interval(IntervalUnit::MonthDayNano)
+    );
+    let values = batch
+        .column(0)
+        .as_any()
+        .downcast_ref::<IntervalMonthDayNanoArray>()
+        .unwrap();
+    if let Some((expected_days, expected_nanoseconds)) = expected_value {
+        assert_eq!(values.value(0).months, 0);
+        assert_eq!(values.value(0).days, expected_days);
+        assert_eq!(values.value(0).nanoseconds, expected_nanoseconds);
+    } else {
+        assert!(values.is_null(0));
+    }
+    Ok(())
+}
+
+#[rstest]
+/// Return an error when a year-month interval exceeds Arrow's i32 month range.
+fn test_3219(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let error = conn
+        .query_arrow(
+            "select interval '999999999-11' year(9) to month from dual",
+            oracledb::BindParameters::default(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "INTERVAL YEAR TO MONTH exceeds Arrow month range"
+    );
+    Ok(())
+}
+
+#[rstest]
+/// Test a duplicated row when it starts a new Arrow batch.
+fn test_3220(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let sql = r#"
+        select cast(case level when 1 then 1 when 4 then 3 else 2 end
+                    as number(9)) as ID,
+               cast(case level when 1 then 'first' when 4 then 'last'
+                         else 'same' end as varchar2(30)) as VALUE
+        from dual
+        connect by level <= 4
+        order by level
+        "#;
+    // Split one database fetch into two Arrow batches.
+    let mut batches = conn
+        .statement(sql)?
+        .prefetch_rows(0)
+        .fetch_array_size(4)
+        .arrow_batch_size(2)
+        .build()?
+        .query_arrow_batches(oracledb::BindParameters::default())?;
+    for (expected_ids, expected_values) in [
+        (vec![1, 2], vec!["first", "same"]),
+        (vec![2, 3], vec!["same", "last"]),
+    ] {
+        let batch = batches.next().unwrap()?;
+        let ids =
+            batch.column(0).as_any().downcast_ref::<Int32Array>().unwrap();
+        let values =
+            batch.column(1).as_any().downcast_ref::<StringArray>().unwrap();
+        assert_eq!(ids, &Int32Array::from(expected_ids));
+        assert_eq!(values, &StringArray::from(expected_values));
+    }
+    assert!(batches.next().is_none());
     Ok(())
 }

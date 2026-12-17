@@ -37,7 +37,9 @@ use crate::error::Error;
 use crate::messages::Message;
 use crate::ora_type::OracleIntervalDS;
 use crate::read_buffer::FromBuf;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
+use crate::row_sink::RowSink;
 use crate::write_buffer::ToBuf;
 use crate::write_buffer::WriteBuffer;
 
@@ -843,22 +845,24 @@ impl Message for DataTypesMessage {
         &mut self,
         _client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
+        _row_sink: &mut impl RowSink,
         ttc_message_type: u8,
     ) -> Result<(), Error> {
         if ttc_message_type != constants::TTC_MSG_TYPE_DATA_TYPES {
-            return Err(resp.unknown_ttc_message_type(ttc_message_type));
+            return Err(resp.unknown_ttc_message_type(buf, ttc_message_type));
         }
         self.db_timezone_offset = OracleIntervalDS::from_buf(
-            resp.read_bytes(constants::ORA_TYPE_SIZE_INTERVAL_DS)?,
+            &buf.read_bytes(constants::ORA_TYPE_SIZE_INTERVAL_DS)?,
         );
         loop {
-            let data_type = resp.read_u16be()?;
+            let data_type = buf.read_u16be()?;
             if data_type == 0 {
                 break;
             }
-            let conv_data_type = resp.read_u16be()?;
+            let conv_data_type = buf.read_u16be()?;
             if conv_data_type != 0 {
-                resp.advance(4)?;
+                buf.read_bytes(4)?;
             }
         }
         Ok(())
@@ -877,12 +881,17 @@ impl Message for DataTypesMessage {
         &mut self,
         client: &mut Client,
         _resp: &mut Response,
+        _row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
         client.set_db_timezone_offset(self.db_timezone_offset);
         Ok(())
     }
 
-    fn serialize(&self, client: &Client, buf: &mut WriteBuffer) {
+    fn serialize(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         buf.write_u8(constants::TTC_MSG_TYPE_DATA_TYPES);
         buf.write_u16le(constants::CHARSET_ID_UTF8);
         buf.write_u16le(constants::CHARSET_ID_UTF8);
@@ -890,7 +899,7 @@ impl Message for DataTypesMessage {
         buf.write_bytes_with_length(client.get_compile_caps());
         buf.write_bytes_with_length(client.get_runtime_caps());
         let utc = OracleIntervalDS::default();
-        utc.to_buf(buf, crate::DB_TYPE_INTERVAL_DS, false);
+        utc.to_buf(buf, crate::DB_TYPE_INTERVAL_DS, false)?;
         for entry in DATA_TYPES.iter() {
             buf.write_u16be(entry.0);
             buf.write_u16be(entry.1);
@@ -898,5 +907,6 @@ impl Message for DataTypesMessage {
             buf.write_u16be(0);
         }
         buf.write_u16be(0);
+        Ok(())
     }
 }

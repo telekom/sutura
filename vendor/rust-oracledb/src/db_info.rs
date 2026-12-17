@@ -36,11 +36,10 @@ use crate::ora_version::OracleVersion;
 pub(crate) struct DbInfo {
     max_open_cursors: usize,
     max_identifier_length: usize,
-    session_id: usize,
-    serial_num: usize,
     db_domain: String,
     db_name: String,
     service_name: String,
+    instance_id: usize,
     instance_name: String,
     server_version: OracleVersion,
 }
@@ -54,6 +53,11 @@ impl DbInfo {
     /// Returns the name of the database.
     pub(crate) fn get_db_name(&self) -> &str {
         &self.db_name
+    }
+
+    /// Returns the instance ID used to connect to the database.
+    pub(crate) fn get_instance_id(&self) -> usize {
+        self.instance_id
     }
 
     /// Returns the instance name used to connect to the database.
@@ -71,11 +75,6 @@ impl DbInfo {
         self.max_open_cursors
     }
 
-    /// Returns the serial number of the connection to the database.
-    pub(crate) fn get_serial_num(&self) -> usize {
-        self.serial_num
-    }
-
     /// Returns the version of the database.
     pub(crate) fn get_server_version(&self) -> OracleVersion {
         self.server_version.clone()
@@ -86,11 +85,6 @@ impl DbInfo {
         &self.service_name
     }
 
-    /// Returns the session id of the connection to the database.
-    pub(crate) fn get_session_id(&self) -> usize {
-        self.session_id
-    }
-
     /// Returns a new structure populated from the client and auth message.
     pub(crate) fn new(
         client: &Client,
@@ -99,11 +93,10 @@ impl DbInfo {
         Ok(DbInfo {
             max_open_cursors: auth_message.get_max_open_cursors()?,
             max_identifier_length: auth_message.get_max_identifier_length()?,
-            session_id: auth_message.get_session_id()?,
-            serial_num: auth_message.get_serial_num()?,
             db_domain: auth_message.get_db_domain(),
             db_name: auth_message.get_db_name(),
             service_name: auth_message.get_service_name(),
+            instance_id: auth_message.get_instance_id()?,
             instance_name: auth_message.get_instance_name(),
             server_version: auth_message.get_server_version(client)?,
         })

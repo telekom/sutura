@@ -7,16 +7,19 @@ use sutura_domain::identity::Secret;
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_oracle_connect::{DialError, PrepareError};
 
-/// A domain [`Date`], as the driver's `OracleTimestamp::new_date` wants it - via the date's own ISO
-/// text rather than a day-offset arithmetic, because [`Date`] exposes no field accessors and its ISO
-/// form is fixed-width.
-pub(crate) fn oracle_date(date: Date) -> oracledb::OracleTimestamp {
-    let iso = date.to_iso();
-    let mut parts = iso.split('-');
-    let year: i16 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let month: u8 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
-    let day: u8 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
-    oracledb::OracleTimestamp::new_date(year, month, day)
+/// A domain [`Date`], as the driver's `OracleTimestamp::new_date` wants it.
+///
+/// # Errors
+///
+/// [`OracleError::BindRefused`] for a date the driver refuses. The domain's years sit inside the
+/// driver's, so no [`Date`] is expected to reach it: it reports the driver's own check, not a
+/// second one.
+pub(crate) fn oracle_date(date: Date) -> Result<oracledb::OracleTimestamp, OracleError> {
+    timestamp_of(date.year(), date.month(), date.day())
+}
+
+fn timestamp_of(year: i16, month: u8, day: u8) -> Result<oracledb::OracleTimestamp, OracleError> {
+    oracledb::OracleTimestamp::new_date(year, month, day).map_err(|cause| OracleError::BindRefused { cause: cause.into() })
 }
 
 const MICROS_PER_SECOND: i64 = 1_000_000;
@@ -133,7 +136,15 @@ pub(crate) fn pin_utc(connection: &oracledb::Connection, deadline: Option<Deadli
 
 #[cfg(test)]
 mod tests {
-    use super::date_text;
+    use super::{date_text, timestamp_of};
+    use crate::OracleError;
+
+    #[test]
+    fn a_date_the_driver_refuses_is_a_bind_refusal() {
+        // Year zero is not a year Oracle has, and no `Date` carries it - the parts go straight in.
+        let refused = timestamp_of(0, 1, 1);
+        assert!(matches!(refused, Err(OracleError::BindRefused { .. })), "{refused:?}");
+    }
 
     #[test]
     fn a_date_with_a_time_of_day_keeps_it() {

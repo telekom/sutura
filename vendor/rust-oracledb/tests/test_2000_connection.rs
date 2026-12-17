@@ -31,17 +31,17 @@ mod common;
 use common::admin_conn;
 use common::conn;
 use rstest::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
 /// Creates an end user security context for testing.
 fn create_end_user_security_context(
     token: String,
     database_access_token: String,
 ) -> Result<oracledb::EndUserSecurityContext, oracledb::Error> {
-    oracledb::EndUserSecurityContext::new(
-        oracledb::EndUserIdentity::Token(token),
-        database_access_token,
-    )
+    oracledb::EndUserSecurityContext::builder(database_access_token)
+        .end_user_identity(oracledb::EndUserIdentity::Token(token))
+        .build()
 }
 
 /// Tests a single end-to-end attribute matches the reality.
@@ -131,10 +131,11 @@ fn test_2001() -> Result<(), oracledb::Error> {
 fn test_2002(
     #[case] identity: oracledb::EndUserIdentity,
 ) -> Result<(), oracledb::Error> {
-    let error = oracledb::EndUserSecurityContext::new(
-        identity,
+    let error = oracledb::EndUserSecurityContext::builder(
         "database_access_token_2002".to_string(),
     )
+    .end_user_identity(identity)
+    .build()
     .expect_err("expected context creation to fail");
     assert!(matches!(
         error.kind(),
@@ -156,10 +157,11 @@ fn test_2002(
 fn test_2003(
     #[case] identity: oracledb::EndUserIdentity,
 ) -> Result<(), oracledb::Error> {
-    oracledb::EndUserSecurityContext::new(
-        identity,
+    oracledb::EndUserSecurityContext::builder(
         "database_access_token_2003".to_string(),
-    )?;
+    )
+    .end_user_identity(identity)
+    .build()?;
     Ok(())
 }
 
@@ -277,6 +279,7 @@ fn test_2010(
     }
     let session_id = conn.session_id()?;
     let serial_num = conn.serial_num()?;
+    let instance_id = conn.instance_id()?;
     let thread = std::thread::spawn(move || {
         let result = conn.query_row(
             "select count(*) from all_objects cross join all_objects",
@@ -285,10 +288,10 @@ fn test_2010(
         (result, conn)
     });
     std::thread::sleep(Duration::from_millis(1000));
-    admin_conn.execute(
-        &format!("alter system cancel sql '{session_id},{serial_num}'"),
-        &[],
-    )?;
+    let sql = format!(
+        "alter system cancel sql '{session_id},{serial_num},@{instance_id}'"
+    );
+    admin_conn.execute(&sql, &[])?;
     let (result, conn) = thread.join().unwrap();
     let error = result.unwrap_err();
     assert_eq!(error.db_error_code(), Some(1013));

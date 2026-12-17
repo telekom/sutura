@@ -23,17 +23,45 @@
 //-----------------------------------------------------------------------------
 
 //-----------------------------------------------------------------------------
-// mod.rs
+// session_info.rs
 //
-// Discovers and shares named object and collection type metadata.
+// Defines the structure representing DRCP session information returned by the
+// database.
 //-----------------------------------------------------------------------------
 
-mod cache;
-mod object;
-mod type_impl;
+use crate::error::Error;
+use crate::read_buffer::ReadBuffer;
 
-pub(crate) use cache::DbObjectTypeCache;
-pub(crate) use object::PendingDbObject;
-pub use object::{DbCollection, DbObject};
-pub use type_impl::DbObjectType;
-pub(crate) use type_impl::DbObjectTypeIdentity;
+const SESSGET_FLAGS_SESSION_CHANGED: u32 = 4;
+
+pub(crate) struct SessionInfo {
+    pub(crate) session_id: u32,
+    pub(crate) serial_num: u16,
+    pub(crate) changed: bool,
+}
+
+impl SessionInfo {
+    /// Deserializes the session information from the database response.
+    pub fn deserialize(buf: &mut ReadBuffer) -> Result<Self, Error> {
+        buf.read_ub2()?;
+        buf.read_u8()?;
+        let num_elements = buf.read_ub2()?;
+        if num_elements > 0 {
+            buf.read_u8()?;
+            for _ in 0..num_elements {
+                if buf.read_ub2()? > 0 {
+                    let _key = buf.read_bytes_with_length()?;
+                }
+                if buf.read_ub2()? > 0 {
+                    let _value = buf.read_bytes_with_length()?;
+                }
+                let _flags = buf.read_ub2()?;
+            }
+        }
+        let flags = buf.read_ub4()?;
+        let changed = flags & SESSGET_FLAGS_SESSION_CHANGED != 0;
+        let session_id = buf.read_ub4()?;
+        let serial_num = buf.read_ub2()?;
+        Ok(Self { session_id, serial_num, changed })
+    }
+}

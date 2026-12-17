@@ -299,7 +299,10 @@ fn oracle_native_logins_require_both_strong_services_on_both_production_paths() 
             panic!("a driver without native mode must not log in to the required-NNE listener");
         };
         assert!(
-            refused.to_string().contains("native network encryption and data integrity"),
+            refused
+                .to_string()
+                .to_lowercase()
+                .contains("native network encryption and data integrity"),
             "the missing native mode is refused: {refused}"
         );
     }

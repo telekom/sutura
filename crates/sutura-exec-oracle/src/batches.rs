@@ -80,9 +80,7 @@ pub(crate) fn prepared(
     before_fetch: impl FnMut() -> Result<(), OracleError>,
 ) -> Result<Declared, OracleError> {
     let sets = [params];
-    let batches = statement
-        .query_arrow_batches(sets.as_slice().into())
-        .map_err(execute_err_mapped)?;
+    let batches = statement.query_arrow_batches(sets.as_slice()).map_err(execute_err_mapped)?;
     let numbers = number_columns(
         batches
             .columns()

@@ -33,7 +33,7 @@ fn oracle_capture_uses_the_native_binding_convention() {
     use sutura_domain::warehouse::schema::TypeDialect;
     let date = Date::parse("2026-06-01").expect("a date");
     let params = [ParamValue::Text(String::from("north")), ParamValue::Date(date)];
-    let native = crate::parameters::bind(&params);
+    let native = crate::parameters::bind(&params).expect("the driver takes a domain date");
     let [
         crate::parameters::OracleParam::Text(text),
         crate::parameters::OracleParam::Date(timestamp),

@@ -31,15 +31,44 @@
 use crate::client::Client;
 use crate::constants;
 use crate::db_type::DbType;
+use crate::error::Error;
 
 pub struct WriteBuffer {
     buf: Vec<u8>,
 }
 
 impl WriteBuffer {
+    /// Writes the type identity and image of a transient database object.
+    pub(crate) fn write_dbobject(
+        &mut self,
+        typ: &crate::DbObjectType,
+        image: &[u8],
+    ) {
+        let mut toid = Vec::with_capacity(36);
+        toid.extend_from_slice(&[
+            0,
+            34,
+            constants::TTC_OBJ_NON_NULL_OID,
+            constants::TTC_OBJ_HAS_EXTENT_OID,
+        ]);
+        toid.extend_from_slice(typ.oid());
+        toid.extend_from_slice(&constants::TTC_EXTENT_OID);
+        self.write_bytes_with_double_length(Some(&toid));
+        self.write_ub4(0); // instance OID
+        self.write_ub4(0); // snapshot
+        self.write_ub4(0); // version
+        self.write_ub4(image.len().try_into().unwrap());
+        self.write_ub4(constants::TTC_OBJ_TOP_LEVEL);
+        self.write_bytes_with_length(image);
+    }
     /// Clears the buffer of all content.
     pub fn clear(&mut self) {
         self.buf.clear();
+    }
+
+    /// Creates a new ReadBuffer from the specified owned bytes.
+    pub fn from_owned_bytes(buf: Vec<u8>) -> Self {
+        Self { buf }
     }
 
     /// Returns a reference to the buffer contents.
@@ -64,6 +93,11 @@ impl WriteBuffer {
         let orig_len = self.buf.len();
         self.buf.resize(orig_len + num_bytes, 0);
         orig_len
+    }
+
+    /// Takes the buffer so that it can be recycled for another request.
+    pub fn take_buf(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.buf)
     }
 
     /// Writes the contents of the slice to the buffer.
@@ -265,12 +299,7 @@ pub trait ToBuf {
         buf: &mut WriteBuffer,
         db_type: &'static DbType,
         write_length: bool,
-    );
-
-    /// Writes a null value to the buffer.
-    fn to_buf_null(&self, buf: &mut WriteBuffer) {
-        buf.write_u8(0);
-    }
+    ) -> Result<(), Error>;
 }
 
 impl ToBuf for bool {
@@ -279,7 +308,7 @@ impl ToBuf for bool {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if *self {
             if write_length {
                 buf.write_u8(2);
@@ -292,6 +321,7 @@ impl ToBuf for bool {
             }
             buf.write_u8(0);
         }
+        Ok(())
     }
 }
 
@@ -301,7 +331,7 @@ impl ToBuf for f32 {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         let mut conv_buf = self.to_be_bytes();
         if conv_buf[0] & 0x80 == 0 {
             conv_buf[0] |= 0x80;
@@ -315,6 +345,7 @@ impl ToBuf for f32 {
         } else {
             buf.write_bytes(&conv_buf);
         }
+        Ok(())
     }
 }
 
@@ -324,7 +355,7 @@ impl ToBuf for f64 {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         let mut conv_buf = self.to_be_bytes();
         if conv_buf[0] & 0x80 == 0 {
             conv_buf[0] |= 0x80;
@@ -338,6 +369,7 @@ impl ToBuf for f64 {
         } else {
             buf.write_bytes(&conv_buf);
         }
+        Ok(())
     }
 }
 
@@ -347,12 +379,13 @@ impl ToBuf for String {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if write_length {
             buf.write_bytes_with_length(self.as_bytes());
         } else {
             buf.write_bytes(self.as_bytes());
         }
+        Ok(())
     }
 }
 
@@ -362,12 +395,13 @@ impl ToBuf for &str {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if write_length {
             buf.write_bytes_with_length(self.as_bytes());
         } else {
             buf.write_bytes(self.as_bytes());
         }
+        Ok(())
     }
 }
 
@@ -377,12 +411,13 @@ impl ToBuf for Vec<u8> {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if write_length {
             buf.write_bytes_with_length(self);
         } else {
             buf.write_bytes(self);
         }
+        Ok(())
     }
 }
 
@@ -392,12 +427,13 @@ impl ToBuf for &[u8] {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if write_length {
             buf.write_bytes_with_length(self);
         } else {
             buf.write_bytes(self);
         }
+        Ok(())
     }
 }
 
@@ -410,11 +446,11 @@ where
         buf: &mut WriteBuffer,
         db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if let Some(value) = self {
-            <T>::to_buf(value, buf, db_type, write_length);
+            <T>::to_buf(value, buf, db_type, write_length)
         } else {
-            <T>::default().to_buf_null(buf);
+            db_type.to_buf(buf, db_type, write_length)
         }
     }
 }
@@ -425,13 +461,26 @@ impl ToBuf for &'static DbType {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         _write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         match *self {
+            crate::DB_TYPE_BOOLEAN => {
+                buf.write_u8(253);
+                buf.write_u8(1);
+            }
             crate::DB_TYPE_CURSOR => {
                 buf.write_u8(1); // length of integer
                 buf.write_u8(0); // value of integer (cursor number)
             }
+            crate::DB_TYPE_OBJECT => {
+                buf.write_ub4(0); // TOID
+                buf.write_ub4(0); // OID
+                buf.write_ub4(0); // snapshot
+                buf.write_ub4(0); // version
+                buf.write_ub4(0); // packed data length
+                buf.write_ub4(1); // flags (top leve)
+            }
             _ => buf.write_u8(0),
         }
+        Ok(())
     }
 }

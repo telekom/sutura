@@ -35,13 +35,14 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crate::bind_params::BindParameters;
-use crate::client::{Client, ClientRef};
+use crate::client::Client;
+use crate::client::ClientRef;
 use crate::config::Config;
 use crate::cursor::Cursor;
 use crate::db_info::DbInfo;
+use crate::db_object::DbObjectType;
 use crate::db_type::DbType;
 use crate::db_value::ToDbValue;
-use crate::dbobject::DbObjectType;
 use crate::end_user_security_context::EndUserSecurityContext;
 use crate::error::Error;
 use crate::exec_result::ExecBatchResult;
@@ -194,6 +195,11 @@ impl ConnImpl {
         self.db_info.get_db_name()
     }
 
+    /// Returns the instance ID used to connect to the database.
+    pub fn get_instance_id(&self) -> usize {
+        self.db_info.get_instance_id()
+    }
+
     /// Returns the instance name used to connect to the database.
     pub fn get_instance_name(&self) -> &str {
         self.db_info.get_instance_name()
@@ -219,8 +225,8 @@ impl ConnImpl {
     }
 
     /// Returns the serial number of the connection to the database.
-    pub fn get_serial_num(&self) -> usize {
-        self.db_info.get_serial_num()
+    pub fn get_serial_num(&self) -> Result<usize, Error> {
+        Ok(self.client_ref.lock()?.get_serial_num())
     }
 
     /// Returns the version of the database.
@@ -234,8 +240,8 @@ impl ConnImpl {
     }
 
     /// Returns the session id of the connection to the database.
-    pub fn get_session_id(&self) -> usize {
-        self.db_info.get_session_id()
+    pub fn get_session_id(&self) -> Result<usize, Error> {
+        Ok(self.client_ref.lock()?.get_session_id())
     }
 
     /// Pings the database.
