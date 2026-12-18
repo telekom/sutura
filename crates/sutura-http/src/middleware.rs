@@ -517,8 +517,13 @@ fn layer(metrics: &Metrics, quota: Quota, tier: Label, key: RateKeyExtractor) ->
 /// adds to it (`docs/adr/0029`). Inserted as a request extension, which is what lets the route
 /// handler read it with no state of its own to thread it through: `crate::inbound::VerifiedCaller`
 /// reaches the handler the same way, for the same reason.
+///
+/// **A gRPC request gets the status alone.** The Flight and worker routes speak `application/grpc`,
+/// and a JSON problem body is not a frame a gRPC client can read; the content type is read before the
+/// request is handed on.
 pub async fn enforce_timeout(State(request_timeout): State<RequestTimeout>, mut request: Request, next: Next) -> Response {
     let bound = request_timeout.duration();
+    let grpc = speaks_grpc(request.headers());
     request
         .extensions_mut()
         .insert(Deadline::opened_at(Instant::now(), request_timeout.budget()));
@@ -529,9 +534,22 @@ pub async fn enforce_timeout(State(request_timeout): State<RequestTimeout>, mut 
                 timeout_seconds = bound.as_secs(),
                 "gave up on a request that exceeded the configured bound"
             );
-            Failure::Timeout.into_response()
+            if grpc {
+                axum::http::StatusCode::REQUEST_TIMEOUT.into_response()
+            } else {
+                Failure::Timeout.into_response()
+            }
         }
     }
+}
+
+/// Whether the content type begins `application/grpc`, which covers `+proto` and the like.
+fn speaks_grpc(headers: &axum::http::HeaderMap) -> bool {
+    const PREFIX: &[u8] = b"application/grpc";
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.as_bytes().get(..PREFIX.len()))
+        .is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
 }
 
 /// One second divided by the sustained rate, in nanoseconds.

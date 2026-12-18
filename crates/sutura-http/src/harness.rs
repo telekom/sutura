@@ -69,6 +69,10 @@ mod entropy;
 #[cfg(test)]
 mod catalog_search_log;
 
+/// The outer request bound answers gRPC with the status alone.
+#[cfg(test)]
+mod grpc_timeout;
+
 /// `GET /v1/catalog` over a source it must dial: no dial for a malformed query, and a dial is in flight.
 #[cfg(test)]
 mod catalog_admission;
