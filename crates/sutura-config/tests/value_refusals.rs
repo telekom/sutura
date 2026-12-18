@@ -48,6 +48,8 @@ mod tests {
                 format!("{prefix}sales\u{200B}"),
                 format!("{prefix}sa\u{FEFF}les"),
                 format!("{prefix}sales\u{202E}"),
+                format!("{prefix}sa\u{200D}les"),
+                format!("{prefix}sales\u{E0041}"),
             ] {
                 let refused = refusal(&format!("{key}:\n      - \"{written}\""));
                 assert!(

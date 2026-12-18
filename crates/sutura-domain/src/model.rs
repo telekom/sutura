@@ -520,6 +520,21 @@ const FORBIDDEN_COLUMN_RANGES: &[(char, char)] = &[
     ('\u{E0000}', '\u{E007F}'), // tag characters
 ];
 
+/// Whether `character` is one of the invisible or direction-changing code points [`ColumnName`]
+/// refuses, which `char::is_control` and `char::is_whitespace` do not all cover.
+///
+/// Reads the one [`FORBIDDEN_COLUMN_RANGES`] table, public so a parser outside this crate (a urn in
+/// a settings file, say) refuses exactly what a column name does rather than holding a copy nothing
+/// keeps equal. It
+/// includes `U+200C` and `U+200D`, which some scripts and emoji sequences need, and the `U+E0000`
+/// tag characters, so text holding one is refused rather than altered.
+#[must_use]
+pub fn is_hidden_character(character: char) -> bool {
+    FORBIDDEN_COLUMN_RANGES
+        .iter()
+        .any(|&(start, end)| character >= start && character <= end)
+}
+
 /// Is this character one [`parse_column_name`] refuses?
 ///
 /// A quote character, `.` and `\` would let a quoted identifier stop being one or be read back

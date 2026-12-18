@@ -1,32 +1,20 @@
 //! The `urn:li:domain:...` and `urn:li:tag:...` values `catalogs[].domains`/`.tags` (and their
 //! `exclude_*` counterparts) write - `github.com/telekom/sutura#2144`.
 
-/// Invisible or direction-changing code points that are neither whitespace nor control characters,
-/// so `char::is_whitespace` and `char::is_control` pass them: a urn written with one reads as the
-/// visible urn beside it and is a different value. The ranges are those `sutura-domain` refuses in a
-/// column name; they are not the whole Unicode `Cf` category.
-const INVISIBLE: &[(char, char)] = &[
-    ('\u{00AD}', '\u{00AD}'),
-    ('\u{061C}', '\u{061C}'),
-    ('\u{180E}', '\u{180E}'),
-    ('\u{200B}', '\u{200F}'),
-    ('\u{2028}', '\u{202E}'),
-    ('\u{2060}', '\u{206F}'),
-    ('\u{FEFF}', '\u{FEFF}'),
-    ('\u{FFF9}', '\u{FFFB}'),
-    ('\u{E0000}', '\u{E007F}'),
-];
-
 /// Characters that cannot plausibly appear in a written `DataHub` urn segment at all: whitespace
-/// (which would close a Lucene clause early once `#2148` builds this value into a query), ASCII
-/// control characters and the invisible code points in [`INVISIBLE`]. `DataHub` urns routinely
-/// contain `-` (UUIDs), `:` (the urn's own separator) and other punctuation that IS legal here -
-/// escaping those for the Lucene query is `#2148`'s `escape_lucene`'s job, not a reason to refuse
-/// them at parse time.
+/// (which would close a Lucene clause early once `#2148` builds this value into a query; this
+/// includes U+2028 and U+2029), control characters, and the invisible or direction-changing code
+/// points `char` calls neither - `sutura_domain::model::is_hidden_character`, the set a column
+/// name is refused for. A urn written with one reads as the visible urn beside it and is a
+/// different value. That set is not the whole Unicode `Cf` category, and it also refuses U+200C and
+/// U+200D (which some scripts and emoji sequences need) and the U+E0000 tag characters, so a urn
+/// holding one is refused at startup. `DataHub` urns routinely contain `-` (UUIDs), `:` (the urn's
+/// own separator) and other punctuation that IS legal here - escaping those for the Lucene query is
+/// `#2148`'s `escape_lucene`'s job, not a reason to refuse them at parse time.
 fn contains_unsafe_character(value: &str) -> bool {
     value
         .chars()
-        .any(|ch| ch.is_whitespace() || ch.is_control() || INVISIBLE.iter().any(|&(first, last)| (first..=last).contains(&ch)))
+        .any(|ch| ch.is_whitespace() || ch.is_control() || sutura_domain::model::is_hidden_character(ch))
 }
 
 /// A `urn:li:domain:...` value.
