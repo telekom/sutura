@@ -60,18 +60,22 @@ pub(super) fn read(
             if !batch.iter().any(|requested| requested.as_str() == urn) {
                 continue;
             }
-            let display_name = profile
-                .get(aspect_name)
-                .and_then(|aspect| aspect.get("value"))
-                .and_then(|value| value.get(name_field))
-                .and_then(Value::as_str)
-                .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control));
-            if let Some(display_name) = display_name {
+            if let Some(display_name) = display_name(profile, aspect_name, name_field) {
                 names.insert(urn.to_owned(), display_name.to_owned());
             }
         }
     }
     Ok(names)
+}
+
+/// The name a profile document carries, `None` when it is blank or holds a control or hidden character.
+pub(super) fn display_name<'a>(profile: &'a Value, aspect_name: &str, name_field: &str) -> Option<&'a str> {
+    profile
+        .get(aspect_name)
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get(name_field))
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty() && super::harvest::is_shown(name))
 }
 
 const fn shape_error(entity: &'static str, field: &'static str) -> HttpReaderError {
