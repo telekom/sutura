@@ -177,6 +177,15 @@ fn a_datahub_entrys_three_required_fields_and_two_optional_bounds_round_trip() {
     assert_eq!(complete.deadline_seconds(), Some(45));
     assert_eq!(complete.max_response_bytes(), Some(1 << 20));
 
+    // Each bound is its own: writing one never reads as the other.
+    let cap_only = complete.clone().with_read_bounds(None, Some(7));
+    assert_eq!((cap_only.deadline_seconds(), cap_only.max_response_bytes()), (None, Some(7)));
+    let deadline_only = complete.with_read_bounds(Some(9), None);
+    assert_eq!(
+        (deadline_only.deadline_seconds(), deadline_only.max_response_bytes()),
+        (Some(9), None)
+    );
+
     // Declaring neither bound is not a refusal - `None` is what selects the reader's own
     // recommended default, resolved by the composition root rather than by this type.
     let defaulted = base
