@@ -833,3 +833,6 @@ pub use ordered::UnorderedResult;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod decimals;
