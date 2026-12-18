@@ -12,10 +12,10 @@ fn metric(name: &str) -> Value {
     }})
 }
 
-/// Loads one contract declaring a metric under each of `names`, over a `model_0` they all read.
 /// The metric names a load served, and how many metrics it dropped as inconsistent.
 pub(super) type Outcome = (Vec<String>, Option<usize>);
 
+/// Loads one contract declaring a metric under each of `names`, over a `model_0` they all read.
 pub(super) fn load_metrics(names: &[&str]) -> Outcome {
     let metrics: Vec<Value> = names.iter().map(|name| metric(name)).collect();
     let contract = json!({
