@@ -394,8 +394,11 @@ impl DescriptionPredicate {
 /// Checks the complete graph after all names have been parsed. A repeated path is a cycle;
 /// a catalog referenced as prose does not become a structural contributor by this check.
 ///
-/// A refusal names the entry whose `descriptions_from` wrote the faulty reference: for a nested
-/// reference that is the intermediate catalog, not the one the walk started from.
+/// A refusal names the entry whose `descriptions_from` held the reference the walk could not
+/// follow: an unknown name, a catalog of another kind or a cycle. For a nested reference that is the
+/// intermediate catalog, not the one the walk started from. On an acyclic graph that is only too
+/// deep (32 catalogs) or too wide (256 expanded), no single reference is faulty; the entry named is
+/// the one whose reference crossed the bound, and the whole chain is what to shorten.
 pub(crate) fn check_references(entries: &[super::super::CatalogSettings]) -> Result<(), InvalidCatalogSettings> {
     fn visit(
         entries: &[super::super::CatalogSettings],

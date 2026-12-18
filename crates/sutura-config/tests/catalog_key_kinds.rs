@@ -152,6 +152,19 @@ catalogs:
     }
 
     #[test]
+    fn a_blank_foundry_token_file_beside_a_client_credentials_grant_is_refused_not_ignored() {
+        let grant = "      client_credentials:\n        client_id: catalog-reader\n        \
+                     client_secret_file: /run/secrets/client-secret\n        scopes: [\"api:ontologies-read\"]\n";
+        let grant_only = complete("foundry").replace("    token_file: /run/secrets/token\n", "");
+        let loaded = load(&format!("{grant_only}{grant}"));
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
+        for blank in ["\"\"", "\"   \""] {
+            let refused = refusal(&format!("{grant_only}{grant}    token_file: {blank}\n"));
+            assert!(refused.contains("BlankTokenFile"), "{blank}: {refused}");
+        }
+    }
+
+    #[test]
     fn a_relative_token_file_is_refused_on_every_reader() {
         for kind in ["datahub", "openmetadata", "cube", "openapi", "foundry"] {
             let relative = complete(kind).replace("token_file: /run/secrets/token", "token_file: secrets/token");
