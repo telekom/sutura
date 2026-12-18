@@ -3,13 +3,14 @@
 #
 # WHY THIS FILE EXISTS. Which contexts gate a merge lived only in GitHub's API, so *the four cross
 # link legs block a merge* was believed by readers, written down nowhere, and checked by nothing.
-# Read on 2026-09-24 from `repos/telekom/sutura/rulesets/21290172` ("main", target `branch`,
-# enforcement `active`):
+# Read on 2026-12-18 from `repos/telekom/sutura/rules/branches/main` (ruleset 21290172, "main",
+# target `branch`, enforcement `active`; the first read, 2026-09-24, found `ci` and `ci-aggregate`,
+# and `pr-title` was added on 2026-10-03):
 #
-#     required_status_checks: [ { context: "ci" }, { context: "ci-aggregate" } ]
-#     strict_required_status_checks_policy: false
+#     required_status_checks: [ { context: "ci" }, { context: "ci-aggregate" },
+#                               { context: "pr-title" } ]
 #
-# Exactly two contexts. Classic branch protection is absent as well - `branches/main/protection`
+# Exactly three contexts. Classic branch protection is absent as well - `branches/main/protection`
 # answers `404 Branch not protected` - and the second repository ruleset ("main: human review", id
 # 22184737) is `disabled` and declares no rule at all. The ruleset's other rules are `deletion`,
 # `non_fast_forward`, `required_linear_history`, `merge_queue` and `pull_request`.
@@ -38,8 +39,8 @@
 # it is unreachable from the sandbox the gate runs in. **What is no longer a limit is the
 # organisation level.** `repos/telekom/sutura/rules/branches/main` returns the EFFECTIVE rules for
 # the branch - every ruleset that applies, whatever its level - and needs only repository read.
-# Measured 2026-09-24: six rules, every one of them `ruleset_source_type: Repository` from ruleset
-# 21290172, required status checks exactly two contexts, and no organisation-sourced rule
+# Measured 2026-12-18: six rules, every one of them `ruleset_source_type: Repository` from ruleset
+# 21290172, required status checks exactly three contexts, and no organisation-sourced rule
 # contributing anything. So for THIS branch an organisation ruleset cannot be invisible. What
 # remains unknown is narrower and is not about `main`: an organisation ruleset that does not apply
 # to this branch today - one targeting other branch patterns, or set to a different enforcement -
@@ -88,8 +89,8 @@ ci
 # header prefers one over a matrix-expanded or called-workflow context. It holds that a category-
 # gated leg may be skipped green only when the diff did not select its category, so a filter that
 # silently skips an affected adapter fails here rather than publishing a green-but-red merge. This
-# entry and the `ci` entry beside it are the two contexts the live ruleset's
-# `required_status_checks` holds (verified 2026-09-24).
+# entry, the `ci` entry above it and `pr-title` below are the three contexts the live ruleset's
+# `required_status_checks` holds (verified 2026-12-18).
 ci-aggregate
 
 # The pull-request title check, now in its own workflow. REQUIRED - it is the gate on the subject

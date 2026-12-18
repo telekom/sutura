@@ -411,7 +411,9 @@ panic-free.
   table header that must have a blank line above it, neither of which `mkdocs --strict` can see -
   `cargo xtask --help` and the tables themselves are the authority for how
   many, and a number here would be a second thing to keep true. It fails a cited `just` task that
-  does not exist and a cited `cargo` line missing `--all-features`. Its own stated blind spot: a
+  does not exist and a fixed list of forbidden spellings (`FORBIDDEN` in `xtask/src/guidance.rs`,
+  two of them the clippy and nextest lines without `--all-features`); it does not require
+  `--all-features` on every cited `cargo` line. Its own stated blind spot: a
   comment marker is not stripped, so a claim wrapping inside a `#` block is not found.
 - **A fail-closed arm can cover *cannot say which* and leave *cannot look at all* open, and the
   second is the cheaper defect to ship.** `check-shipped-binaries` gained a refusal over a page
@@ -869,29 +871,28 @@ panic-free.
   of the hook's `entry:` and `nix/run-gate.sh`'s `case` arm rather than listed in the gate. **Its
   limit: the `PATH` probed is xtask's own**, which is prek's only because `ship-check` runs both -
   handed a log from another host, it answers about the wrong machine.
-- **A green CI leg is not a gate, and only one context here is.** Measured against the API on
-  2026-09-05: the `main` branch ruleset requires exactly one context, `ci`, classic branch
-  protection is absent (`404 Branch not protected`), and the second repository ruleset is
-  `disabled`. So the four `cross / link (<triple>)` legs - and `docs.yml`'s `verify`,
-  `security-audit.yml`'s `audit` and `crap-comment` - **are required by
-  nothing**, and a red one has never blocked a merge, in the queue or out of it, with no override
-  and nobody clicking anything. Everything routed through the `ci` job IS gated, which is how a
-  step added there is genuinely gating. A step moved OUT of `ci` loses that: `causality`,
-  `postgres-linked-driver` (#1280) and `shipped-features` (#1696) are gated only because
-  `ci-aggregate` requires them wherever `ci`'s own classification selects them, which
-  `xtask/src/affected/moved_jobs_aggregate.rs` and the `aggregate_inputs` table hold - and the
-  ruleset that requires `ci-aggregate` is still unreadable
-  from here. `devco/required-contexts` is the record and
-  `check-workflows` holds it against the jobs: a required context nothing reports fails the gate,
-  because that state is a permanently pending merge rather than an ungated leg. **The
-  organisation-level caveat this row used to carry is resolved, and the endpoint is the point:**
-  `repos/<owner>/<repo>/rules/branches/<branch>` returns the EFFECTIVE rules - every ruleset that
-  applies, at whatever level - and needs only repository read, where `orgs/<org>/rulesets` needs
-  `admin:org`. Measured 2026-09-05 on `main`: six rules, every one `ruleset_source_type:
-  Repository`, required status checks exactly one context, nothing organisation-sourced. What is
-  left unknown is narrower and is not about this branch: an organisation ruleset that does not
-  apply here today. The gate still holds only that the record and the tree agree, never that the
-  record is true, because no gate can reach the API from `checks.hygiene`.
+- **A green CI leg is not a gate, and only three contexts here are.** Read against the API on
+  2026-12-18: `repos/telekom/sutura/rules/branches/main` returns six rules, every one
+  `ruleset_source_type: Repository` from ruleset 21290172, and its `required_status_checks` hold
+  exactly `ci`, `ci-aggregate` and `pr-title` - the three `devco/required-contexts` lists. Classic
+  branch protection is absent (`404 Branch not protected`) and the second repository ruleset
+  ("main: human review") is `disabled`. So the four `cross / link (<triple>)` legs - and `docs.yml`'s
+  `verify`, `security-audit.yml`'s `audit` and `crap-comment` - **are required by nothing** and
+  block a merge only through a job `ci-aggregate` needs. Everything routed through the `ci` job IS
+  gated, which is how a step added there is genuinely gating. A step moved OUT of `ci` loses that:
+  `causality`, `postgres-linked-driver` (#1280) and `shipped-features` (#1696) are gated only
+  because `ci-aggregate` requires them wherever `ci`'s own classification selects them, which
+  `xtask/src/affected/moved_jobs_aggregate.rs` and the `aggregate_inputs` table hold.
+  `devco/required-contexts` is the record and `check-workflows` holds it against the jobs: a
+  required context nothing reports fails the gate, because that state is a permanently pending
+  merge rather than an ungated leg. **The organisation-level caveat is resolved, and the endpoint is
+  the point:** `repos/<owner>/<repo>/rules/branches/<branch>` returns the EFFECTIVE rules - every
+  ruleset that applies, at whatever level - and needs only repository read, where
+  `orgs/<org>/rulesets` needs `admin:org`. What is left unknown is narrower and is not about this
+  branch: an organisation ruleset that does not apply here today. **The record dates a read and
+  nothing re-reads it:** the gate holds only that the record and the tree agree, never that the
+  record is true, because no gate can reach the API from `checks.hygiene`. Re-read and move the date
+  when the ruleset changes.
   **Two ways the record itself over-reached, both prose and both found in review:** *has never
   blocked a merge* is a claim about the PAST that a ruleset's representation does not carry - and
   the legs reported different context strings before they were renamed, so the earlier names are
@@ -1847,7 +1848,8 @@ unavailable offline.
 | Shape | Answer |
 | --- | --- |
 | `<system>`'s `Unavailable` entry has no `runs_in: Some("<ci-job>")` | refused |
-| `<ci-job>` is no job under `jobs:` in `ci.yml` | refused |
+| `<ci-job>` is neither a job under `jobs:` in `ci.yml` (or in the `qa.yml` it calls) nor a QA suite id in `devco/ci-suites.json` | refused |
+| the cell's own run at HEAD, captured, prints no `exempt: <system> from Unavailable` line | refused - that run is the checkout as it stands, so an uncommitted edit is what it reads |
 | the name is also a `Claim-Cell:` | refused - the mutation is the proof |
 | the cell is outside `crates/sutura-app/tests/` | stays in scope, so the ordinary proof answers |
 | a per-system macro cell | every system's row leaves, the offline ones too - the name is bare |
