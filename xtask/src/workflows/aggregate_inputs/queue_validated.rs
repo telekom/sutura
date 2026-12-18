@@ -105,26 +105,44 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
     out
 }
 
-/// The tag check runs and can fail the release: nothing lets a job past it, and nothing skips it.
+/// The tag check runs and can fail the release, and no job past it runs when it did not.
+///
+/// Limit: this reads the text of `release.yml`. It refuses a status function on a job's own `if:`, a
+/// `continue-on-error`, any `if:` on the check's job or step, and a `|| true`, `|| :` or `|| exit 0`
+/// after a command in it; another spelling of the same bypass is not seen.
 fn tag_check_holds(release: &str) -> bool {
-    // A status function on one of these makes it run, or run past a failed `needs`, whatever came first.
-    let waits = ["gates", "build", "qa-plan", "qa", "bigquery-conformance", "e2e-datahub-adbc"]
-        .iter()
-        .all(|job| {
-            step::job(release, job).is_some_and(|lines| {
-                !lines
-                    .iter()
-                    .any(|line| line.starts_with("    if:") && (line.contains("always()") || line.contains("cancelled()")))
-            })
-        });
+    // A status function makes the job run, or run past a failed `needs`, whatever came first.
+    let runs_regardless = |line: &str| {
+        line.starts_with("    if:")
+            && ["always()", "cancelled()", "failure()"]
+                .iter()
+                .any(|function| line.contains(function))
+    };
+    let waits = [
+        "gates",
+        "build",
+        "qa-plan",
+        "qa",
+        "bigquery-conformance",
+        "e2e-datahub-adbc",
+        "publish",
+    ]
+    .iter()
+    .all(|job| step::job(release, job).is_some_and(|lines| !lines.iter().any(|line| runs_regardless(line))));
+    let swallowed = |line: &str| {
+        let code = line.split('#').next().unwrap_or_default();
+        let trimmed = code.trim_start();
+        trimmed.starts_with("if:")
+            || trimmed.starts_with("- if:")
+            || code.contains("continue-on-error")
+            || ["|| true", "|| :", "|| exit 0"].iter().any(|escape| code.contains(escape))
+    };
     waits
         && step::job(release, "tag-on-main").is_some_and(|lines| {
             lines
                 .iter()
                 .any(|line| line.contains("git merge-base --is-ancestor \"$SHA\" origin/main"))
-                && !lines
-                    .iter()
-                    .any(|line| line.contains("continue-on-error") || line.starts_with("    if:"))
+                && !lines.iter().any(|line| swallowed(line))
         })
 }
 
@@ -302,6 +320,26 @@ mod tests {
                 "  tag-on-main:\n    runs-on: ubuntu-latest\n    continue-on-error: true",
             ),
             ("git merge-base --is-ancestor", "git rev-parse"),
+            (
+                "  publish:\n    needs: [build, gates,",
+                "  publish:\n    if: always() && startsWith(github.ref, 'refs/tags/v')\n    needs: [build, gates,",
+            ),
+            (
+                "  qa-plan:\n    needs: [tag-on-main]",
+                "  qa-plan:\n    needs: [tag-on-main]\n    if: ${{ failure() }}",
+            ),
+            (
+                "      - run: git merge-base --is-ancestor \"$SHA\" origin/main",
+                "      - if: false\n        run: git merge-base --is-ancestor \"$SHA\" origin/main",
+            ),
+            (
+                "git merge-base --is-ancestor \"$SHA\" origin/main",
+                "git merge-base --is-ancestor \"$SHA\" origin/main || true",
+            ),
+            (
+                "  tag-on-main:\n    runs-on: ubuntu-latest",
+                "  tag-on-main:\n    runs-on: ubuntu-latest\n    if: github.ref != ''",
+            ),
         ] {
             assert_eq!(green.matches(before).count(), 1, "{before}");
             let problems = release_problems(&green.replacen(before, after, 1));
