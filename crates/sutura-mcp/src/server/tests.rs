@@ -49,6 +49,9 @@ mod describe_names;
 mod refresh;
 #[cfg(test)]
 mod search_log;
+/// `describe_catalog_status` refuses an argument its schema does not declare.
+#[cfg(test)]
+mod status_arguments;
 #[cfg(test)]
 mod variants;
 

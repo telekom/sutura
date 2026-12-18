@@ -90,7 +90,7 @@ pub use clauses::{FilterArgs, LastArgs, RangeArgs, TopArgs};
 
 // The fourth tool's whole wire shape, for the reason `catalog` has its own module.
 pub mod status;
-pub use status::CatalogStatusContent;
+pub use status::{CatalogStatusContent, DescribeCatalogStatusArgs};
 
 /// One governed question, as a tool call carries it.
 ///

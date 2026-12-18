@@ -11,7 +11,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode};
 use sutura_app::surface::Surface;
 
 use super::{MalformedQuestion, invalid};
-use crate::wire::{CatalogStatusContent, DescribeCatalogArgs};
+use crate::wire::{CatalogStatusContent, DescribeCatalogArgs, DescribeCatalogStatusArgs};
 
 /// The catalog tool's arguments: at most one of `model` or `metric`, never both.
 ///
@@ -153,17 +153,21 @@ pub(super) fn empty_model_prefix() -> ErrorData {
 
 /// `describe_catalog_status`'s whole handler - `github.com/telekom/sutura#2138` part d.
 ///
-/// **No arguments, no `Surface::definitions` call, no caller-scoped view.** The counts this answers
+/// **No argument fields, no `Surface::definitions` call, no caller-scoped view.** The counts this answers
 /// are a fact about the deployment's last load or refresh, not about any one caller's grant, so
 /// unlike [`super::catalog::describe`] this never consults `context` - a count of what was dropped does not vary by
 /// who is asking, and `Capability::DescribeCatalogStatus`'s own scope is what decides whether this
 /// caller may ask for it at all.
 ///
-/// There is no argument to parse. Serialization errors return a typed tool failure.
-pub(super) fn status<S>(service: &Arc<S>) -> CallToolResult
+/// The one argument shape is the empty object: anything else is refused, as [`catalog`] refuses an
+/// undeclared field. Serialization errors return a typed tool failure.
+pub(super) fn status<S>(service: &Arc<S>, request: CallToolRequestParams) -> Result<CallToolResult, ErrorData>
 where
     S: Surface,
 {
+    let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+    let DescribeCatalogStatusArgs {} =
+        serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
     let content = CatalogStatusContent::with_per_catalog(&service.catalog_status(), &service.per_catalog_status());
-    super::outcome::success(&content, content.as_text())
+    Ok(super::outcome::success(&content, content.as_text()))
 }

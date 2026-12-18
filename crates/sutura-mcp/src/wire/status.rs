@@ -9,6 +9,51 @@
 
 use std::collections::BTreeMap;
 
+// No fields, and refusing every key is what makes that a refusal rather than a shrug: the advertised
+// schema says `additionalProperties: false`, and an arguments object naming `model` or anything else
+// is a parse error instead of five `describe_catalog` arguments a caller believes narrowed a count
+// that never varies by them. A plain comment, because `schemars` would carry a doc comment into the
+// schema's `description`, which is text a model reads.
+//
+// `Deserialize` is written out because the derive over a struct with no fields expands to an enum with
+// no variants, which `clippy::nursery` refuses, and the error carries no key: it is caller text.
+#[derive(Debug, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "a unit struct's schema is `null`; the braces are what make it an object with no properties"
+)]
+pub struct DescribeCatalogStatusArgs {}
+
+impl<'de> serde::Deserialize<'de> for DescribeCatalogStatusArgs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct NoKeys;
+
+        impl<'de> serde::de::Visitor<'de> for NoKeys {
+            type Value = DescribeCatalogStatusArgs;
+
+            fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                formatter.write_str("an object with no keys")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                match map.next_key::<serde::de::IgnoredAny>()? {
+                    None => Ok(DescribeCatalogStatusArgs {}),
+                    Some(_) => Err(serde::de::Error::custom("this tool takes no arguments")),
+                }
+            }
+        }
+
+        deserializer.deserialize_map(NoKeys)
+    }
+}
+
 /// `describe_catalog_status`'s whole answer: a total and a per-reason count, as of the last catalog
 /// load or refresh.
 #[derive(Debug, serde::Serialize)]

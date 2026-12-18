@@ -603,9 +603,9 @@ where
                     }
                 }
             }
-            // No argument to parse and no error case - `asked` already proved this caller holds the
-            // scope, and the counts themselves do not vary by who is asking.
-            Capability::DescribeCatalogStatus => describe::status(&self.service),
+            // `asked` already proved this caller holds the scope, and the counts themselves do not vary
+            // by who is asking. The arguments are parsed so an undeclared one is refused.
+            Capability::DescribeCatalogStatus => describe::status(&self.service, request)?,
             // Unreachable: `asked` already strips both of these; kept only for match exhaustiveness.
             Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail => {
                 return Err(ErrorData::method_not_found::<CallToolRequestMethod>());
