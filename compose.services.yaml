@@ -271,9 +271,10 @@ services:
   # **Why off by default, and the reason is no longer "the port does not exist".** It does:
   # `sutura_domain::identity::CredentialBroker` is a port with a static-credential implementor in
   # `sutura-config`, and `sutura_http::inbound` verifies a caller's own token against an issuer, an
-  # audience and a pinned asymmetric algorithm. The two-caller row proof runs in the `cube` profile
-  # against that profile's own Keycloak (`crates/sutura-cli/tests/served/metrics_layer.rs`), not
-  # against this one. The refusal corpus
+  # audience and a pinned asymmetric algorithm. A two-caller row test runs in the `cube` profile
+  # against that profile's own Keycloak (`crates/sutura-cli/tests/served/metrics_layer.rs`): Cube's
+  # own access policy filters by the token's `regions` claim over one shared database identity, and
+  # `docs/where-identity-is-proven.md` lists no venue for that claim. The refusal corpus
   # already covers the port's shape with a fake, per the paragraphs above. It is also the slowest of the
   # three to become ready, and a tier that starts it on every pull request pays for it on every pull
   # request - the plan's own selective-service-CI section is DEFERRED precisely because this tier's

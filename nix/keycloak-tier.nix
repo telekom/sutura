@@ -27,9 +27,10 @@
 # The mock issuer cannot generate an RSA key at all, by deliberate design, so that path has no other
 # venue.
 #
-# **What it still cannot be cited for:** two subjects reading two row sets. That proof runs in the
-# compose `cube` profile against its own Keycloak (`crates/sutura-cli/tests/served/metrics_layer.rs`).
-# This tier makes leg 1 provable against a real provider; it does not make leg 2 proven.
+# **What it still cannot be cited for:** two subjects reading two row sets. A two-caller row test runs
+# in the compose `cube` profile against its own Keycloak (`crates/sutura-cli/tests/served/
+# metrics_layer.rs`): Cube's access policy filters by the token's `regions` claim over one shared
+# database identity, and `docs/where-identity-is-proven.md` lists no venue for that claim. This tier makes leg 1 provable against a real provider; it does not make leg 2 proven.
 #
 # # Three mechanics that are not obvious
 #
