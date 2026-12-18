@@ -853,8 +853,8 @@ mod tests {
                 ".github/workflows/cross-link.yml:267 -> env.BINARIES",
                 ".github/workflows/release-performance.yml:224 -> env.BINARIES",
                 ".github/workflows/release-performance.yml:326 -> env.BINARIES",
-                ".github/workflows/release.yml:354 -> env.BINARIES",
-                ".github/workflows/release.yml:548 -> env.BINARIES",
+                ".github/workflows/release.yml:355 -> env.BINARIES",
+                ".github/workflows/release.yml:549 -> env.BINARIES",
             ],
             "the set of declarations referencing the shipped set has changed"
         );
