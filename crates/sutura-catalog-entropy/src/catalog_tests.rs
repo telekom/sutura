@@ -188,8 +188,10 @@ mod definitions;
 
 mod degrade;
 
+#[cfg(test)]
 mod folded_metric_group;
 
+#[cfg(test)]
 mod folded_metrics;
 
 mod search;

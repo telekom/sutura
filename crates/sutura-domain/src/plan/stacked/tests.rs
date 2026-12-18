@@ -187,4 +187,5 @@ fn an_arm_over_another_range_is_refused() {
     );
 }
 
+#[cfg(test)]
 mod folded_labels;
