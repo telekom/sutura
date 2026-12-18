@@ -31,12 +31,8 @@ mod tests {
     }
 
     #[test]
-    fn a_google_verifier_beside_a_gateway_loads_without_the_pairing_keys() {
-        load("").expect("a google verifier and a gateway entry on their own paths load");
-    }
-
-    #[test]
     fn a_google_verifier_refuses_each_pairing_and_request_path_key_it_does_not_read() {
+        load("").expect("a google verifier and a gateway entry on their own paths load");
         for (written, key) in [
             ("      token_header: x-caller-token\n", "token_header"),
             ("      requires_gateway: gw\n", "requires_gateway"),

@@ -34,10 +34,10 @@ pub struct GoogleTokenInfo {
 impl GoogleTokenInfo {
     /// Reads one `verifier: google_tokeninfo` entry.
     ///
-    /// The destructure of [`RawInbound`] names every field, so a key added there fails to compile
-    /// until it is either read here or listed as refused. Limit: that holds the classification of
-    /// each key, not that a key read here reaches the gate - `id`, `path` and `verifier` are read by
-    /// the caller.
+    /// The destructure of [`RawInbound`] names every field, so the compiler forces a field added
+    /// there to be named in the pattern. It does not force the key to be read or refused: a binding
+    /// such as `new_key: _x` compiles, so that classification is held by review. `id`, `path` and
+    /// `verifier` are read by the caller.
     pub(crate) fn parse(raw: &RawInbound, default_endpoint: &GoogleApiEndpoint) -> Result<Self, InvalidGoogleVerifier> {
         let RawInbound {
             id: _read_by_the_caller_id,
