@@ -168,7 +168,7 @@ fn is_identifier(key: &str) -> bool {
     }
 }
 
-/// Why a request's `Sutura-Bill-To` header was not used. Neither variant echoes the value.
+/// Why a request's `Sutura-Bill-To` header was not used. No variant echoes the value.
 #[derive(Debug, thiserror::Error)]
 pub enum UnusableBillTo {
     #[error("`Sutura-Bill-To` is not a billing account name: {0}")]
@@ -176,6 +176,10 @@ pub enum UnusableBillTo {
     /// `/v1/sql/run` bills no statement to a named payer, so a named one is refused, never dropped.
     #[error("`Sutura-Bill-To` is not read on `/v1/sql/run`; send the statement without it")]
     RawStatement,
+    /// More than one `Sutura-Bill-To` line: reading either is choosing which payer to believe, so none
+    /// is read, as `Authorization` is.
+    #[error("`Sutura-Bill-To` was sent more than once; send it once")]
+    Repeated,
 }
 
 /// Why a request could not be answered.

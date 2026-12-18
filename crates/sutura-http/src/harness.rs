@@ -69,6 +69,10 @@ mod entropy;
 #[cfg(test)]
 mod catalog_search_log;
 
+/// Two `Sutura-Bill-To` lines are refused.
+#[cfg(test)]
+mod bill_to_repeated;
+
 /// The outer request bound answers gRPC with the status alone.
 #[cfg(test)]
 mod grpc_timeout;
