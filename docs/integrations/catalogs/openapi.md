@@ -67,12 +67,12 @@ This catalog reads the [settings that every catalog has](../../integrations.md#c
 and these keys. It reads `dir`, and requires `data_dir` but does not read it. It is built only with
 the `openapi` feature of `sutura-cli`, and no published binary has that feature.
 
-| Key                  | Type    | Default   | Meaning                                                                                                      |
-| -------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------ |
-| `endpoint`           | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`. |
-| `token_file`         | path    | required  | A file that holds the bearer token. sutura reads it once at startup.                                         |
-| `deadline_seconds`   | integer | `30`      | One time limit for one catalog read, all pages and links included. `0` is refused.                           |
-| `max_response_bytes` | integer | `8388608` | The size limit for one response. `0` is refused.                                                             |
+| Key                  | Type    | Default   | Meaning                                                                                                                               |
+| -------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`           | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`.                          |
+| `token_file`         | path    | required  | An absolute path to a file that holds the bearer token. A relative path or a blank value is refused. sutura reads it once at startup. |
+| `deadline_seconds`   | integer | `30`      | One time limit for one catalog read, all pages and links included. `0` is refused.                                                    |
+| `max_response_bytes` | integer | `8388608` | The size limit for one response. `0` is refused.                                                                                      |
 
 Every model binds to the source whose alias is the catalog `name`.
 

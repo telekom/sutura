@@ -44,16 +44,19 @@ pub(crate) struct RawCatalog {
     #[serde(default)]
     pub(crate) data_dir: Option<String>,
     pub(crate) version: String,
-    /// `catalog.kind: datahub`/`openmetadata`'s endpoint (`scheme://host[:port]`, no trailing
-    /// slash). Absent for every other kind; `parse_catalogs` requires it when `kind` parses as
-    /// `datahub` or `openmetadata`.
+    /// The endpoint (`scheme://host[:port]`, no trailing slash) of a kind that dials a service:
+    /// `datahub`, `openmetadata`, `cube`, `openapi`, `entropy` and `foundry`. `parse_catalogs`
+    /// requires it for each and refuses it on `markdown`, `okf`, `datacontract` and `rdbms`.
     #[serde(default)]
     pub(crate) endpoint: Option<String>,
-    /// `catalog.kind: datahub`/`openmetadata`'s personal access token FILE - never the token itself.
-    /// The naming convention `sources.<alias>.password_file` already holds.
+    /// The token FILE - never the token itself - of `datahub`, `openmetadata`, `cube`, `openapi` and
+    /// `foundry`: an absolute path, never blank. `entropy` signs in with `api_key_file` or `oidc`
+    /// instead, and every kind that opens no service refuses this key. The naming convention
+    /// `sources.<alias>.password_file` already holds.
     #[serde(default)]
     pub(crate) token_file: Option<String>,
-    /// `catalog.kind: datahub`'s deployment-chosen structured property name - `docs/adr/0016`
+    /// `catalog.kind: datahub` and `entropy`'s deployment-chosen structured property name, refused on
+    /// every other kind - `docs/adr/0016`
     /// decision 7's *not ours to say*, so there is no default and no adapter-chosen constant.
     #[serde(default)]
     pub(crate) metric_property: Option<String>,
@@ -165,14 +168,16 @@ pub(crate) struct RawCatalog {
     /// The deny-list counterpart to [`Self::tags`].
     #[serde(default)]
     pub(crate) exclude_tags: Option<Vec<String>>,
-    /// `catalog.kind: datahub`/`openmetadata`'s read deadline, in seconds, shared across the
+    /// The read deadline, in seconds, of a kind that dials a service (the kinds `endpoint` lists;
+    /// refused on any other), shared across the
     /// requests one `read()` makes. Absent means the reader's own recommended default - the
     /// matching adapter crate's `DEFAULT_TIMEOUT_SECONDS` - which `sutura-config` cannot name (it
     /// does not depend on that crate), so the default lives where the composition root reads it,
     /// and this field's absence is what selects it.
     #[serde(default)]
     pub(crate) deadline_seconds: Option<u64>,
-    /// `catalog.kind: datahub`/`openmetadata`'s response-size cap, in bytes, read before decode.
+    /// The response-size cap, in bytes, of a kind that dials a service (as `deadline_seconds`), read
+    /// before decode.
     /// Absent means the reader's own recommended default - the matching adapter crate's
     /// `DEFAULT_MAX_RESPONSE_BYTES` - for the same reason `deadline_seconds` above does not name it
     /// here.

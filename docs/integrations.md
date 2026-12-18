@@ -55,7 +55,7 @@ The catalogs are a list under `catalogs:`. Every entry has these keys:
 | `refresh_seconds`       | integer | 900             | `sutura serve` reads all entries again at the shortest of these. `0` is refused                                                                                     |
 | `max_definitions_bytes` | integer | 1048576 (1 MiB) | The authored byte bound every catalog kind assembles its definitions under (`github.com/telekom/sutura#2071`). `0` or above 16 MiB (`16777216`) is refused at parse |
 
-All entries must have the same `version`. A key that sutura does not know is an error.
+All entries must have the same `version`. A key that sutura does not know is an error. So is a key that the `kind` does not read: sutura refuses it at startup and names the key and the kind, for example `endpoint` on a `markdown` entry or `owners` on a `cube` entry, instead of ignoring it.
 
 ## Data systems
 
