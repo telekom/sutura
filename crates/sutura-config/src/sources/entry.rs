@@ -362,16 +362,11 @@ pub(super) fn source_endpoint(
     kind: SourceKind,
     written: Option<&str>,
 ) -> Result<SourceEndpoint, InvalidSourceRegistry> {
-    SourceEndpoint::parse(required(alias, kind, "endpoint", written)?).map_err(|cause| match cause {
-        InvalidSourceEndpoint::Empty => InvalidSourceRegistry::MissingForKind {
-            alias: alias.clone(),
-            kind,
-            key: "endpoint",
-        },
-        InvalidSourceEndpoint::Userinfo => InvalidSourceRegistry::CredentialsInUrl {
+    SourceEndpoint::parse(required(alias, kind, "endpoint", written)?).map_err(|InvalidSourceEndpoint::Userinfo| {
+        InvalidSourceRegistry::CredentialsInUrl {
             alias: alias.clone(),
             key: "endpoint",
-        },
+        }
     })
 }
 

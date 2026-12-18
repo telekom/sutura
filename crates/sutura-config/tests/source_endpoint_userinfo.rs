@@ -22,7 +22,8 @@ mod tests {
 
     #[test]
     fn a_source_endpoint_with_userinfo_is_refused_at_load_without_being_quoted() {
-        for template in [FOUNDRY, NODE] {
+        for (template, clean) in [(FOUNDRY, "https://foundry.example.com"), (NODE, "https://node-b.example.com")] {
+            load(template, clean).expect("the same declaration loads without userinfo");
             for endpoint in ["https://svc:s3cret@host.example.com", "https://svc/x:s3cret@host.example.com"] {
                 let error = load(template, endpoint).expect_err("an endpoint with userinfo is refused");
                 let SettingsError::Sources { ref cause } = *error.reason() else {
@@ -36,11 +37,5 @@ mod tests {
                 assert!(!rendered.contains("s3cret"), "{rendered}");
             }
         }
-    }
-
-    #[test]
-    fn a_source_endpoint_without_userinfo_loads() {
-        load(FOUNDRY, "https://foundry.example.com").expect("a foundry endpoint without userinfo loads");
-        load(NODE, "https://node-b.example.com").expect("a node endpoint without userinfo loads");
     }
 }

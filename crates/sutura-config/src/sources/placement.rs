@@ -365,18 +365,15 @@ pub enum PostgresDial {
 
 /// The base URL of a `cube`, `node` or `foundry` source, trimmed and without userinfo.
 ///
-/// Refuses only what the startup log would print: an empty value and an `@`, which carries
-/// credentials however a URL parser splits it. It checks nothing else - scheme, host and path are
-/// parsed where each adapter builds its client, so a value that parses here may still be refused there.
+/// `parse` refuses a value containing `@`, which carries credentials however a URL parser splits it,
+/// and checks nothing else: it does not refuse an empty value (the entry parser's `required` does,
+/// before `parse` runs), and scheme, host and path are parsed where each adapter builds its client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceEndpoint(String);
 
 /// Why a declared source endpoint is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidSourceEndpoint {
-    /// Nothing was written, or only whitespace was.
-    #[error("it is empty")]
-    Empty,
     /// The value contains an `@`.
     #[error("it contains `@`, and an endpoint carries no credentials")]
     Userinfo,
@@ -386,9 +383,6 @@ impl SourceEndpoint {
     /// Parses a declared source endpoint.
     pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidSourceEndpoint> {
         let trimmed = raw.as_ref().trim();
-        if trimmed.is_empty() {
-            return Err(InvalidSourceEndpoint::Empty);
-        }
         if trimmed.contains('@') {
             return Err(InvalidSourceEndpoint::Userinfo);
         }
@@ -400,12 +394,6 @@ impl SourceEndpoint {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-}
-
-impl core::fmt::Display for SourceEndpoint {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.0)
     }
 }
 
