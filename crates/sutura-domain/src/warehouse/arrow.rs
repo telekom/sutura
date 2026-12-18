@@ -584,10 +584,8 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
         // to another adapter's `1`.
         DataType::Boolean => Ok(Value::Integer(i64::from(array.as_boolean().value(row)))),
         DataType::Decimal128(_, 0) => {
-            let text = array
-                .as_primitive::<arrow_array::types::Decimal128Type>()
-                .value_as_string(row);
-            Ok(text.parse::<i64>().map_or_else(|_| Value::Text(text), Value::Integer))
+            let array = array.as_primitive::<arrow_array::types::Decimal128Type>();
+            Ok(i64::try_from(array.value(row)).map_or_else(|_| Value::Text(array.value_as_string(row)), Value::Integer))
         }
         DataType::Decimal128(..) => Ok(Value::Text(
             array
@@ -595,10 +593,12 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
                 .value_as_string(row),
         )),
         DataType::Decimal256(_, 0) => {
-            let text = array
-                .as_primitive::<arrow_array::types::Decimal256Type>()
-                .value_as_string(row);
-            Ok(text.parse::<i64>().map_or_else(|_| Value::Text(text), Value::Integer))
+            let array = array.as_primitive::<arrow_array::types::Decimal256Type>();
+            Ok(array
+                .value(row)
+                .to_i128()
+                .and_then(|whole| i64::try_from(whole).ok())
+                .map_or_else(|| Value::Text(array.value_as_string(row)), Value::Integer))
         }
         DataType::Decimal256(..) => Ok(Value::Text(
             array
@@ -647,40 +647,60 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
 /// its leading zero, and text a source declared as text is not a number this may decide about.
 #[must_use]
 pub fn arrow_column(values: &[Value]) -> (DataType, arrow_array::ArrayRef) {
+    column_of(values.iter())
+}
+
+/// [`arrow_column`] over cells read in place, so a caller holding rows builds a column without first
+/// copying it. The iterator is walked once per candidate type, which is why it must be `Clone`.
+fn column_of<'a, I>(values: I) -> (DataType, arrow_array::ArrayRef)
+where
+    I: Iterator<Item = &'a Value> + Clone,
+{
+    use std::fmt::Write as _;
     use std::sync::Arc;
 
-    let present = || values.iter().filter(|value| !matches!(**value, Value::Null));
+    let present = || values.clone().filter(|value| !matches!(**value, Value::Null));
     if present().all(|value| matches!(*value, Value::Integer(_))) {
-        let integers: Vec<Option<i64>> = values
-            .iter()
+        let integers: arrow_array::Int64Array = values
             .map(|value| match *value {
                 Value::Integer(number) => Some(number),
                 _ => None,
             })
             .collect();
-        return (DataType::Int64, Arc::new(arrow_array::Int64Array::from(integers)));
+        return (DataType::Int64, Arc::new(integers));
     }
     if present().all(|value| matches!(*value, Value::Real(_))) {
-        let reals: Vec<Option<f64>> = values
-            .iter()
+        let reals: arrow_array::Float64Array = values
             .map(|value| match *value {
                 Value::Real(number) => Some(number.get()),
                 _ => None,
             })
             .collect();
-        return (DataType::Float64, Arc::new(arrow_array::Float64Array::from(reals)));
+        return (DataType::Float64, Arc::new(reals));
     }
-    if let Some(exact) = exact_integers(values) {
+    if let Some(exact) = exact_integers(values.clone()) {
         return exact;
     }
-    let texts: Vec<Option<String>> = values
-        .iter()
-        .map(|value| match *value {
-            Value::Null => None,
-            ref other => Some(other.render()),
-        })
-        .collect();
-    (DataType::Utf8, Arc::new(arrow_array::StringArray::from(texts)))
+    let (cells, _) = values.size_hint();
+    let bytes = present().map(Value::rendered_len).sum();
+    let mut texts = arrow_array::builder::StringBuilder::with_capacity(cells, bytes);
+    for value in values {
+        match *value {
+            Value::Null => texts.append_null(),
+            Value::Text(ref text) => texts.append_value(text),
+            Value::Integer(_) | Value::Real(_) => {
+                // The builder's `fmt::Write` takes the text in place, and an empty value closes the
+                // cell. It never refuses a write, and `Real`'s `Display` adds no failure of its own.
+                let _written = match *value {
+                    Value::Integer(number) => write!(texts, "{number}"),
+                    Value::Real(number) => write!(texts, "{number}"),
+                    Value::Null | Value::Text(_) => Ok(()),
+                };
+                texts.append_value("");
+            }
+        }
+    }
+    (DataType::Utf8, Arc::new(texts.finish()))
 }
 
 /// How wide an exact integral column is declared, which is the widest `Decimal128` Arrow has.
@@ -697,27 +717,28 @@ const EXACT_PRECISION: u8 = 38;
 /// unreachable: `arrow` rejects only a precision past 38 or a scale past the precision. Answered as
 /// `None` rather than unwrapped because this workspace allows neither `unwrap` nor `expect` here,
 /// and the fallback is the behaviour this arm replaced rather than a new one.
-fn exact_integers(values: &[Value]) -> Option<(DataType, arrow_array::ArrayRef)> {
+fn exact_integers<'a, I>(values: I) -> Option<(DataType, arrow_array::ArrayRef)>
+where
+    I: Iterator<Item = &'a Value> + Clone,
+{
     use std::sync::Arc;
 
-    let present = || values.iter().filter(|value| !matches!(**value, Value::Null));
     // At least one real `Integer`: an all-TEXT column is never promoted. See `arrow_column`.
-    if !present().any(|value| matches!(*value, Value::Integer(_))) {
+    if !values.clone().any(|value| matches!(*value, Value::Integer(_))) {
         return None;
     }
-    let exact: Option<Vec<Option<i128>>> = values
-        .iter()
-        .map(|value| match *value {
-            Value::Null => Some(None),
-            Value::Integer(number) => Some(Some(i128::from(number))),
-            Value::Text(ref text) => text.parse::<i128>().ok().map(Some),
-            Value::Real(_) => None,
-        })
-        .collect();
-    let array = arrow_array::Decimal128Array::from(exact?)
+    let mut exact = arrow_array::builder::Decimal128Builder::with_capacity(values.size_hint().0)
         .with_precision_and_scale(EXACT_PRECISION, 0)
         .ok()?;
-    Some((DataType::Decimal128(EXACT_PRECISION, 0), Arc::new(array)))
+    for value in values {
+        exact.append_option(match *value {
+            Value::Null => None,
+            Value::Integer(number) => Some(i128::from(number)),
+            Value::Text(ref text) => Some(text.parse::<i128>().ok()?),
+            Value::Real(_) => return None,
+        });
+    }
+    Some((DataType::Decimal128(EXACT_PRECISION, 0), Arc::new(exact.finish())))
 }
 
 /// A [`RowSet`] as Arrow batches: what an adapter whose driver speaks rows returns from
@@ -753,13 +774,15 @@ pub fn of_row_set(rows: &RowSet) -> Result<ResultBatches, MalformedRowSet> {
 /// would be the one nobody had read.
 /// **It charges nothing against a [`ResultBudget`], and that is a limit rather than an oversight.**
 /// Its input is rows the caller already holds, so a budget here would check after the spend.
-/// `ClickHouse` and `Oracle` charge their decode loops before calling this conversion.
-/// `Postgres` does not call this function: it rebuilds only a `NUMERIC` column, through
-/// [`arrow_column`].
+/// `Oracle` bounds its rows by the row limit it hands its driver before calling this conversion.
+/// `ClickHouse` answers over ADBC and `Postgres` rebuilds only a `NUMERIC` column, through
+/// [`arrow_column`]; neither calls this function.
 pub fn of_rows(columns: &[String], rows: &[Vec<Value>]) -> Result<ResultBatches, MalformedRowSet> {
     use std::sync::Arc;
 
     use arrow_schema::{Field, Schema};
+
+    static ABSENT: Value = Value::Null;
 
     for (index, row) in rows.iter().enumerate() {
         if row.len() != columns.len() {
@@ -773,11 +796,7 @@ pub fn of_rows(columns: &[String], rows: &[Vec<Value>]) -> Result<ResultBatches,
     let mut fields = Vec::with_capacity(columns.len());
     let mut arrays = Vec::with_capacity(columns.len());
     for (index, label) in columns.iter().enumerate() {
-        let column: Vec<Value> = rows
-            .iter()
-            .map(|row| row.get(index).cloned().unwrap_or(Value::Null))
-            .collect();
-        let (kind, array) = arrow_column(&column);
+        let (kind, array) = column_of(rows.iter().map(|row| row.get(index).unwrap_or(&ABSENT)));
         fields.push(Field::new(label.as_str(), kind, true));
         arrays.push(array);
     }
@@ -814,3 +833,6 @@ pub use ordered::UnorderedResult;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod decimals;

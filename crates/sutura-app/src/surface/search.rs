@@ -118,7 +118,7 @@ where
             .ok_or(crate::catalog_search::SearchError::Unavailable)?
             .search(&view, request, order, can_run_sql, catalogs, after, deadline)?;
         if can_run_sql {
-            let eligible = crate::raw::searchable_raw_models(&pinned, context, &self.warehouses, &self.run_sql);
+            let eligible = crate::raw::searchable_raw_models(&pinned, &view, &self.warehouses, &self.run_sql);
             page.set_queryable(&eligible);
         }
         Ok(page)

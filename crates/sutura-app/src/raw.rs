@@ -11,12 +11,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sutura_domain::catalog::PrefilterIneligible;
+use sutura_domain::catalog::{Model, PrefilterIneligible};
 use sutura_domain::identity::{
     Agreed, BoundToTheRequest, CredentialBroker, Expiry, PresentedDisagreesWithPosture, RequestContext, SourceSet,
 };
-use sutura_domain::model::{QualifiedTable, SourceName};
+use sutura_domain::model::{ModelName, QualifiedTable, SourceName};
 use sutura_domain::pinned::PinnedDefinitions;
+use sutura_domain::pinned::view::ScopedView;
 use sutura_domain::plan::{
     FederationCombiner, MAX_ROWS, MetadataOnlyTable, PolicyRead, StatementLegs, StatementQuestion, StatementStopped,
     StatementTable,
@@ -24,6 +25,7 @@ use sutura_domain::plan::{
 use sutura_domain::raw::{RawOutcome, RawRefusalReason, RawStatement, RunSqlSources};
 use sutura_domain::source::ExecutedAs;
 use sutura_domain::warehouse::deadline::{Budget, Deadline};
+use sutura_domain::warehouse::schema::TypeDialect;
 use sutura_domain::warehouse::{RawRows, Value, Warehouse};
 
 /// Carved out of a policy-column search leg's own deadline, on top of `docs/adr/0029`'s fixed
@@ -273,8 +275,9 @@ where
     } else {
         scope.sources.as_ref().map(RunSqlSources::as_slice)
     };
-    let tables = tables(pinned, context, warehouses, listed);
-    let metadata_only: Vec<_> = scoped_for(pinned.get(), context)
+    let view = scoped_for(pinned.get(), context);
+    let tables = tables(pinned, &view, warehouses, listed);
+    let metadata_only: Vec<_> = view
         .models()
         .filter(|model| model.source().is_none())
         .filter_map(|model| {
@@ -354,12 +357,45 @@ where
     }
 }
 
-/// Every table this caller may read: each model its scoped view lists on a listed source - with no
-/// list, on an open one - with the columns the pinned schema set holds for it. A model with a column
-/// of no mapped type is no table, and neither is one at a source with no dialect.
+/// One model's table at the source it is read from, typed by the pinned schema.
+struct Eligible<'a> {
+    model: &'a Model,
+    source: &'a SourceName,
+    table: QualifiedTable,
+    dialect: TypeDialect,
+}
+
+/// Every table this caller may read: each model `view` lists on a listed source - with no list, on
+/// an open one - with the columns the pinned schema set holds for it. A model with a column of no
+/// mapped type is no table, and neither is one at a source with no dialect.
+fn eligible<'a, W>(
+    pinned: &'a Validated<PinnedDefinitions>,
+    view: &'a ScopedView<'a>,
+    warehouses: &'a Warehouses<W>,
+    listed: Option<&'a [SourceName]>,
+) -> impl Iterator<Item = Eligible<'a>>
+where
+    W: Warehouse,
+{
+    let schemas = pinned.schemas();
+    view.models().filter_map(move |model| {
+        let source = model.source()?;
+        if listed.is_some_and(|listed| !listed.contains(source)) || schemas.fell_back(model.name()).next().is_some() {
+            return None;
+        }
+        schemas.of(model.name())?;
+        Some(Eligible {
+            model,
+            source,
+            table: model.table().plan_table().ok()?,
+            dialect: warehouses.get(source)?.type_dialect()?,
+        })
+    })
+}
+
 fn tables<W>(
     pinned: &Validated<PinnedDefinitions>,
-    context: &RequestContext,
+    view: &ScopedView<'_>,
     warehouses: &Warehouses<W>,
     listed: Option<&[SourceName]>,
 ) -> Vec<StatementTable>
@@ -367,19 +403,13 @@ where
     W: Warehouse,
 {
     let schemas = pinned.schemas();
-    scoped_for(pinned.get(), context)
-        .models()
-        .filter_map(|model| {
-            let source = model.source()?;
-            if listed.is_some_and(|listed| !listed.contains(source)) || schemas.fell_back(model.name()).next().is_some() {
-                return None;
-            }
-            let dialect = warehouses.get(source)?.type_dialect()?;
-            let schema = schemas.of(model.name())?;
+    eligible(pinned, view, warehouses, listed)
+        .filter_map(|entry| {
+            let schema = schemas.of(entry.model.name())?;
             Some(StatementTable::new(
-                source.clone(),
-                model.table().plan_table().ok()?,
-                dialect,
+                entry.source.clone(),
+                entry.table,
+                entry.dialect,
                 Arc::clone(schema),
             ))
         })
@@ -387,12 +417,15 @@ where
 }
 
 /// Models admitted to the raw SQL planner for this caller and deployment.
+///
+/// A model is admitted when some eligible model reads the same table at the same source, so two
+/// models over one table are both queryable.
 pub(crate) fn searchable_raw_models<W>(
     pinned: &Validated<PinnedDefinitions>,
-    context: &RequestContext,
+    view: &ScopedView<'_>,
     warehouses: &Warehouses<W>,
     scope: &RunSqlScope,
-) -> std::collections::BTreeSet<sutura_domain::model::ModelName>
+) -> BTreeSet<ModelName>
 where
     W: Warehouse,
 {
@@ -401,18 +434,15 @@ where
     } else {
         scope.sources.as_ref().map(RunSqlSources::as_slice)
     };
-    let eligible = tables(pinned, context, warehouses, listed);
-    scoped_for(pinned.get(), context)
-        .models()
+    let readable: BTreeSet<_> = eligible(pinned, view, warehouses, listed)
+        .map(|entry| (entry.source, entry.table))
+        .collect();
+    view.models()
         .filter(|model| {
             model
                 .source()
                 .zip(model.table().plan_table().ok())
-                .is_some_and(|(source, table)| {
-                    eligible
-                        .iter()
-                        .any(|entry| entry.source() == source && entry.table() == &table)
-                })
+                .is_some_and(|key| readable.contains(&key))
         })
         .map(|model| model.name().clone())
         .collect()

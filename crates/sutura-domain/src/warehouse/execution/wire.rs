@@ -4,6 +4,7 @@
 //! depending on one another. HTTP/MCP own their public DTOs. This validates shape and identifiers,
 //! not the honesty of a peer; byte/count/depth bounds do not bound total process memory.
 
+use std::borrow::Cow;
 use std::io::Write as _;
 
 use crate::calendar::Date;
@@ -21,40 +22,40 @@ pub struct InvalidCapture;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope {
+struct Envelope<'a> {
     version: u8,
-    executions: Vec<Record>,
+    executions: Vec<Record<'a>>,
 }
 
-type WireSource = Option<String>;
+type WireSource<'a> = Option<Cow<'a, str>>;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Record {
+enum Record<'a> {
     BigqueryRead {
-        source: String,
+        source: Cow<'a, str>,
         descriptor_sha256: [u8; 32],
     },
     Sql {
-        source: String,
+        source: Cow<'a, str>,
         dialect: Dialect,
-        sql: String,
-        parameters: Vec<Parameter>,
+        sql: Cow<'a, str>,
+        parameters: Vec<Parameter<'a>>,
     },
     Datafusion {
         #[serde(deserialize_with = "required_source")]
-        source: WireSource,
+        source: WireSource<'a>,
         stage: Stage,
-        logical_plan: String,
+        logical_plan: Cow<'a, str>,
     },
     Cube {
-        source: String,
-        query: serde_json::Value,
+        source: Cow<'a, str>,
+        query: Cow<'a, serde_json::Value>,
     },
     Node {
-        source: String,
-        query: Box<LegWire>,
-        parameters: Vec<Parameter>,
+        source: Cow<'a, str>,
+        query: Cow<'a, Box<LegWire>>,
+        parameters: Vec<Parameter<'a>>,
     },
 }
 
@@ -80,28 +81,28 @@ enum Stage {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Parameter {
-    binding: Identity,
-    value: Value,
+struct Parameter<'a> {
+    binding: Identity<'a>,
+    value: Value<'a>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case", deny_unknown_fields)]
-enum Identity {
+enum Identity<'a> {
     Position(usize),
-    Named(String),
+    Named(Cow<'a, str>),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case", deny_unknown_fields)]
-enum Value {
-    Utf8(String),
-    OracleString(String),
+enum Value<'a> {
+    Utf8(Cow<'a, str>),
+    OracleString(Cow<'a, str>),
     Date32(i32),
-    OracleDate(String),
+    OracleDate(Cow<'a, str>),
 }
 
-fn required_source<'de, D>(deserializer: D) -> Result<WireSource, D::Error>
+fn required_source<'de, 'a, D>(deserializer: D) -> Result<WireSource<'a>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -154,35 +155,35 @@ impl From<Dialect> for TypeDialect {
     }
 }
 
-fn parameters(values: &[Binding]) -> Vec<Parameter> {
+fn parameters(values: &[Binding]) -> Vec<Parameter<'_>> {
     values
         .iter()
         .map(|parameter| Parameter {
             binding: match parameter.identity() {
                 BindingIdentity::Position(position) => Identity::Position(*position),
-                BindingIdentity::Named(name) => Identity::Named(name.clone()),
+                BindingIdentity::Named(name) => Identity::Named(Cow::Borrowed(name)),
             },
             value: match parameter.value() {
-                BindingValue::Utf8(text) => Value::Utf8(text.clone()),
-                BindingValue::OracleString(text) => Value::OracleString(text.clone()),
+                BindingValue::Utf8(text) => Value::Utf8(Cow::Borrowed(text)),
+                BindingValue::OracleString(text) => Value::OracleString(Cow::Borrowed(text)),
                 BindingValue::Date32(days) => Value::Date32(*days),
-                BindingValue::OracleDate(date) => Value::OracleDate(date.to_iso()),
+                BindingValue::OracleDate(date) => Value::OracleDate(Cow::Owned(date.to_iso())),
             },
         })
         .collect()
 }
 
-fn bindings(values: Vec<Parameter>) -> Result<Vec<Binding>, InvalidCapture> {
+fn bindings(values: Vec<Parameter<'_>>) -> Result<Vec<Binding>, InvalidCapture> {
     values
         .into_iter()
         .map(|parameter| {
             let identity = match parameter.binding {
                 Identity::Position(position) => BindingIdentity::Position(position),
-                Identity::Named(name) => BindingIdentity::Named(name),
+                Identity::Named(name) => BindingIdentity::Named(name.into_owned()),
             };
             let value = match parameter.value {
-                Value::Utf8(text) => BindingValue::Utf8(text),
-                Value::OracleString(text) => BindingValue::OracleString(text),
+                Value::Utf8(text) => BindingValue::Utf8(text.into_owned()),
+                Value::OracleString(text) => BindingValue::OracleString(text.into_owned()),
                 Value::Date32(days) => BindingValue::Date32(days),
                 Value::OracleDate(text) => BindingValue::OracleDate(Date::parse(&text).map_err(|_cause| InvalidCapture)?),
             };
@@ -191,14 +192,14 @@ fn bindings(values: Vec<Parameter>) -> Result<Vec<Binding>, InvalidCapture> {
         .collect()
 }
 
-impl From<&Execution> for Record {
-    fn from(value: &Execution) -> Self {
+impl<'a> From<&'a Execution> for Record<'a> {
+    fn from(value: &'a Execution) -> Self {
         match value {
             Execution::BigQueryRead {
                 source,
                 descriptor_sha256,
             } => Self::BigqueryRead {
-                source: source.as_str().to_owned(),
+                source: Cow::Borrowed(source.as_str()),
                 descriptor_sha256: *descriptor_sha256,
             },
             Execution::Sql {
@@ -207,9 +208,9 @@ impl From<&Execution> for Record {
                 sql,
                 parameters: values,
             } => Self::Sql {
-                source: source.as_str().to_owned(),
+                source: Cow::Borrowed(source.as_str()),
                 dialect: (*dialect).into(),
-                sql: sql.clone(),
+                sql: Cow::Borrowed(sql),
                 parameters: parameters(values),
             },
             Execution::DataFusion {
@@ -217,33 +218,33 @@ impl From<&Execution> for Record {
                 stage,
                 logical_plan,
             } => Self::Datafusion {
-                source: source.as_ref().map(|source| source.as_str().to_owned()),
+                source: source.as_ref().map(|source| Cow::Borrowed(source.as_str())),
                 stage: match stage {
                     PlanStage::Files => Stage::Files,
                     PlanStage::Combine => Stage::Combine,
                 },
-                logical_plan: logical_plan.clone(),
+                logical_plan: Cow::Borrowed(logical_plan),
             },
             Execution::Cube { source, query } => Self::Cube {
-                source: source.as_str().to_owned(),
-                query: query.clone(),
+                source: Cow::Borrowed(source.as_str()),
+                query: Cow::Borrowed(query),
             },
             Execution::Node {
                 source,
                 query,
                 parameters: values,
             } => Self::Node {
-                source: source.as_str().to_owned(),
-                query: query.clone(),
+                source: Cow::Borrowed(source.as_str()),
+                query: Cow::Borrowed(query),
                 parameters: parameters(values),
             },
         }
     }
 }
 
-impl TryFrom<Record> for Execution {
+impl TryFrom<Record<'_>> for Execution {
     type Error = InvalidCapture;
-    fn try_from(value: Record) -> Result<Self, Self::Error> {
+    fn try_from(value: Record<'_>) -> Result<Self, Self::Error> {
         let source = |name: &str| SourceName::parse(name).map_err(|_cause| InvalidCapture);
         Ok(match value {
             Record::BigqueryRead {
@@ -267,7 +268,7 @@ impl TryFrom<Record> for Execution {
                 Self::Sql {
                     source: source(&name)?,
                     dialect,
-                    sql,
+                    sql: sql.into_owned(),
                     parameters,
                 }
             }
@@ -285,12 +286,12 @@ impl TryFrom<Record> for Execution {
                         Stage::Files => PlanStage::Files,
                         Stage::Combine => PlanStage::Combine,
                     },
-                    logical_plan,
+                    logical_plan: logical_plan.into_owned(),
                 }
             }
             Record::Cube { source: name, query } => Self::Cube {
                 source: source(&name)?,
-                query,
+                query: query.into_owned(),
             },
             Record::Node {
                 source: name,
@@ -303,7 +304,7 @@ impl TryFrom<Record> for Execution {
                 }
                 Self::Node {
                     source: source(&name)?,
-                    query,
+                    query: query.into_owned(),
                     parameters,
                 }
             }

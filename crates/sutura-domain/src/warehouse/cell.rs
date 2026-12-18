@@ -126,15 +126,33 @@ impl Value {
         }
     }
 
-    /// The byte length [`Self::render`] would produce, without the allocation when a cheaper
-    /// answer exists - `Text` is measured rather than cloned, for
-    /// [`RowSet::rendered_byte_len`](crate::warehouse::rows::RowSet::rendered_byte_len).
-    /// `Integer`/`Real` still render: a few bytes, cheaper than duplicating `Display`'s counting.
+    /// The byte length [`Self::render`] would produce, without the allocation -
+    /// [`RowSet::rendered_byte_len`](crate::warehouse::rows::RowSet::rendered_byte_len) trusts it
+    /// without rendering, so the two are pinned equal for every variant.
     pub fn rendered_len(&self) -> usize {
         match *self {
             Self::Null => 4,
             Self::Text(ref v) => v.len(),
-            Self::Integer(_) | Self::Real(_) => self.render().len(),
+            Self::Integer(v) => {
+                let digits = v.unsigned_abs().checked_ilog10().map_or(1, |tens| tens as usize + 1);
+                digits + usize::from(v < 0)
+            }
+            Self::Real(v) => {
+                let mut counted = Counted(0);
+                // `Counted` never refuses a write, and `Real`'s `Display` adds no failure of its own.
+                let _written = core::fmt::write(&mut counted, format_args!("{v}"));
+                counted.0
+            }
         }
+    }
+}
+
+/// A [`core::fmt::Write`] that keeps the length of what it is given and nothing else.
+struct Counted(usize);
+
+impl core::fmt::Write for Counted {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.0 += s.len();
+        Ok(())
     }
 }

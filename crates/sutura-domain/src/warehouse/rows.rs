@@ -117,10 +117,19 @@ impl RowSet {
     }
 }
 
-// ClickHouse and Oracle collect domain rows before `of_row_set` clones each column and builds
-// Arrow arrays. Charge three copies of the row estimate for that conversion peak. One incoming row
-// is decoded before `push` can refuse it; ClickHouse also holds its separately bounded wire body.
-// Postgres and DuckDB do not use this collector: both answer over ADBC and hand on its batches.
+// `Budgeted` has no production caller today. Oracle bounds its result with `Accumulating`, and
+// ClickHouse, Postgres and DuckDB answer over ADBC and hand on its batches. The collector stays for
+// an adapter that decodes rows itself and wants them refused at the row that crosses the budget.
+// One incoming row is decoded before `push` can refuse it.
+
+/// How many copies of a row's estimate are charged: the collected row and the Arrow array cell that
+/// `of_row_set` builds from it.
+///
+/// **An approximation, not a measurement.** The estimate leaves out spare `String` capacity,
+/// allocator rounding, the outer `Vec`'s slack and each column's fixed overhead, and it sizes the
+/// arrays by the width of a `Value` rather than by their own layout. Two holds only because a
+/// `Value` is wider than the array cell it becomes.
+const ROW_COPIES: usize = 2;
 
 /// Why a row-collecting stream was refused under a byte budget.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -197,7 +206,7 @@ impl Budgeted {
         let row = core::mem::size_of::<Vec<Value>>()
             .saturating_add(cells.len().saturating_mul(core::mem::size_of::<Value>()))
             .saturating_add(rendered);
-        let spending = self.bytes.saturating_add(row.saturating_mul(3));
+        let spending = self.bytes.saturating_add(row.saturating_mul(ROW_COPIES));
         if spending > self.most_bytes {
             return Err(RowBudgetExceeded::OverBudget {
                 most_bytes: self.most_bytes,
@@ -280,26 +289,27 @@ mod tests {
 
     #[test]
     fn a_collection_that_would_cross_the_budget_is_refused_at_the_row() {
-        // THE MECHANISM `crates/exec-duckdb`, `crates/exec-clickhouse` and `crates/exec-oracle`
-        // share. A budget too small to hold the second row refuses ON that push - so the collector
+        // THE MECHANISM a row-collecting adapter would charge by; no adapter uses it today. A budget
+        // too small to hold the second row refuses ON that push - so the collector
         // answers the rows that fitted and stops at the one that would cross, rather than
         // collecting the whole result and checking afterwards. Sized from the collector's own cost
-        // model so it adapts to `size_of::<Value>` instead of pinning a magic number.
+        // model so it adapts to `size_of::<Value>` instead of pinning a magic number. The second row
+        // is the same size as the first, so the budget of two copies of one row admits one row and
+        // refuses a second only at exactly two copies: one copy would admit it, three would refuse
+        // the first.
         let single = vec![crate::warehouse::Value::Integer(1)];
         let one_row_cost = core::mem::size_of::<Vec<crate::warehouse::Value>>()
             .saturating_add(single.len().saturating_mul(core::mem::size_of::<crate::warehouse::Value>()))
             .saturating_add(single.iter().map(crate::warehouse::Value::rendered_len).sum::<usize>())
-            .saturating_mul(3);
+            .saturating_mul(2);
         let mut collected = Budgeted::collecting(budget(one_row_cost));
         collected
             .push(single)
             .expect("the first row, at most the budget in cost, fits");
         assert_eq!(collected.delivered(), 1);
         let error = collected
-            .push(vec![crate::warehouse::Value::Text(String::from(
-                "a value whose rendered bytes cross a tight budget",
-            ))])
-            .expect_err("a second row's text is charged on top of the first, so it crosses a budget sized to one row");
+            .push(vec![crate::warehouse::Value::Integer(1)])
+            .expect_err("a second row is charged on top of the first, so it crosses a budget of two copies of one row");
         assert_eq!(
             error,
             RowBudgetExceeded::OverBudget {
