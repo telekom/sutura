@@ -1333,12 +1333,12 @@
           program = "${keycloakTier.tier}/bin/sutura-keycloak-tier";
         };
 
-        # `nix run .#keycloak-served-test` - the one cell that needs a REAL identity provider rather
+        # `nix run .#keycloak-served-test` - the three cells that need a REAL identity provider rather
         # than the mock, on the pattern the since-removed `bigquery-acceptance` app established
         # (#430): an app rather than a check because
         # `checks.*` run once per `wholeTree` build and this leg's own JVM boot is a cost `just
         # validate` should not add to every one of them - `nix/keycloak-tier.nix`'s own header names
-        # the same tradeoff for why this tier is not yet in `checks.nextest`'s `preCheck`.
+        # the same tradeoff for why this tier is not in `checks.nextest`'s `preCheck`.
         #
         # **Unlike BigQuery this needs no secret and no network beyond loopback - the tier is
         # started HERE, by this app, rather than assumed already up.** `sutura-keycloak-tier` is put

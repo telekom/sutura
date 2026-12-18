@@ -27,15 +27,16 @@
 //! derived from the first path segment of the adapter type the entry names - not from a name
 //! written here. Both ends of the comparison move with the tree.
 //!
-//! # The exemption list is EMPTY as of `telekom/sutura#348`
+//! # `postgres` left the exemption list at `telekom/sutura#348`
 //!
 //! This gate shipped with one declared exemption - `postgres`, registered in the golden matrix and
 //! carrying no binding because `sutura_conformance` had no way to say *no tier is up here* that was
 //! not a pass. It has one now (`sutura_conformance::Fixture`), the adapter binds the packs from its
 //! own crate, and the entry is deleted rather than reworded: an exemption for something that is
-//! bound after all is itself a failure here, so it could not have been left behind. The mechanism
-//! stays with the list empty, because the alternative to a declared exemption is an EXCLUSION,
-//! which hides an entry instead of classifying it.
+//! bound after all is itself a failure here, so it could not have been left behind. The list holds
+//! `oracle` and `cube` today, each with its reason; the mechanism stays whatever it holds, because
+//! the alternative to a declared exemption is an EXCLUSION, which hides an entry instead of
+//! classifying it.
 //!
 //! # This is also the gate `telekom/sutura#135` needs
 //!

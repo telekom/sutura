@@ -412,8 +412,8 @@ pub trait Warehouse {
     /// adapter that says nothing is held to answer `None` on every accepted pre-flight, so nothing
     /// downstream can read an adapter that never priced anything as though `Some(0)` meant "this
     /// will cost nothing" rather than "nobody asked". Only an adapter whose `dry_run` reads a real
-    /// byte count off its data system - `BigQueryWarehouse` decodes `totalBytesProcessed` from the
-    /// wire - declares `true`.
+    /// byte count off its data system - `BigQueryWarehouse`, over a transport that prices a dry run
+    /// (the shipped ADBC one does not, and answers [`PreFlight::NotAsked`]) - declares `true`.
     ///
     /// This is the capability constant `crate::warehouse::PreFlight`'s own doc and
     /// `sutura_conformance::execute::a_preflight_that_accepts_is_followed_by_an_answer`'s once

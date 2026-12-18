@@ -730,8 +730,8 @@ where
 
     /// Validates the statement without reading data, as the identity this leg presents.
     ///
-    /// **Answers [`PreFlight::Accepted`] because it really asked**, which is the one thing the port's
-    /// default cannot honestly return. A dry run at this endpoint validates the query and returns a
+    /// **Answers [`PreFlight::Accepted`] when its transport really asked** - the one thing the port's default cannot
+    /// honestly return; the shipped ADBC one declines, so there it is [`PreFlight::NotAsked`]. A dry run here validates the query and returns a
     /// result schema without using slots and without being charged, so the round trip is worth making
     /// here in a way it is not for an in-process engine - the port's own documentation draws exactly
     /// that line. `estimated_bytes` carries whatever `totalBytesProcessed` the endpoint reported for

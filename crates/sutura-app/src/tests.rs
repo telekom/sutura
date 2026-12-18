@@ -267,8 +267,8 @@ fn a_posture_is_recorded_in_provenance_per_leg() {
     // asker's own access. That pairing is refused now, and the test below is what asserts it.
     //
     // So what is left here is the honest claim: the posture that CAN execute on this build is
-    // recorded. The other one is untestable rather than untested - no adapter in this workspace can
-    // carry a per-subject credential, so an `impersonation-at-source` leg cannot execute here at all.
+    // recorded. The other one is untestable rather than untested - the adapter this test links
+    // cannot carry a per-subject credential, so an `impersonation-at-source` leg cannot execute here.
     let question = Query::single(metric(), Grain::Month, june(), Vec::new(), Vec::new());
     let registry = Warehouses::of(FixedWarehouse::answering(source(), shared(), certified()));
     let validated = verify_and_validate(bundle(), &registry).expect("the anchor reproduces its number");

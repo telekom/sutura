@@ -47,7 +47,7 @@ and the argument for each are in `xtask/src/compose/docker/bounded.rs` (query, p
 
 **What holds that, and where it stops.** `check-bounded-wait` holds *locality*: across the compose
 tier, one file of the docker module may wait on a child, so a `.output()` in a sibling file fails
-the gate. It holds nothing about boundedness - a `.output()` added beside the bounded loop INSIDE
+the gate - bar `lock.rs`'s declared `lsof` allowance, which is itself unbounded. It holds nothing about boundedness - a `.output()` added beside the bounded loop INSIDE
 that file is invisible to it, and so is a wait laundered through a helper outside the tier. So do
 not read a green run as the property, and check these three before
 concluding a hang is not a wait:

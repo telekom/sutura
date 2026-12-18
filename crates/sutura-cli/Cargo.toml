@@ -86,7 +86,8 @@ duckdb = ["dep:sutura-exec-duckdb"]
 # The DataHub metadata adapter's HTTP reader (issue #202), for `sutura serve`'s `catalog.kind:
 # datahub`, and with it the outbound HTTP stack that reader needs.
 #
-# **Default-off for the same ARTEFACT reason `bigquery` above is**, and arrived from
+# **Default-off for local Cargo builds, as `bigquery` above is, and enabled in the published
+# `sutura` binaries by `nix/shipped.nix`.** It arrived from
 # `sutura-serve`'s manifest at the fold. `sutura-catalog-datahub` already has a non-optional
 # `ureq` DEV-dependency (its own `tests/provisioned.rs`), so this feature adds no new edge into
 # the outbound TLS closure at the four cross builds' shared dependency derivation.

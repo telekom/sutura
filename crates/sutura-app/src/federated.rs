@@ -21,11 +21,11 @@
 //! **This path is reachable from a published artefact.** `DataFusion` and `Postgres` execute legs
 //! under `ImpersonationCapability::NoPlaceForASubject`, so a federation between them records the
 //! shared posture twice. Each source may still hold a different deployment identity. `BigQuery` also
-//! ships and is the one adapter that can execute a leg as the asking subject.
+//! ships and can execute a leg as the asking subject.
 //!
 //! **Two legs CAN each run as the asking subject when both sources are `bigquery`.**
-//! `sutura-exec-bigquery` declares the constant since `telekom/sutura#929` and is the one adapter
-//! declaring `PerSubjectCredential`, so `sutura serve --features bigquery` over two `bigquery`
+//! `sutura-exec-bigquery` has declared the constant since `telekom/sutura#929`, so `sutura serve`
+//! built with the `bigquery` feature (every published `sutura` binary is) over two `bigquery`
 //! sources reaches this path with two IMPERSONATING legs rather than two shared ones - and a
 //! `bigquery` leg beside a leg-executing shared-posture adapter is a CROSS-POSTURE answer,
 //! disclosed per leg rather than refused (`docs/adr/0040`). `BigQuery` then being the only impersonating adapter is why that had to
