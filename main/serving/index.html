@@ -4118,8 +4118,8 @@ reports itself unavailable: a connection refused, reset or timed out. Any other 
 relayed by another node, is an internal error.
 Whether a failed TLS handshake reads as lost is not measured. Nothing re-plans a question onto the nodes that remain, and
 a node lost while it streams an answer is not measured, only one that nothing listens on.</p>
-<p><code>security.outbound.transport_anchors</code> (a PEM bundle path, or <code>system</code>) sets the trust anchors for the DataHub and
-OpenMetadata readers. These are re-read on the same interval. The old material stays in use when a new one does not load.</p>
+<p><code>security.outbound.transport_anchors</code> (a PEM bundle path, or <code>system</code>) sets the trust anchors for every catalog reader that connects over
+HTTP. These are re-read on the same interval. The old material stays in use when a new one does not load.</p>
 <h3 id="a-worker-node">A worker node<a class="headerlink" href="#a-worker-node" title="Permanent link">&para;</a></h3>
 <p><code>server.role: worker</code> runs a node that holds no data. It opens no catalog and no source, and does not read
 <code>server.nodes</code>. It serves <code>/health</code>, <code>/metrics</code> behind its token, and the worker transport to clients whose certificate
