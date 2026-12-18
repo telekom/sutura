@@ -617,8 +617,8 @@ relayed by another node, is an internal error.
 Whether a failed TLS handshake reads as lost is not measured. Nothing re-plans a question onto the nodes that remain, and
 a node lost while it streams an answer is not measured, only one that nothing listens on.
 
-`security.outbound.transport_anchors` (a PEM bundle path, or `system`) sets the trust anchors for the DataHub and
-OpenMetadata readers. These are re-read on the same interval. The old material stays in use when a new one does not load.
+`security.outbound.transport_anchors` (a PEM bundle path, or `system`) sets the trust anchors for every catalog reader that connects over
+HTTP. These are re-read on the same interval. The old material stays in use when a new one does not load.
 
 ### A worker node
 
