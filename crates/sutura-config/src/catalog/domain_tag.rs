@@ -23,6 +23,9 @@ pub enum InvalidDomainUrn {
     /// `DataHub` domain urns are always `urn:li:domain:...` - anything else cannot be one.
     #[error("it does not start with `urn:li:domain:`")]
     WrongNamespace,
+    /// The prefix alone: it names no domain, and `#2148` would build a clause that matches nothing.
+    #[error("it names no domain after `urn:li:domain:`")]
+    NoIdentifier,
     /// Whitespace or a control character after the `urn:li:domain:` prefix - `#2148` builds this
     /// value into a Lucene query, so a value a plausible urn would never contain anyway (e.g.
     /// `urn:li:domain:a OR platform:x`) is refused rather than silently reinterpreted.
@@ -40,6 +43,9 @@ impl DomainUrn {
         let Some(rest) = trimmed.strip_prefix("urn:li:domain:") else {
             return Err(InvalidDomainUrn::WrongNamespace);
         };
+        if rest.is_empty() {
+            return Err(InvalidDomainUrn::NoIdentifier);
+        }
         if contains_unsafe_character(rest) {
             return Err(InvalidDomainUrn::UnsafeCharacter);
         }
@@ -72,6 +78,9 @@ pub enum InvalidTagUrn {
     /// `DataHub` tag urns are always `urn:li:tag:...` - anything else cannot be one.
     #[error("it does not start with `urn:li:tag:`")]
     WrongNamespace,
+    /// The prefix alone: it names no tag, and `#2148` would build a clause that matches nothing.
+    #[error("it names no tag after `urn:li:tag:`")]
+    NoIdentifier,
     /// Whitespace or a control character after the `urn:li:tag:` prefix - see
     /// [`InvalidDomainUrn::UnsafeCharacter`], its exact counterpart.
     #[error("it contains whitespace or a control character")]
@@ -88,6 +97,9 @@ impl TagUrn {
         let Some(rest) = trimmed.strip_prefix("urn:li:tag:") else {
             return Err(InvalidTagUrn::WrongNamespace);
         };
+        if rest.is_empty() {
+            return Err(InvalidTagUrn::NoIdentifier);
+        }
         if contains_unsafe_character(rest) {
             return Err(InvalidTagUrn::UnsafeCharacter);
         }
