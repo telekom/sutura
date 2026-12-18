@@ -41,7 +41,7 @@ setup:
     echo "== checking the environment"
     cargo run -q -p sutura-dev -- doctor
     echo
-    echo 'Ready. just lists the tasks; just gates is what CI runs.'
+    echo 'Ready. just lists the tasks; just gates is the local sweep; just validate is what counts.'
 
 # Both locks in one task: no tool is pinned in both places, and `check-pins` keeps that true.
 # Bump the pinned inputs.
@@ -283,7 +283,7 @@ hygiene:
     set -euo pipefail
     cargo run -q -p xtask -- hygiene
 
-# Everything CI runs. What to run before pushing.
+# The local sweep through host cargo; it builds no `checks.*` derivation, so `just validate` is what CI runs.
 gates: hygiene
     #!/usr/bin/env bash
     set -euo pipefail
@@ -388,7 +388,7 @@ check-api-docs:
 # The default-feature lane alone, without the rest of `just gates` - `ship-check`'s own surface
 # task for a Rust diff (#987). Every other compiling gate passes `--all-features`; this is the one
 # that compiles AND runs the tests `nix/shipped.nix`'s default set actually ships, and per
-# `AGENTS.md` it is not one of `just validate`'s eleven nix checks either - 7 of 87 studied red
+# `AGENTS.md` it is not one of `just validate`'s nix checks either - 7 of 87 studied red
 # PR/queue runs were exactly this failure, uncaught until CI.
 check-default-features:
     #!/usr/bin/env bash
@@ -450,9 +450,9 @@ check-claim-mutation-kills *args:
 
 # ---------------------------------------------------------------- artifacts ---
 
-# ONE, because one is published: before #111 this built one binary and so did the release, and
-# `github.com/telekom/sutura#685` step 2 folded the second binary #111 added back into it - the
-# HTTP surface is `sutura serve` now, not a second executable to build separately.
+# The HTTP surface is `sutura serve` since `github.com/telekom/sutura#685` step 2, not a second
+# executable. `nix/shipped.nix` ships a second binary, `sutura-operator`, which `.#sutura-operator`
+# builds and this task does not.
 # The release binary: the command-line tool, and the server as its `serve` subcommand.
 build-release:
     nix build .#sutura
@@ -470,13 +470,13 @@ install-release:
 install-dev:
     nix profile install .#sutura-dev
 
-# The release image: one binary, no shell, no package manager.
+# The release image of `sutura`: no shell, no package manager. `.#oci-operator` is the operator's.
 image:
     nix build .#oci
 
 # All four triples, not the two glibc ones: the musl targets are statically linked and swap in
 # mimalloc, so they are a genuinely different build with their own deps derivation and C compile.
-# Cross-build every shipped artifact: one binary at four triples.
+# Cross-build `sutura` at the four release triples; `sutura-operator`'s are `.#sutura-operator-<triple>`.
 build-all:
     nix build .#sutura-x86_64-unknown-linux-gnu
     nix build .#sutura-aarch64-unknown-linux-gnu
@@ -735,7 +735,7 @@ infra-set:
     case "${PULUMI_BACKEND_URL:-file://{{ justfile_directory() }}/test-infra/pulumi/google}" in file://*) test -n "${PULUMI_CONFIG_PASSPHRASE:-}" || (echo "infra: set PULUMI_CONFIG_PASSPHRASE (machine env or secret)" >&2 && exit 1) ;; esac
     STACK="{{stack}}" BQ_TEST_ENV="{{bq_test_env}}" PULUMI_BACKEND_URL="${PULUMI_BACKEND_URL:-file://{{ justfile_directory() }}/test-infra/pulumi/google}" bash {{ justfile_directory() }}/test-infra/pulumi/google/sync-bq-test-env.sh
 
-# The one cell that needs a REAL identity provider rather than the mock - a real RS256 signature
+# The three cells that need a REAL identity provider rather than the mock - a real RS256 signature
 # over a real JWKS document, neither of which `sutura_dev::issuer` can generate. The binary reads
 # the JWKS as its `key_set_file`; the HARNESS fetched it over HTTPS, nobody reads a discovery
 # document here.
@@ -750,11 +750,11 @@ infra-set:
 # other - the pattern the since-removed `bigquery-acceptance` leg established (#430) - and this
 # recipe starts and stops the tier
 # itself rather than delegating to the app, so a developer's own cargo runs it directly.
-# Start the keycloak tier, run the one real-issuer cell, stop the tier - fails rather than skips.
+# Start the keycloak tier, run the three real-issuer cells, stop the tier - fails rather than skips.
 keycloak-served-test:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "keycloak-served-test: scope sutura-cli - the one composed-binary cell over a real Keycloak tier."
+    echo "keycloak-served-test: scope sutura-cli - the three real-issuer cells over a real Keycloak tier."
     echo "keycloak-served-test: this is NOT a gate. Run \`just test\` for the whole workspace's suite."
     # Tear down only a tier THIS recipe started. `status` answers 0 (up - not ours), 3 (a JVM runs
     # but is unclaimed - not ours either) or 1 (nothing running - our cold start owns the teardown).
@@ -764,7 +764,7 @@ keycloak-served-test:
     nix run .#keycloak-tier -- status >/dev/null 2>&1 || rc=$?
     nix run .#keycloak-tier -- start
     if [ "$rc" = 1 ]; then trap 'nix run .#keycloak-tier -- stop' EXIT; fi
-    cargo nextest run -p sutura-cli --run-ignored only \
+    cargo nextest run -p sutura-cli --all-features --run-ignored only \
       -E 'test(a_real_keycloak_issued_token_is_verified_by_the_composed_binary_and_a_wrong_audience_is_refused) | test(a_real_idp_mints_an_id_token_whose_aud_is_a_third_partys) | test(a_real_idp_exchanges_each_subjects_own_token_for_the_pool_audience)'
 # ------------------------------------------------------------------ dev flow ---
 
@@ -839,8 +839,8 @@ clickhouse-tier *args:
 dev-up:
     cargo run -q -p xtask -- dev-up
 
-# Off by default because nothing here can use one yet: `CredentialBroker` does not exist. The
-# reasoning lives beside the service in compose.services.yaml.
+# Off by default: no adapter a published binary links carries a per-subject credential, so two real
+# tokens would prove nothing about rows. The reasoning lives beside the service in compose.services.yaml.
 # The same, plus the identity provider.
 dev-up-identity:
     cargo run -q -p xtask -- dev-up --with identity

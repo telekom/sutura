@@ -5,11 +5,12 @@ description: OAuth 2.x and OIDC for this service - validating access tokens, aut
 
 # OAuth and OIDC here
 
-**Read this page as design, not as description.** sutura serves two transports now: HTTP behind a
-single shared bearer token that authenticates the DEPLOYMENT, and an agent surface over a process's
-own pipes, where there is no header a token could arrive in at all. What is below is the shape the
-two halves have to take, and it is written down first because retrofitting either half is where
-governance gets lost.
+**Read this page as design, not as description.** sutura serves two transports. HTTP, and the
+`/mcp` mount on the same router, verify the caller's own token when `security.inbound` is
+declared; without it a deployment authenticates only itself, with one shared bearer. The `sutura
+mcp` command serves an agent over a process's own pipes, where there is no header a token could
+arrive in at all. What is below is the shape each half has to take, and it is written down first
+because retrofitting either half is where governance gets lost.
 
 sutura is *intended to be* a **resource server** that also acts as a **client** on the way down: it
 validates an incoming token, then obtains a downstream credential *as the calling subject*. Both
@@ -26,6 +27,7 @@ in `RawInbound` (`crates/sutura-config/src/raw.rs`), not environment variables:
 | Field | Meaning |
 | --- | --- |
 | `key_set_file` | the authorization server's key set (a file path) |
+| `key_set_url` | the same key set fetched from an `https` URL; exactly one of this and `key_set_file` is written |
 | `authorization_server` | expected `iss` |
 | `resource` | this service's identifier, expected in `aud` |
 | `algorithms` | the accepted signing algorithms (required, never defaulted) |

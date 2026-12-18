@@ -19,7 +19,7 @@
       "repo": "https://github.com/curityio/oauth-developer-skills",
       "ref": "d411f195ab0d03bc68de6b16504036b6f7533244",
       "upstream_path": "skills/oauth-api-developer",
-      "sha256": "9d867949e2908b910d0a001ab93d3cd739336edeac51130bd896400e31360b42"
+      "sha256": "52beae35635fdb8efe77e9298e92c944bceab406958c8675f8a6872437344f39"
     },
     {
       "name": "ponytail",
