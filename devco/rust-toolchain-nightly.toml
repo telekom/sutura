@@ -3,8 +3,9 @@
 # of this file; keep the two channels in step and bump the date once, in its own commit.
 #
 # Why nightly: cranelift is a rustc codegen backend that cuts debug codegen time substantially and
-# is nightly-only, and `cargo rustdoc --output-format json`, which `checks.api-docs` and `just api`
-# read, is unstable too. There is no stable channel anywhere, so what CI tests is what ships.
+# is nightly-only, and so is rustdoc's `--output-format json`, which `checks.api-docs` and
+# `just api` (`nix run .#api-docs`) pass through `RUSTDOCFLAGS` to one `cargo doc` run.
+# There is no stable channel anywhere, so what CI tests is what ships.
 #
 # Why a FILE rather than a version string in a .nix: it is resolved exactly like
 # rust-toolchain.toml, by `rust-bin.fromRustupToolchainFile` in nix/toolchains.nix. Same

@@ -338,7 +338,7 @@ pub(crate) const TASKS: &[Task] = &[
         // workspace-wide and `xtask` waits on `git` and `cargo` without a bound on purpose. So it
         // is path-scoped, and it starts GREEN.
         name: "check-bounded-wait",
-        description: "compose-tier container waits go through one bounded place; `lsof` is the declared exception",
+        description: "one file in the compose tier may wait on a child, `lsof` aside; locality, not boundedness",
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
             // One legitimate docker waiter and the declared lsof allowance satisfy the two
