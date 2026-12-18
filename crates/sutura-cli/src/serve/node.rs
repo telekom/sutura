@@ -122,8 +122,8 @@ mod tests {
     #[cfg(feature = "node")]
     fn a_node_endpoint_the_client_cannot_dial_is_refused_at_boot() {
         let error = refusal(
-            opened("https://user@node-b.example.com", None),
-            "credentials in a node endpoint",
+            opened("https://node-b.example.com/leg", None),
+            "a node endpoint that is not an origin",
         );
         assert!(error.contains("`sources.sales.endpoint`"), "{error}");
     }
