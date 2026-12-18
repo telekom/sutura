@@ -863,7 +863,7 @@ async fn require_caller(gate: &InboundGate, path: Option<&McpPath>, mut request:
 
 /// The `401` and its challenge - or a `503` when the key source is down or the store of seen
 /// assertions is full - and the one place the reason is written down.
-pub(super) fn refused(
+fn refused(
     gate: &InboundGate,
     path: Option<&McpPath>,
     rejected: &TokenRejected,
