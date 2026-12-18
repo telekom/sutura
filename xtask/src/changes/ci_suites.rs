@@ -686,16 +686,56 @@ mod tests {
         }
     }
 
+    // The pages in `named` that no suite claims: a suite that reads a page names it in `paths`, and that
+    // is the fix for a page found here. The manifest is never scanned: its `paths` are the claims.
+    fn unclaimed(named: &[(String, String)], suites: &[Suite]) -> Vec<String> {
+        named
+            .iter()
+            .filter(|(page, _)| {
+                !suites
+                    .iter()
+                    .any(|suite| suite.paths.iter().any(|pattern| repo::matches(pattern, page)))
+            })
+            .map(|(page, at)| format!("{page} in {at}"))
+            .collect()
+    }
+
+    #[test]
+    fn a_page_a_suite_names_in_its_paths_is_accepted_and_any_other_is_not() {
+        let named = [(
+            String::from("docs/serving.md"),
+            String::from("nix/x.nix: cat docs/serving.md"),
+        )];
+        let suite = |paths: &str| -> Vec<Suite> {
+            serde_json::from_str(&format!(
+                r#"[{{"id":"x","venue":"standard","timeout":5,"categories":[],"paths":[{paths}],"crates":[]}}]"#
+            ))
+            .expect("a suite fixture")
+        };
+        assert_eq!(unclaimed(&named, &suite("")).len(), 1, "no suite claims it");
+        assert_eq!(
+            unclaimed(&named, &suite(r#""docs/other.md""#)).len(),
+            1,
+            "another page is not it"
+        );
+        for paths in [r#""docs/serving.md""#, r#""docs/**""#] {
+            let refused = unclaimed(&named, &suite(paths));
+            assert_eq!(refused.len(), 0, "{paths}: {refused:?}");
+        }
+    }
+
     // What holds the narrowing: a page a QA entry point names is that suite's input and belongs in its
     // `paths`, so a file that runs a suite and names a page only Rust tests read is a suite the diff above
-    // would skip. Scanned: every file under `nix/` and `.github/`, `flake.nix`, `justfile` and the manifest,
-    // comment-only lines excepted.
+    // would skip. Scanned: every file under `nix/` and `.github/`, plus `flake.nix` and `justfile`,
+    // comment-only lines excepted. NOT scanned: the manifest, and `crates/`.
     //
-    // LIMITS, said plainly. It reads text. It cannot see a path assembled at run time (`"$dir/$name"`), a
-    // spelling split across tokens, or a page a Rust test opens through a computed path: a suite that runs
-    // a test binary UNFILTERED, or whose name filter reaches such a test, escapes it. That last case is held
-    // only by each suite's own named cells (`nix/ci-suite.sh`, the `*-cells.sh` scripts), read by hand when
-    // this was written, not by this test.
+    // LIMITS, said plainly. It reads text, and never reads `crates/`: a LITERAL path in a Rust test
+    // escapes it as much as a computed one (`crates/sutura-cli/tests/served.rs` opens `docs/serving.md`
+    // and `documented.rs` names several pages, inside binaries a suite runs under a name filter). It also
+    // cannot see a path assembled at run time (`"$dir/$name"`) or a spelling split across tokens. A suite
+    // that runs a test binary UNFILTERED, or whose name filter reaches such a test, escapes it. That is
+    // held only by each suite's own named cells (`nix/ci-suite.sh`, the `*-cells.sh` scripts), read by
+    // hand when this was written, not by this test.
     #[test]
     fn every_qa_entry_point_leaves_a_test_read_page_alone() {
         // A message that names a page and reads nothing.
@@ -704,6 +744,7 @@ mod tests {
             "which is NOT docs/getting-started.md's --release link",
         )];
         let root = crate::repo::root().expect("repository root");
+        let suites = load_manifest(&root).expect("suite manifest");
         let pages = super::super::test_read_pages();
         assert!(pages.len() >= 4, "the rust row lists no test-read pages: {pages:?}");
         let mut seen = 0_usize;
@@ -713,7 +754,7 @@ mod tests {
             for line in text.lines().filter(|line| !line.trim_start().starts_with('#')) {
                 for page in &pages {
                     if names_page(line, page) && !ALLOWED.iter().any(|(file, said)| *file == rel && line.contains(said)) {
-                        named.push(format!("{page} in {rel}: {}", line.trim()));
+                        named.push((String::from(*page), format!("{rel}: {}", line.trim())));
                     }
                 }
             }
@@ -731,14 +772,15 @@ mod tests {
                 panic!("{}", refusal.describe());
             }
         }
-        for file in ["flake.nix", "justfile", "devco/ci-suites.json"] {
+        for file in ["flake.nix", "justfile"] {
             let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|cause| panic!("read {file}: {cause}"));
             scan(file, &text);
         }
         assert!(seen > 100, "the scan reached {seen} file(s) - it is broken");
+        let unclaimed = unclaimed(&named, &suites);
         assert!(
-            named.is_empty(),
-            "a QA entry point names a page selection ignores - add it to that suite's `paths`: {named:#?}"
+            unclaimed.is_empty(),
+            "a QA entry point names a page selection ignores - add it to that suite's `paths`: {unclaimed:#?}"
         );
     }
 
