@@ -118,27 +118,43 @@ fn affected_crates(metadata: &Metadata, paths: &[String]) -> Option<BTreeSet<Str
 
 // None means shared code changed or the affected set could not be established.
 fn affected_suites<'a>(suites: &'a [Suite], paths: &[String], base: &str, metadata: &Metadata) -> Option<Vec<&'a Suite>> {
-    let areas = classify(paths);
-    let categories = affected::derive(paths, Some(base));
     let known: BTreeSet<&str> = metadata.packages.iter().map(|p| p.name.as_str()).collect();
     let complete = suites
         .iter()
         .flat_map(|suite| suite.crates.iter())
         .all(|name| known.contains(name.as_str()));
-    if areas.needs("nix") || areas.run_all || categories.core || !complete {
+    if !complete {
         return None;
     }
-    let crates = affected_crates(metadata, paths)?;
+    let names_path = |suite: &Suite| {
+        suite
+            .paths
+            .iter()
+            .any(|pattern| paths.iter().any(|path| repo::matches(pattern, path)))
+    };
+    // A page only a Rust test reads decides no area, category or crate for a QA suite; a suite that
+    // reads one names it in `paths`. An empty diff is not "only pages": it fails open below.
+    let rest: Vec<String> = paths
+        .iter()
+        .filter(|path| !super::read_by_rust_tests_only(path))
+        .cloned()
+        .collect();
+    if rest.is_empty() && !paths.is_empty() {
+        return Some(suites.iter().filter(|suite| names_path(suite)).collect());
+    }
+    let areas = classify(&rest);
+    let categories = affected::derive(&rest, Some(base));
+    if areas.needs("nix") || areas.run_all || categories.core {
+        return None;
+    }
+    let crates = affected_crates(metadata, &rest)?;
     Some(
         suites
             .iter()
             .filter(|suite| {
                 suite.areas.iter().any(|area| areas.needs(area))
                     || suite.categories.iter().any(|category| categories.needs(category))
-                    || suite
-                        .paths
-                        .iter()
-                        .any(|pattern| paths.iter().any(|path| repo::matches(pattern, path)))
+                    || names_path(suite)
                     || suite.crates.iter().any(|name| crates.contains(name))
             })
             .collect(),
@@ -577,6 +593,207 @@ mod tests {
             for oracle_suite in ["oracle-tier", "oracle-native", "oracle-legacy", "multi-node-oracle"] {
                 assert!(!ids.contains(oracle_suite), "{oracle_suite} selected by {ids:?}");
             }
+        });
+    }
+
+    // The four pages `areas::AREAS`'s `rust` row lists for a Rust test that opens them. None is an
+    // input of a QA suite, so a diff that touches only them ran all of them
+    // (`rust` -> `build` selected `cross-link`, "matches no category" selected the rest).
+    const TEST_READ_PAGES: [&str; 4] = [
+        "docs/serving.md",
+        "docs/serving-behind-a-gateway.md",
+        "docs/getting-started.md",
+        "docs/examples/single-player.md",
+    ];
+
+    #[test]
+    fn a_page_only_a_rust_test_reads_selects_no_qa_suite() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            for page in TEST_READ_PAGES {
+                assert!(super::super::read_by_rust_tests_only(page), "{page}");
+                for paths in [vec![String::from(page)], vec![String::from(page), String::from("README.md")]] {
+                    let selected = affected_suites(&suites, &paths, &base, &metadata)
+                        .unwrap_or_else(|| panic!("{paths:?} is a computable plan"));
+                    let ids: Vec<&str> = selected.iter().map(|suite| suite.id.as_str()).collect();
+                    assert!(ids.is_empty(), "{paths:?} selected {ids:?}");
+                }
+            }
+        });
+    }
+
+    // A page beside code narrows nothing and widens nothing: the code alone decides the suites.
+    #[test]
+    fn a_test_read_page_beside_a_datahub_change_selects_what_the_change_selects() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            let base = "0".repeat(40);
+            let ids_of = |paths: &[&str]| {
+                let paths: Vec<String> = paths.iter().map(|path| String::from(*path)).collect();
+                affected_suites(&suites, &paths, &base, &metadata)
+                    .expect("a datahub-only change is a computable plan")
+                    .iter()
+                    .map(|suite| suite.id.clone())
+                    .collect::<BTreeSet<_>>()
+            };
+            let code = "crates/sutura-catalog-datahub/src/lib.rs";
+            assert_eq!(ids_of(&[code, "docs/serving.md"]), ids_of(&[code]));
+        });
+    }
+
+    // A page at a path boundary on a line, whatever precedes it (`../docs/x.md`, `${self}/docs/x.md`,
+    // `"$root/docs/x.md"`), by its path or by its bare name (`${docs}/x.md`). A longer name, such as
+    // `docs/x.mdx` or `observing.md`, is not it.
+    fn names_page(line: &str, page: &str) -> bool {
+        let name_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        let bare = page.rsplit('/').next().unwrap_or(page);
+        [page, bare].into_iter().any(|needle| {
+            line.match_indices(needle).any(|(at, _)| {
+                let before = line.get(..at).and_then(|head| head.chars().next_back());
+                let after = line
+                    .get(at.saturating_add(needle.len())..)
+                    .and_then(|tail| tail.chars().next());
+                !before.is_some_and(name_char) && !after.is_some_and(name_char)
+            })
+        })
+    }
+
+    #[test]
+    fn a_page_is_named_wherever_a_path_to_it_is_spelled() {
+        let page = "docs/serving.md";
+        for line in [
+            "page = ../docs/serving.md;",
+            "cat ${self}/docs/serving.md",
+            "cat \"$root/docs/serving.md\"",
+            "see docs/serving.md.",
+            "cat ${docs}/serving.md",
+            "pages=(docs/serving.md docs/other.md)",
+        ] {
+            assert!(names_page(line, page), "{line}");
+        }
+        for line in [
+            "cat docs/serving.mdx",
+            "cat observing.md",
+            "cat docs/serving-behind-a-gateway.md",
+            "docs/serving",
+        ] {
+            assert!(!names_page(line, page), "{line}");
+        }
+    }
+
+    // The pages in `named` that no suite claims: a suite that reads a page names it in `paths`, and that
+    // is the fix for a page found here. The manifest is never scanned: its `paths` are the claims. A
+    // page is accepted when ANY suite claims it, not only the suite whose entry point names it: the
+    // manifest has no command field to tie an entry point to its suite.
+    fn unclaimed(named: &[(String, String)], suites: &[Suite]) -> Vec<String> {
+        named
+            .iter()
+            .filter(|(page, _)| {
+                !suites
+                    .iter()
+                    .any(|suite| suite.paths.iter().any(|pattern| repo::matches(pattern, page)))
+            })
+            .map(|(page, at)| format!("{page} in {at}"))
+            .collect()
+    }
+
+    #[test]
+    fn a_page_a_suite_names_in_its_paths_is_accepted_and_any_other_is_not() {
+        let named = [(
+            String::from("docs/serving.md"),
+            String::from("nix/x.nix: cat docs/serving.md"),
+        )];
+        let suite = |paths: &str| -> Vec<Suite> {
+            serde_json::from_str(&format!(
+                r#"[{{"id":"x","venue":"standard","timeout":5,"categories":[],"paths":[{paths}],"crates":[]}}]"#
+            ))
+            .expect("a suite fixture")
+        };
+        assert_eq!(unclaimed(&named, &suite("")).len(), 1, "no suite claims it");
+        assert_eq!(
+            unclaimed(&named, &suite(r#""docs/other.md""#)).len(),
+            1,
+            "another page is not it"
+        );
+        for paths in [r#""docs/serving.md""#, r#""docs/**""#] {
+            let refused = unclaimed(&named, &suite(paths));
+            assert_eq!(refused.len(), 0, "{paths}: {refused:?}");
+        }
+    }
+
+    // What holds the narrowing: a page a QA entry point names is that suite's input and belongs in its
+    // `paths`, so a file that runs a suite and names a page only Rust tests read is a suite the diff above
+    // would skip. Scanned: every file under `nix/` and `.github/`, plus `flake.nix` and `justfile`,
+    // comment-only lines excepted. NOT scanned: the manifest, and `crates/`.
+    //
+    // LIMITS, said plainly. It reads text, and never reads `crates/`: a LITERAL path in a Rust test
+    // escapes it as much as a computed one (`crates/sutura-cli/tests/served.rs` opens `docs/serving.md`
+    // and `documented.rs` names several pages, inside binaries a suite runs under a name filter). It also
+    // cannot see a path assembled at run time (`"$dir/$name"`) or a spelling split across tokens. A suite
+    // that runs a test binary UNFILTERED, or whose name filter reaches such a test, escapes it. That is
+    // held only by each suite's own named cells (`nix/ci-suite.sh`, the `*-cells.sh` scripts), read by
+    // hand when this was written, not by this test.
+    #[test]
+    fn every_qa_entry_point_leaves_a_test_read_page_alone() {
+        // A message that names a page and reads nothing.
+        const ALLOWED: [(&str, &str); 1] = [(
+            ".github/workflows/cross-link.yml",
+            "which is NOT docs/getting-started.md's --release link",
+        )];
+        let root = crate::repo::root().expect("repository root");
+        let suites = load_manifest(&root).expect("suite manifest");
+        let pages = super::super::test_read_pages();
+        assert!(pages.len() >= 4, "the rust row lists no test-read pages: {pages:?}");
+        let mut seen = 0_usize;
+        let mut named = Vec::new();
+        let mut scan = |rel: &str, text: &str| {
+            seen += 1;
+            for line in text.lines().filter(|line| !line.trim_start().starts_with('#')) {
+                for page in &pages {
+                    if names_page(line, page) && !ALLOWED.iter().any(|(file, said)| *file == rel && line.contains(said)) {
+                        named.push((String::from(*page), format!("{rel}: {}", line.trim())));
+                    }
+                }
+            }
+        };
+        let extensions = ["nix", "sh", "py", "just", "json", "yaml", "yml", "toml", "sql"];
+        for dir in ["nix", ".github"] {
+            let inspected = crate::repo::collect_files(&root, &root.join(dir), &extensions).inspect(
+                &[],
+                |_| true,
+                |rel, bytes| {
+                    scan(rel, &String::from_utf8_lossy(bytes));
+                },
+            );
+            if let Err(refusal) = inspected {
+                panic!("{}", refusal.describe());
+            }
+        }
+        for file in ["flake.nix", "justfile"] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|cause| panic!("read {file}: {cause}"));
+            scan(file, &text);
+        }
+        assert!(seen > 100, "the scan reached {seen} file(s) - it is broken");
+        let unclaimed = unclaimed(&named, &suites);
+        assert!(
+            unclaimed.is_empty(),
+            "a QA entry point names a page selection ignores - add it to that suite's `paths`: {unclaimed:#?}"
+        );
+    }
+
+    // An empty diff is not "only pages": no changed path is evidence of nothing, and it runs everything.
+    #[test]
+    fn an_empty_diff_selects_every_suite() {
+        with_repo_cwd(|| {
+            let root = crate::repo::root().expect("repository root");
+            let suites = load_manifest(&root).expect("suite manifest");
+            let metadata = graph().expect("cargo metadata should succeed in-tree");
+            assert!(affected_suites(&suites, &[], &"0".repeat(40), &metadata).is_none());
         });
     }
 

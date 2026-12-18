@@ -117,7 +117,7 @@ jobs:
           # `fuzz/` is its own cargo workspace (see `fuzz/Cargo.toml`'s header) that depends on
           # the sutura crates by path - `--workspace` above only ever touches the ROOT lock, so
           # without this line `fuzz/Cargo.lock` keeps pinning the PREVIOUS version and the very
-          # next `check-boundaries` run (`release.yml`'s own `gates` job at line 97, or any later
+          # next `check-boundaries` run (`release.yml`'s own `gates` job, or any later
           # PR) fails `cargo metadata --locked` against `fuzz/Cargo.toml` on a commit already
           # tagged and pushed to main - github.com/telekom/sutura, the v0.6.0 release (`3ab86ad77`).
           nix run .#cargo -- update --workspace --manifest-path fuzz/Cargo.toml

@@ -56,7 +56,12 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
             "queue-validated rule: queue receipts must name inherited suites before the aggregate completes",
         ));
     }
-    let release_valid = job_needs(&release, "qa-plan") == ["gates"]
+    // `gates` runs beside the builds and the plan, and publication is where it is required. Every
+    // job that holds a credential or compiles waits for the tag check instead.
+    let release_valid = tag_check_holds(&release)
+        && job_needs(&release, "qa-plan") == ["tag-on-main"]
+        && job_needs(&release, "build") == ["tag-on-main"]
+        && job_needs(&release, "gates") == ["tag-on-main"]
         && step::job(&release, "qa-plan").is_some_and(|lines| {
             lines.contains(&"    uses: $/.github/workflows/qa.yml")
                 && lines.contains(&"      plan-only: true")
@@ -69,7 +74,7 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
         && qa_uses_plan(&release, "qa-plan")
         && step::job(&release, "qa").is_some_and(|lines| lines.contains(&"      run-all-checks: true"))
         && live_jobs_use_plan(&release, &release_ready)
-        && ["qa-plan", "qa", "bigquery-conformance", "e2e-datahub-adbc"]
+        && ["build", "gates", "qa-plan", "qa", "bigquery-conformance", "e2e-datahub-adbc"]
             .iter()
             .all(|required| job_needs(&release, "publish").iter().any(|need| need == *required));
     if !release_valid {
@@ -98,6 +103,59 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
         ));
     }
     out
+}
+
+/// The tag check runs and can fail the release, and no job past it runs when it did not.
+///
+/// Limit: this reads the text of `release.yml`. It refuses a status function on a job's own `if:`, a
+/// `continue-on-error`, any `if:` on the check's job or step, and a `|| true`, `|| :` or `|| exit 0`
+/// after a command in it. The check itself is read as code, comments stripped, and must be the line
+/// `git merge-base --is-ancestor "$SHA" origin/main || {` whose block ends in `exit 1`; another
+/// spelling of the same bypass is not seen.
+fn tag_check_holds(release: &str) -> bool {
+    // A status function makes the job run, or run past a failed `needs`, whatever came first.
+    let runs_regardless = |line: &str| {
+        line.starts_with("    if:")
+            && ["always()", "cancelled()", "failure()"]
+                .iter()
+                .any(|function| line.contains(function))
+    };
+    let waits = [
+        "gates",
+        "build",
+        "qa-plan",
+        "qa",
+        "bigquery-conformance",
+        "e2e-datahub-adbc",
+        "publish",
+    ]
+    .iter()
+    .all(|job| step::job(release, job).is_some_and(|lines| !lines.iter().any(|line| runs_regardless(line))));
+    let swallowed = |line: &str| {
+        let code = line.split('#').next().unwrap_or_default();
+        let trimmed = code.trim_start();
+        trimmed.starts_with("if:")
+            || trimmed.starts_with("- if:")
+            || code.contains("continue-on-error")
+            || ["|| true", "|| :", "|| exit 0"].iter().any(|escape| code.contains(escape))
+    };
+    waits
+        && step::job(release, "tag-on-main").is_some_and(|lines| {
+            let code: Vec<&str> = lines
+                .iter()
+                .map(|line| line.split(" #").next().unwrap_or_default().trim())
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .collect();
+            let refuses = code
+                .iter()
+                .copied()
+                .skip_while(|line| *line != "git merge-base --is-ancestor \"$SHA\" origin/main || {")
+                .skip(1)
+                .take_while(|line| *line != "}")
+                .last()
+                == Some("exit 1");
+            refuses && !code.iter().any(|line| swallowed(line))
+        })
 }
 
 fn qa_uses_plan(workflow: &str, planner: &str) -> bool {
@@ -135,13 +193,27 @@ mod tests {
     fn release_fixture(qa_plan_with: &str) -> String {
         format!(
             "jobs:\n\
-             \x20 gates:\n\
+             \x20 tag-on-main:\n\
              \x20   runs-on: ubuntu-latest\n\
+             \x20   steps:\n\
+             \x20     - run: |\n\
+             \x20         git merge-base --is-ancestor \"$SHA\" origin/main || {{\n\
+             \x20           echo \"::error::not on main\"\n\
+             \x20           exit 1\n\
+             \x20         }}\n\
+             \n\
+             \x20 gates:\n\
+             \x20   needs: [tag-on-main]\n\
              \x20   steps:\n\
              \x20     - run: echo gates\n\
              \n\
+             \x20 build:\n\
+             \x20   needs: [tag-on-main]\n\
+             \x20   steps:\n\
+             \x20     - run: echo build\n\
+             \n\
              \x20 qa-plan:\n\
-             \x20   needs: [gates]\n\
+             \x20   needs: [tag-on-main]\n\
              \x20   uses: $/.github/workflows/qa.yml\n\
              \x20   with:\n\
              {qa_plan_with}\
@@ -172,7 +244,7 @@ mod tests {
              \x20       run: bash nix/ci-live-qa.sh bigquery-conformance\n\
              \n\
              \x20 publish:\n\
-             \x20   needs: [qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]\n\
+             \x20   needs: [build, gates, qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]\n\
              \x20   steps:\n\
              \x20     - run: echo publish\n"
         )
@@ -227,5 +299,70 @@ mod tests {
             !problems.iter().any(|p| p == RELEASE_RULE),
             "a compliant release fixture must not trip the release rule: {problems:?}"
         );
+    }
+
+    /// Publication stays behind `gates`, and the credentialed jobs behind the tag check, whatever
+    /// else runs beside them.
+    #[test]
+    fn a_release_that_publishes_without_gates_or_plans_before_the_tag_check_is_red() {
+        let green = release_fixture("\x20     plan-only: true\n\x20     fast-checked: true\n\x20     run-all-checks: true\n");
+        assert!(!release_problems(&green).iter().any(|p| p == RELEASE_RULE));
+        for (before, after) in [
+            (
+                "needs: [build, gates, qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]",
+                "needs: [build, qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]",
+            ),
+            ("  qa-plan:\n    needs: [tag-on-main]", "  qa-plan:\n    needs: []"),
+            ("  build:\n    needs: [tag-on-main]", "  build:\n    needs: [gates]"),
+            ("  gates:\n    needs: [tag-on-main]", "  gates:\n    needs: []"),
+            (
+                "  qa-plan:\n    needs: [tag-on-main]",
+                "  qa-plan:\n    needs: [tag-on-main]\n    if: always()",
+            ),
+            (
+                "  build:\n    needs: [tag-on-main]",
+                "  build:\n    needs: [tag-on-main]\n    if: ${{ !cancelled() }}",
+            ),
+            (
+                "  bigquery-conformance:\n    needs: [qa-plan]",
+                "  bigquery-conformance:\n    needs: [qa-plan]\n    if: ${{ !cancelled() }}",
+            ),
+            (
+                "  e2e-datahub-adbc:\n    needs: [qa-plan]",
+                "  e2e-datahub-adbc:\n    needs: [qa-plan]\n    if: always()",
+            ),
+            (
+                "  tag-on-main:\n    runs-on: ubuntu-latest",
+                "  tag-on-main:\n    runs-on: ubuntu-latest\n    continue-on-error: true",
+            ),
+            ("git merge-base --is-ancestor", "git rev-parse"),
+            (
+                "  publish:\n    needs: [build, gates,",
+                "  publish:\n    if: always() && startsWith(github.ref, 'refs/tags/v')\n    needs: [build, gates,",
+            ),
+            (
+                "  qa-plan:\n    needs: [tag-on-main]",
+                "  qa-plan:\n    needs: [tag-on-main]\n    if: ${{ failure() }}",
+            ),
+            ("      - run: |\n        ", "      - if: false\n        run: |\n        "),
+            (
+                "            exit 1\n          }\n",
+                "            exit 1\n          } || true\n",
+            ),
+            ("            exit 1\n", "            exit 0\n"),
+            (
+                "          git merge-base --is-ancestor \"$SHA\" origin/main || {\n            echo \"::error::not on main\"\n            exit 1\n          }\n",
+                "          # git merge-base --is-ancestor \"$SHA\" origin/main || {\n          #   echo \"::error::not on main\"\n          #   exit 1\n          # }\n          true\n",
+            ),
+            ("origin/main || {\n", "origin/main && {\n"),
+            (
+                "  tag-on-main:\n    runs-on: ubuntu-latest",
+                "  tag-on-main:\n    runs-on: ubuntu-latest\n    if: github.ref != ''",
+            ),
+        ] {
+            assert_eq!(green.matches(before).count(), 1, "{before}");
+            let problems = release_problems(&green.replacen(before, after, 1));
+            assert!(problems.iter().any(|p| p == RELEASE_RULE), "{before}: {problems:?}");
+        }
     }
 }

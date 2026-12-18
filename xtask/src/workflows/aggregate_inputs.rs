@@ -1,7 +1,9 @@
 //! The required aggregate reads the exact results of CI, QA, and their prerequisite checks.
 //! Pin those inputs and require classification before the slow jobs.
 
+mod early_stop;
 mod queue_validated;
+mod write_scopes;
 
 use std::path::Path;
 
@@ -78,6 +80,10 @@ const UNAGGREGATED: &[(&str, &str)] = &[
         "causality-receipt",
         "records a reusable causality verdict after the causality job",
     ),
+    (
+        "cancel-on-fast-gate-failure",
+        "stops a pull request run after a red fast gate; this aggregate reads that gate itself",
+    ),
 ];
 
 /// The job key of the aggregate.
@@ -121,6 +127,8 @@ pub(super) fn problems(root: &Path) -> Vec<String> {
     out.extend(unaggregated(&text));
     out.extend(fast_dependencies(&text));
     out.extend(queue_validated::check(root, &text));
+    out.extend(early_stop::check(&text));
+    out.extend(write_scopes::check(&text));
     out
 }
 

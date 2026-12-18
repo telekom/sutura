@@ -146,6 +146,9 @@ ci.yml:causality-receipt
 ci.yml:crap-comment
 ci.yml:pr-cache
 
+# Stops a pull request run once a required fast gate failed; the verdict stays with ci-aggregate.
+ci.yml:cancel-on-fast-gate-failure
+
 # Classification precedes core CI and publishes routing metadata only.
 ci.yml:classify
 

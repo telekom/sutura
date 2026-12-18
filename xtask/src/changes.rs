@@ -165,6 +165,40 @@ pub(crate) fn is_docs_only(path: &str) -> bool {
     !one.run_all && one.areas.is_empty() && !one.docs_only.is_empty()
 }
 
+/// A page under `docs/` that only a Rust test opens, which is why `areas::AREAS`'s `rust` row lists it.
+///
+/// It is an input of `checks.nextest`, so it selects `rust`, but it is no input of any QA suite: the
+/// suites run their own named cells and nix checks, and `every_qa_entry_point_leaves_a_test_read_page_alone`
+/// reads those for a page. Without this the page fell through to "matches no category" and every QA suite ran.
+/// A suite that does read a page names it in its `paths` in `devco/ci-suites.json` and is selected by that.
+///
+/// The `rust` row must be the ONLY row that matches it. A page that also feeds another area (the `chart`
+/// row, which the k3s suites read) is that area's input too, and a diff of that page alone must keep it.
+pub(crate) fn read_by_rust_tests_only(path: &str) -> bool {
+    only_the_rust_row(path, AREAS, RUN_ALL_PATTERNS)
+}
+
+fn only_the_rust_row(path: &str, areas: &[areas::Area], run_all: &[&str]) -> bool {
+    let mut matched = areas
+        .iter()
+        .filter(|area| area.patterns.iter().any(|pattern| repo::matches(pattern, path)))
+        .map(|area| area.name);
+    path.starts_with("docs/")
+        && !run_all.iter().any(|pattern| repo::matches(pattern, path))
+        && matched.next() == Some("rust")
+        && matched.next().is_none()
+}
+
+/// Every page [`read_by_rust_tests_only`] names: the `docs/` patterns of the `rust` row.
+#[cfg(test)]
+pub(crate) fn test_read_pages() -> Vec<&'static str> {
+    AREAS
+        .iter()
+        .flat_map(|area| area.patterns.iter().copied())
+        .filter(|pattern| read_by_rust_tests_only(pattern))
+        .collect()
+}
+
 /// Pull in every area that depends on one already matched, until it settles. Iterative
 /// rather than recursive so a future cycle in the table cannot blow the stack.
 fn apply_consumers(result: &mut Classification) {
@@ -584,6 +618,41 @@ mod tests {
 
     fn paths(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| String::from(*s)).collect()
+    }
+
+    /// The page is the `rust` row's alone, so a page another row also lists keeps that row's suites.
+    #[test]
+    fn a_page_is_test_read_only_when_the_rust_row_alone_lists_it() {
+        use super::areas::Area;
+        const PAGE: &str = "docs/page.md";
+        let row = |name, patterns| Area {
+            name,
+            patterns,
+            consumers: &[],
+        };
+        let rust = row("rust", &[PAGE]);
+        let chart = row("chart", &[PAGE]);
+        let other = row("rust", &["crates/**"]);
+        assert!(super::only_the_rust_row(PAGE, &[rust], &[]));
+        assert!(!super::only_the_rust_row(PAGE, &[row("rust", &[PAGE]), chart], &[]));
+        assert!(!super::only_the_rust_row(PAGE, &[other], &[]), "no row lists it");
+        assert!(
+            !super::only_the_rust_row(PAGE, &[row("rust", &[PAGE])], &[PAGE]),
+            "CI itself runs everything"
+        );
+        assert!(
+            !super::only_the_rust_row("crates/a.md", &[row("rust", &["crates/a.md"])], &[]),
+            "only under docs/"
+        );
+        let pages = super::test_read_pages();
+        for page in [
+            "docs/serving.md",
+            "docs/serving-behind-a-gateway.md",
+            "docs/getting-started.md",
+            "docs/examples/single-player.md",
+        ] {
+            assert!(pages.contains(&page), "{page}: {pages:?}");
+        }
     }
 
     #[test]
