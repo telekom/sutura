@@ -14645,10 +14645,9 @@ site would compare differently in two places, and the failure would look like a 
 rather than a formatting one.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-882-1"><a id="__codelineno-882-1" name="__codelineno-882-1" href="#__codelineno-882-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">rendered_len</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">usize</span>
 </span></code></pre></div>
-<p>The byte length <code>Self::render</code> would produce, without the allocation when a cheaper
-answer exists - <code>Text</code> is measured rather than cloned, for
-<code>RowSet::rendered_byte_len</code>.
-<code>Integer</code>/<code>Real</code> still render: a few bytes, cheaper than duplicating <code>Display</code>'s counting.</p>
+<p>The byte length <code>Self::render</code> would produce, without the allocation -
+<code>RowSet::rendered_byte_len</code> trusts it
+without rendering, so the two are pinned equal for every variant.</p>
 <h5 id="implements_217">Implements<a class="headerlink" href="#implements_217" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>PartialEq</code>, <code>Serialize</code></p>
 <h3 id="module-deadline">Module <code>deadline</code><a class="headerlink" href="#module-deadline" title="Permanent link">&para;</a></h3>
@@ -15189,9 +15188,9 @@ invariant makes the ragged case unreachable.</p>
 would be the one nobody had read.
 <strong>It charges nothing against a <code>ResultBudget</code>, and that is a limit rather than an oversight.</strong>
 Its input is rows the caller already holds, so a budget here would check after the spend.
-<code>ClickHouse</code> and <code>Oracle</code> charge their decode loops before calling this conversion.
-<code>Postgres</code> does not call this function: it rebuilds only a <code>NUMERIC</code> column, through
-<code>arrow_column</code>.</p>
+<code>Oracle</code> bounds its rows by the row limit it hands its driver before calling this conversion.
+<code>ClickHouse</code> answers over ADBC and <code>Postgres</code> rebuilds only a <code>NUMERIC</code> column, through
+<code>arrow_column</code>; neither calls this function.</p>
 <h4 id="use-unorderedresult_1"><code>use UnorderedResult</code><a class="headerlink" href="#use-unorderedresult_1" title="Permanent link">&para;</a></h4>
 <p>Why a result could not be put in order.</p>
 <p>Carries a column POSITION and Arrow's own message, never a cell, so it discloses no data.</p>
