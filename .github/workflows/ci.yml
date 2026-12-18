@@ -893,11 +893,13 @@ jobs:
       # is uploaded for the `crap-comment` job below. In this file two jobs hold a write scope and a
       # same-repository pull request reaches both: `crap-comment` (`pull-requests: write`) and
       # `cancel-on-fast-gate-failure` (`actions: write`); `write_scopes` in `check-workflows` holds
-      # that list. The other workflows' write scopes - the site, a release, the optimised release
-      # build, a version bump, the cache prune - are on jobs a pull request cannot start: four of
-      # the five do not run on one at all, and docs.yml, which does, gates its publishing job off
-      # that event. Not audited here: `dependabot-action-inputs.yml`, which runs on
-      # `pull_request_target` for Dependabot's own pull requests and mints an app token.
+      # that list. The other workflows' write scopes - the cache prune, the chart metadata, the site,
+      # a release, the optimised release build, the scorecard and a version bump - are on jobs a
+      # pull request cannot start with its own code. Only `docs.yml` runs on a pull request, and it
+      # gates its publishing job off that event. `cache-prune.yml` starts on the CLOSE of a pull
+      # request (`pull_request_target`) with `actions: write`, but runs the base branch's script
+      # only. Not audited here: `dependabot-action-inputs.yml`, which runs on `pull_request_target`
+      # for Dependabot's own pull requests and mints an app token.
       #
       # The verdict is re-raised at the end rather than short-circuiting, so the summary and the
       # artifact exist even when the ratchet failed - which is exactly when a reader wants them.

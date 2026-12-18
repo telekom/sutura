@@ -266,8 +266,9 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
             path: ".github/workflows/cache-prune.yml",
             holds: "actions: write",
         }],
-        instead: "eight, across five workflows - `cache-prune.yml`, `docs.yml`, `release.yml`, \
-                  `release-performance.yml` and `version-bump.yml` - and two more in `ci.yml`",
+        instead: "several, across `cache-prune.yml`, `chart-metadata.yml`, `docs.yml`, `release.yml`, \
+                  `release-performance.yml`, `scorecard.yml` and `version-bump.yml`, and two more in \
+                  `ci.yml`",
         only: &[],
         except: &[],
     },
