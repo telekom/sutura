@@ -959,6 +959,9 @@ mod client;
 #[cfg(test)]
 #[cfg(feature = "flight")]
 mod flight;
+/// The answer a failing paired gateway assertion gets, decided by its boxed cause.
+#[cfg(test)]
+mod gateway_cause;
 /// Leg 1 against an issuer that PUBLISHES its key set, so the rotation bound faces a source that changes.
 mod published;
 /// Where a refresh runs, what bounds it, and what the revocation bound does not cover - the cases

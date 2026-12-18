@@ -672,7 +672,7 @@ impl InboundGate {
     /// returned. A user token placed in `Authorization` fails this exactly as any other wrong-issuer,
     /// wrong-audience or wrong-`typ` token would; an absent assertion is `Absent` the same way an
     /// anonymous request to any other verifier is. The cause is boxed rather than flattened, so the
-    /// log keeps the full chain while the response still says only `401`.
+    /// log keeps the full chain, and `TokenRejected::decisive` is what the response is decided by.
     ///
     /// **Runs before `establish_token`, which is what protects the CALLER token's own single-use
     /// slot** - a request whose gateway assertion fails never spends the caller token's `jti`. The
@@ -863,14 +863,15 @@ async fn require_caller(gate: &InboundGate, path: Option<&McpPath>, mut request:
 
 /// The `401` and its challenge - or a `503` when the key source is down or the store of seen
 /// assertions is full - and the one place the reason is written down.
-fn refused(
+pub(super) fn refused(
     gate: &InboundGate,
     path: Option<&McpPath>,
     rejected: &TokenRejected,
     request_uri: &Uri,
     headers: &HeaderMap,
 ) -> Response {
-    if let Some(failure) = not_the_callers_fault(rejected) {
+    let decisive = rejected.decisive();
+    if let Some(failure) = not_the_callers_fault(decisive) {
         return match failure {
             Failure::IdentityUnavailable => Failure::inbound_identity_unavailable(),
             other => other.into_response(),
@@ -885,21 +886,21 @@ fn refused(
         "no verified caller: the presented token did not establish one"
     );
     if matches!(
-        rejected,
+        decisive,
         TokenRejected::NoKey {
             cause: KeyUnavailable::SourceUnavailable { .. } | KeyUnavailable::Unconfirmed { .. }
         }
     ) {
         return Failure::inbound_identity_unavailable();
     }
-    let mut response = match *rejected {
+    let mut response = match *decisive {
         TokenRejected::TooLong { found, limit } => Failure::TokenTooLong { found, limit },
         _ => Failure::Unauthorized,
     }
     .into_response();
     if let Some(challenge) = gate
         .challenge_on(path, request_uri, headers)
-        .or_else(|| matches!(rejected, TokenRejected::TooLong { .. }).then(|| String::from("Bearer error=\"invalid_token\"")))
+        .or_else(|| matches!(decisive, TokenRejected::TooLong { .. }).then(|| String::from("Bearer error=\"invalid_token\"")))
     {
         challenged(&mut response, &challenge);
     }
