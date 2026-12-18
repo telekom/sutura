@@ -26,13 +26,8 @@ mod tests {
     }
 
     #[test]
-    fn both_modes_load_without_the_other_modes_keys() {
-        load(DIRECT, "").expect("a direct declaration loads");
-        load(GATEWAY, "").expect("a behind-gateway declaration loads");
-    }
-
-    #[test]
     fn a_direct_declaration_refuses_each_key_only_behind_a_gateway_reads() {
+        load(DIRECT, "").expect("a direct declaration loads without them");
         for (written, key) in [
             ("    transit_header: x-transit-proof\n", "transit_header"),
             ("    transit_issuer: https://gateway.example.com\n", "transit_issuer"),
@@ -59,6 +54,7 @@ mod tests {
 
     #[test]
     fn a_behind_gateway_declaration_refuses_each_key_only_direct_reads() {
+        load(GATEWAY, "").expect("a behind-gateway declaration loads without them");
         for (written, key) in [
             ("    resource: https://sutura.example.com\n", "resource"),
             (
