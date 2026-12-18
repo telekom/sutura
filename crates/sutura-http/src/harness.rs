@@ -65,6 +65,10 @@ mod catalog_refresh;
 #[cfg(test)]
 mod entropy;
 
+/// A catalog search that cannot answer is logged with its cause.
+#[cfg(test)]
+mod catalog_search_log;
+
 // -------------------------------------------------------------------- health ----
 
 #[tokio::test]

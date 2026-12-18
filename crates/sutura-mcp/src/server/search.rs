@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rmcp::model::CallToolResult;
-use sutura_app::surface::Surface;
+use sutura_app::surface::{Surface, cause_chain};
 use sutura_config::RequestTimeout;
 use sutura_domain::warehouse::deadline::Deadline;
 
@@ -56,18 +56,26 @@ where
                     Err(_cause) => Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal)),
                 }
             }
-            Ok(Err(cause)) => match cause.class() {
-                sutura_app::catalog_search::SearchErrorClass::InvalidRequest => {
-                    Err(super::RenderedCause::outer_only(&cause).into_error_data())
+            Ok(Err(cause)) => {
+                if !cause.is_invalid_request() {
+                    tracing::error!(error = %cause, causes = ?cause_chain(&cause), "the catalog search could not answer");
                 }
-                sutura_app::catalog_search::SearchErrorClass::Unavailable => {
-                    Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Unavailable))
+                match cause.class() {
+                    sutura_app::catalog_search::SearchErrorClass::InvalidRequest => {
+                        Err(super::RenderedCause::outer_only(&cause).into_error_data())
+                    }
+                    sutura_app::catalog_search::SearchErrorClass::Unavailable => {
+                        Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Unavailable))
+                    }
+                    sutura_app::catalog_search::SearchErrorClass::Internal => {
+                        Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal))
+                    }
                 }
-                sutura_app::catalog_search::SearchErrorClass::Internal => {
-                    Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal))
-                }
-            },
-            Err(_cause) => Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal)),
+            }
+            Err(cause) => {
+                tracing::error!(error = %cause, "searching the catalog panicked");
+                Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal))
+            }
         }
     };
     tokio::time::timeout(reply.duration(), search)

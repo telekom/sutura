@@ -48,6 +48,8 @@ mod describe_names;
 #[cfg(test)]
 mod refresh;
 #[cfg(test)]
+mod search_log;
+#[cfg(test)]
 mod variants;
 
 #[test]
