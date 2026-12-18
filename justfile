@@ -839,8 +839,8 @@ clickhouse-tier *args:
 dev-up:
     cargo run -q -p xtask -- dev-up
 
-# Off by default: a local issuer stands in for neither the live BigQuery pool nor a ClickHouse checker,
-# so two real tokens would prove nothing about rows. The reasoning is beside the service in compose.services.yaml.
+# Off by default: the two-caller row proof runs in the `cube` profile, against that profile's own
+# Keycloak. The reasoning is beside the service in compose.services.yaml.
 # The same, plus the identity provider.
 dev-up-identity:
     cargo run -q -p xtask -- dev-up --with identity

@@ -70,9 +70,11 @@ Those three plus secure-by-design are the definition of *correct* in review here
   `--all-features`: one exact spelling of a clippy line and one of a nextest line, so a variant
   passes - `cargo nextest run -p xtask`, `cargo clippy --workspace -- -D warnings`,
   `cargo test -p xtask`. Limits: it reads `md`, `nix`, `yml`, `yaml`, `toml` and `sh` files plus
-  `///` and `//!` comments under `crates/` and `dev/`, so the justfile, `xtask` and `//` comments
-  are outside it; a `just` citation is read only where it opens a backtick span; and no rule
-  requires `--all-features` on a cited `cargo` line in general.
+  `///` and `//!` comments under `crates/` and `dev/`, so for the forbidden phrases the justfile,
+  `xtask` and `//` comments are outside it, while the task-citation half also reads `just` and
+  `cargo xtask` citations in every published `.rs` file, production regions only; a `just` citation
+  is read only where it opens a backtick span; and no rule requires `--all-features` on a cited
+  `cargo` line in general.
 - **Invariants are held by a type, a lint, a hook or a gate - never by recall.** Changing one is an
   architecture decision; a rule that loses its mechanism gets deleted, not demoted to advice. A
   change you cannot tie to a mechanism is unproven - say so rather than asserting it is fine, and

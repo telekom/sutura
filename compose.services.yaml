@@ -271,12 +271,9 @@ services:
   # **Why off by default, and the reason is no longer "the port does not exist".** It does:
   # `sutura_domain::identity::CredentialBroker` is a port with a static-credential implementor in
   # `sutura-config`, and `sutura_http::inbound` verifies a caller's own token against an issuer, an
-  # audience and a pinned asymmetric algorithm. What a local issuer still cannot do is the thing this
-  # tier would be for: every published `sutura` binary links the `bigquery` adapter, which hands the
-  # driver the caller's own pool principal, but its row half needs a live pool and a live dataset,
-  # not a local issuer. A ClickHouse `delegation` also carries a per-subject token, and the server's
-  # checker must trust the issuer - which neither this tier nor `nix/clickhouse-tier.nix` provisions.
-  # So a tier that issued two real tokens would prove nothing about rows. The refusal corpus
+  # audience and a pinned asymmetric algorithm. The two-caller row proof runs in the `cube` profile
+  # against that profile's own Keycloak (`crates/sutura-cli/tests/served/metrics_layer.rs`), not
+  # against this one. The refusal corpus
   # already covers the port's shape with a fake, per the paragraphs above. It is also the slowest of the
   # three to become ready, and a tier that starts it on every pull request pays for it on every pull
   # request - the plan's own selective-service-CI section is DEFERRED precisely because this tier's

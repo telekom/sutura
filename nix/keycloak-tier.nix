@@ -27,10 +27,9 @@
 # The mock issuer cannot generate an RSA key at all, by deliberate design, so that path has no other
 # venue.
 #
-# **What it still cannot be cited for:** two subjects reading two row sets. The `bigquery` adapter
-# carries a per-subject credential into a data system, and its row half needs a live pool and a
-# live dataset - `compose.services.yaml` says so at length and this tier does not change it. It makes leg 1 provable against a real provider; it does not make leg 2
-# proven.
+# **What it still cannot be cited for:** two subjects reading two row sets. That proof runs in the
+# compose `cube` profile against its own Keycloak (`crates/sutura-cli/tests/served/metrics_layer.rs`).
+# This tier makes leg 1 provable against a real provider; it does not make leg 2 proven.
 #
 # # Three mechanics that are not obvious
 #
@@ -702,12 +701,9 @@ rec {
   # "published again" to every other assertion in this file.
   #
   # **Its own check rather than `nextest`'s `preCheck`, and the reason is what reads it.**
-  # Postgres is provisioned there because Rust cells connect to it in that pass. The `bigquery`
-  # adapter needs a live pool rather than a local issuer, so no cell reads this tier -
-  # paying a JVM's start-up on every test pass for a server nothing connects to is the cost
-  # `compose.services.yaml` declines for the same service on the same grounds. The
-  # convergence is one line: when a cell needs a real issuer, this tier moves into
-  # `nextest`'s `preCheck` beside Postgres and this check goes away.
+  # Postgres is provisioned there because Rust cells connect to it in that pass. This tier's cells
+  # run through `nix run .#keycloak-served-test` instead, and a JVM's start-up on every test pass is
+  # the cost `compose.services.yaml` declines for the same service.
   #
   # No network beyond loopback, no docker socket, no state outside the build directory.
   check = pkgs.runCommand "keycloak-tier"

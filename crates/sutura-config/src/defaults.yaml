@@ -168,7 +168,7 @@ security:
   # NEITHER makes a data source execute as the asking subject. That is leg 2: the credential port is
   # built - no question executes without a credential minted for its source - and a source runs as
   # the asker only where its adapter carries a per-subject credential and the source declares it
-  # (`bigquery`, and `clickhouse` with a `delegation`, among others); every other source reads under
+  # (among them `bigquery` and `clickhouse`); every other source reads under
   # its declared shared identity. The startup log says on every boot whether a caller identity is
   # established, and what that does not prove.
   #

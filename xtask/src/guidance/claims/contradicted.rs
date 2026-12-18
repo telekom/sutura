@@ -843,7 +843,7 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
                   is the design target. A posture is declared per SOURCE in the `sources:` tree \
                   (`sutura_domain::source::SourcePosture`) and never chosen per connection; a \
                   source executes as the asking subject only where its adapter carries a \
-                  per-subject credential (`bigquery`, `clickhouse` with a `delegation`) and the \
+                  per-subject credential (among them `bigquery` and `clickhouse`) and the \
                   source declares it, and nothing selects it",
         only: &[],
         except: &[],
@@ -915,7 +915,7 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         }],
         instead: "a federated answer whose legs decide identity differently is ANSWERED, and its \
                   `executed_as` carries one entry per source naming that leg's own posture - \
-                  `docs/adr/0040`, taken because `sutura-exec-bigquery` is the only adapter \
+                  `docs/adr/0040`, taken because `sutura-exec-bigquery` was then the only adapter \
                   declaring `PerSubjectCredential`, so refusing the mix refused every heterogeneous \
                   federation rather than an edge case. The arithmetic the refusal named is \
                   unchanged: rows a shared identity may see plus rows the asker may see is a total \
