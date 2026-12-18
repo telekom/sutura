@@ -188,4 +188,6 @@ mod definitions;
 
 mod degrade;
 
+mod folded_metrics;
+
 mod search;

@@ -270,6 +270,10 @@ impl Exclusions {
             | Cause::CrossModelTermHasNoEmptyValue { metric, .. }
             | Cause::CrossModelTermDoesNotReaggregate { metric, .. }
             | Cause::AnchorOnCrossModelRatio { metric } => self.metrics.insert(metric.clone()),
+            Cause::TwoMetricsOneLabel { first, second } => {
+                let (first, second) = (self.metrics.insert(first.clone()), self.metrics.insert(second.clone()));
+                first || second
+            }
             Cause::DuplicateRelationship { relationship }
             | Cause::RelationshipFromUnknownModel { relationship, .. }
             | Cause::RelationshipToUnknownModel { relationship, .. }

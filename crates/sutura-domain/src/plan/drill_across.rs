@@ -27,7 +27,7 @@ pub use merge::{ArmLegs, DrillAcrossCombiner};
 
 use crate::calendar::TimeRange;
 use crate::federation::Federation;
-use crate::model::{Grain, MetricName, SourceName};
+use crate::model::{Grain, IdentifierCase, MetricName, SourceName};
 use crate::nonempty::NonEmpty;
 use crate::plan::federated::{FederatedPlan, labels};
 use crate::plan::leg::LegPlan;
@@ -221,7 +221,7 @@ impl DrillAcrossPlan {
     ///
     /// # Errors
     ///
-    /// [`DrillAcrossPlanError`] for one metric in two arms, an arm carrying a `top`, an arm whose
+    /// [`DrillAcrossPlanError`] for one metric in two arms (names that differ only in case are one), an arm carrying a `top`, an arm whose
     /// keys, bucket or time range differ from the first arm's, or more than [`MAX_LEGS`] legs.
     pub fn new(first: Arm, second: Arm, rest: Vec<Arm>) -> Result<Self, DrillAcrossPlanError> {
         let every = || [&first, &second].into_iter().chain(&rest);
@@ -238,7 +238,10 @@ impl DrillAcrossPlan {
             {
                 return Err(DrillAcrossPlanError::ArmCarriesTop { metric: metric.clone() });
             }
-            if every().take(index).any(|earlier| earlier.metric() == metric) {
+            if every()
+                .take(index)
+                .any(|earlier| IdentifierCase::COARSEST.names_one_thing(earlier.metric().as_str(), metric.as_str()))
+            {
                 return Err(DrillAcrossPlanError::DuplicateMetric { metric: metric.clone() });
             }
             if arm.keys() != keys {
@@ -822,4 +825,6 @@ mod tests {
 
     /// What [`execute_across`](super::DrillAcrossCombiner::execute_across) hands a combiner and the runner.
     mod execute_across;
+
+    mod folded_metrics;
 }

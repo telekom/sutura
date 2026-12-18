@@ -186,3 +186,5 @@ fn an_arm_over_another_range_is_refused() {
         })
     );
 }
+
+mod folded_labels;
