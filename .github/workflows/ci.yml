@@ -890,11 +890,14 @@ jobs:
       # few seconds of file reading and nothing else.
       #
       # The rendered markdown goes to the step summary HERE, where it needs no token at all, and
-      # is uploaded for the `crap-comment` job below, which holds the only write scope on any job
-      # a pull request can reach. Other workflows do hold write scopes - the site, a release, the
-      # optimised release build, a version bump, the cache prune - and none of those scopes is on a
-      # job a pull request can start: four of the five do not run on a pull request at all, and
-      # docs.yml, which does, gates its publishing job off that event.
+      # is uploaded for the `crap-comment` job below. In this file two jobs hold a write scope and a
+      # same-repository pull request reaches both: `crap-comment` (`pull-requests: write`) and
+      # `cancel-on-fast-gate-failure` (`actions: write`); `write_scopes` in `check-workflows` holds
+      # that list. The other workflows' write scopes - the site, a release, the optimised release
+      # build, a version bump, the cache prune - are on jobs a pull request cannot start: four of
+      # the five do not run on one at all, and docs.yml, which does, gates its publishing job off
+      # that event. Not audited here: `dependabot-action-inputs.yml`, which runs on
+      # `pull_request_target` for Dependabot's own pull requests and mints an app token.
       #
       # The verdict is re-raised at the end rather than short-circuiting, so the summary and the
       # artifact exist even when the ratchet failed - which is exactly when a reader wants them.
@@ -1126,8 +1129,8 @@ jobs:
           set -eu
           nix build --print-build-logs .#deps
 
-  # THE ONLY JOB IN THIS REPOSITORY THAT HOLDS A WRITE SCOPE, and it exists as a separate job for
-  # exactly that reason.
+  # ONE OF TWO JOBS IN THIS FILE THAT HOLD A WRITE SCOPE (the other is `cancel-on-fast-gate-failure`,
+  # `actions: write`), and it exists as a separate job for exactly that reason.
   #
   # WHAT NEEDS IT: posting the CRAP delta table as a pull-request comment. A comment on a pull
   # request is an ISSUE comment to the API, and creating or editing one needs
@@ -1778,9 +1781,9 @@ jobs:
   # merge just the same but names no cause - hence the check below, and it narrows that window
   # rather than closing it.
   #
-  # Same-repository, non-Dependabot pull requests only, by policy: a fork's token is read-only, and
-  # a Dependabot run's default token is too, so the cancel would fail rather than be denied. A
-  # `permissions:` key can raise the Dependabot one; this does not ask it to.
+  # Same-repository, non-Dependabot pull requests only, by policy and not by necessity: a fork's
+  # token is read-only whatever the job asks for, while a Dependabot run's can be raised by a
+  # `permissions:` key. This job does not ask for the write scope on either.
   cancel-on-fast-gate-failure:
     needs: [ci, identity-classify, causality, postgres-linked-driver, shipped-features, pr-cache, crap-comment]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && (needs.ci.result == 'failure' || needs.identity-classify.result == 'failure' || needs.causality.result == 'failure' || needs.postgres-linked-driver.result == 'failure' || needs.shipped-features.result == 'failure') }}
@@ -1824,7 +1827,8 @@ jobs:
     # `always() && (!cancelled() || a fast gate failed)`, not `!cancelled()`: `cancel-on-fast-gate-
     # failure` cancels this run on a red fast gate, and `!cancelled()` would then skip THIS job and
     # leave the required context without a verdict. A skipped required job passes, so that would be
-    # green-by-cancel. A run cancelled any other way (a newer push, a person) still skips it.
+    # green-by-cancel. A run cancelled any other way (a newer push, a person) skips it unless one of
+    # the five gates had already failed; then it runs and is red on that gate.
     if: ${{ always() && (!cancelled() || needs.ci.result == 'failure' || needs.identity-classify.result == 'failure' || needs.causality.result == 'failure' || needs.postgres-linked-driver.result == 'failure' || needs.shipped-features.result == 'failure') }}
     steps:
       - name: Aggregate the required checks

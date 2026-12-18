@@ -258,17 +258,32 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         // the same false claim across two lines of a `#` comment block, so its flattened form has
         // a `#` in the middle of the sentence and no needle spells it - see `flatten`. That copy
         // was corrected by hand and this rule cannot hold it.
-        // "anywhere" is doing the work: the NARROW claim - the only write scope on a job a pull
-        // request can reach - is true, and is what the corrected sentence says. A needle of just
-        // "the only write scope" would forbid the true sentence along with the false one.
+        // "anywhere" is doing the work: a needle of just "the only write scope" would forbid a
+        // sentence that says which scopes there are. The narrow claim - on a job a pull request can
+        // reach - is its own entry below, because `cancel-on-fast-gate-failure` made it false.
         wordings: &["only write scope anywhere"],
         evidence: &[Evidence {
             path: ".github/workflows/cache-prune.yml",
             holds: "actions: write",
         }],
         instead: "eight, across five workflows - `cache-prune.yml`, `docs.yml`, `release.yml`, \
-                  `release-performance.yml` and `version-bump.yml`. The narrow claim is true and is \
-                  the one `ci.yml` makes: the only write scope a pull request can reach",
+                  `release-performance.yml` and `version-bump.yml` - and two more in `ci.yml`",
+        only: &[],
+        except: &[],
+    },
+    Contradicted {
+        // The narrow claim was true until `cancel-on-fast-gate-failure` took `actions: write`, and
+        // it stood in `ci.yml` and `docs/crap.md` after that. One needle fits both: `ci.yml`'s copy
+        // wraps inside a `#` block, so only the part before its line break can match there.
+        name: "one write scope a pull request can reach",
+        wordings: &["only write scope on any job"],
+        evidence: &[Evidence {
+            path: ".github/workflows/ci.yml",
+            holds: "actions: write # cancel this run",
+        }],
+        instead: "two in `ci.yml`: `crap-comment` (`pull-requests: write`) and \
+                  `cancel-on-fast-gate-failure` (`actions: write`), listed in `write_scopes` in \
+                  `check-workflows`. A same-repository pull request reaches both",
         only: &[],
         except: &[],
     },

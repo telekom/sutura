@@ -212,13 +212,16 @@ The number above has already run either way, so a skipped delta loses a ratchet,
 ### The pull request comment, and what it costs in permissions
 
 The rendered table goes to the job summary, which needs no token, and is posted as a pull request
-comment by the `crap-comment` job. That job holds `pull-requests: write` - the only write scope on
-any job a pull request can reach - because creating or editing a pull request comment has no
-read-only route. Other workflows do hold write scopes - publishing the site, cutting a release,
-the optimised release build, bumping a version and pruning the cache - eight of them across five
-files. None is on a job a pull request can start: four of those five do not run on a pull request
-at all, and `docs.yml`, which does, gates its publishing job on
-`github.event_name != 'pull_request'` and gives the pull request job `contents: read`.
+comment by the `crap-comment` job. That job holds `pull-requests: write` because creating or
+editing a pull request comment has no read-only route. It is not the only write scope a pull
+request reaches: in `ci.yml`, `cancel-on-fast-gate-failure` holds `actions: write` to cancel a run
+after a required fast gate failed, and `check-workflows` holds that list of two. Other workflows
+hold write scopes too - publishing the site, cutting a release, the optimised release build,
+bumping a version and pruning the cache - eight of them across five files. None is on a job a pull
+request can start: four of those five do not run on a pull request at all, and `docs.yml`, which
+does, gates its publishing job on `github.event_name != 'pull_request'` and gives the pull request
+job `contents: read`. Not audited here: `dependabot-action-inputs.yml`, which runs on
+`pull_request_target` for Dependabot's own pull requests and mints an app token.
 
 It is a separate job for that reason. It checks nothing out, compiles nothing, runs no code from
 the pull request, interpolates no pull request text into a shell body, and skips forks (whose

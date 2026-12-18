@@ -3,6 +3,7 @@
 
 mod early_stop;
 mod queue_validated;
+mod write_scopes;
 
 use std::path::Path;
 
@@ -127,6 +128,7 @@ pub(super) fn problems(root: &Path) -> Vec<String> {
     out.extend(fast_dependencies(&text));
     out.extend(queue_validated::check(root, &text));
     out.extend(early_stop::check(&text));
+    out.extend(write_scopes::check(&text));
     out
 }
 

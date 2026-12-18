@@ -101,9 +101,30 @@ fn rescued_gates(condition: &str) -> Option<Vec<&str>> {
     gates.iter().copied().map(failed_gate).collect()
 }
 
-/// Where `needle` first appears in the aggregate job's text, as a line number.
-fn first_line(lines: &[&str], needle: &str) -> Option<usize> {
-    lines.iter().position(|line| line.contains(needle))
+/// Every line of the aggregate job's text that holds `needle`.
+fn lines_with(lines: &[&str], needle: &str) -> Vec<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains(needle))
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Is `variable` read before each `require QA`, in the release branch and in the other one? A read
+/// counts for a branch when it sits between the previous verdict and this one, or ahead of the branch.
+fn read_before_each_verdict(lines: &[&str], variable: &str) -> bool {
+    let verdicts = lines_with(lines, "require QA ");
+    let branch = lines_with(lines, "if [ \"$RELEASE_PUSH\" = true ]").first().copied();
+    let reads = lines_with(lines, &format!("\"${variable}\""));
+    !verdicts.is_empty()
+        && branch.is_some()
+        && verdicts.iter().enumerate().all(|(n, verdict)| {
+            let floor = n.checked_sub(1).and_then(|previous| verdicts.get(previous));
+            reads.iter().any(|read| {
+                read < verdict && (floor.is_none_or(|floor| read > floor) || branch.is_some_and(|branch| *read < branch))
+            })
+        })
 }
 
 pub(super) fn check(ci: &str) -> Vec<String> {
@@ -129,7 +150,6 @@ pub(super) fn check(ci: &str) -> Vec<String> {
         return out;
     };
     let needed = step::job(ci, AGGREGATE).unwrap_or_default();
-    let script_end = first_line(&needed, "require QA ");
     for gate in &gates {
         if !rescued.contains(gate) {
             out.push(format!(
@@ -144,10 +164,10 @@ pub(super) fn check(ci: &str) -> Vec<String> {
         let read = RESULT_VARIABLES
             .iter()
             .find(|(job, _)| job == gate)
-            .and_then(|(_, variable)| first_line(&needed, &format!("\"${variable}\"")));
-        if read.zip(script_end).is_none_or(|(read, qa)| read >= qa) {
+            .is_some_and(|(_, variable)| read_before_each_verdict(&needed, variable));
+        if !read {
             out.push(format!(
-                "early-stop rule: `{AGGREGATE}` must read `{gate}`'s result before the QA verdict, which reports 'cancelled' after the stop"
+                "early-stop rule: `{AGGREGATE}` must read `{gate}`'s result before the QA verdict in both branches, which reports 'cancelled' after the stop"
             ));
         }
     }
@@ -240,6 +260,23 @@ mod tests {
         ] {
             refused(&mutate(&ci, STOP, &stop, &after), "must be exactly");
         }
+    }
+
+    #[test]
+    fn a_gate_read_in_one_branch_only_is_refused() {
+        let ci = committed();
+        let pull_request_branch = "            require ci \"$CI_RESULT\" true\n";
+        assert_eq!(ci.matches(pull_request_branch).count(), 1);
+        refused(
+            &ci.replacen(pull_request_branch, "", 1),
+            "must read `ci`'s result before the QA verdict in both branches",
+        );
+        let release_branch = "            require ci \"$CI_RESULT\" false\n";
+        assert_eq!(ci.matches(release_branch).count(), 1);
+        refused(
+            &ci.replacen(release_branch, "", 1),
+            "must read `ci`'s result before the QA verdict in both branches",
+        );
     }
 
     #[test]
