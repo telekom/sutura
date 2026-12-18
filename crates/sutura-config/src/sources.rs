@@ -16,9 +16,7 @@ use std::path::PathBuf;
 
 use crate::security::DeploymentIdentity;
 use crate::sources::caller_identity::{CallerIdentity, CallerIdentityBlocks, InvalidDelegatingAccount};
-use crate::sources::placement::{
-    InvalidHostName, InvalidOracleServiceName, InvalidResourceName, InvalidSocketDirectory, SourcePlacement,
-};
+use crate::sources::placement::{InvalidHostName, InvalidOracleServiceName, InvalidSocketDirectory, SourcePlacement};
 use crate::sources::transport::InvalidTransport;
 use crate::sources::workload_identity::{
     InboundTokenAtPool, InvalidWorkloadIdentity, UnknownAcknowledgement, WorkloadIdentityConfig,
@@ -495,14 +493,6 @@ pub enum InvalidSourceRegistry {
     },
     #[error("`sources.{alias}.unbounded_number` must be utf8, got {value}")]
     UnboundedNumber { alias: SourceName, value: String },
-    /// A declared cloud resource name is not usable.
-    #[error("`sources.{alias}.{key}` is not a usable name")]
-    ResourceName {
-        alias: SourceName,
-        key: &'static str,
-        #[source]
-        cause: InvalidResourceName,
-    },
     /// A declared Oracle `service_name` the driver would not read as written.
     #[error("`sources.{alias}.service_name` is not a usable Oracle service name")]
     OracleServiceName {

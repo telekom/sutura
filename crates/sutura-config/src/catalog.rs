@@ -833,14 +833,6 @@ impl CatalogSettings {
         &self.exclude_tags
     }
 
-    /// Adds optional `DataHub` read bounds.
-    #[must_use]
-    pub const fn with_datahub_bounds(mut self, deadline_seconds: Option<u64>, max_response_bytes: Option<u64>) -> Self {
-        self.deadline_seconds = deadline_seconds;
-        self.max_response_bytes = max_response_bytes;
-        self
-    }
-
     /// Adds the reader fields of an `openmetadata`, `cube` or `openapi` entry.
     pub fn with_http_reader(mut self, endpoint: String, token_file: PathBuf) -> Result<Self, InvalidCatalogSettings> {
         if endpoint.trim().is_empty() {
@@ -863,7 +855,7 @@ impl CatalogSettings {
         Ok(self)
     }
 
-    /// Adds optional read bounds for the HTTP reader.
+    /// Adds optional read bounds for an HTTP reader.
     #[must_use]
     pub const fn with_read_bounds(mut self, deadline_seconds: Option<u64>, max_response_bytes: Option<u64>) -> Self {
         self.deadline_seconds = deadline_seconds;

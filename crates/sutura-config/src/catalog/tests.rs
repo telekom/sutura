@@ -170,7 +170,7 @@ fn a_datahub_entrys_three_required_fields_and_two_optional_bounds_round_trip() {
             String::from("deployment_metric_document"),
         )
         .expect("all three required fields are non-empty")
-        .with_datahub_bounds(Some(45), Some(1 << 20));
+        .with_read_bounds(Some(45), Some(1 << 20));
     assert_eq!(complete.endpoint(), Some("https://datahub.example"));
     assert_eq!(complete.token_file(), Some(Path::new("/nowhere/token")));
     assert_eq!(complete.metric_property(), Some("deployment_metric_document"));

@@ -248,7 +248,7 @@ fn datahub_settings(
         // Absent means the reader's own recommended default - neither field is
         // refused here for being absent, only (downstream, in the composition root)
         // for being an unusable bound if the deployment WROTE a zero.
-        .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+        .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
         .with_datahub_platforms(platforms)
         .with_datahub_platform_instances(platform_instances)
         .with_datahub_database_sources(database_sources)
