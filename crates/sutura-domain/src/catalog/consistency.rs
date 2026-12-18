@@ -546,6 +546,9 @@ impl Definitions {
                         column: column.clone(),
                     });
                 }
+                if term_model.is_some() {
+                    Self::check_labels_against_table(metric, owning.table_name())?;
+                }
             }
         }
         // A required filter is applied to every question about the metric, so a column it names that
@@ -738,6 +741,7 @@ impl Definitions {
                         model: relationship.target_model().clone(),
                     }
                 })?;
+                Self::check_labels_against_table(metric, target.table_name())?;
                 owning = target;
             }
         }
@@ -750,10 +754,6 @@ impl Definitions {
                 column: dimension.column.clone(),
             });
         }
-        // The joined table, now that the relationship has been resolved. `check_metric` covers the
-        // metric's own model; between them every table a statement about this metric can read is
-        // checked against every label it can project.
-        Self::check_labels_against_table(metric, owning.table_name())?;
         Ok(())
     }
 
@@ -771,7 +771,13 @@ impl Definitions {
     ///
     /// Compared under [`IdentifierCase::COARSEST`] rather than by equality: a table named `Period`
     /// collides too. The variant's own note carries the report and the doc reference.
-    fn check_labels_against_table(metric: &Metric, table: &TableName) -> Result<(), InconsistentDefinitions> {
+    ///
+    /// **Called for the tables a metric's declaration names:** its own model, a ratio term's model,
+    /// every hop target of each dimension's chain, and each shared calendar. **The limit:** the live
+    /// collision was on the metric's own table. For every other table named here, whether a label
+    /// reaches a shadowing position on each target was not run, so it is refused because the cross
+    /// product is. A table a statement reads that no declaration names is not checked.
+    pub(super) fn check_labels_against_table(metric: &Metric, table: &TableName) -> Result<(), InconsistentDefinitions> {
         let projected = [metric.name.as_str(), TIME_BUCKET_LABEL]
             .into_iter()
             .chain(metric.dimensions.values().map(|dimension| dimension.name.as_str()));
