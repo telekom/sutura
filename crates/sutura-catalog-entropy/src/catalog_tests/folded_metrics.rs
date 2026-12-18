@@ -1,5 +1,5 @@
 //! Two metrics whose names differ only in case are one result label: the consistency check refuses
-//! the pair, and the load drops both rather than serving either under a name its twin also has.
+//! the group, and the load drops every twin rather than serving any under a name another also has.
 
 use super::*;
 
@@ -12,8 +12,12 @@ fn metric(name: &str) -> Value {
     }})
 }
 
-#[test]
-fn metrics_that_differ_only_in_case_are_both_dropped_and_the_rest_load() {
+/// Loads one contract declaring a metric under each of `names`, over a `model_0` they all read.
+/// The metric names a load served, and how many metrics it dropped as inconsistent.
+pub(super) type Outcome = (Vec<String>, Option<usize>);
+
+pub(super) fn load_metrics(names: &[&str]) -> Outcome {
+    let metrics: Vec<Value> = names.iter().map(|name| metric(name)).collect();
     let contract = json!({
         "id": "contract-0",
         "kind": "DataContract",
@@ -23,10 +27,7 @@ fn metrics_that_differ_only_in_case_are_both_dropped_and_the_rest_load() {
             {"name": "amount", "physicalType": "integer"},
             {"name": "day", "physicalType": "date"}
         ]}],
-        "customProperties": [{
-            "property": "sutura_metrics",
-            "value": [metric("revenue"), metric("Revenue"), metric("orders_total")]
-        }]
+        "customProperties": [{"property": "sutura_metrics", "value": metrics}]
     });
     let server = FakeServer::start(vec![
         Scripted::ok(&json!([{"id": "product-1"}])),
@@ -43,16 +44,22 @@ fn metrics_that_differ_only_in_case_are_both_dropped_and_the_rest_load() {
         SourceName::parse("warehouse").expect("valid source name"),
     )
     .expect("binding has a field beyond type");
-    let catalog = catalog(&server, vec![binding]).with_assemblies(3);
-    let bundle = catalog.load().expect("a folded pair is dropped, not refused");
+    let catalog = catalog(&server, vec![binding]).with_assemblies(4);
+    let bundle = catalog.load().expect("a folded group is dropped, not refused");
     let status = catalog.load_status();
     drop(server.finish());
-    let names: Vec<&str> = bundle
+    let kept = bundle
         .definitions()
         .metrics()
         .keys()
-        .map(sutura_domain::model::MetricName::as_str)
+        .map(|name| name.as_str().to_owned())
         .collect();
-    assert_eq!(names, ["orders_total"]);
-    assert_eq!(status.counts().get("inconsistent_metric"), Some(&2), "{status:?}");
+    (kept, status.counts().get("inconsistent_metric").copied())
+}
+
+#[test]
+fn metrics_that_differ_only_in_case_are_both_dropped_and_the_rest_load() {
+    let (kept, dropped) = load_metrics(&["revenue", "Revenue", "orders_total"]);
+    assert_eq!(kept, ["orders_total"]);
+    assert_eq!(dropped, Some(2));
 }

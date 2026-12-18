@@ -215,17 +215,22 @@ pub enum InconsistentDefinitions {
         first: DimensionName,
         second: DimensionName,
     },
-    /// Two metrics whose names fold together, so a question that asks for both projects two measure
-    /// columns under one label.
+    /// Metrics whose names fold together, so a question that asks for two of them projects two
+    /// measure columns under one label.
     ///
-    /// Raised by [`Definitions::assemble`], because no one metric can see the other. The same
-    /// comparison as [`Self::TwoDimensionsOneLabel`], under [`IdentifierCase::COARSEST`]. **The
-    /// limit:** the measured wrong number is that variant's, on one `DuckDB` projection of two folded
-    /// dimension labels. What each target does with two folded measure labels was not run, so this is
-    /// refused for every target rather than for one that was seen to misbehave. `first` sorts before
-    /// `second`, and neither spelling is normalised.
-    #[error("metrics {first} and {second} are one label once case is folded")]
-    TwoMetricsOneLabel { first: MetricName, second: MetricName },
+    /// Raised by [`Definitions::assemble`], because no one metric can see the others. `metrics` is
+    /// the whole group that shares one ASCII-lowercase name, in name order and at least two long, so
+    /// a caller that drops the group drops every twin. The comparison is the lowercase of each name,
+    /// which is [`IdentifierCase::COARSEST`]'s identity for the identifier text a name parses to.
+    /// **The limit:** the measured wrong number is [`Self::TwoDimensionsOneLabel`]'s, on one `DuckDB`
+    /// projection of two folded dimension labels. What each target does with folded measure labels
+    /// was not run, so a group is refused for every target rather than for one seen to misbehave.
+    /// Spellings are not normalised.
+    #[error(
+        "metrics {} are one label once case is folded",
+        .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
+    )]
+    MetricsOneLabel { metrics: Vec<MetricName> },
     /// A label this metric projects is spelled the same as a table its statement reads.
     ///
     /// **This one is a wrong-answer report rather than a hypothetical, and it was found by a live
@@ -771,19 +776,19 @@ impl Definitions {
     }
 
     /// No two metrics share a label once case is folded, which the map's exact keys cannot see.
-    /// Keyed by the lowercase name, which is [`IdentifierCase::COARSEST`]'s identity for the
-    /// `[A-Za-z0-9_]` text a name parses to; a test pins the two against each other.
+    /// Grouped by ASCII-lowercase name, and the first group of two or more is refused whole.
+    /// Agreement with [`IdentifierCase::COARSEST`] rests on a name being identifier text, and a test
+    /// spot-checks five pairs against it rather than proving it.
     fn check_metric_names_fold_apart(metrics: &BTreeMap<MetricName, Metric>) -> Result<(), InconsistentDefinitions> {
-        let mut folded: BTreeMap<String, &MetricName> = BTreeMap::new();
+        let mut folded: BTreeMap<String, Vec<&MetricName>> = BTreeMap::new();
         for name in metrics.keys() {
-            if let Some(first) = folded.insert(name.as_str().to_ascii_lowercase(), name) {
-                return Err(InconsistentDefinitions::TwoMetricsOneLabel {
-                    first: first.clone(),
-                    second: name.clone(),
-                });
-            }
+            folded.entry(name.as_str().to_ascii_lowercase()).or_default().push(name);
         }
-        Ok(())
+        folded.into_values().find(|group| group.len() > 1).map_or(Ok(()), |group| {
+            Err(InconsistentDefinitions::MetricsOneLabel {
+                metrics: group.into_iter().cloned().collect(),
+            })
+        })
     }
 
     /// Every label this metric projects, against one table name its statement reads.

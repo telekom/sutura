@@ -14,9 +14,8 @@ fn assembled(names: &[&str]) -> Result<Definitions, InconsistentDefinitions> {
 fn two_metrics_that_differ_only_in_case_are_refused_and_two_that_differ_in_spelling_load() {
     assert_eq!(
         assembled(&["revenue", "margin", "Revenue"]).unwrap_err(),
-        InconsistentDefinitions::TwoMetricsOneLabel {
-            first: metric_name("Revenue"),
-            second: metric_name("revenue"),
+        InconsistentDefinitions::MetricsOneLabel {
+            metrics: vec![metric_name("Revenue"), metric_name("revenue")],
         }
     );
     drop(assembled(&["revenue", "margin"]).expect("two names that fold apart load"));
