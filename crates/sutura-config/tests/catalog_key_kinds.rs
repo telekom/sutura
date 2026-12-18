@@ -49,6 +49,12 @@ catalogs:
         format!("{:?}", load(catalog).expect_err("the entry is refused").reason())
     }
 
+    /// The refusal's own sentence, the one an operator reads.
+    fn sentence(catalog: &str) -> String {
+        let refused = load(catalog).expect_err("the entry is refused");
+        std::error::Error::source(refused.reason()).map_or_default(ToString::to_string)
+    }
+
     const NON_DIALING: [&str; 4] = ["markdown", "okf", "datacontract", "rdbms"];
     const NO_METRIC_PROPERTY: [&str; 8] = [
         "markdown",
@@ -80,7 +86,27 @@ catalogs:
                 let refused = refusal(&format!("{}    {key}: {value}\n", complete(kind)));
                 let expected = format!("KeyNotReadByKind {{ name: SourceName(\"catalog\"), key: \"{key}\", kind: \"{kind}\" }}");
                 assert!(refused.contains(&expected), "{kind} {key}: {refused}");
+                let said = sentence(&format!("{}    {key}: {value}\n", complete(kind)));
+                assert_eq!(
+                    said,
+                    format!("`catalogs.catalog.{key}` is not read when `kind` is `{kind}` - remove it")
+                );
             }
+        }
+    }
+
+    #[test]
+    fn audience_is_refused_on_a_kind_that_does_not_read_it_naming_the_three_that_do() {
+        for kind in ["markdown", "openmetadata", "foundry"] {
+            let said = sentence(&format!("{}    audience: open\n", complete(kind)));
+            assert_eq!(
+                said,
+                "`catalogs.catalog.audience` is read only when `kind` is `datahub`, `rdbms` or `entropy`"
+            );
+        }
+        for kind in ["datahub", "rdbms", "entropy"] {
+            let loaded = load(&format!("{}    audience: open\n", complete(kind)));
+            assert!(loaded.is_ok(), "{kind}: {:?}", loaded.err());
         }
     }
 

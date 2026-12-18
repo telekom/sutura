@@ -57,18 +57,28 @@ catalogs:
     #[test]
     fn a_description_reference_to_nothing_blames_the_catalog_that_wrote_it() {
         let refused = refused(&[rdbms("plain", &[]), rdbms("writer", &["missing"])]);
-        assert!(refused.contains("writer") && !refused.contains("plain"), "{refused}");
+        assert!(
+            refused.contains("SourceName(\"writer\")") && !refused.contains("plain"),
+            "{refused}"
+        );
     }
 
     #[test]
     fn a_nested_bad_reference_blames_the_catalog_that_holds_it_not_the_one_that_started_the_walk() {
         let refused = refused(&[rdbms("start", &["middle"]), rdbms("middle", &["missing"])]);
-        assert!(refused.contains("middle") && !refused.contains("start"), "{refused}");
+        assert!(
+            refused.contains("SourceName(\"middle\")") && !refused.contains("start"),
+            "{refused}"
+        );
     }
 
     #[test]
     fn a_reference_cycle_blames_the_catalog_that_closes_it() {
         let refused = refused(&[rdbms("plain", &[]), rdbms("one", &["two"]), rdbms("two", &["one"])]);
-        assert!(!refused.contains("plain"), "{refused}");
+        assert!(refused.contains("SourceName(\"two\")"), "{refused}");
+        assert!(
+            !refused.contains("plain") && !refused.contains("SourceName(\"one\")"),
+            "{refused}"
+        );
     }
 }

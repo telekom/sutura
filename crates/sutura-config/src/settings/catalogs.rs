@@ -771,16 +771,11 @@ fn token_file_path(name: &SourceName, raw: &RawCatalog) -> Result<PathBuf, Setti
 /// document property. `deny_unknown_fields` cannot catch these - the raw shape knows every key.
 /// `token_file` on `entropy` is refused by its own parse, so it is not repeated here.
 fn refuse_reader_keys(settings: &CatalogSettings, raw: &RawCatalog, kind: CatalogKind) -> Result<(), SettingsError> {
-    let dials = matches!(
-        kind,
-        CatalogKind::Datahub
-            | CatalogKind::Openmetadata
-            | CatalogKind::Cube
-            | CatalogKind::OpenApi
-            | CatalogKind::Entropy
-            | CatalogKind::Foundry
-    );
-    let reads_metric_property = matches!(kind, CatalogKind::Datahub | CatalogKind::Entropy);
+    let (dials, reads_metric_property) = match kind {
+        CatalogKind::Datahub | CatalogKind::Entropy => (true, true),
+        CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi | CatalogKind::Foundry => (true, false),
+        CatalogKind::Markdown | CatalogKind::Okf | CatalogKind::DataContract | CatalogKind::Rdbms => (false, false),
+    };
     let written = [
         ("endpoint", !dials && raw.endpoint.is_some()),
         ("token_file", !dials && raw.token_file.is_some()),
