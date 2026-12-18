@@ -3509,8 +3509,8 @@ per adapter; nothing here panics, so a pack can also be called directly.</p>
   (<code>telekom/sutura#710</code>, <code>crates/sutura-exec-bigquery/tests/conformance.rs</code>) now DOES run
   <code>a_preflight_that_accepts_is_followed_by_an_answer</code>'s estimate check against it - but over a
   CANNED transport, never a live endpoint, so a real <code>BigQuery</code> project silently answering
-  <code>None</code> would still pass. Every other bound adapter declares <code>false</code> and always answers
-  <code>None</code>.</li>
+  <code>None</code> would still pass. Every other bound adapter declares <code>false</code> and never answers
+  <code>Some</code>.</li>
 </ul>
 <h3 id="enum-stage"><code>enum Stage</code><a class="headerlink" href="#enum-stage" title="Permanent link">&para;</a></h3>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">Stage</span><span class="o">&lt;</span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">L</span><span class="p">,</span><span class="w"> </span><span class="n">C</span><span class="o">&gt;</span>
