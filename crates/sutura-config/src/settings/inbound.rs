@@ -51,6 +51,14 @@ pub(super) fn parse_inbound(written: &RawInbound) -> Result<InboundIdentity, Set
         .map_err(|cause| SettingsError::InboundValue { cause })?;
     match mode {
         "behind-gateway" => {
+            for (present, key) in [
+                (written.resource.is_some(), ResourceIdentifier::KEY),
+                (written.authorization_server.is_some(), IssuerUrl::KEY),
+                (written.token_type.is_some(), TokenType::KEY),
+                (written.accept_any_token_type, "security.inbound.accept_any_token_type"),
+            ] {
+                read_only_in(present, key, "direct")?;
+            }
             read_only_in(written.audience.is_some(), TokenAudience::KEY, "direct")?;
             read_only_in(written.extra_scope_claims.is_some(), ExtraScopeClaims::KEY, "direct")?;
             read_only_in(written.token_header.is_some(), ProofHeader::TOKEN_HEADER_KEY, "direct")?;
@@ -144,6 +152,24 @@ fn direct_resource(written: &RawInbound, mode: &str) -> Result<ResourceIdentifie
     read_only_in(written.granted_scopes.is_some(), GrantedScopes::KEY, "behind-gateway")?;
     // An access token is reused across requests by design, so single use is not offered here.
     read_only_in(written.transit_single_use, TransitProof::SINGLE_USE_KEY, "behind-gateway")?;
+    for (present, key) in [
+        (written.transit_header.is_some(), ProofHeader::KEY),
+        (written.transit_issuer.is_some(), "security.inbound.transit_issuer"),
+        (written.transit_audience.is_some(), "security.inbound.transit_audience"),
+        (written.transit_request_path_prefix.is_some(), RequestPathPrefix::KEY),
+        (
+            written.transit_audience_absent_because.is_some(),
+            TransitBinding::AUDIENCE_ABSENT_BECAUSE_KEY,
+        ),
+        (written.transit_token_type.is_some(), "security.inbound.transit_token_type"),
+        (written.transit_max_lifetime_seconds.is_some(), ProofLifetime::KEY),
+        (
+            written.accept_long_transit_lifetime,
+            "security.inbound.accept_long_transit_lifetime",
+        ),
+    ] {
+        read_only_in(present, key, "behind-gateway")?;
+    }
     let value = |cause| SettingsError::InboundValue { cause };
     let mut resource =
         ResourceIdentifier::parse(required(written.resource.as_deref(), ResourceIdentifier::KEY, mode)?).map_err(value)?;
