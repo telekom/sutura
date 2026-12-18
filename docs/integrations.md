@@ -55,7 +55,7 @@ The catalogs are a list under `catalogs:`. Every entry has these keys:
 | `refresh_seconds`       | integer | 900             | `sutura serve` reads all entries again at the shortest of these. `0` is refused                                                                                     |
 | `max_definitions_bytes` | integer | 1048576 (1 MiB) | The authored byte bound every catalog kind assembles its definitions under (`github.com/telekom/sutura#2071`). `0` or above 16 MiB (`16777216`) is refused at parse |
 
-All entries must have the same `version`. A key that sutura does not know is an error. So is a key that the `kind` does not read: sutura refuses it at startup and names the key and the kind, for example `endpoint` on a `markdown` entry or `owners` on a `cube` entry, instead of ignoring it.
+All entries must have the same `version`. A key that sutura does not know is an error. Some keys that only certain kinds read are refused on the other kinds, instead of being ignored: the reader keys `endpoint`, `token_file`, `deadline_seconds` and `max_response_bytes` on `markdown`, `okf`, `datacontract` and `rdbms`; `metric_property` on every kind except `datahub` and `entropy`; and the DataHub-only keys, `owners` among them, on every kind except `datahub`. For the reader keys and `metric_property` the message names the key and the kind that was written. For a DataHub-only key it names the key and the kind that reads it. `data_dir` is not one of these keys: it is required, and no catalog reads it.
 
 ## Data systems
 
