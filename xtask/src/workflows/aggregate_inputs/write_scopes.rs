@@ -4,7 +4,7 @@
 //! hold one, both on purpose: `crap-comment` posts a comment and `cancel-on-fast-gate-failure` cancels a
 //! run. Prose said for a while that the first was the only one, which stopped being true when the second
 //! was added. This keeps the list exact in both directions: a new write scope, a `write-all`, a
-//! workflow-level grant, or a listed job that lost its scope is a refusal that names it.
+//! workflow-level grant, a quoted `write`, or a listed job that lost its scope is a refusal that names it.
 //!
 //! **Limit:** this reads `ci.yml` only. The write scopes of other workflows, and whether a pull request
 //! can start them, are argued in `docs/crap.md` and held by review.
@@ -14,38 +14,45 @@ use crate::workflows::step;
 /// (job, scope), sorted.
 const WRITERS: [(&str, &str); 2] = [("cancel-on-fast-gate-failure", "actions"), ("crap-comment", "pull-requests")];
 
-/// The value of a `scope: value` line, without its comment.
+/// The value of a `scope: value` line, without its comment or its quotes.
 fn entry(line: &str) -> Option<(&str, &str)> {
     let (scope, value) = line.split('#').next()?.split_once(':')?;
-    Some((scope.trim(), value.trim()))
+    Some((scope.trim().trim_matches(['\'', '"']), value.trim().trim_matches(['\'', '"'])))
+}
+
+/// What a `permissions:` header and the indented lines under it grant as `write`: the scopes written
+/// out, and `*` for a one-line `permissions: write-all` or `{ contents: write }`.
+fn grants<'a>(header: &str, body: impl Iterator<Item = &'a str>, indent: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if entry(header).is_some_and(|(_, value)| value.contains("write")) {
+        found.push(String::from("*"));
+    }
+    for (scope, value) in body
+        .take_while(|line| line.trim().is_empty() || line.starts_with(indent))
+        .filter_map(entry)
+    {
+        if value.starts_with("write") {
+            found.push(String::from(scope));
+        }
+    }
+    found
 }
 
 /// Every (job, scope) holding `write`, `write-all` as the scope `*`, and the workflow-level grants as `-`.
 fn holders(ci: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for (scope, value) in step::keyed_block(ci, "", "permissions")
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(entry)
-    {
-        if value.starts_with("write") {
-            found.push((String::from("-"), String::from(scope)));
+    let mut top = ci.lines().skip_while(|line| !line.starts_with("permissions:"));
+    if let Some(header) = top.next() {
+        for scope in grants(header, top, "  ") {
+            found.push((String::from("-"), scope));
         }
     }
     for (_, job) in super::job_ids(ci) {
         let lines = step::job(ci, &job).unwrap_or_default();
         let mut block = lines.into_iter().skip_while(|line| !line.starts_with("    permissions:"));
         let Some(header) = block.next() else { continue };
-        if header.split('#').next().unwrap_or_default().contains("write") {
-            found.push((job.clone(), String::from("*")));
-        }
-        for (scope, value) in block
-            .take_while(|line| line.trim().is_empty() || line.starts_with("      "))
-            .filter_map(entry)
-        {
-            if value.starts_with("write") {
-                found.push((job.clone(), String::from(scope)));
-            }
+        for scope in grants(header, block, "      ") {
+            found.push((job.clone(), scope));
         }
     }
     found.sort();
@@ -112,5 +119,42 @@ mod tests {
             "permissions:\n  contents: read\n  packages: write\n",
         ));
         refused(&swap("  classify:\n", "  classify:\n    permissions: write-all\n"));
+    }
+
+    #[test]
+    fn every_spelling_of_a_workflow_level_or_quoted_grant_is_refused() {
+        let ci = committed();
+        let swap = |before: &str, after: &str| {
+            assert_eq!(ci.matches(before).count(), 1, "{before}");
+            ci.replacen(before, after, 1)
+        };
+        refused(&swap(
+            "permissions:\n  contents: read\n",
+            "permissions: write-all\n  contents: read\n",
+        ));
+        refused(&swap(
+            "permissions:\n  contents: read\n",
+            "permissions: # grants\n  contents: read\n  packages: write\n",
+        ));
+        refused(&swap(
+            "permissions:\n  contents: read\n",
+            "permissions:\n  contents: read\n  packages: 'write'\n",
+        ));
+        refused(&swap(
+            "permissions:\n  contents: read\n",
+            "permissions:\n  contents: read\n  \"packages\": \"write\"\n",
+        ));
+        refused(&swap(
+            "      actions: write # cancel this run\n",
+            "      actions: write # cancel this run\n      contents: 'write'\n",
+        ));
+        refused(&swap(
+            "permissions:\n  contents: read\n",
+            "permissions: { contents: write }\n",
+        ));
+        refused(&swap(
+            "  classify:\n",
+            "  classify:\n    permissions: # grants\n      contents: \"write\"\n",
+        ));
     }
 }
