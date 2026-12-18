@@ -11,7 +11,7 @@ use sutura_domain::measure::{AggregatedColumn, Measure, Term};
 use sutura_domain::model::{Aggregate, ColumnName, Grain, MetricName, ModelName, SourceName, TableName};
 use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
 
-use super::{CompositionError, assemble_weighted_bounded};
+use crate::assemble::{CompositionError, assemble_weighted_bounded};
 
 fn column(raw: &str) -> ColumnName {
     ColumnName::parse(raw).expect("a test column is a name")

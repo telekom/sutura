@@ -453,6 +453,11 @@ type Precedented<T> = (CatalogPrecedence, SourceName, T);
 /// equal weight on an actual collision refuses, naming both sources. Names that differ only in ASCII
 /// case are one metric here, because [`Definitions::assemble_bounded`] refuses such a pair; the
 /// collision names the later spelling.
+///
+/// **The limit:** a dropped twin's glossary entries, caveats and worked examples still name its own
+/// spelling, which no longer resolves, so [`Knowledge::assemble`] refuses the composition without
+/// naming a source. An exact twin's notes resolve against the winner, so this is the one place a
+/// folded twin is treated less gracefully. It fails closed and nothing is served.
 fn resolve_metrics(
     contributions: &[Contributor<'_>],
     winners: &mut BTreeSet<SourceName>,
@@ -467,9 +472,10 @@ fn resolve_metrics(
                 None => {
                     by_name.insert(folded, (contribution.precedence, contribution.name.clone(), metric.clone()));
                 }
-                Some((weight, dropped, _)) if contribution.precedence > *weight => {
+                Some((weight, dropped, loser)) if contribution.precedence > *weight => {
                     tracing::info!(
                         metric = %name,
+                        dropped_metric = %loser.name(),
                         winner = %contribution.name,
                         dropped = %dropped,
                         "mixed-catalog precedence override"
@@ -480,6 +486,7 @@ fn resolve_metrics(
                 Some((weight, existing, _)) if contribution.precedence < *weight => {
                     tracing::info!(
                         metric = %name,
+                        dropped_metric = %name,
                         winner = %existing,
                         dropped = %contribution.name,
                         "mixed-catalog precedence override"
@@ -571,6 +578,3 @@ where
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod folded_metrics;
