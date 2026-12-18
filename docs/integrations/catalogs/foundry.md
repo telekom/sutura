@@ -30,18 +30,18 @@ become a query credential.
 This catalog reads the [settings that every catalog has](../../integrations.md#catalog-settings)
 and these keys. It does not read `dir` or `data_dir`.
 
-| Key                                             | Type    | Default                       | Meaning                                                                                                      |
-| ----------------------------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `endpoint`                                      | string  | required                      | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`. |
-| `foundry.ontology`                              | string  | required                      | The API name or the resource identifier of the ontology                                                      |
-| `token_file`                                    | path    | one of the two                | A file that holds a Foundry bearer token. sutura reads it once at startup.                                   |
-| `foundry.client_credentials.client_id`          | string  | one of the two                | The OAuth 2.0 client of this deployment                                                                      |
-| `foundry.client_credentials.client_secret_file` | path    | required with `client_id`     | A file that holds the client secret. sutura reads it once at startup.                                        |
-| `foundry.client_credentials.scopes`             | list    | none                          | The scopes to ask for, for example `api:ontologies-read`                                                     |
-| `foundry.client_credentials.token_path`         | string  | `/multipass/api/oauth2/token` | The path of the token endpoint on `endpoint`. A host is refused.                                             |
-| `foundry.exclude_object_types`                  | list    | `["com.palantir.system.*"]`   | Object types to leave out: an exact API name, or a prefix ending in `.*`. `[]` leaves nothing out.           |
-| `deadline_seconds`                              | integer | `30`                          | One budget for all requests and token mints; `0` is refused.                                                 |
-| `max_response_bytes`                            | integer | `8388608`                     | The size limit for one response. `0` is refused.                                                             |
+| Key                                             | Type    | Default                       | Meaning                                                                                                                                     |
+| ----------------------------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`                                      | string  | required                      | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`.                                |
+| `foundry.ontology`                              | string  | required                      | The API name or the resource identifier of the ontology                                                                                     |
+| `token_file`                                    | path    | one of the two                | An absolute path to a file that holds a Foundry bearer token. A relative path or a blank value is refused. sutura reads it once at startup. |
+| `foundry.client_credentials.client_id`          | string  | one of the two                | The OAuth 2.0 client of this deployment                                                                                                     |
+| `foundry.client_credentials.client_secret_file` | path    | required with `client_id`     | A file that holds the client secret. sutura reads it once at startup.                                                                       |
+| `foundry.client_credentials.scopes`             | list    | none                          | The scopes to ask for, for example `api:ontologies-read`                                                                                    |
+| `foundry.client_credentials.token_path`         | string  | `/multipass/api/oauth2/token` | The path of the token endpoint on `endpoint`. A host is refused.                                                                            |
+| `foundry.exclude_object_types`                  | list    | `["com.palantir.system.*"]`   | Object types to leave out: an exact API name, or a prefix ending in `.*`. `[]` leaves nothing out.                                          |
+| `deadline_seconds`                              | integer | `30`                          | One budget for all requests and token mints; `0` is refused.                                                                                |
+| `max_response_bytes`                            | integer | `8388608`                     | The size limit for one response. `0` is refused.                                                                                            |
 
 Write `token_file` or `foundry.client_credentials`, not both. With client credentials, sutura gets
 a new token before the old one expires, so a catalog refresh does not fail after one hour.

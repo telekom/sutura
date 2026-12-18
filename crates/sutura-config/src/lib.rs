@@ -37,10 +37,11 @@
 //! # Per-caller source access is built and unproven
 //!
 //! sutura has a request context and a credential broker now, and a deployment that declares
-//! `security.inbound` establishes who is asking. A published build links `BigQuery`, whose declared
-//! per-subject map can carry that caller's assertion to the source; no served run has proven the
-//! exchange. Other sources use the identity declared for that source. `AGENTS.md` records which
-//! half is mechanised.
+//! `security.inbound` establishes who is asking. A published build links `BigQuery`, which can carry
+//! that caller's verified assertion to its declared pool; no served run has proven the exchange.
+//! `ClickHouse`, `Cube`, `Node`, `Foundry` and `Oracle` can be declared to run a question as the caller,
+//! and any source declared with a shared identity uses that identity. `AGENTS.md` records which half is
+//! mechanised.
 //!
 //! That is a property of the runtime, so it is a property of every deployment this crate
 //! configures. An [`AccessToken`] authenticates *the deployment*: a caller
@@ -48,8 +49,8 @@
 //! say which caller, it cannot be scoped to a subset of the catalog, it does not reach the data
 //! system, and every query still runs with whatever access the process already had.
 //! [`SecuritySettings::describes_identity`](security::SecuritySettings::describes_identity) is the
-//! function that answers this, it always answers `false`, and the startup log prints that answer
-//! on every boot so an operator cannot deploy this believing otherwise.
+//! function that answers this, it answers `false` while `security.inbound` is absent, and the startup
+//! log prints that answer on every boot so an operator cannot deploy this believing otherwise.
 //!
 //! Rate limiting is not authentication either - see [`limits`] for what it does and does not buy.
 //!
@@ -168,7 +169,7 @@ pub use crate::settings::{
     environment_from_process,
 };
 pub use crate::sources::placement::{
-    BillingProject, DatasetId, HostName, InvalidHostName, InvalidOracleServiceName, InvalidResourceName, InvalidSocketDirectory,
+    BillingProject, HostName, InvalidHostName, InvalidOracleServiceName, InvalidResourceName, InvalidSocketDirectory,
     OracleServiceName, PostgresDial, SocketDirectory, SourcePlacement,
 };
 pub use crate::sources::{

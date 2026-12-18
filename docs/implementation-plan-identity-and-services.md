@@ -142,8 +142,9 @@ the time would have been a guess; `Minted::Refused` carries a source rather than
 
 **What this unblocks, and what it does not.** Every row that needed a credential *type* to key on is
 unblocked. The published BigQuery adapter now declares `PerSubjectCredential` and carries
-`Presented::SubjectToken` through the declared per-subject account map; the other adapters still
-declare `NoPlaceForASubject`. The two-subject BigQuery cell is written and wired in CI, but no run
+`Presented::SubjectToken` as the caller's own verified assertion; the ClickHouse, Cube, Node,
+Foundry and Oracle adapters declare `PerSubjectCredential` as well, and the Postgres, DuckDB and
+files adapters declare `NoPlaceForASubject`. The two-subject BigQuery cell is written and wired in CI, but no run
 has been observed, so source execution as each subject remains unproven
 ([identity venues](where-identity-is-proven.md)).
 

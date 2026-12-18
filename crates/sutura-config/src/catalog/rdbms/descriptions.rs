@@ -3,6 +3,7 @@
 use sutura_domain::model::{ColumnName, QualifiedTable, SourceName};
 
 use super::{CatalogConnection, InvalidRdbmsCatalog, LiveRowPredicate, non_zero};
+use crate::catalog::InvalidCatalogSettings;
 use crate::raw::{RawCatalogConnection, RawLiveRowPredicate, RawTablePredicate};
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
@@ -392,35 +393,43 @@ impl DescriptionPredicate {
 
 /// Checks the complete graph after all names have been parsed. A repeated path is a cycle;
 /// a catalog referenced as prose does not become a structural contributor by this check.
-pub(crate) fn check_references(entries: &[super::super::CatalogSettings]) -> Result<(), InvalidRdbmsCatalog> {
+///
+/// A refusal names the entry whose `descriptions_from` held the reference the walk could not
+/// follow: an unknown name, a catalog of another kind or a cycle. For a nested reference that is the
+/// intermediate catalog, not the one the walk started from. On an acyclic graph that is only too
+/// deep (32 catalogs) or too wide (256 expanded), no single reference is faulty; the entry named is
+/// the one whose reference crossed the bound, and the whole chain is what to shorten.
+pub(crate) fn check_references(entries: &[super::super::CatalogSettings]) -> Result<(), InvalidCatalogSettings> {
     fn visit(
         entries: &[super::super::CatalogSettings],
+        referrer: &SourceName,
         name: &SourceName,
         path: &mut Vec<SourceName>,
         expanded: &mut usize,
-    ) -> Result<(), InvalidRdbmsCatalog> {
+    ) -> Result<(), InvalidCatalogSettings> {
+        let refuse = || InvalidCatalogSettings::Rdbms {
+            name: referrer.clone(),
+            cause: invalid(InvalidDescriptionSource::Reference),
+        };
         if path.len() >= 32 || path.contains(name) {
-            return Err(invalid(InvalidDescriptionSource::Reference));
+            return Err(refuse());
         }
         *expanded = expanded.saturating_add(1);
         if *expanded > 256 {
-            return Err(invalid(InvalidDescriptionSource::Reference));
+            return Err(refuse());
         }
-        let entry = entries
-            .iter()
-            .find(|entry| entry.name() == name)
-            .ok_or_else(|| invalid(InvalidDescriptionSource::Reference))?;
+        let entry = entries.iter().find(|entry| entry.name() == name).ok_or_else(refuse)?;
         if !matches!(
             entry.kind(),
             super::super::CatalogKind::Rdbms | super::super::CatalogKind::Datahub
         ) {
-            return Err(invalid(InvalidDescriptionSource::Reference));
+            return Err(refuse());
         }
         path.push(name.clone());
         if let Some(rdbms) = entry.rdbms() {
             for source in rdbms.descriptions_from() {
-                if let DescriptionSource::Catalog(name) = source {
-                    visit(entries, name, path, expanded)?;
+                if let DescriptionSource::Catalog(next) = source {
+                    visit(entries, name, next, path, expanded)?;
                 }
             }
         }
@@ -432,7 +441,7 @@ pub(crate) fn check_references(entries: &[super::super::CatalogSettings]) -> Res
             let mut expanded = 0;
             for source in rdbms.descriptions_from() {
                 if let DescriptionSource::Catalog(name) = source {
-                    visit(entries, name, &mut vec![entry.name().clone()], &mut expanded)?;
+                    visit(entries, entry.name(), name, &mut vec![entry.name().clone()], &mut expanded)?;
                 }
             }
         }

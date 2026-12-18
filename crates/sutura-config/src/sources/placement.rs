@@ -52,27 +52,10 @@ use super::transport::SourceTransport;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BillingProject(String);
 
-/// A `BigQuery` dataset id: the middle part of the `project.dataset.table` path a model names.
-///
-/// **No `sources:` key reads it.** A source declares no default dataset - a `dataset` key is refused
-/// at load - and every model names its table in full, so the dataset travels inside the table path
-/// that `sutura-domain` parses and not beside the SQL. Nothing but this module's tests constructs a
-/// `DatasetId` today; the type the adapter writes into a request is
-/// `sutura_exec_bigquery::transport::DatasetId`.
-///
-/// `parse` accepts `[A-Za-z0-9_]`, 1 to 1024 characters. Unlike [`BillingProject`] this one does not
-/// reach a URL path, so the constraint is not an escaping argument: it is that a dataset id which is
-/// not an identifier is worth refusing when it is parsed rather than on the first question. Case is
-/// PRESERVED, because a dataset id is case-sensitive and folding it here would turn a name that
-/// works into a dataset that does not exist.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DatasetId(String);
-
 /// Why a declared name for a cloud resource was not usable.
 ///
-/// One type for both newtypes above, with the offending key named by the caller rather than by the
-/// variant: the shapes differ and the *reasons* do not, so two near-identical enums would be two
-/// places to keep one set of sentences.
+/// The offending key is named by the caller rather than by the variant, so one set of sentences
+/// serves every declared cloud resource name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidResourceName {
     /// Nothing was written, or only whitespace was.
@@ -96,9 +79,6 @@ pub enum InvalidResourceName {
 /// What a project id may be built from, quoted in a refusal so the message is actionable.
 const PROJECT_ACCEPTED: &str = "a project id is 6 to 30 characters of lowercase letters, digits and \
                                 hyphens, starting with a letter and not ending with a hyphen";
-
-/// What a dataset id may be built from.
-const DATASET_ACCEPTED: &str = "a dataset id is 1 to 1024 characters of letters, digits and underscores";
 
 impl BillingProject {
     /// The shortest and longest a project id may be.
@@ -145,42 +125,6 @@ impl BillingProject {
                 position: "the last",
                 accepted: PROJECT_ACCEPTED,
             });
-        }
-        Ok(Self(String::from(trimmed)))
-    }
-
-    /// The id, for building a request.
-    #[inline]
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl DatasetId {
-    const MOST: usize = 1024;
-
-    /// Parses a declared dataset id.
-    pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidResourceName> {
-        let trimmed = raw.as_ref().trim();
-        if trimmed.is_empty() {
-            return Err(InvalidResourceName::Empty);
-        }
-        let length = trimmed.chars().count();
-        if length > Self::MOST {
-            return Err(InvalidResourceName::Length {
-                found: length,
-                least: 1,
-                most: Self::MOST,
-            });
-        }
-        for (at, character) in trimmed.chars().enumerate() {
-            if !matches!(character, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_') {
-                return Err(InvalidResourceName::Character {
-                    at,
-                    accepted: DATASET_ACCEPTED,
-                });
-            }
         }
         Ok(Self(String::from(trimmed)))
     }
@@ -668,8 +612,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        BillingProject, DatasetId, HostName, InvalidHostName, InvalidResourceName, InvalidSocketDirectory, SocketDirectory,
-        SourcePlacement,
+        BillingProject, HostName, InvalidHostName, InvalidResourceName, InvalidSocketDirectory, SocketDirectory, SourcePlacement,
     };
     use crate::sources::SourceKind;
 
@@ -795,30 +738,6 @@ mod tests {
             BillingProject::parse("abcde").expect_err("five is too short"),
             InvalidResourceName::Length { found: 5, .. }
         ));
-    }
-
-    #[test]
-    fn a_dataset_id_keeps_its_case_because_a_dataset_id_is_case_sensitive() {
-        // Folding here would turn a working declaration into a dataset that does not exist, which is
-        // the one normalisation this workspace's "sanitize then validate" habit must NOT do.
-        assert_eq!(
-            DatasetId::parse("Analytics_Prod")
-                .expect("mixed case is a dataset id")
-                .as_str(),
-            "Analytics_Prod"
-        );
-        // A hyphen is legal in a project id and not in a dataset id, which is why the two newtypes
-        // are not one.
-        assert!(matches!(
-            DatasetId::parse("analytics-prod"),
-            Err(InvalidResourceName::Character { .. })
-        ));
-        assert_eq!(
-            BillingProject::parse("analytics-prod")
-                .expect("a hyphen IS in a project id")
-                .as_str(),
-            "analytics-prod"
-        );
     }
 
     #[test]

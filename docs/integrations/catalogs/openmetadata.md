@@ -21,12 +21,12 @@ supplies models, column types, descriptions and joins.
 This catalog reads the [settings that every catalog has](../../integrations.md#catalog-settings)
 and these keys. It requires `dir` and `data_dir`, but does not read them.
 
-| Key                  | Type    | Default   | Meaning                                                                                                      |
-| -------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------ |
-| `endpoint`           | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`. |
-| `token_file`         | path    | required  | A file that holds an OpenMetadata bearer token. sutura reads it once at startup.                             |
-| `deadline_seconds`   | integer | `30`      | One time limit for both requests of one catalog read. `0` is refused.                                        |
-| `max_response_bytes` | integer | `8388608` | The size limit for one response. `0` is refused.                                                             |
+| Key                  | Type    | Default   | Meaning                                                                                                                                           |
+| -------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`           | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`.                                      |
+| `token_file`         | path    | required  | An absolute path to a file that holds an OpenMetadata bearer token. A relative path or a blank value is refused. sutura reads it once at startup. |
+| `deadline_seconds`   | integer | `30`      | One time limit for both requests of one catalog read. `0` is refused.                                                                             |
+| `max_response_bytes` | integer | `8388608` | The size limit for one response. `0` is refused.                                                                                                  |
 
 `sutura serve` reads all catalog entries again at the shortest `refresh_seconds` among them. The default is 900, and `0` is refused. See [Serving](../../serving.md).
 

@@ -49,13 +49,13 @@ The catalogs are a list under `catalogs:`. Every entry has these keys:
 | ----------------------- | ------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                  | string  | required        | The name of the entry                                                                                                                                               |
 | `kind`                  | string  | `markdown`      | The catalog kind                                                                                                                                                    |
-| `dir`                   | path    | required        | The directory that a file catalog reads. Optional for `rdbms`, `entropy` and `foundry`                                                                              |
-| `data_dir`              | path    | required        | Required, and not read by any catalog. Optional for `rdbms`, `entropy` and `foundry`                                                                                |
+| `dir`                   | path    | required        | The directory that a file catalog reads. Optional for `rdbms` and `foundry`. `entropy` refuses it                                                                   |
+| `data_dir`              | path    | required        | Required, and not read by any catalog. Optional for `rdbms` and `foundry`. `entropy` refuses it                                                                     |
 | `version`               | string  | required        | The label of the snapshot, for example a commit ID. Up to 128 characters                                                                                            |
 | `refresh_seconds`       | integer | 900             | `sutura serve` reads all entries again at the shortest of these. `0` is refused                                                                                     |
 | `max_definitions_bytes` | integer | 1048576 (1 MiB) | The authored byte bound every catalog kind assembles its definitions under (`github.com/telekom/sutura#2071`). `0` or above 16 MiB (`16777216`) is refused at parse |
 
-All entries must have the same `version`. A key that sutura does not know is an error.
+All entries must have the same `version`. A key that sutura does not know is an error. Some keys that only certain kinds read are refused on the other kinds, instead of being ignored: the reader keys `endpoint`, `token_file`, `deadline_seconds` and `max_response_bytes` on `markdown`, `okf`, `datacontract` and `rdbms`; `metric_property` on every kind except `datahub` and `entropy`; and the DataHub-only keys, `owners` among them, on every kind except `datahub`. For the reader keys and `metric_property` the message names the key and the kind that was written. For a DataHub-only key it names the key and the kind that reads it.
 
 ## Data systems
 

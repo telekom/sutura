@@ -49,13 +49,11 @@ impl FoundrySettings {
     pub(crate) fn parse(raw: Option<&RawFoundry>, token_file: Option<&str>) -> Result<Self, InvalidFoundryCatalog> {
         let raw = raw.ok_or(InvalidFoundryCatalog::Missing { key: "foundry" })?;
         let ontology = written(raw.ontology.as_deref()).ok_or(InvalidFoundryCatalog::Missing { key: "foundry.ontology" })?;
-        let token_file = written(token_file);
+        let token_file = token_file.map(absolute_token_file).transpose()?;
         let auth = match (token_file, raw.client_credentials.as_ref()) {
             (Some(_), Some(_)) => return Err(InvalidFoundryCatalog::TwoAuths),
             (None, None) => return Err(InvalidFoundryCatalog::NoAuth),
-            (Some(token_file), None) => FoundryAuth::Token {
-                token_file: PathBuf::from(token_file),
-            },
+            (Some(token_file), None) => FoundryAuth::Token { token_file },
             (None, Some(grant)) => FoundryAuth::ClientCredentials(
                 ClientCredentialsSettings::parse(grant, "foundry.client_credentials")
                     .map_err(InvalidFoundryCatalog::ClientCredentials)?,
@@ -112,6 +110,12 @@ impl FoundrySettings {
 pub enum InvalidFoundryCatalog {
     #[error("`{key}` is required for catalog.kind: foundry, and is empty or absent")]
     Missing { key: &'static str },
+    /// `token_file` was written but blank, which would read as unwritten beside a grant.
+    #[error("`token_file` is blank - write an absolute path, or remove it")]
+    BlankTokenFile,
+    /// A path resolved against wherever the process happens to start is a different file on every host.
+    #[error("`token_file` is `{path}`, which is not an absolute path")]
+    RelativeTokenFile { path: String },
     #[error("catalog.kind: foundry needs one of `token_file` or `foundry.client_credentials`, and neither is written")]
     NoAuth,
     #[error("catalog.kind: foundry takes one of `token_file` or `foundry.client_credentials`, and both are written")]
@@ -120,6 +124,19 @@ pub enum InvalidFoundryCatalog {
     ClientCredentials(#[source] InvalidClientCredentials),
     #[error("`foundry.exclude_object_types` holds {value:?}, which is neither an exact API name nor a prefix ending in `.*`")]
     ExcludeObjectTypes { value: String },
+}
+
+fn absolute_token_file(raw: &str) -> Result<PathBuf, InvalidFoundryCatalog> {
+    let Some(text) = written(Some(raw)) else {
+        return Err(InvalidFoundryCatalog::BlankTokenFile);
+    };
+    let path = PathBuf::from(text);
+    if path.is_relative() {
+        return Err(InvalidFoundryCatalog::RelativeTokenFile {
+            path: String::from(text),
+        });
+    }
+    Ok(path)
 }
 
 fn written(raw: Option<&str>) -> Option<&str> {

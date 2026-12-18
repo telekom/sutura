@@ -29,10 +29,7 @@ impl Catalogs {
             }
         }
         if let Some(first) = entries.first() {
-            rdbms::descriptions::check_references(&entries).map_err(|cause| InvalidCatalogSettings::Rdbms {
-                name: first.name().clone(),
-                cause,
-            })?;
+            rdbms::descriptions::check_references(&entries)?;
             let first_kind = first.kind();
             if entries.iter().all(|entry| entry.kind() == first_kind)
                 && let Some(overridden) = entries

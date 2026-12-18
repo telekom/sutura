@@ -60,6 +60,7 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
         if kind != CatalogKind::Entropy {
             refuse_entropy_keys(&settings, raw_catalog)?;
         }
+        refuse_reader_keys(&settings, raw_catalog, kind)?;
         if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Datahub | CatalogKind::Entropy) && raw_catalog.audience.is_some() {
             return Err(SettingsError::Catalog {
                 cause: InvalidCatalogSettings::AudienceOnOtherKind {
@@ -136,9 +137,9 @@ pub(super) fn parse_catalogs(raw: &RawSettings, sources: &SourceRegistry) -> Res
                 CatalogKind::Datahub => datahub_settings(settings, raw_catalog, sources)?,
                 CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi => {
                     let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
-                    let token_file = raw_catalog.token_file.clone().unwrap_or_default();
+                    let token_file = token_file_path(settings.name(), raw_catalog)?;
                     settings
-                        .with_http_reader(endpoint, PathBuf::from(token_file))
+                        .with_http_reader(endpoint, token_file)
                         .map_err(|cause| SettingsError::Catalog { cause })?
                         .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
                 }
@@ -205,7 +206,7 @@ fn datahub_settings(
         });
     }
     let endpoint = raw_catalog.endpoint.clone().unwrap_or_default();
-    let token_file = raw_catalog.token_file.clone().unwrap_or_default();
+    let token_file = token_file_path(settings.name(), raw_catalog)?;
     let metric_property = raw_catalog.metric_property.clone().unwrap_or_default();
     let platforms = parse_platforms(settings.name(), raw_catalog, sources)?;
     let platform_instances = parse_platform_instances(settings.name(), raw_catalog, sources)?;
@@ -243,12 +244,12 @@ fn datahub_settings(
     let view_facets = parse_view_facet_policy(settings.name(), raw_catalog)?;
     let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
     Ok(settings
-        .with_datahub_reader(endpoint, PathBuf::from(token_file), metric_property)
+        .with_datahub_reader(endpoint, token_file, metric_property)
         .map_err(|cause| SettingsError::Catalog { cause })?
         // Absent means the reader's own recommended default - neither field is
         // refused here for being absent, only (downstream, in the composition root)
         // for being an unusable bound if the deployment WROTE a zero.
-        .with_datahub_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
+        .with_read_bounds(raw_catalog.deadline_seconds, raw_catalog.max_response_bytes)
         .with_datahub_platforms(platforms)
         .with_datahub_platform_instances(platform_instances)
         .with_datahub_database_sources(database_sources)
@@ -565,6 +566,7 @@ fn refuse_datahub_only_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
         ("exclude_domains", raw.exclude_domains.is_some()),
         ("tags", raw.tags.is_some()),
         ("exclude_tags", raw.exclude_tags.is_some()),
+        ("owners", raw.owners.is_some()),
         ("serve_domains", raw.serve_domains.is_some()),
         ("incidents", raw.incidents.is_some()),
         ("lineage", raw.lineage.is_some()),
@@ -746,6 +748,51 @@ fn parse_tag_urns(name: &SourceName, key: &'static str, written: Option<&[String
             })
         })
         .collect()
+}
+
+/// A reader entry's `token_file`: absent or blank reads as empty, which the reader's constructor
+/// refuses as missing, and a relative path is refused here - a file named against wherever the
+/// process happens to start is a different file on every host.
+fn token_file_path(name: &SourceName, raw: &RawCatalog) -> Result<PathBuf, SettingsError> {
+    let path = PathBuf::from(raw.token_file.as_deref().map_or_default(str::trim));
+    if path.is_relative() && !path.as_os_str().is_empty() {
+        return Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::RelativeTokenFile {
+                name: name.clone(),
+                path: path.display().to_string(),
+            },
+        });
+    }
+    Ok(path)
+}
+
+/// Refuses a key a catalog of this kind never reads: the keys of the readers that dial a service
+/// on a kind that does not dial one, and `metric_property` on a kind that holds no metric
+/// document property. `deny_unknown_fields` cannot catch these - the raw shape knows every key.
+/// `token_file` on `entropy` is refused by its own parse, so it is not repeated here.
+fn refuse_reader_keys(settings: &CatalogSettings, raw: &RawCatalog, kind: CatalogKind) -> Result<(), SettingsError> {
+    let (dials, reads_metric_property) = match kind {
+        CatalogKind::Datahub | CatalogKind::Entropy => (true, true),
+        CatalogKind::Openmetadata | CatalogKind::Cube | CatalogKind::OpenApi | CatalogKind::Foundry => (true, false),
+        CatalogKind::Markdown | CatalogKind::Okf | CatalogKind::DataContract | CatalogKind::Rdbms => (false, false),
+    };
+    let written = [
+        ("endpoint", !dials && raw.endpoint.is_some()),
+        ("token_file", !dials && raw.token_file.is_some()),
+        ("deadline_seconds", !dials && raw.deadline_seconds.is_some()),
+        ("max_response_bytes", !dials && raw.max_response_bytes.is_some()),
+        ("metric_property", !reads_metric_property && raw.metric_property.is_some()),
+    ];
+    match written.into_iter().find(|&(_, written)| written) {
+        Some((key, _)) => Err(SettingsError::Catalog {
+            cause: InvalidCatalogSettings::KeyNotReadByKind {
+                name: settings.name().clone(),
+                key,
+                kind: kind.as_str(),
+            },
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Refuses an entropy-only key on a catalog of another kind.

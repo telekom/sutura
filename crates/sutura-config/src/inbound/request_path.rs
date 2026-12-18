@@ -58,20 +58,24 @@ impl RequestPathPrefix {
         if segments.is_empty() || segments.iter().any(|segment| segment.is_empty()) {
             return Err(InvalidInboundValue::NotARequestPathPrefix { key });
         }
+        // The position counts characters from zero in the whole trimmed value, as every other
+        // `NotPermitted` does, so it starts after the leading `/` and steps over each separator.
+        let mut segment_start = 1;
         for segment in &segments {
             if *segment == "." || *segment == ".." {
                 return Err(InvalidInboundValue::NotARequestPathPrefix { key });
             }
-            for (position, character) in segment.char_indices() {
+            for (offset, character) in segment.chars().enumerate() {
                 let permitted = character.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '_' | '~');
                 if !permitted {
                     return Err(InvalidInboundValue::NotPermitted {
                         key,
-                        position,
+                        position: segment_start + offset,
                         accepted: SEGMENT_CHARACTERS,
                     });
                 }
             }
+            segment_start += segment.chars().count() + 1;
         }
         Ok(Self(String::from(trimmed)))
     }

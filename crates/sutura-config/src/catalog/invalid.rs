@@ -60,8 +60,20 @@ pub enum InvalidCatalogSettings {
     /// configuration nobody can see, so it is refused the way `deny_unknown_fields` refuses one.
     #[error("`catalogs.{name}.{key}` is read only when `kind` is `rdbms` - remove it, or write `kind: rdbms`")]
     RdbmsKeyOnOtherKind { name: SourceName, key: &'static str },
+    /// A catalog wrote a key its kind never reads - a reader key on a kind that opens no service, or
+    /// `metric_property` on a kind with no metric document - so it would sit in the file doing nothing.
+    #[error("`catalogs.{name}.{key}` is not read when `kind` is `{kind}` - remove it")]
+    KeyNotReadByKind {
+        name: SourceName,
+        key: &'static str,
+        kind: &'static str,
+    },
+    /// A reader's `token_file` is a relative path, which resolves against the process working
+    /// directory - a different file on every host.
+    #[error("`catalogs.{name}.token_file` is `{path}`, which is not an absolute path")]
+    RelativeTokenFile { name: SourceName, path: String },
     /// A catalog of another kind wrote the `DataHub` audience key.
-    #[error("`catalogs.{name}.audience` is read only when `kind` is `datahub` or `rdbms`")]
+    #[error("`catalogs.{name}.audience` is read only when `kind` is `datahub`, `rdbms` or `entropy`")]
     AudienceOnOtherKind { name: SourceName },
     /// A `catalog.kind: foundry` entry's own keys are not usable.
     #[error("`catalogs.{name}` is `kind: foundry` and is not usable")]

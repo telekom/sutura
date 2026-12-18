@@ -99,22 +99,6 @@ pub struct RequestTimeout(Duration, Budget);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BodyLimit(NonZeroUsize);
 
-/// How long stopping may take, once stopping has been asked for.
-///
-/// Chosen against the deadline on the other side rather than as a round number. An orchestrator
-/// sends a termination signal and starts a kill timer - the usual window is thirty seconds - and a
-/// process still running when that expires is killed mid-answer, so whatever it would have done on
-/// the way out does not happen. Fifteen seconds leaves room for the exit itself.
-///
-/// It bounds the *whole* of stopping and not the connection drain alone: the drain gets the budget
-/// first, and what is left of it is what the runtime will wait for a blocking task it cannot
-/// cancel. See `sutura_runtime::Shutdown::remaining_grace`.
-///
-/// Zero is refused for the reason every bound in this module is. A zero grace period means "drop
-/// every in-flight answer immediately", which is a decision somebody would write differently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShutdownGrace(Duration);
-
 /// Why a bound is not a bound.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidBound {

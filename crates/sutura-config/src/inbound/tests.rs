@@ -366,14 +366,28 @@ fn what_each_mode_says_at_startup_states_the_unproven_source_limit() {
     assert!(behind_gateway().who_authenticated().contains("fronting component"));
     let limit = InboundIdentity::what_it_does_not_do();
     assert!(
-        limit.contains("BigQuery can carry the caller's verified assertion"),
+        limit.contains("BigQuery can carry the caller's verified assertion to its declared pool"),
         "{limit}"
     );
     assert!(limit.contains("no served run has yet shown"), "{limit}");
     assert!(
-        limit.contains("Other sources execute under their declared shared identity"),
+        limit.contains("ClickHouse, Cube, Node, Foundry and Oracle can be declared to run a question as the caller"),
         "{limit}"
     );
+    assert!(
+        limit.contains("a source declared with a shared identity executes under that declared shared identity"),
+        "{limit}"
+    );
+    assert!(!limit.contains("account map"), "{limit}");
+    assert!(
+        limit.contains("an anonymous caller is refused rather than answered as this process"),
+        "{limit}"
+    );
+    assert!(
+        behind_gateway().who_authenticated().contains("identity assertion"),
+        "the gateway mode names the assertion it verifies"
+    );
+    assert!(!behind_gateway().who_authenticated().contains("transited"));
     // The inbound mode changes who authenticates the caller, not the source's posture.
     for mode in [direct(), behind_gateway()] {
         assert!(!mode.mode().is_empty(), "each inbound mode names an authenticator");
