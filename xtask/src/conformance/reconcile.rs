@@ -328,7 +328,7 @@ impl Stray {
 /// does, and an entry excusing something that is bound after all.
 ///
 /// **The list is a PARAMETER rather than [`UNBOUND`] read directly**, and that is what keeps this
-/// function provable now that the constant is empty: every caller in the gate passes `UNBOUND`, and
+/// function provable whatever the constant holds: every caller in the gate passes `UNBOUND`, and
 /// the tests pass a list they built - so all three arms stay provoked by a test rather than by
 /// whichever exemption happened to be declared. A check whose only fixture is live data stops being
 /// a check the day that data goes away, which is the shape this repository has already paid for.

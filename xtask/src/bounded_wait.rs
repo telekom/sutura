@@ -1,4 +1,5 @@
-//! One place in the compose tier waits on a child process, and it is the docker module.
+//! One place in the compose tier waits on a container-runtime child, and it is the docker module.
+//! One declared allowance, `lsof` in `lock.rs`, is an unbounded wait on a local process.
 //!
 //! The property this gate holds is *locality*, and locality is what the bound rests on. A gate
 //! that hangs prints nothing, so it reads as a slow machine rather than as a failure, and this

@@ -338,7 +338,7 @@ pub(crate) const TASKS: &[Task] = &[
         // workspace-wide and `xtask` waits on `git` and `cargo` without a bound on purpose. So it
         // is path-scoped, and it starts GREEN.
         name: "check-bounded-wait",
-        description: "one place in the compose tier can be blocked by a child process",
+        description: "compose-tier container waits go through one bounded place; `lsof` is the declared exception",
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
             // One legitimate docker waiter and the declared lsof allowance satisfy the two
@@ -387,8 +387,9 @@ pub(crate) const TASKS: &[Task] = &[
         // was a reading of which crates carry a `tests/conformance.rs`, and deleting one left
         // `just validate` green. It shipped with ONE declared exemption, because
         // `docs/adr/0012`'s *one registration, not two* was violated as built; that entry was
-        // `postgres` and `telekom/sutura#348` deleted it by binding the adapter, so the list is
-        // empty and an exemption is now an architecture decision with nothing to hide behind.
+        // `postgres` and `telekom/sutura#348` deleted it by binding the adapter. `UNBOUND` now
+        // declares `oracle` and `cube`, each with its reason, and another entry is an
+        // architecture decision with nothing to hide behind.
         name: "check-conformance-bindings",
         description: "every registered data system is bound to the conformance packs, or declared unbound",
         kind: Kind::Hygiene(Reads::Code),
