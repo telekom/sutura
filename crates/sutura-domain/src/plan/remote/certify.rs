@@ -10,7 +10,8 @@
 //! this source. A fact leg is checked in this order: the metric's
 //! digest; the root table and the joins, each from the root or an earlier join's target; the grain
 //! and the bucket column; the range's length; the terms; the joins against the metric's surface
-//! and the calendar join; the keys and filters, each bounded before it is walked; the range's
+//! and the calendar join; the keys, the filters and the values each filter binds, each bounded
+//! before it is walked (a count, so one allowed value may still repeat up to the limit); the range's
 //! bounds; the required filters; every other filter.
 
 mod surface;
@@ -20,7 +21,7 @@ use std::collections::BTreeMap;
 use self::surface::Surface;
 use super::{LegWire, WireBucket, WireKey, WireLabel, WireTerm};
 use crate::calendar::TimeRange;
-use crate::catalog::{Definitions, DimensionValue, Metric, Model, Relationship};
+use crate::catalog::{Definitions, DimensionValue, MAX_VALUES_PER_DIMENSION, Metric, Model, Relationship};
 use crate::measure::RequiredFilter;
 use crate::model::{ColumnName, DimensionName, Grain, MetricName, QualifiedTable, RelationshipName, SourceName, TableName};
 use crate::pinned::{MetricDigest, NotAgreed, PinnedDefinitions};
@@ -38,6 +39,9 @@ pub enum LegPart {
     Keys,
     Terms,
     Filters,
+    /// The values one filter binds, at most [`MAX_VALUES_PER_DIMENSION`], the most a question may
+    /// name. It bounds the count, not duplicates: one allowed value may repeat up to the limit.
+    Values,
 }
 
 /// Why this node does not run a leg it was sent.
@@ -326,24 +330,23 @@ fn declared_filters(
         if filter.origin() == PredicateOrigin::Definition {
             return if required(filter) { Ok(()) } else { Err(undeclared()) };
         }
-        let bound: Vec<usize> = match *filter.predicate() {
-            PlanPredicate::Equals { param, .. } => vec![param],
-            PlanPredicate::In { ref params, .. } | PlanPredicate::NotIn { ref params, .. } => params.iter().copied().collect(),
+        match *filter.predicate() {
+            PlanPredicate::Equals { .. } | PlanPredicate::In { .. } | PlanPredicate::NotIn { .. } => {}
             PlanPredicate::AtOrAfter { .. }
             | PlanPredicate::Before { .. }
             | PlanPredicate::NotEquals { .. }
             | PlanPredicate::IsTrue { .. }
             | PlanPredicate::IsNotNull { .. } => return Err(undeclared()),
-        };
+        }
         let mut dimensions = surface.filterable(column, joins).peekable();
         if dimensions.peek().is_none() {
             return Err(undeclared());
         }
-        let allowed = |param: &usize, dimension: &crate::catalog::Dimension| {
-            matches!(params.get(*param), Some(ParamValue::Text(text))
+        let allowed = |param: usize, dimension: &crate::catalog::Dimension| {
+            matches!(params.get(param), Some(ParamValue::Text(text))
                 if DimensionValue::parse(text).is_ok_and(|value| dimension.permits(&value)))
         };
-        if dimensions.any(|dimension| bound.iter().all(|param| allowed(param, dimension))) {
+        if dimensions.any(|dimension| filter.predicate().bound_params().all(|param| allowed(param, dimension))) {
             Ok(())
         } else {
             Err(LegNotCertified::ValueNotAllowed {
@@ -360,8 +363,14 @@ fn filters(wire: &[PlanFilter], statement: &Statement<'_>, required: usize) -> R
         wire.len(),
         MAX_FILTERS.saturating_add(required).saturating_add(2),
     )?;
-    wire.iter()
-        .try_for_each(|filter| statement.certifies(filter.predicate().column()))
+    wire.iter().try_for_each(|filter| {
+        within(
+            LegPart::Values,
+            filter.predicate().bound_params().count(),
+            MAX_VALUES_PER_DIMENSION,
+        )?;
+        statement.certifies(filter.predicate().column())
+    })
 }
 
 /// The column this node buckets `metric` on for a leg on `source`, as the planner does: its time
