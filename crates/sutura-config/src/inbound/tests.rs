@@ -371,7 +371,7 @@ fn what_each_mode_says_at_startup_states_the_unproven_source_limit() {
     );
     assert!(limit.contains("no served run has yet shown"), "{limit}");
     assert!(
-        limit.contains("ClickHouse, Cube, Node and Foundry can be declared to run a question as the caller"),
+        limit.contains("ClickHouse, Cube, Node, Foundry and Oracle can be declared to run a question as the caller"),
         "{limit}"
     );
     assert!(
@@ -379,6 +379,10 @@ fn what_each_mode_says_at_startup_states_the_unproven_source_limit() {
         "{limit}"
     );
     assert!(!limit.contains("account map"), "{limit}");
+    assert!(
+        limit.contains("an anonymous caller is refused rather than answered as this process"),
+        "{limit}"
+    );
     assert!(
         behind_gateway().who_authenticated().contains("identity assertion"),
         "the gateway mode names the assertion it verifies"
