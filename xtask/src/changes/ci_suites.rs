@@ -687,7 +687,9 @@ mod tests {
     }
 
     // The pages in `named` that no suite claims: a suite that reads a page names it in `paths`, and that
-    // is the fix for a page found here. The manifest is never scanned: its `paths` are the claims.
+    // is the fix for a page found here. The manifest is never scanned: its `paths` are the claims. A
+    // page is accepted when ANY suite claims it, not only the suite whose entry point names it: the
+    // manifest has no command field to tie an entry point to its suite.
     fn unclaimed(named: &[(String, String)], suites: &[Suite]) -> Vec<String> {
         named
             .iter()

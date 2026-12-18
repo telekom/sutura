@@ -112,18 +112,27 @@ fn lines_with(lines: &[&str], needle: &str) -> Vec<usize> {
 }
 
 /// Is `variable` read before each `require QA`, in the release branch and in the other one? A read
-/// counts for a branch when it sits between the previous verdict and this one, or ahead of the branch.
+/// counts for the first verdict when it sits anywhere ahead of it, and for the later ones when it sits
+/// ahead of the branch or after the `else` that opens theirs.
 fn read_before_each_verdict(lines: &[&str], variable: &str) -> bool {
     let verdicts = lines_with(lines, "require QA ");
-    let branch = lines_with(lines, "if [ \"$RELEASE_PUSH\" = true ]").first().copied();
+    let Some(branch) = lines_with(lines, "if [ \"$RELEASE_PUSH\" = true ]").first().copied() else {
+        return false;
+    };
+    let Some(otherwise) = lines
+        .iter()
+        .enumerate()
+        .skip(branch)
+        .find_map(|(at, line)| (line.trim() == "else").then_some(at))
+    else {
+        return false;
+    };
     let reads = lines_with(lines, &format!("\"${variable}\""));
     !verdicts.is_empty()
-        && branch.is_some()
         && verdicts.iter().enumerate().all(|(n, verdict)| {
-            let floor = n.checked_sub(1).and_then(|previous| verdicts.get(previous));
-            reads.iter().any(|read| {
-                read < verdict && (floor.is_none_or(|floor| read > floor) || branch.is_some_and(|branch| *read < branch))
-            })
+            reads
+                .iter()
+                .any(|read| read < verdict && (n == 0 || *read < branch || *read > otherwise))
         })
 }
 
@@ -277,6 +286,20 @@ mod tests {
             &ci.replacen(release_branch, "", 1),
             "must read `ci`'s result before the QA verdict in both branches",
         );
+    }
+
+    #[test]
+    fn a_read_after_the_release_verdict_does_not_count_for_the_other_branch() {
+        let ci = committed();
+        let release_verdict = "            require QA \"$QA_RESULT\" false\n";
+        let pull_request_read = "            require ci \"$CI_RESULT\" true\n";
+        assert_eq!(ci.matches(release_verdict).count(), 1);
+        let moved = ci.replacen(pull_request_read, "", 1).replacen(
+            release_verdict,
+            &format!("{release_verdict}            require ci \"$CI_RESULT\" false\n"),
+            1,
+        );
+        refused(&moved, "must read `ci`'s result before the QA verdict in both branches");
     }
 
     #[test]

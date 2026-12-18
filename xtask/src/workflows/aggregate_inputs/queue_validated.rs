@@ -109,7 +109,9 @@ pub(super) fn check(root: &Path, ci: &str) -> Vec<String> {
 ///
 /// Limit: this reads the text of `release.yml`. It refuses a status function on a job's own `if:`, a
 /// `continue-on-error`, any `if:` on the check's job or step, and a `|| true`, `|| :` or `|| exit 0`
-/// after a command in it; another spelling of the same bypass is not seen.
+/// after a command in it. The check itself is read as code, comments stripped, and must be the line
+/// `git merge-base --is-ancestor "$SHA" origin/main || {` whose block ends in `exit 1`; another
+/// spelling of the same bypass is not seen.
 fn tag_check_holds(release: &str) -> bool {
     // A status function makes the job run, or run past a failed `needs`, whatever came first.
     let runs_regardless = |line: &str| {
@@ -139,10 +141,20 @@ fn tag_check_holds(release: &str) -> bool {
     };
     waits
         && step::job(release, "tag-on-main").is_some_and(|lines| {
-            lines
+            let code: Vec<&str> = lines
                 .iter()
-                .any(|line| line.contains("git merge-base --is-ancestor \"$SHA\" origin/main"))
-                && !lines.iter().any(|line| swallowed(line))
+                .map(|line| line.split(" #").next().unwrap_or_default().trim())
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .collect();
+            let refuses = code
+                .iter()
+                .copied()
+                .skip_while(|line| *line != "git merge-base --is-ancestor \"$SHA\" origin/main || {")
+                .skip(1)
+                .take_while(|line| *line != "}")
+                .last()
+                == Some("exit 1");
+            refuses && !code.iter().any(|line| swallowed(line))
         })
 }
 
@@ -184,7 +196,11 @@ mod tests {
              \x20 tag-on-main:\n\
              \x20   runs-on: ubuntu-latest\n\
              \x20   steps:\n\
-             \x20     - run: git merge-base --is-ancestor \"$SHA\" origin/main\n\
+             \x20     - run: |\n\
+             \x20         git merge-base --is-ancestor \"$SHA\" origin/main || {{\n\
+             \x20           echo \"::error::not on main\"\n\
+             \x20           exit 1\n\
+             \x20         }}\n\
              \n\
              \x20 gates:\n\
              \x20   needs: [tag-on-main]\n\
@@ -328,14 +344,17 @@ mod tests {
                 "  qa-plan:\n    needs: [tag-on-main]",
                 "  qa-plan:\n    needs: [tag-on-main]\n    if: ${{ failure() }}",
             ),
+            ("      - run: |\n        ", "      - if: false\n        run: |\n        "),
             (
-                "      - run: git merge-base --is-ancestor \"$SHA\" origin/main",
-                "      - if: false\n        run: git merge-base --is-ancestor \"$SHA\" origin/main",
+                "            exit 1\n          }\n",
+                "            exit 1\n          } || true\n",
             ),
+            ("            exit 1\n", "            exit 0\n"),
             (
-                "git merge-base --is-ancestor \"$SHA\" origin/main",
-                "git merge-base --is-ancestor \"$SHA\" origin/main || true",
+                "          git merge-base --is-ancestor \"$SHA\" origin/main || {\n            echo \"::error::not on main\"\n            exit 1\n          }\n",
+                "          # git merge-base --is-ancestor \"$SHA\" origin/main || {\n          #   echo \"::error::not on main\"\n          #   exit 1\n          # }\n          true\n",
             ),
+            ("origin/main || {\n", "origin/main && {\n"),
             (
                 "  tag-on-main:\n    runs-on: ubuntu-latest",
                 "  tag-on-main:\n    runs-on: ubuntu-latest\n    if: github.ref != ''",

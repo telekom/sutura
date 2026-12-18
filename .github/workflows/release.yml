@@ -86,10 +86,11 @@ env:
   BINARIES: sutura sutura-operator
 
 jobs:
-  # The tag names a commit on main. Every other job waits for this one and for nothing slower: the
-  # live QA jobs hold the BigQuery credential, so a tag on a commit nobody merged must stop before
-  # they start. `gates` is what `publish` requires for the rest; `build` and `qa-plan` read nothing it
-  # produces and run beside it.
+  # The tag names a commit on main. The jobs that exist today wait for this one and for nothing
+  # slower: the live QA jobs hold the BigQuery credential, so a tag on a commit nobody merged must
+  # stop before they start. `queue_validated` pins that for the jobs it names; nothing refuses a NEW
+  # job that does not need `tag-on-main`. `gates` is what `publish` requires for the rest; `build`
+  # and `qa-plan` read nothing it produces and run beside it.
   tag-on-main:
     runs-on: ubuntu-latest
     timeout-minutes: 10
