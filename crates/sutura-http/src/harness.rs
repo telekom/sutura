@@ -69,6 +69,10 @@ mod entropy;
 #[cfg(test)]
 mod catalog_search_log;
 
+/// A failed catalog search logs the cause chain behind it, and a correctable request logs nothing.
+#[cfg(test)]
+mod catalog_search_cause;
+
 /// Two `Sutura-Bill-To` lines are refused.
 #[cfg(test)]
 mod bill_to_repeated;

@@ -53,7 +53,10 @@ where
                         result.structured_content = Some(value);
                         Ok(result)
                     }
-                    Err(_cause) => Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal)),
+                    Err(cause) => {
+                        tracing::error!(error = %cause, "the catalog search page could not be encoded");
+                        Ok(outcome::failed(sutura_app::agent_result::AgentFailure::Internal))
+                    }
                 }
             }
             Ok(Err(cause)) => {

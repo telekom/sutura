@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use sutura_app::catalog_search::SearchError;
 use sutura_app::surface::{Adopted, ErasedCause, NotAdopted, Surface, SurfaceFailure};
 use sutura_domain::calendar::{Date, TimeRange};
 use sutura_domain::capabilities::MetadataCapabilities;
@@ -424,12 +425,19 @@ fn refuse_adoption() -> Result<Adopted, NotAdopted> {
 /// and only the second half is broken here.
 pub(crate) struct FailingSurface {
     definitions: Arc<PinnedDefinitions>,
+    search_error: fn() -> SearchError,
 }
 
 impl FailingSurface {
     pub(crate) fn new() -> Self {
+        Self::failing_search(|| SearchError::Unavailable)
+    }
+
+    /// A failing surface whose catalog search fails as `search_error` says.
+    pub(crate) fn failing_search(search_error: fn() -> SearchError) -> Self {
         Self {
             definitions: Arc::new(bundle()),
+            search_error,
         }
     }
 }
@@ -492,6 +500,19 @@ impl Surface for FailingSurface {
     run_sql_refuses_the_connection!();
 
     run_remote_leg_refuses_the_connection!();
+
+    fn search_catalog(
+        &self,
+        _context: &sutura_domain::identity::RequestContext,
+        _can_run_sql: bool,
+        _request: &sutura_domain::catalog::CatalogSearchRequest,
+        _order: sutura_app::catalog_search_merge::MergeOrder,
+        _catalogs: Option<&[String]>,
+        _after: Option<&str>,
+        _deadline: Deadline,
+    ) -> Result<sutura_app::catalog_search::FederatedPage, SearchError> {
+        Err((self.search_error)())
+    }
 
     fn spend_headroom_bytes(&self) -> Option<u64> {
         None

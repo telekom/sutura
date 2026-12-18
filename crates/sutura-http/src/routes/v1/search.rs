@@ -66,7 +66,10 @@ pub(crate) async fn search(
     if omit_prose {
         result.omit_prose();
     }
-    let body = serde_json::to_value(result).map_err(|_cause| crate::problem::Failure::Internal)?;
+    let body = serde_json::to_value(result).map_err(|cause| {
+        tracing::error!(error = %cause, "the catalog search page could not be encoded");
+        crate::problem::Failure::Internal
+    })?;
     Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], axum::Json(body)))
 }
 
