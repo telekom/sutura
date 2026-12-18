@@ -1,13 +1,32 @@
 //! The `urn:li:domain:...` and `urn:li:tag:...` values `catalogs[].domains`/`.tags` (and their
 //! `exclude_*` counterparts) write - `github.com/telekom/sutura#2144`.
 
+/// Invisible or direction-changing code points that are neither whitespace nor control characters,
+/// so `char::is_whitespace` and `char::is_control` pass them: a urn written with one reads as the
+/// visible urn beside it and is a different value. The ranges are those `sutura-domain` refuses in a
+/// column name; they are not the whole Unicode `Cf` category.
+const INVISIBLE: &[(char, char)] = &[
+    ('\u{00AD}', '\u{00AD}'),
+    ('\u{061C}', '\u{061C}'),
+    ('\u{180E}', '\u{180E}'),
+    ('\u{200B}', '\u{200F}'),
+    ('\u{2028}', '\u{202E}'),
+    ('\u{2060}', '\u{206F}'),
+    ('\u{FEFF}', '\u{FEFF}'),
+    ('\u{FFF9}', '\u{FFFB}'),
+    ('\u{E0000}', '\u{E007F}'),
+];
+
 /// Characters that cannot plausibly appear in a written `DataHub` urn segment at all: whitespace
-/// (which would close a Lucene clause early once `#2148` builds this value into a query) and
-/// ASCII control characters. `DataHub` urns routinely contain `-` (UUIDs), `:` (the urn's own
-/// separator) and other punctuation that IS legal here - escaping those for the Lucene query is
-/// `#2148`'s `escape_lucene`'s job, not a reason to refuse them at parse time.
+/// (which would close a Lucene clause early once `#2148` builds this value into a query), ASCII
+/// control characters and the invisible code points in [`INVISIBLE`]. `DataHub` urns routinely
+/// contain `-` (UUIDs), `:` (the urn's own separator) and other punctuation that IS legal here -
+/// escaping those for the Lucene query is `#2148`'s `escape_lucene`'s job, not a reason to refuse
+/// them at parse time.
 fn contains_unsafe_character(value: &str) -> bool {
-    value.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control() || INVISIBLE.iter().any(|&(first, last)| (first..=last).contains(&ch)))
 }
 
 /// A `urn:li:domain:...` value.
@@ -26,10 +45,10 @@ pub enum InvalidDomainUrn {
     /// The prefix alone: it names no domain, and `#2148` would build a clause that matches nothing.
     #[error("it names no domain after `urn:li:domain:`")]
     NoIdentifier,
-    /// Whitespace or a control character after the `urn:li:domain:` prefix - `#2148` builds this
+    /// Whitespace, a control character or an invisible character after the `urn:li:domain:` prefix - `#2148` builds this
     /// value into a Lucene query, so a value a plausible urn would never contain anyway (e.g.
     /// `urn:li:domain:a OR platform:x`) is refused rather than silently reinterpreted.
-    #[error("it contains whitespace or a control character")]
+    #[error("it contains whitespace, a control character or an invisible character")]
     UnsafeCharacter,
 }
 
@@ -81,9 +100,9 @@ pub enum InvalidTagUrn {
     /// The prefix alone: it names no tag, and `#2148` would build a clause that matches nothing.
     #[error("it names no tag after `urn:li:tag:`")]
     NoIdentifier,
-    /// Whitespace or a control character after the `urn:li:tag:` prefix - see
+    /// Whitespace, a control character or an invisible character after the `urn:li:tag:` prefix - see
     /// [`InvalidDomainUrn::UnsafeCharacter`], its exact counterpart.
-    #[error("it contains whitespace or a control character")]
+    #[error("it contains whitespace, a control character or an invisible character")]
     UnsafeCharacter,
 }
 
