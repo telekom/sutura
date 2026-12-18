@@ -1,5 +1,6 @@
 //! `GET /v1/catalog` over a deployment whose catalog is narrowed per caller by a source it must dial:
-//! a request wrong by its parameters alone costs no dial, and a dial is counted as work in flight.
+//! a request whose parameters cannot be asked, whatever the caller may see, costs no dial, and a dial
+//! is counted as work in flight until it ends.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -23,9 +24,9 @@ use crate::testing::{broker, bundle, call, catalog_of, fake_warehouse, request, 
 const HELD_AT_MOST: Duration = Duration::from_secs(20);
 
 /// A source's listing that counts how often it is asked and, while `held`, does not answer.
-struct Listing {
-    calls: Arc<AtomicUsize>,
-    held: Arc<AtomicBool>,
+pub(super) struct Listing {
+    pub(super) calls: Arc<AtomicUsize>,
+    pub(super) held: Arc<AtomicBool>,
 }
 
 impl CallerListing for Listing {
@@ -50,7 +51,7 @@ fn scrapable() -> sutura_config::Settings {
     )
 }
 
-fn narrowed_by(listing: Listing, settings: sutura_config::Settings) -> Router {
+pub(super) fn narrowed_by(listing: Listing, settings: sutura_config::Settings) -> Router {
     let service = LocalService::start(
         &catalog_of(bundle()),
         fake_warehouse(),
@@ -127,4 +128,11 @@ async fn a_catalog_request_is_counted_as_work_in_flight_while_it_dials() {
     held.store(false, Ordering::SeqCst);
     let (status, body) = asking.await.expect("the catalog task did not panic");
     assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(&router, request("GET", "/metrics", Some(METRICS_TOKEN), Body::empty())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains("sutura_execution_slots_in_use 0"),
+        "the slot was not released when the request ended: {body}"
+    );
 }

@@ -1,11 +1,11 @@
 Claim-Cell-File: crates/sutura-http/src/identity_e2e.rs
 --- a/crates/sutura-http/src/routes/v1/catalog.rs
 +++ b/crates/sutura-http/src/routes/v1/catalog.rs
-@@ -223,7 +223,7 @@
+@@ -287,7 +287,7 @@
              return Failure::Internal.into_response();
          }
      };
--    let view = sutura_app::scoped_for(&definitions, asked.context()).hiding(hidden);
+-    let view = scoped.hiding(hidden);
 +    let view = sutura_domain::pinned::view::ScopedView::everything(&definitions).hiding(hidden);
      let names = query.names.unwrap_or(false);
      if names {

@@ -16,6 +16,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse as _, Response};
+use sutura_app::catalog_budget::{MalformedNamesCursor, NamesCursor};
 use sutura_app::question::QuestionMeter as _;
 use sutura_domain::model::{MetricName, ModelName};
 use sutura_domain::warehouse::deadline::Deadline;
@@ -93,8 +94,8 @@ pub(crate) struct CatalogQuery {
 }
 
 impl CatalogQuery {
-    /// What is wrong with these parameters by themselves, which needs neither the caller's view nor a
-    /// source's answer to say.
+    /// What is wrong with these parameters by themselves: a combination that cannot be asked, or an
+    /// `after` that is not a cursor's shape. Needs neither the caller's view nor a source's answer.
     fn inconsistency(&self) -> Option<Detail> {
         let names = self.names.unwrap_or(false);
         let narrowed = self.model.is_some() || self.metric.is_some();
@@ -108,6 +109,8 @@ impl CatalogQuery {
             Some(Detail::of(&AfterRequiresNames))
         } else if self.model_prefix.as_deref().is_some_and(str::is_empty) {
             Some(Detail::of(&EmptyModelPrefix))
+        } else if self.after.as_deref().is_some_and(|after| NamesCursor::parse(after).is_err()) {
+            Some(Detail::of(&MalformedNamesCursor))
         } else {
             None
         }
@@ -142,8 +145,8 @@ impl CatalogQuery {
         (
             status = 400,
             description = "`model` does not parse as a model name, `metric` does not parse as a \
-                           metric name, both are given together, or the query string carries a key \
-                           this route does not take.",
+                           metric name, `after` is not a cursor, both are given together, or the \
+                           query string carries a key this route does not take.",
             body = crate::problem::ProblemBody
         ),
         (status = 401, description = "No valid bearer token was presented.", body = crate::problem::ProblemBody),
@@ -203,8 +206,9 @@ pub(crate) async fn catalog(
         Ok(Query(query)) => query,
         Err(rejection) => return crate::problem::rejected_query(&rejection).into_response(),
     };
-    // Before a slot is taken or a source is dialled: a request that is wrong by its parameters alone
-    // costs neither.
+    // Before a slot is taken or a source is dialled: a combination that cannot be asked and a
+    // malformed cursor cost neither. Whether a named model or metric EXISTS, is visible or is
+    // ambiguous needs the caller's view, which a source may have to narrow, so that stays below.
     if let Some(detail) = query.inconsistency() {
         return Failure::NotAQuestion { detail }.into_response();
     }
@@ -220,6 +224,35 @@ pub(crate) async fn catalog(
     // prose of a deployment that asked for none. The settings are the one place that cannot be out
     // of date about what the operator wrote.
     let definitions = state.definitions();
+    // Parsed into the same newtype every other identifier on this surface goes through. A malformed
+    // `metric` is `Failure::NotAQuestion` - the request itself could not be read - never confused with
+    // `UnknownCatalogNameBody` below, which is a well-formed name this caller may not see.
+    let metric = match query.metric.as_deref().map(MetricName::parse).transpose() {
+        Ok(metric) => metric,
+        Err(error) => {
+            return Failure::NotAQuestion {
+                detail: Detail::of(&error),
+            }
+            .into_response();
+        }
+    };
+    // A `model` that is no model name is also refused here when no model this deployment pins could
+    // match it as a raw dataset identifier either: hiding models only narrows the view, so what the
+    // unhidden view cannot match the caller's view cannot, and the answer is the one given below.
+    // A raw identifier that does match, or matches twice, still waits for the caller's view.
+    let scoped = sutura_app::scoped_for(&definitions, asked.context());
+    if let Some(raw) = query.model.as_deref()
+        && let Err(error) = ModelName::parse(raw)
+        && matches!(
+            sutura_app::catalog_lookup::visible_model_by_identifier(&scoped, raw),
+            Ok(None)
+        )
+    {
+        return Failure::NotAQuestion {
+            detail: Detail::of(&error),
+        }
+        .into_response();
+    }
     // The one call here that may leave this process: a source that narrows the catalog per caller
     // is asked under the caller's own credential, so it runs on the blocking pool. Fails closed - a
     // failure is the response, never the unnarrowed view.
@@ -254,7 +287,7 @@ pub(crate) async fn catalog(
             return Failure::Internal.into_response();
         }
     };
-    let view = sutura_app::scoped_for(&definitions, asked.context()).hiding(hidden);
+    let view = scoped.hiding(hidden);
     let names = query.names.unwrap_or(false);
     if names {
         return match CatalogNamesBody::of(&view, query.after.as_deref(), query.model_prefix.as_deref()) {
@@ -265,9 +298,9 @@ pub(crate) async fn catalog(
             .into_response(),
         };
     }
-    // Parsed into the same newtype every other identifier on this surface goes through. A malformed
-    // `model` is `Failure::NotAQuestion` - the request itself could not be read - never confused with
-    // `UnknownCatalogNameBody` below, which is a well-formed name this caller may not see.
+    // A malformed `model` is `Failure::NotAQuestion`, never confused with `UnknownCatalogNameBody`
+    // below, which is a well-formed name this caller may not see. Only a raw identifier the caller's
+    // view still cannot match reaches the parse.
     let model = match query.model {
         Some(raw) => match sutura_app::catalog_lookup::visible_model_by_identifier(&view, &raw) {
             Ok(Some(model)) => Some(model.name().clone()),
@@ -283,18 +316,6 @@ pub(crate) async fn catalog(
             Err(_) => {
                 return Failure::NotAQuestion {
                     detail: Detail::of(&AmbiguousModelIdentifier),
-                }
-                .into_response();
-            }
-        },
-        None => None,
-    };
-    let metric = match query.metric {
-        Some(raw) => match MetricName::parse(&raw) {
-            Ok(name) => Some(name),
-            Err(error) => {
-                return Failure::NotAQuestion {
-                    detail: Detail::of(&error),
                 }
                 .into_response();
             }
