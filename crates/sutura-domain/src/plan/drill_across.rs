@@ -221,8 +221,9 @@ impl DrillAcrossPlan {
     ///
     /// # Errors
     ///
-    /// [`DrillAcrossPlanError`] for one metric in two arms (names that differ only in case are one), an arm carrying a `top`, an arm whose
-    /// keys, bucket or time range differ from the first arm's, or more than [`MAX_LEGS`] legs.
+    /// [`DrillAcrossPlanError`] for one metric in two arms (names that differ only in case are one),
+    /// an arm carrying a `top`, an arm whose keys, bucket or time range differ from the first arm's,
+    /// or more than [`MAX_LEGS`] legs.
     pub fn new(first: Arm, second: Arm, rest: Vec<Arm>) -> Result<Self, DrillAcrossPlanError> {
         let every = || [&first, &second].into_iter().chain(&rest);
         let legs: usize = every().map(|arm| arm.legs().len()).sum();

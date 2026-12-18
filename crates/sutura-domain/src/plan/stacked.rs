@@ -29,7 +29,8 @@ impl StackedPlan {
     /// # Errors
     ///
     /// [`StackedPlanError`] for an arm carrying a `top`, a result label two arms both project (labels
-    /// that differ only in case are one), or an arm whose source, keys, bucket or range differ from the first arm's.
+    /// that differ only in case are one), or an arm whose source, keys, bucket or range differ from
+    /// the first arm's.
     pub fn new(first: QueryPlan, second: QueryPlan, rest: Vec<QueryPlan>) -> Result<Self, StackedPlanError> {
         let every = || [&first, &second].into_iter().chain(&rest);
         for (index, arm) in every().enumerate() {
