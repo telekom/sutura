@@ -92,6 +92,28 @@ pub(crate) struct CatalogQuery {
     after: Option<String>,
 }
 
+impl CatalogQuery {
+    /// What is wrong with these parameters by themselves, which needs neither the caller's view nor a
+    /// source's answer to say.
+    fn inconsistency(&self) -> Option<Detail> {
+        let names = self.names.unwrap_or(false);
+        let narrowed = self.model.is_some() || self.metric.is_some();
+        if self.model.is_some() && self.metric.is_some() {
+            Some(Detail::of(&ModelAndMetricTogether))
+        } else if names && narrowed {
+            Some(Detail::of(&NamesIncompatibleWithModelOrMetric))
+        } else if self.model_prefix.is_some() && narrowed {
+            Some(Detail::of(&ModelPrefixIncompatibleWithModelOrMetric))
+        } else if self.after.is_some() && !names {
+            Some(Detail::of(&AfterRequiresNames))
+        } else if self.model_prefix.as_deref().is_some_and(str::is_empty) {
+            Some(Detail::of(&EmptyModelPrefix))
+        } else {
+            None
+        }
+    }
+}
+
 /// The metrics this catalog defines, and its knowledge as this caller may see it, with the version
 /// and digest that identify the snapshot.
 ///
@@ -181,6 +203,11 @@ pub(crate) async fn catalog(
         Ok(Query(query)) => query,
         Err(rejection) => return crate::problem::rejected_query(&rejection).into_response(),
     };
+    // Before a slot is taken or a source is dialled: a request that is wrong by its parameters alone
+    // costs neither.
+    if let Some(detail) = query.inconsistency() {
+        return Failure::NotAQuestion { detail }.into_response();
+    }
     // This reads the bundle being served, taken once for this request. A refresh that lands while it
     // renders does not change what it renders.
     //
@@ -208,7 +235,7 @@ pub(crate) async fn catalog(
             }
         };
         drop(admission_wait);
-        Some(slot)
+        Some((slot, state.metrics().slot_started()))
     } else {
         None
     };
@@ -228,40 +255,7 @@ pub(crate) async fn catalog(
         }
     };
     let view = sutura_app::scoped_for(&definitions, asked.context()).hiding(hidden);
-    // Parsed into the same newtype every other identifier on this surface goes through. A malformed
-    // `model` is `Failure::NotAQuestion` - the request itself could not be read - never confused with
-    // `UnknownCatalogNameBody` below, which is a well-formed name this caller may not see.
-    if query.model.is_some() && query.metric.is_some() {
-        return Failure::NotAQuestion {
-            detail: Detail::of(&ModelAndMetricTogether),
-        }
-        .into_response();
-    }
     let names = query.names.unwrap_or(false);
-    if names && (query.model.is_some() || query.metric.is_some()) {
-        return Failure::NotAQuestion {
-            detail: Detail::of(&NamesIncompatibleWithModelOrMetric),
-        }
-        .into_response();
-    }
-    if query.model_prefix.is_some() && (query.model.is_some() || query.metric.is_some()) {
-        return Failure::NotAQuestion {
-            detail: Detail::of(&ModelPrefixIncompatibleWithModelOrMetric),
-        }
-        .into_response();
-    }
-    if query.after.is_some() && !names {
-        return Failure::NotAQuestion {
-            detail: Detail::of(&AfterRequiresNames),
-        }
-        .into_response();
-    }
-    if query.model_prefix.as_deref().is_some_and(str::is_empty) {
-        return Failure::NotAQuestion {
-            detail: Detail::of(&EmptyModelPrefix),
-        }
-        .into_response();
-    }
     if names {
         return match CatalogNamesBody::of(&view, query.after.as_deref(), query.model_prefix.as_deref()) {
             Ok(body) => ([(header::CACHE_CONTROL, "private, no-store")], Json(body)).into_response(),
@@ -271,6 +265,9 @@ pub(crate) async fn catalog(
             .into_response(),
         };
     }
+    // Parsed into the same newtype every other identifier on this surface goes through. A malformed
+    // `model` is `Failure::NotAQuestion` - the request itself could not be read - never confused with
+    // `UnknownCatalogNameBody` below, which is a well-formed name this caller may not see.
     let model = match query.model {
         Some(raw) => match sutura_app::catalog_lookup::visible_model_by_identifier(&view, &raw) {
             Ok(Some(model)) => Some(model.name().clone()),
