@@ -117,11 +117,10 @@ impl RowSet {
     }
 }
 
-// `Budgeted` has no production caller today. Oracle, the one adapter that turns domain rows into
-// Arrow through `of_row_set`, bounds them by the row limit it hands its driver, and ClickHouse,
-// Postgres and DuckDB answer over ADBC and hand on its batches. The collector stays for an adapter
-// that decodes rows itself and wants them refused at the row that crosses the budget. One incoming
-// row is decoded before `push` can refuse it.
+// `Budgeted` has no production caller today. Oracle bounds its result with `Accumulating`, and
+// ClickHouse, Postgres and DuckDB answer over ADBC and hand on its batches. The collector stays for
+// an adapter that decodes rows itself and wants them refused at the row that crosses the budget.
+// One incoming row is decoded before `push` can refuse it.
 
 /// How many copies of a row's estimate are charged: the collected row and the Arrow array cell that
 /// `of_row_set` builds from it.
