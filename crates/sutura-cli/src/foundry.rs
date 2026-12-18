@@ -73,8 +73,8 @@ pub(crate) fn build(
         .posture()
         .deliverable_by(FoundrySource::IMPERSONATION, source)
         .map_err(|cause| render(&cause))?;
-    let endpoint =
-        Endpoint::parse(endpoint).map_err(|cause| format!("`sources.{source}.endpoint` is not a usable endpoint: {cause}"))?;
+    let endpoint = Endpoint::parse(endpoint.as_str())
+        .map_err(|cause| format!("`sources.{source}.endpoint` is not a usable endpoint: {cause}"))?;
     let listed_ontology = sutura_catalog_foundry::http::OntologyIdentifier::parse(ontology)
         .map_err(|cause| format!("`sources.{source}.ontology` is not usable: {cause}"))?;
     let ontology =

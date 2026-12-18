@@ -36,7 +36,7 @@ pub(super) fn node_group(
             .posture()
             .deliverable_by(sutura_exec_node::NodeWarehouse::IMPERSONATION, source)
             .map_err(|cause| crate::commands::render(&cause))?;
-        let endpoint = sutura_exec_node::NodeEndpoint::parse(endpoint)
+        let endpoint = sutura_exec_node::NodeEndpoint::parse(endpoint.as_str())
             .map_err(|cause| format!("`sources.{source}.endpoint` is not a usable node endpoint: {cause}"))?;
         declared.push((*source, identity.posture().clone(), endpoint));
     }

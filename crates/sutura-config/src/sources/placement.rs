@@ -363,6 +363,52 @@ pub enum PostgresDial {
     },
 }
 
+/// The base URL of a `cube`, `node` or `foundry` source, trimmed and without userinfo.
+///
+/// Refuses only what the startup log would print: an empty value and an `@`, which carries
+/// credentials however a URL parser splits it. It checks nothing else - scheme, host and path are
+/// parsed where each adapter builds its client, so a value that parses here may still be refused there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEndpoint(String);
+
+/// Why a declared source endpoint is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidSourceEndpoint {
+    /// Nothing was written, or only whitespace was.
+    #[error("it is empty")]
+    Empty,
+    /// The value contains an `@`.
+    #[error("it contains `@`, and an endpoint carries no credentials")]
+    Userinfo,
+}
+
+impl SourceEndpoint {
+    /// Parses a declared source endpoint.
+    pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidSourceEndpoint> {
+        let trimmed = raw.as_ref().trim();
+        if trimmed.is_empty() {
+            return Err(InvalidSourceEndpoint::Empty);
+        }
+        if trimmed.contains('@') {
+            return Err(InvalidSourceEndpoint::Userinfo);
+        }
+        Ok(Self(String::from(trimmed)))
+    }
+
+    /// The endpoint as written, trimmed.
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Display for SourceEndpoint {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Where one declared source's data is.
 ///
 /// The module header carries why this is an enum. What is worth repeating at the type is that
@@ -507,7 +553,7 @@ pub enum SourcePlacement {
     /// `security.outbound.transport_anchors`, and no per-source channel is declared.
     Cube {
         /// The API's base URL, `scheme://host[:port]`. Parsed where the HTTP client is built.
-        endpoint: String,
+        endpoint: SourceEndpoint,
         /// The file the deployment's one token is read from at boot, absolute.
         token_file: PathBuf,
         /// The hops each caller's token is exchanged through, in order, on an
@@ -518,7 +564,7 @@ pub enum SourcePlacement {
     /// Another sutura node, reached over one Arrow Flight call per leg.
     Node {
         /// The node's `https` origin. Parsed where the node client is built.
-        endpoint: String,
+        endpoint: SourceEndpoint,
         /// The hops each caller's token is exchanged through, in order. Never empty: the last
         /// hop's token, for the node's audience, is the bearer of every leg.
         delegation: Vec<crate::sources::workload_identity::DelegationDeclared>,
@@ -531,7 +577,7 @@ pub enum SourcePlacement {
     /// boundary.
     Foundry {
         /// The Foundry origin, without an API path.
-        endpoint: String,
+        endpoint: SourceEndpoint,
         /// The ontology API name or resource identifier sent in the request body.
         ontology: String,
         /// The deployment token read once at boot. A `shared-service-user` source declares exactly

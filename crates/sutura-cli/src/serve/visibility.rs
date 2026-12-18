@@ -46,8 +46,8 @@ pub(super) fn declared(settings: &Settings) -> Result<Option<CatalogVisibility>,
                 "`sources.{alias}.catalog_visibility` reached the composition on a source that is not `kind: foundry`"
             ));
         };
-        let endpoint =
-            Endpoint::parse(endpoint).map_err(|cause| format!("`sources.{alias}.endpoint` is not a usable endpoint: {cause}"))?;
+        let endpoint = Endpoint::parse(endpoint.as_str())
+            .map_err(|cause| format!("`sources.{alias}.endpoint` is not a usable endpoint: {cause}"))?;
         let ontology =
             OntologyIdentifier::parse(ontology).map_err(|cause| format!("`sources.{alias}.ontology` is not usable: {cause}"))?;
         let (agent, rotator) = sutura_http_client::rotating_agent(bounds, outbound.clone())

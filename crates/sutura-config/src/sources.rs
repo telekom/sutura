@@ -602,9 +602,6 @@ pub enum InvalidSourceRegistry {
         #[source]
         cause: crate::sources::placement::InvalidDelegation,
     },
-    /// A `cube` source's `endpoint` carries an `@`.
-    #[error("`sources.{alias}.endpoint` carries an `@` - credentials in the URL are refused, declare token_file")]
-    CubeEndpointCredentials { alias: SourceName },
     /// The removed `subjects` allow-list: sutura keeps no list of callers, so a configuration still
     /// declaring one is refused rather than read as if it still narrowed who is served.
     #[error(

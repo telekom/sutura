@@ -34,12 +34,12 @@ pub(super) fn parse_placement(
         ],
     )?;
     super::refuse_foreign_keys(alias, kind, dialled_source_keys(entry, &written))?;
-    let endpoint = super::required(alias, kind, "endpoint", entry.endpoint)?;
+    let endpoint = super::entry::source_endpoint(alias, kind, entry.endpoint)?;
     let delegation = super::parse_delegation(
         alias,
         kind,
         entry,
-        (!endpoint.trim().starts_with("https://")).then_some(InvalidDelegation::PlaintextEndpoint),
+        (!endpoint.as_str().starts_with("https://")).then_some(InvalidDelegation::PlaintextEndpoint),
     )?;
     if delegation.is_empty() {
         return Err(InvalidSourceRegistry::Delegation {
@@ -47,10 +47,7 @@ pub(super) fn parse_placement(
             cause: InvalidDelegation::NodeNotImpersonating,
         });
     }
-    Ok(SourcePlacement::Node {
-        endpoint: String::from(endpoint.trim()),
-        delegation,
-    })
+    Ok(SourcePlacement::Node { endpoint, delegation })
 }
 
 #[cfg(test)]
@@ -130,7 +127,7 @@ mod tests {
         let SourcePlacement::Node { endpoint, delegation } = configured.placement() else {
             panic!("expected a node placement, got {:?}", configured.placement());
         };
-        assert_eq!(endpoint, "https://node-b.example.com");
+        assert_eq!(endpoint.as_str(), "https://node-b.example.com");
         assert_eq!(
             delegation.iter().map(DelegationDeclared::audience).collect::<Vec<_>>(),
             ["https://node-b.example.com"]
