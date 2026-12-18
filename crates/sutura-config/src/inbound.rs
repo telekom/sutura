@@ -714,8 +714,8 @@ impl InboundIdentity {
             }
             Self::BehindGateway { .. } => {
                 "a fronting component authenticated the caller; this deployment verifies a signed \
-                 proof that the request transited it and derives the subject from that proof's own \
-                 claims"
+                 identity assertion that component issued and derives the subject from that \
+                 assertion's own claims"
             }
         }
     }
@@ -730,11 +730,12 @@ impl InboundIdentity {
     #[must_use]
     pub const fn what_it_does_not_do() -> &'static str {
         "this establishes WHO is asking; it does not prove that a data source executes as that \
-         person. BigQuery can carry the caller's verified assertion through its declared \
-         per-subject account map, but no served run has yet shown the source accepting that \
-         identity. Other sources execute under their declared shared identity. A question cannot \
-         execute without a credential for its source, and an undeclared BigQuery subject is refused \
-         rather than answered as this process"
+         person. BigQuery can carry the caller's verified assertion to its declared pool, but no \
+         served run has yet shown the source accepting that identity. ClickHouse, Cube, Node and \
+         Foundry can be declared to run a question as the caller at the source; a source declared \
+         with a shared identity executes under that declared shared identity. A question cannot \
+         execute without a credential for its source, and an anonymous caller is refused rather \
+         than answered as this process"
     }
 
     /// The one validation this deployment performs, whichever mode it is in.

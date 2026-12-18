@@ -151,18 +151,18 @@ pub(crate) struct RawCatalog {
     pub(crate) exclude_urn_prefixes: Option<Vec<String>>,
     /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. The allow-list of domain
     /// urns (`urn:li:domain:...`), shaped the same way the server-side query `#2148` builds it for.
-    /// Nothing reads this yet - a non-empty list is refused at this head rather than silently
-    /// accepted and ignored, so a deployment that writes it finds out at startup, not at review.
+    /// Each entry is parsed into a [`DomainUrn`](crate::catalog::DomainUrn); a value that is no
+    /// domain urn refuses the catalog at load.
     #[serde(default)]
     pub(crate) domains: Option<Vec<String>>,
-    /// The deny-list counterpart to [`Self::domains`], same not-yet-read refusal.
+    /// The deny-list counterpart to [`Self::domains`].
     #[serde(default)]
     pub(crate) exclude_domains: Option<Vec<String>>,
-    /// `catalog.kind: datahub` only - the allow-list of `urn:li:tag:...` urns, same shape and same
-    /// not-yet-read refusal as [`Self::domains`].
+    /// `catalog.kind: datahub` only - the allow-list of `urn:li:tag:...` urns, parsed like
+    /// [`Self::domains`].
     #[serde(default)]
     pub(crate) tags: Option<Vec<String>>,
-    /// The deny-list counterpart to [`Self::tags`], same not-yet-read refusal.
+    /// The deny-list counterpart to [`Self::tags`].
     #[serde(default)]
     pub(crate) exclude_tags: Option<Vec<String>>,
     /// `catalog.kind: datahub`/`openmetadata`'s read deadline, in seconds, shared across the
