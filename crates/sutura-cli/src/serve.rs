@@ -27,11 +27,12 @@
 //! once, in the closure a `cargo build` produces, not per invocation: `doctor`, `compile` and
 //! `query` still run one process each and start no listener.
 //!
-//! **This surface IS published**, which is unchanged by the fold: `nix/shipped.nix` lists one
-//! binary now rather than two; `checks.one-binary` and `checks.shipped-features` are what assert
-//! what the artefact holds - one executable of the expected name, and no `tls`, `bigquery`,
-//! `postgres` or `datahub`, all being default-off features that cost a rustls closure across two
-//! musl triples and refuse at startup by name.
+//! **This surface IS published**, which is unchanged by the fold: `nix/shipped.nix` lists
+//! `sutura` and, beside it, `sutura-operator`; `checks.one-binary` and `checks.shipped-features`
+//! are what assert what each artefact holds. The features that cost a rustls closure across two
+//! musl triples - `tls`, `bigquery`, `postgres`, `datahub` and others - are default-off for a
+//! local `cargo build`, which then refuses their kinds at startup by name, and `nix/shipped.nix`
+//! enables them in the published `sutura` binary.
 //!
 //! # `Result<_, String>` below the surface
 //!

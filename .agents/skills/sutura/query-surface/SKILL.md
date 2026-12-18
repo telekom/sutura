@@ -190,14 +190,16 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   mapping measured against a live instance, the `dataset`/`semanticModel` mappings read from this
   record's own schema table and refusing an unexpected shape by name rather than guessing (the
   reader's own module header carries that limit). **A composition root now serves it**, behind
-  `sutura-cli`'s default-off `datahub` feature: the crate is linked with `http`, `catalog.kind:
+  `sutura-cli`'s `datahub` feature, which a local default cargo build leaves off and `nix/shipped.nix` turns on in every
+  published `sutura` binary: the crate is linked with `http`, `catalog.kind:
   datahub` is opened, and the entry's token file is read once at boot and carried as the bearer on
   every request. The crate's only OTHER dependant is `sutura-app`, as a dev-dependency. **Do not
   read the reader's existence as availability, and do not read the declaration as availability
   either:** what is proved is that the adapter decides correctly against a fake reader, that the new
   reader maps the wire correctly against a real local server over the fixture's own corpus, and that
-  `sutura --features datahub` serves the loopback fake end to end - not that any deployment
-  can point at a `DataHub` instance today.
+  `sutura --features datahub` serves the loopback fake end to end - not that a deployment's own
+  `DataHub` instance, with its real aspect shapes, answers correctly: only the `metric` mapping has been measured
+  against one.
 - **The provisioned DataHub tier proves the VENUE, the PLATFORM's half and, through ONE `#[ignore]`d cell, a read path over the golden catalog.**
   `just dev-up-datahub` stands up DataHub 1.9.1 behind a compose profile - upstream's own
   `quickstart-backend` selection minus its actions container - and `just datahub-acceptance` gets a

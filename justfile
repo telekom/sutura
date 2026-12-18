@@ -739,10 +739,10 @@ infra-set:
 # over a real JWKS document, neither of which `sutura_dev::issuer` can generate. The binary reads
 # the JWKS as its `key_set_file`; the HARNESS fetched it over HTTPS, nobody reads a discovery
 # document here.
-# `#[ignore]`d, so `just test` never reaches it: `nix/keycloak-tier.nix`'s own header names the JVM
+# `#[ignore]`d, so `just test` never reaches them: `nix/keycloak-tier.nix`'s own header names the JVM
 # boot as a cost every `cargo nextest run` should not pay, and `sutura_dev::provisioned::here`'s
 # skip/fail flag is shared with the Postgres tier - see `crates/sutura-cli/tests/served/harness/
-# keycloak.rs`'s own header for why this cell bypasses it rather than reusing it. This is NOT a
+# keycloak.rs`'s own header for why these cells bypass it rather than reusing it. This is NOT a
 # gate: `just validate`'s nix checks have no network beyond loopback for THIS tier either, since the
 # tier is started here rather than already up.
 # CI runs the same leg through `nix run .#keycloak-served-test`, on the pinned toolchain, gated on
@@ -839,8 +839,8 @@ clickhouse-tier *args:
 dev-up:
     cargo run -q -p xtask -- dev-up
 
-# Off by default: a local issuer cannot stand in for the live pool the BigQuery leg needs, so two real
-# tokens would prove nothing about rows. The reasoning lives beside the service in compose.services.yaml.
+# Off by default: a local issuer stands in for neither the live BigQuery pool nor a ClickHouse checker,
+# so two real tokens would prove nothing about rows. The reasoning is beside the service in compose.services.yaml.
 # The same, plus the identity provider.
 dev-up-identity:
     cargo run -q -p xtask -- dev-up --with identity

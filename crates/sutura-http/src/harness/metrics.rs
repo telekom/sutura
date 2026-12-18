@@ -844,9 +844,8 @@ impl Warehouse for PricedWarehouse {
 /// configured one is a composition root's own job, `crates/sutura-cli/src/serve.rs`'s
 /// `spend_ledger` helper reading `settings.spend_budget()` the same way this does. Mirrored here
 /// rather than exercised through `sutura-cli`'s served binary: that binary can only open `files`,
-/// `postgres` or `bigquery`, and only `bigquery` ever prices a dry run - so a served-binary version
-/// of this cell would need a real `BigQuery` project to drive a single admitted charge, let alone a
-/// refusal.
+/// `postgres` or `bigquery`, and no shipped transport prices a dry run - so a served-binary version
+/// of this cell has nothing that could drive a single admitted charge, let alone a refusal.
 fn app_with_a_spend_ceiling(settings: sutura_config::Settings) -> axum::Router {
     let budget = settings.spend_budget().expect("this settings overlay wrote a ceiling");
     let result = RowSet::new(

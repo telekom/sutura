@@ -28,8 +28,8 @@
 //!   (`telekom/sutura#710`, `crates/sutura-exec-bigquery/tests/conformance.rs`) now DOES run
 //!   [`a_preflight_that_accepts_is_followed_by_an_answer`]'s estimate check against it - but over a
 //!   CANNED transport, never a live endpoint, so a real `BigQuery` project silently answering
-//!   `None` would still pass. Every other bound adapter declares `false` and always answers
-//!   `None`.
+//!   `None` would still pass. Every other bound adapter declares `false` and never answers
+//!   `Some`.
 
 use sutura_domain::plan::{Executable, FederationCombiner, LegResult, Legs};
 use sutura_domain::warehouse::agreement::{RealTolerance, agree_on_content, agree_on_order};

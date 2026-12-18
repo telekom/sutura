@@ -178,8 +178,8 @@ re-allow it locally. The exception is `sutura-adbc`'s linked-driver ADBC entrypo
 
 The flag went onto every entry point while it was still a no-op, which was the cheapest time to do
 it. **That day has passed:** several crates declare features and have optional dependencies, so an
-entry point missing the flag now lints and tests nothing behind them. `check-guidance` fails a cited
-cargo line without it, and `just gates` adds a DEFAULT-feature lane besides - because a
+entry point missing the flag now lints and tests nothing behind them. `check-guidance` fails two
+exact spellings of a clippy and a nextest line without it and no other cited cargo line, and `just gates` adds a DEFAULT-feature lane besides - because a
 `#[cfg(feature = ..)]` compiled only with the feature on is exactly the shipped set's blind spot.
 See `sutura/crate-map` for why an adapter is behind a default-off feature at all.
 

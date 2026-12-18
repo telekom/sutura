@@ -64,11 +64,11 @@ fn resolved_sources(
 /// the key written" (`CatalogSettings::endpoint` stays an unparsed `Option<&str>`); the adapter's
 /// own refusal (`InvalidEndpoint`) surfaces here as the settings-layer error a deployment sees.
 ///
-/// **`outbound` closes the loop from `main`'s ONE boot-time resolution of
-/// `security.outbound.transport_anchors` to the reader's own `ureq` agent** - the same value, cloned,
-/// that the `bigquery` wire folds into its `RootCerts::Specific`. `None` (no declared
-/// `security.outbound`) hands the reader `ureq`'s compiled-in roots, the behaviour before #125;
-/// the reader itself never reads the bundle a second time.
+/// **`outbound` is the declared `security.outbound` that the reader's rotating `ureq` agent is
+/// built from.** `HttpAspectReader::rotating_agent` loads the declared bundle once here, and
+/// `crate::rotation::drive_rotation` re-reads it on `sutura_tls::POLL_INTERVAL`, so a replaced
+/// bundle is used from the reader's next read without a restart. `None` (no declared
+/// `security.outbound`) hands the reader `ureq`'s compiled-in roots, the behaviour before #125.
 pub(super) fn open_one_datahub_catalog(
     settings: &sutura_config::CatalogSettings,
     outbound: Option<&sutura_tls::Declared>,

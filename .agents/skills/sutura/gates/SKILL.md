@@ -415,7 +415,8 @@ panic-free.
   matched as a per-line substring. Two entries concern `--all-features`, one exact spelling of a
   clippy line and one of a nextest line, so `cargo nextest run -p xtask` and
   `cargo clippy --workspace -- -D warnings` pass; no rule requires `--all-features` on every cited
-  `cargo` line. Its own stated blind spot: a
+  `cargo` line. It reads `md`, `nix`, `yml`, `yaml`, `toml` and `sh` files plus `///` and `//!`
+  comments under `crates/` and `dev/`; the justfile, `xtask` and `//` comments are outside it. Its own stated blind spot: a
   comment marker is not stripped, so a claim wrapping inside a `#` block is not found.
 - **A fail-closed arm can cover *cannot say which* and leave *cannot look at all* open, and the
   second is the cheaper defect to ship.** `check-shipped-binaries` gained a refusal over a page

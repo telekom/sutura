@@ -564,7 +564,7 @@ mod tests {
 
     /// One exemption, built here rather than read out of [`UNBOUND`].
     ///
-    /// **Which is what keeps the three arms below provable now that the constant is empty.** The
+    /// **Which is what keeps the three arms below provable whatever the constant holds.** The
     /// earlier version of each of them started `UNBOUND.first().expect("one declared exemption")`,
     /// so deleting the only entry - the thing `telekom/sutura#348` exists to do - would have turned
     /// this gate's own inert-exemption checks into three panicking cells. A check whose only
@@ -683,8 +683,8 @@ mod tests {
         assert!(why.contains("binary(conformance)"), "{why}");
     }
 
-    /// Whatever is declared carries a reason. Vacuous while [`UNBOUND`] is empty, and kept for the
-    /// entry that is added back: the cell above is what says the list is empty on purpose.
+    /// Whatever is declared carries a reason. Held over [`UNBOUND`]'s entries and the built one: the
+    /// cell above is what says the list holds exactly `oracle` and `cube` on purpose.
     #[test]
     fn every_declared_exemption_carries_its_reason() {
         for allowance in UNBOUND.iter().chain(core::iter::once(&DECLARED)) {

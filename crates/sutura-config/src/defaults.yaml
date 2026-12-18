@@ -166,10 +166,11 @@ security:
   # `transit_header` of the component's own, both survive.
   #
   # NEITHER makes a data source execute as the asking subject. That is leg 2: the credential port is
-  # built - no question executes without a credential minted for its source - and no adapter a
-  # PUBLISHED binary links can CARRY a per-subject one, so every question still reads as this
-  # process. The startup log says so on every boot. `bigquery` is a default-off feature and the one
-  # adapter that can.
+  # built - no question executes without a credential minted for its source - and a source runs as
+  # the asker only where its adapter carries a per-subject credential and the source declares it
+  # (`bigquery`, and `clickhouse` with a `delegation`, among others); every other source reads under
+  # its declared shared identity. The startup log says on every boot whether a caller identity is
+  # established, and what that does not prove.
   #
   # `audience_mapping` is deliberately ABSENT here too, and absence is a safe value rather than a
   # gap: it grants no verified caller any audience, so every metric a catalog author restricted

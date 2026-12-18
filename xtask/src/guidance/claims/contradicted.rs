@@ -824,8 +824,8 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         ],
         // **RE-ANCHORED ON CODE, and the previous anchor was the trap this comment now records.**
         // It was a SENTENCE in `docs/serving.md` - and that sentence said *no adapter in this
-        // build* can carry a per-subject credential, which is true of every published binary and
-        // false of a `--features bigquery` one. So the rewording that added the qualifier would
+        // build* can carry a per-subject credential, which is false of every published `sutura`
+        // binary, because those enable `bigquery`. So the rewording that added the qualifier would
         // have retired this rule silently, had `tests::every_live_rule_still_has_its_evidence` not
         // been there to redden `just test` for a needle that stopped matching. A prose needle
         // makes a rule retire on a paraphrase; a declaration cannot be paraphrased.
@@ -841,10 +841,10 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         }],
         instead: "single player is what ships and the only mode any connection runs; multiplayer \
                   is the design target. A posture is declared per SOURCE in the `sources:` tree \
-                  (`sutura_domain::source::SourcePosture`) and never chosen per connection, and no \
-                  PUBLISHED adapter can carry a per-subject credential - `bigquery` is a \
-                  default-off feature and the one adapter that can, so no published binary \
-                  executes a source as the asking subject and nothing selects it",
+                  (`sutura_domain::source::SourcePosture`) and never chosen per connection; a \
+                  source executes as the asking subject only where its adapter carries a \
+                  per-subject credential (`bigquery`, `clickhouse` with a `delegation`) and the \
+                  source declares it, and nothing selects it",
         only: &[],
         except: &[],
     },

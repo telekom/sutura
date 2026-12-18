@@ -7,11 +7,13 @@ description: OAuth 2.x and OIDC for this service - validating access tokens, aut
 
 **Read this page as design, not as description.** HTTP, and the `/mcp` mount on the same router,
 verify the caller's own token when `security.inbound` is declared; without it a deployment
-authenticates only itself, with one shared bearer. The `sutura mcp` command serves an agent over a
+authenticates only itself, with one shared bearer - or with none, which the config refuses
+except on a loopback bind outside production. The `sutura mcp` command serves an agent over a
 process's own pipes, where there is no header a token could arrive in at all. Node-to-node Flight
 legs (`sutura-flight`) are a third path this page does not describe: whatever mounts that service
-establishes the caller first. What is below is the shape each half has to take, and it is written down first
-because retrofitting either half is where governance gets lost.
+establishes the caller first. What is below is the shape the inbound and downstream halves
+have to take, and it is written down first because retrofitting either one is where governance
+gets lost.
 
 sutura is *intended to be* a **resource server** that also acts as a **client** on the way down: it
 validates an incoming token, then obtains a downstream credential *as the calling subject*. Both
