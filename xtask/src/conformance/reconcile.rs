@@ -58,7 +58,7 @@ pub(super) struct Unbound {
 /// **Adding one back is an architecture decision** - the sentence `BLOCKING` in
 /// `xtask/src/bounded_wait.rs` carries for the same reason. The diff is where the argument happens,
 /// and an entry that stops being true fails the gate rather than quietly widening it. The mechanism
-/// stays with the list empty on purpose: the alternative to a declared exemption is an
+/// stays whatever the list holds, on purpose: the alternative to a declared exemption is an
 /// EXCLUSION, which hides an entry instead of classifying it, and the next adapter that cannot be
 /// bound will need this and not that.
 pub(super) const UNBOUND: &[Unbound] = &[

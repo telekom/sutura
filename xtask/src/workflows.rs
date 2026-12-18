@@ -423,7 +423,7 @@ fn check_gates(
         }
         eprintln!();
         eprintln!("docs/adr/0025 accepts Scorecard's SAST zero because clippy under -D warnings and");
-        eprintln!("zizmor run inside the one required context. A record that outlives its stand-in is");
+        eprintln!("zizmor run inside the required `ci` context. A record that outlives its stand-in is");
         eprintln!("an overstated control, which AGENTS.md calls the defect itself.");
         return Some(Verdict::Fail);
     }

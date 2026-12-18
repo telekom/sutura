@@ -84,7 +84,7 @@ name: ci
 # the `pull_request` block. A bare second copy sat here and made the whole file invalid - "key
 # `merge_group` is duplicated in `on` section" - so GitHub started NO run at all: runs
 # 33500695027 and 33500684237 on the `pr-177` queue ref are startup failures with zero jobs. That
-# is the worst shape available, because `ci` is the one required context: a workflow that cannot
+# is the worst shape available, because `ci` is a required context: a workflow that cannot
 # start cannot report, a required check that never reports leaves the merge PENDING rather than
 # red, and the queue then wedges on a file nobody can see is broken from the pull request page.
 #

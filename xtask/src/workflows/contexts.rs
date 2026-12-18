@@ -3,8 +3,8 @@
 //! **The finding this exists for:** the four `cross / link (<triple>)` legs were widely assumed to
 //! gate a merge and are required by nothing. Measured against the API on 2026-12-18, the `main`
 //! branch ruleset requires `ci`, `ci-aggregate` and `pr-title`, and classic branch protection is
-//! absent - so a red link leg blocks a merge only through `ci-aggregate`'s `needs: [cross]`, which
-//! `aggregate_inputs` holds.
+//! absent - so a red link leg blocks a merge only through `ci-aggregate`'s `needs: [qa]` and
+//! `qa.yml`'s `integration-verdict`, which needs `cross`; `aggregate_inputs` holds the first edge.
 //!
 //! Nothing in the repository could say so, because the required set lived only in GitHub's API.
 //! `devco/required-contexts` is that set written down, with the date, the exact response and the

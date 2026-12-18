@@ -18,11 +18,9 @@
 # into the ignored `docs/api/`, and `check-api-pages-untracked` refuses a tracked copy.
 [toolchain]
 channel = "nightly-2026-09-27"
-# rustc-codegen-cranelift-preview is the whole reason this file exists. The rest match
-# rust-toolchain.toml so the inner loop has the same tools, plus the two that wire the
-# LANGUAGE SERVER to this same pin: rust-analyzer (the binary, first on PATH in the dev
-# shell) and rust-src (the standard library, so go-to-definition reaches std). Neither is
-# in rust-toolchain.toml, which is why this file is the place for them.
+# The components match rust-toolchain.toml. `rustc-codegen-cranelift-preview` is the inner loop's
+# debug backend; `rust-analyzer` (the binary, first on PATH in the dev shell) and `rust-src` (the
+# standard library, so go-to-definition reaches std) wire the language server to this same pin.
 # `llvm-tools-preview` is here for cargo-llvm-cov, which the CRAP gate (`cargo xtask crap`)
 # needs to take a coverage measurement: it was present in the old stable toolchain this pin
 # replaced and was dropped in the nightly unification, which broke `cargo xtask crap` with

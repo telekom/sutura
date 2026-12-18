@@ -3,7 +3,7 @@
 //! `docs/adr/0025` accepts Scorecard's `SAST = 0` rather than answering it, and the argument it
 //! makes is not *this does not matter* - it is **the property is held here by something Scorecard
 //! does not look for**: `checks.clippy` under `-D warnings` and `zizmor` over the workflows, both
-//! inside the one required context. That is a load-bearing public statement, published beside a
+//! inside the required `ci` context. That is a load-bearing public statement, published beside a
 //! score somebody will read, and until this module **nothing held either half of it**.
 //!
 //! The failure it guards against is not a red run. It is the ADR going on asserting a stand-in

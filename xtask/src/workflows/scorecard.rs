@@ -58,7 +58,8 @@
 //!   It says nothing about a FILE inside a narrowed tree, nothing about a first-party file with no
 //!   header, and nothing about a copy placed outside `vendor/`.
 //! * **Not that the workflow ever runs, or that anyone looks.** It reports no status context on a
-//!   pull request and the only required context is `ci`. A falling score blocks nothing.
+//!   pull request, so none of the required contexts (`ci`, `ci-aggregate`, `pr-title`) reads it. A
+//!   falling score blocks nothing.
 //! * **Not what the third party does with what it receives.** The record is a dated reading of the
 //!   action's documentation, not a trace.
 //! * **It reads the FILESYSTEM, not git.** So a gitignored entry under `vendor/` is a child as far

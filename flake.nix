@@ -1333,7 +1333,7 @@
           program = "${keycloakTier.tier}/bin/sutura-keycloak-tier";
         };
 
-        # `nix run .#keycloak-served-test` - the one cell that needs a REAL identity provider rather
+        # `nix run .#keycloak-served-test` - the three cells that need a REAL identity provider rather
         # than the mock, on the pattern the since-removed `bigquery-acceptance` app established
         # (#430): an app rather than a check because
         # `checks.*` run once per `wholeTree` build and this leg's own JVM boot is a cost `just

@@ -283,7 +283,7 @@ hygiene:
     set -euo pipefail
     cargo run -q -p xtask -- hygiene
 
-# The local sweep through host cargo; it builds no `checks.*` derivation, so `just validate` is what CI runs.
+# The local sweep through host cargo; it builds no `checks.*` derivation, so `just validate` is what counts as verified.
 gates: hygiene
     #!/usr/bin/env bash
     set -euo pipefail
@@ -839,7 +839,7 @@ clickhouse-tier *args:
 dev-up:
     cargo run -q -p xtask -- dev-up
 
-# Off by default: no adapter a published binary links carries a per-subject credential, so two real
+# Off by default: a local issuer cannot stand in for the live pool the BigQuery leg needs, so two real
 # tokens would prove nothing about rows. The reasoning lives beside the service in compose.services.yaml.
 # The same, plus the identity provider.
 dev-up-identity:

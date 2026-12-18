@@ -5,18 +5,20 @@
 # link legs block a merge* was believed by readers, written down nowhere, and checked by nothing.
 # Read on 2026-12-18 from `repos/telekom/sutura/rules/branches/main` (ruleset 21290172, "main",
 # target `branch`, enforcement `active`; the first read, 2026-09-24, found `ci` and `ci-aggregate`,
-# and `pr-title` was added on 2026-10-03):
+# and `pr-title` first appears in ruleset version 51835237, updated 2026-10-04):
 #
 #     required_status_checks: [ { context: "ci" }, { context: "ci-aggregate" },
 #                               { context: "pr-title" } ]
 #
 # Exactly three contexts. Classic branch protection is absent as well - `branches/main/protection`
 # answers `404 Branch not protected` - and the second repository ruleset ("main: human review", id
-# 22184737) is `disabled` and declares no rule at all. The ruleset's other rules are `deletion`,
+# 22184737) is `disabled`; it declares two rules, `pull_request` and `merge_queue`, which gate
+# nothing while it is. The "main" ruleset's other rules are `deletion`,
 # `non_fast_forward`, `required_linear_history`, `merge_queue` and `pull_request`.
 #
 # READ ON A DATE, AND ONLY THAT DATE. A red link leg blocked nothing as read on 2026-09-24, and now blocks
-# a merge through `ci-aggregate`'s `needs: [cross]`, not through a context of its own.
+# a merge through `ci-aggregate`'s `needs: [qa]` - `qa.yml`'s `integration-verdict` needs `cross` -
+# not through a context of its own.
 # Whether one ever did is not in any response above: a ruleset's history is not in its
 # representation, and the legs reported different context strings before they were renamed, so
 # whether some earlier ruleset required one of those earlier names is exactly what this record
@@ -94,11 +96,11 @@ ci
 ci-aggregate
 
 # The pull-request title check, now in its own workflow. REQUIRED - it is the gate on the subject
-# GitHub's squash will land, the one commit a local hook never sees. READ ON 2026-10-03 (owner
-# decision #1257): the workflow's job carries `name: pr-title`, so the context the ruleset must
-# require is `pr-title`. It triggers on `pull_request` INCLUDING `edited`, so a title rename alone
-# fires a fresh verdict instead of waiting for the last push. It triggers on `merge_group` as
-# well, because a required context that does not report on a queue entry leaves that entry pending
+# GitHub's squash will land, the one commit a local hook never sees. DECIDED ON 2026-10-03 (owner
+# decision #1257) and first required by ruleset version 51835237 on 2026-10-04: the workflow's job
+# carries `name: pr-title`, so the context the ruleset must require is `pr-title`. It triggers on
+# `pull_request` INCLUDING `edited`, so a title rename alone fires a fresh verdict instead of
+# waiting for the last push. It triggers on `merge_group` as well, because a required context that does not report on a queue entry leaves that entry pending
 # until the queue's timeout drops it; `obligations::pr_title_check` refuses a `pr-title.yml`
 # without that trigger.
 pr-title

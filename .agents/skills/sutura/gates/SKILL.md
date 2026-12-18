@@ -411,9 +411,11 @@ panic-free.
   table header that must have a blank line above it, neither of which `mkdocs --strict` can see -
   `cargo xtask --help` and the tables themselves are the authority for how
   many, and a number here would be a second thing to keep true. It fails a cited `just` task that
-  does not exist and a fixed list of forbidden spellings (`FORBIDDEN` in `xtask/src/guidance.rs`,
-  two of them the clippy and nextest lines without `--all-features`); it does not require
-  `--all-features` on every cited `cargo` line. Its own stated blind spot: a
+  does not exist and a fixed list of forbidden phrases (`FORBIDDEN` in `xtask/src/guidance.rs`), each
+  matched as a per-line substring. Two entries concern `--all-features`, one exact spelling of a
+  clippy line and one of a nextest line, so `cargo nextest run -p xtask` and
+  `cargo clippy --workspace -- -D warnings` pass; no rule requires `--all-features` on every cited
+  `cargo` line. Its own stated blind spot: a
   comment marker is not stripped, so a claim wrapping inside a `#` block is not found.
 - **A fail-closed arm can cover *cannot say which* and leave *cannot look at all* open, and the
   second is the cheaper defect to ship.** `check-shipped-binaries` gained a refusal over a page
@@ -876,9 +878,10 @@ panic-free.
   `ruleset_source_type: Repository` from ruleset 21290172, and its `required_status_checks` hold
   exactly `ci`, `ci-aggregate` and `pr-title` - the three `devco/required-contexts` lists. Classic
   branch protection is absent (`404 Branch not protected`) and the second repository ruleset
-  ("main: human review") is `disabled`. So the four `cross / link (<triple>)` legs - and `docs.yml`'s
-  `verify`, `security-audit.yml`'s `audit` and `crap-comment` - **are required by nothing** and
-  block a merge only through a job `ci-aggregate` needs. Everything routed through the `ci` job IS
+  ("main: human review") is `disabled`. So the four `cross / link (<triple>)` legs, `docs.yml`'s
+  `verify`, `security-audit.yml`'s `audit` and `crap-comment` **are required by nothing**; the
+  link legs reach a merge only through `ci-aggregate`'s `needs: [qa]` (`qa.yml`'s
+  `integration-verdict` needs `cross`), and the other three gate no merge at all. Everything routed through the `ci` job IS
   gated, which is how a step added there is genuinely gating. A step moved OUT of `ci` loses that:
   `causality`, `postgres-linked-driver` (#1280) and `shipped-features` (#1696) are gated only
   because `ci-aggregate` requires them wherever `ci`'s own classification selects them, which
