@@ -378,11 +378,7 @@ impl OutcomeContent {
                 // The header row is escaped with the SAME rule as the cells, so a column label
                 // cannot open a line the encoder did not write - a label with a newline must not
                 // be able to spell the `read from … as:` provenance trailer in the text half.
-                out.push_str(&columns.iter().map(|label| escaped(label)).collect::<Vec<_>>().join("\t"));
-                for row in rows {
-                    out.push('\n');
-                    out.push_str(&row.iter().map(|cell| escaped(cell)).collect::<Vec<String>>().join("\t"));
-                }
+                push_table(&mut out, columns, rows);
                 out.push_str("\n\ndefinitions: ");
                 out.push_str(&provenance.definition_version);
                 out.push_str(" (digest ");
@@ -421,8 +417,35 @@ impl OutcomeContent {
 /// value - a cell from the data system OR a column label - must become visible text rather than a
 /// boundary the encoder did not write. One rule for both, so the header row and the rows cannot
 /// disagree about what escapes.
-fn escaped(value: &str) -> String {
-    value.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
+fn push_escaped(out: &mut String, value: &str) {
+    out.reserve(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+}
+
+/// The header row, then each row on its own line, every value escaped by [`push_escaped`] and
+/// tab-separated, written straight onto `out`. No newline follows the last line.
+fn push_table(out: &mut String, columns: &[String], rows: &[Vec<String>]) {
+    push_line(out, columns);
+    for row in rows {
+        out.push('\n');
+        push_line(out, row);
+    }
+}
+
+fn push_line(out: &mut String, values: &[String]) {
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            out.push('\t');
+        }
+        push_escaped(out, value);
+    }
 }
 
 fn provenance_content(provenance: &Provenance) -> ProvenanceContent {
@@ -959,5 +982,8 @@ mod tests {
 
 #[cfg(test)]
 mod multi_metric_tests;
+
+#[cfg(test)]
+mod text_table;
 
 pub mod search;

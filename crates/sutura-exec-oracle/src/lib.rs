@@ -78,6 +78,7 @@ use crate::fixture::FixtureError;
 use crate::parameters::OracleParam;
 
 mod batches;
+mod classify;
 mod datetime;
 mod parameters;
 mod raw;
@@ -832,14 +833,13 @@ impl Warehouse for OracleWarehouse {
     /// A local [`OracleError::DeadlineSpent`] - the caveat this crate exists to hold - or a driver
     /// `CallTimeoutExceeded` re-rendered as [`OracleError::Execute`].
     fn deadline_exceeded(&self, error: &Self::Error) -> bool {
-        matches!(*error, OracleError::DeadlineSpent)
-            || matches!(*error, OracleError::Execute { ref cause } if cause.is_call_timeout())
+        classify::deadline_exceeded(error)
     }
 
-    /// Admission, insufficient privileges, or an operation refused in a read-only transaction.
+    /// Insufficient privileges, or an operation refused in a read-only transaction. A text this
+    /// adapter refuses itself is not one: no grant decided it.
     fn source_refused(&self, error: &Self::Error) -> bool {
-        matches!(*error, OracleError::RawNotQuery)
-            || matches!(*error, OracleError::Execute { ref cause } if cause.has_ora_code(1031) || cause.has_ora_code(1456))
+        classify::source_refused(error)
     }
 
     /// The materialisation budget and fixed partition row limit are result refusals; other failures retain their own mapping.

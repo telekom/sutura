@@ -104,8 +104,8 @@ fn oracle_raw_for_update_and_adversarial_with_are_refused_without_changing_rows(
         ("SELECT ID FROM EVENTS WHERE ID = 1 FOR UPDATE", 403, "source_refused"),
         (
             "WITH FUNCTION attempt RETURN NUMBER IS BEGIN EXECUTE IMMEDIATE 'DELETE FROM EVENTS'; RETURN 1; END; SELECT attempt FROM dual",
-            403,
-            "source_refused",
+            422,
+            "statement_failed",
         ),
     ] {
         let reply = ran(&served, statement);
