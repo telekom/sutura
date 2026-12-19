@@ -23,32 +23,24 @@ version changes what it reports.
 **A new rule usually belongs on a gate that already walks the right files, not on a new gate.** A
 submodule under `xtask/src/<gate>/` costs the task table nothing, and a second gate over the same
 walk would be a second answer anyway - `check-workflows`' badge rules landed that way. Check what
-already reads your subject before registering. The cap's part in that choice is usually believed
-rather than real: `#610` attributed two arms to it whose own records blame something else, and
-three files cited it directly - in every one the arm was the right shape regardless, so the cap
-took credit for a decision the author had already made correctly.
+already reads your subject before registering.
 
-Registration has headroom again. `TASKS` lives in `xtask/src/task_table.rs` since
-`github.com/telekom/sutura#610`, which moved it out of `main.rs` at 992 of the 1000-line cap
-`max-lines` enforces - a cap `crates/` and `xtask/` cannot be exempted from, because
+The 1000-line `max-lines` cap cannot be exempted under `crates/` or `xtask/`, because
 `UNEXEMPTABLE_PREFIXES` is exactly those two. **No line count is repeated here**, because a
-measurement copied into prose rots: three files carried 999 against a tree measuring 992. `just
-hygiene` reports the cap's verdict, and it is the only current answer. **Its `ok` line also names
-the files closest to the cap and how much each has left** - `github.com/telekom/sutura#626`, filed
-because a binary gate says nothing until it refuses, so the next near-cap file was as invisible as
-that one had been. A READOUT AND NOT A WARNING: nothing fails or warns below the cap, and the
-figures are computed on every run instead of written here. The defect recurred while that readout
-was being built - a six-line test fixture took `crates/sutura-exec-datafusion/src/lib.rs` over the
-cap, refusing a commit mid-slice, and counted at `a96440c8` THREE files were tighter than it was.
-That is why the readout names five rather than one, and it is a count at a named commit rather than
-a rank for the reason #626's own correction gives: a rank is a function of every other file's
-length, so it rots without anything editing the file it describes.
+measurement copied into prose rots. `just hygiene` reports the cap's verdict, and it is the only
+current answer. **Its `ok` line also names the files closest to the cap and how much each has
+left.** A READOUT AND NOT A WARNING: nothing fails or warns below the cap, and the figures are
+computed on every run instead of written here. It names five files rather than one because a
+six-line test fixture has taken a file over the cap mid-slice while other files were tighter than
+it. A rank is a function of every other file's length, so it rots without anything editing the file
+it describes.
 
 **And when a new gate reads `flake.nix` for a name, LEX it - do not search the text.** `flake.nix`
 declares `apps.<name>` and `checks.<name>` for overlapping sets of names, so *does the file mention
-`reuse`* is true of a tree whose CHECK has been renamed away. Measured: that exact substring rule
-passed the mutation it existed to catch, and `workflows::declared_block` - which already lexes the
-block - refuses it. Same family as the brace-counting and fence-scanning defects further down.
+`reuse`* is true of a tree whose CHECK has been renamed away. That exact substring rule passed the
+mutation it existed to catch, and `workflows::declared_block` - which already lexes the block -
+refuses it. Same family as the brace-counting and fence-scanning defects in the files beside this
+one.
 
 ## Direction is per-gate, and each one says so at its own decision
 
@@ -75,12 +67,11 @@ block - refuses it. Same family as the brace-counting and fence-scanning defects
 
 The push stage runs ONLY the two whole-tree security checks - `secret-sweep`
 (`nix/run-gate.sh secrets`) and `cargo-deny` (`nix/run-gate.sh supply-chain`) - and nothing that
-compiles first-party code. It used to repeat the commit stage's clippy hook so that
-**`git rebase` and `git rebase --continue`, which run no commit hook at all**, could not push a
-conflict resolution nobody had compiled. That push-compile tier is **deliberately retired**: the
-compile is a commit-stage concern, and an uncompiled rebase now reaches CI rather than being
-caught locally. `check-hook-tiers` holds the new shape - every `pre-push` hook is one of the two
-security checks, and none of it compiles.
+compiles first-party code. **`git rebase` and `git rebase --continue` run no commit hook at all**,
+and the push-compile tier that once caught an uncompiled conflict resolution is **deliberately
+retired**: the compile is a commit-stage concern, and an uncompiled rebase now reaches CI rather
+than being caught locally. `check-hook-tiers` holds the shape - every `pre-push` hook is one of the
+two security checks, and none of it compiles.
 
 Tiers are bypassable with `--no-verify`, so none of this is an invariant. What the gate holds is
 the config: it reads `.pre-commit-config.yaml` and nothing else, so a push hook that compiles OR
@@ -99,9 +90,8 @@ and CRAP and the replay run only where `ship-check` runs** - the push stage stay
 **The CRAP gate** scores cyclomatic complexity weighted by the tests covering it - the combination
 neither a complexity limit nor a coverage percentage catches alone. Split by cost: `check-crap`
 reads the policy and compiles nothing, so it is in the sweep; `just crap` runs the coverage build.
-It is scoped to the domain crate because `--workspace` coverage is over six minutes and more than 80
-CPU-minutes; `docs/crap.md` carries the measured cost of every wider option and what the scope
-therefore does not see.
+It is scoped to the domain crate because `--workspace` coverage is far costlier; `docs/crap.md`
+carries the measured cost of every wider option and what the scope therefore does not see.
 
 ## Fuzzing: regression checking on the merge path vs. searching at a release
 
@@ -114,29 +104,26 @@ stops meaning anything:
   lock and every `fuzz/dictionaries/*.dict`, and fails when a target stops being declared, seeded
   or run. It compiles nothing, so a green `hygiene` says the harness is wired - **not** that it
   found anything.
-- **The dictionaries are in that list because they were not, and one target executed zero inputs on
-  every scheduled run for an unknown number of them.** libFuzzer validates `-dict=` at startup and
-  an unparseable line is fatal - `ParseDictionaryFile: error in line N`, exit 1 - but only *after*
-  the release build the job has already paid for. So the leg took the wall time of a fuzz run and
-  reddened nothing on the merge path, and the only witness was a log line. **A job that cannot fail
-  a merge and fails late is indistinguishable from one that works**, and the fix is not to read the
-  log more carefully: it is a cheap gate on the merge path over the same input.
+- **The dictionaries are in that list because they were not.** libFuzzer validates `-dict=` at
+  startup and an unparseable line is fatal - `ParseDictionaryFile: error in line N`, exit 1 - but
+  only *after* the release build the job has already paid for. So the leg took the wall time of a
+  fuzz run and reddened nothing on the merge path, and the only witness was a log line. **A job that
+  cannot fail a merge and fails late is indistinguishable from one that works**, and the fix is a
+  cheap gate on the merge path over the same input, not reading the log more carefully.
 - **Actual fuzzing runs at a release and on dispatch, and gates neither a merge nor the release.**
-  The push-to-`main` leg was removed once measured: a median **16.1 core-hours per push** at 32
-  cores over the last twenty runs, **none of which succeeded** (eleven failed, nine cancelled by
-  the next push under one shared concurrency group, `refs/heads/main`) - per-push fuzzing was
-  destroying the fuzzing it paid for. The weekly cron went with it, by decision. `fuzz.yml` is its
-  own workflow rather than a job in `release.yml` precisely so no dependency edge can exist:
-  `publish` needs `build` and `gates`, so a crash cannot hold a tag back - and `check-fuzz`
-  refuses an invocation of the fuzzer inside `release.yml` to keep it that way. A crash enters the
-  tree as a **seed** and a regression, never as a corpus entry.
+  Per-push fuzzing was removed once measured: its runs failed or were cancelled by the next push
+  under one shared concurrency group, so it was destroying the fuzzing it paid for. The weekly cron
+  went with it, by decision. `fuzz.yml` is its own workflow rather than a job in `release.yml` precisely so no
+  dependency edge can exist: `publish` needs `build` and `gates`, so a crash cannot hold a tag back -
+  and `check-fuzz` refuses an invocation of the fuzzer inside `release.yml` to keep it that way. A
+  crash enters the tree as a **seed** and a regression, never as a corpus entry.
 - **The cost, and it is the whole of the coverage picture.** *Searching* - a budgeted run over
   mutated input - happens at a release and on a manual dispatch, and nowhere else; there is no
   periodic search. *Regression checking* continues on the commits that touch the surface:
   `just fuzz-smoke` at `-runs=0` over every committed seed, in `just ship-check` for a diff that
   touches the "fuzzed tree" row (it replays every target, not only the ones the diff reaches; the
   commit hook is gone by owner decision) and in `fuzz.yml`'s `smoke` job, plus `check-fuzz`, which
-  reads the harness and compiles nothing. Since #2095, `ci.yml:fuzz-compile` adds a third leg on
+  reads the harness and compiles nothing. `ci.yml:fuzz-compile` adds a third leg on
   `pull_request`/`merge_group` - compile only, no fuzzing, no cache writes - but only WHEN SELECTED,
   on a diff that touches the same "fuzzed tree" row; a change outside that row still merges green.
   **So no pull request or merge-queue run replays the seeds, a push that skips `ship-check` is not
