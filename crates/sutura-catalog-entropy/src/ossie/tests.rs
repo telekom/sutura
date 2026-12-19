@@ -501,3 +501,6 @@ mod folded_claims;
 
 #[cfg(test)]
 mod repeated_field;
+
+#[cfg(test)]
+mod bad_document;

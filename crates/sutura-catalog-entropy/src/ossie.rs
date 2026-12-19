@@ -180,10 +180,26 @@ fn entropy_data(extensions: &[Extension]) -> Option<&str> {
     found.next().is_none().then_some(first.data.as_str())
 }
 
-/// The `(contract id, schema name)` a dataset reads, or `None` when it declares none readable.
-fn target(dataset: &PeekDataset) -> Option<(String, String)> {
-    let data: DatasetData = serde_json::from_str(entropy_data(&dataset.custom_extensions)?).ok()?;
-    Some((data.data_contract, data.schema))
+/// What a dataset says about the model it reads.
+enum Target {
+    Bound(String, String),
+    /// No single vendor extension, as the marketplace's own built-in model has none.
+    Unbound,
+    /// A vendor extension whose data is not JSON or names no contract and schema.
+    Malformed,
+}
+
+fn target(dataset: &PeekDataset) -> Target {
+    let mut found = dataset
+        .custom_extensions
+        .iter()
+        .filter(|extension| extension.vendor_name == VENDOR);
+    match (found.next(), found.next()) {
+        (Some(extension), None) => serde_json::from_str(&extension.data).map_or(Target::Malformed, |data: DatasetData| {
+            Target::Bound(data.data_contract, data.schema)
+        }),
+        (None, _) | (Some(_), Some(_)) => Target::Unbound,
+    }
 }
 
 /// What an Ossie document is listed under in a skip: it has no owner identifier of its own.
@@ -211,18 +227,27 @@ pub(crate) fn metrics(
 ) -> Result<Vec<Metric>, CatalogError> {
     let mut compiled = Vec::new();
     for (position, value) in documents.iter().enumerate() {
-        let targets = Peek::deserialize(value).ok().and_then(|peek| {
-            (!peek.datasets.is_empty())
-                .then(|| peek.datasets.iter().map(target).collect::<Option<Vec<_>>>())
-                .flatten()
-        });
-        let resolved = targets.and_then(|targets| {
+        let position = position.to_string();
+        let Ok(peek) = Peek::deserialize(value) else {
+            report.skip(SkipReason::OssieDocument, DOCUMENT_SUBJECT, Some(&position));
+            continue;
+        };
+        let targets: Vec<Target> = peek.datasets.iter().map(target).collect();
+        if targets.iter().any(|target| matches!(target, Target::Malformed)) {
+            report.skip(SkipReason::OssieDocument, DOCUMENT_SUBJECT, Some(&position));
+            continue;
+        }
+        let resolved = if targets.is_empty() {
+            None
+        } else {
             targets
                 .into_iter()
-                .map(|key| executables.get(&key))
+                .map(|target| match target {
+                    Target::Bound(contract, schema) => executables.get(&(contract, schema)),
+                    Target::Unbound | Target::Malformed => None,
+                })
                 .collect::<Option<Vec<_>>>()
-        });
-        let position = position.to_string();
+        };
         let Some(resolved) = resolved else {
             report.skip(SkipReason::OssieModelNotLoaded, DOCUMENT_SUBJECT, Some(&position));
             continue;
