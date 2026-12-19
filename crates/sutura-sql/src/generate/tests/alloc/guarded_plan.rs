@@ -1,4 +1,5 @@
-//! A two-metric plan whose first metric is a guarded ratio, so its guard renders twice.
+//! A two-metric plan whose first metric is a ratio under a three-predicate guard, so that guard
+//! renders twice.
 
 use sutura_domain::calendar::{Date, TimeRange};
 use sutura_domain::measure::ZeroDenominator;
@@ -24,15 +25,16 @@ fn sum(name: &str) -> PlanTerm {
     }
 }
 
-fn equals(param: usize) -> PlanPredicate {
+fn equals(column: &str, param: usize) -> PlanPredicate {
     PlanPredicate::Equals {
-        column: col("region"),
+        column: col(column),
         param,
     }
 }
 
-/// `margin` is a guarded ratio (its guard embeds twice), `revenue` a guarded sum, in that order.
-/// The values bound are `[emea, apac, 2026-06-01, 2026-07-01]`.
+/// `margin` is a ratio (its guard embeds twice) guarded by region, status and tier, `revenue` a sum
+/// guarded by region, in that order. The values bound are
+/// `[emea, open, gold, apac, 2026-06-01, 2026-07-01]`.
 pub(super) fn plan() -> QueryPlan {
     let date = |raw: &str| Date::parse(raw).expect("a test date is a date");
     let measure = |name: &str, measure: PlanMeasure, guard: Vec<PlanPredicate>| {
@@ -47,25 +49,33 @@ pub(super) fn plan() -> QueryPlan {
             denominator: sum("amount"),
             zero_denominator: ZeroDenominator::Null,
         },
-        vec![equals(0)],
+        vec![equals("region", 0), equals("status", 1), equals("tier", 2)],
     );
-    let revenue = measure("revenue", PlanMeasure::Simple { term: sum("amount") }, vec![equals(1)]);
+    let revenue = measure(
+        "revenue",
+        PlanMeasure::Simple { term: sum("amount") },
+        vec![equals("region", 3)],
+    );
     let filter = |predicate| PlanFilter::new(PredicateOrigin::Definition, predicate);
     let bindings = PlanBindings::parse(
         vec![
-            filter(equals(0)),
-            filter(equals(1)),
+            filter(equals("region", 0)),
+            filter(equals("status", 1)),
+            filter(equals("tier", 2)),
+            filter(equals("region", 3)),
             filter(PlanPredicate::AtOrAfter {
                 column: col("order_date"),
-                param: 2,
+                param: 4,
             }),
             filter(PlanPredicate::Before {
                 column: col("order_date"),
-                param: 3,
+                param: 5,
             }),
         ],
         vec![
             ParamValue::Text("emea".into()),
+            ParamValue::Text("open".into()),
+            ParamValue::Text("gold".into()),
             ParamValue::Text("apac".into()),
             ParamValue::Date(date("2026-06-01")),
             ParamValue::Date(date("2026-07-01")),
