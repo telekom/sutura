@@ -4,7 +4,7 @@
 //! whole-answer [`QueryPlan`] its metric would be if asked alone, and the data system joins the arms
 //! on their keys and bucket, so sutura holds no arm's rows.
 
-use crate::model::{MetricName, SourceName};
+use crate::model::{IdentifierCase, MetricName, SourceName};
 use crate::nonempty::NonEmpty;
 use crate::plan::{PlanKey, QueryPlan};
 use crate::query::Top;
@@ -28,8 +28,9 @@ impl StackedPlan {
     ///
     /// # Errors
     ///
-    /// [`StackedPlanError`] for an arm carrying a `top`, a result label two arms both project, or an
-    /// arm whose source, keys, bucket or range differ from the first arm's.
+    /// [`StackedPlanError`] for an arm carrying a `top`, a result label two arms both project (labels
+    /// that differ only in case are one), or an arm whose source, keys, bucket or range differ from
+    /// the first arm's.
     pub fn new(first: QueryPlan, second: QueryPlan, rest: Vec<QueryPlan>) -> Result<Self, StackedPlanError> {
         let every = || [&first, &second].into_iter().chain(&rest);
         for (index, arm) in every().enumerate() {
@@ -38,10 +39,11 @@ impl StackedPlan {
                 return Err(StackedPlanError::ArmCarriesTop { metric });
             }
             if every().take(index).any(|earlier| {
-                earlier
-                    .measures()
-                    .iter()
-                    .any(|e| arm.measures().iter().any(|m| m.label() == e.label()))
+                earlier.measures().iter().any(|e| {
+                    arm.measures()
+                        .iter()
+                        .any(|m| IdentifierCase::COARSEST.names_one_thing(m.label(), e.label()))
+                })
             }) {
                 return Err(StackedPlanError::DuplicateLabel { metric });
             }

@@ -764,3 +764,6 @@ fn a_single_declared_empty_contributor_does_not_become_no_contributors() {
     let composed = assemble(&[empty]).expect("a single declared-empty contributor composes, not NoContributors");
     assert_eq!(composed.manifest().count(), 1);
 }
+
+#[cfg(test)]
+mod folded_metrics;
