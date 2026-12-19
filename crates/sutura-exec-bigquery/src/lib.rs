@@ -711,7 +711,7 @@ where
     /// `sutura_app`'s spend ledger charges a `NotAsked` pre-flight nothing - *not counted*, never
     /// *free* - so `governance.per_replica_spend_ceiling` does not bound a `BigQuery` source over
     /// ADBC at all. The prose that said *every adapter but `BigQuery`* answers `None` is corrected in
-    /// `.agents/skills/sutura/invariants/SKILL.md` rather than left to be inferred from here.
+    /// `.agents/skills/sutura/invariants/resources-and-spend.md` rather than left to be inferred from here.
     ///
     /// **Why it stays `true` rather than flipping with the transport.** It is a `Warehouse`
     /// associated constant, so it cannot vary with `T`, and `false` would declare that `BigQuery`

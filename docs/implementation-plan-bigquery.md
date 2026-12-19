@@ -109,7 +109,7 @@ nothing has to be written from scratch, and the cost is the corpus:
   what makes the fourth dialect additive. **The count moved twice more:** the `week`-grain question
   below adds a twenty-second question and its BigQuery statement carries the row cap too. The
   sentence stating the number has since moved out of `AGENTS.md` with the rest of the invariants
-  table - `.agents/skills/sutura/invariants/SKILL.md` is where it lives now, and the same
+  table - `.agents/skills/sutura/invariants/resources-and-spend.md` is where it lives now, and the same
   `check-guidance` gate holds it wherever it is stated.
 - **`cargo xtask check-guidance` fails until the page states the right number.** Not incidentally - the check reads
   the number written before the marker `SQL goldens read` and compares it to what it counts, which is
