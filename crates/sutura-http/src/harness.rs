@@ -80,6 +80,8 @@ mod bill_to_repeated;
 /// The outer request bound answers gRPC with the status alone.
 #[cfg(test)]
 mod grpc_timeout;
+#[cfg(test)]
+mod grpc_timeout_boundaries;
 
 /// `GET /v1/catalog` over a source it must dial: no dial for a malformed query, and a dial is in flight.
 #[cfg(test)]

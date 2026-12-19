@@ -10,7 +10,7 @@ use super::settings;
 use crate::testing::{call, request};
 
 /// A router whose every route never answers, under the bound a deployment configures.
-fn never_answering() -> Router {
+pub(super) fn never_answering() -> Router {
     let bound = settings(Environment::Development, "server:\n  request_timeout_seconds: 2\n")
         .server()
         .request_timeout();
@@ -22,7 +22,7 @@ fn never_answering() -> Router {
         ))
 }
 
-async fn timed_out(app: &Router, content_type: &'static str) -> (StatusCode, String) {
+pub(super) async fn timed_out(app: &Router, content_type: &'static str) -> (StatusCode, String) {
     let mut held = request("POST", "/hold", None, Body::empty());
     drop(
         held.headers_mut()

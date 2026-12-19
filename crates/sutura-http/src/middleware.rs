@@ -543,8 +543,10 @@ pub async fn enforce_timeout(State(request_timeout): State<RequestTimeout>, mut 
     }
 }
 
-/// Whether the content type is `application/grpc` or a subtype of it (`+proto`, `-web`) or carries
-/// parameters, and not merely a longer name that starts the same way.
+/// Whether the content type is `application/grpc` followed by nothing, by a parameter (`;`) or
+/// whitespace, or by a `+` or `-` suffix, which takes any `application/grpc-<x>` and
+/// `application/grpc+<x>`, not only `+proto` and `-web`. A longer name that merely begins
+/// `application/grpc`, such as `application/grpcfoo`, is not gRPC.
 fn speaks_grpc(headers: &axum::http::HeaderMap) -> bool {
     const BASE: &[u8] = b"application/grpc";
     headers
