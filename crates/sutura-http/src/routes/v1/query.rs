@@ -115,8 +115,8 @@ const TAG: &str = "query";
         (
             status = 400,
             description = "The body is not a modelled question (`not_a_question`; the detail names \
-                           the field), or `Sutura-Bill-To` is not a billing account name \
-                           (`unusable_bill_to`).",
+                           the field), or `Sutura-Bill-To` is not a billing account name or is \
+                           sent more than once (`unusable_bill_to`).",
             body = crate::problem::ProblemBody
         ),
         (status = 401, description = "No valid bearer token was presented.", body = crate::problem::ProblemBody),
