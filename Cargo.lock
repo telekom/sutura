@@ -5115,7 +5115,6 @@ name = "sutura-mcp"
 version = "0.35.0"
 dependencies = [
  "axum",
- "getrandom 0.4.3",
  "http",
  "insta",
  "rmcp",

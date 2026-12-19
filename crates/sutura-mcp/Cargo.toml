@@ -100,9 +100,6 @@ sutura-domain = { workspace = true, features = ["fixtures"] }
 # The committed schema dump. Reviewed as a diff, never typed: a new or widened tool input changes
 # the snapshot and the byte-compare fails until somebody re-accepts it.
 insta = { workspace = true }
-# One value, `getrandom::Error::UNSUPPORTED`, so a test can make `sutura_app`'s cursor key fail with a
-# cause behind it. Already in the lock through `sutura-app`.
-getrandom = "0.4"
 # The other transport, for ONE differential test: that its `QuestionBody` and this crate's own
 # `AskArgs` parse the same wire input into the same `Query`, through the one shared conversion now
 # inward of both in `sutura_domain::question`. *An adapter never calls another adapter* is a NORMAL-
