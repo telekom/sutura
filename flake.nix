@@ -148,7 +148,7 @@
           # derivation is byte-identical either side of this fix - checked with
           # `nix-store -q --references` on each consumer, one `sutura-deps` before and the same
           # one after. What a prose edit used to cost was every filtered-src check's own compile
-          # of our crates (clippy's is ~40 s warm here) plus the four unfiltered ones.
+          # of our crates (clippy's is ~40 s warm here) plus the five unfiltered ones.
           filter = path: type:
             let rel = pkgs.lib.removePrefix (srcRoot + "/") (toString path); in
             (builtins.match "devco/rust-toolchain-nightly\\.toml" rel != null)
@@ -175,8 +175,8 @@
             || (craneLibFor system).filterCargoSources path type;
         };
 
-        # The WHOLE tree, for the four checks that judge every file rather than the Rust ones -
-        # `nextest`, `hygiene`, `crap` and `api-docs`. Each used to write `src = ./.` for itself.
+        # The WHOLE tree, for the five checks that judge every file rather than the Rust ones -
+        # `nextest`, `doctest`, `hygiene`, `crap` and `api-docs`. Each used to write `src = ./.` for itself.
         #
         # **It is a binding rather than four literals because of the NAME, and the name is
         # load-bearing.** `src` above is `lib.cleanSourceWith` with no `name`, which defaults to
@@ -193,7 +193,7 @@
         # THIRD-PARTY crate while `checks.clippy` passed on the same tree.
         # `nix/purge-baked-out-dirs.sh` carries the whole failure and both build roots.
         #
-        # `filter` is the trivial one, so nothing is dropped - the whole point of these four is
+        # `filter` is the trivial one, so nothing is dropped - the whole point of these five is
         # that nothing is. But **agreement is no longer the mechanism**: see the two limits.
         #
         # **TWO LIMITS, and the first is the one to read before believing this bought anything
