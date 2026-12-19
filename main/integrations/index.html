@@ -2313,8 +2313,6 @@
       
         
       
-        
-      
     
     
     
@@ -2403,34 +2401,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3138,7 +3108,7 @@ security reasons.</p>
 
 <h2 id="data">Data<a class="headerlink" href="#data" title="Permanent link">&para;</a></h2>
 <p>A data system runs in one of two identity modes. With <code>shared-service-user</code>, every caller's query
-runs as the one identity that the deployment declares. With secure-impersonation, each caller's
+runs as the one identity that the deployment declares. With <code>impersonation-at-source</code>, each caller's
 query runs as that caller's own identity at the source.</p>
 <h3 id="data-databases">Databases<a class="headerlink" href="#data-databases" title="Permanent link">&para;</a></h3>
 <p>The data system is a database.</p>
@@ -3152,7 +3122,7 @@ query runs as that caller's own identity at the source.</p>
 <p><span class="sutura-badge sutura-badge--recommended">Recommended</span>
 <span class="sutura-badge">Data system</span>
 <span class="sutura-badge">shared-service-user</span>
-<span class="sutura-badge">secure-impersonation</span></p>
+<span class="sutura-badge">impersonation-at-source</span></p>
 <p>Run questions as one service account or as each caller's own account.</p>
 <p><a href="data-systems/bigquery/"><span class="twemoji"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13.22 19.03a.75.75 0 0 1 0-1.06L18.19 13H3.75a.75.75 0 0 1 0-1.5h14.44l-4.97-4.97a.749.749 0 0 1 .326-1.275.75.75 0 0 1 .734.215l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0"/></svg></span> BigQuery</a></p>
 </li>
@@ -3162,7 +3132,7 @@ query runs as that caller's own identity at the source.</p>
 <p><span class="sutura-badge sutura-badge--recommended">Recommended</span>
 <span class="sutura-badge">Data system</span>
 <span class="sutura-badge">shared-service-user</span>
-<span class="sutura-badge">secure-impersonation</span></p>
+<span class="sutura-badge">impersonation-at-source</span></p>
 <p>Run questions over a ClickHouse server through its HTTP interface.</p>
 <p><a href="data-systems/clickhouse/"><span class="twemoji"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13.22 19.03a.75.75 0 0 1 0-1.06L18.19 13H3.75a.75.75 0 0 1 0-1.5h14.44l-4.97-4.97a.749.749 0 0 1 .326-1.275.75.75 0 0 1 .734.215l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0"/></svg></span> ClickHouse</a></p>
 </li>
@@ -3249,11 +3219,11 @@ query runs as that caller's own identity at the source.</p>
 </tr>
 <tr>
 <td><a href="data-systems/foundry/">Foundry</a></td>
-<td>Experimental: <code>shared-service-user</code> only; no real-tenant venue</td>
+<td>Experimental: <code>shared-service-user</code>. <code>impersonation-at-source</code> is built and not verified</td>
 </tr>
 <tr>
 <td><a href="data-systems/bigquery/">BigQuery</a></td>
-<td><code>shared-service-user</code> and secure-impersonation</td>
+<td><code>shared-service-user</code> and <code>impersonation-at-source</code></td>
 </tr>
 <tr>
 <td><a href="data-systems/postgres/">PostgreSQL</a></td>
@@ -3261,11 +3231,11 @@ query runs as that caller's own identity at the source.</p>
 </tr>
 <tr>
 <td><a href="data-systems/clickhouse/">ClickHouse</a></td>
-<td><code>shared-service-user</code> and secure-impersonation (EXECUTE AS)</td>
+<td><code>shared-service-user</code> and <code>impersonation-at-source</code> (EXECUTE AS)</td>
 </tr>
 <tr>
 <td><a href="data-systems/oracle/">Oracle</a></td>
-<td><code>shared-service-user</code> only. Secure-impersonation (OAuth 2.0 token) is built and not verified</td>
+<td><code>shared-service-user</code> only. <code>impersonation-at-source</code> (OAuth 2.0 token) is built and not verified</td>
 </tr>
 </tbody>
 </table>

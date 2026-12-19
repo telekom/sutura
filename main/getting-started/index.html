@@ -2436,8 +2436,6 @@
       
         
       
-        
-      
     
     
     
@@ -2526,34 +2524,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3034,7 +3004,7 @@ total.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>sutura<span class="w"> </span>compile<span class="w"> </span>examples/single-player/catalog<span class="w"> </span>examples/single-player/questions/recurring-revenue-by-region.yaml
 </span></code></pre></div>
 <h2 id="be-refused">Be refused<a class="headerlink" href="#be-refused" title="Permanent link">&para;</a></h2>
-<p>Sutura refuses a question that the catalog does not permit. Here, <code>region</code> has a value that the
+<p>sutura refuses a question that the catalog does not permit. Here, <code>region</code> has a value that the
 metric does not declare:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>sutura<span class="w"> </span>query<span class="w"> </span>examples/single-player/catalog<span class="w"> </span>examples/single-player/questions/refused-value-not-allowed.yaml<span class="w"> </span>examples/single-player/data
 </span></code></pre></div>
@@ -3094,7 +3064,7 @@ The directory names are free.</p>
 </tr>
 <tr>
 <td><code>required_filters</code></td>
-<td>Sutura adds these filters to each question. A caller cannot see or remove them.</td>
+<td>sutura adds these filters to each question. A caller cannot see or remove them.</td>
 </tr>
 <tr>
 <td><code>dimensions[].values</code></td>
@@ -3102,7 +3072,7 @@ The directory names are free.</p>
 </tr>
 <tr>
 <td><code>anchor</code></td>
-<td>Optional. A date range and its certified value. Sutura checks it at startup.</td>
+<td>Optional. A date range and its certified value. sutura checks it at startup.</td>
 </tr>
 </tbody>
 </table>

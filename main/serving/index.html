@@ -2543,8 +2543,6 @@
       
         
       
-        
-      
     
     
     
@@ -2633,34 +2631,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3591,7 +3561,7 @@ the source decides whose access governs the rows.</p>
 </tr>
 </tbody>
 </table>
-<p><code>sutura mcp</code> serves the same two tools over standard input and output, for a locally launched agent. It has no
+<p><code>sutura mcp</code> serves the same tools over standard input and output, for a locally launched agent. It has no
 caller identity and grants every tool the deployment turns on. <code>runtime.max_concurrent_queries</code> and
 <code>server.request_timeout_seconds</code> bound it.</p>
 <h3 id="the-raw-sql-tool">The raw SQL tool<a class="headerlink" href="#the-raw-sql-tool" title="Permanent link">&para;</a></h3>
@@ -3620,11 +3590,8 @@ representative data and keep the underlying permissions restricted even when tho
 <p>Cube's SQL planner cannot execute regex replacement. For Cube, the runtime fetches bounded source
 rows and applies the policy locally before query predicates, ordering, joins and aggregates that
 read a policy column. Raw values therefore enter the process; source row caps, memory limits or
-deadlines can refuse queries that would otherwise push down. A <code>WHERE</code> conjunct that reads no policy
-column and is one of the listed exact comparisons (<code>docs/raw-text-search.md</code>, "Narrowing a Cube
-search") is also sent to Cube, so the 10,000-row answer cap counts the rows it keeps. The policy
-still runs locally before any conjunct over a policy column. Other data systems apply their
-policies in source-side views.</p>
+deadlines can refuse queries that would otherwise push down. <a href="../raw-text-search/">Raw text search</a>
+says which filters are sent to Cube. Other data systems apply their policies in source-side views.</p>
 <p>Text policies require a build with SQL planning. In a Markdown physical model, declare them on a
 text column:</p>
 <div class="language-yaml highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nt">columns</span><span class="p">:</span>
@@ -3643,7 +3610,7 @@ NCLOB columns only when a bound is present. Without a bound, native dictionaries
 those columns and the Oracle row reader still refuses raw LOB values.</p>
 <p>The planned source statement wraps each protected table with a projection that redacts text,
 then bounds it, before the caller's projection, predicates, ordering, joins or aggregates.
-DuckDB, DataFusion, PostgreSQL, Cube, ClickHouse, BigQuery and Oracle use their native regex
+DuckDB, DataFusion, PostgreSQL, ClickHouse, BigQuery and Oracle use their native regex
 functions. An unplannable statement over a catalog with a policy is refused, including in a build
 without SQL planning; it cannot fall back to unmodified pass-through. Policies currently require
 mapped text columns in a physical-schema catalog without certified metrics. Conflicting policies
@@ -3691,8 +3658,8 @@ Hidden tables have the same detail as absent tables; excluded columns have the s
 columns. Recognized unsupported input is <code>unsupported_syntax</code> with a fixed construct description,
 including <code>select 1</code>, table functions and <code>FETCH FIRST</code>. A planned source part that fails without a
 more specific safe refusal is <code>source_failed</code>; other planning or local execution failures remain
-<code>statement_failed</code>. A statement part that reads a column under a text policy and runs past the deadline at a source that
-applies it is <code>policy_search_needs_narrowing</code>; see <a href="../raw-text-search/">raw text search</a>. These details contain no engine or source
+<code>statement_failed</code>. A statement part that reads a column under a text policy is <code>policy_search_needs_narrowing</code> when it runs past the
+deadline at a source, or when a Cube answer exceeds a size or row bound; see <a href="../raw-text-search/">raw text search</a>. These details contain no engine or source
 error text. <code>describe_catalog</code> helps discover the admitted catalog; the operator can enable <code>prompt.list_physical_schema</code> to list physical
 names. These categories describe the planned path; a build without <code>sql</code> retains its source's generic
 <code>statement_failed</code> refusal.</p>
@@ -3773,23 +3740,22 @@ the listener with the API, so only a network control can keep it internal. Its l
 caller or a source.</p>
 <p>There is no readiness route. The listener opens only after every anchor reproduces its certified number, so an open
 port already means a verified catalog, and <code>/health</code> is the one probe.</p>
-<p><code>GET /v1/catalog</code>'s own listing is held to the same shared byte bound (<a href="../agent-prompt/">the agent prompt</a> names it)
-as the agent surface's <code>describe_catalog</code>: the body's fixed parts (<code>provenance</code>, <code>catalog_prose</code>, <code>knowledge</code>) are
-measured first, and only what remains - less a reserve held back up front for the omission list's own worst-case
-size, so that list cannot itself be what pushes the body over the bound - is spent on its <code>metrics</code> list, not its
-<code>models</code>, since this body carries no model listing at all. A catalog that crosses it comes back with whole metrics
-up to the bound plus an <code>omitted_metrics</code> list, never a metric cut off mid-way; each entry is a <code>{"metric": ...,
-"model": ...}</code> object rather than a joined string, so a client reads either field without parsing the other out of
-it, and <code>omitted_metrics_more</code> carries the count past that list's own cap. As on the agent surface, the FIRST metric
-is always included even if it alone is larger than what remained, so a body can land over the bound by that one
-metric's own size - see <a href="../agent-prompt/">the agent prompt</a>'s own note on this for the exact shape of that overshoot.
-<code>?model=&lt;name&gt;</code> narrows the answer to one named model's own metrics. For a model that is not metadata-only it also carries that model's description, tags and glossary terms as <code>model_metadata</code>, whether or not <code>prompt.list_physical_schema</code> is on (the agent tool serves them only with it). <code>prompt.catalog_prose: omitted</code> withholds the description and terms and keeps the tags: they are labels, not prose, here, although the agent tool's text rendering labels them untrusted catalog prose. A caller scoped by audience gets no <code>model_metadata</code> for a model with no audience of its own, even where that model's metrics are visible. The text is spent AFTER the metrics, from what they and the omission list's reserve leave, so it never costs a metric its place beyond the 32 bytes held back for the flag; text that does not fit is left out whole and flagged <code>model_metadata_omitted</code>. For <code>model_metadata</code> the one-metric overshoot above is the only way past the bound; a discovery model's columns are still spent before the metrics, out of their share. <code>?metric=&lt;name&gt;</code> narrows it to exactly that one
-metric's own entry instead, read back whole and outside the byte bound - the way to read back a metric a previous,
-byte-bounded listing named in <code>omitted_metrics</code> but left out. Give at most one of the two. A name that does not parse
-as a model or a metric name is <code>400 not_a_question</code>; a name that parses but names nothing this caller may see
-(unknown, or real but invisible) is <code>404 model_unknown</code> or <code>404 catalog_metric_unknown</code>; <code>model</code> and <code>metric</code> given together
-is <code>400 not_a_question</code> too. Any other query key is <code>400 not_a_question</code> as well: the route takes no further
-parameter.</p>
+<p><code>GET /v1/catalog</code> holds its body to the same shared byte bound as the <code>describe_catalog</code> tool of the agent surface.
+<a href="../agent-prompt/">The agent prompt</a> describes the bound, the <code>omitted_metrics</code> list and the <code>names=true</code> index. A
+catalog that crosses the bound comes back with whole metrics up to it plus an <code>omitted_metrics</code> list, and
+<code>omitted_metrics_more</code> carries the count past that list's own cap.</p>
+<p><code>?model=&lt;name&gt;</code> narrows the answer to one named model's own metrics. For a model that is not metadata-only it also
+carries that model's description, tags and glossary terms as <code>model_metadata</code>, whether or not
+<code>prompt.list_physical_schema</code> is on (the agent tool serves them only with it). <code>prompt.catalog_prose: omitted</code> withholds
+the description and terms and keeps the tags. A caller scoped by audience gets no <code>model_metadata</code> for a model with no
+audience of its own, even where that model's metrics are visible. The text is spent after the metrics, so it never costs
+a metric its place beyond the 32 bytes held back for the flag; text that does not fit is left out whole and flagged
+<code>model_metadata_omitted</code>. A discovery model's columns are spent before the metrics, out of their share. <code>?metric=&lt;name&gt;</code> narrows the answer to exactly that one metric's own entry, read back whole
+and outside the byte bound - the way to read back a metric that <code>omitted_metrics</code> named. Give at most one of the two.
+A name that does not parse as a model or a metric name is <code>400 not_a_question</code>; a name that parses but names nothing
+this caller may see (unknown, or real but invisible) is <code>404 model_unknown</code> or <code>404 catalog_metric_unknown</code>; <code>model</code> and
+<code>metric</code> given together is <code>400 not_a_question</code> too. The route takes the query keys <code>model</code>, <code>metric</code>, <code>names</code>,
+<code>model_prefix</code> and <code>after</code>; any other key is <code>400 not_a_question</code>.</p>
 <h3 id="a-refusal-carries-a-status">A refusal carries a status<a class="headerlink" href="#a-refusal-carries-a-status" title="Permanent link">&para;</a></h3>
 <p><code>POST /v1/query</code> answers <code>200</code> only when the question was answered. An answer has <code>"outcome": "answer"</code> and the
 definition version and digest that it came from:</p>

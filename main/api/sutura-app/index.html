@@ -2290,8 +2290,6 @@
       
         
       
-        
-      
     
     
     
@@ -2380,34 +2378,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3073,10 +3043,10 @@ deterministic.</p>
 </ul>
 <h1 id="it-fails-closed-and-the-consequence-is-named-rather-than-softened">It fails closed, and the consequence is named rather than softened<a class="headerlink" href="#it-fails-closed-and-the-consequence-is-named-rather-than-softened" title="Permanent link">&para;</a></h1>
 <p>A verified caller whose token names no capability scope is permitted <strong>nothing</strong>: it sees no tools
-and every call is refused. That follows from <code>AGENTS.md</code>'s <em>fail closed on the query path</em> and from
-<code>docs/implementation-plan.md</code>'s own <em>"a caller without a scope cannot see the tool it lacks"</em>, and
-it means a deployment that switches <code>security.inbound</code> on without authoring scopes at its
-authorization server has switched every caller off.</p>
+and every call is refused. That follows from the <em>fail closed on the query path</em> rule of
+<code>.agents/skills/sutura/secure-by-design/SKILL.md</code>, and it means a deployment that switches
+<code>security.inbound</code> on without authoring scopes at its authorization server has switched every
+caller off.</p>
 <p><strong>What keeps that discoverable rather than mysterious is the refusal</strong>: the HTTP surface answers
 <code>403</code> with <code>code: insufficient_scope</code> and a sentence naming the exact scope string to grant, so an
 operator reads the fix out of the response rather than out of this comment.</p>
@@ -4585,7 +4555,7 @@ the HTTP surface calls them routes. Neither owns the set.</p>
 calls another adapter</em> - so a set owned by one of them is a set the other has to reach through it,
 which is the same argument that moved the driving port itself out of <code>sutura-http</code>. One source in
 the crate that declares the port is the only shape in which two transports <strong>cannot</strong> disagree
-about what this deployment offers, and <code>docs/implementation-plan.md</code>'s
+about what this deployment offers, and
 <code>both_transports_describe_the_same_tools</code> is the property that needs it.</p>
 <p><strong>What is shared is the SET, the identifier and the scope. Not the prose.</strong> Each transport writes
 its own description, because they are written for different readers - a model deciding whether to
@@ -4702,10 +4672,10 @@ the architecture decision - and this is defence in depth rather than the control
 </ul>
 <h1 id="it-fails-closed-and-the-consequence-is-named-rather-than-softened_1">It fails closed, and the consequence is named rather than softened<a class="headerlink" href="#it-fails-closed-and-the-consequence-is-named-rather-than-softened_1" title="Permanent link">&para;</a></h1>
 <p>A verified caller whose token names no capability scope is permitted <strong>nothing</strong>: it sees no tools
-and every call is refused. That follows from <code>AGENTS.md</code>'s <em>fail closed on the query path</em> and from
-<code>docs/implementation-plan.md</code>'s own <em>"a caller without a scope cannot see the tool it lacks"</em>, and
-it means a deployment that switches <code>security.inbound</code> on without authoring scopes at its
-authorization server has switched every caller off.</p>
+and every call is refused. That follows from the <em>fail closed on the query path</em> rule of
+<code>.agents/skills/sutura/secure-by-design/SKILL.md</code>, and it means a deployment that switches
+<code>security.inbound</code> on without authoring scopes at its authorization server has switched every
+caller off.</p>
 <p><strong>What keeps that discoverable rather than mysterious is the refusal</strong>: the HTTP surface answers
 <code>403</code> with <code>code: insufficient_scope</code> and a sentence naming the exact scope string to grant, so an
 operator reads the fix out of the response rather than out of this comment.</p>
@@ -4732,8 +4702,8 @@ cardinality.</p>
 <p>Every capability this surface has.</p>
 <p><strong>What a deployment that establishes no caller identity permits, and the name says so.</strong> It is
 not a bypass and not a default: it is the correct answer when there is no verified claim to
-narrow by, and a filter over an unverified claim is the thing <code>docs/implementation-plan.md</code>
-calls <em>worse than no filter - it looks like a control</em>.</p>
+narrow by, and a filter over an unverified claim is worse than no filter: it looks like a
+control.</p>
 <p>Two callers today: <code>sutura_http</code>'s capability layer, for a deployment with no
 <code>security.inbound</code> block, and <code>sutura_mcp::serve_stdio</code>, where the process boundary is the
 boundary and there is no header a token could arrive in.</p>

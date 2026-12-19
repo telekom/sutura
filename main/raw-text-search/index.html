@@ -2370,8 +2370,6 @@
       
         
       
-        
-      
     
     
     
@@ -2460,34 +2458,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3012,7 +2982,7 @@ before local masking. The same source bounds and deadline still apply.</p>
   when it times out.</li>
 <li>No separate time budget is added. The refusal rides the request's existing deadline - narrowed
   earlier for a policy-column search leg specifically, never widened. <code>POLICY_LEG_TEARDOWN_MARGIN</code>
-  (2s, <code>crates/sutura-app/src/raw.rs</code>) is carved out of such a leg's own deadline on top of the
+  (2s) is carved out of such a leg's own deadline on top of the
   one-second margin already reserved for transport reply overhead, so the adapter's own teardown and this leg's local
   masking have room to finish and carry the named refusal back before the transport's generic <code>408</code>
   backstop fires. The narrowing only applies where it leaves at least <code>POLICY_LEG_MIN_BUDGET</code> (1s)

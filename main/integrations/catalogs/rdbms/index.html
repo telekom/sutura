@@ -2480,8 +2480,6 @@
       
         
       
-        
-      
     
     
     
@@ -2570,34 +2568,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3062,7 +3032,7 @@ documented column:</p>
 </tr>
 </tbody>
 </table>
-<p>The view has no foreign-key columns, so this catalog supplies no joins.</p>
+<p>The view has no foreign-key columns. See <a href="#relationships">Relationships</a> for joins.</p>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
 <p>This catalog reads <code>name</code> and <code>version</code> from the
 <a href="../../#catalog-settings">settings that every catalog has</a>. <code>dir</code> and <code>data_dir</code>
@@ -3319,7 +3289,7 @@ Models on one source sharing a physical table contribute the union of their visi
 registration; hidden models add none. This includes projections, filters and joins.
 <strong>Raw pass-through SQL does not inherit these exclusions; its access remains the database account's
 grants.</strong> These rules change no caller identity or database grants.
-<code>describe_catalog</code> lists metrics rather than model columns;
+By default <code>describe_catalog</code> lists metrics rather than model columns;
 absence there alone is not proof that a column cannot be read.</p>
 <p>Metadata rows and bytes are bounded before exclusions. PostgreSQL bills each fetched Arrow batch,
 and Oracle bills decoded rows; these checks happen after allocation, and are neither a process
@@ -3454,9 +3424,7 @@ conjunction of several predicates, each naming the exact physical table it filte
 own <code>table</code> or, only when <code>key.via</code> is set, <code>via.table</code> - never a literal <code>main</code>/<code>via</code> token; it is
 mutually exclusive with the single-predicate <code>live_row_predicate</code>. A <code>key.via</code> join that resolves to
 more than one parent row for the same key is refused as a duplicate physical column
-(<code>DescriptionError::Duplicate</code>), the same way a flat mapping refuses two rows for one key.
-Column existence for description mappings, including their join keys, endpoints, description
-columns and predicates, is not checked against those mapped tables at load time.</p>
+(<code>DescriptionError::Duplicate</code>), the same way a flat mapping refuses two rows for one key.</p>
 <p><code>key.match</code> is <code>exact</code> (the default, including when omitted) or <code>case_insensitive</code>. It only
 changes how a mapped row's own <code>schema_name</code>/<code>table_name</code>/<code>column_name</code> values are compared
 against the main dictionary's physical identity after they are read back - never how this

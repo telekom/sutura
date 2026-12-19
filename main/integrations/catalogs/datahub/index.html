@@ -2452,8 +2452,6 @@
       
         
       
-        
-      
     
     
     
@@ -2542,34 +2540,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3021,7 +2991,7 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td><code>platform_instances</code></td>
 <td>map</td>
 <td>none</td>
-<td>Each DataHub platform name, mapped to its own instance-token-to-<code>sources:</code>-alias map - <code>github.com/telekom/sutura#2141</code>/<code>#2146</code>. Keyed by <code>(platform, instance)</code> so the same instance token resolves on its own platform only. An alias that <code>sources:</code> does not declare, an empty map at either level, an instance with no source, and a blank platform or instance token all stop startup. Its outer keys widen the server-side query and the bindable platform set the same way <code>platforms</code> does - <code>github.com/telekom/sutura#2153</code>: a catalog writing <code>platform_instances:</code> alone, with no <code>platforms:</code> key at all, does not fall back to the single-platform default described below. A 3-part (non-instance-qualified) table path on one of those platforms still has no binding and is skipped as <code>unmapped_platform</code>; a deployment names <code>platforms:</code> for that platform too when it has non-instance-qualified tables to bind.</td>
+<td>Each DataHub platform name, mapped to its own instance-token-to-<code>sources:</code>-alias map. Keyed by <code>(platform, instance)</code> so the same instance token resolves on its own platform only. An alias that <code>sources:</code> does not declare, an empty map at either level, an instance with no source, and a blank platform or instance token all stop startup. Its outer keys widen the server-side query and the bindable platform set the same way <code>platforms</code> does: a catalog writing <code>platform_instances:</code> alone, with no <code>platforms:</code> key at all, does not fall back to the single-platform default described below. A 3-part (non-instance-qualified) table path on one of those platforms still has no binding and is skipped as <code>unmapped_platform</code>; a deployment names <code>platforms:</code> for that platform too when it has non-instance-qualified tables to bind.</td>
 </tr>
 <tr>
 <td><code>deadline_seconds</code></td>
@@ -3069,7 +3039,7 @@ and these keys. It requires <code>dir</code> and <code>data_dir</code>, but does
 <td><code>domains</code></td>
 <td>list</td>
 <td>none</td>
-<td>An allow list of DataHub domain urns (e.g. <code>urn:li:domain:finance</code>). A dataset not in one of them is scoped out the same way as an excluded environment - <code>github.com/telekom/sutura#2144</code>.</td>
+<td>An allow list of DataHub domain urns (e.g. <code>urn:li:domain:finance</code>). A dataset not in one of them is scoped out the same way as an excluded environment.</td>
 </tr>
 <tr>
 <td><code>exclude_domains</code></td>
@@ -3138,7 +3108,7 @@ the catalog and the key: <code>environments</code>, <code>exclude_environments</
 is also a loaded model; it is discovery evidence, and no join type or relationship is inferred from it.</p>
 <p><strong><code>platforms</code>, <code>environments</code>/<code>exclude_environments</code> and <code>domains</code>/<code>exclude_domains</code>/<code>tags</code>/<code>exclude_tags</code>
 are pushed into the <code>dataset</code> entity list's server-side search query</strong> - a dataset they exclude is
-never fetched at all, not merely dropped after the fact (<code>github.com/telekom/sutura#2144</code>). There
+never fetched at all, not merely dropped after the fact. There
 is no <code>include_platforms</code>/<code>exclude_platforms</code> key: <code>platforms</code> is already the full allow list (a
 platform it does not name is excluded the same server-side way), and there is no platform deny
 list to write. <code>urn_prefixes</code>/<code>exclude_urn_prefixes</code> stay <strong>client-side-only</strong>, a stated limit: the
@@ -3150,9 +3120,8 @@ server-side push, as a backstop: a dataset that server-side filtering fails to e
 caught here. <code>platforms</code> and <code>domains</code>/<code>exclude_domains</code>/<code>tags</code>/<code>exclude_tags</code> have no such
 backstop - they are enforced server-side only, so a dataset the query does not exclude is modelled.
 The server-side exclusion is measured against a real DataHub 1.9.1 GMS, for <code>environments</code>,
-<code>domains</code> and <code>tags</code>, by <code>crates/sutura-catalog-datahub/tests/provisioned/scope_filter_live.rs</code>'s
-three <code>#[ignore]</code>-gated cells (<code>just datahub-acceptance</code>); <code>platforms</code> has its own such cell in
-the sibling <code>platform_filter.rs</code>. Without a passing cell, the matching key would stay
+<code>domains</code> and <code>tags</code>, by three cells (<code>just datahub-acceptance</code>); <code>platforms</code> has its own such cell.
+Without a passing cell, the matching key would stay
 client-side-only instead, the same stated limit <code>urn_prefixes</code> carries below.</p>
 <p>A dataset a client-side scope filter excludes - <code>urn_prefixes</code>/<code>exclude_urn_prefixes</code> always,
 <code>environments</code>/<code>exclude_environments</code> only on the backstop path above - is not modelled and is
@@ -3199,12 +3168,10 @@ logs only what changed since the previous load. Read the counts and examples bac
 <code>SemanticCatalog::load</code>'s <code>DataHubCatalog::last_report</code>, or <code>sutura catalog-status</code>. The bounded
 example list means at most 20 offenders per reason are named exactly; which elements fall outside
 that bound is not reconstructable, only that there were more.</p>
-<p><strong><code>strict: false</code> and every candidate dropped loads an empty catalog, not a refusal
-(<code>github.com/telekom/sutura#2142</code>)</strong>: <code>sutura serve</code> still starts, with this catalog contributing
+<p><strong><code>strict: false</code> and every candidate dropped loads an empty catalog, not a refusal</strong>: <code>sutura serve</code> still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.
 The same holds one level down: a load that keeps models but finds no relationship between any of
-them - a deployment with datasets but no cross-model link - also starts rather than refusing
-(<code>github.com/telekom/sutura#2151</code>). <code>Relationships</code> (and <code>Descriptions</code>, if a load legitimately
+them - a deployment with datasets but no cross-model link - also starts rather than refusing. <code>Relationships</code> (and <code>Descriptions</code>, if a load legitimately
 carries none) are taken from what that load actually produced and declared may-provide when
 absent, so a deployment that keeps <code>Structure</code> and <code>Descriptions</code> but carries no <code>Relationships</code>
 stays unconditional on the two it still has - it is not the all-or-nothing zero-model declaration
@@ -3218,7 +3185,7 @@ happen through this reader), so the check stands ready for a future desync rathe
 seen in practice. <code>sutura catalog-status</code> and the status route
 always report the top-level model count and the
 counts by drop reason. <strong>Two limits on that top-level count</strong>: several <code>datahub</code> catalogs mixed
-with other kinds (<code>github.com/telekom/sutura#2147</code>) each get their own per-catalog entry, naming
+with other kinds each get their own per-catalog entry, naming
 every catalog in the mix by name with that catalog's own model count - a catalog that had elements
 to drop but kept none of them is marked degraded there; but several catalogs of the <em>same</em> kind
 (no mix) have no per-catalog split at all - their model counts are merged into one top-level
@@ -3341,7 +3308,7 @@ Without either key, every model must be on the <code>bigquery</code> platform, a
 source whose alias is the catalog <code>name</code>. That single-platform default applies only when both
 keys are empty; a catalog declaring <code>platform_instances:</code> alone withholds it, so a <code>bigquery</code>
 dataset such a catalog did not otherwise map is skipped as <code>unmapped_platform</code> rather than
-silently defaulting to the catalog <code>name</code> (<code>github.com/telekom/sutura#2153</code>). Declaring
+silently defaulting to the catalog <code>name</code>. Declaring
 <code>platform_instances:</code> for a platform binds only that platform's instance-qualified paths; database
 platforms use four dot-separated parts, while <code>s3</code>, <code>gcs</code>, <code>abs</code> (Azure Blob) and <code>adls</code> use
 <code>&lt;platform-instance&gt;.&lt;bucket&gt;/&lt;key&gt;</code>. A
@@ -3349,7 +3316,7 @@ deployment still declares <code>platforms:</code> for that platform to bind its 
 A model on a platform that is not mapped is skipped as <code>unmapped_platform</code> (refused under
 <code>strict: true</code>). The
 <a href="../../../examples/federated/">federated</a> example maps <code>postgres</code> and <code>clickhouse</code>.</p>
-<p>DataHub database platform-instance paths (<code>github.com/telekom/sutura#2141</code>) use
+<p>DataHub database platform-instance paths use
 <code>&lt;instance&gt;.&lt;db&gt;.&lt;schema&gt;.&lt;table&gt;</code>. Their leading segment selects the source from
 <code>platform_instances</code>; the remainder stays a qualified database table. On <code>s3</code>, <code>gcs</code>, <code>abs</code> (Azure Blob) and <code>adls</code>,
 the corresponding dataset name is <code>&lt;platform-instance&gt;.&lt;bucket&gt;/&lt;key&gt;</code>. The object-store source

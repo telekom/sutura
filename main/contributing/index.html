@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://telekom.github.io/sutura/main/contributing/">
       
       
-        <link rel="prev" href="../publishing/">
+        <link rel="prev" href="../verifying-a-release/">
       
       
         <link rel="next" href="../enterprise-mirrors/">
@@ -2296,8 +2296,6 @@
       
         
       
-        
-      
     
     
     
@@ -2386,34 +2384,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3233,7 +3203,7 @@ what a consumer of the artifacts reads.</p>
 <p>The site is mkdocs-material versioned by <a href="https://github.com/jimporter/mike">mike</a>, built with
 <code>--strict</code>, and every command goes through pixi's isolated <code>docs</code> environment. <code>nav</code> in <code>mkdocs.yml</code>
 is explicit rather than derived, so a new page needs an entry. A page that is deliberately not part
-of the site - the implementation plans are the case - is named in <code>exclude_docs</code> instead (<code>/adr/</code>
+of the site - the implementation plan is the case - is named in <code>exclude_docs</code> instead (<code>/adr/</code>
 keeps the decision records off the site). A published page does not link an excluded one, and does
 not name a path inside the decision-record directory or cite a decision record by its number.
 <strong>This file is one of those published pages:</strong> <code>docs/contributing.md</code> pulls it in with

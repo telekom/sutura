@@ -2486,8 +2486,6 @@
       
         
       
-        
-      
     
     
     
@@ -2576,34 +2574,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3009,7 +2979,7 @@ the source kind is <code>bigquery</code>. It can run a query as the caller. See 
 <ul>
 <li>Your data is in BigQuery, and BigQuery grants and row access policies control who sees what.</li>
 <li>You want each caller's query to run as that caller's own principal in a workload identity pool.
-  <code>posture: impersonation-at-source</code> does this (secure-impersonation). No caller needs a service
+  <code>posture: impersonation-at-source</code> does this. No caller needs a service
   account.</li>
 <li>Or you want all queries to run as one service account. <code>posture: shared-service-user</code> does
   this.</li>
@@ -3311,7 +3281,7 @@ from sutura.</p>
 <code>billing.service_account_project</code>. The
 driver then uses the application default credentials of the process.</p>
 <h2 id="identity">Identity<a class="headerlink" href="#identity" title="Permanent link">&para;</a></h2>
-<p>This data system supports <code>shared-service-user</code> and secure-impersonation.</p>
+<p>This data system supports <code>shared-service-user</code> and <code>impersonation-at-source</code>.</p>
 <p>With <code>shared-service-user</code>, every query runs as one identity: the application default
 credentials of the process.</p>
 <p>With <code>workload_identity</code>, each caller has their own principal in the pool, and the query runs

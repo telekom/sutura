@@ -2392,8 +2392,6 @@
       
         
       
-        
-      
     
     
     
@@ -2482,34 +2480,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -2972,7 +2942,7 @@ true)</code> answers a names-only, paged index of every model AND every metric t
 as one sequential stream (every model, in order, then every metric) - narrowed to one prefix with
 <code>model_prefix</code>, paged onward past <code>MAX_OMITTED_NAMES</code> with a single <code>after</code> cursor that each page
 returns, verbatim, to continue - so every visible model's and metric's name is reachable, eventually,
-with no cap on how many pages the whole walk takes (<code>github.com/telekom/sutura#2083</code>). <code>GET
+with no cap on how many pages the whole walk takes. <code>GET
 /v1/catalog?names=true</code> is the same index over HTTP: it carries model names and tables first,
 then metric names and their models, under the same byte accounting and one sequential cursor. The
 <code>model:&lt;name&gt;</code> cursor pages models; <code>metric:&lt;name&gt;</code> pages metrics. Both transports accept the cursor
@@ -3007,8 +2977,6 @@ carries any caveat, under the metric it is about. All five are knowledge from th
 all are descriptive. A glossary entry may mean a declared model or one of its columns. It then names
 that model or column, whether or not <code>prompt.list_physical_schema</code> is on. The model's audience
 decides who sees it.</p>
-<p><strong>Nothing about identity.</strong> There is none. The bearer token authenticates the <em>deployment</em>, not the
-caller - see <a href="../serving/">Serving over HTTP</a>.</p>
 <h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
 <p>There are four keys. They sit in the same layered tree as every other key: embedded defaults, then
 <code>base.yaml</code>, then <code>&lt;environment&gt;.yaml</code>, then one environment variable per key.</p>

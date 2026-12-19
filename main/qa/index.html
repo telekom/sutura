@@ -2447,8 +2447,6 @@
       
         
       
-        
-      
     
     
     
@@ -2537,34 +2535,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -2944,9 +2914,9 @@
 the finance definition. Second, the rows come back as the service account can read them, not as the caller can read them,
 so row-level security has no effect.</p>
 <p>sutura prevents both. The agent can ask only for certified definitions, and every value binds as a parameter. With
-secure-impersonation (BigQuery, ClickHouse), the data system runs the query as the caller. A
+<code>impersonation-at-source</code> (BigQuery, ClickHouse), the data system runs the query as the caller. A
 <code>shared-service-user</code> source runs it as the one identity that the operator declares. Oracle is
-supported as <code>shared-service-user</code> only, for now: its secure-impersonation path is built and not
+supported as <code>shared-service-user</code> only, for now: its <code>impersonation-at-source</code> path is built and not
 verified.</p>
 <h2 id="why-is-a-refusal-not-an-error">Why is a refusal not an error?<a class="headerlink" href="#why-is-a-refusal-not-an-error" title="Permanent link">&para;</a></h2>
 <p>An error invites a retry. A refusal is a typed result with a reason, so a caller cannot mistake "you may not ask this" for
@@ -2966,7 +2936,7 @@ results. Each leg runs in the identity mode of its source, and the answer record
 number it certifies. Fix a wrong definition at its source.</p>
 <h2 id="what-happens-if-someone-manipulates-the-agent">What happens if someone manipulates the agent?<a class="headerlink" href="#what-happens-if-someone-manipulates-the-agent" title="Permanent link">&para;</a></h2>
 <p>sutura expects it. The agent can ask only certified questions over the same pinned definitions, so a manipulated agent can
-ask only what its caller can already ask. With secure-impersonation, the data system also applies the caller's own grants.
+ask only what its caller can already ask. With <code>impersonation-at-source</code>, the data system also applies the caller's own grants.
 With <code>security.inbound</code>, the caller's scopes decide which operations the caller can use.</p>
 <h2 id="why-do-the-musl-builds-use-a-different-allocator">Why do the musl builds use a different allocator?<a class="headerlink" href="#why-do-the-musl-builds-use-a-different-allocator" title="Permanent link">&para;</a></h2>
 <p>The musl allocator serialises all threads on one lock. In a published benchmark of one binary on 48 cores, a run takes

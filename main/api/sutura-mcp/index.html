@@ -2290,8 +2290,6 @@
       
         
       
-        
-      
     
     
     
@@ -2380,34 +2378,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3271,8 +3241,7 @@ makes exactly that a compile error everywhere in the crate that builds a <code>F
 to a model and nothing else: the name comes from <code>Capability::id</code>, the gate comes from
 <code>Capability::scope</code>, and <code>every</code> is a walk over <code>Capability::every()</code> with no second list to
 keep in step with it.</p>
-<p>That is the shape <code>docs/implementation-plan.md</code>'s <code>both_transports_describe_the_same_tools</code> asks
-for. It could not be a comparison between the two transports - <code>sutura-mcp</code> and <code>sutura-http</code>
+<p>That is the shape <code>both_transports_describe_the_same_tools</code> asks for. It could not be a comparison between the two transports - <code>sutura-mcp</code> and <code>sutura-http</code>
 cannot see each other - so it is one source in the crate that owns the driving port, plus a test
 in each transport asserting it did not deviate from that source. Two tests, one source, and
 <code>tests::both_transports_describe_the_same_tools</code> is this crate's half.</p>

@@ -2436,8 +2436,6 @@
       
         
       
-        
-      
     
     
     
@@ -2526,34 +2524,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -2988,8 +2958,8 @@ back to the text that defined it. That makes "certified" checkable, not asserted
 <p>A <strong>refusal</strong> is an answer, not an error. It is a variant of the result type, with a reason. A
 caller cannot mistake it for a transport hiccup and retry until something works.</p>
 <p>Reasons are typed, not prose, because the variant is the contract and the message is not. A
-dimension that does not resolve, a value outside the allowlist, a plan that would need two data
-systems, a data system this process did not open: each is its own <code>RefusalReason</code> variant.</p>
+dimension that does not resolve, a value outside the allowlist, a plan that reads more data systems
+than <code>governance.source_ceiling</code> allows, a data system this process did not open: each is its own <code>RefusalReason</code> variant.</p>
 <p>A refusal is <code>ToolOutcome::Refusal { reason }</code>, a variant of the result rather
 than an <code>Err</code>. A rejected value
 is never echoed back. <code>DimensionValueNotAllowed</code> names the dimension and stops there, so caller
@@ -3006,7 +2976,7 @@ records the caller, from a signature.</p>
 The <strong>subject</strong> is the identity that the data system sees: the person, not the service.</p>
 <p>A leg runs in one of two ways:</p>
 <ul>
-<li><strong>secure-impersonation</strong> (BigQuery, ClickHouse). The leg runs as the subject. On BigQuery,
+<li><strong><code>impersonation-at-source</code></strong> (BigQuery, ClickHouse). The leg runs as the subject. On BigQuery,
   the leg runs as the caller's own principal in a workload identity pool, or, with domain-wide
   delegation, as the Google account with the caller's verified email. On ClickHouse, sutura signs in as one declared user and runs each statement as the
   ClickHouse user that the operator declares for that subject (<code>EXECUTE AS</code>).</li>
@@ -3026,7 +2996,7 @@ The broker mints once for every source the plan reads. The execution port takes 
 produced, and no signature omits it. A subject with no credential at a source is refused as
 <code>credential_unavailable</code>. An adapter refuses credential material that it has nowhere to put.</p>
 <p>Nothing in the query path chooses an identity. <code>SemanticCatalog::load</code> takes no request context, so
-a catalogue cannot return one definition to one caller and another to the next. A plan resolves to
+a catalogue cannot return one definition to one caller and another to the next. Each leg of a plan resolves to
 exactly one named data system. <code>Secret</code> implements no <code>PartialEq</code> and has a hand-written <code>Debug</code>,
 so nobody can compare or print credential material by accident. <code>RefusalReason::SourceUnavailable</code>
 means that the plan names a data system this process did not open. It is not an identity failure.</p>
@@ -3051,7 +3021,7 @@ results. One crossing relationship is one lookup leg. It refuses a plan with mor
 distinct data systems than <code>governance.source_ceiling</code> allows, four by default (<code>PlanSpansTooManySources</code>). A Cube
 source cannot run a leg, so a multi-source question that names one is refused (<code>FederationNotExecutable</code>).</p>
 <p><strong>Identity for each leg.</strong> Each leg runs in the identity mode of its source: <code>shared-service-user</code> or
-secure-impersonation. The answer records one <code>executed_as</code> entry for each source. A combined total can include rows that
+<code>impersonation-at-source</code>. The answer records one <code>executed_as</code> entry for each source. A combined total can include rows that
 one identity can see and the other cannot. In a multi-user deployment, the operator accepts this in the configuration,
 on each <code>shared-service-user</code> source. Without that, the deployment does not start.</p>
 <h2 id="provenance">Provenance<a class="headerlink" href="#provenance" title="Permanent link">&para;</a></h2>

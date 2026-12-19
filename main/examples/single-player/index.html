@@ -2497,8 +2497,6 @@
       
         
       
-        
-      
     
     
     
@@ -2587,34 +2585,6 @@
     
   
     Verifying a release
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../publishing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Publishing the docs
   
 
     
@@ -3040,7 +3010,7 @@
 
 <h1 id="single-player">Single player<a class="headerlink" href="#single-player" title="Permanent link">&para;</a></h1>
 <p>This example runs sutura on one machine for one user. The metadata is a catalog of markdown files.
-The data is a directory of CSV files. Sutura reads the files with the access of the user who runs
+The data is a directory of CSV files. sutura reads the files with the access of the user who runs
 it. There is no identity provider and no impersonation.</p>
 <p>The example is in
 <a href="https://github.com/telekom/sutura/tree/main/examples/single-player"><code>examples/single-player</code></a>:</p>
@@ -3160,11 +3130,11 @@ long time. Your Nix must have the <code>nix-command</code> and <code>flakes</cod
 </tr>
 <tr>
 <td><code>.:/examples:ro</code></td>
-<td>Mounts the example directory read-only. Sutura writes nothing.</td>
+<td>Mounts the example directory read-only. sutura writes nothing.</td>
 </tr>
 <tr>
 <td><code>working_dir: /examples</code></td>
-<td>Sutura reads the catalog from <code>catalog/</code> in this directory.</td>
+<td>sutura reads the catalog from <code>catalog/</code> in this directory.</td>
 </tr>
 <tr>
 <td><code>SUTURA__SECURITY__IDENTITY</code></td>
@@ -3172,7 +3142,7 @@ long time. Your Nix must have the <code>nix-command</code> and <code>flakes</cod
 </tr>
 <tr>
 <td><code>SUTURA__SECURITY__SINGLE_USER_BECAUSE</code></td>
-<td>Your reason for single-user mode. Sutura does not start without it.</td>
+<td>Your reason for single-user mode. sutura does not start without it.</td>
 </tr>
 <tr>
 <td><code>SUTURA__SOURCES__LOCAL__KIND</code></td>
@@ -3348,7 +3318,7 @@ The fact table has no region and no sales area. So the question needs two joins:
 question. The joins are <code>LEFT JOIN</code>s: one subscription has a customer that <code>dim_customer</code> does not
 contain, and its revenue stays in the total as the <code>null</code> row.</p>
 <h2 id="8-be-refused">8. Be refused<a class="headerlink" href="#8-be-refused" title="Permanent link">&para;</a></h2>
-<p>Sutura refuses a question that the catalog does not permit. It refuses before it reads data. A
+<p>sutura refuses a question that the catalog does not permit. It refuses before it reads data. A
 refusal is a result, so the CLI exits with <code>0</code>.</p>
 <p>A value the dimension does not declare:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>sutura<span class="w"> </span>query<span class="w"> </span>examples/single-player/catalog<span class="w"> </span>examples/single-player/questions/refused-value-not-allowed.yaml<span class="w"> </span>examples/single-player/data
@@ -3380,13 +3350,13 @@ refusal is a result, so the CLI exits with <code>0</code>.</p>
 <code>"code": "grain_not_supported"</code>. The other <code>questions/refused-*.yaml</code> files show the other refusals.</p>
 <h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Sutura reads the catalog and calculates a digest of the definitions.</li>
+<li>sutura reads the catalog and calculates a digest of the definitions.</li>
 <li>A metric can declare an <code>anchor</code>: a date range and the value the metric must return for it.
-   Sutura runs each anchor at startup and does not start if a value is different. Anchors are
+   sutura runs each anchor at startup and does not start if a value is different. Anchors are
    optional. This catalog declares six.</li>
-<li>Sutura checks the question against the catalog. A question that the catalog does not permit is
+<li>sutura checks the question against the catalog. A question that the catalog does not permit is
    refused here.</li>
-<li>Sutura compiles the question into one SQL statement with bind parameters. The in-process engine
+<li>sutura compiles the question into one SQL statement with bind parameters. The in-process engine
    runs it over the CSV files.</li>
 </ol>
 <h2 id="related">Related<a class="headerlink" href="#related" title="Permanent link">&para;</a></h2>
