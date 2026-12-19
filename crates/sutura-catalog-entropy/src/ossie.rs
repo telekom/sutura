@@ -59,6 +59,8 @@ pub enum MetricRefusal {
     UnknownDataset,
     #[error("the metric names a field its dataset does not declare")]
     UnknownField,
+    #[error("the dataset declares the field the metric names more than once")]
+    RepeatedField,
     #[error("the dataset field is not a plain column of its contract schema")]
     NotAColumn,
     #[error("the metric name is not a valid metric name")]
@@ -81,6 +83,7 @@ impl MetricRefusal {
             Self::TimeDataset => "ossie_metric_time_dataset",
             Self::UnknownDataset => "ossie_metric_unknown_dataset",
             Self::UnknownField => "ossie_metric_unknown_field",
+            Self::RepeatedField => "ossie_metric_repeated_field",
             Self::NotAColumn => "ossie_metric_not_a_column",
             Self::Name => "ossie_metric_name",
             Self::Definition => "ossie_metric_definition",
@@ -336,11 +339,11 @@ fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Co
 
 /// The contract column a dataset field reads: its expression must be exactly one column name.
 fn column_of<'a>(dataset: &'a Dataset, executable: &Executable, field: &str) -> Result<&'a str, MetricRefusal> {
-    let field = dataset
-        .fields
-        .iter()
-        .find(|candidate| candidate.name == field)
-        .ok_or(MetricRefusal::UnknownField)?;
+    let mut named = dataset.fields.iter().filter(|candidate| candidate.name == field);
+    let field = named.next().ok_or(MetricRefusal::UnknownField)?;
+    if named.next().is_some() {
+        return Err(MetricRefusal::RepeatedField);
+    }
     let column = field.expression.sql().map_err(|_cause| MetricRefusal::NotAColumn)?.trim();
     executable
         .columns

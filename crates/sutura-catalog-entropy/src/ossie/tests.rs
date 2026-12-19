@@ -498,3 +498,6 @@ mod audience;
 
 #[cfg(test)]
 mod folded_claims;
+
+#[cfg(test)]
+mod repeated_field;
