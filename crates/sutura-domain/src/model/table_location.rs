@@ -6,12 +6,28 @@
 
 use core::fmt;
 
-use super::{ObjectKey, QualifiedTable, TableName};
+use super::{ObjectKey, QualifiedTable, TableName, is_hidden_character};
 
 /// Maximum UTF-8 bytes retained for an unbound catalog name.
 pub const MAX_METADATA_NAME_LEN: usize = 1024;
 /// Maximum UTF-8 bytes retained for one unbound metadata field path.
 pub const MAX_METADATA_COLUMN_LEN: usize = 300;
+
+/// A control character, or one of the invisible or direction-changing code points
+/// [`is_hidden_character`] names, which a discovery name rendered to a reader or an agent must not
+/// hold.
+///
+/// Limit: the set is that table and nothing wider, so a name that needs `U+200C` or `U+200D` is
+/// refused, and an invisible code point outside the table is not.
+fn refuse_unseen(raw: &str) -> Result<(), MetadataNameError> {
+    if raw.chars().any(char::is_control) {
+        return Err(MetadataNameError::ControlCharacter);
+    }
+    if let Some(hidden) = raw.chars().find(|character| is_hidden_character(*character)) {
+        return Err(MetadataNameError::HiddenCharacter { code: u32::from(hidden) });
+    }
+    Ok(())
+}
 
 /// A bounded external name retained for discovery only. It has no SQL conversion.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
@@ -31,9 +47,7 @@ impl MetadataName {
                 limit: MAX_METADATA_NAME_LEN,
             });
         }
-        if raw.chars().any(char::is_control) {
-            return Err(MetadataNameError::ControlCharacter);
-        }
+        refuse_unseen(raw)?;
         Ok(Self(raw.to_owned()))
     }
 
@@ -68,9 +82,7 @@ impl MetadataColumnName {
                 limit: MAX_METADATA_COLUMN_LEN,
             });
         }
-        if raw.chars().any(char::is_control) {
-            return Err(MetadataNameError::ControlCharacter);
-        }
+        refuse_unseen(raw)?;
         Ok(Self(raw.to_owned()))
     }
 
@@ -189,6 +201,9 @@ pub enum MetadataNameError {
     /// Control characters are not suitable for a display identity.
     #[error("a metadata name must not contain control characters")]
     ControlCharacter,
+    /// An invisible or direction-changing code point, named by its value and never by the text.
+    #[error("a metadata name must not contain the invisible or direction-changing character {code:#06x}")]
+    HiddenCharacter { code: u32 },
 }
 
 /// A model's table, as one of the two shapes a source can bind it to.

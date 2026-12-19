@@ -4,6 +4,9 @@
 
 use super::*;
 
+#[cfg(test)]
+mod hidden_name_tests;
+
 /// A field `DataHub` cannot carry as a usable identifier is dropped; the rest of the dataset loads
 /// (`github.com/telekom/sutura#2138` part a, owner's finest-grain requirement).
 #[test]
