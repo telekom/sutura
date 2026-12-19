@@ -263,9 +263,9 @@ const FORBIDDEN: &[Forbidden] = &[
               bundle whose declaration is exactly that truth. Writing the sentence would make a \
               complete state read as a broken one",
         only: &[],
-        // The two pages that QUOTE the sentence in order to forbid it. Without them the detector
+        // The page that QUOTES the sentence in order to forbid it. Without it the detector
         // reports its own reasoning, the way `cargo fmt --all` above needs its two exemptions.
-        except: &["docs/adr/0016-what-datahub-can-carry.md", "docs/implementation-plan.md"],
+        except: &["docs/adr/0016-what-datahub-can-carry.md"],
     },
 ];
 

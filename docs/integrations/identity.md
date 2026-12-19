@@ -11,8 +11,7 @@ record and for the scope check. A source with `posture: impersonation-at-source`
 query as the caller: on BigQuery as the caller's own principal in a workload identity pool, and on
 ClickHouse as the user that the caller's verified subject names. On Oracle, sutura accepts this
 posture and opens a session with the caller's own token, but no run has shown an Oracle database
-executing a query as the caller, so Oracle is supported as `shared-service-user` only, for now. No
-other data system supports this posture.
+executing a query as the caller, so Oracle is supported as `shared-service-user` only, for now.
 
 The settings are under `security.inbound`. There are two modes, and there is no default:
 

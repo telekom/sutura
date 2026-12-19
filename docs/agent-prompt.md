@@ -112,7 +112,7 @@ true)` answers a names-only, paged index of every model AND every metric this ca
 as one sequential stream (every model, in order, then every metric) - narrowed to one prefix with
 `model_prefix`, paged onward past `MAX_OMITTED_NAMES` with a single `after` cursor that each page
 returns, verbatim, to continue - so every visible model's and metric's name is reachable, eventually,
-with no cap on how many pages the whole walk takes (`github.com/telekom/sutura#2083`). `GET
+with no cap on how many pages the whole walk takes. `GET
 /v1/catalog?names=true` is the same index over HTTP: it carries model names and tables first,
 then metric names and their models, under the same byte accounting and one sequential cursor. The
 `model:<name>` cursor pages models; `metric:<name>` pages metrics. Both transports accept the cursor
@@ -149,9 +149,6 @@ carries any caveat, under the metric it is about. All five are knowledge from th
 all are descriptive. A glossary entry may mean a declared model or one of its columns. It then names
 that model or column, whether or not `prompt.list_physical_schema` is on. The model's audience
 decides who sees it.
-
-**Nothing about identity.** There is none. The bearer token authenticates the *deployment*, not the
-caller - see [Serving over HTTP](serving.md).
 
 ## Configuration
 

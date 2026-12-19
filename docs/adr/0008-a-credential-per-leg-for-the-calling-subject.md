@@ -52,7 +52,7 @@ still checked the withdrawn field was the worse half of a half-done revision.
 postures were spelled `SourceIdentity::{Impersonated, Shared}` in an earlier version of this section,
 against `SharedServiceUser` and `ImpersonationAtSource` in
 [pluggable by declaration](0011-pluggable-by-declaration.md), in
-[the plan](0009-the-plan-from-one-source-to-many.md) and in `docs/implementation-plan.md` - three
+[the plan](0009-the-plan-from-one-source-to-many.md) and in the implementation plan, since deleted - three
 files against one. They are renamed throughout, in prose and in every code block, rather than
 reconciled with a note: a compatibility sentence between two spellings of one enum is a thing the
 first implementer has to adjudicate, and the point of writing a record is that they do not have to.
@@ -1685,7 +1685,7 @@ and no tenant, and the enforcement has to be the data system's rather than ours.
 **The mechanism it is written for is `oauth`, not `SET ROLE`, and an earlier version of this section had
 it the other way round.** That version tested two roles a pooled service switched into, with a fourth
 assertion on `SET ROLE NONE` versus `RESET ALL`. [The plan](0009-the-plan-from-one-source-to-many.md)'s
-Decision 1 and `docs/implementation-plan.md`'s Postgres-over-OAuth step both **reject** that mechanism -
+Decision 1 and the Postgres-over-OAuth step of `docs/implementation-plan-identity-and-services.md` both **reject** that mechanism -
 per-subject connections authenticated as the subject, not role switching on a shared pool - so a test
 written for it describes a fixture nobody is building. It is rewritten below for what the plan builds.
 The `SET ROLE` findings earlier in this record keep their place, as the evidence for why the mechanism

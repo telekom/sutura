@@ -252,7 +252,7 @@ What this does not do:
   when it times out.
 - No separate time budget is added. The refusal rides the request's existing deadline - narrowed
   earlier for a policy-column search leg specifically, never widened. `POLICY_LEG_TEARDOWN_MARGIN`
-  (2s, `crates/sutura-app/src/raw.rs`) is carved out of such a leg's own deadline on top of the
+  (2s) is carved out of such a leg's own deadline on top of the
   one-second margin already reserved for transport reply overhead, so the adapter's own teardown and this leg's local
   masking have room to finish and carry the named refusal back before the transport's generic `408`
   backstop fires. The narrowing only applies where it leaves at least `POLICY_LEG_MIN_BUDGET` (1s)

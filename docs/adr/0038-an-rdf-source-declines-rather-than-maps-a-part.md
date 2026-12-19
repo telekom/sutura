@@ -6,8 +6,8 @@ description: Issue #155. Decides, against a field-by-field measurement of three 
 # An RDF source declines rather than maps the part that fits
 
 Status: **a decision record** (issue #155, step 1, written after step 2 rather than before it). The
-measurement it decides on is `docs/what-an-rdf-graph-can-carry.md`, read field by field in ADR 0016's
-method over three named vocabularies at named versions. Writing the record second is deliberate: the
+measurement it decides on read three named vocabularies at named versions, field by field, in ADR 0016's
+method. Writing the record second is deliberate: the
 issue's first requirement is that a finding about "RDF" in general is not checkable, so there was
 nothing to decide until three named vocabularies had been read.
 

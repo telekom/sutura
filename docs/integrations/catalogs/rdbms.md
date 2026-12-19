@@ -38,7 +38,7 @@ documented column:
 | `is_primary_key`     | `true` if the column is the only column of a primary or unique key |
 | `is_deleted`         | `false` for a live row. sutura reads only live rows                |
 
-The view has no foreign-key columns, so this catalog supplies no joins.
+The view has no foreign-key columns. See [Relationships](#relationships) for joins.
 
 ## Settings
 
@@ -198,7 +198,7 @@ Models on one source sharing a physical table contribute the union of their visi
 registration; hidden models add none. This includes projections, filters and joins.
 **Raw pass-through SQL does not inherit these exclusions; its access remains the database account's
 grants.** These rules change no caller identity or database grants.
-`describe_catalog` lists metrics rather than model columns;
+By default `describe_catalog` lists metrics rather than model columns;
 absence there alone is not proof that a column cannot be read.
 
 Metadata rows and bytes are bounded before exclusions. PostgreSQL bills each fetched Arrow batch,
@@ -336,8 +336,6 @@ own `table` or, only when `key.via` is set, `via.table` - never a literal `main`
 mutually exclusive with the single-predicate `live_row_predicate`. A `key.via` join that resolves to
 more than one parent row for the same key is refused as a duplicate physical column
 (`DescriptionError::Duplicate`), the same way a flat mapping refuses two rows for one key.
-Column existence for description mappings, including their join keys, endpoints, description
-columns and predicates, is not checked against those mapped tables at load time.
 
 `key.match` is `exact` (the default, including when omitted) or `case_insensitive`. It only
 changes how a mapped row's own `schema_name`/`table_name`/`column_name` values are compared
