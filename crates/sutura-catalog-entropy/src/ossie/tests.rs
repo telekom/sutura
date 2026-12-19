@@ -495,3 +495,6 @@ fn compiled_metrics_are_bounded_even_when_every_one_collides() {
 mod skips;
 
 mod audience;
+
+#[cfg(test)]
+mod folded_claims;

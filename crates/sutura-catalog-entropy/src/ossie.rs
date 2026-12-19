@@ -191,10 +191,11 @@ const DOCUMENT_SUBJECT: &str = "semantic_model";
 /// A document that does not resolve - the marketplace's own built-in model among them - is skipped and
 /// counted, and so is one that is malformed. A metric that does not compile is counted and left out. A
 /// metric whose name a contract metric already holds (`claimed`) or that two documents both define is
-/// skipped, so the contract's metric wins and an Ossie name can never replace another; a name the
-/// final consistency check refused (`excluded`) is skipped too. Only the metric entity budget refuses:
-/// `limit` bounds the metrics compiled as well as the metrics kept, so a flood of colliding names
-/// cannot grow the working set.
+/// skipped, so the contract's metric wins and an Ossie name can never replace another. Both
+/// comparisons ignore ASCII case, because the definitions check refuses names that differ only in
+/// case; a name the final consistency check refused (`excluded`) is skipped too. Only the metric
+/// entity budget refuses: `limit` bounds the metrics compiled as well as the metrics kept, so a flood
+/// of colliding names cannot grow the working set.
 pub(crate) fn metrics(
     documents: &[Value],
     executables: &Executables,
@@ -245,18 +246,20 @@ pub(crate) fn metrics(
             }
         }
     }
+    let fold = |name: &MetricName| name.as_str().to_ascii_lowercase();
+    let folded_claims: BTreeSet<String> = claimed.iter().map(fold).collect();
     let mut seen = BTreeSet::new();
-    let repeated: BTreeSet<MetricName> = compiled
+    let repeated: BTreeSet<String> = compiled
         .iter()
-        .filter(|metric| !seen.insert(metric.name()))
-        .map(|metric| metric.name().clone())
+        .map(|metric| fold(metric.name()))
+        .filter(|name| !seen.insert(name.clone()))
         .collect();
     let mut kept = Vec::with_capacity(compiled.len());
     for metric in compiled {
         let name = metric.name().as_str().to_owned();
         if excluded.contains(metric.name()) {
             report.skip(SkipReason::InconsistentMetric, DOCUMENT_SUBJECT, Some(&name));
-        } else if claimed.contains(metric.name()) || repeated.contains(metric.name()) {
+        } else if folded_claims.contains(&fold(metric.name())) || repeated.contains(&fold(metric.name())) {
             report.skip(SkipReason::OssieMetricCollision, DOCUMENT_SUBJECT, Some(&name));
         } else if kept.len() >= limit {
             return Err(CatalogError::OssieMetricBudget);

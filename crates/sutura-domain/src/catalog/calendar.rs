@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{InconsistentDefinitions, Metric, Model, Relationship};
+use super::{Definitions, InconsistentDefinitions, Metric, Model, Relationship};
 use crate::model::{ModelName, RelationshipName, SourceName};
 use crate::plan::federated::LinkKind;
 
@@ -75,6 +75,7 @@ pub(super) fn check(
                 model: name.clone(),
             });
         };
+        Definitions::check_labels_against_table(metric, calendar.table_name())?;
         let Some(source) = calendar.source() else {
             continue;
         };
