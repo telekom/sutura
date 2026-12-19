@@ -34,15 +34,18 @@ async fn timed_out(app: &Router, content_type: &'static str) -> (StatusCode, Str
 #[tokio::test]
 async fn a_grpc_request_that_outruns_the_bound_gets_the_status_and_no_json_body() {
     let app = never_answering();
-    let (plain, proto, json) = tokio::join!(
+    let (plain, proto, json, lookalike) = tokio::join!(
         timed_out(&app, "application/grpc"),
         timed_out(&app, "Application/GRPC+proto"),
         timed_out(&app, "application/json"),
+        timed_out(&app, "application/grpcfoo"),
     );
     for (status, body) in [&plain, &proto] {
         assert_eq!(*status, StatusCode::REQUEST_TIMEOUT, "{body}");
         assert_eq!(body, "", "a gRPC client was sent a JSON body");
     }
-    assert_eq!(json.0, StatusCode::REQUEST_TIMEOUT, "{}", json.1);
-    assert!(json.1.contains(r#""code":"timeout""#), "{}", json.1);
+    for (status, body) in [&json, &lookalike] {
+        assert_eq!(*status, StatusCode::REQUEST_TIMEOUT, "{body}");
+        assert!(body.contains(r#""code":"timeout""#), "{body}");
+    }
 }

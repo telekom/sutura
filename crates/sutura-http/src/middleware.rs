@@ -543,13 +543,17 @@ pub async fn enforce_timeout(State(request_timeout): State<RequestTimeout>, mut 
     }
 }
 
-/// Whether the content type begins `application/grpc`, which covers `+proto` and the like.
+/// Whether the content type is `application/grpc` or a subtype of it (`+proto`, `-web`) or carries
+/// parameters, and not merely a longer name that starts the same way.
 fn speaks_grpc(headers: &axum::http::HeaderMap) -> bool {
-    const PREFIX: &[u8] = b"application/grpc";
+    const BASE: &[u8] = b"application/grpc";
     headers
         .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|value| value.as_bytes().get(..PREFIX.len()))
-        .is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
+        .map(axum::http::HeaderValue::as_bytes)
+        .is_some_and(|value| {
+            value.get(..BASE.len()).is_some_and(|start| start.eq_ignore_ascii_case(BASE))
+                && matches!(value.get(BASE.len()), None | Some(b'+' | b';' | b'-' | b' ' | b'\t'))
+        })
 }
 
 /// One second divided by the sustained rate, in nanoseconds.
