@@ -9,6 +9,8 @@ use super::harvest::{EndpointModel, harvest_dataset, one_endpoint};
 use crate::document::DatasetAspect;
 
 #[cfg(test)]
+mod hidden_facet_tests;
+#[cfg(test)]
 mod hidden_label_tests;
 #[cfg(test)]
 mod hidden_property_tests;
