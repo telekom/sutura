@@ -69,7 +69,7 @@ where
     /// `table` names an object type this source's `exclude_object_types` leaves out.
     #[error("{table} names an object type this source leaves out")]
     ExcludedObjectType { table: TableName },
-    /// Two tables of one plan resolve to different object types yet share the local table name
+    /// Two tables of one plan name different object types yet share the local table name
     /// `table`, so a statement could render only one of them under it.
     #[error("two object types share the local table name {table}")]
     SharedLocalName { table: TableName },
