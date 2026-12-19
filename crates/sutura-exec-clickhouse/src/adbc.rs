@@ -96,11 +96,15 @@ pub enum DriverLocationError {
     NotUnicode,
 }
 
-/// Resolves the mounted driver used by source builds, or the archive carried by a release binary.
+/// Resolves the driver a release binary carries, else the mounted one a source build names: the
+/// linked driver wins over the environment path.
 pub fn driver_location() -> Result<DriverLocation, DriverLocationError> {
+    if let Some(linked) = DriverLocation::clickhouse_linked_in() {
+        return Ok(linked);
+    }
     match std::env::var(crate::MOUNTED_DRIVER) {
         Ok(path) => DriverLocation::parse(&path).map_err(DriverLocationError::InvalidPath),
-        Err(std::env::VarError::NotPresent) => DriverLocation::clickhouse_linked_in().ok_or(DriverLocationError::NoDriver),
+        Err(std::env::VarError::NotPresent) => Err(DriverLocationError::NoDriver),
         Err(std::env::VarError::NotUnicode(_)) => Err(DriverLocationError::NotUnicode),
     }
 }
