@@ -83,6 +83,10 @@ mod grpc_timeout;
 #[cfg(test)]
 mod grpc_timeout_boundaries;
 
+/// A `400` detail does not echo an unrecognised key or tag value of any shape.
+#[cfg(test)]
+mod reflected_keys;
+
 /// `GET /v1/catalog` over a source it must dial: no dial for a malformed query, and a dial is in flight.
 #[cfg(test)]
 mod catalog_admission;

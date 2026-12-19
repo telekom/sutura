@@ -126,34 +126,45 @@ pub(crate) fn rejected_query(rejection: &axum::extract::rejection::QueryRejectio
     }
 }
 
-/// The offending key a redaction names as unrecognized, when the text named one.
+/// What a `400` says when it cannot name the offending key or tag value safely.
+const UNRECOGNIZED: &str = "the body names a field or value this route does not read";
+
+/// The text itself when it names an unrecognised key or tag value that is an identifier, one fixed
+/// sentence when it names one that is not or whose key cannot be told apart from what follows it.
 ///
-/// `deny_unknown_fields` names the offending key, and the key is caller-chosen text: a key that is
-/// not a well-formed identifier (say a hyphenated one) must not be reflected verbatim into the body
-/// a caller reads or a model collects. The same gate the MCP `-32602` side applies before any
-/// caller text travels in a message - see `inbound`'s `WrongTokenType` for the identical rule
-/// applied to a caller-adjacent `typ` claim.
+/// `deny_unknown_fields` and an internally tagged enum name the offending text, and that text is
+/// caller-chosen: only a well-formed identifier may be rendered. The key is read between the first
+/// marker and the LAST closing anchor serde writes after it, so a key that itself holds a backtick or
+/// an anchor reads as one non-identifier key. `serde_path_to_error` also renders the key as a path
+/// prefix, which this reaches by replacing the whole text rather than editing it.
+///
+/// Limit: only these two serde sentences are read. Another rejection that quotes a caller value
+/// (a wrong type) is passed through as it is.
 fn redact_unrecognized_field(text: String) -> String {
-    let Some(key) = unrecognized_field_key(&text) else {
-        return text;
-    };
-    if is_identifier(&key) {
+    if !(text.contains(FIELD_MARKER) || text.contains(VARIANT_MARKER)) {
         return text;
     }
-    // `serde_path_to_error` renders the caller's field name twice - once as the path prefix and
-    // once inside the `unknown field` fragment - so both occurrences are caller-chosen text and
-    // both are replaced when the name is not a safe identifier.
-    text.replace(&key, "an unrecognized field")
+    match unrecognized_key(&text) {
+        Some(key) if is_identifier(key) => text,
+        _ => String::from(UNRECOGNIZED),
+    }
 }
 
-/// The offending key a refusal names as unrecognized, when the text named one.
-fn unrecognized_field_key(text: &str) -> Option<String> {
-    const MARKER: &str = "unknown field `";
-    // The text between the marker and the first closing backtick is the key. Split-based rather
-    // than byte-indexing, because the workspace bans slicing a `String` by byte offset.
-    let rest = text.split_once(MARKER)?.1;
-    let key = rest.split_once('`')?.0;
-    (!key.is_empty()).then(|| String::from(key))
+const FIELD_MARKER: &str = "unknown field `";
+const VARIANT_MARKER: &str = "unknown variant `";
+
+/// The text between the first marker and the last anchor serde writes after the offending key.
+fn unrecognized_key(text: &str) -> Option<&str> {
+    let rest = [FIELD_MARKER, VARIANT_MARKER]
+        .into_iter()
+        .filter_map(|marker| text.split_once(marker))
+        .min_by_key(|(before, _)| before.len())?
+        .1;
+    ["`, expected ", "`, there are no fields"]
+        .into_iter()
+        .filter_map(|anchor| rest.rsplit_once(anchor))
+        .max_by_key(|(key, _)| key.len())
+        .map(|(key, _)| key)
 }
 
 /// Whether a key is a safe identifier to render.
