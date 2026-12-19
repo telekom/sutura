@@ -49,14 +49,16 @@ impl DrillAcrossCombiner for DataFusionCombiner {
         working_set_bytes: u64,
         deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
-        let legs_bytes = several(plan.sources()).then(|| {
-            arms.iter()
-                .map(|arm| match *arm {
-                    ArmLegs::Joined(ref legs) => legs_held(legs),
-                    ArmLegs::Local { batches, .. } => held(batches),
-                })
-                .fold(0, u64::saturating_add)
-        });
+        let legs_bytes = || {
+            several(plan.sources()).then(|| {
+                arms.iter()
+                    .map(|arm| match *arm {
+                        ArmLegs::Joined(ref legs) => legs_held(legs),
+                        ArmLegs::Local { batches, .. } => held(batches),
+                    })
+                    .fold(0, u64::saturating_add)
+            })
+        };
         self.placed(working_set_bytes, legs_bytes, |context, working_set| {
             self.runtime()?
                 .block_on(merged(plan, arms, context, working_set, working_set_bytes, deadline))

@@ -494,7 +494,8 @@ impl DataFusionCombiner {
     /// One combine, which `run` answers in the session it is placed in, bounded to `ceiling_bytes`.
     ///
     /// On this node, unless [`Self::across`] declared nodes and the question reads more than one data
-    /// system, in which case `legs_bytes` is what its legs hold. Then it is planned across the nodes
+    /// system, in which case `legs_bytes` measures what its legs hold - and is asked only then, so a
+    /// combiner with no nodes never walks its batches. Then it is planned across the nodes
     /// at once when [`Nodes`] says its legs are too large for one, and otherwise tried on this node
     /// first and planned across only when that is refused for its working set. Planning across may
     /// first wait for other nodes - see [`Nodes::wait_for_workers`] - and a node it was planned onto
@@ -511,12 +512,14 @@ impl DataFusionCombiner {
     fn placed(
         &self,
         ceiling_bytes: u64,
-        legs_bytes: Option<u64>,
+        legs_bytes: impl FnOnce() -> Option<u64>,
         run: impl Fn(&SessionContext, WorkingSet) -> Result<ResultBatches, CombineError>,
     ) -> Result<ResultBatches, CombineError> {
         let working_set = working_set_of(ceiling_bytes);
         #[cfg(feature = "distributed")]
-        if let (Some(nodes), Some(legs_bytes)) = (&self.nodes, legs_bytes) {
+        if let Some(nodes) = &self.nodes
+            && let Some(legs_bytes) = legs_bytes()
+        {
             if !nodes.first_across(legs_bytes, ceiling_bytes) {
                 match run(&bounded_session(working_set)?, working_set) {
                     Err(CombineError::Exhausted { .. }) => {}
@@ -768,7 +771,7 @@ impl FederationCombiner for DataFusionCombiner {
         if let Some(source) = served::granted(&legs).next() {
             return served::combined(self, source, &legs, working_set_bytes, run);
         }
-        self.placed(working_set_bytes, several(plan.sources()).then(|| legs_held(&legs)), run)
+        self.placed(working_set_bytes, || several(plan.sources()).then(|| legs_held(&legs)), run)
     }
 
     fn deadline_exceeded(&self, error: &Self::Error) -> bool {
