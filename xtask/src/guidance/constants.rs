@@ -536,8 +536,8 @@ pub(in crate::guidance) fn constant_problems(
         read_file(rel, text, &held, &enums, &mut reading);
     }
     // FAIL CLOSED, and on the CONFIRMED count rather than the resolved one. A resolver that runs
-    // and never compares is the shape `.agents/skills/sutura/gates/SKILL.md` records under a
-    // derived value no page states: the walk succeeds, nothing disagrees, and the verdict is about
+    // and never compares is the shape `.agents/skills/sutura/gates/guidance-gates.md` records under
+    // a derived value no page states: the walk succeeds, nothing disagrees, and the verdict is about
     // silence. At least one doc comment in this tree states a constant's value correctly, so a
     // zero here means the sentence reader stopped reading rather than the prose being clean.
     if reading.confirmed == 0 {
@@ -722,7 +722,7 @@ mod tests {
     ///
     /// A fixture cannot establish that a doc comment somewhere states a constant's value correctly,
     /// and that is the only thing keeping the comparison from passing over silence - the shape
-    /// `.agents/skills/sutura/gates/SKILL.md` records for a derived value no page states. So the
+    /// `.agents/skills/sutura/gates/guidance-gates.md` records for a derived value no page states. So the
     /// liveness is asserted here rather than described, in both directions: the workspace resolves
     /// pairs, at least one agrees, and nothing disagrees.
     #[test]

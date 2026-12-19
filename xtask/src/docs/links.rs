@@ -45,7 +45,7 @@
 //!
 //! A link to a page that does not exist AT ALL is not this rule's business: mkdocs'
 //! `unrecognized_links` covers that one as a warning, which `--strict` does escalate - measured on
-//! a cross-crate rustdoc link, recorded in `.agents/skills/sutura/gates/SKILL.md`.
+//! a cross-crate rustdoc link, recorded in `.agents/skills/sutura/gates/docs-and-site-gates.md`.
 
 use std::collections::BTreeSet;
 use std::path::Path;

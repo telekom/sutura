@@ -138,17 +138,18 @@
           #
           # WHAT THIS FILTER ACTUALLY REACHES, because the comment below used to overstate it in
           # both directions. What reads the filtered copy: `ciArtifacts`, the native and cross
-          # release packages, `packages.xtask`, `checks.clippy`, `checks.doctest` and
-          # `checks.fmt`. What does not: `checks.nextest`, `checks.hygiene`, `checks.crap` and
-          # `checks.api-docs` each take `wholeTree` and read the whole tree, so this filter never
-          # protected them and a prose edit re-runs all four by design.
+          # release packages, `packages.xtask`, `checks.clippy` and
+          # `checks.fmt`. What does not: `checks.nextest`, `checks.doctest`, `checks.hygiene`,
+          # `checks.crap` and `checks.api-docs` each take `wholeTree` and read the whole tree, so this
+          # filter never protected them and a prose edit re-runs all five by design, and `checks.helm-chart` and
+          # `checks.postgres-linked-driver` read `wholeTree` too.
           #
           # It does NOT reach the dependency closure, which is the expensive half. crane builds
           # `sutura-deps` from a DUMMIFIED source it synthesises out of the manifests, so that
           # derivation is byte-identical either side of this fix - checked with
           # `nix-store -q --references` on each consumer, one `sutura-deps` before and the same
           # one after. What a prose edit used to cost was every filtered-src check's own compile
-          # of our crates (clippy's is ~40 s warm here) plus the four unfiltered ones.
+          # of our crates (clippy's is ~40 s warm here) plus the five unfiltered ones.
           filter = path: type:
             let rel = pkgs.lib.removePrefix (srcRoot + "/") (toString path); in
             (builtins.match "devco/rust-toolchain-nightly\\.toml" rel != null)
@@ -175,10 +176,10 @@
             || (craneLibFor system).filterCargoSources path type;
         };
 
-        # The WHOLE tree, for the four checks that judge every file rather than the Rust ones -
-        # `nextest`, `hygiene`, `crap` and `api-docs`. Each used to write `src = ./.` for itself.
+        # The WHOLE tree, for the five checks that judge every file rather than the Rust ones -
+        # `nextest`, `doctest`, `hygiene`, `crap` and `api-docs`. Each used to write `src = ./.` for itself.
         #
-        # **It is a binding rather than four literals because of the NAME, and the name is
+        # **It is a binding rather than five literals because of the NAME, and the name is
         # load-bearing.** `src` above is `lib.cleanSourceWith` with no `name`, which defaults to
         # `source`, so every filtered-src derivation unpacks into `/build/source`. A bare `./.` is
         # the flake source, whose store path already carries its own hash in the name, so those
@@ -193,7 +194,7 @@
         # THIRD-PARTY crate while `checks.clippy` passed on the same tree.
         # `nix/purge-baked-out-dirs.sh` carries the whole failure and both build roots.
         #
-        # `filter` is the trivial one, so nothing is dropped - the whole point of these four is
+        # `filter` is the trivial one, so nothing is dropped - the whole point of these five is
         # that nothing is. But **agreement is no longer the mechanism**: see the two limits.
         #
         # **TWO LIMITS, and the first is the one to read before believing this bought anything

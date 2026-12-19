@@ -1,7 +1,7 @@
 //! The remedy a claim prints, held to the standard of the prose it corrects.
 //!
 //! **Split out of `claims.rs` under the 1000-line cap, and the seam is the one
-//! `.agents/skills/sutura/gates` names: the HARNESS moves and every assertion stays.** The tests
+//! `.agents/skills/sutura/gates/causality-plan.md` names: the HARNESS moves and every assertion stays.** The tests
 //! for what is here are in the parent's `tests` module, beside the table they read - a file that
 //! adds no `#[test]` is one the causality gate may revert, so moving them here would take this
 //! module's own declaration with them and orphan them.
