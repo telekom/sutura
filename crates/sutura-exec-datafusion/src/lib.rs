@@ -532,16 +532,13 @@ impl DataFusionWarehouse {
             builder = leg::dimension_join(builder, right, join)?;
         }
 
-        let mut conjuncts = Vec::with_capacity(plan.filters().len());
-        for filter in plan.filters() {
-            conjuncts.push(predicate(plan.params(), filter.predicate())?);
-        }
-        let mut remaining = conjuncts.into_iter();
-        let Some(first) = remaining.next() else {
-            return Err(DataFusionError::NoPredicate);
-        };
+        let mut conjuncts = plan
+            .filters()
+            .iter()
+            .map(|filter| predicate(plan.params(), filter.predicate()));
+        let first = conjuncts.next().ok_or(DataFusionError::NoPredicate)??;
         builder = builder
-            .filter(remaining.fold(first, Expr::and))
+            .filter(conjuncts.try_fold(first, |all, next| next.map(|next| all.and(next)))?)
             .map_err(|cause| DataFusionError::Build { cause })?;
 
         // Keys then the bucket, which is the order `QueryPlan::result_labels` states, so the
