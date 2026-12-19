@@ -146,7 +146,7 @@ Each new variant is enrolled in `check-refusal-coverage`. Each refusal gets its 
   It ran no TLS, no authentication, no identity, no `DoGet` and no other type. Both framings carry
   the parameters as Arrow IPC, but that is reasoned, not run, for `DoExchange`.
 - **The issuer is the operator's.** sutura assumes the operator configures a valid issuer and
-  identity pool (`docs/where-identity-is-proven.md:142`). This record extends that assumption to
+  identity pool (`docs/where-identity-is-proven.md`, the served-binary row). This record extends that assumption to
   the issuer's exchange policy. A reads the issued token's `aud` and `exp` without a signature
   check. That is a misconfiguration check, not a defence. B verifies the signature.
 - **The subject at B is the issuer's, not A's.** A's exchange client checks the token type,
