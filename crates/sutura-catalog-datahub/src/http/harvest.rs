@@ -475,7 +475,7 @@ pub(super) fn apply_owners(
             .and_then(Value::as_str)
             .and_then(|urn| urn.rsplit_once(':').map(|(_, kind)| kind))
             .or_else(|| owner.get("type").and_then(Value::as_str))
-            .filter(|kind| !kind.is_empty() && kind.len() <= 128 && !kind.chars().any(char::is_control))
+            .filter(|kind| !kind.is_empty() && kind.len() <= 128 && is_shown(kind))
             .unwrap_or("UNKNOWN");
         let label = profiles
             .get(urn)
