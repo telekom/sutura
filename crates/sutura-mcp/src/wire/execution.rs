@@ -145,7 +145,7 @@ impl ExecutionContent {
                 ..
             } => {
                 out.push_str("\nnative adbc_read_partition, source: ");
-                out.push_str(&super::escaped(source));
+                super::push_escaped(out, source);
                 out.push_str(", descriptor SHA-256: ");
                 out.push_str(descriptor_sha256);
             }
@@ -158,27 +158,27 @@ impl ExecutionContent {
                 out.push_str("\nexecuted SQL (");
                 out.push_str(dialect);
                 out.push_str("), source: ");
-                out.push_str(&super::escaped(source));
+                super::push_escaped(out, source);
                 out.push_str("\n  ");
-                out.push_str(&super::escaped(sql));
+                super::push_escaped(out, sql);
                 for parameter in parameters {
                     out.push_str("\n  bind ");
-                    out.push_str(&super::escaped(&format!("{:?}: {:?}", parameter.binding, parameter.value)));
+                    super::push_escaped(out, &format!("{:?}: {:?}", parameter.binding, parameter.value));
                 }
             }
             Self::Datafusion { logical_plan, stage, .. } => {
                 out.push_str("\nDataFusion logical plan (");
                 out.push_str(stage);
                 out.push_str("):\n  ");
-                out.push_str(&super::escaped(logical_plan));
+                super::push_escaped(out, logical_plan);
             }
             Self::Cube { query, .. } => {
                 out.push_str("\nCube query: ");
-                out.push_str(&super::escaped(&query.to_string()));
+                super::push_escaped(out, &query.to_string());
             }
             Self::Node { source, .. } => {
                 out.push_str("\nNode submission (native query and bindings in structured content), source: ");
-                out.push_str(&super::escaped(source));
+                super::push_escaped(out, source);
             }
         }
     }

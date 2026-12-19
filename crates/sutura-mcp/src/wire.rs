@@ -417,13 +417,6 @@ impl OutcomeContent {
 /// value - a cell from the data system OR a column label - must become visible text rather than a
 /// boundary the encoder did not write. One rule for both, so the header row and the rows cannot
 /// disagree about what escapes.
-fn escaped(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    push_escaped(&mut out, value);
-    out
-}
-
-/// [`escaped`], written onto the end of `out` instead of into a fresh `String`.
 fn push_escaped(out: &mut String, value: &str) {
     out.reserve(value.len());
     for ch in value.chars() {
