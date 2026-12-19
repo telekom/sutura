@@ -9,6 +9,8 @@
 //! from the read that last returned it; a read adds and refreshes entries and never replaces the
 //! map, so one caller's narrower list does not evict what another's returned. A name the map does
 //! not hold, or holds stale, is read again at once under the asking token.
+//! A table written as a RID is checked against the exclusions the asking token's own read lists,
+//! so a question that names one reads under its token every time, whatever the map holds.
 //!
 //! **An entry another caller's read added is a hit for a caller who cannot see that object type.**
 //! The statement then names a RID their own list would not have given them, and Foundry, under their
@@ -121,7 +123,6 @@ type Entries = BTreeMap<String, (Instant, Known)>;
 struct Held {
     names: Entries,
     excluded: BTreeMap<ResourceId, Instant>,
-    read_at: Option<Instant>,
 }
 
 impl core::fmt::Debug for Held {
@@ -138,10 +139,9 @@ impl Held {
         at.elapsed() < DIRECTORY_TTL
     }
 
-    /// Whether every one of `api_names` is held fresh, and - when `excluded_too` - a read is.
-    fn answers<'a>(&self, mut api_names: impl Iterator<Item = &'a str>, excluded_too: bool) -> bool {
+    /// Whether every one of `api_names` is held fresh.
+    fn answers<'a>(&self, mut api_names: impl Iterator<Item = &'a str>) -> bool {
         api_names.all(|api_name| self.names.get(api_name).is_some_and(|&(at, _)| Self::fresh(at)))
-            && (!excluded_too || self.read_at.is_some_and(Self::fresh))
     }
 
     fn merge(&mut self, listed: Listed) {
@@ -157,7 +157,6 @@ impl Held {
         for id in listed.excluded {
             self.excluded.insert(id, now);
         }
-        self.read_at = Some(now);
     }
 
     fn resolved(&self, api_name: &str) -> Resolution {
@@ -261,8 +260,9 @@ impl Directory {
         }
     }
 
-    /// Resolves `api_names` and checks `ids` against the exclusions, from `whose` map while it holds
-    /// them fresh, else after one read under `token` merged into it.
+    /// Resolves `api_names` from `whose` map while it holds them fresh, else after one read under
+    /// `token` merged into it. `ids` are checked against the exclusions after a read under `token`
+    /// always: a map another token's read filled says nothing of what this token's list excludes.
     pub(crate) fn lookup(
         &self,
         whose: Whose,
@@ -279,7 +279,7 @@ impl Directory {
             .copied()
             .filter(|api_name| !key.is_some_and(|key| self.recently_unresolved(key, api_name)))
             .collect();
-        let answered = held.lock().answers(unanswered.iter().copied(), !ids.is_empty());
+        let answered = ids.is_empty() && held.lock().answers(unanswered.iter().copied());
         if !answered {
             let listed = self.lister.listed(token, deadline)?;
             held.lock().merge(listed);
