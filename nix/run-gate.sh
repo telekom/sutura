@@ -44,7 +44,7 @@ tests)
         nix_check nextest
     else
         echo "run-gate: SKIPPED tests - no cargo-nextest and no nix on this host."
-        echo "          CI runs them on every push; this only delays the finding."
+        echo "          CI runs them when Rust changed, never on a push; this only delays the finding."
     fi
     ;;
 supply-chain)
@@ -103,7 +103,7 @@ secrets)
         exec nix run .#betterleaks -- dir . --config devco/gitleaks.toml --redact
     else
         echo "run-gate: SKIPPED the secret sweep - no betterleaks and no nix on this host."
-        echo "          CI runs it on every push; this only delays the finding."
+        echo "          CI runs it on a pull request, merge group or push to main; this only delays the finding."
     fi
     ;;
 crap)
@@ -116,7 +116,7 @@ crap)
         exec nix run .#crap
     else
         echo "run-gate: SKIPPED the CRAP score - no cargo-crap/cargo-llvm-cov and no nix here."
-        echo "          CI runs it on every push; this only delays the finding."
+        echo "          CI runs it whenever Rust changed, a push included; this only delays the finding."
     fi
     ;;
 jscpd)
