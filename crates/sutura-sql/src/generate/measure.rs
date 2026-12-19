@@ -72,10 +72,10 @@ impl Guard {
 /// Whether this dialect binds a plain statement by the occurrence of its placeholders, so a value
 /// embedded twice must be listed twice. `Numbered` binds by index and needs no such list.
 pub(super) const fn binds_by_occurrence(dialect: Dialect) -> bool {
-    matches!(
-        dialect.placeholder_style(),
-        PlaceholderStyle::Question | PlaceholderStyle::Colon
-    )
+    match dialect.placeholder_style() {
+        PlaceholderStyle::Question | PlaceholderStyle::Colon => true,
+        PlaceholderStyle::Numbered => false,
+    }
 }
 
 /// One predicate's own bound values, resolved from `params` in the order [`predicate`] places its
