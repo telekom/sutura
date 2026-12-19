@@ -69,6 +69,10 @@ where
     /// `table` names an object type this source's `exclude_object_types` leaves out.
     #[error("{table} names an object type this source leaves out")]
     ExcludedObjectType { table: TableName },
+    /// Two tables of one plan name different object types yet share the local table name
+    /// `table`, so a statement could render only one of them under it.
+    #[error("two object types share the local table name {table}")]
+    SharedLocalName { table: TableName },
     /// Foundry found no object type behind a resource identifier the statement named; the names
     /// resolved for it were dropped from the directory, so the next question reads them again.
     #[error("Foundry found no object type behind a resource identifier the statement named")]

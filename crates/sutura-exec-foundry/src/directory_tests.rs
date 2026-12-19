@@ -17,6 +17,15 @@ use super::{
     Reference, ResourceIds, SqlRequest,
 };
 
+#[cfg(test)]
+mod one_object_named_twice_tests;
+#[cfg(test)]
+mod rid_beside_api_name_tests;
+#[cfg(test)]
+mod rid_lookup_tests;
+#[cfg(test)]
+mod shared_local_name_tests;
+
 const AIRCRAFT: &str = "ri.ontology.main.object-type.00000000-0000-0000-0000-000000000005";
 const AIRPORT: &str = "ri.ontology.main.object-type.00000000-0000-0000-0000-000000000010";
 const SYSTEM: &str = "ri.ontology.main.object-type.00000000-0000-0000-0000-000000000092";

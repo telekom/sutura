@@ -1,0 +1,17 @@
+diff --git a/crates/sutura-exec-clickhouse/src/adbc.rs b/crates/sutura-exec-clickhouse/src/adbc.rs
+--- a/crates/sutura-exec-clickhouse/src/adbc.rs
++++ b/crates/sutura-exec-clickhouse/src/adbc.rs
+@@ -108,12 +108,9 @@
+     linked: Option<DriverLocation>,
+     named: impl FnOnce() -> Result<String, std::env::VarError>,
+ ) -> Result<DriverLocation, DriverLocationError> {
+-    if let Some(linked) = linked {
+-        return Ok(linked);
+-    }
+     match named() {
+         Ok(path) => DriverLocation::parse(&path).map_err(DriverLocationError::InvalidPath),
+-        Err(std::env::VarError::NotPresent) => Err(DriverLocationError::NoDriver),
++        Err(std::env::VarError::NotPresent) => linked.ok_or(DriverLocationError::NoDriver),
+         Err(std::env::VarError::NotUnicode(_)) => Err(DriverLocationError::NotUnicode),
+     }
+ }
