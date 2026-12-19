@@ -3964,9 +3964,10 @@ oracle's.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-91-1"><a id="__codelineno-91-1" name="__codelineno-91-1" href="#__codelineno-91-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">params_are_the_oracles_own</span><span class="o">&lt;</span><span class="n">C</span><span class="o">&gt;</span><span class="p">()</span>
 </span></code></pre></div>
 <p><code>CompileBehaviour::Params</code> - the bind parameters equal the oracle's.</p>
-<p>BOUND on <code>GoldenCatalog</code>, for the reason <code>plan_is_the_oracles_own</code> gives. The statement and
-its parameters are folded in plan order by <code>sutura_sql::generate</code>, so the parameters are
-compared over one dialect the way the statement is, and over the same one.</p>
+<p>BOUND on <code>GoldenCatalog</code>, for the reason <code>plan_is_the_oracles_own</code> gives. The parameters are
+compared for every declared dialect, as the statement is, because a dialect's placeholder style
+decides how <code>sutura_sql::generate</code> lays them out: Postgres binds by
+index and the others by occurrence, so a plan whose guard is embedded more than once can differ between them.</p>
 <h3 id="fn-refusal_reaches_the_variant_the_oracle_names"><code>fn refusal_reaches_the_variant_the_oracle_names</code><a class="headerlink" href="#fn-refusal_reaches_the_variant_the_oracle_names" title="Permanent link">&para;</a></h3>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-92-1"><a id="__codelineno-92-1" name="__codelineno-92-1" href="#__codelineno-92-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">refusal_reaches_the_variant_the_oracle_names</span><span class="o">&lt;</span><span class="n">C</span><span class="o">&gt;</span><span class="p">()</span>
 </span></code></pre></div>
