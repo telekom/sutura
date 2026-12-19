@@ -992,3 +992,6 @@ fn a_divisor_wrapped_in_parentheses_is_still_a_guard() {
     // of the three targets, so `SUM(cents) / 2` is a whole number where a ratio was meant.
     assert_eq!(refusal("SUM(mrr_eur) / 2"), Construct::UnguardedDivision);
 }
+
+#[cfg(test)]
+mod one_check_per_tag;
