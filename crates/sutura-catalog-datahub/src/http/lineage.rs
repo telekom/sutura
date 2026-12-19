@@ -204,8 +204,5 @@ fn siblings(entity: &Value, defects: &mut Defects<'_>) -> Result<Siblings, HttpR
 
 fn sibling(dataset_urn: &str) -> Option<Sibling> {
     let (model, platform) = named(dataset_urn)?;
-    if platform.chars().any(char::is_control) {
-        return None;
-    }
     Some(Sibling::new(model, DataHubPlatform::parse(platform).ok()?))
 }

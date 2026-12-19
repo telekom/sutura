@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use sutura_domain::catalog::{ContainerRef, ViewDefinition, ViewFacet, ViewFacetPolicy, ViewFacets};
 
+use super::harvest::{is_shown, is_shown_prose};
 use super::{Budget, HttpAspectReader};
 
 const CONTAINER_PREFIX: &str = "urn:li:container:";
@@ -21,15 +22,15 @@ fn aspect_value<'a>(entity: &'a Value, aspect: &str) -> Option<&'a Value> {
 }
 
 fn is_label(text: &str) -> bool {
-    !text.trim().is_empty() && !text.chars().any(char::is_control)
+    !text.trim().is_empty() && is_shown(text)
 }
 
 fn is_prose(text: &str) -> bool {
-    !text.trim().is_empty() && !text.chars().any(|c| c.is_control() && !c.is_whitespace())
+    !text.trim().is_empty() && is_shown_prose(text)
 }
 
 fn is_container_urn(urn: &str) -> bool {
-    urn.strip_prefix(CONTAINER_PREFIX).is_some_and(|key| !key.is_empty()) && !urn.chars().any(char::is_control)
+    urn.strip_prefix(CONTAINER_PREFIX).is_some_and(|key| !key.is_empty()) && is_shown(urn)
 }
 
 /// The urn of the container a dataset sits in directly.

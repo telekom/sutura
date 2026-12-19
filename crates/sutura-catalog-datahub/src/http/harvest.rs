@@ -21,16 +21,34 @@ pub(super) fn is_shown(text: &str) -> bool {
         .any(|character| character.is_control() || sutura_domain::model::is_hidden_character(character))
 }
 
+/// Prose that reaches the agent prompt: [`is_shown`], except that every whitespace control
+/// character is kept (`U+0009..U+000D` and `U+0085`, so a CRLF line ending stays).
+///
+/// Limit: the drop set is [`sutura_domain::model::is_hidden_character`]'s table, which is not
+/// `Description::parse`'s. This drops `U+2028`, `U+2029`, `U+2065` and `U+206A..U+206F`, which
+/// `Description::parse` keeps, and it keeps `U+000B`, `U+000C`, `U+000D` and `U+0085`, which
+/// `Description::parse` refuses. Both refuse `U+200C` and `U+200D`. An invisible code point outside
+/// the table passes.
+pub(super) fn is_shown_prose(text: &str) -> bool {
+    !text.chars().any(|character| {
+        (character.is_control() && !character.is_whitespace()) || sutura_domain::model::is_hidden_character(character)
+    })
+}
+
 /// Splits a `dataset` URN (`urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<ENV>)`) into its
 /// platform and name segments. Mirrors [`DatasetUrn::parse`]'s own validation exactly - a platform
 /// prefix, a non-empty name, and a third (environment) segment present - so a urn this accepts is
 /// one `DatasetUrn::parse` would also accept, and a urn missing its environment segment is treated
-/// as malformed rather than silently read as a two-segment urn.
+/// as malformed rather than silently read as a two-segment urn. A platform holding a control
+/// character or a code point [`is_shown`] refuses is malformed too, so the urn is stricter than
+/// [`DatasetUrn::parse`] there.
 pub(super) fn split_dataset_urn(urn: &str) -> Option<(String, String)> {
     let inner = urn.strip_prefix("urn:li:dataset:(")?.strip_suffix(')')?;
     let mut parts = inner.splitn(3, ',');
     let platform_urn = parts.next()?;
-    let platform = platform_urn.strip_prefix("urn:li:dataPlatform:")?;
+    let platform = platform_urn
+        .strip_prefix("urn:li:dataPlatform:")
+        .filter(|platform| is_shown(platform))?;
     let name = parts.next()?;
     if name.is_empty() || parts.next().is_none() {
         return None;
@@ -297,7 +315,7 @@ fn schema_field_metadata(
     let data_type = field
         .get("nativeDataType")
         .and_then(Value::as_str)
-        .filter(|text| !text.chars().any(char::is_control));
+        .filter(|text| is_shown(text));
     let description = field.get("description").and_then(Value::as_str);
     let tags: Vec<_> = tag_names(field.get("globalTags").and_then(|aspect| aspect.get("tags")))
         .into_iter()
