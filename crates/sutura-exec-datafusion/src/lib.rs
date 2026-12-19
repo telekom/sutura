@@ -648,13 +648,7 @@ impl DataFusionWarehouse {
         // The columns come from the frame's own schema rather than from the labels we asked for, and
         // then the two are compared. Building the result set from `result_labels` directly would
         // make a projection that came back a different shape look correct.
-        let expected = executable.result_labels();
-        let actual = collect::labels_of(&frame);
-        if actual != expected {
-            return Err(DataFusionError::SchemaMismatch { expected, actual });
-        }
-
-        drop(actual);
+        collect::expect_labels(&frame, &executable.result_labels())?;
         let rows = collect::collected(frame, self.working_set).await?;
         Ok(
             rows.with_execution(sutura_domain::warehouse::execution::Execution::DataFusion {

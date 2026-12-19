@@ -79,6 +79,7 @@ use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::execution::{Execution, PlanStage};
 use sutura_domain::warehouse::{ResultBatches, UnannouncedBatch};
 
+use crate::collect::expect_labels;
 use crate::pool::{self, WorkingSet};
 
 /// A combine whose stages above a repartition run on several nodes.
@@ -110,7 +111,7 @@ pub use across::{
 };
 pub use provider::SourceProvider;
 
-use arm::{answer_labels, combine_plan, leaf_labels, qualified, scan};
+use arm::{answer_labels, combine_plan, leaf_labels, qualified, scan, schema_mismatch};
 use cast::{Cast, LinkCasts};
 use finite::refuse_non_finite;
 use schema::{FACT, LegSchema, agreeing_bucket, agreeing_link};
@@ -565,18 +566,7 @@ async fn executed(
         .execute_logical_plan(logical)
         .await
         .map_err(|cause| CombineError::Analyze { cause })?;
-    let actual: Vec<String> = frame
-        .schema()
-        .fields()
-        .iter()
-        .map(|field| String::from(field.name().as_str()))
-        .collect();
-    if actual != labels {
-        return Err(CombineError::SchemaMismatch {
-            expected: labels,
-            actual,
-        });
-    }
+    expect_labels(&frame, &labels).map_err(schema_mismatch)?;
     let answered = collected(frame, ceiling_bytes, working_set, deadline).await?;
     refuse_non_finite(&answered, measures)?;
     Ok(answered.with_execution(execution))
