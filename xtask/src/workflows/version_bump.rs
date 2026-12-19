@@ -36,11 +36,18 @@
 //!
 //! And two about what a failed release must not look like:
 //!
-//!   8. no line that runs `git-cliff --bumped-version` ends in `|| true` or discards stderr -
-//!      either turns a tool or config failure into an empty version, which the step then reads
-//!      as "no release" under a green run;
-//!   9. the `bump` job grants no `contents: write`. Every write uses the release App's token, so
-//!      the workflow's `contents: read` is all `GITHUB_TOKEN` needs for the fetch.
+//!   8. no line that runs `git-cliff --bumped-version` masks its exit status (`|| true`, `|| :`)
+//!      or sends its output to `/dev/null`. The first leaves an empty version; the second only
+//!      hides the cause, because `set -eu` still fails the step. The step's own empty-result arm
+//!      turns the first into a red run, and no gate holds that arm, so this rule is the early
+//!      refusal and not the only line of defence. It matches those spellings with spaces
+//!      removed, so `||true`, `2> /dev/null` and `&>/dev/null` count; a swallow by other means
+//!      (an `if`, a `set +e`, a temporary file) does not;
+//!   9. neither the workflow nor the `bump` job grants `contents: write` (or `write-all`),
+//!      judged after a trailing `# reason` is dropped. Every write uses the release App's token,
+//!      and the job only READS with `GITHUB_TOKEN` (checkout, the Nix installer and the stale
+//!      dispatch fetch), which the workflow's `contents: read` covers. What the rule keeps out is
+//!      a write-scoped token in the job's Nix config for every `nix run`.
 //!
 //! Reads the job's raw lines through [`super::step::job`] rather than a YAML parser, for the
 //! reason every other `xtask` workflow gate does: no dependency, and the shapes this one
@@ -51,8 +58,8 @@
 //! dropped before any rule reads the job, because it runs nothing - `947bb315d` counted one, so
 //! commenting out both `dprint` commands, the fuzz update or the hygiene run stayed green. A
 //! marker inside a string, or after code on the same line, still counts. Rule 8 reads one line, so
-//! a command continued over several lines with `\` is not reached; rule 9 reads the block form
-//! `contents: write` only, not `write-all` or a flow-style `permissions: { ... }`.
+//! a command continued over several lines with `\` is not reached; rule 9 reads the block
+//! form only, not a flow-style `permissions: { ... }`, and no other write scope.
 
 use std::path::Path;
 
@@ -78,8 +85,12 @@ const PERFORMANCE_EXCLUDE: &str = "--exclude 'v*-performance'";
 const CLIFF: &str = "cliff.toml";
 const BUMPED_VERSION_MARKER: &str = "--bumped-version";
 /// What makes a failed `--bumped-version` look like an empty answer.
-const SWALLOWED_FAILURE_MARKERS: [&str; 2] = ["|| true", "2>/dev/null"];
+/// Matched against the line with its spaces removed.
+const SWALLOWED_FAILURE_MARKERS: [&str; 3] = ["||true", "||:", ">/dev/null"];
 const CONTENTS_WRITE: &str = "contents: write";
+const WRITE_ALL: &str = "permissions: write-all";
+/// The first line of the jobs mapping; everything above it is the workflow's own keys.
+const JOBS_HEADER: &str = "jobs:";
 /// The `commit_parsers` line that skips a commit naming a decision record carries this path.
 const RECORD_SKIP_MARKER: &str = "docs/adr/";
 /// The group both breaking-change `commit_parsers` lines file a commit under.
@@ -91,13 +102,13 @@ const TAG_PATTERN: &str = r#"tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$""#;
 pub(crate) fn check(workflow: &str) -> Vec<String> {
     let Some(job) = step::job(workflow, JOB) else {
         return vec![format!(
-            "{WORKFLOW} declares no `{JOB}:` job - none of rules 1-5 could be checked"
+            "{WORKFLOW} declares no `{JOB}:` job - none of rules 1-5, 8 and 9 could be checked"
         )];
     };
     let job: Vec<&str> = job.into_iter().filter(|line| !line.trim_start().starts_with('#')).collect();
     let Some(commit_at) = job.iter().position(|line| line.contains(COMMIT_MARKER)) else {
         return vec![format!(
-            "{WORKFLOW}'s `{JOB}` job never commits (`{COMMIT_MARKER}` was not found) - none of rules 1-5 could be checked against it"
+            "{WORKFLOW}'s `{JOB}` job never commits (`{COMMIT_MARKER}` was not found) - none of rules 1-5, 8 and 9 could be checked against it"
         )];
     };
     // `.get` rather than direct indexing: `commit_at`/`write_at` are always valid positions in
@@ -164,7 +175,7 @@ pub(crate) fn check(workflow: &str) -> Vec<String> {
 
     if let Some(line) = job
         .iter()
-        .find(|line| line.contains(BUMPED_VERSION_MARKER) && SWALLOWED_FAILURE_MARKERS.iter().any(|m| line.contains(m)))
+        .find(|line| line.contains(BUMPED_VERSION_MARKER) && swallows_failure(line))
     {
         problems.push(format!(
             "{WORKFLOW}: `{BUMPED_VERSION_MARKER}` is run with its failure swallowed (`{}`) - a tool or config error reads as no release under a green run",
@@ -172,13 +183,31 @@ pub(crate) fn check(workflow: &str) -> Vec<String> {
         ));
     }
 
-    if job.iter().any(|line| line.trim() == CONTENTS_WRITE) {
-        problems.push(format!(
-            "{WORKFLOW}: the `{JOB}` job grants `{CONTENTS_WRITE}` - every write uses the release App's token, so `GITHUB_TOKEN` needs only the workflow's `contents: read`"
-        ));
+    for (scope, grants) in [
+        (
+            "workflow",
+            workflow.lines().take_while(|line| *line != JOBS_HEADER).any(grants_write),
+        ),
+        ("job", job.iter().any(|line| grants_write(line))),
+    ] {
+        if grants {
+            problems.push(format!(
+                "{WORKFLOW}: the {scope} grants `{CONTENTS_WRITE}` (or `write-all`) - every write uses the release App's token, so `GITHUB_TOKEN` needs only `contents: read`"
+            ));
+        }
     }
 
     problems
+}
+
+fn swallows_failure(line: &str) -> bool {
+    let squeezed: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    SWALLOWED_FAILURE_MARKERS.iter().any(|marker| squeezed.contains(marker))
+}
+
+fn grants_write(line: &str) -> bool {
+    let code = line.split_once('#').map_or(line, |(code, _)| code).trim();
+    code == CONTENTS_WRITE || code == WRITE_ALL
 }
 
 /// Rules 6 and 7, over `cliff.toml`'s text.

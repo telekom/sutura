@@ -64,6 +64,10 @@ fn a_bumped_version_whose_failure_is_swallowed_is_refused() {
         ("both", "--bumped-version 2>/dev/null || true"),
         ("or-true", "--bumped-version || true"),
         ("stderr", "--bumped-version 2>/dev/null"),
+        ("colon", "--bumped-version || :"),
+        ("tight", "--bumped-version||true"),
+        ("spaced-redirect", "--bumped-version 2> /dev/null"),
+        ("both-streams", "--bumped-version &>/dev/null"),
     ] {
         let workflow = format!("{real}          next_raw=\"$(nix run .#git-cliff -- {line})\"\n");
         let output = check_version_bump(&tree(case, &workflow));
@@ -86,4 +90,38 @@ fn a_bump_job_that_grants_contents_write_is_refused() {
     let text = said(&output);
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(text.contains("contents: write"), "{text}");
+}
+
+#[test]
+fn a_write_grant_with_a_trailing_comment_or_at_workflow_level_is_refused() {
+    let real = repo_file(WORKFLOW);
+    let job_anchor = "    environment: release\n";
+    let workflow_anchor = "permissions:\n  contents: read\n";
+    assert!(real.contains(job_anchor), "the fixture anchor moved: {job_anchor}");
+    assert!(real.contains(workflow_anchor), "the fixture anchor moved: {workflow_anchor}");
+
+    for (case, workflow) in [
+        (
+            "job-commented",
+            real.replacen(
+                job_anchor,
+                &format!("{job_anchor}    permissions:\n      contents: write # reason\n"),
+                1,
+            ),
+        ),
+        (
+            "workflow",
+            real.replacen(workflow_anchor, "permissions:\n  contents: write\n", 1),
+        ),
+        (
+            "workflow-commented",
+            real.replacen(workflow_anchor, "permissions:\n  contents: write # reason\n", 1),
+        ),
+        ("workflow-all", real.replacen(workflow_anchor, "permissions: write-all\n", 1)),
+    ] {
+        let output = check_version_bump(&tree(case, &workflow));
+        let text = said(&output);
+        assert_eq!(output.status.code(), Some(1), "{case}: {text}");
+        assert!(text.contains("contents: write"), "{case}: {text}");
+    }
 }
