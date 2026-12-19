@@ -46,14 +46,18 @@ fn a_field_path_holding_a_hidden_character_is_skipped_and_the_field_dropped() {
 fn a_strict_load_refuses_a_dataset_name_or_field_path_holding_a_hidden_character() {
     let named = vec![dataset("shop.sales\u{202E}", &["amount"], "orders")];
     let pathed = vec![dataset("shop.orders", &["amount\u{200B}"], "orders")];
-    for rows in [named, pathed] {
+    for (rows, code) in [(named, 0x202E_u32), (pathed, 0x200B)] {
         let result = metadata_only(Snapshot::new(rows, Vec::new(), Vec::new()))
             .with_strict(true)
             .load();
-        assert!(
-            matches!(result, Err(DataHubError::MetadataName { .. })),
-            "{:?}",
-            result.map(|_pinned| ())
-        );
+        let Err(DataHubError::MetadataName { cause, .. }) = result else {
+            panic!(
+                "a strict load refuses with the metadata name cause: {:?}",
+                result.map(|_pinned| ())
+            );
+        };
+        let cause = format!("{cause:?}");
+        assert!(cause.contains("HiddenCharacter"), "{cause}");
+        assert!(cause.contains(&code.to_string()), "{cause}");
     }
 }
