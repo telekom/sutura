@@ -161,12 +161,13 @@ an addition. A harness move and a changed public signature that a test file kept
 land there too. Substitute a mutation run, or scope the gate per commit, and say which in the pull
 request. Read the verdict line, never a step's colour.
 
-**Splitting a test file that hit the 1000-line cap has two answers, and the cheap one comes first.**
+**Splitting a test file that hit the 1000-line cap has two answers.**
 Move the assertions into a new module and declare it `#[cfg(test)] mod <name>;` - that form keeps
 the declaring file at HEAD, so the base tree still has the declaration and the new module is not
 orphaned. A bare `mod <name>;` reverts the declarer instead, and that is the whole difference
-between exit 0 and *the tests this diff added did not run on base*. Only where the split has to land
-beside a real implementation change, add `Cleanup-Split: <path>` as a commit trailer naming the file
+between exit 0 and *the tests this diff added did not run on base*. The `#[cfg(test)]` form alone does
+not pass moved assertions: they read as added tests, and the gate fails each one that no `Claim-Cell:`
+declares. To declare the move instead, add `Cleanup-Split: <path>` as a commit trailer naming the file
 you split: the gate then verifies the commit moved test code and changed none - every changed line
 except a blank one is test code in its own image, and the code-line multiset is equal on both
 sides - and answers `nothing to measure`. Only three shapes may be in surplus, and only on the

@@ -1731,10 +1731,11 @@ and whether the new file itself reads as test code:
 so the declaring file is HELD at HEAD and the declaration survives into the base tree, while a bare
 `mod x;` answers `Adds::Nothing` so that file is REVERTED and the declaration goes with it. Only the
 third row both reverts the declarer AND leaves the new file looking like test code, which is what it
-takes to be separable and therefore measured - and therefore orphaned. **So the cheapest remedy for
-the orphaning failure is one attribute on the declaration, and it needs no trailer and no gate
-change.** The trailer is for the split that has no such form available - one landing beside real
-implementation changes in the same diff. **Read the middle row as a trap of its own:**
+takes to be separable and therefore measured - and therefore orphaned. **So one attribute on the
+declaration removes the orphaning failure with no gate change, and the first row is what it then
+reaches: the moved assertions are added tests, refused without a `Claim-Cell:`.** The
+`Cleanup-Split:` trailer is the declaration for a commit that only moves test code.
+**Read the middle row as a trap of its own:**
 `NOT MECHANICALLY SEPARABLE` at exit 0 there means the new module read as PRODUCTION code - no
 `#[cfg(test)]` region, not under `tests/` - so its assertions were held OUT of the proof and that
 exit 0 covered nothing. **The first row used to be a trap of the same shape - `tests changed but no
