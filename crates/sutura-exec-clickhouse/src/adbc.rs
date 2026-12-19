@@ -96,13 +96,24 @@ pub enum DriverLocationError {
     NotUnicode,
 }
 
-/// Resolves the driver a release binary carries, else the mounted one a source build names: the
-/// linked driver wins over the environment path.
+/// The driver this process opens: the one this artefact links, else the one [`crate::MOUNTED_DRIVER`]
+/// names. Never both: a build that links one never reads the variable.
 pub fn driver_location() -> Result<DriverLocation, DriverLocationError> {
-    if let Some(linked) = DriverLocation::clickhouse_linked_in() {
+    located(DriverLocation::clickhouse_linked_in(), || {
+        std::env::var(crate::MOUNTED_DRIVER)
+    })
+}
+
+/// `linked` when there is one, and only otherwise what `named` reads: it is not called when `linked`
+/// is `Some`.
+fn located(
+    linked: Option<DriverLocation>,
+    named: impl FnOnce() -> Result<String, std::env::VarError>,
+) -> Result<DriverLocation, DriverLocationError> {
+    if let Some(linked) = linked {
         return Ok(linked);
     }
-    match std::env::var(crate::MOUNTED_DRIVER) {
+    match named() {
         Ok(path) => DriverLocation::parse(&path).map_err(DriverLocationError::InvalidPath),
         Err(std::env::VarError::NotPresent) => Err(DriverLocationError::NoDriver),
         Err(std::env::VarError::NotUnicode(_)) => Err(DriverLocationError::NotUnicode),
@@ -547,6 +558,8 @@ impl AdbcClickHouseWarehouse {
 mod buckets;
 
 pub use buckets::{BucketDescriptor, BucketSplit, InvalidBucketDescriptor, PartitionIdentity, Planned};
+#[cfg(test)]
+mod driver_order_tests;
 #[cfg(test)]
 mod sum_slot;
 #[cfg(test)]
