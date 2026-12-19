@@ -1067,8 +1067,8 @@ jobs:
     if: github.event_name == 'pull_request' && !cancelled() && needs.identity-classify.result == 'success' && github.event.pull_request.user.login != 'dependabot[bot]' && needs.ci.outputs.deps_closure == 'true'
     runs-on: rust-mcp-16core
     # 30: warms a future run only, so a hung push must not hold a 16-core runner for the 360-minute
-    # default. Measured over the last 27 green runs: p95 5.8 min, max 13.7; a cold `.#deps` build is
-    # about 16.5 min.
+    # default. Measured over the last 104 green runs: p95 6.4 min, max 13.8 - and that max is itself a
+    # cold C++ dependency rebuild, so 30 leaves about twice the worst case seen.
     timeout-minutes: 30
     environment: cachix-push-pr
     steps:
