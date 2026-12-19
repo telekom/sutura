@@ -53,7 +53,7 @@ Five more facts, measured for this record:
   catalog gives an Arrow schema only through a mapping from that text to an Arrow type (decision 1).
 
 This record uses the posture names of the code: `shared-service-user` and
-`impersonation-at-source`. The published pages call the second one *secure-impersonation*. A source
+`impersonation-at-source`. Earlier published pages called the second one *secure-impersonation*. A source
 with the second posture declares how the caller reaches it: a token exchange, an ordered chain of
 exchanges (hops), or, for ClickHouse with no `delegation`, `EXECUTE AS`. *Amendment, 2026-10-12*
 names the declaration of each source.

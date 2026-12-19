@@ -11,7 +11,7 @@
 //! calls another adapter* - so a set owned by one of them is a set the other has to reach through it,
 //! which is the same argument that moved the driving port itself out of `sutura-http`. One source in
 //! the crate that declares the port is the only shape in which two transports **cannot** disagree
-//! about what this deployment offers, and `docs/implementation-plan.md`'s
+//! about what this deployment offers, and
 //! `both_transports_describe_the_same_tools` is the property that needs it.
 //!
 //! **What is shared is the SET, the identifier and the scope. Not the prose.** Each transport writes
@@ -208,10 +208,10 @@ impl Capability {
 /// # It fails closed, and the consequence is named rather than softened
 ///
 /// A verified caller whose token names no capability scope is permitted **nothing**: it sees no tools
-/// and every call is refused. That follows from `AGENTS.md`'s *fail closed on the query path* and from
-/// `docs/implementation-plan.md`'s own *"a caller without a scope cannot see the tool it lacks"*, and
-/// it means a deployment that switches `security.inbound` on without authoring scopes at its
-/// authorization server has switched every caller off.
+/// and every call is refused. That follows from the *fail closed on the query path* rule of
+/// `.agents/skills/sutura/secure-by-design/SKILL.md`, and it means a deployment that switches
+/// `security.inbound` on without authoring scopes at its authorization server has switched every
+/// caller off.
 ///
 /// **What keeps that discoverable rather than mysterious is the refusal**: the HTTP surface answers
 /// `403` with `code: insufficient_scope` and a sentence naming the exact scope string to grant, so an
@@ -236,8 +236,8 @@ impl Permitted {
     ///
     /// **What a deployment that establishes no caller identity permits, and the name says so.** It is
     /// not a bypass and not a default: it is the correct answer when there is no verified claim to
-    /// narrow by, and a filter over an unverified claim is the thing `docs/implementation-plan.md`
-    /// calls *worse than no filter - it looks like a control*.
+    /// narrow by, and a filter over an unverified claim is worse than no filter: it looks like a
+    /// control.
     ///
     /// Two callers today: `sutura_http`'s capability layer, for a deployment with no
     /// `security.inbound` block, and `sutura_mcp::serve_stdio`, where the process boundary is the

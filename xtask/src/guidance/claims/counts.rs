@@ -241,9 +241,9 @@ fn trailing_number(head: &str) -> Option<u64> {
 /// used from the start, for the same reason.
 ///
 /// **What was rejected, because it would have failed correct prose.** The other candidate fix was
-/// to require every page NAMING the marker to carry a number. `docs/implementation-plan-bigquery.md`
-/// names `SQL goldens read` in order to explain the gate, with no number and correctly so, and a
-/// gate that fails that sentence is one somebody switches off. Reading every occurrence needs no
+/// to require every page NAMING the marker to carry a number. A page may name `SQL goldens read`
+/// in order to explain the gate, with no number and correctly so, and a gate that fails that
+/// sentence is one somebody switches off. Reading every occurrence needs no
 /// exemption list.
 pub(super) fn stated_numbers(text: &str, marker: &str) -> Vec<(usize, u64)> {
     let (flat, lines) = flatten(text);

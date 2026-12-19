@@ -6,8 +6,8 @@ description: Issue #155. Decides, against a field-by-field measurement of three 
 # An RDF source declines rather than maps the part that fits
 
 Status: **a decision record** (issue #155, step 1, written after step 2 rather than before it). The
-measurement it decides on is `docs/what-an-rdf-graph-can-carry.md`, read field by field in ADR 0016's
-method over three named vocabularies at named versions. Writing the record second is deliberate: the
+measurement it decides on read three named vocabularies at named versions, field by field, in ADR 0016's
+method. Writing the record second is deliberate: the
 issue's first requirement is that a finding about "RDF" in general is not checkable, so there was
 nothing to decide until three named vocabularies had been read.
 
@@ -51,7 +51,7 @@ Each entry is a term a real vocabulary really carries, so each is a mapping some
 | `qb:MeasureProperty` as a `Measure`               | It carries a label, a super-property and an `rdfs:range`, and the Data Cube specification states outright that aggregation terms are not supported in that version. The aggregate would be **this repository's choice**, and a defaulted aggregate is indistinguishable from a decision - ADR 0016's first worked refusal, arriving from the source side.                                                                                                                                                                                                                                                                                                                                                |
 | `qb4o:ManyToMany` as a `JoinType`                 | The domain has three cardinalities and QB4OLAP has four. Folding the fourth onto `OneToMany` manufactures the warrant `Definitions::assemble` refuses a dimension through as `JoinWouldDuplicateRows`, so that fold is a **refusal** rather than a wrong answer - `JoinType::may_duplicate_rows` is `matches!(self, Self::OneToMany)`. Folding it onto `ManyToOne` or `OneToOne` is the fold that answers: no refusal fires, and the result is a wrong number with a provenance record that looks clean. Neither fold is available, which is why the cardinality has to be refused at the source. A cardinality the source states and this domain cannot hold is ADR 0002's decision, not a connector's. |
 | `qb:codeList` concepts as `DimensionValue`s       | A `skos:Concept` is an IRI and a `DimensionValue` is a value stored in a column. An allowlist of IRIs would filter nothing and would license a breakdown nobody reviewed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `rdfs:label` / `skos:prefLabel` as a `MetricName` | That is a harvested-phrase match, refused by ADR 0036 and by the BPMN spike: there is no `PhraseNotDefined`, the glossary renders into the prompt, and the agent states its own choice. Two deployments could bind one label to two different certified metrics and nothing would say so.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `rdfs:label` / `skos:prefLabel` as a `MetricName` | That is a harvested-phrase match, refused by ADR 0036, in its section *What this means for BPMN*: there is no `PhraseNotDefined`, the glossary renders into the prompt, and the agent states its own choice. Two deployments could bind one label to two different certified metrics and nothing would say so.                                                                                                                                                                                                                                                                                                                                                                                           |
 | `qb:componentRequired` as a `RequiredFilter`      | It says whether an attribute must be present on an observation - a rule about the encoding, not a predicate that is part of what a metric means.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | A level or interval resource as a `Grain`         | `Grain` is five named resolutions beside a time column. Matching a level IRI's name onto one is phrase matching with a numeric consequence.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `qb:Observation` values as `Anchor`s              | Those are data, not a certified number, and the thread's 2026-09-05 comment split the data half off this issue.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -119,6 +119,22 @@ argument that every decision was already recorded in 0002, 0011, 0016 and 0036 a
 mechanism is a wish. It is wrong for one reason: *not building* is itself a decision with a live
 alternative (CSVW), and the reason it was declined is the thing a reader six months from now will not
 reconstruct. ADR 0036 is the precedent - it stated 0011's model as a decision for one source.
+
+## Limits of the measurement
+
+The reading used published specifications and one fetched ontology document. It did not use a
+provisioned triple store, and no RDF is parsed anywhere in this workspace. Three limits:
+
+1. **Three vocabularies is not "RDF".** SKOS-only glossaries, DCAT catalogues, OWL ontologies,
+   schema.org graphs and any deployment-local vocabulary are unread. The finding is that the three
+   richest *cube and table* vocabularies yield nothing, not that no RDF vocabulary could.
+2. **The QB reading is of Appendix C and the normative vocabulary reference**, not of a survey of
+   published cubes. A real-world cube could carry extension properties this record has not seen,
+   though Data Cube §8.4 leaves an aggregation term as an extension, which is the deployment-defined map that is the
+   actual missing piece.
+3. **The QB4OLAP reading is of the ontology document, not of a corpus.** Whether any published
+   QB4OLAP cube also carries a table-and-column mapping alongside it is unmeasured, and it is the one
+   observation that would reopen the crate question.
 
 ## What would reopen this
 

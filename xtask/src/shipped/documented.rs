@@ -172,9 +172,9 @@ fn indented_instructions(text: &str) -> Result<Vec<usize>, markdown::Unlexable> 
 /// names?**
 ///
 /// **It walks every page under `docs/`, INCLUDING the ones the site does not publish.** #292's
-/// `exclude_docs` keeps three implementation-plan pages off the site and this reader does not
-/// consult it - reported in review of #301 as latent, and it is: none of those pages carries a
-/// fenced `cargo build --features` today. Left as is deliberately, and the direction is why - a
+/// `exclude_docs` keeps some pages off the site and this reader does not consult it - reported in
+/// review of #301 as latent, and it is: none of those pages carries a fenced
+/// `cargo build --features` today. Left as is deliberately, and the direction is why - a
 /// build instruction in the repository is one somebody follows whether mkdocs renders the page or
 /// not, so reconciling an unpublished page is the conservative error. The one thing to know is that
 /// a refusal from here can name a page a reader will not find on the site.

@@ -15,9 +15,9 @@
 //! tree had none of those the day it landed, so what it buys is that the next one is loud.
 //!
 //! The third rule holds a different claim to the same standard, and the claim turned out to be
-//! false: `docs/implementation-plan.md` said a reserved-number table in the tracker stopped two
-//! branches minting the same ADR ordinal. A comment cannot see an unpushed branch, three ordinals
-//! were claimed twice while that table was the only thing behind them, and
+//! false: an implementation-plan page, since deleted, said a reserved-number table in the tracker
+//! stopped two branches minting the same ADR ordinal. A comment cannot see an unpushed branch, three
+//! ordinals were claimed twice while that table was the only thing behind them, and
 //! `github.com/telekom/sutura#937` is the record. [`adr_number_problems`] is the mechanism, the
 //! merged tree is the only place both files exist at once, and this sweep runs in the merge
 //! queue's own `hygiene` build - so a collision is refused there rather than on either branch. A

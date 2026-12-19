@@ -1,14 +1,9 @@
 # Identity, services and the operational work
 
-The second half of [the implementation plan](implementation-plan.md), and one document with it: the
-stack table lives there and stays the only owner of a step number, the ordering decisions are stated
-there, and this page carries the branch sections for rows 12 to 14 and 17 to 24 - BigQuery's two
-steps are on [their own page](implementation-plan-bigquery.md) - plus the work that is deferred
-rather than scheduled, and what is out of scope entirely.
+This page holds the branch sections for the identity, service and operational work of the implementation stack, the
+work that is deferred rather than scheduled, and what is out of scope. The other implementation-plan pages are deleted.
 
-Split from that page because the two together crossed the 1000-line limit `cargo xtask max-lines`
-enforces. The seam is the stack's own phase boundary: everything on the other page needs no live
-service and no identity decision, and everything here needs one or both.
+The `check-gate-classification` gate reads the two gate tables under *The CI cost of a prose change*, so this page stays.
 
 ## The credential port
 
@@ -385,7 +380,7 @@ not asserted - no test can name a port, and a missing service cannot produce a s
 
 ## Selective service CI, and why it is DEFERRED rather than scheduled
 
-**This was a branch in the stack table and is no longer one.** The idea: a pull request that touches the
+**This was a branch in the stack table, since deleted, and is no longer one.** The idea: a pull request that touches the
 Datahub adapter stands up Datahub and nothing else, a push to `main` stands up everything. It is a
 reasonable idea and it is not ready to be work, for two reasons that are worth writing down rather than
 quietly dropping.
@@ -753,7 +748,7 @@ the middle one, the one that gets forgotten, has a test of its own.
 
 **Goal.** The ungoverned path
 [a raw SQL tool, off by default](adr/0013-a-raw-sql-tool-off-by-default.md) decides, with every
-mechanism that keeps it from ever looking certified. **It has a row in the stack table now**, because an
+mechanism that keeps it from ever looking certified. **It has a row in the stack table, since deleted, now**, because an
 earlier version of this plan executed the record without scheduling it: 0009 lists 0013 among the
 records this plan carries out and the table had no branch for it, which is how a record becomes a
 decision nobody implements.
@@ -1142,7 +1137,7 @@ saying it is not the federation example. Rename it to what it demonstrates - two
 - **Untrusted-content marking in the result envelope.** Cheap before the first Arrow envelope, expensive
   after, so it lands with the envelope rather than after it.
 - **The remaining metadata connectors** - OKF, OpenMetadata, the RDBMS catalog, BPMN and RDF.
-  **Datahub has left this bullet**: it has two rows of its own in the stack table, because
+  **Datahub has left this bullet**: it has two rows of its own in the stack table, since deleted, because
   [what DataHub can carry](adr/0016-what-datahub-can-carry.md) measured it and found it carries part of
   a model rather than all of one. This bullet used to say all six were *"`feat/source-registry`-shaped
   once the packs exist: a registration, a declaration, and fixtures"*, and that is **right about the

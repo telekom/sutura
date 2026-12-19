@@ -50,7 +50,7 @@ async fn the_whole_tool_set_is_advertised_with_its_generated_schemas() {
 /// **THE property of this slice, over the wire.** A caller without a scope does not see the tool it
 /// lacks.
 ///
-/// `docs/implementation-plan.md` names this test. It asserts the presentation half; the invocation
+/// It asserts the presentation half; the invocation
 /// half - which is the control - is the test below it.
 #[tokio::test]
 async fn the_advertised_tools_differ_by_scope() {

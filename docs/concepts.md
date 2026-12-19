@@ -95,8 +95,8 @@ A **refusal** is an answer, not an error. It is a variant of the result type, wi
 caller cannot mistake it for a transport hiccup and retry until something works.
 
 Reasons are typed, not prose, because the variant is the contract and the message is not. A
-dimension that does not resolve, a value outside the allowlist, a plan that would need two data
-systems, a data system this process did not open: each is its own `RefusalReason` variant.
+dimension that does not resolve, a value outside the allowlist, a plan that reads more data systems
+than `governance.source_ceiling` allows, a data system this process did not open: each is its own `RefusalReason` variant.
 
 A refusal is `ToolOutcome::Refusal { reason }`, a variant of the result rather
 than an `Err`. A rejected value
@@ -119,7 +119,7 @@ The **subject** is the identity that the data system sees: the person, not the s
 
 A leg runs in one of two ways:
 
-- **secure-impersonation** (BigQuery, ClickHouse). The leg runs as the subject. On BigQuery,
+- **`impersonation-at-source`** (BigQuery, ClickHouse). The leg runs as the subject. On BigQuery,
   the leg runs as the caller's own principal in a workload identity pool, or, with domain-wide
   delegation, as the Google account with the caller's verified email. On ClickHouse, sutura signs in as one declared user and runs each statement as the
   ClickHouse user that the operator declares for that subject (`EXECUTE AS`).
@@ -142,7 +142,7 @@ produced, and no signature omits it. A subject with no credential at a source is
 `credential_unavailable`. An adapter refuses credential material that it has nowhere to put.
 
 Nothing in the query path chooses an identity. `SemanticCatalog::load` takes no request context, so
-a catalogue cannot return one definition to one caller and another to the next. A plan resolves to
+a catalogue cannot return one definition to one caller and another to the next. Each leg of a plan resolves to
 exactly one named data system. `Secret` implements no `PartialEq` and has a hand-written `Debug`,
 so nobody can compare or print credential material by accident. `RefusalReason::SourceUnavailable`
 means that the plan names a data system this process did not open. It is not an identity failure.
@@ -173,7 +173,7 @@ distinct data systems than `governance.source_ceiling` allows, four by default (
 source cannot run a leg, so a multi-source question that names one is refused (`FederationNotExecutable`).
 
 **Identity for each leg.** Each leg runs in the identity mode of its source: `shared-service-user` or
-secure-impersonation. The answer records one `executed_as` entry for each source. A combined total can include rows that
+`impersonation-at-source`. The answer records one `executed_as` entry for each source. A combined total can include rows that
 one identity can see and the other cannot. In a multi-user deployment, the operator accepts this in the configuration,
 on each `shared-service-user` source. Without that, the deployment does not start.
 

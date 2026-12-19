@@ -15,7 +15,7 @@ the source kind is `bigquery`. It can run a query as the caller. See [Identity](
 
 - Your data is in BigQuery, and BigQuery grants and row access policies control who sees what.
 - You want each caller's query to run as that caller's own principal in a workload identity pool.
-  `posture: impersonation-at-source` does this (secure-impersonation). No caller needs a service
+  `posture: impersonation-at-source` does this. No caller needs a service
   account.
 - Or you want all queries to run as one service account. `posture: shared-service-user` does
   this.
@@ -253,7 +253,7 @@ driver then uses the application default credentials of the process.
 
 ## Identity
 
-This data system supports `shared-service-user` and secure-impersonation.
+This data system supports `shared-service-user` and `impersonation-at-source`.
 
 With `shared-service-user`, every query runs as one identity: the application default
 credentials of the process.

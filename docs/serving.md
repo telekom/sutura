@@ -187,7 +187,7 @@ the source decides whose access governs the rows.
 | TLS                           | The one listener                                                             | The same                                                                                                           |
 | Interface description         | `/openapi.json` and `/docs`                                                  | `initialize` and `tools/list`                                                                                      |
 
-`sutura mcp` serves the same two tools over standard input and output, for a locally launched agent. It has no
+`sutura mcp` serves the same tools over standard input and output, for a locally launched agent. It has no
 caller identity and grants every tool the deployment turns on. `runtime.max_concurrent_queries` and
 `server.request_timeout_seconds` bound it.
 
@@ -221,11 +221,8 @@ representative data and keep the underlying permissions restricted even when tho
 Cube's SQL planner cannot execute regex replacement. For Cube, the runtime fetches bounded source
 rows and applies the policy locally before query predicates, ordering, joins and aggregates that
 read a policy column. Raw values therefore enter the process; source row caps, memory limits or
-deadlines can refuse queries that would otherwise push down. A `WHERE` conjunct that reads no policy
-column and is one of the listed exact comparisons (`docs/raw-text-search.md`, "Narrowing a Cube
-search") is also sent to Cube, so the 10,000-row answer cap counts the rows it keeps. The policy
-still runs locally before any conjunct over a policy column. Other data systems apply their
-policies in source-side views.
+deadlines can refuse queries that would otherwise push down. [Raw text search](raw-text-search.md)
+says which filters are sent to Cube. Other data systems apply their policies in source-side views.
 
 Text policies require a build with SQL planning. In a Markdown physical model, declare them on a
 text column:
@@ -250,7 +247,7 @@ those columns and the Oracle row reader still refuses raw LOB values.
 
 The planned source statement wraps each protected table with a projection that redacts text,
 then bounds it, before the caller's projection, predicates, ordering, joins or aggregates.
-DuckDB, DataFusion, PostgreSQL, Cube, ClickHouse, BigQuery and Oracle use their native regex
+DuckDB, DataFusion, PostgreSQL, ClickHouse, BigQuery and Oracle use their native regex
 functions. An unplannable statement over a catalog with a policy is refused, including in a build
 without SQL planning; it cannot fall back to unmodified pass-through. Policies currently require
 mapped text columns in a physical-schema catalog without certified metrics. Conflicting policies
@@ -302,8 +299,8 @@ Hidden tables have the same detail as absent tables; excluded columns have the s
 columns. Recognized unsupported input is `unsupported_syntax` with a fixed construct description,
 including `select 1`, table functions and `FETCH FIRST`. A planned source part that fails without a
 more specific safe refusal is `source_failed`; other planning or local execution failures remain
-`statement_failed`. A statement part that reads a column under a text policy and runs past the deadline at a source that
-applies it is `policy_search_needs_narrowing`; see [raw text search](raw-text-search.md). These details contain no engine or source
+`statement_failed`. A statement part that reads a column under a text policy is `policy_search_needs_narrowing` when it runs past the
+deadline at a source, or when a Cube answer exceeds a size or row bound; see [raw text search](raw-text-search.md). These details contain no engine or source
 error text. `describe_catalog` helps discover the admitted catalog; the operator can enable `prompt.list_physical_schema` to list physical
 names. These categories describe the planned path; a build without `sql` retains its source's generic
 `statement_failed` refusal.
@@ -349,23 +346,23 @@ caller or a source.
 There is no readiness route. The listener opens only after every anchor reproduces its certified number, so an open
 port already means a verified catalog, and `/health` is the one probe.
 
-`GET /v1/catalog`'s own listing is held to the same shared byte bound ([the agent prompt](agent-prompt.md) names it)
-as the agent surface's `describe_catalog`: the body's fixed parts (`provenance`, `catalog_prose`, `knowledge`) are
-measured first, and only what remains - less a reserve held back up front for the omission list's own worst-case
-size, so that list cannot itself be what pushes the body over the bound - is spent on its `metrics` list, not its
-`models`, since this body carries no model listing at all. A catalog that crosses it comes back with whole metrics
-up to the bound plus an `omitted_metrics` list, never a metric cut off mid-way; each entry is a `{"metric": ...,
-"model": ...}` object rather than a joined string, so a client reads either field without parsing the other out of
-it, and `omitted_metrics_more` carries the count past that list's own cap. As on the agent surface, the FIRST metric
-is always included even if it alone is larger than what remained, so a body can land over the bound by that one
-metric's own size - see [the agent prompt](agent-prompt.md)'s own note on this for the exact shape of that overshoot.
-`?model=<name>` narrows the answer to one named model's own metrics. For a model that is not metadata-only it also carries that model's description, tags and glossary terms as `model_metadata`, whether or not `prompt.list_physical_schema` is on (the agent tool serves them only with it). `prompt.catalog_prose: omitted` withholds the description and terms and keeps the tags: they are labels, not prose, here, although the agent tool's text rendering labels them untrusted catalog prose. A caller scoped by audience gets no `model_metadata` for a model with no audience of its own, even where that model's metrics are visible. The text is spent AFTER the metrics, from what they and the omission list's reserve leave, so it never costs a metric its place beyond the 32 bytes held back for the flag; text that does not fit is left out whole and flagged `model_metadata_omitted`. For `model_metadata` the one-metric overshoot above is the only way past the bound; a discovery model's columns are still spent before the metrics, out of their share. `?metric=<name>` narrows it to exactly that one
-metric's own entry instead, read back whole and outside the byte bound - the way to read back a metric a previous,
-byte-bounded listing named in `omitted_metrics` but left out. Give at most one of the two. A name that does not parse
-as a model or a metric name is `400 not_a_question`; a name that parses but names nothing this caller may see
-(unknown, or real but invisible) is `404 model_unknown` or `404 catalog_metric_unknown`; `model` and `metric` given together
-is `400 not_a_question` too. Any other query key is `400 not_a_question` as well: the route takes no further
-parameter.
+`GET /v1/catalog` holds its body to the same shared byte bound as the `describe_catalog` tool of the agent surface.
+[The agent prompt](agent-prompt.md) describes the bound, the `omitted_metrics` list and the `names=true` index. A
+catalog that crosses the bound comes back with whole metrics up to it plus an `omitted_metrics` list, and
+`omitted_metrics_more` carries the count past that list's own cap.
+
+`?model=<name>` narrows the answer to one named model's own metrics. For a model that is not metadata-only it also
+carries that model's description, tags and glossary terms as `model_metadata`, whether or not
+`prompt.list_physical_schema` is on (the agent tool serves them only with it). `prompt.catalog_prose: omitted` withholds
+the description and terms and keeps the tags. A caller scoped by audience gets no `model_metadata` for a model with no
+audience of its own, even where that model's metrics are visible. The text is spent after the metrics, so it never costs
+a metric its place beyond the 32 bytes held back for the flag; text that does not fit is left out whole and flagged
+`model_metadata_omitted`. A discovery model's columns are spent before the metrics, out of their share. `?metric=<name>` narrows the answer to exactly that one metric's own entry, read back whole
+and outside the byte bound - the way to read back a metric that `omitted_metrics` named. Give at most one of the two.
+A name that does not parse as a model or a metric name is `400 not_a_question`; a name that parses but names nothing
+this caller may see (unknown, or real but invisible) is `404 model_unknown` or `404 catalog_metric_unknown`; `model` and
+`metric` given together is `400 not_a_question` too. The route takes the query keys `model`, `metric`, `names`,
+`model_prefix` and `after`; any other key is `400 not_a_question`.
 
 ### A refusal carries a status
 

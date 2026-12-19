@@ -107,8 +107,8 @@ made together here rather than the status assuming a shape nothing had picked ye
 **Alternative declined, for now: a shared store across replicas.** This is the strictly better
 control - #139's own premise is that per-pod counters are not a budget - and it is declined here
 only because it is a second decision hiding inside this one: which store, and **what a store that is
-down does to the questions that do not need it**. `docs/implementation-plan.md`'s own rule for the
-identity path is *"anything that cannot be reached on the authorization path must fail closed"* -
+down does to the questions that do not need it**. [0009](0009-the-plan-from-one-source-to-many.md)'s own rule for the
+identity path is that anything that cannot be reached on the authorization path must fail closed -
 but a budget is not identity, and a store failure that refuses every question because the counter is
 unreachable turns an availability incident in a side dependency into an outage of the certified path,
 which is worse than the ungoverned spend it replaces. Whether an unreachable store should fail open
