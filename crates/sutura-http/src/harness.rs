@@ -83,6 +83,14 @@ mod grpc_timeout;
 #[cfg(test)]
 mod grpc_timeout_boundaries;
 
+/// `capability_of` reads a static table and agrees with the `governed` rows it replaced.
+#[cfg(test)]
+mod capability_walk;
+
+/// A `400` detail names an unrecognised key or tag value only when it is identifier-shaped.
+#[cfg(test)]
+mod reflected_keys;
+
 /// `GET /v1/catalog` over a source it must dial: no dial for a malformed query, and a dial is in flight.
 #[cfg(test)]
 mod catalog_admission;

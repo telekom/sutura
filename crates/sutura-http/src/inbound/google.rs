@@ -168,11 +168,12 @@ impl GoogleVerifier {
             .duration_since(UNIX_EPOCH)
             .map_err(|_cause| TokenRejected::GoogleUnavailable)?
             .as_secs();
-        let cached = {
-            let mut positive = self.positive.lock();
-            positive.retain(|_, value| value.until > now && value.expires > wall);
-            positive.get(&digest).cloned()
-        };
+        let cached = self
+            .positive
+            .lock()
+            .get(&digest)
+            .filter(|value| value.until > now && value.expires > wall)
+            .cloned();
         let checked = if let Some(cached) = cached {
             cached
         } else {
@@ -189,6 +190,7 @@ impl GoogleVerifier {
                 })?;
             let checked = self.check(&response, wall, now, started.elapsed())?;
             let mut positive = self.positive.lock();
+            positive.retain(|_, value| value.until > now && value.expires > wall);
             if positive.len() >= CACHE_CAPACITY
                 && let Some(key) = positive.keys().next().cloned()
             {
@@ -525,3 +527,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cache_sweep;

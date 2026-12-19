@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rmcp::model::{CallToolResult, ErrorData};
+use sutura_app::agent_result::AgentFailure;
 use sutura_app::surface::{Surface, SurfaceFailure};
 use sutura_runtime::AtCapacity;
 
@@ -93,6 +94,13 @@ where
     let hidden = match hidden_for(service, turn, context, &definitions, reply).await {
         Ok(hidden) => hidden,
         Err(Narrowing::Shed(ref shed)) => return Ok(super::outcome::at_capacity(shed)),
+        Err(Narrowing::TimedOut) => {
+            tracing::warn!(
+                request_timeout_seconds = reply.seconds(),
+                "gave up waiting for the per-caller catalog listing; it still runs and keeps its slot"
+            );
+            return Ok(super::outcome::failed(AgentFailure::Unavailable));
+        }
         Err(Narrowing::Failed(ref failure)) => return Ok(super::outcome::could_not_answer(failure)),
     };
     let view = sutura_app::scoped_for(&definitions, context).hiding(hidden);
@@ -176,6 +184,10 @@ where
 ///
 /// Where narrowing would dial out ([`Surface::catalog_dials`]) it first takes an admission slot from
 /// `turn`, the one a question takes, and holds it until the listing returns.
+///
+/// The wait for the slot and for the listing is bounded by `reply`, as a question's is. Limit: only
+/// the caller's wait ends there; a listing already on the blocking pool runs on and keeps its slot
+/// until it returns, as a timed-out question does.
 pub(super) async fn hidden_for<S>(
     service: &Arc<S>,
     turn: Turn<'_>,
@@ -187,24 +199,29 @@ where
     S: Surface,
 {
     let deadline = Deadline::opened_at(Instant::now(), reply.budget());
-    let slot = if service.catalog_dials(context) {
-        Some(turn.admit().await.map_err(Narrowing::Shed)?)
-    } else {
-        None
-    };
-    let (service, context, pinned) = (Arc::clone(service), context.clone(), Arc::clone(definitions));
-    sutura_runtime::spawn_carrying_span(move || {
-        let hidden = service.hidden_models(&context, &pinned, deadline);
-        drop(slot);
-        hidden
-    })
-    .await
-    .unwrap_or_else(|panicked| {
-        Err(SurfaceFailure::Miswired {
-            cause: Box::new(panicked),
+    let narrowing = async {
+        let slot = if service.catalog_dials(context) {
+            Some(turn.admit().await.map_err(Narrowing::Shed)?)
+        } else {
+            None
+        };
+        let (service, context, pinned) = (Arc::clone(service), context.clone(), Arc::clone(definitions));
+        sutura_runtime::spawn_carrying_span(move || {
+            let hidden = service.hidden_models(&context, &pinned, deadline);
+            drop(slot);
+            hidden
         })
-    })
-    .map_err(Narrowing::Failed)
+        .await
+        .unwrap_or_else(|panicked| {
+            Err(SurfaceFailure::Miswired {
+                cause: Box::new(panicked),
+            })
+        })
+        .map_err(Narrowing::Failed)
+    };
+    tokio::time::timeout(reply.duration(), narrowing)
+        .await
+        .unwrap_or(Err(Narrowing::TimedOut))
 }
 
 /// Why a caller's view could not be narrowed.
@@ -212,6 +229,8 @@ where
 pub(super) enum Narrowing {
     /// Every slot was taken for the whole admission window.
     Shed(AtCapacity),
+    /// The reply deadline passed before the listing returned.
+    TimedOut,
     Failed(SurfaceFailure),
 }
 
@@ -232,6 +251,10 @@ pub(super) fn initialize_error(narrowing: &Narrowing) -> rmcp::ErrorData {
         Narrowing::Failed(SurfaceFailure::Warehouse { .. }) => (
             UNAVAILABLE,
             "unavailable: a source did not list what you may see; reconnect later",
+        ),
+        Narrowing::TimedOut => (
+            UNAVAILABLE,
+            "unavailable: a source did not list what you may see in time; reconnect later",
         ),
         Narrowing::Shed(_) => (AT_CAPACITY, "at_capacity: every slot is taken; reconnect later"),
         Narrowing::Failed(SurfaceFailure::Compile { .. } | SurfaceFailure::Miswired { .. }) => {

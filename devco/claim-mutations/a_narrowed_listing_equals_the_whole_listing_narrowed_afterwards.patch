@@ -1,0 +1,11 @@
+--- a/crates/sutura-mcp/src/wire/catalog/names_index.rs
++++ b/crates/sutura-mcp/src/wire/catalog/names_index.rs
+@@ -237,7 +237,7 @@ pub(super) fn physical_schema_candidates(
+     let mut relationships: BTreeMap<&ModelName, Vec<RelationshipContent>> =
+         selected.iter().map(|model| (model.name(), Vec::new())).collect();
+     for relationship in view.relationships() {
+-        if let Some(listed) = relationships.get_mut(relationship.origin_model()) {
++        if let Some(listed) = relationships.get_mut(relationship.target_model()) {
+             listed.push(RelationshipContent {
+                 name: relationship.name().as_str().to_owned(),
+                 from: relationship.origin_model().as_str().to_owned(),

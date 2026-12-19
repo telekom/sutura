@@ -1,0 +1,11 @@
+--- a/crates/sutura-http/src/capability.rs
++++ b/crates/sutura-http/src/capability.rs
+@@ -215,7 +215,7 @@ static ROUTES: [Row; 6] = [
+     Row {
+         method: Method::POST,
+         path: base_paths::RUN_SQL,
+-        capability: Capability::RunSql,
++        capability: Capability::AskMetric,
+     },
+ ];
+ 
