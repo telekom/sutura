@@ -166,7 +166,7 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   as written, exactly as `sutura-catalog-local`'s own tests exercise - but the compile is not.
   `sutura_sql::expression::compile` still has no production caller - a catalog adapter may not reach
   `sutura-sql` (`FORBIDDEN_EDGES`), so the fragment is stored, not checked. What holds, and IS an
-  invariant row (`invariants/plan-and-statement.md`, "An authored-SQL metric loads and is refused at boot"):
+  invariant row (`.agents/skills/sutura/invariants/plan-and-statement.md`, "An authored-SQL metric loads and is refused at boot"):
   every shipped adapter takes `Warehouse::EXECUTES_AUTHORED_SQL = false` and `verify_and_validate`
   refuses the bundle at boot, naming the metric. **The gap that is
   not wiring:** no shipped binary could execute an authored expression - the engine generates no SQL,
