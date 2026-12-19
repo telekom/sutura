@@ -21,12 +21,14 @@ pub(super) fn is_shown(text: &str) -> bool {
         .any(|character| character.is_control() || sutura_domain::model::is_hidden_character(character))
 }
 
-/// Prose that reaches the agent prompt: [`is_shown`] except that a whitespace control character
-/// (a newline, a tab) is kept, as a description keeps one.
+/// Prose that reaches the agent prompt: [`is_shown`], except that every whitespace control
+/// character is kept (`U+0009..U+000D` and `U+0085`, so a CRLF line ending stays).
 ///
-/// Limit: the same table as [`is_shown`], so text needing `U+200C` or `U+200D`, or holding a
-/// `U+2028` or `U+2029` line separator, is refused, and an invisible code point outside the table
-/// is not.
+/// Limit: the drop set is [`sutura_domain::model::is_hidden_character`]'s table, which is not
+/// `Description::parse`'s. This drops `U+2028`, `U+2029`, `U+2065` and `U+206A..U+206F`, which
+/// `Description::parse` keeps, and it keeps `U+000B`, `U+000C`, `U+000D` and `U+0085`, which
+/// `Description::parse` refuses. Both refuse `U+200C` and `U+200D`. An invisible code point outside
+/// the table passes.
 pub(super) fn is_shown_prose(text: &str) -> bool {
     !text.chars().any(|character| {
         (character.is_control() && !character.is_whitespace()) || sutura_domain::model::is_hidden_character(character)
