@@ -13,6 +13,8 @@ mod hidden_facet_tests;
 #[cfg(test)]
 mod hidden_label_tests;
 #[cfg(test)]
+mod hidden_platform_tests;
+#[cfg(test)]
 mod hidden_property_tests;
 #[cfg(test)]
 mod hidden_type_tests;

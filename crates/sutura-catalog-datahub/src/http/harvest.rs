@@ -39,12 +39,16 @@ pub(super) fn is_shown_prose(text: &str) -> bool {
 /// platform and name segments. Mirrors [`DatasetUrn::parse`]'s own validation exactly - a platform
 /// prefix, a non-empty name, and a third (environment) segment present - so a urn this accepts is
 /// one `DatasetUrn::parse` would also accept, and a urn missing its environment segment is treated
-/// as malformed rather than silently read as a two-segment urn.
+/// as malformed rather than silently read as a two-segment urn. A platform holding a control
+/// character or a code point [`is_shown`] refuses is malformed too, so the urn is stricter than
+/// [`DatasetUrn::parse`] there.
 pub(super) fn split_dataset_urn(urn: &str) -> Option<(String, String)> {
     let inner = urn.strip_prefix("urn:li:dataset:(")?.strip_suffix(')')?;
     let mut parts = inner.splitn(3, ',');
     let platform_urn = parts.next()?;
-    let platform = platform_urn.strip_prefix("urn:li:dataPlatform:")?;
+    let platform = platform_urn
+        .strip_prefix("urn:li:dataPlatform:")
+        .filter(|platform| is_shown(platform))?;
     let name = parts.next()?;
     if name.is_empty() || parts.next().is_none() {
         return None;
