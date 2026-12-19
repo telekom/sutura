@@ -103,9 +103,10 @@ impl CompileBehaviour {
     ///
     /// The same const pairing [`crate::Behaviour::index`] carries, and for the same reason: a
     /// variant deleted from `EVERY` shifts every later one, and the assertion after this impl walks
-    /// `EVERY` requiring `EVERY[i].index() == i`, so the mutation is a compile error rather than a
-    /// smaller green run. A NEW variant does not compile until it is given a position here, which is
-    /// the direction a wildcard would have handed to a default.
+    /// `EVERY` requiring `EVERY[i].index() == i`, so that mutation is a compile error rather than a
+    /// smaller green run. **Limit:** not for the LAST variant, which shifts nothing; a census sees
+    /// it only while the emitting list still holds it. A NEW variant does not compile until it is
+    /// given a position here, which is the direction a wildcard would have handed to a default.
     const fn index(self) -> usize {
         match self {
             Self::Plan => 0,
@@ -306,6 +307,14 @@ fn refusal_agents() -> Result<Vec<RefusalAgent>, FixtureError> {
 /// backend means adding it to this list and re-deriving the statements. `ClickHouse`, `BigQuery`
 /// and Oracle stay out of scope for the reason this module's header gives.
 const DECLARED_DIALECTS: &[Dialect] = &[Dialect::DuckDb, Dialect::Postgres];
+
+// An empty list leaves `statement_is_the_oracles_own` and `params_are_the_oracles_own` looping over
+// nothing, green with no statement compared. A build failure rather than a census assert, because
+// the list is a constant: the state is knowable before any test runs.
+const _: () = assert!(
+    !DECLARED_DIALECTS.is_empty(),
+    "DECLARED_DIALECTS is empty - the statement and parameter cells would compare nothing and pass"
+);
 
 /// The capabilities a golden catalog - either half of the differential - declares.
 ///
@@ -650,9 +659,10 @@ where
 
 /// [`CompileBehaviour::Params`] - the bind parameters equal the oracle's.
 ///
-/// BOUND on [`GoldenCatalog`], for the reason [`plan_is_the_oracles_own`] gives. The statement and
-/// its parameters are folded in plan order by [`sutura_sql::generate`](fn@sutura_sql::generate), so the parameters are
-/// compared over one dialect the way the statement is, and over the same one.
+/// BOUND on [`GoldenCatalog`], for the reason [`plan_is_the_oracles_own`] gives. The parameters are
+/// compared for every declared dialect, as the statement is, because a dialect's placeholder style
+/// decides how [`sutura_sql::generate`](fn@sutura_sql::generate) lays them out: Postgres binds by
+/// index and the others by occurrence, so a plan whose guard is embedded more than once can differ between them.
 pub fn params_are_the_oracles_own<C>()
 where
     C: GoldenCatalog + Default,
@@ -662,19 +672,15 @@ where
     for (index, question) in or_panic(questions(), "the plan corpus").iter().enumerate() {
         let expected = compiled_plan(&oracle, question, "the oracle");
         let produced = compiled_plan(&subject, question, "the catalog under test");
-        let expected_params = or_panic(
-            sutura_sql::generate(&expected, Dialect::DuckDb),
-            "the oracle would not render",
-        );
-        let produced_params = or_panic(
-            sutura_sql::generate(&produced, Dialect::DuckDb),
-            "the subject would not render",
-        );
-        assert_eq!(
-            produced_params.params(),
-            expected_params.params(),
-            "parameters {index} differ from the oracle"
-        );
+        for dialect in DECLARED_DIALECTS {
+            let expected_statement = or_panic(sutura_sql::generate(&expected, *dialect), "the oracle would not render");
+            let produced_statement = or_panic(sutura_sql::generate(&produced, *dialect), "the subject would not render");
+            assert_eq!(
+                produced_statement.params(),
+                expected_statement.params(),
+                "parameters {index} for {dialect:?} differ from the oracle"
+            );
+        }
     }
 }
 
