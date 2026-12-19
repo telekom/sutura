@@ -55,8 +55,8 @@ pub(crate) fn build(
         .deliverable_by(CubeSource::IMPERSONATION, source)
         .map_err(|cause| render(&cause))?;
     let token = crate::password_file::read_key(&format!("sources.{source}.token_file"), token_file)?;
-    let endpoint =
-        Endpoint::parse(endpoint).map_err(|cause| format!("`sources.{source}.endpoint` is not a usable endpoint: {cause}"))?;
+    let endpoint = Endpoint::parse(endpoint.as_str())
+        .map_err(|cause| format!("`sources.{source}.endpoint` is not a usable endpoint: {cause}"))?;
     let bounds = ReadBounds::parse(DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES)
         .map_err(|cause| format!("the Cube read bounds are not usable: {cause}"))?;
     let (agent, rotator) = HttpMetaReader::rotating_agent(bounds, outbound.cloned())

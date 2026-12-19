@@ -170,7 +170,7 @@ pub use crate::settings::{
 };
 pub use crate::sources::placement::{
     BillingProject, HostName, InvalidHostName, InvalidOracleServiceName, InvalidResourceName, InvalidSocketDirectory,
-    OracleServiceName, PostgresDial, SocketDirectory, SourcePlacement,
+    InvalidSourceEndpoint, OracleServiceName, PostgresDial, SocketDirectory, SourceEndpoint, SourcePlacement,
 };
 pub use crate::sources::{
     ConfiguredSource, InvalidSourceRegistry, SourceKind, SourceRegistry, UnknownPosture, UnknownSourceKind,

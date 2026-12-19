@@ -32,51 +32,91 @@ pub struct GoogleTokenInfo {
 }
 
 impl GoogleTokenInfo {
+    /// Reads one `verifier: google_tokeninfo` entry.
+    ///
+    /// The destructure of [`RawInbound`] names every field, so the compiler forces a field added
+    /// there to be named in the pattern. It does not force the key to be read or refused: a binding
+    /// such as `new_key: _x` compiles, so that classification is held by review. `id`, `path` and
+    /// `verifier` are read by the caller.
     pub(crate) fn parse(raw: &RawInbound, default_endpoint: &GoogleApiEndpoint) -> Result<Self, InvalidGoogleVerifier> {
-        if raw.mode.as_deref() != Some("direct") || raw.authorization_server.as_deref() != Some("https://accounts.google.com") {
+        let RawInbound {
+            id: _read_by_the_caller_id,
+            verifier: _read_by_the_caller_verifier,
+            path: _read_by_the_caller_path,
+            client_id,
+            hosted_domains,
+            required_scopes,
+            tokeninfo_endpoint,
+            max_token_bytes,
+            mode,
+            resource,
+            authorization_server,
+            transit_header,
+            transit_issuer,
+            transit_audience,
+            transit_request_path_prefix,
+            transit_audience_absent_because,
+            audience,
+            extra_scope_claims,
+            granted_scopes,
+            key_set_file,
+            key_set_url,
+            key_set_max_stale_seconds,
+            algorithms,
+            token_type,
+            accept_any_token_type,
+            transit_token_type,
+            transit_max_lifetime_seconds,
+            accept_long_transit_lifetime,
+            transit_single_use,
+            address_claim,
+            accept_address_claim,
+            token_header,
+            requires_gateway,
+        } = raw;
+        if mode.as_deref() != Some("direct") || authorization_server.as_deref() != Some("https://accounts.google.com") {
             return Err(InvalidGoogleVerifier::ModeOrIssuer);
         }
         for (present, key) in [
-            (raw.key_set_file.is_some(), "key_set_file"),
-            (raw.key_set_url.is_some(), "key_set_url"),
-            (!raw.algorithms.is_empty(), "algorithms"),
-            (raw.key_set_max_stale_seconds.is_some(), "key_set_max_stale_seconds"),
-            (raw.token_type.is_some() || raw.accept_any_token_type, "token_type"),
-            (raw.audience.is_some(), "audience"),
-            (raw.extra_scope_claims.is_some(), "extra_scope_claims"),
-            (
-                raw.transit_header.is_some()
-                    || raw.transit_issuer.is_some()
-                    || raw.transit_audience.is_some()
-                    || raw.transit_token_type.is_some()
-                    || raw.transit_max_lifetime_seconds.is_some()
-                    || raw.accept_long_transit_lifetime
-                    || raw.transit_single_use,
-                "transit",
-            ),
-            (raw.granted_scopes.is_some(), "granted_scopes"),
-            (raw.address_claim.is_some() || raw.accept_address_claim, "address_claim"),
+            (key_set_file.is_some(), "key_set_file"),
+            (key_set_url.is_some(), "key_set_url"),
+            (!algorithms.is_empty(), "algorithms"),
+            (key_set_max_stale_seconds.is_some(), "key_set_max_stale_seconds"),
+            (token_type.is_some() || *accept_any_token_type, "token_type"),
+            (audience.is_some(), "audience"),
+            (extra_scope_claims.is_some(), "extra_scope_claims"),
+            (transit_header.is_some(), "transit_header"),
+            (transit_issuer.is_some(), "transit_issuer"),
+            (transit_audience.is_some(), "transit_audience"),
+            (transit_request_path_prefix.is_some(), "transit_request_path_prefix"),
+            (transit_audience_absent_because.is_some(), "transit_audience_absent_because"),
+            (transit_token_type.is_some(), "transit_token_type"),
+            (transit_max_lifetime_seconds.is_some(), "transit_max_lifetime_seconds"),
+            (*accept_long_transit_lifetime, "accept_long_transit_lifetime"),
+            (*transit_single_use, "transit_single_use"),
+            (granted_scopes.is_some(), "granted_scopes"),
+            (address_claim.is_some() || *accept_address_claim, "address_claim"),
+            (token_header.is_some(), "token_header"),
+            (requires_gateway.is_some(), "requires_gateway"),
         ] {
             if present {
                 return Err(InvalidGoogleVerifier::Inapplicable { key });
             }
         }
-        let resource = ResourceIdentifier::parse(required(raw.resource.as_deref(), "resource")?)?
-            .limiting_token_bytes(raw.max_token_bytes.map_or(Ok(MaxTokenBytes::DEFAULT), MaxTokenBytes::parse)?);
-        let client = required(raw.client_id.as_deref(), "client_id")?;
+        let resource = ResourceIdentifier::parse(required(resource.as_deref(), "resource")?)?
+            .limiting_token_bytes(max_token_bytes.map_or(Ok(MaxTokenBytes::DEFAULT), MaxTokenBytes::parse)?);
+        let client = required(client_id.as_deref(), "client_id")?;
         let _checked = ClientId::parse("security.inbound.client_id", client)?;
-        let required_scopes = raw
-            .required_scopes
+        let required_scopes = required_scopes
             .as_deref()
             .ok_or(InvalidGoogleVerifier::Required { key: "required_scopes" })?;
         Ok(Self {
             resource,
             issuer: IssuerUrl::parse("https://accounts.google.com")?,
             client: TokenAudience::parse(client)?,
-            hosted_domains: raw.hosted_domains.as_deref().map(AddressDomains::parse).transpose()?,
+            hosted_domains: hosted_domains.as_deref().map(AddressDomains::parse).transpose()?,
             required_scopes: GrantedScopes::parse(required_scopes)?,
-            endpoint: raw
-                .tokeninfo_endpoint
+            endpoint: tokeninfo_endpoint
                 .as_deref()
                 .map(|endpoint| GoogleApiEndpoint::parse("tokeninfo", endpoint))
                 .transpose()?

@@ -33,10 +33,7 @@ pub(super) fn parse_placement(
 ) -> Result<SourcePlacement, InvalidSourceRegistry> {
     super::refuse_foreign_keys(alias, kind, foreign_keys(entry, &written))?;
     super::refuse_foreign_keys(alias, kind, dialled_source_keys(entry, written))?;
-    let endpoint = super::required(alias, kind, "endpoint", entry.endpoint)?;
-    if endpoint.contains('@') {
-        return Err(InvalidSourceRegistry::CubeEndpointCredentials { alias: alias.clone() });
-    }
+    let endpoint = super::entry::source_endpoint(alias, kind, entry.endpoint)?;
     let token_file: PathBuf = super::parse_absolute(
         alias,
         "token_file",
@@ -46,10 +43,10 @@ pub(super) fn parse_placement(
         alias,
         kind,
         entry,
-        (!endpoint.starts_with("https://")).then_some(InvalidDelegation::PlaintextEndpoint),
+        (!endpoint.as_str().starts_with("https://")).then_some(InvalidDelegation::PlaintextEndpoint),
     )?;
     Ok(SourcePlacement::Cube {
-        endpoint: endpoint.to_owned(),
+        endpoint,
         token_file,
         delegation,
     })
@@ -155,7 +152,7 @@ mod tests {
             placement::SourcePlacement::Cube {
                 endpoint, token_file, ..
             } => {
-                assert_eq!(endpoint, "https://cube.example.com");
+                assert_eq!(endpoint.as_str(), "https://cube.example.com");
                 assert_eq!(token_file, std::path::Path::new("/etc/sutura/cube-token"));
             }
             other => panic!("expected a cube placement, got {other:?}"),
@@ -270,7 +267,7 @@ mod tests {
         };
         assert!(matches!(
             refusal(credentials),
-            InvalidSourceRegistry::CubeEndpointCredentials { .. }
+            InvalidSourceRegistry::CredentialsInUrl { key: "endpoint", .. }
         ));
     }
 

@@ -36,7 +36,7 @@ pub(super) fn node_group(
             .posture()
             .deliverable_by(sutura_exec_node::NodeWarehouse::IMPERSONATION, source)
             .map_err(|cause| crate::commands::render(&cause))?;
-        let endpoint = sutura_exec_node::NodeEndpoint::parse(endpoint)
+        let endpoint = sutura_exec_node::NodeEndpoint::parse(endpoint.as_str())
             .map_err(|cause| format!("`sources.{source}.endpoint` is not a usable node endpoint: {cause}"))?;
         declared.push((*source, identity.posture().clone(), endpoint));
     }
@@ -122,8 +122,8 @@ mod tests {
     #[cfg(feature = "node")]
     fn a_node_endpoint_the_client_cannot_dial_is_refused_at_boot() {
         let error = refusal(
-            opened("https://user@node-b.example.com", None),
-            "credentials in a node endpoint",
+            opened("https://node-b.example.com/leg", None),
+            "a node endpoint that is not an origin",
         );
         assert!(error.contains("`sources.sales.endpoint`"), "{error}");
     }

@@ -41,7 +41,7 @@ pub(super) fn parse_placement(
         ],
     )?;
     super::refuse_foreign_keys(alias, kind, dialled_source_keys(entry, &written))?;
-    let endpoint = super::required(alias, kind, "endpoint", entry.endpoint)?;
+    let endpoint = super::entry::source_endpoint(alias, kind, entry.endpoint)?;
     let ontology = super::required(alias, kind, "ontology", entry.ontology)?;
     let token_file = entry.token_file.filter(|_| written(entry.token_file)).map(PathBuf::from);
     if let Some(ref token_file) = token_file
@@ -55,7 +55,7 @@ pub(super) fn parse_placement(
     }
     // Which identity keys agree with the posture is `declare`'s, once both blocks are read.
     Ok(SourcePlacement::Foundry {
-        endpoint: String::from(endpoint),
+        endpoint,
         ontology: String::from(ontology),
         token_file,
         client_credentials: None,

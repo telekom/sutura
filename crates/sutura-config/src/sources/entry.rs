@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use sutura_domain::model::SourceName;
 
 use super::billing::InvalidBilling;
-use super::placement::{InvalidDelegation, SourcePlacement};
+use super::placement::{InvalidDelegation, InvalidSourceEndpoint, SourceEndpoint, SourcePlacement};
 use super::workload_identity::DelegationDeclared;
 use super::{InvalidSourceRegistry, RawSourceEntry, SourceKind, clickhouse, cube, foundry, node, oracle};
 
@@ -353,6 +353,21 @@ pub(super) fn required<'raw>(
             kind,
             key,
         })
+}
+
+/// Reads the `endpoint` of a `cube`, `node` or `foundry` entry, refusing one that carries userinfo
+/// before the startup log can print it.
+pub(super) fn source_endpoint(
+    alias: &SourceName,
+    kind: SourceKind,
+    written: Option<&str>,
+) -> Result<SourceEndpoint, InvalidSourceRegistry> {
+    SourceEndpoint::parse(required(alias, kind, "endpoint", written)?).map_err(|InvalidSourceEndpoint::Userinfo| {
+        InvalidSourceRegistry::CredentialsInUrl {
+            alias: alias.clone(),
+            key: "endpoint",
+        }
+    })
 }
 
 /// Reads a kind-specific path that has to be absolute, naming the key it refuses.
