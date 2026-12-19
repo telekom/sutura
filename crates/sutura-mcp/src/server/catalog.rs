@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rmcp::model::{CallToolResult, ErrorData};
+use sutura_app::agent_result::AgentFailure;
 use sutura_app::surface::{Surface, SurfaceFailure};
 use sutura_runtime::AtCapacity;
 
@@ -93,7 +94,13 @@ where
     let hidden = match hidden_for(service, turn, context, &definitions, reply).await {
         Ok(hidden) => hidden,
         Err(Narrowing::Shed(ref shed)) => return Ok(super::outcome::at_capacity(shed)),
-        Err(Narrowing::TimedOut) => return Ok(super::outcome::outran_its_deadline(reply)),
+        Err(Narrowing::TimedOut) => {
+            tracing::warn!(
+                request_timeout_seconds = reply.seconds(),
+                "gave up waiting for the per-caller catalog listing; it still runs and keeps its slot"
+            );
+            return Ok(super::outcome::failed(AgentFailure::Unavailable));
+        }
         Err(Narrowing::Failed(ref failure)) => return Ok(super::outcome::could_not_answer(failure)),
     };
     let view = sutura_app::scoped_for(&definitions, context).hiding(hidden);

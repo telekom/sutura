@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rmcp::{serve_client, serve_server};
+use sutura_app::agent_result::AgentFailure;
 use sutura_app::prompt::CatalogProse;
 use sutura_app::surface::{Adopted, NotAdopted, Surface, SurfaceFailure};
 use sutura_app::{Capability, Permitted};
@@ -17,7 +18,7 @@ use sutura_domain::visibility::HiddenModels;
 use sutura_domain::warehouse::ParamValue;
 use sutura_domain::warehouse::deadline::Deadline;
 
-use super::{admission, call, reply, served};
+use super::{admission, call, reply, served, text_of};
 use crate::AgentSurface;
 use crate::testing::{self, FailingSurface};
 
@@ -110,6 +111,15 @@ async fn describe_catalog_answers_inside_the_reply_deadline_when_narrowing_does_
         .expect("the call answered inside the reply deadline")
         .expect("a bounded wait is a tool failure, not a protocol error");
     assert_eq!(result.is_error, Some(true), "{result:?}");
+    let text = text_of(&result);
+    assert!(text.contains("the data system did not answer"), "{text}");
+    assert!(
+        !text.contains("time range"),
+        "advice for a question was given for a listing: {text}"
+    );
+    let structured = result.structured_content.as_ref().expect("a failure carries its code");
+    assert_eq!(structured["code"], AgentFailure::Unavailable.code(), "{structured}");
+    assert_eq!(structured["retry"], AgentFailure::Unavailable.retry().code(), "{structured}");
     drop(client.cancel().await);
 }
 
