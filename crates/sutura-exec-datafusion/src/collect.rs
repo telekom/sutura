@@ -72,17 +72,24 @@ pub(crate) fn outputs(schema: &DFSchema, labels: &[String], group_count: usize) 
     Ok((projection, ordering))
 }
 
-/// The field names a frame's own schema carries, which is what a result set is labelled by.
+/// Refuses a frame whose own schema names other columns than `expected`, in that order.
 ///
-/// Read off the frame rather than off whatever asked for it, so a projection that came back a
-/// different shape cannot be relabelled into the shape the caller wanted.
-pub(crate) fn labels_of(frame: &DataFrame) -> Vec<String> {
-    frame
-        .schema()
-        .fields()
+/// The names are read off the frame rather than off whatever asked for it, so a projection that came
+/// back a different shape cannot be relabelled into the shape the caller wanted. They are compared in
+/// place and collected only to name the mismatch.
+pub(crate) fn expect_labels(frame: &DataFrame, expected: &[String]) -> Result<(), DataFusionError> {
+    let fields = frame.schema().fields();
+    if fields
         .iter()
-        .map(|f| String::from(f.name().as_str()))
-        .collect()
+        .map(|f| f.name().as_str())
+        .eq(expected.iter().map(String::as_str))
+    {
+        return Ok(());
+    }
+    Err(DataFusionError::SchemaMismatch {
+        expected: expected.to_vec(),
+        actual: fields.iter().map(|f| String::from(f.name().as_str())).collect(),
+    })
 }
 
 /// A frame's batches, checked against the frame's own announced schema.

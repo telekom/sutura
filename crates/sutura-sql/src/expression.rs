@@ -53,6 +53,7 @@
 //! variants of [`AuthoredSql`] are for: the author names the dialect and takes the claim, and a
 //! dialect with neither an exact fragment nor a `portable` one is refused rather than guessed at.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use polyglot_sql::DialectType;
@@ -182,10 +183,16 @@ pub fn compile(
     }
 
     let mut renderings: BTreeMap<Dialect, Rendering> = BTreeMap::new();
+    // `check` reads the fragment and its tag and no dialect, so the dialects that resolve to one
+    // tag share one check.
+    let mut checked: BTreeMap<&DialectTag, Expression> = BTreeMap::new();
     for dialect in ALL.iter().copied() {
         let chosen = resolve(authored, dialect)?;
-        let checked = check(chosen.fragment, chosen.tag, table, columns)?;
-        let sql = render(&checked, chosen.tag, dialect)?;
+        let expression = match checked.entry(chosen.tag) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(check(chosen.fragment, chosen.tag, table, columns)?),
+        };
+        let sql = render(expression, chosen.tag, dialect)?;
         renderings.insert(
             dialect,
             Rendering {

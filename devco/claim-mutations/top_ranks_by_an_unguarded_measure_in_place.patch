@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-sql/src/generate.rs b/crates/sutura-sql/src/generate.rs
+index 9d383f23a..5c7e87556 100644
+--- a/crates/sutura-sql/src/generate.rs
++++ b/crates/sutura-sql/src/generate.rs
+@@ -867,7 +867,7 @@ pub fn generate_with(plan: &QueryPlan, dialect: Dialect, references: &ObjectRefe
+     let primary_guard = Guard::build(dialect, primary.guard(), plan.params());
+     let measure_expr = measure_expression(primary.measure(), primary_guard.as_ref(), dialect, &mut emitted);
+     // Repeating a guard in the `top` ordering would add placeholders without recording their values.
+-    let ranked = (plan.top().is_some() && primary.guard().is_empty()).then(|| measure_expr.clone());
++    let ranked = (plan.top().is_some() && !primary.guard().is_empty()).then(|| measure_expr.clone());
+     projection.push(aliased(measure_expr, primary.label())?);
+     for measure in plan.measures().iter().skip(1) {
+         let guard = Guard::build(dialect, measure.guard(), plan.params());

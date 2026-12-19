@@ -79,6 +79,7 @@ use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::execution::{Execution, PlanStage};
 use sutura_domain::warehouse::{ResultBatches, UnannouncedBatch};
 
+use crate::collect::expect_labels;
 use crate::pool::{self, WorkingSet};
 
 /// A combine whose stages above a repartition run on several nodes.
@@ -110,7 +111,7 @@ pub use across::{
 };
 pub use provider::SourceProvider;
 
-use arm::{answer_labels, combine_plan, leaf_labels, qualified, scan};
+use arm::{answer_labels, combine_plan, leaf_labels, qualified, scan, schema_mismatch};
 use cast::{Cast, LinkCasts};
 use finite::refuse_non_finite;
 use schema::{FACT, LegSchema, agreeing_bucket, agreeing_link};
@@ -493,7 +494,8 @@ impl DataFusionCombiner {
     /// One combine, which `run` answers in the session it is placed in, bounded to `ceiling_bytes`.
     ///
     /// On this node, unless [`Self::across`] declared nodes and the question reads more than one data
-    /// system, in which case `legs_bytes` is what its legs hold. Then it is planned across the nodes
+    /// system, in which case `legs_bytes` measures what its legs hold - and is asked only then, so a
+    /// combiner with no nodes does not walk its batches to measure their size. Then it is planned across the nodes
     /// at once when [`Nodes`] says its legs are too large for one, and otherwise tried on this node
     /// first and planned across only when that is refused for its working set. Planning across may
     /// first wait for other nodes - see [`Nodes::wait_for_workers`] - and a node it was planned onto
@@ -510,12 +512,14 @@ impl DataFusionCombiner {
     fn placed(
         &self,
         ceiling_bytes: u64,
-        legs_bytes: Option<u64>,
+        legs_bytes: impl FnOnce() -> Option<u64>,
         run: impl Fn(&SessionContext, WorkingSet) -> Result<ResultBatches, CombineError>,
     ) -> Result<ResultBatches, CombineError> {
         let working_set = working_set_of(ceiling_bytes);
         #[cfg(feature = "distributed")]
-        if let (Some(nodes), Some(legs_bytes)) = (&self.nodes, legs_bytes) {
+        if let Some(nodes) = &self.nodes
+            && let Some(legs_bytes) = legs_bytes()
+        {
             if !nodes.first_across(legs_bytes, ceiling_bytes) {
                 match run(&bounded_session(working_set)?, working_set) {
                     Err(CombineError::Exhausted { .. }) => {}
@@ -538,8 +542,9 @@ impl DataFusionCombiner {
         ceiling_bytes: u64,
         deadline: Deadline,
     ) -> Result<ResultBatches, CombineError> {
-        let (logical, executions) = arm_plan(plan, legs, context, ceiling_bytes, working_set, deadline).await?;
-        executed(context, logical, answer_labels(plan), 1, ceiling_bytes, working_set, deadline)
+        let labels = answer_labels(plan);
+        let (logical, executions) = arm_plan(plan, legs, context, &labels, ceiling_bytes, working_set, deadline).await?;
+        executed(context, logical, &labels, 1, ceiling_bytes, working_set, deadline)
             .await
             .map(|rows| rows.with_prior_executions(executions))
     }
@@ -550,7 +555,7 @@ impl DataFusionCombiner {
 async fn executed(
     context: &SessionContext,
     logical: LogicalPlan,
-    labels: Vec<String>,
+    labels: &[String],
     measures: usize,
     ceiling_bytes: u64,
     working_set: WorkingSet,
@@ -565,18 +570,7 @@ async fn executed(
         .execute_logical_plan(logical)
         .await
         .map_err(|cause| CombineError::Analyze { cause })?;
-    let actual: Vec<String> = frame
-        .schema()
-        .fields()
-        .iter()
-        .map(|field| String::from(field.name().as_str()))
-        .collect();
-    if actual != labels {
-        return Err(CombineError::SchemaMismatch {
-            expected: labels,
-            actual,
-        });
-    }
+    expect_labels(&frame, labels).map_err(schema_mismatch)?;
     let answered = collected(frame, ceiling_bytes, working_set, deadline).await?;
     refuse_non_finite(&answered, measures)?;
     Ok(answered.with_execution(execution))
@@ -591,6 +585,7 @@ async fn arm_plan(
     plan: &FederatedPlan,
     legs: &Legs<'_>,
     context: &SessionContext,
+    labels: &[String],
     ceiling_bytes: u64,
     working_set: WorkingSet,
     deadline: Deadline,
@@ -707,7 +702,7 @@ async fn arm_plan(
     }
 
     let second_table = second_fact.as_ref().map(|_| SECOND_FACT_TABLE);
-    let logical = combine_plan(plan, context, &links, &leaves, second_table, &in_plan).await?;
+    let logical = combine_plan(plan, context, &links, leaves, labels, second_table, &in_plan).await?;
     Ok((logical, executions))
 }
 
@@ -778,7 +773,7 @@ impl FederationCombiner for DataFusionCombiner {
         if let Some(source) = served::granted(&legs).next() {
             return served::combined(self, source, &legs, working_set_bytes, run);
         }
-        self.placed(working_set_bytes, several(plan.sources()).then(|| legs_held(&legs)), run)
+        self.placed(working_set_bytes, || several(plan.sources()).then(|| legs_held(&legs)), run)
     }
 
     fn deadline_exceeded(&self, error: &Self::Error) -> bool {

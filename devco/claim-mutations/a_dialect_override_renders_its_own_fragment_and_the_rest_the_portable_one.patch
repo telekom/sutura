@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-sql/src/expression.rs b/crates/sutura-sql/src/expression.rs
+index 4c897dc1f..5c1d4aeea 100644
+--- a/crates/sutura-sql/src/expression.rs
++++ b/crates/sutura-sql/src/expression.rs
+@@ -188,7 +188,7 @@ pub fn compile(
+     let mut checked: BTreeMap<&DialectTag, Expression> = BTreeMap::new();
+     for dialect in ALL.iter().copied() {
+         let chosen = resolve(authored, dialect)?;
+-        let expression = match checked.entry(chosen.tag) {
++        let expression = match checked.entry(authored.fragments().keys().next().expect("one")) {
+             Entry::Occupied(entry) => entry.into_mut(),
+             Entry::Vacant(entry) => entry.insert(check(chosen.fragment, chosen.tag, table, columns)?),
+         };
