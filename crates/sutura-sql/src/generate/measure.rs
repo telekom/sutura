@@ -29,17 +29,19 @@ use sutura_domain::warehouse::ParamValue;
 
 use super::{Dialect, Expr, PlaceholderStyle, aggregate, builder, column, predicate};
 
-/// One metric's guard: the boolean expression it renders, and the parameter values a caller must
-/// append to its own `emitted` list once per place this guard is actually embedded - see the module
-/// doc for why position alone cannot say that for a `Question`-style dialect.
+/// One metric's guard: the boolean expression it renders and, for a dialect that binds by
+/// occurrence, the parameter values a caller must append to its own `emitted` list once per place
+/// this guard is actually embedded - see the module doc for why position alone cannot say that for a
+/// `Question`-style dialect. A dialect that binds by index carries no values.
 pub(super) struct Guard {
     expr: Expr,
     values: Vec<ParamValue>,
 }
 
 impl Guard {
-    /// This metric's guard predicates, `AND`ed into one expression, with the parameter values
-    /// each carries resolved from `params` in the same order - or `None` if it has none.
+    /// This metric's guard predicates, `AND`ed into one expression, with - for a dialect that binds
+    /// by occurrence - the parameter values each carries resolved from `params` in the same order,
+    /// or `None` if it has no predicates.
     pub(super) fn build(dialect: Dialect, predicates: &[PlanPredicate], params: &[ParamValue]) -> Option<Self> {
         let (first, rest) = predicates.split_first()?;
         let expr = rest

@@ -779,8 +779,8 @@ fn head(plan: &QueryPlan, dialect: Dialect) -> Result<Head, GenerateError> {
 /// Folded in plan order, which is parameter order: the range bounds, then the caller's. A
 /// single-metric plan's metric filters live here too; a multi-metric plan's are each measure's own
 /// guard (folded into the SELECT) and never reach this clause. Each filter here renders exactly
-/// once, so its value is pushed to `emitted` once, in the same order, right after every guard in
-/// `projection` - matching the SELECT-then-WHERE order the rendered text will have.
+/// once, so a dialect that binds by occurrence pushes its value to `emitted` once, in the same
+/// order, right after every guard in `projection` - the SELECT-then-WHERE order the text will have.
 fn grouped(
     plan: &QueryPlan,
     dialect: Dialect,
