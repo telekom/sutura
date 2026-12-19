@@ -273,10 +273,3 @@ to." `one_kind` is a *concept name* used in a comment
 to describe the single-kind fast path, not a function - there is no `fn
 one_kind` anywhere in the codebase. So the type-mismatch this page describes
 can fire across two different warehouse kinds, not only within one.
-
-What IS genuinely one-kind is the *catalog* kind (`CatalogKind::Markdown` vs
-`CatalogKind::Datahub`): a deployment naming both is refused at boot by
-`catalogs_of_more_than_one_kind_in_one_deployment_are_refused`
-(`crates/sutura-cli/src/serve/tests.rs:776`). That is a catalog-shape
-refusal, not a warehouse-kind refusal, and has nothing to do with join-key
-comparison.
