@@ -6,7 +6,7 @@ description: The reasoning underneath this workspace's types - untrusted input, 
 # Secure by design
 
 **Nothing here is an invariant, and none of it may be cited as one.** Where a rule has a mechanism,
-that mechanism is a row in `../invariants/SKILL.md` and is named rather than restated. Everything
+that mechanism is a row in a topic file routed from `../invariants/SKILL.md` and is named rather than restated. Everything
 else is **advisory - review catches it or nothing does.**
 
 `AGENTS.md` names the four sources this repo adopts as policy. For the *mechanics* - the

@@ -24,16 +24,16 @@ are changing, not all of them.
 
 | Before you... | Open |
 | --- | --- |
-| change the tool surface, a refusal, the audit record, a mount, or an MCP session | `surface-and-audit.md` |
-| touch `run_sql`, the `/mcp` or `/v1` serving conditions, or `ServableSettings` | `raw-sql-and-serving.md` |
-| touch admission, the request timeout or any adapter's deadline | `admission-and-deadlines.md` |
-| touch a plan, a dialect, a result label or a federated combine | `plan-and-statement.md` |
-| touch a boot refusal (pre-flight, declared key, anchor), a catalog adapter or the DataHub read | `bundle-and-catalog.md` |
-| touch inbound identity, a posture, a credential or outbound TLS trust | `identity-and-transport.md` |
-| touch result size, memory, spend, metrics or the driver probe | `resources-and-spend.md` |
-| touch `check-boundaries`, the conformance packs, `check-newtype-leaks` or `check-serde-parse` | `gates-boundaries.md` |
-| touch the docs gates, the `repo` census, the guidance absences or `check-worktree-state` | `gates-docs-and-census.md` |
-| touch a nix check, a tier script, the hygiene sweep or devenv | `gates-nix-and-tiers.md` |
+| change the tool surface, a refusal, the audit record, a mount, or an MCP session | `.agents/skills/sutura/invariants/surface-and-audit.md` |
+| touch `run_sql`, the `/mcp` or `/v1` serving conditions, or `ServableSettings` | `.agents/skills/sutura/invariants/raw-sql-and-serving.md` |
+| touch admission, the request timeout or any adapter's deadline | `.agents/skills/sutura/invariants/admission-and-deadlines.md` |
+| touch a plan, a dialect, a result label or a federated combine | `.agents/skills/sutura/invariants/plan-and-statement.md` |
+| touch a boot refusal (pre-flight, declared key, anchor), a catalog adapter or the DataHub read | `.agents/skills/sutura/invariants/bundle-and-catalog.md` |
+| touch inbound identity, a posture, a credential or outbound TLS trust | `.agents/skills/sutura/invariants/identity-and-transport.md` |
+| touch result size, memory, spend, metrics or the driver probe | `.agents/skills/sutura/invariants/resources-and-spend.md` |
+| touch `check-boundaries`, the conformance packs, `check-newtype-leaks` or `check-serde-parse` | `.agents/skills/sutura/invariants/gates-boundaries.md` |
+| touch the docs gates, the `repo` census, the guidance absences or `check-worktree-state` | `.agents/skills/sutura/invariants/gates-docs-and-census.md` |
+| touch a nix check, a tier script, the hygiene sweep or devenv | `.agents/skills/sutura/invariants/gates-nix-and-tiers.md` |
 
 ## What no gate here reads
 
