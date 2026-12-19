@@ -871,9 +871,8 @@ fn wrap(prefix: &str, text: &str, indent: &str) -> String {
 /// alter at render*: a render that quietly removed a character would make this document differ from
 /// the text the definition digest certifies, and would do so with nothing downstream able to tell.
 /// `char::is_control` is false for every one of those code points - general category `Cf`, not `Cc` -
-/// so the filter above sees none of them, deliberately. **Every channel into this function is now a
-/// parsed type**, which is a claim this comment could not make before and is worth writing as the
-/// enumeration rather than as an assurance:
+/// so the filter above sees none of them, deliberately. **Not every channel into this function is a
+/// parsed type**, and the parsed ones are worth writing as an enumeration rather than as an assurance:
 ///
 /// * a glossary entry's, a caveat's, an absence's and an example's body, through
 ///   [`knowledge::caveats_about`] and `push_body` - all four are a
@@ -885,10 +884,15 @@ fn wrap(prefix: &str, text: &str, indent: &str) -> String {
 ///   content - a paragraph reading `status = 'active'` in every terminal and every diff, saying
 ///   something else, under a digest taken over text nobody read. It is a
 ///   `sutura_domain::catalog::Description` now, which refuses the set at parse the way a note body
-///   does, so the guard is at the type boundary and not in this filter.
+///   does, so the guard is at the type boundary and not in this filter;
+/// * a model's and a model column's description, in `prompt/physical.rs`, each a
+///   `sutura_domain::catalog::Description`.
 ///
-/// There is no third channel: `quote` is private, both call sites are in this crate, and the two
-/// above are all of them.
+/// **The channels that are not parsed types** are the tags, glossary terms and owners of a model or a
+/// metadata column and a metadata column's description, which `prompt/physical.rs` quotes as plain
+/// strings, so the adapter that fills them is the only check. The `DataHub` adapter drops a tag, term or
+/// owner name holding a hidden character; nothing in this crate checks the rest. `quote` is private to
+/// this crate.
 ///
 /// **The control-character filter is not dead code, and which caller still needs it is worth naming
 /// rather than leaving to a reader.** `sutura_domain::catalog::Description` refuses every control

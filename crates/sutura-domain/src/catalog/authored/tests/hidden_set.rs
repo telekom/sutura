@@ -19,6 +19,7 @@ fn a_tag_character_or_a_format_mark_in_a_description_is_refused_naming_it() {
             matches!(refused, Err(InvalidDescription::InvisibleCharacter { code: reported }) if reported == code),
             "{code:#06x}: {refused:?}"
         );
+        assert!(!character.is_control(), "{code:#06x} is not a control character");
     }
 }
 

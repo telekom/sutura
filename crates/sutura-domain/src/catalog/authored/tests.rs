@@ -15,7 +15,8 @@ use super::{
     MAX_COLUMN_TYPE_CHARS, MAX_DESCRIPTION_BYTES, MAX_DESCRIPTION_LINES, MAX_DIMENSION_VALUE_CHARS,
 };
 
-/// Both ends of all seven ranges [`crate::text::is_invisible`] names.
+/// Both ends of the first seven of the ten ranges [`crate::text::is_invisible`] names; the `hidden_set`
+/// module holds the rest.
 const INVISIBLE: &[u32] = &[
     0x00AD, 0x200B, 0x200F, 0x202A, 0x202E, 0x2060, 0x2064, 0x2066, 0x2069, 0xFEFF, 0xFFF9, 0xFFFB,
 ];
