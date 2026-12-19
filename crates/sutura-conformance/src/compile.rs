@@ -658,9 +658,10 @@ where
 
 /// [`CompileBehaviour::Params`] - the bind parameters equal the oracle's.
 ///
-/// BOUND on [`GoldenCatalog`], for the reason [`plan_is_the_oracles_own`] gives. The statement and
-/// its parameters are folded in plan order by [`sutura_sql::generate`](fn@sutura_sql::generate), so the parameters are
-/// compared over one dialect the way the statement is, and over the same one.
+/// BOUND on [`GoldenCatalog`], for the reason [`plan_is_the_oracles_own`] gives. The parameters are
+/// compared for every declared dialect, as the statement is, because a dialect's placeholder style
+/// decides how [`sutura_sql::generate`](fn@sutura_sql::generate) lays them out: Postgres binds by
+/// index and the others by occurrence, so one dialect's parameters say nothing of another's.
 pub fn params_are_the_oracles_own<C>()
 where
     C: GoldenCatalog + Default,
@@ -670,19 +671,15 @@ where
     for (index, question) in or_panic(questions(), "the plan corpus").iter().enumerate() {
         let expected = compiled_plan(&oracle, question, "the oracle");
         let produced = compiled_plan(&subject, question, "the catalog under test");
-        let expected_params = or_panic(
-            sutura_sql::generate(&expected, Dialect::DuckDb),
-            "the oracle would not render",
-        );
-        let produced_params = or_panic(
-            sutura_sql::generate(&produced, Dialect::DuckDb),
-            "the subject would not render",
-        );
-        assert_eq!(
-            produced_params.params(),
-            expected_params.params(),
-            "parameters {index} differ from the oracle"
-        );
+        for dialect in DECLARED_DIALECTS {
+            let expected_statement = or_panic(sutura_sql::generate(&expected, *dialect), "the oracle would not render");
+            let produced_statement = or_panic(sutura_sql::generate(&produced, *dialect), "the subject would not render");
+            assert_eq!(
+                produced_statement.params(),
+                expected_statement.params(),
+                "parameters {index} for {dialect:?} differ from the oracle"
+            );
+        }
     }
 }
 
