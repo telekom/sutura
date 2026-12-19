@@ -8767,8 +8767,8 @@ use sutura_domain::warehouse::ParamValue;</p>
 </span><span id="__span-479-369"><a id="__codelineno-479-369" name="__codelineno-479-369" href="#__codelineno-479-369"></a>bucket's `TIME_BUCKET_LABEL` and the measure's metric name.
 </span><span id="__span-479-370"><a id="__codelineno-479-370" name="__codelineno-479-370" href="#__codelineno-479-370"></a>Those are held against each other at load by
 </span><span id="__span-479-371"><a id="__codelineno-479-371" name="__codelineno-479-371" href="#__codelineno-479-371"></a>`Definitions::assemble` -
-</span><span id="__span-479-372"><a id="__codelineno-479-372" name="__codelineno-479-372" href="#__codelineno-479-372"></a>`DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `TwoDimensionsOneLabel` and
-</span><span id="__span-479-373"><a id="__codelineno-479-373" name="__codelineno-479-373" href="#__codelineno-479-373"></a>`LabelShadowsTable`, each case-folded to the coarsest dialect rule. So a public label collides
+</span><span id="__span-479-372"><a id="__codelineno-479-372" name="__codelineno-479-372" href="#__codelineno-479-372"></a>`DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `TwoDimensionsOneLabel`,
+</span><span id="__span-479-373"><a id="__codelineno-479-373" name="__codelineno-479-373" href="#__codelineno-479-373"></a>`MetricsOneLabel` and `LabelShadowsTable`, each case-folded to the coarsest dialect rule. So a public label collides
 </span><span id="__span-479-374"><a id="__codelineno-479-374" name="__codelineno-479-374" href="#__codelineno-479-374"></a>with another public label at load, and cannot collide with an internal one at all. **The limit:**
 </span><span id="__span-479-375"><a id="__codelineno-479-375" name="__codelineno-479-375" href="#__codelineno-479-375"></a>nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
 </span><span id="__span-479-376"><a id="__codelineno-479-376" name="__codelineno-479-376" href="#__codelineno-479-376"></a>is the property the test asserts, and the thing to re-establish if this spelling ever changes.
@@ -9718,8 +9718,9 @@ mismatch between two buckets means is the combiner's to refuse.</p>
 <p>Two arms are the least there is to join, so the signature takes two rather than a list that
 could hold fewer.</p>
 <h1 id="errors_8">Errors<a class="headerlink" href="#errors_8" title="Permanent link">&para;</a></h1>
-<p><code>DrillAcrossPlanError</code> for one metric in two arms, an arm carrying a <code>top</code>, an arm whose
-keys, bucket or time range differ from the first arm's, or more than <code>MAX_LEGS</code> legs.</p>
+<p><code>DrillAcrossPlanError</code> for one metric in two arms (names that differ only in case are one),
+an arm carrying a <code>top</code>, an arm whose keys, bucket or time range differ from the first arm's,
+or more than <code>MAX_LEGS</code> legs.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-524-1"><a id="__codelineno-524-1" name="__codelineno-524-1" href="#__codelineno-524-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">sources</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">Iterator</span><span class="o">&lt;</span><span class="n">Item</span><span class="o">&gt;</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="o">'</span><span class="nb">_</span>
 </span></code></pre></div>
 <p>Every data system a leg reads, once per leg.</p>
@@ -10291,8 +10292,8 @@ The labels a result carries besides these are public: the answer's dimension lab
 bucket's <code>TIME_BUCKET_LABEL</code> and the measure's metric name.
 Those are held against each other at load by
 <code>Definitions::assemble</code> -
-<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>TwoDimensionsOneLabel</code> and
-<code>LabelShadowsTable</code>, each case-folded to the coarsest dialect rule. So a public label collides
+<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>TwoDimensionsOneLabel</code>,
+<code>MetricsOneLabel</code> and <code>LabelShadowsTable</code>, each case-folded to the coarsest dialect rule. So a public label collides
 with another public label at load, and cannot collide with an internal one at all. <strong>The limit:</strong>
 nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
 is the property the test asserts, and the thing to re-establish if this spelling ever changes.</p>
@@ -10788,8 +10789,8 @@ The labels a result carries besides these are public: the answer's dimension lab
 bucket's <code>TIME_BUCKET_LABEL</code> and the measure's metric name.
 Those are held against each other at load by
 <code>Definitions::assemble</code> -
-<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>TwoDimensionsOneLabel</code> and
-<code>LabelShadowsTable</code>, each case-folded to the coarsest dialect rule. So a public label collides
+<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>TwoDimensionsOneLabel</code>,
+<code>MetricsOneLabel</code> and <code>LabelShadowsTable</code>, each case-folded to the coarsest dialect rule. So a public label collides
 with another public label at load, and cannot collide with an internal one at all. <strong>The limit:</strong>
 nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
 is the property the test asserts, and the thing to re-establish if this spelling ever changes.</p>
@@ -11601,8 +11602,9 @@ filters and time column are its own.</p>
 </span></code></pre></div>
 <p>A plan over <code>first</code>, <code>second</code> and every arm of <code>rest</code>.</p>
 <h1 id="errors_12">Errors<a class="headerlink" href="#errors_12" title="Permanent link">&para;</a></h1>
-<p><code>StackedPlanError</code> for an arm carrying a <code>top</code>, a result label two arms both project, or an
-arm whose source, keys, bucket or range differ from the first arm's.</p>
+<p><code>StackedPlanError</code> for an arm carrying a <code>top</code>, a result label two arms both project (labels
+that differ only in case are one), or an arm whose source, keys, bucket or range differ from
+the first arm's.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-661-1"><a id="__codelineno-661-1" name="__codelineno-661-1" href="#__codelineno-661-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">params</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">ParamValue</span><span class="p">]</span>
 </span></code></pre></div>
 <p>Every arm's parameters, in arm order.</p>
