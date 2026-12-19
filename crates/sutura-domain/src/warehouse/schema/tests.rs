@@ -7,6 +7,9 @@ use crate::catalog::{Column, ColumnType, Definitions, Description, JoinKey, Join
 use crate::model::{ColumnName, JoinType, ModelName, RelationshipName, SourceName, TableName};
 use crate::pinned::NotValidated;
 
+#[cfg(test)]
+mod text_policy_alias_tests;
+
 fn column(name: &str, declared: Option<&str>) -> Column {
     let name = ColumnName::parse(name).expect("a test column is a column");
     Column::from_metadata(name, declared, None, None).expect("a test column has no description to refuse")

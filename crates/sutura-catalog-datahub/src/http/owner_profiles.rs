@@ -65,7 +65,7 @@ pub(super) fn read(
                 .and_then(|aspect| aspect.get("value"))
                 .and_then(|value| value.get(name_field))
                 .and_then(Value::as_str)
-                .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control));
+                .filter(|name| !name.trim().is_empty() && super::harvest::is_shown(name));
             if let Some(display_name) = display_name {
                 names.insert(urn.to_owned(), display_name.to_owned());
             }

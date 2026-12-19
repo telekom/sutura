@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use sutura_domain::catalog::{IncidentCount, IncidentKind};
 
+use super::harvest::is_shown;
 use super::{Budget, HttpAspectReader, OwnerProfileAspect, owner_profiles};
 use crate::document::{DatasetAspect, DatasetFacets, DatasetUrn, ForeignKeyAspect};
 
@@ -98,7 +99,7 @@ fn domain_urns(entity: &Value) -> Vec<String> {
         .filter_map(Value::as_str)
         .filter(|urn| {
             urn.strip_prefix(DOMAIN_PREFIX)
-                .is_some_and(|key| !key.is_empty() && !urn.chars().any(char::is_control))
+                .is_some_and(|key| !key.is_empty() && is_shown(urn))
         })
         .map(str::to_owned)
         .collect()

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use sha2::{Digest as _, Sha256};
 
-use crate::catalog::{COLLATION_METADATA_KEY, Collation, Definitions, Metric, Model, Relationship};
+use crate::catalog::{COLLATION_METADATA_KEY, Collation, Definitions, Metric, Model, Relationship, TextPolicy};
 use crate::definitions::nibble;
 use crate::model::{ColumnName, ModelName, SourceName};
 use crate::pinned::NotValidated;
@@ -79,8 +79,8 @@ impl PinnedSchemas {
         dialects: &BTreeMap<SourceName, TypeDialect>,
         numbers: &BTreeSet<SourceName>,
     ) -> Result<Self, NotValidated> {
-        check_column_text_policies(definitions, dialects)?;
         check_metric_text_policies(definitions)?;
+        check_column_text_policies(definitions, dialects)?;
         let federated: BTreeSet<&ModelName> = definitions
             .relationships()
             .values()
@@ -96,7 +96,7 @@ impl PinnedSchemas {
             .collect();
         let mut models = BTreeMap::new();
         let mut fell_back = BTreeMap::new();
-        let mut collations = PinnedCollations::new();
+        let mut collations = PinnedByColumn::<Collation>::new();
         for model in definitions.models().values() {
             let Some(source) = model.source() else {
                 continue;
@@ -238,26 +238,37 @@ fn pin_exact_type(
     postgres_uuid
 }
 
+/// Two models over one physical column, read as [`physical_alias`] does, declare one text policy.
+///
+/// Limits: ASCII case folding only; two declared sources over one database are two tables; an
+/// unqualified spelling aliases every qualified one with that table name, so this can refuse a
+/// catalog whose two tables are in fact distinct, as the collation check does.
 fn check_column_text_policies(
     definitions: &Definitions,
     dialects: &BTreeMap<SourceName, TypeDialect>,
 ) -> Result<(), NotValidated> {
-    let mut policies = BTreeMap::new();
+    let mut policies = PinnedByColumn::<TextPolicy>::new();
     for model in definitions.models().values() {
         let Some(source) = model.source() else {
             continue;
         };
         for column in model.columns() {
-            let key = (source, model.table(), column.name());
-            if policies
-                .insert(key, column.text_policy())
-                .is_some_and(|previous| previous != column.text_policy())
+            let key = (
+                source,
+                model.table_name().as_str().to_ascii_lowercase(),
+                column.name().as_str().to_ascii_lowercase(),
+            );
+            let seen = policies.entry(key).or_default();
+            if seen
+                .iter()
+                .any(|(other, policy)| *policy != column.text_policy() && physical_alias(model, other))
                 || (!column.text_policy().is_empty() && !dialects.contains_key(source))
             {
                 return Err(NotValidated::TextPolicy {
                     model: model.name().clone(),
                 });
             }
+            seen.push((model, column.text_policy()));
         }
     }
     Ok(())
@@ -381,9 +392,9 @@ fn refuse_protected_read(
     Ok(())
 }
 
-/// The known collations pinned so far, by source, folded table name and folded column name: the
+/// The facts of one kind pinned so far, by source, folded table name and folded column name: the
 /// candidates a later model over the same physical column is compared with.
-type PinnedCollations<'a> = BTreeMap<(&'a SourceName, String, String), Vec<(&'a Model, &'a Collation)>>;
+type PinnedByColumn<'a, T> = BTreeMap<(&'a SourceName, String, String), Vec<(&'a Model, &'a T)>>;
 
 /// An unqualified name may resolve to the qualified table on the same connection. Fold case
 /// conservatively: some engines fold even quoted identifiers, so exact spelling is not a barrier.

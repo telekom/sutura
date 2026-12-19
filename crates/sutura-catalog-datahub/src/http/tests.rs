@@ -8,6 +8,11 @@ use super::HttpReaderError;
 use super::harvest::{EndpointModel, harvest_dataset, one_endpoint};
 use crate::document::DatasetAspect;
 
+#[cfg(test)]
+mod hidden_label_tests;
+#[cfg(test)]
+mod hidden_urn_tests;
+
 fn urn(name: &str) -> String {
     format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,{name},PROD)")
 }

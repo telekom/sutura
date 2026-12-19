@@ -13,6 +13,14 @@ use crate::{ElementPath, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 
 const GLOSSARY_TERM_PREFIX: &str = "urn:li:glossaryTerm:";
 
+/// A name that reaches the agent prompt: no control character and none of the invisible or
+/// direction-changing code points [`sutura_domain::model::is_hidden_character`] names.
+pub(super) fn is_shown(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|character| character.is_control() || sutura_domain::model::is_hidden_character(character))
+}
+
 /// Splits a `dataset` URN (`urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<ENV>)`) into its
 /// platform and name segments. Mirrors [`DatasetUrn::parse`]'s own validation exactly - a platform
 /// prefix, a non-empty name, and a third (environment) segment present - so a urn this accepts is
@@ -264,7 +272,7 @@ fn glossary_urns(value: Option<&Value>) -> Vec<String> {
         .filter_map(|entry| entry.get("urn").and_then(Value::as_str))
         .filter(|urn| {
             urn.strip_prefix(GLOSSARY_TERM_PREFIX)
-                .is_some_and(|key| !key.is_empty() && !urn.chars().any(char::is_control))
+                .is_some_and(|key| !key.is_empty() && is_shown(urn))
         })
         .map(str::to_owned)
         .collect()
@@ -354,7 +362,7 @@ fn tag_names(value: Option<&Value>) -> Vec<String> {
         .flatten()
         .filter_map(|entry| entry.get("tag").and_then(Value::as_str))
         .filter_map(|urn| urn.strip_prefix("urn:li:tag:"))
-        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+        .filter(|name| !name.is_empty() && is_shown(name))
         .map(str::to_owned)
         .collect()
 }
@@ -455,10 +463,7 @@ pub(super) fn apply_owners(
             urn if urn.starts_with("urn:li:corpuser:") => ("urn:li:corpuser:", users),
             _ => continue,
         };
-        let Some(key) = urn
-            .strip_prefix(prefix)
-            .filter(|key| !key.is_empty() && !key.chars().any(char::is_control))
-        else {
+        let Some(key) = urn.strip_prefix(prefix).filter(|key| !key.is_empty() && is_shown(key)) else {
             continue;
         };
         if !allowed {
@@ -470,7 +475,7 @@ pub(super) fn apply_owners(
             .and_then(Value::as_str)
             .and_then(|urn| urn.rsplit_once(':').map(|(_, kind)| kind))
             .or_else(|| owner.get("type").and_then(Value::as_str))
-            .filter(|kind| !kind.is_empty() && kind.len() <= 128 && !kind.chars().any(char::is_control))
+            .filter(|kind| !kind.is_empty() && kind.len() <= 128 && is_shown(kind))
             .unwrap_or("UNKNOWN");
         let label = profiles
             .get(urn)

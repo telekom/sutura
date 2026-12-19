@@ -9,12 +9,13 @@
 //! not a thing to keep two copies of, and the fix for a duplicated decision is not a comment asking
 //! the next author to update both.
 //!
-//! So this module owns the set and every parser in this crate calls [`is_invisible`] - which is now
-//! a fact about the code and not an intention. It was neither for a while: this header claimed it
-//! while [`crate::expression`] still held a private copy of the list, and the concession was written
-//! a hundred lines further down where nobody reading the claim would meet it. **The fix was deleting
-//! the copy, not softening the sentence**, because the sentence is what a reader of a new parser
-//! goes on.
+//! So this module owns the set and every prose parser in this crate calls [`is_invisible`] - which is
+//! now a fact about the code and not an intention. That claim was false for a while: this header made
+//! it while [`crate::expression`] still held a private copy of the list, and the concession was
+//! written a hundred lines further down where nobody reading the claim would meet it. **The fix was
+//! deleting the copy, not softening the sentence**, because the sentence is what a reader of a new
+//! parser goes on. The identifier rule in [`crate::model`] is the one exception: it refuses a wider
+//! table of its own, which is not derived from this set.
 //!
 //! The tests at the bottom of this file walk **every** Unicode scalar value to assert that what
 //! [`crate::expression::SqlFragment::parse`] refuses is exactly what this predicate names. That is
@@ -42,9 +43,10 @@
 /// A character a terminal, a diff or a browser does not show, or shows in the wrong order.
 ///
 /// Refused wherever authored text is parsed, and the reason is the whole of it: **the text a
-/// reviewer reads has to be the text that runs.** These are all general category `Cf`, so
-/// `char::is_control` is **false** for every one of them - a fact the tests below pin rather than
-/// assume - and a control-character check therefore cannot see a single one. That is what makes this
+/// reviewer reads has to be the text that runs.** None is a control character - they are format
+/// characters, apart from the unassigned `U+E0000` and `U+E0002..E001F` - so `char::is_control` is
+/// **false** for every one of them, a fact the tests pin at the ends of each range rather than
+/// assume, and a control-character check therefore cannot see a single one. That is what makes this
 /// a second refusal beside the control-character one in every type that has both, rather than a
 /// wider version of it.
 ///
@@ -55,22 +57,28 @@
 /// to every reader and two keys to every index. A note body carrying either reaches an agent's
 /// context under a digest taken over text nobody read.
 ///
-/// Enumerated rather than taken as a whole category. `Cf` also holds the language-tag and
-/// variation-selector blocks, and a category test would move with the Unicode table under a
-/// dependency bump - which for a load-bearing refusal is a set that changes without a diff. The
-/// ranges here are the ones that reorder or erase rendered text:
+/// Enumerated rather than taken as a whole category: a category test would move with the Unicode
+/// table under a dependency bump - which for a load-bearing refusal is a set that changes without a
+/// diff. The ranges here are the ones that reorder or erase rendered text:
 ///
 /// - `U+00AD` soft hyphen, and `U+FEFF` byte order mark - invisible, and legal mid-string;
 /// - `U+200B..200F` the zero-width set, ending in the two directional marks;
 /// - `U+202A..202E` the bidirectional embeddings and overrides - the Trojan Source characters;
 /// - `U+2060..2064` word joiner and the invisible operators;
 /// - `U+2066..2069` the bidirectional isolates, which do the same job as the overrides;
-/// - `U+FFF9..FFFB` interlinear annotation, which hides one run of text behind another.
+/// - `U+FFF9..FFFB` interlinear annotation, which hides one run of text behind another;
+/// - `U+061C` the Arabic letter mark and `U+180E` the Mongolian vowel separator - format marks
+///   that render as nothing;
+/// - `U+E0000..E007F` the tag characters, which render as nothing and spell text.
 ///
 /// The cost is stated rather than hidden: `U+200C` and `U+200D` are inside the second range and
 /// carry meaning in Persian, in several Indic scripts and inside an emoji sequence, so text needing
-/// one cannot be written in a phrase or a note body here. That is the price of a glossary whose two
-/// entries cannot look identical to a reader, and it is one line to revisit.
+/// one cannot be written in a phrase or a note body here. The tag characters are the tail of the
+/// England, Scotland and Wales flag emoji, which cannot be written there either, and `U+180E` is
+/// found in older Mongolian text; `U+061C` is also written in Arabic prose, which cannot carry it
+/// here. The set is not the whole of `model`'s column-name table: it leaves out
+/// `U+2028..2029`, `U+2065` and `U+206A..206F`. That is the price of a glossary whose two entries
+/// cannot look identical to a reader, and it is one line to revisit.
 pub(crate) const fn is_invisible(character: char) -> bool {
     matches!(
         character,
@@ -81,6 +89,9 @@ pub(crate) const fn is_invisible(character: char) -> bool {
             | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}'
             | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{E0000}'..='\u{E007F}'
     )
 }
 
@@ -125,8 +136,8 @@ mod tests {
 
     #[test]
     fn every_range_is_named_at_both_ends_and_no_neighbour_of_one_is() {
-        // Both ends of all seven ranges, so a typo in a bound fails here rather than at a review a
-        // year from now.
+        // Both ends of the first seven ranges - the rest are in `catalog::authored::tests::hidden_set` -
+        // so a typo in a bound fails here rather than at a review a year from now.
         for code in [
             0x00AD_u32, 0x200B, 0x200F, 0x202A, 0x202E, 0x2060, 0x2064, 0x2066, 0x2069, 0xFEFF, 0xFFF9, 0xFFFB,
         ] {
@@ -186,7 +197,7 @@ mod tests {
     ///
     /// The count is what catches an edit to the list itself. A range deleted from the predicate now
     /// moves both sides of the comparison together - that is what having one list means - so it
-    /// passes the walk and lands here. Measured too: dropping `U+2060..2064` reports 19 against 24.
+    /// passes the walk and lands here. Measured too: dropping `U+2060..2064` reports 149 against 154.
     #[test]
     fn a_parser_refuses_exactly_what_this_predicate_names_and_reports_the_character_it_found() {
         let mut refused = 0_usize;
@@ -204,6 +215,6 @@ mod tests {
         }
         // The size of the set, so that a range collapsing to nothing - or the walk itself silently
         // skipping - is a failure rather than a test that passes over an empty set.
-        assert_eq!(refused, 24);
+        assert_eq!(refused, 154);
     }
 }
