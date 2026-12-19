@@ -197,7 +197,7 @@
         # that nothing is. But **agreement is no longer the mechanism**: see the two limits.
         #
         # **TWO LIMITS, and the first is the one to read before believing this bought anything
-        # else.** It is NOT what makes these four checks reuse `sutura-deps`: they decompress that
+        # else.** It is NOT what makes these five checks reuse `sutura-deps`: they decompress that
         # artifact and then compile the closure anyway - `tokio`, `ring`, `rustls`, `arrow`,
         # `parquet` - and the green run after this change still compiles 80 crates, now under
         # `/build/source`. Whatever discards the artifact is something else and is untouched here,
