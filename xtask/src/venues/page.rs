@@ -6,7 +6,7 @@
 //!
 //! Split out when `venues.rs` reached the unexemptable 1000-line gate - nothing under `xtask/` may
 //! be listed in `devco/max-lines-ignore` - and split THIS way for the reason
-//! `.agents/skills/sutura/gates` states: the causality gate never reverts a file that adds a
+//! `.agents/skills/sutura/gates/causality-plan.md` states: the causality gate never reverts a file that adds a
 //! `#[test]`, so moving the harness keeps every assertion in the file that already had them and
 //! nothing is orphaned.
 //!

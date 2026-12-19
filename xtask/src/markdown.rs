@@ -1,9 +1,9 @@
 //! Markdown lexing for the gates that read published pages.
 //!
 //! **A gate that scans a language must lex it**, and the rule this holds is the one
-//! `.agents/skills/sutura/gates/SKILL.md` records from `check-workflows` counting braces over
-//! `flake.nix`: blank the non-code half before counting anything, and make an unclosed block an
-//! ERROR rather than an answer.
+//! `.agents/skills/sutura/gates/scans-lexers-and-paths.md` records from
+//! `check-workflows` counting braces over `flake.nix`: blank the non-code half before counting
+//! anything, and make an unclosed block an ERROR rather than an answer.
 //!
 //! The scanner this replaces toggled one boolean on any line beginning with three backticks or
 //! three tildes, recording neither the delimiter nor its length. Three consequences, and the

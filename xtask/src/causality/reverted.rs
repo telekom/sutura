@@ -132,7 +132,8 @@
 //! reached only under a base run that SUCCEEDED, so it cannot turn a failure into
 //! `ok - red on base, green on head` - the verdict that claims a proof. It is NOT "never a failure
 //! turned into a pass": exit 3 is a green step at both venues, carrying a warning that
-//! `.agents/skills/sutura/gates/SKILL.md` records as never reaching the pull-request conversation.
+//! `.agents/skills/sutura/gates/causality-base-and-venues.md` records as never
+//! reaching the pull-request conversation.
 //! A verdict this arm gets wrong is therefore a check somebody may read as clean.
 
 use std::collections::BTreeSet;

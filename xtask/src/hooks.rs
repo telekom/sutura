@@ -15,8 +15,8 @@
 //!
 //! WHY IT NEEDS A GATE AND NOT A COMMENT. The push hooks are blocks of YAML. Adding one that
 //! compiles, or widening the stage to a non-security hook, breaks nothing visible: every other
-//! gate stays green and the tier table in `.agents/skills/sutura/gates` goes on saying the push
-//! stage is security-only. A mechanism that reads as enforcement and checks nothing is the shape
+//! gate stays green and the tier table in `.agents/skills/sutura/gates/owners-hooks-and-fuzz.md` goes on saying
+//! the push stage is security-only. A mechanism that reads as enforcement and checks nothing is the shape
 //! this repo keeps deleting invariant rows over. Note the tier it guards is BYPASSABLE, with
 //! `--no-verify`, so this is not an invariant and `AGENTS.md` does not carry it as one; what it
 //! guarantees is that the file declares those tiers; no document is read, so a table can drift.

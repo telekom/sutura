@@ -48,7 +48,7 @@
 //!   reaches is `unrun`, and a `wired` that nothing reaches would be the softer spelling this whole
 //!   vocabulary exists to refuse.
 //!
-//! **The split moved no assertion**, which is what `.agents/skills/sutura/gates` prescribes: the
+//! **The split moved no assertion**, which is what `.agents/skills/sutura/gates/causality-plan.md` prescribes: the
 //! causality gate never reverts a file that adds a `#[test]`, so moving tests out of `venues.rs`
 //! would orphan them and read as green-against-base. Every `#[test]` stayed there; only these two
 //! readers moved.

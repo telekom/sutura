@@ -6,7 +6,7 @@
 //! for a second reason - it needs a resolvable registry, and this gate runs inside the hygiene
 //! sweep, in a nix sandbox with no network.
 //!
-//! **A gate that scans a language must lex it**, and the record in `.agents/skills/sutura/gates`
+//! **A gate that scans a language must lex it**, and the record in `.agents/skills/sutura/gates/scans-lexers-and-paths.md`
 //! has three instances of a scan counting where it should have lexed - `check-workflows`' braces,
 //! `check-docs`' fences, and the causality gate reading an attribute as one line. Every function
 //! here therefore works over [`code_lines`](crate::serde_parse::scan::code_lines), which blanks
