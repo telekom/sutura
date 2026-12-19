@@ -274,7 +274,7 @@ impersonation it has no way to perform.
 - **What of this record is scheduled, and what is not** - and the data half is now past scheduling:
   `feat/source-registry` landed, so the per-source mode and its boot check exist rather than being
   queued. The implementation plan, since deleted, carried
-  `feat/conformance-packs` for the declaration that selects packs, and that row is still open.
+  `feat/conformance-packs` for the declaration that selects packs, and that row was open then.
   **Corrected, 2026-09-25:** the declaration itself landed - the implementation plan's row 11
   read "partly built", naming `crates/sutura-conformance` and `cargo xtask
   check-conformance-bindings` as built; what remains open there is `#116`'s corpus-case-as-file
