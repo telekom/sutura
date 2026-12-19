@@ -183,23 +183,18 @@ fn entropy_data(extensions: &[Extension]) -> Option<&str> {
 /// What a dataset says about the model it reads.
 enum Target {
     Bound(String, String),
-    /// No single vendor extension, as the marketplace's own built-in model has none.
+    /// Names no model, for example a dataset with no vendor extension.
     Unbound,
     /// A vendor extension whose data is not JSON or names no contract and schema.
     Malformed,
 }
 
 fn target(dataset: &PeekDataset) -> Target {
-    let mut found = dataset
-        .custom_extensions
-        .iter()
-        .filter(|extension| extension.vendor_name == VENDOR);
-    match (found.next(), found.next()) {
-        (Some(extension), None) => serde_json::from_str(&extension.data).map_or(Target::Malformed, |data: DatasetData| {
+    entropy_data(&dataset.custom_extensions).map_or(Target::Unbound, |raw| {
+        serde_json::from_str(raw).map_or(Target::Malformed, |data: DatasetData| {
             Target::Bound(data.data_contract, data.schema)
-        }),
-        (None, _) | (Some(_), Some(_)) => Target::Unbound,
-    }
+        })
+    })
 }
 
 /// What an Ossie document is listed under in a skip: it has no owner identifier of its own.

@@ -13,4 +13,5 @@ fn a_field_declared_twice_is_refused() {
     let document = serde_json::from_value::<Document>(document).expect("a well-formed document");
     let refusal = render(&document, &executable()).expect_err("an ambiguous field is refused");
     assert!(format!("{refusal:?}").starts_with("RepeatedField"), "{refusal:?}");
+    assert_eq!(refusal.reason(), "ossie_metric_repeated_field");
 }
