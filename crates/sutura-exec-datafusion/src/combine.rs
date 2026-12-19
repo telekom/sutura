@@ -707,7 +707,7 @@ async fn arm_plan(
     }
 
     let second_table = second_fact.as_ref().map(|_| SECOND_FACT_TABLE);
-    let logical = combine_plan(plan, context, &links, &leaves, second_table, &in_plan).await?;
+    let logical = combine_plan(plan, context, &links, leaves, second_table, &in_plan).await?;
     Ok((logical, executions))
 }
 

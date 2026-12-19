@@ -101,7 +101,7 @@ pub(super) async fn combine_plan(
     plan: &FederatedPlan,
     context: &SessionContext,
     links: &[String],
-    leaves: &[Leaf],
+    mut leaves: Leaves,
     second_table: Option<&str>,
     in_plan: &[bool],
 ) -> Result<LogicalPlan, CombineError> {
@@ -118,7 +118,6 @@ pub(super) async fn combine_plan(
     // bounds the range on that same column. The join columns are coalesced and the result re-named
     // as the fact leg, so everything below reads one relation.
     let mut builder = LogicalPlanBuilder::from(fact);
-    let mut leaves = leaves.to_vec();
     if let Some(table) = second_table {
         let second = scan(context, table).await?;
         let bucket = plan.bucket_label();
