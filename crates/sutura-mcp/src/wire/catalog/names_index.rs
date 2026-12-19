@@ -221,12 +221,25 @@ pub(super) fn physical_schema_candidates(
                 .collect(),
         }
     }
-    let mut relationships = BTreeMap::<&ModelName, Vec<RelationshipContent>>::new();
+    // Unified for a `model`-filtered and an unfiltered request alike: at most one model ever flows
+    // through this iterator when `model` is `Some`, so the bound a caller's fold applies downstream
+    // only ever matters for the unfiltered case in practice - but both cases spend the same budget
+    // rather than one path silently exempting a targeted request from a limit the other obeys.
+    let selected: Vec<&sutura_domain::catalog::Model> = model.map_or_else(
+        || {
+            view.models()
+                .filter(|model| model_prefix.is_none_or(|prefix| model.name().as_str().starts_with(prefix)))
+                .collect()
+        },
+        |name| view.model(name).into_iter().collect(),
+    );
+    // Only the selected models' own relationships are built: a relationship is listed under its
+    // origin, so one whose origin was filtered out is never read.
+    let mut relationships: BTreeMap<&ModelName, Vec<RelationshipContent>> =
+        selected.iter().map(|model| (model.name(), Vec::new())).collect();
     for relationship in view.relationships() {
-        relationships
-            .entry(relationship.origin_model())
-            .or_default()
-            .push(RelationshipContent {
+        if let Some(listed) = relationships.get_mut(relationship.origin_model()) {
+            listed.push(RelationshipContent {
                 name: relationship.name().as_str().to_owned(),
                 from: relationship.origin_model().as_str().to_owned(),
                 to: relationship.target_model().as_str().to_owned(),
@@ -242,21 +255,10 @@ pub(super) fn physical_schema_candidates(
                     .collect(),
                 comparison: relationship.comparison().map(sutura_domain::plan::LinkKind::word),
             });
+        }
     }
-    // Unified for a `model`-filtered and an unfiltered request alike: at most one model ever flows
-    // through this iterator when `model` is `Some`, so the bound a caller's fold applies downstream
-    // only ever matters for the unfiltered case in practice - but both cases spend the same budget
-    // rather than one path silently exempting a targeted request from a limit the other obeys.
-    match model {
-        Some(name) => view
-            .model(name)
-            .into_iter()
-            .map(|model| content_of(model, &mut relationships, prose, view))
-            .collect(),
-        None => view
-            .models()
-            .filter(|model| model_prefix.is_none_or(|prefix| model.name().as_str().starts_with(prefix)))
-            .map(|model| content_of(model, &mut relationships, prose, view))
-            .collect(),
-    }
+    selected
+        .into_iter()
+        .map(|model| content_of(model, &mut relationships, prose, view))
+        .collect()
 }

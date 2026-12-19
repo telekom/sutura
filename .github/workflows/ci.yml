@@ -1066,6 +1066,10 @@ jobs:
     # finds its own write already there.
     if: github.event_name == 'pull_request' && !cancelled() && needs.identity-classify.result == 'success' && github.event.pull_request.user.login != 'dependabot[bot]' && needs.ci.outputs.deps_closure == 'true'
     runs-on: rust-mcp-16core
+    # 30: warms a future run only, so a hung push must not hold a 16-core runner for the 360-minute
+    # default. Measured over the last 104 green runs: p95 6.4 min, max 13.8 - and that max is itself a
+    # cold C++ dependency rebuild, so 30 leaves about twice the worst case seen.
+    timeout-minutes: 30
     environment: cachix-push-pr
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1812,6 +1816,8 @@ jobs:
 
   ci-aggregate:
     runs-on: ubuntu-latest
+    # 5: it only reads `needs` results in shell; measured 0.1 min at p95 over 39 runs.
+    timeout-minutes: 5
     needs: [
       ci,
       classify,
