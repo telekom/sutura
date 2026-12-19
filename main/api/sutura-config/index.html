@@ -3757,6 +3757,8 @@ loopback test on the parsed text.</p>
 serves every declared cloud resource name.</p>
 <h2 id="use-invalidsocketdirectory"><code>use InvalidSocketDirectory</code><a class="headerlink" href="#use-invalidsocketdirectory" title="Permanent link">&para;</a></h2>
 <p>Why a declared socket directory cannot be dialled as one.</p>
+<h2 id="use-invalidsourceendpoint"><code>use InvalidSourceEndpoint</code><a class="headerlink" href="#use-invalidsourceendpoint" title="Permanent link">&para;</a></h2>
+<p>Why a declared source endpoint is refused.</p>
 <h2 id="use-oracleservicename"><code>use OracleServiceName</code><a class="headerlink" href="#use-oracleservicename" title="Permanent link">&para;</a></h2>
 <p>The service an <code>oracle</code> source's listener resolves - the path of an EZCONNECT
 <code>host:port/service_name</code> string.</p>
@@ -3777,6 +3779,11 @@ twice.</p>
 <h2 id="use-socketdirectory"><code>use SocketDirectory</code><a class="headerlink" href="#use-socketdirectory" title="Permanent link">&para;</a></h2>
 <p>A <code>postgres</code> source's unix socket directory: absolute, and one directory.</p>
 <p>libpq reads the <code>host</code> this becomes as a list, so a list separator is refused like a relative path.</p>
+<h2 id="use-sourceendpoint"><code>use SourceEndpoint</code><a class="headerlink" href="#use-sourceendpoint" title="Permanent link">&para;</a></h2>
+<p>The base URL of a <code>cube</code>, <code>node</code> or <code>foundry</code> source, trimmed and without userinfo.</p>
+<p><code>parse</code> refuses a value containing <code>@</code>, which carries credentials however a URL parser splits it,
+and checks nothing else: it does not refuse an empty value (the entry parser's <code>required</code> does,
+before <code>parse</code> runs), and scheme, host and path are parsed where each adapter builds its client.</p>
 <h2 id="use-sourceplacement"><code>use SourcePlacement</code><a class="headerlink" href="#use-sourceplacement" title="Permanent link">&para;</a></h2>
 <p>Where one declared source's data is.</p>
 <p>The module header carries why this is an enum. What is worth repeating at the type is that
@@ -7704,7 +7711,6 @@ convenience, and nothing needs to clone a startup refusal.</p>
 - <code>ImpersonateRemoved</code> - The removed <code>clickhouse</code> subject map: each caller runs as the <code>ClickHouse</code> user named by their verified subject, so a configuration still declaring a map is refused rather than read as if it still chose who runs as whom.
 - <code>Billing</code> - A source's <code>billing</code> block, or a removed payer key, is not usable.
 - <code>Delegation</code> - An <code>oracle</code>, <code>clickhouse</code> or <code>cube</code> source's <code>delegation</code> is missing, misplaced, or declared over a plaintext channel.
-- <code>CubeEndpointCredentials</code> - A <code>cube</code> source's <code>endpoint</code> carries an <code>@</code>.
 - <code>SubjectsRemoved</code> - The removed <code>subjects</code> allow-list: sutura keeps no list of callers, so a configuration still declaring one is refused rather than read as if it still narrowed who is served.
 - <code>IdentityModeNotImpersonating</code> - A caller-identity block was declared on a source that is not impersonating.</p>
 <p>Refused rather than ignored, for the reason every key a kind has no use for is refused: a
@@ -8212,8 +8218,34 @@ twice.</p>
 </ul>
 <h5 id="implements_134">Implements<a class="headerlink" href="#implements_134" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h4 id="struct-sourceendpoint"><code>struct SourceEndpoint</code><a class="headerlink" href="#struct-sourceendpoint" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-513-1"><a id="__codelineno-513-1" name="__codelineno-513-1" href="#__codelineno-513-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">SourceEndpoint</span>
+</span></code></pre></div>
+<p>The base URL of a <code>cube</code>, <code>node</code> or <code>foundry</code> source, trimmed and without userinfo.</p>
+<p><code>parse</code> refuses a value containing <code>@</code>, which carries credentials however a URL parser splits it,
+and checks nothing else: it does not refuse an empty value (the entry parser's <code>required</code> does,
+before <code>parse</code> runs), and scheme, host and path are parsed where each adapter builds its client.</p>
+<h5 id="methods_76">Methods<a class="headerlink" href="#methods_76" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-514-1"><a id="__codelineno-514-1" name="__codelineno-514-1" href="#__codelineno-514-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+</span></code></pre></div>
+<p>The endpoint as written, trimmed.</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-515-1"><a id="__codelineno-515-1" name="__codelineno-515-1" href="#__codelineno-515-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidSourceEndpoint</span><span class="o">&gt;</span>
+</span></code></pre></div>
+<p>Parses a declared source endpoint.</p>
+<h5 id="implements_135">Implements<a class="headerlink" href="#implements_135" title="Permanent link">&para;</a></h5>
+<p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
+<h4 id="enum-invalidsourceendpoint"><code>enum InvalidSourceEndpoint</code><a class="headerlink" href="#enum-invalidsourceendpoint" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-516-1"><a id="__codelineno-516-1" name="__codelineno-516-1" href="#__codelineno-516-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidSourceEndpoint</span>
+</span></code></pre></div>
+<p>Why a declared source endpoint is refused.</p>
+<h5 id="variants_57">Variants<a class="headerlink" href="#variants_57" title="Permanent link">&para;</a></h5>
+<ul>
+<li><code>Userinfo</code> - The value contains an <code>@</code>.</li>
+</ul>
+<h5 id="implements_136">Implements<a class="headerlink" href="#implements_136" title="Permanent link">&para;</a></h5>
+<p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h4 id="enum-sourceplacement"><code>enum SourcePlacement</code><a class="headerlink" href="#enum-sourceplacement" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-513-1"><a id="__codelineno-513-1" name="__codelineno-513-1" href="#__codelineno-513-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SourcePlacement</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-517-1"><a id="__codelineno-517-1" name="__codelineno-517-1" href="#__codelineno-517-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SourcePlacement</span>
 </span></code></pre></div>
 <p>Where one declared source's data is.</p>
 <p>The module header carries why this is an enum. What is worth repeating at the type is that
@@ -8230,7 +8262,7 @@ placement in a private field and has no public constructor, so a
 <code>Settings::parse</code>, and that is the only door a deployment goes through.</p>
 <p>Written down rather than left to be re-derived, because "the fields are public" and "the checks can
 be skipped" look like the same sentence and are not.</p>
-<h5 id="variants_57">Variants<a class="headerlink" href="#variants_57" title="Permanent link">&para;</a></h5>
+<h5 id="variants_58">Variants<a class="headerlink" href="#variants_58" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Files</code> - A directory of Parquet, CSV or NDJSON files - each text format plain or compressed - read by the in-process engine.</li>
 <li><code>BigQuery</code> - A <code>BigQuery</code> source's billing policy and query ceiling.</li>
@@ -8269,27 +8301,27 @@ be skipped" look like the same sentence and are not.</p>
   is parsed by the HTTP adapter at the composition root, where the shared outbound TLS
   declaration is available; keeping the raw endpoint here preserves the config crate's adapter
   boundary.</p>
-<h5 id="methods_76">Methods<a class="headerlink" href="#methods_76" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-514-1"><a id="__codelineno-514-1" name="__codelineno-514-1" href="#__codelineno-514-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">kind</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">SourceKind</span>
+<h5 id="methods_77">Methods<a class="headerlink" href="#methods_77" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-518-1"><a id="__codelineno-518-1" name="__codelineno-518-1" href="#__codelineno-518-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">kind</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">SourceKind</span>
 </span></code></pre></div>
 <p>Which kind of data system this placement describes.</p>
 <p><strong>Derived rather than stored</strong>, so <code>kind:</code> in a file and the fields beside it cannot describe
 two different data systems. The parse reads the word to decide which variant to build; from
 then on the variant is the answer.</p>
-<h5 id="implements_135">Implements<a class="headerlink" href="#implements_135" title="Permanent link">&para;</a></h5>
+<h5 id="implements_137">Implements<a class="headerlink" href="#implements_137" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-invaliddelegation"><code>enum InvalidDelegation</code><a class="headerlink" href="#enum-invaliddelegation" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-515-1"><a id="__codelineno-515-1" name="__codelineno-515-1" href="#__codelineno-515-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidDelegation</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-519-1"><a id="__codelineno-519-1" name="__codelineno-519-1" href="#__codelineno-519-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidDelegation</span>
 </span></code></pre></div>
 <p>Why an <code>oracle</code>, <code>clickhouse</code> or <code>cube</code> source's <code>delegation</code> is not one it can be served under.</p>
-<h5 id="variants_58">Variants<a class="headerlink" href="#variants_58" title="Permanent link">&para;</a></h5>
+<h5 id="variants_59">Variants<a class="headerlink" href="#variants_59" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Missing</code> - An impersonating source with no exchange, so no caller's token could open a session.</li>
 <li><code>NotImpersonating</code> - An exchange on a source that is not impersonating, which nothing would run.</li>
 <li><code>PlaintextEndpoint</code> - An impersonating <code>cube</code> source whose endpoint is not <code>https</code>: each request sends its caller's token.</li>
 <li><code>NodeNotImpersonating</code> - A <code>node</code> source that is not <code>impersonation-at-source</code>: a leg reaches the other node only as a caller's exchanged token, never as this deployment.</li>
 </ul>
-<h5 id="implements_136">Implements<a class="headerlink" href="#implements_136" title="Permanent link">&para;</a></h5>
+<h5 id="implements_138">Implements<a class="headerlink" href="#implements_138" title="Permanent link">&para;</a></h5>
 <p><code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h4 id="use-oraclechannel"><code>use OracleChannel</code><a class="headerlink" href="#use-oraclechannel" title="Permanent link">&para;</a></h4>
 <p>An encrypted Oracle channel and the independent acknowledgement of legacy password logins.</p>
@@ -8306,9 +8338,9 @@ becomes a decision with a name. Everything here is about making that decision a 
 a habit, because this is the one decision whose wrong answer is a password and a whole result set
 sent to an impostor.</p>
 <h1 id="the-shape-is-closed-and-why">The shape is closed, and why<a class="headerlink" href="#the-shape-is-closed-and-why" title="Permanent link">&para;</a></h1>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-516-1"><a id="__codelineno-516-1" name="__codelineno-516-1" href="#__codelineno-516-1"></a>Plaintext                                      - no TLS. A named choice an operator wrote.
-</span><span id="__span-516-2"><a id="__codelineno-516-2" name="__codelineno-516-2" href="#__codelineno-516-2"></a>Verified { anchors }                           - TLS, verified. No unverified variant exists.
-</span><span id="__span-516-3"><a id="__codelineno-516-3" name="__codelineno-516-3" href="#__codelineno-516-3"></a>Mutual    { anchors, identity }                - TLS, verified, and sutura presents a certificate.
+<div class="language-text highlight"><pre><span></span><code><span id="__span-520-1"><a id="__codelineno-520-1" name="__codelineno-520-1" href="#__codelineno-520-1"></a>Plaintext                                      - no TLS. A named choice an operator wrote.
+</span><span id="__span-520-2"><a id="__codelineno-520-2" name="__codelineno-520-2" href="#__codelineno-520-2"></a>Verified { anchors }                           - TLS, verified. No unverified variant exists.
+</span><span id="__span-520-3"><a id="__codelineno-520-3" name="__codelineno-520-3" href="#__codelineno-520-3"></a>Mutual    { anchors, identity }                - TLS, verified, and sutura presents a certificate.
 </span></code></pre></div>
 <p>There is deliberately no <code>Verified</code>-without-anchors shape: a source asking for TLS and naming no
 trust store is a refusal at load, naming the source (the architecture decision). <code>TrustAnchors</code> has no
@@ -8335,7 +8367,7 @@ keys (see <code>crate::raw</code>), and every refusal below names one of those f
 <code>transport.*</code> spelling that the tree would refuse as an unknown field. The word <code>transport</code> here
 is the CONCEPT (what the channel is made of), and the flat spelling is what an operator edits.</p>
 <h4 id="enum-trustanchors"><code>enum TrustAnchors</code><a class="headerlink" href="#enum-trustanchors" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-517-1"><a id="__codelineno-517-1" name="__codelineno-517-1" href="#__codelineno-517-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">TrustAnchors</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-521-1"><a id="__codelineno-521-1" name="__codelineno-521-1" href="#__codelineno-521-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">TrustAnchors</span>
 </span></code></pre></div>
 <p>The trust anchors a source chain may be verified against.</p>
 <p><strong>No <code>Default</code>, and the field is named here rather than filled in.</strong> Rule 2 of the architecture decision
@@ -8345,43 +8377,43 @@ could hold on the operator's behalf, and a <code>Default</code> impl would be a 
 constructor.</p>
 <p>The system store remains reachable, but only by an operator WRITING it - a source that wants the
 host's own anchors says so - and the startup line then prints that it was chosen.</p>
-<h5 id="variants_59">Variants<a class="headerlink" href="#variants_59" title="Permanent link">&para;</a></h5>
+<h5 id="variants_60">Variants<a class="headerlink" href="#variants_60" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>File</code> - A PEM bundle at this absolute path. The file is read by the adapter, at boot, once.</li>
 <li><code>System</code> - The host's own trust store. An explicit choice rather than a default.</li>
 </ul>
-<h5 id="implements_137">Implements<a class="headerlink" href="#implements_137" title="Permanent link">&para;</a></h5>
+<h5 id="implements_139">Implements<a class="headerlink" href="#implements_139" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="struct-clientidentity"><code>struct ClientIdentity</code><a class="headerlink" href="#struct-clientidentity" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-518-1"><a id="__codelineno-518-1" name="__codelineno-518-1" href="#__codelineno-518-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ClientIdentity</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-522-1"><a id="__codelineno-522-1" name="__codelineno-522-1" href="#__codelineno-522-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ClientIdentity</span>
 </span></code></pre></div>
 <p>The client certificate and key this deployment presents to a source.</p>
 <p>A pair - in a <code>mutual</code> declaration, a certificate with no key or a key with no certificate is
 refused at load naming the missing half. Only <code>mutual</code> builds one: on any other mode a written
 half is refused for being unread, before this type is reached. The paths are read by the adapter
 at boot; only the paths live in configuration.</p>
-<h5 id="methods_77">Methods<a class="headerlink" href="#methods_77" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-519-1"><a id="__codelineno-519-1" name="__codelineno-519-1" href="#__codelineno-519-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">certificate</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">PathBuf</span>
+<h5 id="methods_78">Methods<a class="headerlink" href="#methods_78" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-523-1"><a id="__codelineno-523-1" name="__codelineno-523-1" href="#__codelineno-523-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">certificate</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">PathBuf</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-520-1"><a id="__codelineno-520-1" name="__codelineno-520-1" href="#__codelineno-520-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">key</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">PathBuf</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-524-1"><a id="__codelineno-524-1" name="__codelineno-524-1" href="#__codelineno-524-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">key</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">PathBuf</span>
 </span></code></pre></div>
-<h5 id="implements_138">Implements<a class="headerlink" href="#implements_138" title="Permanent link">&para;</a></h5>
+<h5 id="implements_140">Implements<a class="headerlink" href="#implements_140" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-sourcetransport"><code>enum SourceTransport</code><a class="headerlink" href="#enum-sourcetransport" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-521-1"><a id="__codelineno-521-1" name="__codelineno-521-1" href="#__codelineno-521-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SourceTransport</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-525-1"><a id="__codelineno-525-1" name="__codelineno-525-1" href="#__codelineno-525-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SourceTransport</span>
 </span></code></pre></div>
 <p>How a source connection is secured.</p>
 <p>Three states, and the middle one is the one that gets forgotten - which is why it has a test of
 its own. There is no unverified TLS variant, and no <code>Default</code>: what a source's channel is made
 of is a decision the deployment makes.</p>
-<h5 id="variants_60">Variants<a class="headerlink" href="#variants_60" title="Permanent link">&para;</a></h5>
+<h5 id="variants_61">Variants<a class="headerlink" href="#variants_61" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Plaintext</code> - No transport security. For a local file or a process-local unix socket. A named choice.</li>
 <li><code>Verified</code> - TLS, verified against the declared <code>anchors</code>.</li>
 <li><code>Mutual</code> - TLS, verified, and sutura presents a <code>ClientIdentity</code>.</li>
 </ul>
-<h5 id="methods_78">Methods<a class="headerlink" href="#methods_78" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-522-1"><a id="__codelineno-522-1" name="__codelineno-522-1" href="#__codelineno-522-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">anchors</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">TrustAnchors</span><span class="o">&gt;</span>
+<h5 id="methods_79">Methods<a class="headerlink" href="#methods_79" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-526-1"><a id="__codelineno-526-1" name="__codelineno-526-1" href="#__codelineno-526-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">anchors</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">TrustAnchors</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The declared anchors, if this channel verifies anything.</p>
 <p><code>None</code> for <code>Plaintext</code> - nothing to verify against - and <code>Some</code> for both TLS variants,
@@ -8389,19 +8421,19 @@ because a TLS channel always names its store. This is what lets a caller say "no
 security" without matching the variant, and it is what the load-time refusal of a remote
 <code>plaintext</code> source reads: a source with no anchors and a host a network can reach is refused
 rather than connected to in the clear.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-523-1"><a id="__codelineno-523-1" name="__codelineno-523-1" href="#__codelineno-523-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">describe</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-527-1"><a id="__codelineno-527-1" name="__codelineno-527-1" href="#__codelineno-527-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">describe</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span>
 </span></code></pre></div>
 <p>A phrase for the startup log, per source.</p>
-<h5 id="implements_139">Implements<a class="headerlink" href="#implements_139" title="Permanent link">&para;</a></h5>
+<h5 id="implements_141">Implements<a class="headerlink" href="#implements_141" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-invalidtransport"><code>enum InvalidTransport</code><a class="headerlink" href="#enum-invalidtransport" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-524-1"><a id="__codelineno-524-1" name="__codelineno-524-1" href="#__codelineno-524-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidTransport</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-528-1"><a id="__codelineno-528-1" name="__codelineno-528-1" href="#__codelineno-528-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidTransport</span>
 </span></code></pre></div>
 <p>Why a declared transport was not usable.</p>
 <p>Every variant names the source (<code>alias</code>) whose entry is refused, because a refusal that does not
 say which entry to change is a support request. No <code>Clone</code>: the cause is a <code>PathBuf</code> and the
 value that would be cloned is a path, which is fine to own here.</p>
-<h5 id="variants_61">Variants<a class="headerlink" href="#variants_61" title="Permanent link">&para;</a></h5>
+<h5 id="variants_62">Variants<a class="headerlink" href="#variants_62" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>UnknownTransport</code></li>
 <li><code>KeyNotReadByMode</code> - A key was written that the declared mode does not read, so nothing would honour it.</li>
@@ -8421,24 +8453,24 @@ value that would be cloned is a path, which is fine to own here.</p>
   nothing was written, so a message that said one half was present would be false. <code>mutual</code>
   promises this deployment presents a certificate, so the refusal says which keys to write.
 - <code>RelativePath</code> - A path a transport declares is relative.</p>
-<h5 id="implements_140">Implements<a class="headerlink" href="#implements_140" title="Permanent link">&para;</a></h5>
+<h5 id="implements_142">Implements<a class="headerlink" href="#implements_142" title="Permanent link">&para;</a></h5>
 <p><code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h4 id="enum-unsafechannel"><code>enum UnsafeChannel</code><a class="headerlink" href="#enum-unsafechannel" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-525-1"><a id="__codelineno-525-1" name="__codelineno-525-1" href="#__codelineno-525-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">UnsafeChannel</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-529-1"><a id="__codelineno-529-1" name="__codelineno-529-1" href="#__codelineno-529-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">UnsafeChannel</span>
 </span></code></pre></div>
 <p>A channel refused whatever its keys say: issue 124's and 125's fail-closed rules.</p>
 <p>Held here once so every declaration that dials a host - a <code>sources:</code> entry, an rdbms catalog's own
 <code>connection:</code> - is refused by the same function rather than by a copy that can be narrowed.
 Each caller maps it into its own refusal, which names its own key path.</p>
-<h5 id="variants_62">Variants<a class="headerlink" href="#variants_62" title="Permanent link">&para;</a></h5>
+<h5 id="variants_63">Variants<a class="headerlink" href="#variants_63" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>RemotePlaintext</code> - A host a network can reach, declared <code>plaintext</code>: a password and every row in clear text.</li>
 <li><code>TlsOverUnixSocket</code> - <code>verified</code>/<code>mutual</code> over a unix socket, where there is no TLS handshake to perform.</li>
 </ul>
-<h5 id="implements_141">Implements<a class="headerlink" href="#implements_141" title="Permanent link">&para;</a></h5>
+<h5 id="implements_143">Implements<a class="headerlink" href="#implements_143" title="Permanent link">&para;</a></h5>
 <p><code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h4 id="fn-parse"><code>fn parse</code><a class="headerlink" href="#fn-parse" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-526-1"><a id="__codelineno-526-1" name="__codelineno-526-1" href="#__codelineno-526-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">alias</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">sutura_domain</span><span class="p">::</span><span class="n">model</span><span class="p">::</span><span class="n">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">mode</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">anchors</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">client_certificate</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">client_key</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">SourceTransport</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidTransport</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-530-1"><a id="__codelineno-530-1" name="__codelineno-530-1" href="#__codelineno-530-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">alias</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">sutura_domain</span><span class="p">::</span><span class="n">model</span><span class="p">::</span><span class="n">SourceName</span><span class="p">,</span><span class="w"> </span><span class="n">mode</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">anchors</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">client_certificate</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">client_key</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">SourceTransport</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidTransport</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Reads one source's transport from its written fields, refusing the combinations the architecture decision says
 a closed type must refuse.</p>
@@ -8450,12 +8482,12 @@ refusal.</strong> <code>plaintext</code> reads no anchors and no client identity
 chain and presents nothing, so it reads no client identity either. <code>mutual</code> is the only mode
 that reads all three, so it is the only one nothing is refused on for being unread.</p>
 <h4 id="fn-refuse_remote_plaintext"><code>fn refuse_remote_plaintext</code><a class="headerlink" href="#fn-refuse_remote_plaintext" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-527-1"><a id="__codelineno-527-1" name="__codelineno-527-1" href="#__codelineno-527-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">refuse_remote_plaintext</span><span class="p">(</span><span class="n">host</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">super</span><span class="p">::</span><span class="n">placement</span><span class="p">::</span><span class="n">HostName</span><span class="p">,</span><span class="w"> </span><span class="n">transport</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SourceTransport</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">(),</span><span class="w"> </span><span class="n">UnsafeChannel</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-531-1"><a id="__codelineno-531-1" name="__codelineno-531-1" href="#__codelineno-531-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">refuse_remote_plaintext</span><span class="p">(</span><span class="n">host</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">super</span><span class="p">::</span><span class="n">placement</span><span class="p">::</span><span class="n">HostName</span><span class="p">,</span><span class="w"> </span><span class="n">transport</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SourceTransport</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">(),</span><span class="w"> </span><span class="n">UnsafeChannel</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Refuses <code>plaintext</code> to a host that is not a loopback LITERAL. <code>localhost</code> is not one - see
 <code>host_is_loopback</code> - which is the fail-closed direction on purpose.</p>
 <h4 id="fn-refuse_unsafe_postgres_channel"><code>fn refuse_unsafe_postgres_channel</code><a class="headerlink" href="#fn-refuse_unsafe_postgres_channel" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-528-1"><a id="__codelineno-528-1" name="__codelineno-528-1" href="#__codelineno-528-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">refuse_unsafe_postgres_channel</span><span class="p">(</span><span class="n">dial</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">super</span><span class="p">::</span><span class="n">placement</span><span class="p">::</span><span class="n">PostgresDial</span><span class="p">,</span><span class="w"> </span><span class="n">transport</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SourceTransport</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">(),</span><span class="w"> </span><span class="n">UnsafeChannel</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-532-1"><a id="__codelineno-532-1" name="__codelineno-532-1" href="#__codelineno-532-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">refuse_unsafe_postgres_channel</span><span class="p">(</span><span class="n">dial</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">super</span><span class="p">::</span><span class="n">placement</span><span class="p">::</span><span class="n">PostgresDial</span><span class="p">,</span><span class="w"> </span><span class="n">transport</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SourceTransport</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">(),</span><span class="w"> </span><span class="n">UnsafeChannel</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Both rules for a Postgres dial: remote plaintext on TCP, TLS on a unix socket.</p>
 <h4 id="use-host_is_loopback"><code>use host_is_loopback</code><a class="headerlink" href="#use-host_is_loopback" title="Permanent link">&para;</a></h4>
@@ -8492,24 +8524,24 @@ that sends <code>audience</code> holds its own copy - the same reason
 interpolates it: an adapter may not depend on the settings tree, so the format is checked where
 it is declared AND where it is sent.</p>
 <h4 id="struct-wifaudience"><code>struct WifAudience</code><a class="headerlink" href="#struct-wifaudience" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-529-1"><a id="__codelineno-529-1" name="__codelineno-529-1" href="#__codelineno-529-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WifAudience</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-533-1"><a id="__codelineno-533-1" name="__codelineno-533-1" href="#__codelineno-533-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WifAudience</span>
 </span></code></pre></div>
 <p>The pool a subject's own assertion is federated against: a workload identity provider
 resource.</p>
-<h5 id="methods_79">Methods<a class="headerlink" href="#methods_79" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-530-1"><a id="__codelineno-530-1" name="__codelineno-530-1" href="#__codelineno-530-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<h5 id="methods_80">Methods<a class="headerlink" href="#methods_80" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-534-1"><a id="__codelineno-534-1" name="__codelineno-534-1" href="#__codelineno-534-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
 <p>The audience, for building a request.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-531-1"><a id="__codelineno-531-1" name="__codelineno-531-1" href="#__codelineno-531-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidWorkloadIdentity</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-535-1"><a id="__codelineno-535-1" name="__codelineno-535-1" href="#__codelineno-535-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidWorkloadIdentity</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Parses an audience.</p>
 <p>The accepted set is the printable ASCII a workload identity provider resource is built from -
 letters, digits and <code>/ : . - _</code> - so a value that would escape the STS request body cannot
 exist here. Bounded in length, because it is a foreign string heading for a request and a log.</p>
-<h5 id="implements_142">Implements<a class="headerlink" href="#implements_142" title="Permanent link">&para;</a></h5>
+<h5 id="implements_144">Implements<a class="headerlink" href="#implements_144" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>Hash</code>, <code>Ord</code>, <code>PartialEq</code>, <code>PartialOrd</code></p>
 <h4 id="struct-workloadidentityconfig"><code>struct WorkloadIdentityConfig</code><a class="headerlink" href="#struct-workloadidentityconfig" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-532-1"><a id="__codelineno-532-1" name="__codelineno-532-1" href="#__codelineno-532-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WorkloadIdentityConfig</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-536-1"><a id="__codelineno-536-1" name="__codelineno-536-1" href="#__codelineno-536-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WorkloadIdentityConfig</span>
 </span></code></pre></div>
 <p>The Workload Identity Federation setup a <code>impersonation-at-source</code> source needs.</p>
 <p><strong>No subject map, and no account to become.</strong> Every verified caller's own assertion is
@@ -8525,39 +8557,39 @@ that a deployment which once declared them fails loudly; whether the settings tr
 them at all is an owner decision the architecture decision does not take.</p>
 <p><strong>Both are still <code>Option</code> and a PAIR</strong>, refused unless both or neither are present - a lone
 value would be half a comparison even once something compares them again.</p>
-<h5 id="methods_80">Methods<a class="headerlink" href="#methods_80" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-533-1"><a id="__codelineno-533-1" name="__codelineno-533-1" href="#__codelineno-533-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">audience</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">WifAudience</span>
+<h5 id="methods_81">Methods<a class="headerlink" href="#methods_81" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-537-1"><a id="__codelineno-537-1" name="__codelineno-537-1" href="#__codelineno-537-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">audience</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">WifAudience</span>
 </span></code></pre></div>
 <p>The provider audience.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-534-1"><a id="__codelineno-534-1" name="__codelineno-534-1" href="#__codelineno-534-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">delegation</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">DelegationDeclared</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-538-1"><a id="__codelineno-538-1" name="__codelineno-538-1" href="#__codelineno-538-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">delegation</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">DelegationDeclared</span><span class="p">]</span>
 </span></code></pre></div>
 <p>The delegation hops, in declaration order; empty when none is declared. A hop requires
 <code>security.inbound.mode: direct</code> - <code>crate::NotFitToServe::DelegationWithoutDirectInbound</code>.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-535-1"><a id="__codelineno-535-1" name="__codelineno-535-1" href="#__codelineno-535-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">expected_audience</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">WifAudience</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-539-1"><a id="__codelineno-539-1" name="__codelineno-539-1" href="#__codelineno-539-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">expected_audience</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">WifAudience</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The audience the pool accepts, if the declaration named one. <code>Some</code> is refused at boot,
 for <code>WorkloadIdentityConfig::expected_issuer</code>'s reason.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-536-1"><a id="__codelineno-536-1" name="__codelineno-536-1" href="#__codelineno-536-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">expected_issuer</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="k">crate</span><span class="p">::</span><span class="n">IssuerUrl</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-540-1"><a id="__codelineno-540-1" name="__codelineno-540-1" href="#__codelineno-540-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">expected_issuer</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="k">crate</span><span class="p">::</span><span class="n">IssuerUrl</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The issuer the pool trusts, if the declaration named one. <code>Some</code> is refused at boot -
 nothing compares it; see the type's own doc.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-537-1"><a id="__codelineno-537-1" name="__codelineno-537-1" href="#__codelineno-537-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">audience</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidWorkloadIdentity</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-541-1"><a id="__codelineno-541-1" name="__codelineno-541-1" href="#__codelineno-541-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">audience</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidWorkloadIdentity</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Parses a declared audience.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-538-1"><a id="__codelineno-538-1" name="__codelineno-538-1" href="#__codelineno-538-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse_with_expectations</span><span class="p">(</span><span class="n">audience</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">expected_issuer</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">expected_audience</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidWorkloadIdentity</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-542-1"><a id="__codelineno-542-1" name="__codelineno-542-1" href="#__codelineno-542-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse_with_expectations</span><span class="p">(</span><span class="n">audience</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">expected_issuer</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">expected_audience</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidWorkloadIdentity</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Parses a declaration that also names what the pool trusts - telekom/sutura#817's seam.</p>
 <p>The two extra values are what make <code>expected_issuer()</code>/<code>expected_audience()</code> readable by the
 broker. Both are optional and parsed with the same rules as the values they must match on
 the inbound side: the issuer as an absolute <code>https</code> URI (the <code>crate::IssuerUrl</code> parse) and
 the audience as a provider resource (the <code>WifAudience</code> parse).</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-539-1"><a id="__codelineno-539-1" name="__codelineno-539-1" href="#__codelineno-539-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_delegation</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">delegation</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">DelegationDeclared</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-543-1"><a id="__codelineno-543-1" name="__codelineno-543-1" href="#__codelineno-543-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_delegation</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">delegation</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">DelegationDeclared</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>The same declaration, with the delegation hops its callers' tokens go through, in order.</p>
-<h5 id="implements_143">Implements<a class="headerlink" href="#implements_143" title="Permanent link">&para;</a></h5>
+<h5 id="implements_145">Implements<a class="headerlink" href="#implements_145" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="struct-delegationdeclared"><code>struct DelegationDeclared</code><a class="headerlink" href="#struct-delegationdeclared" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-540-1"><a id="__codelineno-540-1" name="__codelineno-540-1" href="#__codelineno-540-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DelegationDeclared</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-544-1"><a id="__codelineno-544-1" name="__codelineno-544-1" href="#__codelineno-544-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DelegationDeclared</span>
 </span></code></pre></div>
 <p>One delegation hop a <code>direct</code> deployment runs before the pool will accept its caller.</p>
 <p>The architecture decision's fourth amendment: the first hop exchanges the caller's inbound token at
@@ -8569,36 +8601,36 @@ builds, so its parse is the one that decides whether they can be sent, and a ref
 still a startup failure naming the key. One check runs here instead: an <code>@</code> in the endpoint is
 refused at load, because the startup log prints this tree first. The secret is not here at all: only the path to it,
 which must be absolute like every other secret file a source names.</p>
-<h5 id="methods_81">Methods<a class="headerlink" href="#methods_81" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-541-1"><a id="__codelineno-541-1" name="__codelineno-541-1" href="#__codelineno-541-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">audience</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<h5 id="methods_82">Methods<a class="headerlink" href="#methods_82" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-545-1"><a id="__codelineno-545-1" name="__codelineno-545-1" href="#__codelineno-545-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">audience</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
 <p>The pool provider's client ID the exchanged token must carry.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-542-1"><a id="__codelineno-542-1" name="__codelineno-542-1" href="#__codelineno-542-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">client_id</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-546-1"><a id="__codelineno-546-1" name="__codelineno-546-1" href="#__codelineno-546-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">client_id</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-543-1"><a id="__codelineno-543-1" name="__codelineno-543-1" href="#__codelineno-543-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">client_secret_file</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">std</span><span class="p">::</span><span class="n">path</span><span class="p">::</span><span class="n">Path</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-547-1"><a id="__codelineno-547-1" name="__codelineno-547-1" href="#__codelineno-547-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">client_secret_file</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">std</span><span class="p">::</span><span class="n">path</span><span class="p">::</span><span class="n">Path</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-544-1"><a id="__codelineno-544-1" name="__codelineno-544-1" href="#__codelineno-544-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">grant</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">DelegationGrant</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-548-1"><a id="__codelineno-548-1" name="__codelineno-548-1" href="#__codelineno-548-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">grant</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">DelegationGrant</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-545-1"><a id="__codelineno-545-1" name="__codelineno-545-1" href="#__codelineno-545-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">token_endpoint</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-549-1"><a id="__codelineno-549-1" name="__codelineno-549-1" href="#__codelineno-549-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">token_endpoint</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
 <p>The identity provider's token endpoint. <strong>Not tied to the inbound issuer:</strong> the operator
 chooses the host, and each caller's token is sent to it.</p>
-<h5 id="implements_144">Implements<a class="headerlink" href="#implements_144" title="Permanent link">&para;</a></h5>
+<h5 id="implements_146">Implements<a class="headerlink" href="#implements_146" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-delegationgrant"><code>enum DelegationGrant</code><a class="headerlink" href="#enum-delegationgrant" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-546-1"><a id="__codelineno-546-1" name="__codelineno-546-1" href="#__codelineno-546-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">DelegationGrant</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-550-1"><a id="__codelineno-550-1" name="__codelineno-550-1" href="#__codelineno-550-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">DelegationGrant</span>
 </span></code></pre></div>
 <p>Which request a <code>DelegationDeclared</code> exchange sends its endpoint.</p>
-<h5 id="variants_63">Variants<a class="headerlink" href="#variants_63" title="Permanent link">&para;</a></h5>
+<h5 id="variants_64">Variants<a class="headerlink" href="#variants_64" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>TokenExchange</code> - RFC 8693 token exchange, asking for <code>audience</code>.</li>
 <li><code>OnBehalfOf</code> - Microsoft Entra ID's on-behalf-of request, asking for the scope <code>&lt;audience&gt;/.default</code>.</li>
 <li><code>BrokerToken</code> - Keycloak's Identity Brokering API v2, asking for the token of the identity provider that the endpoint names. Never the last hop: its token is for the next identity provider.</li>
 </ul>
-<h5 id="implements_145">Implements<a class="headerlink" href="#implements_145" title="Permanent link">&para;</a></h5>
+<h5 id="implements_147">Implements<a class="headerlink" href="#implements_147" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Default</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-inboundtokenatpool"><code>enum InboundTokenAtPool</code><a class="headerlink" href="#enum-inboundtokenatpool" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-547-1"><a id="__codelineno-547-1" name="__codelineno-547-1" href="#__codelineno-547-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InboundTokenAtPool</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-551-1"><a id="__codelineno-551-1" name="__codelineno-551-1" href="#__codelineno-551-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InboundTokenAtPool</span>
 </span></code></pre></div>
 <p>The per-source acknowledgement <code>sources.&lt;alias&gt;.inbound_token_at_pool: accepted</code>.</p>
 <p><strong>What it accepts.</strong> With no <code>workload_identity.delegation</code> hop, a <code>direct</code> deployment hands the
@@ -8608,42 +8640,42 @@ default <code>Settings::load</code> requires: the hopless shape is refused at bo
 (<code>crate::NotFitToServe::InboundTokenAtPoolUnacknowledged</code>) unless this is written, and every
 boot that serves it logs one warning naming the source.</p>
 <p>One value and no boolean, so the key reads as what it accepts and <code>false</code> cannot be written.</p>
-<h5 id="variants_64">Variants<a class="headerlink" href="#variants_64" title="Permanent link">&para;</a></h5>
+<h5 id="variants_65">Variants<a class="headerlink" href="#variants_65" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Accepted</code> - The pool's provider accepts this deployment's own audience, and the operator accepts that.</li>
 </ul>
-<h5 id="methods_82">Methods<a class="headerlink" href="#methods_82" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-548-1"><a id="__codelineno-548-1" name="__codelineno-548-1" href="#__codelineno-548-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">UnknownAcknowledgement</span><span class="o">&gt;</span>
+<h5 id="methods_83">Methods<a class="headerlink" href="#methods_83" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-552-1"><a id="__codelineno-552-1" name="__codelineno-552-1" href="#__codelineno-552-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">UnknownAcknowledgement</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The exact word <code>accepted</code>; anything else is refused, not read as absent.</p>
 <h1 id="errors_2">Errors<a class="headerlink" href="#errors_2" title="Permanent link">&para;</a></h1>
 <p><code>UnknownAcknowledgement</code> for any other value.</p>
-<h5 id="implements_146">Implements<a class="headerlink" href="#implements_146" title="Permanent link">&para;</a></h5>
+<h5 id="implements_148">Implements<a class="headerlink" href="#implements_148" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="struct-unknownacknowledgement"><code>struct UnknownAcknowledgement</code><a class="headerlink" href="#struct-unknownacknowledgement" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-549-1"><a id="__codelineno-549-1" name="__codelineno-549-1" href="#__codelineno-549-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">UnknownAcknowledgement</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-553-1"><a id="__codelineno-553-1" name="__codelineno-553-1" href="#__codelineno-553-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">UnknownAcknowledgement</span>
 </span></code></pre></div>
 <p>An <code>InboundTokenAtPool</code> value other than <code>accepted</code>. The value is not carried: it is
 operator-written text, and the one accepted word is the whole remedy.</p>
-<h5 id="implements_147">Implements<a class="headerlink" href="#implements_147" title="Permanent link">&para;</a></h5>
+<h5 id="implements_149">Implements<a class="headerlink" href="#implements_149" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h4 id="struct-hopkey"><code>struct HopKey</code><a class="headerlink" href="#struct-hopkey" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-550-1"><a id="__codelineno-550-1" name="__codelineno-550-1" href="#__codelineno-550-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">HopKey</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-554-1"><a id="__codelineno-554-1" name="__codelineno-554-1" href="#__codelineno-554-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">HopKey</span>
 </span></code></pre></div>
 <p>Where one value of a <code>delegation</code> list is written: the list's key under the source, the hop's
 position in it, and the field.</p>
 <p>A refusal names this rather than the field alone, because with two hops the field name does not
 say which hop to correct.</p>
-<h5 id="implements_148">Implements<a class="headerlink" href="#implements_148" title="Permanent link">&para;</a></h5>
+<h5 id="implements_150">Implements<a class="headerlink" href="#implements_150" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-invalidworkloadidentity"><code>enum InvalidWorkloadIdentity</code><a class="headerlink" href="#enum-invalidworkloadidentity" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-551-1"><a id="__codelineno-551-1" name="__codelineno-551-1" href="#__codelineno-551-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidWorkloadIdentity</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-555-1"><a id="__codelineno-555-1" name="__codelineno-555-1" href="#__codelineno-555-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidWorkloadIdentity</span>
 </span></code></pre></div>
 <p>Why a declared workload-identity value is not usable.</p>
 <p><strong>The position is carried and the value is not</strong>, for the reason every refusal about
 operator-written text carries it: an audience is a foreign string heading for a
 request, and it does not belong in a log.</p>
-<h5 id="variants_65">Variants<a class="headerlink" href="#variants_65" title="Permanent link">&para;</a></h5>
+<h5 id="variants_66">Variants<a class="headerlink" href="#variants_66" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Empty</code> - Nothing was written, or only whitespace was.</li>
 <li><code>TooLong</code> - Longer than the endpoint's ceiling.</li>
@@ -8652,7 +8684,7 @@ request, and it does not belong in a log.</p>
 <li><code>ExpectedAudience</code> - A declared <code>expected_audience</code> is not a usable provider audience.</li>
 <li><code>PartialExpectation</code> - A declaration named ONE of the pool's two expectations. The twin-root link is a PAIR (<code>telekom/sutura#817</code>) - both or neither - because the boot comparison and the mint claim check both act only when both are present. A lone value is a documented expectation nothing enforces, which is exactly the gap #817 exists to close, so it is refused here at the boundary that can see the declaration whole.</li>
 </ul>
-<h5 id="implements_149">Implements<a class="headerlink" href="#implements_149" title="Permanent link">&para;</a></h5>
+<h5 id="implements_151">Implements<a class="headerlink" href="#implements_151" title="Permanent link">&para;</a></h5>
 <p><code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h3 id="module-split">Module <code>split</code><a class="headerlink" href="#module-split" title="Permanent link">&para;</a></h3>
 <p><code>sources.&lt;alias&gt;.split</code>: how a source's lookup legs may be read in partitions.</p>
@@ -8660,47 +8692,47 @@ request, and it does not belong in a log.</p>
 after the entry itself parsed, as <code>inbound_token_at_pool</code> is, so the refusals can read the
 entry's kind and posture.</p>
 <h4 id="enum-sourcesplit"><code>enum SourceSplit</code><a class="headerlink" href="#enum-sourcesplit" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-552-1"><a id="__codelineno-552-1" name="__codelineno-552-1" href="#__codelineno-552-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SourceSplit</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-556-1"><a id="__codelineno-556-1" name="__codelineno-556-1" href="#__codelineno-556-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SourceSplit</span>
 </span></code></pre></div>
 <p>How a source's lookup legs may be split.</p>
 <p>One value and no boolean, so the key reads as how it splits and <code>false</code> cannot be written. An
 entry without the key reads every leg whole.</p>
-<h5 id="variants_66">Variants<a class="headerlink" href="#variants_66" title="Permanent link">&para;</a></h5>
+<h5 id="variants_67">Variants<a class="headerlink" href="#variants_67" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Flashback</code> - An <code>oracle</code> source read as its shared service user: every partition reads <code>AS OF</code> the one system change number taken when the leg is split. The operator grants the service user the <code>FLASHBACK</code> object privilege on each table it reads. The source's boot probe reads the privileges granted to the service user when it runs: directly, through <code>PUBLIC</code>, and through roles granted to the service user, and it refuses <code>FLASHBACK ANY TABLE</code> held that way.</li>
 </ul>
-<h5 id="methods_83">Methods<a class="headerlink" href="#methods_83" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-553-1"><a id="__codelineno-553-1" name="__codelineno-553-1" href="#__codelineno-553-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">SplitRefused</span><span class="o">&gt;</span>
+<h5 id="methods_84">Methods<a class="headerlink" href="#methods_84" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-557-1"><a id="__codelineno-557-1" name="__codelineno-557-1" href="#__codelineno-557-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">SplitRefused</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The exact word <code>flashback</code>; anything else is refused, not read as absent.</p>
 <h1 id="errors_3">Errors<a class="headerlink" href="#errors_3" title="Permanent link">&para;</a></h1>
 <p><code>SplitRefused::Unknown</code> for any other value.</p>
-<h5 id="implements_150">Implements<a class="headerlink" href="#implements_150" title="Permanent link">&para;</a></h5>
+<h5 id="implements_152">Implements<a class="headerlink" href="#implements_152" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-splitrefused"><code>enum SplitRefused</code><a class="headerlink" href="#enum-splitrefused" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-554-1"><a id="__codelineno-554-1" name="__codelineno-554-1" href="#__codelineno-554-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SplitRefused</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-558-1"><a id="__codelineno-558-1" name="__codelineno-558-1" href="#__codelineno-558-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">SplitRefused</span>
 </span></code></pre></div>
 <p>Why a written <code>split</code> is refused. No variant carries the written value: it is operator text, and
 the one accepted word is the whole remedy.</p>
-<h5 id="variants_67">Variants<a class="headerlink" href="#variants_67" title="Permanent link">&para;</a></h5>
+<h5 id="variants_68">Variants<a class="headerlink" href="#variants_68" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Unknown</code></li>
 <li><code>NotOracle</code> - Only an Oracle source reads a snapshot by its system change number.</li>
 <li><code>Impersonating</code> - A partition is read as the shared service user, and this source reads as each caller.</li>
 </ul>
-<h5 id="implements_151">Implements<a class="headerlink" href="#implements_151" title="Permanent link">&para;</a></h5>
+<h5 id="implements_153">Implements<a class="headerlink" href="#implements_153" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h3 id="module-admission">Module <code>admission</code><a class="headerlink" href="#module-admission" title="Permanent link">&para;</a></h3>
 <p>Source admission declarations; startup checks resolve their configured verifier names.</p>
 <h4 id="enum-invalidsourceadmission"><code>enum InvalidSourceAdmission</code><a class="headerlink" href="#enum-invalidsourceadmission" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-555-1"><a id="__codelineno-555-1" name="__codelineno-555-1" href="#__codelineno-555-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidSourceAdmission</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-559-1"><a id="__codelineno-559-1" name="__codelineno-559-1" href="#__codelineno-559-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidSourceAdmission</span>
 </span></code></pre></div>
-<h5 id="variants_68">Variants<a class="headerlink" href="#variants_68" title="Permanent link">&para;</a></h5>
+<h5 id="variants_69">Variants<a class="headerlink" href="#variants_69" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Alias</code></li>
 <li><code>Verifier</code></li>
 </ul>
-<h5 id="implements_152">Implements<a class="headerlink" href="#implements_152" title="Permanent link">&para;</a></h5>
+<h5 id="implements_154">Implements<a class="headerlink" href="#implements_154" title="Permanent link">&para;</a></h5>
 <p><code>Debug</code>, <code>Display</code>, <code>Error</code></p>
 <h3 id="module-catalog_visibility">Module <code>catalog_visibility</code><a class="headerlink" href="#module-catalog_visibility" title="Permanent link">&para;</a></h3>
 <p>Whether a source narrows each caller's catalog view.
@@ -8709,47 +8741,47 @@ the one accepted word is the whole remedy.</p>
 the architecture decision. Written after the entry itself parsed, as <code>split</code> is, so the refusal can read the entry's caller
 identity. Off unless written: an entry without the key shows every caller the same models.</p>
 <h4 id="enum-catalogvisibility"><code>enum CatalogVisibility</code><a class="headerlink" href="#enum-catalogvisibility" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-556-1"><a id="__codelineno-556-1" name="__codelineno-556-1" href="#__codelineno-556-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CatalogVisibility</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-560-1"><a id="__codelineno-560-1" name="__codelineno-560-1" href="#__codelineno-560-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CatalogVisibility</span>
 </span></code></pre></div>
 <p>How a source narrows the catalog. One value and no boolean, so <code>false</code> cannot be written; the
 absent key is the deployment-scoped catalog every caller sees.</p>
-<h5 id="variants_69">Variants<a class="headerlink" href="#variants_69" title="Permanent link">&para;</a></h5>
+<h5 id="variants_70">Variants<a class="headerlink" href="#variants_70" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>PerCaller</code> - Each caller sees only the models whose object type the source lists under that caller's own brokered token. Narrows what is SEEN; the source's refusal under the same token is the data control.</li>
 </ul>
-<h5 id="methods_84">Methods<a class="headerlink" href="#methods_84" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-557-1"><a id="__codelineno-557-1" name="__codelineno-557-1" href="#__codelineno-557-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">of</span><span class="p">(</span><span class="n">source</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ConfiguredSource</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
+<h5 id="methods_85">Methods<a class="headerlink" href="#methods_85" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-561-1"><a id="__codelineno-561-1" name="__codelineno-561-1" href="#__codelineno-561-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">of</span><span class="p">(</span><span class="n">source</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ConfiguredSource</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>What <code>source</code> declared, or <code>None</code> for the default every caller shares.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-558-1"><a id="__codelineno-558-1" name="__codelineno-558-1" href="#__codelineno-558-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">CatalogVisibilityRefused</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-562-1"><a id="__codelineno-562-1" name="__codelineno-562-1" href="#__codelineno-562-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">CatalogVisibilityRefused</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The exact word <code>per-caller</code>; anything else is refused, not read as absent.</p>
 <h1 id="errors_4">Errors<a class="headerlink" href="#errors_4" title="Permanent link">&para;</a></h1>
 <p><code>CatalogVisibilityRefused::Unknown</code> for any other value.</p>
-<h5 id="implements_153">Implements<a class="headerlink" href="#implements_153" title="Permanent link">&para;</a></h5>
+<h5 id="implements_155">Implements<a class="headerlink" href="#implements_155" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h4 id="enum-catalogvisibilityrefused"><code>enum CatalogVisibilityRefused</code><a class="headerlink" href="#enum-catalogvisibilityrefused" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-559-1"><a id="__codelineno-559-1" name="__codelineno-559-1" href="#__codelineno-559-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CatalogVisibilityRefused</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-563-1"><a id="__codelineno-563-1" name="__codelineno-563-1" href="#__codelineno-563-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CatalogVisibilityRefused</span>
 </span></code></pre></div>
 <p>Why a written <code>catalog_visibility</code> is refused. No variant carries the written value: it is
 operator text, and the remedy is fixed.</p>
-<h5 id="variants_70">Variants<a class="headerlink" href="#variants_70" title="Permanent link">&para;</a></h5>
+<h5 id="variants_71">Variants<a class="headerlink" href="#variants_71" title="Permanent link">&para;</a></h5>
 <ul>
 <li><code>Unknown</code></li>
 <li><code>NoCallerLogin</code> - Listing as the caller needs the caller's own token at the source, and only <code>foundry_login</code> brokers one for a catalog listing today.</li>
 </ul>
-<h5 id="implements_154">Implements<a class="headerlink" href="#implements_154" title="Permanent link">&para;</a></h5>
+<h5 id="implements_156">Implements<a class="headerlink" href="#implements_156" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h4 id="struct-catalogvisibilitynotusable"><code>struct CatalogVisibilityNotUsable</code><a class="headerlink" href="#struct-catalogvisibilitynotusable" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-560-1"><a id="__codelineno-560-1" name="__codelineno-560-1" href="#__codelineno-560-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CatalogVisibilityNotUsable</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-564-1"><a id="__codelineno-564-1" name="__codelineno-564-1" href="#__codelineno-564-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CatalogVisibilityNotUsable</span>
 </span></code></pre></div>
 <p>A written <code>catalog_visibility</code> is not usable on the entry it is written on.</p>
-<h5 id="methods_85">Methods<a class="headerlink" href="#methods_85" title="Permanent link">&para;</a></h5>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-561-1"><a id="__codelineno-561-1" name="__codelineno-561-1" href="#__codelineno-561-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">alias</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SourceName</span>
+<h5 id="methods_86">Methods<a class="headerlink" href="#methods_86" title="Permanent link">&para;</a></h5>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-565-1"><a id="__codelineno-565-1" name="__codelineno-565-1" href="#__codelineno-565-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">alias</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">SourceName</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-562-1"><a id="__codelineno-562-1" name="__codelineno-562-1" href="#__codelineno-562-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">refused</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">CatalogVisibilityRefused</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-566-1"><a id="__codelineno-566-1" name="__codelineno-566-1" href="#__codelineno-566-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">refused</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">CatalogVisibilityRefused</span>
 </span></code></pre></div>
-<h5 id="implements_155">Implements<a class="headerlink" href="#implements_155" title="Permanent link">&para;</a></h5>
+<h5 id="implements_157">Implements<a class="headerlink" href="#implements_157" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h2 id="module-telemetry">Module <code>telemetry</code><a class="headerlink" href="#module-telemetry" title="Permanent link">&para;</a></h2>
 <p>What the log looks like, and who is meant to read it.</p>
@@ -8763,36 +8795,36 @@ set inconsistently by omission. An explicit value overrides it - a developer deb
 the collector will actually receive needs that - and the startup log says which of the two
 happened.</p>
 <h3 id="enum-logformat"><code>enum LogFormat</code><a class="headerlink" href="#enum-logformat" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-563-1"><a id="__codelineno-563-1" name="__codelineno-563-1" href="#__codelineno-563-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">LogFormat</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-567-1"><a id="__codelineno-567-1" name="__codelineno-567-1" href="#__codelineno-567-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">LogFormat</span>
 </span></code></pre></div>
 <p>How a log line is rendered.</p>
-<h4 id="variants_71">Variants<a class="headerlink" href="#variants_71" title="Permanent link">&para;</a></h4>
+<h4 id="variants_72">Variants<a class="headerlink" href="#variants_72" title="Permanent link">&para;</a></h4>
 <ul>
 <li><code>Bunyan</code> - One JSON object per line, in the bunyan schema. What a collector ingests.</li>
 <li><code>Pretty</code> - Indented, coloured, and meant for a terminal.</li>
 </ul>
-<h4 id="methods_86">Methods<a class="headerlink" href="#methods_86" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-564-1"><a id="__codelineno-564-1" name="__codelineno-564-1" href="#__codelineno-564-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span>
+<h4 id="methods_87">Methods<a class="headerlink" href="#methods_87" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-568-1"><a id="__codelineno-568-1" name="__codelineno-568-1" href="#__codelineno-568-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-565-1"><a id="__codelineno-565-1" name="__codelineno-565-1" href="#__codelineno-565-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">default_for</span><span class="p">(</span><span class="n">environment</span><span class="p">:</span><span class="w"> </span><span class="nc">Environment</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-569-1"><a id="__codelineno-569-1" name="__codelineno-569-1" href="#__codelineno-569-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">default_for</span><span class="p">(</span><span class="n">environment</span><span class="p">:</span><span class="w"> </span><span class="nc">Environment</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>The format an environment gets when the configuration does not say.</p>
 <p><strong>This is the split, in one function.</strong> Production is machine-readable and everything else
 is human-readable, and it is expressed as a total match rather than an <code>if</code> so a fourth
 environment cannot inherit an answer nobody chose for it.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-566-1"><a id="__codelineno-566-1" name="__codelineno-566-1" href="#__codelineno-566-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">UnknownLogFormat</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-570-1"><a id="__codelineno-570-1" name="__codelineno-570-1" href="#__codelineno-570-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">UnknownLogFormat</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Reads a format name.</p>
-<h4 id="implements_156">Implements<a class="headerlink" href="#implements_156" title="Permanent link">&para;</a></h4>
+<h4 id="implements_158">Implements<a class="headerlink" href="#implements_158" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
 <h3 id="struct-unknownlogformat"><code>struct UnknownLogFormat</code><a class="headerlink" href="#struct-unknownlogformat" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-567-1"><a id="__codelineno-567-1" name="__codelineno-567-1" href="#__codelineno-567-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">UnknownLogFormat</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-571-1"><a id="__codelineno-571-1" name="__codelineno-571-1" href="#__codelineno-571-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">UnknownLogFormat</span>
 </span></code></pre></div>
 <p>The string was neither format.</p>
-<h4 id="implements_157">Implements<a class="headerlink" href="#implements_157" title="Permanent link">&para;</a></h4>
+<h4 id="implements_159">Implements<a class="headerlink" href="#implements_159" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h3 id="struct-logfilter"><code>struct LogFilter</code><a class="headerlink" href="#struct-logfilter" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-568-1"><a id="__codelineno-568-1" name="__codelineno-568-1" href="#__codelineno-568-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">LogFilter</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-572-1"><a id="__codelineno-572-1" name="__codelineno-572-1" href="#__codelineno-572-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">LogFilter</span>
 </span></code></pre></div>
 <p>A tracing filter directive, as written for <code>RUST_LOG</code>.</p>
 <p>Kept as text here and turned into a real filter by whatever installs the subscriber, because
@@ -8800,70 +8832,70 @@ the type that parses one lives in <code>tracing-subscriber</code> and this crate
 <em>is</em> checked here is that it is not empty and not a smuggled second line: an empty filter
 silently means "no directives", which is a service that logs at the default level while its
 configuration says otherwise.</p>
-<h4 id="methods_87">Methods<a class="headerlink" href="#methods_87" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-569-1"><a id="__codelineno-569-1" name="__codelineno-569-1" href="#__codelineno-569-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<h4 id="methods_88">Methods<a class="headerlink" href="#methods_88" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-573-1"><a id="__codelineno-573-1" name="__codelineno-573-1" href="#__codelineno-573-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-570-1"><a id="__codelineno-570-1" name="__codelineno-570-1" href="#__codelineno-570-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidLogFilter</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-574-1"><a id="__codelineno-574-1" name="__codelineno-574-1" href="#__codelineno-574-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidLogFilter</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Reads a filter directive.</p>
-<h4 id="implements_158">Implements<a class="headerlink" href="#implements_158" title="Permanent link">&para;</a></h4>
+<h4 id="implements_160">Implements<a class="headerlink" href="#implements_160" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="enum-invalidlogfilter"><code>enum InvalidLogFilter</code><a class="headerlink" href="#enum-invalidlogfilter" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-571-1"><a id="__codelineno-571-1" name="__codelineno-571-1" href="#__codelineno-571-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidLogFilter</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-575-1"><a id="__codelineno-575-1" name="__codelineno-575-1" href="#__codelineno-575-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidLogFilter</span>
 </span></code></pre></div>
 <p>Why a string is not a filter directive.</p>
-<h4 id="variants_72">Variants<a class="headerlink" href="#variants_72" title="Permanent link">&para;</a></h4>
+<h4 id="variants_73">Variants<a class="headerlink" href="#variants_73" title="Permanent link">&para;</a></h4>
 <ul>
 <li><code>Empty</code> - Empty, or only whitespace.</li>
 <li><code>ControlCharacter</code> - A control character, which in practice is a newline pasted in with the value. A newline in a filter is a log line an attacker can forge if the value ever reaches the log itself.</li>
 <li><code>TooLong</code> - Longer than <code>LogFilter::MAX_LENGTH</code>. A directive that long is not a filter anyone wrote by hand, and an unbounded configured string is an availability surface.</li>
 </ul>
-<h4 id="implements_159">Implements<a class="headerlink" href="#implements_159" title="Permanent link">&para;</a></h4>
+<h4 id="implements_161">Implements<a class="headerlink" href="#implements_161" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h3 id="struct-servicename"><code>struct ServiceName</code><a class="headerlink" href="#struct-servicename" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-572-1"><a id="__codelineno-572-1" name="__codelineno-572-1" href="#__codelineno-572-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ServiceName</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-576-1"><a id="__codelineno-576-1" name="__codelineno-576-1" href="#__codelineno-576-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ServiceName</span>
 </span></code></pre></div>
 <p>The name every log line is attributed to.</p>
 <p>A separate type because it is the field a collector groups by, so an empty or whitespace one
 makes every line from this deployment unattributable.</p>
-<h4 id="methods_88">Methods<a class="headerlink" href="#methods_88" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-573-1"><a id="__codelineno-573-1" name="__codelineno-573-1" href="#__codelineno-573-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
+<h4 id="methods_89">Methods<a class="headerlink" href="#methods_89" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-577-1"><a id="__codelineno-577-1" name="__codelineno-577-1" href="#__codelineno-577-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">as_str</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-574-1"><a id="__codelineno-574-1" name="__codelineno-574-1" href="#__codelineno-574-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidServiceName</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-578-1"><a id="__codelineno-578-1" name="__codelineno-578-1" href="#__codelineno-578-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="n">raw</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="p">,</span><span class="w"> </span><span class="n">InvalidServiceName</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>Reads a service name.</p>
 <p>Narrow on purpose: a name with a space or a quote in it has to be escaped by every
 consumer, and the one that forgets produces a log line that does not parse.</p>
-<h4 id="implements_160">Implements<a class="headerlink" href="#implements_160" title="Permanent link">&para;</a></h4>
+<h4 id="implements_162">Implements<a class="headerlink" href="#implements_162" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="enum-invalidservicename"><code>enum InvalidServiceName</code><a class="headerlink" href="#enum-invalidservicename" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-575-1"><a id="__codelineno-575-1" name="__codelineno-575-1" href="#__codelineno-575-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidServiceName</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-579-1"><a id="__codelineno-579-1" name="__codelineno-579-1" href="#__codelineno-579-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InvalidServiceName</span>
 </span></code></pre></div>
 <p>Why a string is not a service name.</p>
-<h4 id="variants_73">Variants<a class="headerlink" href="#variants_73" title="Permanent link">&para;</a></h4>
+<h4 id="variants_74">Variants<a class="headerlink" href="#variants_74" title="Permanent link">&para;</a></h4>
 <ul>
 <li><code>Empty</code></li>
 <li><code>NotAnIdentifier</code></li>
 <li><code>TooLong</code> - Longer than <code>ServiceName::MAX_LENGTH</code>. The name is the field a collector groups by and it appears on every log line, so an unbounded one is both an availability surface and a log line an operator has to read on every record.</li>
 </ul>
-<h4 id="implements_161">Implements<a class="headerlink" href="#implements_161" title="Permanent link">&para;</a></h4>
+<h4 id="implements_163">Implements<a class="headerlink" href="#implements_163" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Display</code>, <code>Eq</code>, <code>Error</code>, <code>PartialEq</code></p>
 <h3 id="struct-telemetrysettings"><code>struct TelemetrySettings</code><a class="headerlink" href="#struct-telemetrysettings" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-576-1"><a id="__codelineno-576-1" name="__codelineno-576-1" href="#__codelineno-576-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">TelemetrySettings</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-580-1"><a id="__codelineno-580-1" name="__codelineno-580-1" href="#__codelineno-580-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">TelemetrySettings</span>
 </span></code></pre></div>
 <p>Everything about the log.</p>
-<h4 id="methods_89">Methods<a class="headerlink" href="#methods_89" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-577-1"><a id="__codelineno-577-1" name="__codelineno-577-1" href="#__codelineno-577-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">filter</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">LogFilter</span>
+<h4 id="methods_90">Methods<a class="headerlink" href="#methods_90" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-581-1"><a id="__codelineno-581-1" name="__codelineno-581-1" href="#__codelineno-581-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">filter</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">LogFilter</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-578-1"><a id="__codelineno-578-1" name="__codelineno-578-1" href="#__codelineno-578-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">format</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">LogFormat</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-582-1"><a id="__codelineno-582-1" name="__codelineno-582-1" href="#__codelineno-582-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">format</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">LogFormat</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-579-1"><a id="__codelineno-579-1" name="__codelineno-579-1" href="#__codelineno-579-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">format_was_explicit</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-583-1"><a id="__codelineno-583-1" name="__codelineno-583-1" href="#__codelineno-583-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">format_was_explicit</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-580-1"><a id="__codelineno-580-1" name="__codelineno-580-1" href="#__codelineno-580-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">service_name</span><span class="p">:</span><span class="w"> </span><span class="nc">ServiceName</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">LogFilter</span><span class="p">,</span><span class="w"> </span><span class="n">format</span><span class="p">:</span><span class="w"> </span><span class="nc">LogFormat</span><span class="p">,</span><span class="w"> </span><span class="n">format_was_explicit</span><span class="p">:</span><span class="w"> </span><span class="kt">bool</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-584-1"><a id="__codelineno-584-1" name="__codelineno-584-1" href="#__codelineno-584-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">service_name</span><span class="p">:</span><span class="w"> </span><span class="nc">ServiceName</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">LogFilter</span><span class="p">,</span><span class="w"> </span><span class="n">format</span><span class="p">:</span><span class="w"> </span><span class="nc">LogFormat</span><span class="p">,</span><span class="w"> </span><span class="n">format_was_explicit</span><span class="p">:</span><span class="w"> </span><span class="kt">bool</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-581-1"><a id="__codelineno-581-1" name="__codelineno-581-1" href="#__codelineno-581-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">service_name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ServiceName</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-585-1"><a id="__codelineno-585-1" name="__codelineno-585-1" href="#__codelineno-585-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">service_name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ServiceName</span>
 </span></code></pre></div>
-<h4 id="implements_162">Implements<a class="headerlink" href="#implements_162" title="Permanent link">&para;</a></h4>
+<h4 id="implements_164">Implements<a class="headerlink" href="#implements_164" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h2 id="module-tools">Module <code>tools</code><a class="headerlink" href="#module-tools" title="Permanent link">&para;</a></h2>
 <p>The tool surface's own settings: which of the capabilities beside the certified one this
@@ -8873,37 +8905,37 @@ one's own key would arrive, per tool, off by default: there is deliberately no g
 because a tool this deployment never turns on should never be a line item in an operator's
 decision about a different one.</p>
 <h3 id="struct-toolssettings"><code>struct ToolsSettings</code><a class="headerlink" href="#struct-toolssettings" title="Permanent link">&para;</a></h3>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-582-1"><a id="__codelineno-582-1" name="__codelineno-582-1" href="#__codelineno-582-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ToolsSettings</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-586-1"><a id="__codelineno-586-1" name="__codelineno-586-1" href="#__codelineno-586-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ToolsSettings</span>
 </span></code></pre></div>
 <p>What this deployment turned on beside the certified tool.</p>
 <p>Which combinations are wrong - an enabled tool with no <code>tools.run_sql.sources</code> key,
 <code>tools.run_sql.enabled</code> against <code>security.identity</code> - are checked in <code>Settings::refusals</code>, and
 whether a listed alias names an opened source that accepts a raw statement is checked by the
 composition root, which holds the opened adapters.</p>
-<h4 id="methods_90">Methods<a class="headerlink" href="#methods_90" title="Permanent link">&para;</a></h4>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-583-1"><a id="__codelineno-583-1" name="__codelineno-583-1" href="#__codelineno-583-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">run_sql_enabled</span><span class="p">:</span><span class="w"> </span><span class="kt">bool</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<h4 id="methods_91">Methods<a class="headerlink" href="#methods_91" title="Permanent link">&para;</a></h4>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-587-1"><a id="__codelineno-587-1" name="__codelineno-587-1" href="#__codelineno-587-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">run_sql_enabled</span><span class="p">:</span><span class="w"> </span><span class="kt">bool</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-584-1"><a id="__codelineno-584-1" name="__codelineno-584-1" href="#__codelineno-584-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_enabled</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-588-1"><a id="__codelineno-588-1" name="__codelineno-588-1" href="#__codelineno-588-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_enabled</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
 </span></code></pre></div>
 <p>Whether the architecture decision's raw SQL tool is turned on. Off unless an operator wrote
 <code>tools.run_sql.enabled: true</code>.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-585-1"><a id="__codelineno-585-1" name="__codelineno-585-1" href="#__codelineno-585-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_federation_allowed</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-589-1"><a id="__codelineno-589-1" name="__codelineno-589-1" href="#__codelineno-589-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_federation_allowed</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
 </span></code></pre></div>
 <p>Whether one raw statement may name tables in more than one source. Off unless an operator
 wrote <code>tools.run_sql.federation_allowed: true</code>, and a build without the <code>sql</code> feature refuses
 <code>true</code> at startup.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-586-1"><a id="__codelineno-586-1" name="__codelineno-586-1" href="#__codelineno-586-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_listed</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">RunSqlSources</span><span class="o">&gt;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-590-1"><a id="__codelineno-590-1" name="__codelineno-590-1" href="#__codelineno-590-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_listed</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;&amp;</span><span class="n">RunSqlSources</span><span class="o">&gt;</span>
 </span></code></pre></div>
 <p>The parsed <code>tools.run_sql.sources</code> list, or <code>None</code> where the key is absent.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-587-1"><a id="__codelineno-587-1" name="__codelineno-587-1" href="#__codelineno-587-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_sources</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">SourceName</span><span class="p">]</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-591-1"><a id="__codelineno-591-1" name="__codelineno-591-1" href="#__codelineno-591-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">run_sql_sources</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="n">SourceName</span><span class="p">]</span>
 </span></code></pre></div>
 <p>The source aliases <code>tools.run_sql.sources</code> lists, in the order written. Empty only where the
 key is absent, and an enabled tool without it does not start.</p>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-588-1"><a id="__codelineno-588-1" name="__codelineno-588-1" href="#__codelineno-588-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_federation_allowed</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">allowed</span><span class="p">:</span><span class="w"> </span><span class="kt">bool</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-592-1"><a id="__codelineno-592-1" name="__codelineno-592-1" href="#__codelineno-592-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_federation_allowed</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">allowed</span><span class="p">:</span><span class="w"> </span><span class="kt">bool</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-589-1"><a id="__codelineno-589-1" name="__codelineno-589-1" href="#__codelineno-589-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_sources</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">sources</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">RunSqlSources</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-593-1"><a id="__codelineno-593-1" name="__codelineno-593-1" href="#__codelineno-593-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_sources</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">sources</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">RunSqlSources</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
-<h4 id="implements_163">Implements<a class="headerlink" href="#implements_163" title="Permanent link">&para;</a></h4>
+<h4 id="implements_165">Implements<a class="headerlink" href="#implements_165" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
 <h3 id="use-invalidrunsqlsources"><code>use InvalidRunSqlSources</code><a class="headerlink" href="#use-invalidrunsqlsources" title="Permanent link">&para;</a></h3>
 <h3 id="use-runsqlsources"><code>use RunSqlSources</code><a class="headerlink" href="#use-runsqlsources" title="Permanent link">&para;</a></h3>
