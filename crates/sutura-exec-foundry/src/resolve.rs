@@ -1,8 +1,11 @@
 //! Which name a statement gives each table: the RID the directory resolves an API name to, after the
 //! exclusions are checked on both.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
 use sutura_domain::identity::Secret;
-use sutura_domain::model::{ObjectTypeExclusions, QualifiedTable, ResourceId};
+use sutura_domain::model::{ObjectTypeExclusions, QualifiedTable, ResourceId, TableName};
 use sutura_domain::plan::Executable;
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_sql::ObjectReferences;
@@ -37,11 +40,38 @@ pub(crate) fn excluded<'a>(
         .collect()
 }
 
+/// The object type a table names: its RID when written as one, else its API name.
+type Object<'a> = (Option<&'a ResourceId>, Option<String>);
+
+/// Refuses two tables that share a local name yet name different object types, by API name or RID: a
+/// statement renders one RID per local name. Read off the plan alone, so the refusal is the same
+/// whatever a read has or has not listed.
+fn one_object_per_local_name<E>(tables: &[&QualifiedTable]) -> Result<(), FoundryError<E>>
+where
+    E: std::error::Error + 'static,
+{
+    let mut objects: BTreeMap<&TableName, Object<'_>> = BTreeMap::new();
+    for &table in tables {
+        let object = (table.resource_id(), api_name(table));
+        match objects.entry(table.name()) {
+            Entry::Occupied(held) if *held.get() != object => {
+                return Err(FoundryError::SharedLocalName {
+                    table: table.name().clone(),
+                });
+            }
+            Entry::Occupied(_) => {}
+            Entry::Vacant(slot) => {
+                slot.insert(object);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The RID each of `tables` named by API name is queried by, read through `directory`'s `whose` map
 /// under `token`. A table the exclusions leave out - by API name, or by a RID a read listed as
 /// excluded - is refused, as is one whose API name resolves to nothing usable. A refusal names the
-/// table as the catalog does, never the API name or the RID. Two tables that share a local name
-/// but resolve to different object types are refused, as a statement renders one RID per name.
+/// table as the catalog does, never the API name or the RID.
 pub(crate) fn references<E>(
     directory: Option<&Directory>,
     exclusions: &ObjectTypeExclusions,
@@ -53,6 +83,7 @@ pub(crate) fn references<E>(
 where
     E: std::error::Error + 'static,
 {
+    one_object_per_local_name(tables)?;
     let mut references = ObjectReferences::default();
     let named: Vec<(&QualifiedTable, String)> = tables
         .iter()
@@ -88,9 +119,6 @@ where
         let table_name = || table.name().clone();
         match lookup.resolved(&api_name) {
             Resolution::Id(id) => {
-                if references.get(table.name()).is_some_and(|held| *held != id) {
-                    return Err(FoundryError::SharedLocalName { table: table_name() });
-                }
                 references.insert(table.name().clone(), id);
                 resolved.push(api_name);
             }

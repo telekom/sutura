@@ -1,0 +1,12 @@
+diff --git a/crates/sutura-exec-foundry/src/resolve.rs b/crates/sutura-exec-foundry/src/resolve.rs
+--- a/crates/sutura-exec-foundry/src/resolve.rs
++++ b/crates/sutura-exec-foundry/src/resolve.rs
+@@ -51,7 +51,7 @@
+     for &table in tables {
+         let object = (table.resource_id(), api_name(table));
+         match objects.entry(table.name()) {
+-            Entry::Occupied(held) if *held.get() != object => {
++            Entry::Occupied(held) if *held.get() != object || true => {
+                 return Err(FoundryError::SharedLocalName {
+                     table: table.name().clone(),
+                 });
