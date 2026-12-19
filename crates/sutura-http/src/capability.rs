@@ -176,6 +176,49 @@ pub fn governed() -> [GovernedRoute; 6] {
     ]
 }
 
+/// One governed route: its path under [`API_V1_PREFIX`], the one method it answers and what it is.
+struct Row {
+    method: Method,
+    path: &'static str,
+    capability: Capability,
+}
+
+/// What [`capability_of`] reads, so a lookup allocates nothing. Limit: [`governed`] is a second
+/// statement of the same six rows, kept equal to this one by the `capability_of` walk in
+/// `harness::capability_walk`, not by construction.
+static ROUTES: [Row; 6] = [
+    Row {
+        method: Method::GET,
+        path: base_paths::CATALOG,
+        capability: Capability::DescribeCatalog,
+    },
+    Row {
+        method: Method::POST,
+        path: base_paths::CATALOG_SEARCH,
+        capability: Capability::SearchCatalog,
+    },
+    Row {
+        method: Method::GET,
+        path: base_paths::CATALOG_STATUS,
+        capability: Capability::DescribeCatalogStatus,
+    },
+    Row {
+        method: Method::GET,
+        path: base_paths::CATALOG_STATUS_DETAIL,
+        capability: Capability::DescribeCatalogStatusDetail,
+    },
+    Row {
+        method: Method::POST,
+        path: base_paths::QUERY,
+        capability: Capability::AskMetric,
+    },
+    Row {
+        method: Method::POST,
+        path: base_paths::RUN_SQL,
+        capability: Capability::RunSql,
+    },
+];
+
 /// The capability a route is, or `None` if this crate does not govern it.
 ///
 /// `None` is what `crate::router::assemble` refuses over. At request time it cannot happen - the
@@ -183,10 +226,11 @@ pub fn governed() -> [GovernedRoute; 6] {
 /// - and the layer still refuses rather than passing, because "cannot happen" is not a control.
 #[must_use]
 pub fn capability_of(method: &Method, route: &str) -> Option<Capability> {
-    governed()
-        .into_iter()
-        .find(|governed| governed.method == method && governed.route == route)
-        .map(|governed| governed.capability)
+    let path = route.strip_prefix(API_V1_PREFIX)?;
+    ROUTES
+        .iter()
+        .find(|row| row.method == method && row.path == path)
+        .map(|row| row.capability)
 }
 
 /// What a caller `Asked` names may do.

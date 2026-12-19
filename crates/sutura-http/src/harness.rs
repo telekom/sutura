@@ -83,6 +83,10 @@ mod grpc_timeout;
 #[cfg(test)]
 mod grpc_timeout_boundaries;
 
+/// `capability_of` reads a static table and agrees with the `governed` rows it replaced.
+#[cfg(test)]
+mod capability_walk;
+
 /// A `400` detail does not echo an unrecognised key or tag value of any shape.
 #[cfg(test)]
 mod reflected_keys;
