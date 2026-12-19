@@ -652,6 +652,7 @@ where
             | FoundryError::UnknownObjectType { .. }
             | FoundryError::NoResourceId { .. }
             | FoundryError::ExcludedObjectType { .. }
+            | FoundryError::SharedLocalName { .. }
             | FoundryError::StaleObjectType { .. }
             | FoundryError::Directory { .. }
             | FoundryError::UnsupportedPlan => false,

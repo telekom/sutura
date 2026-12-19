@@ -40,7 +40,8 @@ pub(crate) fn excluded<'a>(
 /// The RID each of `tables` named by API name is queried by, read through `directory`'s `whose` map
 /// under `token`. A table the exclusions leave out - by API name, or by a RID a read listed as
 /// excluded - is refused, as is one whose API name resolves to nothing usable. A refusal names the
-/// table as the catalog does, never the API name or the RID.
+/// table as the catalog does, never the API name or the RID. Two tables that share a local name
+/// but resolve to different object types are refused, as a statement renders one RID per name.
 pub(crate) fn references<E>(
     directory: Option<&Directory>,
     exclusions: &ObjectTypeExclusions,
@@ -87,6 +88,9 @@ where
         let table_name = || table.name().clone();
         match lookup.resolved(&api_name) {
             Resolution::Id(id) => {
+                if references.get(table.name()).is_some_and(|held| *held != id) {
+                    return Err(FoundryError::SharedLocalName { table: table_name() });
+                }
                 references.insert(table.name().clone(), id);
                 resolved.push(api_name);
             }
