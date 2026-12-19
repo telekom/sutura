@@ -7,10 +7,8 @@
 //! 2. what `test-infra/README.md`'s table says the environment carries;
 //! 3. what a workflow reads as `vars.SUTURA_BQ_*`, `secrets.SVC_*` or `secrets.SUTURA_BQ_*`.
 //!
-//! `crate::venues::acceptance` reads (3) for the properties that matter at the seam - the fork
-//! rule, the credential write and removal, an emptiness guard per value, and what may reach a
-//! public log. What nothing read is whether a value the job is pointed at is one the environment
-//! can be MADE to carry.
+//! What nothing read is whether a value the job is pointed at is one the environment can be MADE
+//! to carry.
 //!
 //! **The instance, measured on 2026-09-05:** the sync script pushes ten `vars` and the README's
 //! table listed five, three commits after the other five were added. So a reader of the table
@@ -242,9 +240,8 @@ fn referenced(text: &str, kind: &str, prefixes: &[&str]) -> BTreeSet<String> {
 /// Every workflow, concatenated, and one sentence per file that could not be read.
 ///
 /// What is asked of the text is which NAMES appear, so which file each is in adds nothing a reader
-/// needs - and `crate::venues::acceptance` is what reads the job's shape. **What a reader does need
-/// is which file was not read at all**, because the answer this scan gives is over the tree and a
-/// dropped file makes it over a subset.
+/// needs. **What a reader does need is which file was not read at all**, because the answer this
+/// scan gives is over the tree and a dropped file makes it over a subset.
 ///
 /// The read used to be a second loop over a plain `Vec<String>` the transitional door handed
 /// back - a narrowing written there had nothing to notice. [`repo::Census::inspect`] performs the
