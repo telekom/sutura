@@ -18,8 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: release
-    permissions:
-      contents: write
     steps:
       - name: Refuse to run outside main
         env:
@@ -61,7 +59,9 @@ jobs:
         id: next
         run: |
           set -eu
-          next_raw="$(nix run .#git-cliff -- --bumped-version 2>/dev/null || true)"
+          # git-cliff prints the current version and exits 0 when there is nothing to bump, so a
+          # failure here is a tool or config error and must fail the step, not read as no release.
+          next_raw="$(nix run .#git-cliff -- --bumped-version)"
           # `--exclude`: `release-performance.yml` tags `v<version>-performance` on a released
           # commit, and `v[0-9]*` matches it too. Measured on a scratch repository: an annotated
           # one wins an unmatched describe over the release's own tag, and loses with the exclude.
@@ -72,7 +72,11 @@ jobs:
           prev="v${prev_raw#v}"
           echo "previous: ${prev_raw:-none}"
           echo "next:     ${next_raw:-none}"
-          if [ -z "$next_raw" ] || [ "$next" = "$prev" ]; then
+          if [ -z "$next_raw" ]; then
+            echo "::error::git-cliff printed no next version"
+            exit 1
+          fi
+          if [ "$next" = "$prev" ]; then
             echo "no version change: nothing to release"
             echo "release=false" >> "$GITHUB_OUTPUT"
           else

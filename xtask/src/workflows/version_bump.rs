@@ -34,6 +34,14 @@
 //!      two breaking-change rules. First match wins, so with the skip first a breaking commit
 //!      that names a record is filed under its type and loses the "Breaking changes" heading.
 //!
+//! And two about what a failed release must not look like:
+//!
+//!   8. no line that runs `git-cliff --bumped-version` ends in `|| true` or discards stderr -
+//!      either turns a tool or config failure into an empty version, which the step then reads
+//!      as "no release" under a green run;
+//!   9. the `bump` job grants no `contents: write`. Every write uses the release App's token, so
+//!      the workflow's `contents: read` is all `GITHUB_TOKEN` needs for the fetch.
+//!
 //! Reads the job's raw lines through [`super::step::job`] rather than a YAML parser, for the
 //! reason every other `xtask` workflow gate does: no dependency, and the shapes this one
 //! workflow writes are simple enough for a line scan to hold. **What this does not reach:** a
@@ -42,7 +50,9 @@
 //! missing property, not the shape of what is missing. A line that is wholly a comment is
 //! dropped before any rule reads the job, because it runs nothing - `947bb315d` counted one, so
 //! commenting out both `dprint` commands, the fuzz update or the hygiene run stayed green. A
-//! marker inside a string, or after code on the same line, still counts.
+//! marker inside a string, or after code on the same line, still counts. Rule 8 reads one line, so
+//! a command continued over several lines with `\` is not reached; rule 9 reads the block form
+//! `contents: write` only, not `write-all` or a flow-style `permissions: { ... }`.
 
 use std::path::Path;
 
@@ -66,6 +76,10 @@ const HYGIENE_MARKERS: [&str; 2] = ["xtask -- hygiene", "xtask hygiene"];
 const DESCRIBE_MARKER: &str = "git describe";
 const PERFORMANCE_EXCLUDE: &str = "--exclude 'v*-performance'";
 const CLIFF: &str = "cliff.toml";
+const BUMPED_VERSION_MARKER: &str = "--bumped-version";
+/// What makes a failed `--bumped-version` look like an empty answer.
+const SWALLOWED_FAILURE_MARKERS: [&str; 2] = ["|| true", "2>/dev/null"];
+const CONTENTS_WRITE: &str = "contents: write";
 /// The `commit_parsers` line that skips a commit naming a decision record carries this path.
 const RECORD_SKIP_MARKER: &str = "docs/adr/";
 /// The group both breaking-change `commit_parsers` lines file a commit under.
@@ -73,7 +87,7 @@ const BREAKING_GROUP: &str = "Breaking changes";
 /// The exact line, so a widened pattern is a diff this rule refuses rather than a reading of it.
 const TAG_PATTERN: &str = r#"tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$""#;
 
-/// Rules 1-5, over one job's lines. Empty is a pass.
+/// Rules 1-5, 8 and 9, over one job's lines. Empty is a pass.
 pub(crate) fn check(workflow: &str) -> Vec<String> {
     let Some(job) = step::job(workflow, JOB) else {
         return vec![format!(
@@ -148,6 +162,22 @@ pub(crate) fn check(workflow: &str) -> Vec<String> {
         ));
     }
 
+    if let Some(line) = job
+        .iter()
+        .find(|line| line.contains(BUMPED_VERSION_MARKER) && SWALLOWED_FAILURE_MARKERS.iter().any(|m| line.contains(m)))
+    {
+        problems.push(format!(
+            "{WORKFLOW}: `{BUMPED_VERSION_MARKER}` is run with its failure swallowed (`{}`) - a tool or config error reads as no release under a green run",
+            line.trim()
+        ));
+    }
+
+    if job.iter().any(|line| line.trim() == CONTENTS_WRITE) {
+        problems.push(format!(
+            "{WORKFLOW}: the `{JOB}` job grants `{CONTENTS_WRITE}` - every write uses the release App's token, so `GITHUB_TOKEN` needs only the workflow's `contents: read`"
+        ));
+    }
+
     problems
 }
 
@@ -183,7 +213,7 @@ fn run_over(root: Option<&Path>) -> Verdict {
         return Verdict::Fail;
     };
     let Ok(workflow) = std::fs::read_to_string(root.join(WORKFLOW)) else {
-        eprintln!("xtask check-version-bump: {WORKFLOW} is unreadable - none of the seven rules could be checked");
+        eprintln!("xtask check-version-bump: {WORKFLOW} is unreadable - none of the nine rules could be checked");
         return Verdict::Fail;
     };
     let Ok(cliff) = std::fs::read_to_string(root.join(CLIFF)) else {
@@ -193,7 +223,7 @@ fn run_over(root: Option<&Path>) -> Verdict {
     let mut problems = check(&workflow);
     problems.extend(cliff_problems(&cliff));
     if problems.is_empty() {
-        println!("xtask check-version-bump: ok - {WORKFLOW}'s `{JOB}` job keeps all seven properties");
+        println!("xtask check-version-bump: ok - {WORKFLOW}'s `{JOB}` job keeps all nine properties");
         return Verdict::Pass;
     }
     eprintln!("xtask check-version-bump: {} problem(s)", problems.len());
