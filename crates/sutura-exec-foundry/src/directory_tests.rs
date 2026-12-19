@@ -20,6 +20,8 @@ use super::{
 #[cfg(test)]
 mod one_object_named_twice_tests;
 #[cfg(test)]
+mod rid_beside_api_name_tests;
+#[cfg(test)]
 mod rid_lookup_tests;
 #[cfg(test)]
 mod shared_local_name_tests;
