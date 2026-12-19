@@ -189,7 +189,10 @@ impl Behaviour {
     ///   `matches!` and a wildcard would have handed a default to;
     /// * a variant DELETED from `EVERY` shifts every later one, and the assertion below walks
     ///   `EVERY` requiring `EVERY[i].index() == i` - so the review's mutation is a compile error
-    ///   rather than a smaller green run.
+    ///   rather than a smaller green run. **Limit: not the LAST one.** Nothing follows it to shift,
+    ///   so `EVERY` without [`Self::Leg`] still passes the walk, and so does a new variant left
+    ///   out of `EVERY` at the end; no exhaustive match can count its own arms. Those two are
+    ///   caught at run time by [`census`], which compares the binding's emitted list with `EVERY`.
     ///
     /// Deleting the arm as well does not escape it: the variant still exists, so this match is
     /// non-exhaustive. Deleting the VARIANT then breaks [`Self::as_str`] and the macro's own entry
@@ -222,7 +225,8 @@ impl Behaviour {
 
 // **[`Behaviour::EVERY`] and [`Behaviour::index`] are torn apart here unless they agree**, at
 // compile time, in a `const` block - so a behaviour cannot leave the pack the way a review measured
-// it leaving: every emitted test passing with every census green at one fewer behaviour.
+// it leaving: every emitted test passing with every census green at one fewer behaviour. The walk
+// cannot see the last element leave, because nothing after it shifts; [`census`] is what does.
 //
 // The indexing is deliberate and is not the lint's usual hazard: in a `const` block an
 // out-of-range index is a BUILD failure, not a panic somebody meets at run time.
