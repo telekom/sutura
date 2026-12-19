@@ -33,6 +33,7 @@
 
 use axum::extract::rejection::JsonRejection;
 use axum::response::{IntoResponse, Response};
+use sutura_domain::model::MAX_IDENTIFIER_LEN;
 
 /// A sentence about the caller's own request, and never anything else.
 ///
@@ -126,20 +127,26 @@ pub(crate) fn rejected_query(rejection: &axum::extract::rejection::QueryRejectio
     }
 }
 
-/// What a `400` says when it cannot name the offending key or tag value safely.
-const UNRECOGNIZED: &str = "the body names a field or value this route does not read";
+/// What a `400` says in place of an unrecognised key or tag value it does not name.
+const UNRECOGNIZED: &str = "the request names a field or value this route does not read";
 
-/// The text itself when it names an unrecognised key or tag value that is an identifier, one fixed
-/// sentence when it names one that is not or whose key cannot be told apart from what follows it.
+const FIELD_MARKER: &str = "unknown field `";
+const VARIANT_MARKER: &str = "unknown variant `";
+
+/// What serde writes right after the offending text: the expected list, or that there is none.
+const ANCHORS: [&str; 3] = ["`, expected ", "`, there are no fields", "`, there are no variants"];
+
+/// The text itself when it names an unrecognised key or tag value that is identifier-shaped, one fixed
+/// sentence when the one it names is not, or when it cannot be read.
 ///
 /// `deny_unknown_fields` and an internally tagged enum name the offending text, and that text is
-/// caller-chosen: only a well-formed identifier may be rendered. The key is read between the first
-/// marker and the LAST closing anchor serde writes after it, so a key that itself holds a backtick or
-/// an anchor reads as one non-identifier key. `serde_path_to_error` also renders the key as a path
-/// prefix, which this reaches by replacing the whole text rather than editing it.
+/// caller-chosen, so only an identifier-shaped one is rendered. The key is read between the first
+/// marker and the LAST of the [`ANCHORS`], so caller text that contains an anchor is read as part of a
+/// non-identifier key, as long as serde's own anchor comes after it. `serde_path_to_error` also renders
+/// the key as a path prefix, which this reaches by replacing the whole text rather than editing it.
 ///
-/// Limit: only these two serde sentences are read. Another rejection that quotes a caller value
-/// (a wrong type) is passed through as it is.
+/// Limit: only the two markers are read, and a text with a marker and none of the anchors gets the
+/// fixed sentence. Another rejection that quotes a caller value (a wrong type) is passed through.
 fn redact_unrecognized_field(text: String) -> String {
     if !(text.contains(FIELD_MARKER) || text.contains(VARIANT_MARKER)) {
         return text;
@@ -150,33 +157,31 @@ fn redact_unrecognized_field(text: String) -> String {
     }
 }
 
-const FIELD_MARKER: &str = "unknown field `";
-const VARIANT_MARKER: &str = "unknown variant `";
-
-/// The text between the first marker and the last anchor serde writes after the offending key.
+/// The text between the first marker and the last anchor.
 fn unrecognized_key(text: &str) -> Option<&str> {
     let rest = [FIELD_MARKER, VARIANT_MARKER]
         .into_iter()
         .filter_map(|marker| text.split_once(marker))
         .min_by_key(|(before, _)| before.len())?
         .1;
-    ["`, expected ", "`, there are no fields"]
+    ANCHORS
         .into_iter()
         .filter_map(|anchor| rest.rsplit_once(anchor))
         .max_by_key(|(key, _)| key.len())
         .map(|(key, _)| key)
 }
 
-/// Whether a key is a safe identifier to render.
+/// Whether a key is a plain identifier of at most [`MAX_IDENTIFIER_LEN`] bytes, which is safe to render.
 ///
-/// `[A-Za-z_][A-Za-z0-9_]*` - the grammar `sutura_domain`'s identifier parse admits - so a
-/// rendered key is a name a question could have used, never arbitrary caller text.
+/// `[A-Za-z_][A-Za-z0-9_]*` and the length cap `sutura_domain`'s names share, without the hyphen some
+/// of them admit.
 fn is_identifier(key: &str) -> bool {
     let mut chars = key.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_alphabetic() || first == '_' => chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
-        _ => false,
-    }
+    key.len() <= MAX_IDENTIFIER_LEN
+        && match chars.next() {
+            Some(first) if first.is_ascii_alphabetic() || first == '_' => chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            _ => false,
+        }
 }
 
 /// Why a request's `Sutura-Bill-To` header was not used. No variant echoes the value.

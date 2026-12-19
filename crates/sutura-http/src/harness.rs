@@ -87,7 +87,7 @@ mod grpc_timeout_boundaries;
 #[cfg(test)]
 mod capability_walk;
 
-/// A `400` detail does not echo an unrecognised key or tag value of any shape.
+/// A `400` detail names an unrecognised key or tag value only when it is identifier-shaped.
 #[cfg(test)]
 mod reflected_keys;
 
