@@ -150,9 +150,6 @@ all are descriptive. A glossary entry may mean a declared model or one of its co
 that model or column, whether or not `prompt.list_physical_schema` is on. The model's audience
 decides who sees it.
 
-**Nothing about identity.** There is none. The bearer token authenticates the *deployment*, not the
-caller - see [Serving over HTTP](serving.md).
-
 ## Configuration
 
 There are four keys. They sit in the same layered tree as every other key: embedded defaults, then
