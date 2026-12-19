@@ -140,10 +140,8 @@ markdown_extensions:
 #
 # `exclude_docs` removes a page from the build entirely - not rendered, not searchable, not a
 # link target - which is the difference between it and `not_in_nav`, where the page is still
-# published and merely unlisted. The implementation plans are the case it exists for: they argue
-# why the steps went in the order they did, which is worth keeping and is not what a reader of
-# this site came for. Two and a half thousand lines of it beside three hundred lines of getting
-# started is why a first-time reader could not tell which page was addressed to them.
+# published and merely unlisted. The implementation-plan page is the case it exists for: it argues
+# why the steps went in the order they did, which is not what a reader of this site came for.
 #
 # They stay under `docs/` rather than moving out of it so that every path citation in the
 # repository - ADRs, doc comments, `xtask`'s own gates, the `docs/**` globs `check-guidance`
@@ -175,16 +173,12 @@ markdown_extensions:
 # number.
 exclude_docs: |
   /adr/
-  implementation-plan.md
-  implementation-plan-bigquery.md
   implementation-plan-identity-and-services.md
   crap.md
   how-a-join-key-is-compared.md
-  what-a-bpmn-file-actually-carries.md
   what-a-data-contract-can-carry.md
   what-an-openapi-catalog-can-carry.md
   what-foundry-can-carry.md
-  what-an-rdf-graph-can-carry.md
   what-okf-can-carry.md
   what-openmetadata-can-carry.md
   where-identity-is-proven.md

@@ -1,14 +1,9 @@
 # Identity, services and the operational work
 
-The second half of [the implementation plan](implementation-plan.md), and one document with it: the
-stack table lives there and stays the only owner of a step number, the ordering decisions are stated
-there, and this page carries the branch sections for rows 12 to 14 and 17 to 24 - BigQuery's two
-steps are on [their own page](implementation-plan-bigquery.md) - plus the work that is deferred
-rather than scheduled, and what is out of scope entirely.
+This page holds the branch sections for rows 12 to 14 and 17 to 24 of the implementation stack, the work that is
+deferred rather than scheduled, and what is out of scope. The other implementation-plan pages are deleted.
 
-Split from that page because the two together crossed the 1000-line limit `cargo xtask max-lines`
-enforces. The seam is the stack's own phase boundary: everything on the other page needs no live
-service and no identity decision, and everything here needs one or both.
+The `check-gate-classification` gate reads the two gate tables under *The CI cost of a prose change*, so this page stays.
 
 ## The credential port
 

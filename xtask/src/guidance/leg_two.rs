@@ -10,9 +10,9 @@
 //! owns, and this one contributes the prose walk `guidance::run` already performs.
 //!
 //! **Measured, which is why it exists at all.** On this tree four surfaces said leg 2 was proven
-//! for `BigQuery` by a hosted run - `AGENTS.md`, `identity/SKILL.md` twice, and
-//! `docs/implementation-plan.md` - describing an exchange and a workload-identity pool the ADBC
-//! adoption deleted. `check-guidance` printed `ok` over all four. A planted bad path in a skill
+//! for `BigQuery` by a hosted run - `AGENTS.md`, `identity/SKILL.md` twice, and an
+//! implementation-plan page, since deleted - describing an exchange and a workload-identity pool
+//! the ADBC adoption deleted. `check-guidance` printed `ok` over all four. A planted bad path in a skill
 //! file reddens the same gate on the same tree, so the gate was armed and this claim was simply
 //! outside every rule it had.
 //!

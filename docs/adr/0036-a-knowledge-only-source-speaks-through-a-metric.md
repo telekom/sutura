@@ -61,7 +61,7 @@ that can be matched **at load** - nothing server-side may match a harvested phra
 metric at request time, because there is no `PhraseNotDefined` and the agent states its own choice. A
 BPMN document element that carries, say, a business-rule prose attached to a column name would need the
 deployment's own model-to-metric map to be resolvable when the bundle is assembled. That is issue #154's
-step-2 spike (`spike/what-a-bpmn-file-actually-carries`), read field by field in ADR 0016's method.
+step-2 spike, read field by field in ADR 0016's method.
 
 Until that spike shows a load-matchable metric reference, **no crate is built for BPMN**, and #154 can
 close with this record - which is what 0016 did for a claim that did not survive. If the spike does find

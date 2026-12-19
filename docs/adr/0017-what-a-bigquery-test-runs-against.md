@@ -19,7 +19,7 @@ run consecutively in file order, and `cargo xtask check-guidance` holds that rat
 `xtask/src/guidance/pages.rs` is the rule and states what it does not reach, which is chronology and
 every cross-reference outside this page.
 
-`docs/implementation-plan-bigquery.md` gates its first BigQuery step on one decision, to be made
+The BigQuery implementation plan, since deleted, gated its first BigQuery step on one decision, to be made
 before the adapter is written: **what does a test run against?** There is no BigQuery in a container.
 The choice decides whether the step can claim *acceptance* at all or only *rendering*, and
 [0007](0007-federating-across-different-data-systems.md) already says plainly that `parse-checked` is

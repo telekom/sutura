@@ -291,7 +291,7 @@ just docs-deploy   # one version to gh-pages
 The site is mkdocs-material versioned by [mike](https://github.com/jimporter/mike), built with
 `--strict`, and every command goes through pixi's isolated `docs` environment. `nav` in `mkdocs.yml`
 is explicit rather than derived, so a new page needs an entry. A page that is deliberately not part
-of the site - the implementation plans are the case - is named in `exclude_docs` instead (`/adr/`
+of the site - the implementation plan is the case - is named in `exclude_docs` instead (`/adr/`
 keeps the decision records off the site). A published page does not link an excluded one, and does
 not name a path inside the decision-record directory or cite a decision record by its number.
 **This file is one of those published pages:** `docs/contributing.md` pulls it in with

@@ -7,8 +7,7 @@
 //! [`Capability::scope`], and [`every`] is a walk over `Capability::every()` with no second list to
 //! keep in step with it.
 //!
-//! That is the shape `docs/implementation-plan.md`'s `both_transports_describe_the_same_tools` asks
-//! for. It could not be a comparison between the two transports - `sutura-mcp` and `sutura-http`
+//! That is the shape `both_transports_describe_the_same_tools` asks for. It could not be a comparison between the two transports - `sutura-mcp` and `sutura-http`
 //! cannot see each other - so it is one source in the crate that owns the driving port, plus a test
 //! in each transport asserting it did not deviate from that source. Two tests, one source, and
 //! `tests::both_transports_describe_the_same_tools` is this crate's half.
