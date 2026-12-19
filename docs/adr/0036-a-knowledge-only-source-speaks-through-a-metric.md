@@ -70,7 +70,7 @@ string `revenue` is free text under a namespace with no declared meaning. Bindin
 binding the BPMN source never declared, and two deployments could bind one value to two different
 metrics.
 
-**No crate is built for BPMN**, and #154 closes with this record, which is what 0016 did for a claim
+**No crate is built for BPMN**, and #154 can close with this record, which is what 0016 did for a claim
 that did not survive. A deployment whose tooling emits its own extension property that names a metric
 would need its own declared mechanism before an adapter could read it without guessing. This
 repository builds none. The spike's page was deleted from `docs/`; the git history keeps the model
