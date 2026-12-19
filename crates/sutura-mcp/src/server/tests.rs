@@ -46,6 +46,8 @@ mod describe_model;
 #[cfg(test)]
 mod describe_names;
 #[cfg(test)]
+mod narrowing_deadline;
+#[cfg(test)]
 mod refresh;
 #[cfg(test)]
 mod search_cause;
