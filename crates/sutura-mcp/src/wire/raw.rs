@@ -170,22 +170,7 @@ impl RawContent {
                 ref executed_as,
             } => {
                 let mut out = String::new();
-                out.push_str(
-                    &columns
-                        .iter()
-                        .map(|label| super::escaped(label))
-                        .collect::<Vec<_>>()
-                        .join("\t"),
-                );
-                for row in rows {
-                    out.push('\n');
-                    out.push_str(
-                        &row.iter()
-                            .map(|cell| super::escaped(cell))
-                            .collect::<Vec<String>>()
-                            .join("\t"),
-                    );
-                }
+                super::push_table(&mut out, columns, rows);
                 // In the text half too, `Answer`'s reason: an agent reading only the text is the case
                 // it exists for.
                 for leg in executed_as {

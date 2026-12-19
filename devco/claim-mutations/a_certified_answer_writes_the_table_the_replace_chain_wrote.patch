@@ -1,0 +1,12 @@
+diff --git a/crates/sutura-mcp/src/wire.rs b/crates/sutura-mcp/src/wire.rs
+index 6ecfdf60c..e1da47501 100644
+--- a/crates/sutura-mcp/src/wire.rs
++++ b/crates/sutura-mcp/src/wire.rs
+@@ -430,7 +430,6 @@ fn push_escaped(out: &mut String, value: &str) {
+         match ch {
+             '\t' => out.push_str("\\t"),
+             '\n' => out.push_str("\\n"),
+-            '\r' => out.push_str("\\r"),
+             other => out.push(other),
+         }
+     }
