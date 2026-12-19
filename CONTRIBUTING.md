@@ -46,7 +46,7 @@ step people skip. `just` with no argument lists every task.
 enforce some gates before CI. `pre-commit` runs fmt, clippy, a check of the changed packages, and the structural, text
 and chart gates. `pre-push` runs the secret scan and the supply-chain gate. `commit-msg` checks the conventional-commit
 subject. CI runs every gate again, except the most expensive ones. The fuzzers run only on a release tag, or when
-someone starts them by hand.
+someone starts them by hand; a pull request that touches the fuzzed tree compiles the targets and runs none.
 
 Run `just setup` before your first commit, and again when an environment file changes. A hook that is not installed
 does not fire, and it gives no warning.
