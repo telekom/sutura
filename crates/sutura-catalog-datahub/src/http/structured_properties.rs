@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use sutura_domain::catalog::{StructuredProperty, StructuredPropertyName, StructuredPropertyPolicy};
 
+use super::harvest::is_shown_prose;
 use super::{Budget, HttpAspectReader, owner_profiles};
 
 const URN_PREFIX: &str = "urn:li:structuredProperty:";
@@ -162,7 +163,7 @@ fn harvest(entity: &Value, policy: &StructuredPropertyPolicy, definitions: &Defi
                 .into_iter()
                 .flatten()
                 .filter_map(text)
-                .filter(|value| !value.is_empty())
+                .filter(|value| !value.is_empty() && is_shown_prose(value))
                 .collect::<Vec<_>>();
             (!values.is_empty()).then_some((name, values))
         })

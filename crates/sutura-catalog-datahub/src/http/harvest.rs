@@ -21,6 +21,18 @@ pub(super) fn is_shown(text: &str) -> bool {
         .any(|character| character.is_control() || sutura_domain::model::is_hidden_character(character))
 }
 
+/// Prose that reaches the agent prompt: [`is_shown`] except that a whitespace control character
+/// (a newline, a tab) is kept, as a description keeps one.
+///
+/// Limit: the same table as [`is_shown`], so text needing `U+200C` or `U+200D`, or holding a
+/// `U+2028` or `U+2029` line separator, is refused, and an invisible code point outside the table
+/// is not.
+pub(super) fn is_shown_prose(text: &str) -> bool {
+    !text.chars().any(|character| {
+        (character.is_control() && !character.is_whitespace()) || sutura_domain::model::is_hidden_character(character)
+    })
+}
+
 /// Splits a `dataset` URN (`urn:li:dataset:(urn:li:dataPlatform:<platform>,<name>,<ENV>)`) into its
 /// platform and name segments. Mirrors [`DatasetUrn::parse`]'s own validation exactly - a platform
 /// prefix, a non-empty name, and a third (environment) segment present - so a urn this accepts is
