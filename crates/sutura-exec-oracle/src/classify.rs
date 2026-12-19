@@ -14,8 +14,8 @@ pub(crate) fn deadline_exceeded(error: &OracleError) -> bool {
 }
 
 /// `ORA-01031` (insufficient privileges) or `ORA-01456` (a write in a read-only transaction) from
-/// the server. [`OracleError::RawNotQuery`] is not one: this adapter refuses that text before any
-/// statement reaches the server.
+/// the server. [`OracleError::RawNotQuery`] is not one: this adapter refuses that text itself, and
+/// no grant decided it.
 pub(crate) fn source_refused(error: &OracleError) -> bool {
     matches!(*error, OracleError::Execute { ref cause } if cause.has_ora_code(1031) || cause.has_ora_code(1456))
 }

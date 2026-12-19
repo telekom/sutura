@@ -837,7 +837,7 @@ impl Warehouse for OracleWarehouse {
     }
 
     /// Insufficient privileges, or an operation refused in a read-only transaction. A text this
-    /// adapter screens out before it reaches the server is not one: no grant decided it.
+    /// adapter refuses itself is not one: no grant decided it.
     fn source_refused(&self, error: &Self::Error) -> bool {
         classify::source_refused(error)
     }
