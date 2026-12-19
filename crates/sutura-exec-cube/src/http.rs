@@ -7,7 +7,8 @@
 //! the plan's deadline bounds each request's time.
 //!
 //! Cube answers a query it is still computing with `{"error":"Continue wait"}`, and the client asks
-//! again. This transport asks again until the deadline runs out.
+//! again. This transport asks again until the deadline runs out or the bytes it has sent reach the
+//! response byte limit ([`HttpCubeError::StillComputing`]).
 
 use std::time::Instant;
 
