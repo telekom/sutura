@@ -643,7 +643,7 @@ pub use buckets::{Bucket, BucketsRefused, InvalidBucket, generate_leg_buckets};
 pub use flashback::{AsOfRefused, InvalidKeyBucket, KeyBucket, Scn, generate_leg_as_of, generate_table_as_of};
 pub use key_probe::generate_key_probe;
 use leg::leg_within;
-use measure::{Guard, measure_expression, predicate_values, term_expression};
+use measure::{Guard, binds_by_occurrence, measure_expression, predicate_values, term_expression};
 pub use object_probe::{OBJECT_PROBE_LABEL, generate_object_probe};
 pub use pages::generate_leg_pages;
 pub use stacked::{generate_stacked, generate_stacked_with};
@@ -801,8 +801,12 @@ fn grouped(
         return Err(GenerateError::NoPredicate);
     };
     let where_clause = clauses.fold(first, Expr::and);
-    for filter in plan.filters() {
-        emitted.extend(predicate_values(filter.predicate(), plan.params()));
+    if binds_by_occurrence(dialect) {
+        emitted.extend(
+            plan.filters()
+                .iter()
+                .flat_map(|f| predicate_values(f.predicate(), plan.params())),
+        );
     }
     Ok(statement.where_(where_clause).group_by(grouping))
 }
@@ -862,7 +866,9 @@ pub fn generate_with(plan: &QueryPlan, dialect: Dialect, references: &ObjectRefe
     let primary = plan.measures().first();
     let primary_guard = Guard::build(dialect, primary.guard(), plan.params());
     let measure_expr = measure_expression(primary.measure(), primary_guard.as_ref(), dialect, &mut emitted);
-    projection.push(aliased(measure_expr.clone(), primary.label())?);
+    // Repeating a guard in the `top` ordering would add placeholders without recording their values.
+    let ranked = (plan.top().is_some() && primary.guard().is_empty()).then(|| measure_expr.clone());
+    projection.push(aliased(measure_expr, primary.label())?);
     for measure in plan.measures().iter().skip(1) {
         let guard = Guard::build(dialect, measure.guard(), plan.params());
         let expr = measure_expression(measure.measure(), guard.as_ref(), dialect, &mut emitted);
@@ -878,12 +884,7 @@ pub fn generate_with(plan: &QueryPlan, dialect: Dialect, references: &ObjectRefe
         Some(requested) => (
             top::ordering(
                 requested,
-                // Repeating a guard here would add placeholders without recording their values.
-                if primary.guard().is_empty() {
-                    measure_expr
-                } else {
-                    builder::col(primary.label())
-                },
+                ranked.unwrap_or_else(|| builder::col(primary.label())),
                 bucket_expr,
                 tiebreak,
             ),
