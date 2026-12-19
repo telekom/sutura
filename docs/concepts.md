@@ -119,7 +119,7 @@ The **subject** is the identity that the data system sees: the person, not the s
 
 A leg runs in one of two ways:
 
-- **secure-impersonation** (BigQuery, ClickHouse). The leg runs as the subject. On BigQuery,
+- **`impersonation-at-source`** (BigQuery, ClickHouse). The leg runs as the subject. On BigQuery,
   the leg runs as the caller's own principal in a workload identity pool, or, with domain-wide
   delegation, as the Google account with the caller's verified email. On ClickHouse, sutura signs in as one declared user and runs each statement as the
   ClickHouse user that the operator declares for that subject (`EXECUTE AS`).
@@ -173,7 +173,7 @@ distinct data systems than `governance.source_ceiling` allows, four by default (
 source cannot run a leg, so a multi-source question that names one is refused (`FederationNotExecutable`).
 
 **Identity for each leg.** Each leg runs in the identity mode of its source: `shared-service-user` or
-secure-impersonation. The answer records one `executed_as` entry for each source. A combined total can include rows that
+`impersonation-at-source`. The answer records one `executed_as` entry for each source. A combined total can include rows that
 one identity can see and the other cannot. In a multi-user deployment, the operator accepts this in the configuration,
 on each `shared-service-user` source. Without that, the deployment does not start.
 

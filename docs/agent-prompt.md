@@ -112,7 +112,7 @@ true)` answers a names-only, paged index of every model AND every metric this ca
 as one sequential stream (every model, in order, then every metric) - narrowed to one prefix with
 `model_prefix`, paged onward past `MAX_OMITTED_NAMES` with a single `after` cursor that each page
 returns, verbatim, to continue - so every visible model's and metric's name is reachable, eventually,
-with no cap on how many pages the whole walk takes (`github.com/telekom/sutura#2083`). `GET
+with no cap on how many pages the whole walk takes. `GET
 /v1/catalog?names=true` is the same index over HTTP: it carries model names and tables first,
 then metric names and their models, under the same byte accounting and one sequential cursor. The
 `model:<name>` cursor pages models; `metric:<name>` pages metrics. Both transports accept the cursor

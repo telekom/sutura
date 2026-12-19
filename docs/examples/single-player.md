@@ -6,7 +6,7 @@ description: Serve a markdown catalog over local CSV files, and ask it questions
 # Single player
 
 This example runs sutura on one machine for one user. The metadata is a catalog of markdown files.
-The data is a directory of CSV files. Sutura reads the files with the access of the user who runs
+The data is a directory of CSV files. sutura reads the files with the access of the user who runs
 it. There is no identity provider and no impersonation.
 
 The example is in
@@ -86,10 +86,10 @@ curl http://127.0.0.1:8080/health
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `command: serve`                        | Starts the HTTP server.                                                                                |
 | `network_mode: host`                    | The server binds `127.0.0.1:8080`. Only this machine can connect, so no token is necessary.            |
-| `.:/examples:ro`                        | Mounts the example directory read-only. Sutura writes nothing.                                         |
-| `working_dir: /examples`                | Sutura reads the catalog from `catalog/` in this directory.                                            |
+| `.:/examples:ro`                        | Mounts the example directory read-only. sutura writes nothing.                                         |
+| `working_dir: /examples`                | sutura reads the catalog from `catalog/` in this directory.                                            |
 | `SUTURA__SECURITY__IDENTITY`            | `single-user`: one user, with the access in this configuration.                                        |
-| `SUTURA__SECURITY__SINGLE_USER_BECAUSE` | Your reason for single-user mode. Sutura does not start without it.                                    |
+| `SUTURA__SECURITY__SINGLE_USER_BECAUSE` | Your reason for single-user mode. sutura does not start without it.                                    |
 | `SUTURA__SOURCES__LOCAL__KIND`          | `files`: the source `local` is a directory of CSV or Parquet files. The in-process engine reads them.  |
 | `SUTURA__SOURCES__LOCAL__DATA_DIR`      | The directory of the files. Use an absolute path.                                                      |
 | `SUTURA__SOURCES__LOCAL__POSTURE`       | `shared-service-user`: every question reads the data as the sutura process. There is no impersonation. |
@@ -298,7 +298,7 @@ contain, and its revenue stays in the total as the `null` row.
 
 ## 8. Be refused
 
-Sutura refuses a question that the catalog does not permit. It refuses before it reads data. A
+sutura refuses a question that the catalog does not permit. It refuses before it reads data. A
 refusal is a result, so the CLI exits with `0`.
 
 A value the dimension does not declare:
@@ -347,13 +347,13 @@ Over HTTP, a refusal has its own status. For example, `"grain": "week"` returns 
 
 ## How it works
 
-1. Sutura reads the catalog and calculates a digest of the definitions.
+1. sutura reads the catalog and calculates a digest of the definitions.
 2. A metric can declare an `anchor`: a date range and the value the metric must return for it.
-   Sutura runs each anchor at startup and does not start if a value is different. Anchors are
+   sutura runs each anchor at startup and does not start if a value is different. Anchors are
    optional. This catalog declares six.
-3. Sutura checks the question against the catalog. A question that the catalog does not permit is
+3. sutura checks the question against the catalog. A question that the catalog does not permit is
    refused here.
-4. Sutura compiles the question into one SQL statement with bind parameters. The in-process engine
+4. sutura compiles the question into one SQL statement with bind parameters. The in-process engine
    runs it over the CSV files.
 
 ## Related
