@@ -10,7 +10,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode};
 
 use sutura_app::surface::Surface;
 
-use super::{MalformedQuestion, invalid};
+use super::{MalformedQuestion, RenderedCause, invalid};
 use crate::wire::{CatalogStatusContent, DescribeCatalogArgs, DescribeCatalogStatusArgs};
 
 /// The catalog tool's arguments: at most one of `model` or `metric`, never both.
@@ -151,6 +151,12 @@ pub(super) fn empty_model_prefix() -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_PARAMS, "`model_prefix` must not be empty", None)
 }
 
+/// `describe_catalog_status` was given an argument. It names none: the caller's own key is text this
+/// crate does not send back.
+#[derive(Debug, thiserror::Error)]
+#[error("this tool takes no arguments")]
+struct TakesNoArguments;
+
 /// `describe_catalog_status`'s whole handler - `github.com/telekom/sutura#2138` part d.
 ///
 /// **No argument fields, no `Surface::definitions` call, no caller-scoped view.** The counts this answers
@@ -160,14 +166,15 @@ pub(super) fn empty_model_prefix() -> ErrorData {
 /// caller may ask for it at all.
 ///
 /// The one argument shape is the empty object: anything else is refused, as [`catalog`] refuses an
-/// undeclared field. Serialization errors return a typed tool failure.
+/// undeclared field, with [`TakesNoArguments`] and not the parser's own text, which would echo the
+/// caller's key. Serialization errors return a typed tool failure.
 pub(super) fn status<S>(service: &Arc<S>, request: CallToolRequestParams) -> Result<CallToolResult, ErrorData>
 where
     S: Surface,
 {
     let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
     let DescribeCatalogStatusArgs {} =
-        serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
+        serde_json::from_value(arguments).map_err(|_refused| RenderedCause::outer_only(&TakesNoArguments).into_error_data())?;
     let content = CatalogStatusContent::with_per_catalog(&service.catalog_status(), &service.per_catalog_status());
     Ok(super::outcome::success(&content, content.as_text()))
 }

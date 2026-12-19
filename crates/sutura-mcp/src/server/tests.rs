@@ -55,6 +55,8 @@ mod search_log;
 #[cfg(test)]
 mod status_arguments;
 #[cfg(test)]
+mod status_refusal_text;
+#[cfg(test)]
 mod variants;
 
 #[test]

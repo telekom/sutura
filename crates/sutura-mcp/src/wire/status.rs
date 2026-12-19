@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 // schema's `description`, which is text a model reads.
 //
 // `Deserialize` is written out because the derive over a struct with no fields expands to an enum with
-// no variants, which `clippy::nursery` refuses, and the error carries no key: it is caller text.
+// no variants, which `clippy::nursery` refuses. Its error carries no key, being caller text, and is
+// not what the caller reads: the handler answers with its own sentence.
 #[derive(Debug, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[expect(
