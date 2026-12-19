@@ -236,10 +236,15 @@ pub(crate) async fn catalog(
             .into_response();
         }
     };
-    // A `model` that is no model name is also refused here when no model this deployment pins could
-    // match it as a raw dataset identifier either: hiding models only narrows the view, so what the
-    // unhidden view cannot match the caller's view cannot, and the answer is the one given below.
-    // A raw identifier that does match, or matches twice, still waits for the caller's view.
+    // A `model` that is no model name is also refused here when it matches no model in the caller's
+    // grant-scoped view as a raw dataset identifier either. That view is built before a source hides
+    // anything, so it holds every model the later view can: what it cannot match, the later view
+    // cannot, and the answer is the one given below.
+    //
+    // The limit: a name that is no model name but matches a model this caller's grants allow and a
+    // source then hides from them still takes the slot and dials first, so it answers `400` only
+    // after the dial; when the source is down or shedding it is `503` or `429` where an unmatched
+    // name is `400`. A raw identifier that matches twice also waits for the source's answer.
     let scoped = sutura_app::scoped_for(&definitions, asked.context());
     if let Some(raw) = query.model.as_deref()
         && let Err(error) = ModelName::parse(raw)
