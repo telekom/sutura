@@ -1,0 +1,13 @@
+diff --git a/vendor/rust-oracledb/src/messages/auth.rs b/vendor/rust-oracledb/src/messages/auth.rs
+index 057c1b2a7..20ee68e24 100644
+--- a/vendor/rust-oracledb/src/messages/auth.rs
++++ b/vendor/rust-oracledb/src/messages/auth.rs
+@@ -697,7 +697,7 @@ impl AuthMessage {
+         {
+             ComboKeyDerivation::Pbkdf2 => {
+                 let iterations =
+-                    self.session_iterations("AUTH_PBKDF2_SDER_COUNT")?;
++                    self.session_number("AUTH_PBKDF2_SDER_COUNT")?;
+                 let salt = self.session_bytes("AUTH_PBKDF2_CSK_SALT")?;
+                 // The session keys a server sends are 32 or 48 bytes; the
+                 // PBKDF2 window and the derived key length follow the verifier.
