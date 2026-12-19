@@ -267,7 +267,7 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
             holds: "actions: write",
         }],
         instead: "several, across `cache-prune.yml`, `chart-metadata.yml`, `docs.yml`, `release.yml`, \
-                  `release-performance.yml`, `scorecard.yml` and `version-bump.yml`, and two more in \
+                  `release-performance.yml` and `scorecard.yml`, and two more in \
                   `ci.yml`",
         only: &[],
         except: &[],
