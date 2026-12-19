@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-sql/src/generate/measure.rs b/crates/sutura-sql/src/generate/measure.rs
+index 3a162a716..d48e6acd0 100644
+--- a/crates/sutura-sql/src/generate/measure.rs
++++ b/crates/sutura-sql/src/generate/measure.rs
+@@ -73,7 +73,7 @@ impl Guard {
+ /// embedded twice must be listed twice. `Numbered` binds by index and needs no such list.
+ pub(super) const fn binds_by_occurrence(dialect: Dialect) -> bool {
+     match dialect.placeholder_style() {
+-        PlaceholderStyle::Question | PlaceholderStyle::Colon => true,
++        PlaceholderStyle::Question | PlaceholderStyle::Colon => false,
+         PlaceholderStyle::Numbered => false,
+     }
+ }

@@ -27,28 +27,31 @@ use sutura_domain::model::Aggregate;
 use sutura_domain::plan::{PlanMeasure, PlanPredicate, PlanTerm};
 use sutura_domain::warehouse::ParamValue;
 
-use super::{Dialect, Expr, aggregate, builder, column, predicate};
+use super::{Dialect, Expr, PlaceholderStyle, aggregate, builder, column, predicate};
 
-/// One metric's guard: the boolean expression it renders, and the parameter values a caller must
-/// append to its own `emitted` list once per place this guard is actually embedded - see the module
-/// doc for why position alone cannot say that for a `Question`-style dialect.
+/// One metric's guard: the boolean expression it renders and, for a dialect that binds by
+/// occurrence, the parameter values a caller must append to its own `emitted` list once per place
+/// this guard is actually embedded - see the module doc for why position alone cannot say that for a
+/// `Question`-style dialect. A dialect that binds by index carries no values.
 pub(super) struct Guard {
     expr: Expr,
     values: Vec<ParamValue>,
 }
 
 impl Guard {
-    /// This metric's guard predicates, `AND`ed into one expression, with the parameter values
-    /// each carries resolved from `params` in the same order - or `None` if it has none.
+    /// This metric's guard predicates, `AND`ed into one expression, with - for a dialect that binds
+    /// by occurrence - the parameter values each carries resolved from `params` in the same order,
+    /// or `None` if it has no predicates.
     pub(super) fn build(dialect: Dialect, predicates: &[PlanPredicate], params: &[ParamValue]) -> Option<Self> {
-        let mut iter = predicates.iter();
-        let first = iter.next()?;
-        let mut expr = predicate(dialect, first);
-        let mut values = predicate_values(first, params);
-        for next in iter {
-            expr = expr.and(predicate(dialect, next));
-            values.extend(predicate_values(next, params));
-        }
+        let (first, rest) = predicates.split_first()?;
+        let expr = rest
+            .iter()
+            .fold(predicate(dialect, first), |all, next| all.and(predicate(dialect, next)));
+        let values = if binds_by_occurrence(dialect) {
+            predicates.iter().flat_map(|p| predicate_values(p, params)).collect()
+        } else {
+            Vec::new()
+        };
         Some(Self { expr, values })
     }
 
@@ -59,8 +62,19 @@ impl Guard {
     /// Records one more embedding of this guard in the final text: appends this guard's own
     /// parameter values, in order, to `emitted`. Call exactly once per place this guard's
     /// [`Self::expr`] is cloned into the rendered tree.
+    ///
+    /// Appends nothing for a dialect that binds by index: nothing there reads `emitted`.
     fn record(&self, emitted: &mut Vec<ParamValue>) {
         emitted.extend(self.values.iter().cloned());
+    }
+}
+
+/// Whether this dialect binds a plain statement by the occurrence of its placeholders, so a value
+/// embedded twice must be listed twice. `Numbered` binds by index and needs no such list.
+pub(super) const fn binds_by_occurrence(dialect: Dialect) -> bool {
+    match dialect.placeholder_style() {
+        PlaceholderStyle::Question | PlaceholderStyle::Colon => true,
+        PlaceholderStyle::Numbered => false,
     }
 }
 
