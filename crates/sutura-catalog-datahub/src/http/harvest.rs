@@ -297,7 +297,7 @@ fn schema_field_metadata(
     let data_type = field
         .get("nativeDataType")
         .and_then(Value::as_str)
-        .filter(|text| !text.chars().any(char::is_control));
+        .filter(|text| is_shown(text));
     let description = field.get("description").and_then(Value::as_str);
     let tags: Vec<_> = tag_names(field.get("globalTags").and_then(|aspect| aspect.get("tags")))
         .into_iter()
