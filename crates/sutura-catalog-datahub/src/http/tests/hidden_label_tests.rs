@@ -1,11 +1,14 @@
 //! A tag, an owner and a glossary term reach the agent prompt, so none may hold a hidden character.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use sutura_domain::identity::Secret;
+use sutura_http_client::test_support::{FakeServer, Scripted};
 
-use super::{apply_owners, harvest_dataset};
-use crate::http::owner_profiles::display_name;
+use crate::http::harvest::{apply_owners, harvest_dataset};
+use crate::http::{Budget, Endpoint, HttpAspectReader, OwnerProfileAspect, ReadBounds};
 
 fn entity(extra: &Value) -> Value {
     let mut document = json!({
@@ -41,13 +44,31 @@ fn a_tag_or_term_name_holding_a_hidden_character_is_not_harvested() {
 
 #[test]
 fn a_profile_name_holding_a_hidden_character_is_not_a_display_name() {
-    let profile = |name: &str| json!({"urn": "urn:li:corpuser:ada", "corpUserInfo": {"value": {"displayName": name}}});
-    for name in ["Ada\u{202E}", "Ada\u{200B}Lovelace", "Ada\u{E0041}"] {
-        let held = profile(name);
-        assert_eq!(display_name(&held, "corpUserInfo", "displayName"), None, "{name:?}");
-    }
-    let plain = profile("Ada Lovelace");
-    assert_eq!(display_name(&plain, "corpUserInfo", "displayName"), Some("Ada Lovelace"));
+    let profile = |urn: &str, name: &str| json!({"urn": urn, "corpUserInfo": {"value": {"displayName": name}}});
+    let server = FakeServer::start(vec![Scripted::ok(&json!([
+        profile("urn:li:corpuser:ada", "Ada\u{202E}"),
+        profile("urn:li:corpuser:bob", "Bob\u{200B}Smith"),
+        profile("urn:li:corpuser:cat", "Cat\u{E0041}"),
+        profile("urn:li:corpuser:grace", "Grace Hopper"),
+    ]))]);
+    let reader = HttpAspectReader::new(
+        Endpoint::parse(&server.endpoint()).expect("a loopback endpoint parses"),
+        String::from("metric-property"),
+        Secret::new("token"),
+        ReadBounds::parse(5, 0x0001_0000).expect("read bounds parse"),
+        None,
+    );
+    let urns: Vec<String> = ["ada", "bob", "cat", "grace"]
+        .iter()
+        .map(|key| format!("urn:li:corpuser:{key}"))
+        .collect();
+    let names = reader
+        .read_owner_profiles(Budget::opened(Duration::from_secs(5)), &urns, OwnerProfileAspect::User)
+        .expect("the profiles are read");
+    assert_eq!(
+        names,
+        BTreeMap::from([(String::from("urn:li:corpuser:grace"), String::from("Grace Hopper"))])
+    );
 }
 
 #[test]

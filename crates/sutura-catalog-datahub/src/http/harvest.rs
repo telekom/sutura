@@ -222,9 +222,6 @@ pub(super) fn harvest_dataset_named(
 }
 
 #[cfg(test)]
-mod hidden_label_tests;
-
-#[cfg(test)]
 pub(super) fn harvest_dataset(
     entity: &Value,
     read: &mut BTreeSet<String>,

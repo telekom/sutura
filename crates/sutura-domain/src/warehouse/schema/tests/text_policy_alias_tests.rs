@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use super::{PinnedSchemas, TypeDialect};
 use crate::catalog::{Column, Definitions, Description, Model, TextPolicy};
 use crate::model::{ColumnName, ModelName, QualifiedTable, SourceName};
 use crate::pinned::NotValidated;
+use crate::warehouse::schema::{PinnedSchemas, TypeDialect};
 
 fn spelled(name: &str, table: &str, column: &str, policy: TextPolicy) -> Model {
     Model::new(

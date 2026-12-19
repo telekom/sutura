@@ -1,8 +1,8 @@
 //! The code points a column name hides are invisible in prose too, except the three it alone refuses.
 
-use super::is_invisible;
 use crate::catalog::{Description, InvalidDescription};
 use crate::model::is_hidden_character;
+use crate::text::is_invisible;
 
 /// Refused in a column name only: a line or paragraph separator, an unassigned point and the
 /// deprecated format controls.

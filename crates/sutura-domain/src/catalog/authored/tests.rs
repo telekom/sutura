@@ -7,6 +7,9 @@
 //! side is NOT refused, which is [`crate::text`]'s own test style. That is the check a sampled test
 //! cannot have: a typo in a range bound is invisible to a test that only tries `U+200B`.
 
+#[cfg(test)]
+mod hidden_set;
+
 use super::{
     AnchorValue, ColumnType, Description, DimensionValue, InvalidColumnType, InvalidDescription, InvalidDimensionValue,
     MAX_COLUMN_TYPE_CHARS, MAX_DESCRIPTION_BYTES, MAX_DESCRIPTION_LINES, MAX_DIMENSION_VALUE_CHARS,

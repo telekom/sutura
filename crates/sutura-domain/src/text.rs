@@ -123,9 +123,6 @@ pub(crate) fn first_altered_control(text: &str) -> Option<char> {
 }
 
 #[cfg(test)]
-mod hidden_set_tests;
-
-#[cfg(test)]
 mod tests {
     use super::{first_altered_control, first_invisible, is_invisible};
     use crate::expression::{InvalidFragment, SqlFragment};

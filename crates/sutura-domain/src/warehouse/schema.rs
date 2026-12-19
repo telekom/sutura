@@ -477,9 +477,6 @@ mod collation_tests;
 mod tests;
 
 #[cfg(test)]
-mod text_policy_alias_tests;
-
-#[cfg(test)]
 mod text_policy_tests {
     use super::{PinnedSchemas, TypeDialect};
     use crate::catalog::{Column, Definitions, Description, Model, TextPolicy};
