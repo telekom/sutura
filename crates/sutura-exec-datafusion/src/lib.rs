@@ -508,8 +508,8 @@ impl DataFusionWarehouse {
     /// projection, sort, limit. Nothing here is text, so nothing here can be a quoting or a
     /// placeholder bug.
     async fn logical_plan(&self, plan: &QueryPlan) -> Result<LogicalPlan, DataFusionError> {
-        let (builder, tiebreak) = self.grouped(plan).await?;
         let labels = plan.result_labels();
+        let (builder, tiebreak) = self.grouped(plan, &labels).await?;
         let group_count = plan.keys().len().saturating_add(1);
         let (sorts, limit) = top::sort_and_limit(plan.top(), &labels, group_count, tiebreak, plan.max_rows());
         builder
@@ -521,7 +521,7 @@ impl DataFusionWarehouse {
 
     /// The plan up to its projection to its result labels, and the tie-break to order it by: no
     /// order and no limit, which a stacked plan applies once, after its arms join.
-    async fn grouped(&self, plan: &QueryPlan) -> Result<(LogicalPlanBuilder, Vec<Expr>), DataFusionError> {
+    async fn grouped(&self, plan: &QueryPlan, labels: &[String]) -> Result<(LogicalPlanBuilder, Vec<Expr>), DataFusionError> {
         let scan = self.scan(plan.table()).await?;
         let mut builder = LogicalPlanBuilder::from(scan);
 
@@ -566,7 +566,7 @@ impl DataFusionWarehouse {
             .aggregate(grouping, aggregates)
             .map_err(|cause| DataFusionError::Build { cause })?;
 
-        let (projection, tiebreak) = outputs(builder.schema(), &plan.result_labels(), group_count)?;
+        let (projection, tiebreak) = outputs(builder.schema(), labels, group_count)?;
         let projected = builder
             .project(projection)
             .map_err(|cause| DataFusionError::Build { cause })?;
@@ -576,7 +576,7 @@ impl DataFusionWarehouse {
     /// A stacked plan: every arm's grouped plan, joined by [`stacked::logical`].
     async fn stacked_plan(&self, plan: &StackedPlan) -> Result<LogicalPlan, DataFusionError> {
         let arm = async |arm| {
-            let (grouped, _) = self.grouped(arm).await?;
+            let (grouped, _) = self.grouped(arm, &arm.result_labels()).await?;
             grouped.build().map_err(|cause| DataFusionError::Build { cause })
         };
         let first = arm(plan.arms().first()).await?;

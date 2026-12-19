@@ -542,8 +542,9 @@ impl DataFusionCombiner {
         ceiling_bytes: u64,
         deadline: Deadline,
     ) -> Result<ResultBatches, CombineError> {
-        let (logical, executions) = arm_plan(plan, legs, context, ceiling_bytes, working_set, deadline).await?;
-        executed(context, logical, answer_labels(plan), 1, ceiling_bytes, working_set, deadline)
+        let labels = answer_labels(plan);
+        let (logical, executions) = arm_plan(plan, legs, context, &labels, ceiling_bytes, working_set, deadline).await?;
+        executed(context, logical, &labels, 1, ceiling_bytes, working_set, deadline)
             .await
             .map(|rows| rows.with_prior_executions(executions))
     }
@@ -554,7 +555,7 @@ impl DataFusionCombiner {
 async fn executed(
     context: &SessionContext,
     logical: LogicalPlan,
-    labels: Vec<String>,
+    labels: &[String],
     measures: usize,
     ceiling_bytes: u64,
     working_set: WorkingSet,
@@ -569,7 +570,7 @@ async fn executed(
         .execute_logical_plan(logical)
         .await
         .map_err(|cause| CombineError::Analyze { cause })?;
-    expect_labels(&frame, &labels).map_err(schema_mismatch)?;
+    expect_labels(&frame, labels).map_err(schema_mismatch)?;
     let answered = collected(frame, ceiling_bytes, working_set, deadline).await?;
     refuse_non_finite(&answered, measures)?;
     Ok(answered.with_execution(execution))
@@ -584,6 +585,7 @@ async fn arm_plan(
     plan: &FederatedPlan,
     legs: &Legs<'_>,
     context: &SessionContext,
+    labels: &[String],
     ceiling_bytes: u64,
     working_set: WorkingSet,
     deadline: Deadline,
@@ -700,7 +702,7 @@ async fn arm_plan(
     }
 
     let second_table = second_fact.as_ref().map(|_| SECOND_FACT_TABLE);
-    let logical = combine_plan(plan, context, &links, leaves, second_table, &in_plan).await?;
+    let logical = combine_plan(plan, context, &links, leaves, labels, second_table, &in_plan).await?;
     Ok((logical, executions))
 }
 
