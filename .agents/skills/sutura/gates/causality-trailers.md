@@ -65,8 +65,9 @@ the cell compiles against), a `build.rs` edit is refused (`cargo:rustc-cfg`, `en
 inline test module is refused (the region's bytes are unchanged; a textual-scope macro shadows the
 prelude one inside the module, reasoned from rustc's caller-location rule rather than measured in a
 compiled crate) - all three are ACCEPTED, each visible in the committed patch, review-held the same
-way. The `return claim::run(..)` wiring in `causality::run` is held by
-`run_dispatches_to_the_claim_arm`, which neutralises it and reads the verdict move. The trailer never
+way. The `return claim::run(..)` in the tests-only arm of `causality::run`, reached only when
+`Separable::revert` is empty, is held by `a_declared_tests_only_claim_cell_is_evaluated` and
+`a_tests_only_claim_cell_whose_mutation_does_not_kill_is_refused`. The trailer never
 disables red-before-green for anything UNDECLARED: a claim cell without a trailer still reaches the
 green-against-base refusal unchanged.
 
@@ -91,7 +92,9 @@ pure DELETION of an assertion, with no line added in its place, is `Plan::Delete
 refuses each weakened test unless a commit carries `Weakens-Test: <test-fn-name> - <reason>`. The gate
 echoes that reason but cannot verify its safety; neither run can measure a line the diff took out. A
 waiver excuses only that deletion: a fully waived set falls through to the ordinary plan, so a test
-the same range adds is still proven (`a_waived_deletion_still_proves_the_test_added_beside_it`). It
+the same range adds is still proven (`a_waived_deletion_still_proves_the_test_added_beside_it`) -
+except beside an inseparable file with no `Claim-Cell:`, where it is `Verdict::Pass` with `measured: 0`,
+a non-verdict pass. It
 reads the PRE-image, threaded into `causality::plan::plan_with_deleted` as its base reader
 (`edited::deletion_in`). A test file the diff deletes WHOLE is held to the same rule: it has no
 post-image, so `causality::diff` returns it apart (`Changes::gone`) and only this check reads it -

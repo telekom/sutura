@@ -30,9 +30,9 @@ not either says it measured nothing or had nothing to count. An author whose ver
 of these five sentences exactly should not read that as failure without checking the list first.
 
 **INCONCLUSIVE is neither pass nor fail, and it exits 3.** "The base run named no failure" exits 3;
-"the base tree does not build" exits 3 only after a held-back retry also fails; the other exit-3 arms
-are in the files beside this one (a moved test, an edited call-site file, a base cell that never
-reached its tier). With nothing held back, a compile failure exits **1**: declared cells already
+"the base tree does not build" exits 3 only after a held-back retry also fails; among the other exit-3 arms are those in the files beside this one (a moved test, an edited
+call-site file, a base cell that never reached its tier), a claim-arm `BuildFailed` and a green over
+an unreachable revert. With nothing held back, a compile failure exits **1**: declared cells already
 reached mutation proof, and each remaining test is refused by name. A transient build failure has that
 same shape, so rerun before declaring a claim. `causality-base-and-venues.md` has what each venue does
 with exit 3. **Everything else fails**, on two sides. The base run produced an answer that is not
@@ -56,7 +56,7 @@ under test never ran - `ok - red on base` about something else. The verdict NAME
 and a failure outside the diff is its own answer.
 
 **A TEST NAME IS NOT A KEY HERE.** Some of this tree's test-function names are duplicated -
-`deserialization_goes_through_the_constructor` appears four times in `sutura-domain`. On nextest,
+`deserialization_goes_through_the_constructor` appears four times in `sutura-domain`. Measured on the pinned nextest,
 `test(/(?:^|::)sums(?:::|$)/)` matches six tests in three packages, one of them a MODULE called `sums`.
 So a collided failure satisfied both the filter and the name comparison, and a vacuous added test still
 got *ok - red on base, green on head*. The key is now the binary or package, the module path the file

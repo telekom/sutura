@@ -13,7 +13,7 @@ What `ship-check` and `hook-coverage` measure, which CI contexts gate a merge, a
   gates switched off. The denominator is derived from `.pre-commit-config.yaml`, and a declared hook
   with no row is a FAILED verdict. **What no filter reaches:** the shell inside
   `.github/actions/*/action.yml` - `zizmor` reads it for injection hazards (template expansion,
-  `GITHUB_ENV` writes), not for shell correctness, `actionlint` cannot read a composite action, and a
+  `GITHUB_ENV` writes), not for shell correctness, `actionlint` cannot read a composite action at the pinned version, and a
   `run:` block is not a `.sh` file. `just lint-actions` reads it for shell correctness, and
   `just lint-workflows` runs the same `nix/lint-action-shell.sh`; `ship-check` runs
   `nix/lint-action-shell.sh` when the diff touches one rather than reporting the gap.
@@ -30,8 +30,8 @@ What `ship-check` and `hook-coverage` measure, which CI contexts gate a merge, a
   `Passed` after deciding not to run** - both of the two on push - because a self-skip on a missing
   tool exits 0. With the `shellcheck` entry verbatim and `nix` off `PATH`: notice printed, exit 0. So
   on any host without nix the verdict was a green run over hooks that announced their own abstention.
-  **Reading the notice cannot be the mechanism:** prek prints a PASSING hook's own output nowhere -
-  `Passed` and nothing else - and it appears only under `verbose: true`, which would also dump the
+  **Reading the notice cannot be the mechanism:** the pinned prek prints a PASSING hook's own output nowhere -
+  verified on a one-hook repository, `Passed` and nothing else - and it appears only under `verbose: true`, which would also dump the
   whole test suite's output on every run. So the authority is the shell that DECIDES plus this host's
   `PATH`, read out of the hook's `entry:` and `nix/run-gate.sh`'s `case` arm rather than listed in the
   gate. **Its limit: the `PATH` probed is xtask's own**, which is prek's only because `ship-check`
@@ -108,7 +108,8 @@ What `ship-check` and `hook-coverage` measure, which CI contexts gate a merge, a
   and one mutation per property it holds. Its own limit is written at the feature switch in
   `crates/sutura-domain/Cargo.toml`: `check-default-features` (`just gates`) refuses `agreement` in a
   shipped root's resolved normal dependencies, and `checks.shipped-features` reads crate NAMES, which
-  the feature does not add.
+  the feature does not add. `check-default-features` resolves the DEFAULT feature set only, not a release's
+  `--features` list.
 - **A gate that COMPILES a test runs nothing, and that hid a whole test CATEGORY.**
   `check-default-features` covers the shipped lane with `cargo check --all-targets` and
   `cargo clippy --all-targets`, both of which stop at metadata, while every venue that RUNS a test -

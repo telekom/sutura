@@ -81,8 +81,8 @@ boundary.
   normalisation.
 - **Fail closed on the query path, and state which way each default points.** A refusal the caller
   can see beats a degraded answer it cannot. The deliberate opposite is the tooling - see
-  `../gates/SKILL.md`. **Neither direction is a default: what a wrong answer costs decides it, per
-  mechanism, written down where the mechanism is.**
+  `.agents/skills/sutura/gates/owners-hooks-and-fuzz.md`. **Neither direction is a default: what a
+  wrong answer costs decides it, per mechanism, written down where the mechanism is.**
 - **Nothing sensitive in an error.** The typed fields are read by machines and the `Display` by
   humans; neither is a place for a credential, a row, or a path.
 - **State the limit next to the claim.** The strongest habit here and the easiest to lose. A control

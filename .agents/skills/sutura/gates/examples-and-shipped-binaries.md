@@ -155,7 +155,7 @@ How each of these answered `ok` over a tree it had not read, and what closed it.
   `nix/shipped.nix`'s `probeFeatures` against the `cargo build --features` a page documents, failing
   closed when no page documents one at all.
 - **A verdict's rules can hold its SPELLING while nothing holds its TRANSITION.** `check-venues`' `unrun`
-  has three rules - the word is in the vocabulary, a `not built` venue may not claim it, the venue's
+  arrived with three rules - the word is in the vocabulary, a `not built` venue may not claim it, the venue's
   section must use it - and all three read the page. Nothing read whether a run had happened, so *the
   change that carries the first green run moves this cell* was a sentence nothing read: wire the leg
   into a job, watch it go green on every push, and the page goes on saying nothing has run it, with

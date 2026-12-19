@@ -17,8 +17,8 @@ Two ways to lose a file:
   against the absolute path matched every path in the tree and the filter dropped nothing. **Any
   directory a build or a test reads has to be named there.**
 
-**The blast radius is narrower than that sounds:** `clippy`, `doctest`, `fmt`, the xtask package and
-the release builds read the *filtered* copy, while `nextest`, `hygiene`, `crap` and `api-docs` each
+**The blast radius is narrower than that sounds:** `clippy`, `fmt`, the xtask package and
+the release builds read the *filtered* copy, while `nextest`, `doctest`, `hygiene`, `crap` and `api-docs` each
 take `wholeTree` and read the whole tree - which is why the gates that inspect repo files are
 unaffected. It does not reach the dependency closure at all: crane synthesises that from the
 manifests, so it does not move whatever the filter does.

@@ -138,10 +138,10 @@
           #
           # WHAT THIS FILTER ACTUALLY REACHES, because the comment below used to overstate it in
           # both directions. What reads the filtered copy: `ciArtifacts`, the native and cross
-          # release packages, `packages.xtask`, `checks.clippy`, `checks.doctest` and
-          # `checks.fmt`. What does not: `checks.nextest`, `checks.hygiene`, `checks.crap` and
-          # `checks.api-docs` each take `wholeTree` and read the whole tree, so this filter never
-          # protected them and a prose edit re-runs all four by design.
+          # release packages, `packages.xtask`, `checks.clippy` and
+          # `checks.fmt`. What does not: `checks.nextest`, `checks.doctest`, `checks.hygiene`,
+          # `checks.crap` and `checks.api-docs` each take `wholeTree` and read the whole tree, so this
+          # filter never protected them and a prose edit re-runs all five by design.
           #
           # It does NOT reach the dependency closure, which is the expensive half. crane builds
           # `sutura-deps` from a DUMMIFIED source it synthesises out of the manifests, so that
