@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
-//! `check-version-bump` refuses a `--bumped-version` whose failure is swallowed and a `bump` job
-//! that grants `contents: write`, through the real binary.
+//! `check-version-bump` refuses a `--bumped-version` whose failure is swallowed and a
+//! `contents: write` grant, in the `bump` job or among the workflow's own keys above `jobs:`,
+//! through the real binary.
 //!
 //! A dedicated `tests/` target, so `just causality` can run it against the base tree: the base gate
 //! exits 0 over each fixture below, and these cells are red there by assertion.
@@ -116,6 +117,10 @@ fn a_write_grant_with_a_trailing_comment_or_at_workflow_level_is_refused() {
         (
             "workflow-commented",
             real.replacen(workflow_anchor, "permissions:\n  contents: write # reason\n", 1),
+        ),
+        (
+            "workflow-quoted",
+            real.replacen(workflow_anchor, "permissions:\n  contents: 'write'\n", 1),
         ),
         ("workflow-all", real.replacen(workflow_anchor, "permissions: write-all\n", 1)),
     ] {

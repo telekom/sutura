@@ -34,20 +34,23 @@
 //!      two breaking-change rules. First match wins, so with the skip first a breaking commit
 //!      that names a record is filed under its type and loses the "Breaking changes" heading.
 //!
-//! And two about what a failed release must not look like:
+//! And two about how a failed or over-privileged release is kept visible:
 //!
 //!   8. no line that runs `git-cliff --bumped-version` masks its exit status (`|| true`, `|| :`)
-//!      or sends its output to `/dev/null`. The first leaves an empty version; the second only
-//!      hides the cause, because `set -eu` still fails the step. The step's own empty-result arm
-//!      turns the first into a red run, and no gate holds that arm, so this rule is the early
-//!      refusal and not the only line of defence. It matches those spellings with spaces
-//!      removed, so `||true`, `2> /dev/null` and `&>/dev/null` count; a swallow by other means
-//!      (an `if`, a `set +e`, a temporary file) does not;
-//!   9. neither the workflow nor the `bump` job grants `contents: write` (or `write-all`),
-//!      judged after a trailing `# reason` is dropped. Every write uses the release App's token,
-//!      and the job only READS with `GITHUB_TOKEN` (checkout, the Nix installer and the stale
-//!      dispatch fetch), which the workflow's `contents: read` covers. What the rule keeps out is
-//!      a write-scoped token in the job's Nix config for every `nix run`.
+//!      or redirects to `/dev/null`. `|| true` leaves an empty version, which the step's own
+//!      empty-result arm turns into a red run; no gate holds that arm. A stderr redirect alone
+//!      still fails the step under `set -eu` and only hides the cause; a stdout redirect
+//!      (`>/dev/null`, `&>/dev/null`) also throws away a successful run's version. So the rule
+//!      keeps the cause visible and the version intact; it is not the only line of defence. It
+//!      matches those spellings with spaces removed, so `||true`, `2> /dev/null` and
+//!      `&>/dev/null` count; a swallow by other means (an `if`, a `set +e`, a temporary file)
+//!      does not;
+//!   9. least privilege: no `contents: write` or `permissions: write-all` among the workflow keys
+//!      above `jobs:` or among the `bump` job's lines, judged after a trailing `# reason` is
+//!      dropped and the value's surrounding quotes are stripped. Every write uses the release
+//!      App's token, and the job only READS with `GITHUB_TOKEN` (checkout, the Nix installer and
+//!      the stale dispatch fetch), which the workflow's `contents: read` covers. What the rule
+//!      keeps out is a write-scoped token in the job's Nix config for every `nix run`.
 //!
 //! Reads the job's raw lines through [`super::step::job`] rather than a YAML parser, for the
 //! reason every other `xtask` workflow gate does: no dependency, and the shapes this one
@@ -57,9 +60,11 @@
 //! missing property, not the shape of what is missing. A line that is wholly a comment is
 //! dropped before any rule reads the job, because it runs nothing - `947bb315d` counted one, so
 //! commenting out both `dprint` commands, the fuzz update or the hygiene run stayed green. A
-//! marker inside a string, or after code on the same line, still counts. Rule 8 reads one line, so
-//! a command continued over several lines with `\` is not reached; rule 9 reads the block
-//! form only, not a flow-style `permissions: { ... }`, and no other write scope.
+//! marker inside a string, or after code on the same line, still counts, except that rule 9 drops a trailing `#` comment.
+//! Rule 8 reads one line, so a command continued over several lines with `\` is not reached.
+//! Rule 9 reads nothing below `jobs:` except the `bump` block, which ends at the first line
+//! indented less than four spaces, so a top-level `permissions:` placed AFTER `jobs:` passes; it
+//! reads the block form only, not a flow-style `permissions: { ... }`, and no other write scope.
 
 use std::path::Path;
 
@@ -89,7 +94,7 @@ const BUMPED_VERSION_MARKER: &str = "--bumped-version";
 const SWALLOWED_FAILURE_MARKERS: [&str; 3] = ["||true", "||:", ">/dev/null"];
 const CONTENTS_WRITE: &str = "contents: write";
 const WRITE_ALL: &str = "permissions: write-all";
-/// The first line of the jobs mapping; everything above it is the workflow's own keys.
+/// The first line of the jobs mapping. Rule 9 reads the workflow's own keys only down to here.
 const JOBS_HEADER: &str = "jobs:";
 /// The `commit_parsers` line that skips a commit naming a decision record carries this path.
 const RECORD_SKIP_MARKER: &str = "docs/adr/";
@@ -98,7 +103,8 @@ const BREAKING_GROUP: &str = "Breaking changes";
 /// The exact line, so a widened pattern is a diff this rule refuses rather than a reading of it.
 const TAG_PATTERN: &str = r#"tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$""#;
 
-/// Rules 1-5, 8 and 9, over one job's lines. Empty is a pass.
+/// Rules 1-5, 8 and 9, over one job's lines (rule 9 also over the workflow keys above `jobs:`).
+/// Empty is a pass.
 pub(crate) fn check(workflow: &str) -> Vec<String> {
     let Some(job) = step::job(workflow, JOB) else {
         return vec![format!(
@@ -178,7 +184,7 @@ pub(crate) fn check(workflow: &str) -> Vec<String> {
         .find(|line| line.contains(BUMPED_VERSION_MARKER) && swallows_failure(line))
     {
         problems.push(format!(
-            "{WORKFLOW}: `{BUMPED_VERSION_MARKER}` is run with its failure swallowed (`{}`) - a tool or config error reads as no release under a green run",
+            "{WORKFLOW}: `{BUMPED_VERSION_MARKER}` is run with its failure swallowed (`{}`) - the swallow hides the cause of a failed version step, and a stdout redirect discards the version",
             line.trim()
         ));
     }
@@ -207,7 +213,8 @@ fn swallows_failure(line: &str) -> bool {
 
 fn grants_write(line: &str) -> bool {
     let code = line.split_once('#').map_or(line, |(code, _)| code).trim();
-    code == CONTENTS_WRITE || code == WRITE_ALL
+    let unquoted = code.replace(['\'', '"'], "");
+    unquoted == CONTENTS_WRITE || unquoted == WRITE_ALL
 }
 
 /// Rules 6 and 7, over `cliff.toml`'s text.
