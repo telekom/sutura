@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-entropy/src/ossie.rs b/crates/sutura-catalog-entropy/src/ossie.rs
+index 57bdf587b..d633b8e3d 100644
+--- a/crates/sutura-catalog-entropy/src/ossie.rs
++++ b/crates/sutura-catalog-entropy/src/ossie.rs
+@@ -190,7 +190,7 @@ enum Target {
+ }
+ 
+ fn target(dataset: &PeekDataset) -> Target {
+-    entropy_data(&dataset.custom_extensions).map_or(Target::Unbound, |raw| {
++    entropy_data(&dataset.custom_extensions).map_or(if true { Target::Malformed } else { Target::Unbound }, |raw| {
+         serde_json::from_str(raw).map_or(Target::Malformed, |data: DatasetData| {
+             Target::Bound(data.data_contract, data.schema)
+         })

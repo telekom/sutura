@@ -504,3 +504,9 @@ mod repeated_field;
 
 #[cfg(test)]
 mod bad_document;
+
+#[cfg(test)]
+mod unbound;
+
+#[cfg(test)]
+mod no_datasets;
