@@ -866,7 +866,9 @@ pub fn generate_with(plan: &QueryPlan, dialect: Dialect, references: &ObjectRefe
     let primary = plan.measures().first();
     let primary_guard = Guard::build(dialect, primary.guard(), plan.params());
     let measure_expr = measure_expression(primary.measure(), primary_guard.as_ref(), dialect, &mut emitted);
-    projection.push(aliased(measure_expr.clone(), primary.label())?);
+    // Repeating a guard in the `top` ordering would add placeholders without recording their values.
+    let ranked = (plan.top().is_some() && primary.guard().is_empty()).then(|| measure_expr.clone());
+    projection.push(aliased(measure_expr, primary.label())?);
     for measure in plan.measures().iter().skip(1) {
         let guard = Guard::build(dialect, measure.guard(), plan.params());
         let expr = measure_expression(measure.measure(), guard.as_ref(), dialect, &mut emitted);
@@ -882,12 +884,7 @@ pub fn generate_with(plan: &QueryPlan, dialect: Dialect, references: &ObjectRefe
         Some(requested) => (
             top::ordering(
                 requested,
-                // Repeating a guard here would add placeholders without recording their values.
-                if primary.guard().is_empty() {
-                    measure_expr
-                } else {
-                    builder::col(primary.label())
-                },
+                ranked.unwrap_or_else(|| builder::col(primary.label())),
                 bucket_expr,
                 tiebreak,
             ),
