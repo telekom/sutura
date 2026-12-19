@@ -307,6 +307,14 @@ fn refusal_agents() -> Result<Vec<RefusalAgent>, FixtureError> {
 /// and Oracle stay out of scope for the reason this module's header gives.
 const DECLARED_DIALECTS: &[Dialect] = &[Dialect::DuckDb, Dialect::Postgres];
 
+// An empty list leaves `statement_is_the_oracles_own` and `params_are_the_oracles_own` looping over
+// nothing, green with no statement compared. A build failure rather than a census assert, because
+// the list is a constant: the state is knowable before any test runs.
+const _: () = assert!(
+    !DECLARED_DIALECTS.is_empty(),
+    "DECLARED_DIALECTS is empty - the statement and parameter cells would compare nothing and pass"
+);
+
 /// The capabilities a golden catalog - either half of the differential - declares.
 ///
 /// Exactly what a bundle of one model and one metric carrying a dimension with an allowlist and an
