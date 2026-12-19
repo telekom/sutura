@@ -141,7 +141,8 @@
           # release packages, `packages.xtask`, `checks.clippy` and
           # `checks.fmt`. What does not: `checks.nextest`, `checks.doctest`, `checks.hygiene`,
           # `checks.crap` and `checks.api-docs` each take `wholeTree` and read the whole tree, so this
-          # filter never protected them and a prose edit re-runs all five by design.
+          # filter never protected them and a prose edit re-runs all five by design, and `checks.helm-chart` and
+          # `checks.postgres-linked-driver` read `wholeTree` too.
           #
           # It does NOT reach the dependency closure, which is the expensive half. crane builds
           # `sutura-deps` from a DUMMIFIED source it synthesises out of the manifests, so that
@@ -178,7 +179,7 @@
         # The WHOLE tree, for the five checks that judge every file rather than the Rust ones -
         # `nextest`, `doctest`, `hygiene`, `crap` and `api-docs`. Each used to write `src = ./.` for itself.
         #
-        # **It is a binding rather than four literals because of the NAME, and the name is
+        # **It is a binding rather than five literals because of the NAME, and the name is
         # load-bearing.** `src` above is `lib.cleanSourceWith` with no `name`, which defaults to
         # `source`, so every filtered-src derivation unpacks into `/build/source`. A bare `./.` is
         # the flake source, whose store path already carries its own hash in the name, so those
@@ -197,7 +198,7 @@
         # that nothing is. But **agreement is no longer the mechanism**: see the two limits.
         #
         # **TWO LIMITS, and the first is the one to read before believing this bought anything
-        # else.** It is NOT what makes these five checks reuse `sutura-deps`: they decompress that
+        # else.** It is NOT what makes these four checks reuse `sutura-deps`: they decompress that
         # artifact and then compile the closure anyway - `tokio`, `ring`, `rustls`, `arrow`,
         # `parquet` - and the green run after this change still compiles 80 crates, now under
         # `/build/source`. Whatever discards the artifact is something else and is untouched here,

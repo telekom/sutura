@@ -31,7 +31,7 @@ of these five sentences exactly should not read that as failure without checking
 
 **INCONCLUSIVE is neither pass nor fail, and it exits 3.** "The base run named no failure" exits 3;
 "the base tree does not build" exits 3 only after a held-back retry also fails; among the other exit-3 arms are those in the files beside this one (a moved test, an edited
-call-site file, a base cell that never reached its tier), a claim-arm `BuildFailed` and a green over
+call-site file, a base cell that never reached its tier), a claim-arm `BuildFailed` when every cause is `BuildFailed` or `NoTier`, and a green over
 an unreachable revert. With nothing held back, a compile failure exits **1**: declared cells already
 reached mutation proof, and each remaining test is refused by name. A transient build failure has that
 same shape, so rerun before declaring a claim. `causality-base-and-venues.md` has what each venue does
