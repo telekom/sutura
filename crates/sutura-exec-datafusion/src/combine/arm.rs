@@ -22,7 +22,8 @@ use crate::collect::outputs;
 /// and a single-source one comparable - and what lets `FederatedPlan::rank` find the measure by
 /// position rather than by label.
 pub(super) fn answer_labels(plan: &FederatedPlan) -> Vec<String> {
-    let mut labels: Vec<String> = plan.keys().iter().map(|key| String::from(key.label())).collect();
+    let mut labels = Vec::with_capacity(plan.keys().len().saturating_add(2));
+    labels.extend(plan.keys().iter().map(|key| String::from(key.label())));
     labels.push(String::from(plan.bucket_label()));
     labels.push(String::from(plan.measure_label()));
     labels
@@ -101,7 +102,8 @@ pub(super) async fn combine_plan(
     plan: &FederatedPlan,
     context: &SessionContext,
     links: &[String],
-    leaves: &[Leaf],
+    mut leaves: Leaves,
+    labels: &[String],
     second_table: Option<&str>,
     in_plan: &[bool],
 ) -> Result<LogicalPlan, CombineError> {
@@ -118,7 +120,6 @@ pub(super) async fn combine_plan(
     // bounds the range on that same column. The join columns are coalesced and the result re-named
     // as the fact leg, so everything below reads one relation.
     let mut builder = LogicalPlanBuilder::from(fact);
-    let mut leaves = leaves.to_vec();
     if let Some(table) = second_table {
         let second = scan(context, table).await?;
         let bucket = plan.bucket_label();
@@ -220,8 +221,7 @@ pub(super) async fn combine_plan(
         .aggregate(grouping, vec![measure])
         .map_err(|cause| CombineError::Build { cause })?;
 
-    let labels = answer_labels(plan);
-    let (projection, ordering) = outputs(builder.schema(), &labels, group_count).map_err(schema_mismatch)?;
+    let (projection, ordering) = outputs(builder.schema(), labels, group_count).map_err(schema_mismatch)?;
     // `sort_by` is ascending, nulls last - the ordered-result contract
     // `sutura_sql::generate::ordered_nulls_last` states for the rendered path and the hand-written
     // combine's own comparator restated. A null means there was nothing to group under, and that

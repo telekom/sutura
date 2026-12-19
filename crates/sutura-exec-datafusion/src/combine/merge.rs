@@ -29,7 +29,7 @@ use sutura_domain::warehouse::ResultBatches;
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::execution::Execution;
 
-use super::arm::{above_expression, leaf_labels, qualified, scan, schema_mismatch};
+use super::arm::{above_expression, answer_labels, leaf_labels, qualified, scan, schema_mismatch};
 use super::schema::{FACT, LegSchema, same_kind};
 use super::{CombineError, DataFusionCombiner, FACT_TABLE, arm_plan, executed, held, legs_held, register, several};
 use crate::collect::outputs;
@@ -49,14 +49,16 @@ impl DrillAcrossCombiner for DataFusionCombiner {
         working_set_bytes: u64,
         deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
-        let legs_bytes = several(plan.sources()).then(|| {
-            arms.iter()
-                .map(|arm| match *arm {
-                    ArmLegs::Joined(ref legs) => legs_held(legs),
-                    ArmLegs::Local { batches, .. } => held(batches),
-                })
-                .fold(0, u64::saturating_add)
-        });
+        let legs_bytes = || {
+            several(plan.sources()).then(|| {
+                arms.iter()
+                    .map(|arm| match *arm {
+                        ArmLegs::Joined(ref legs) => legs_held(legs),
+                        ArmLegs::Local { batches, .. } => held(batches),
+                    })
+                    .fold(0, u64::saturating_add)
+            })
+        };
         self.placed(working_set_bytes, legs_bytes, |context, working_set| {
             self.runtime()?
                 .block_on(merged(plan, arms, context, working_set, working_set_bytes, deadline))
@@ -121,9 +123,17 @@ async fn merged(
         })
         .and_then(LogicalPlanBuilder::build)
         .map_err(|cause| CombineError::Build { cause })?;
-    executed(context, logical, labels, measures.len(), ceiling_bytes, working_set, deadline)
-        .await
-        .map(|rows| rows.with_prior_executions(executions))
+    executed(
+        context,
+        logical,
+        &labels,
+        measures.len(),
+        ceiling_bytes,
+        working_set,
+        deadline,
+    )
+    .await
+    .map(|rows| rows.with_prior_executions(executions))
 }
 
 /// One arm's logical plan.
@@ -137,7 +147,16 @@ async fn cut(
 ) -> Result<(LogicalPlan, Vec<Execution>), CombineError> {
     match (arm, legs) {
         (Arm::Joined(joined), ArmLegs::Joined(legs)) => {
-            arm_plan(joined, legs, context, ceiling_bytes, working_set, deadline).await
+            arm_plan(
+                joined,
+                legs,
+                context,
+                &answer_labels(joined),
+                ceiling_bytes,
+                working_set,
+                deadline,
+            )
+            .await
         }
         (Arm::Local(local), ArmLegs::Local { metric, batches }) if *metric == arm.metric() => {
             local_plan(local, grouped, context, batches)
