@@ -2791,7 +2791,8 @@ host and <code>http://</code> only for an IP loopback literal, so a token never 
 host that is not this one. Redirects are not followed. <code>ReadBounds</code> caps each answer's size;
 the plan's deadline bounds each request's time.</p>
 <p>Cube answers a query it is still computing with <code>{"error":"Continue wait"}</code>, and the client asks
-again. This transport asks again until the deadline runs out.</p>
+again. This transport asks again until the deadline runs out or the bytes it has sent reach the
+response byte limit (<code>HttpCubeError::StillComputing</code>).</p>
 <h3 id="enum-httpcubeerror"><code>enum HttpCubeError</code><a class="headerlink" href="#enum-httpcubeerror" title="Permanent link">&para;</a></h3>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">HttpCubeError</span>
 </span></code></pre></div>
@@ -2804,6 +2805,7 @@ status, because Cube's error text can repeat what the request sent.</p>
 <li><code>Unreadable</code></li>
 <li><code>Refused</code></li>
 <li><code>TooLarge</code></li>
+<li><code>StillComputing</code> - The query bodies sent so far reached the default response byte limit while Cube still answered "Continue wait". No result was read, so it is not <code>Self::TooLarge</code>.</li>
 <li><code>DeadlineSpent</code></li>
 <li><code>Unencodable</code></li>
 </ul>
