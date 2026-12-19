@@ -495,7 +495,7 @@ impl DataFusionCombiner {
     ///
     /// On this node, unless [`Self::across`] declared nodes and the question reads more than one data
     /// system, in which case `legs_bytes` measures what its legs hold - and is asked only then, so a
-    /// combiner with no nodes never walks its batches. Then it is planned across the nodes
+    /// combiner with no nodes does not walk its batches to measure their size. Then it is planned across the nodes
     /// at once when [`Nodes`] says its legs are too large for one, and otherwise tried on this node
     /// first and planned across only when that is refused for its working set. Planning across may
     /// first wait for other nodes - see [`Nodes::wait_for_workers`] - and a node it was planned onto
