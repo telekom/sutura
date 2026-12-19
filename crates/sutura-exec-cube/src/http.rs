@@ -41,6 +41,10 @@ pub enum HttpCubeError {
     Refused { status: u16 },
     #[error("the Cube answer was larger than the {cap}-byte cap this transport reads")]
     TooLarge { cap: u64 },
+    /// The query bodies sent so far reached the default response byte limit while Cube still
+    /// answered "Continue wait". No result was read, so it is not [`Self::TooLarge`].
+    #[error("Cube was still computing after the resubmitted queries reached {cap} bytes")]
+    StillComputing { cap: u64 },
     #[error("the deadline ran out before Cube answered")]
     DeadlineSpent,
     #[error("the query could not be encoded as JSON")]
@@ -142,7 +146,7 @@ impl CubeTransport for HttpCube {
         loop {
             submitted_bytes = submitted_bytes.saturating_add(body.len() as u64);
             if submitted_bytes > cap {
-                return Err(HttpCubeError::TooLarge { cap });
+                return Err(HttpCubeError::StillComputing { cap });
             }
             let response = self
                 .agent
@@ -194,7 +198,10 @@ impl CubeTransport for HttpCube {
             HttpCubeError::Unreachable(ref cause) | HttpCubeError::Unreadable(ref cause) => {
                 matches!(**cause, ureq::Error::Timeout(_))
             }
-            HttpCubeError::Refused { .. } | HttpCubeError::TooLarge { .. } | HttpCubeError::Unencodable(_) => false,
+            HttpCubeError::Refused { .. }
+            | HttpCubeError::TooLarge { .. }
+            | HttpCubeError::StillComputing { .. }
+            | HttpCubeError::Unencodable(_) => false,
         }
     }
 
