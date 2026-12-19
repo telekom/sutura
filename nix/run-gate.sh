@@ -75,7 +75,7 @@ supply-chain)
             if [ "$status" -ne 0 ] && printf '%s' "$output" | grep -q 'failed to fetch advisory database'; then
                 echo
                 echo "run-gate: SKIPPED supply chain - the advisory database is unreachable from"
-                echo "          this host, so nothing was checked. CI fetches it on every push."
+                echo "          this host, so nothing was checked. CI fetches it when dependencies changed."
                 return 0
             fi
             return "$status"
@@ -88,7 +88,7 @@ supply-chain)
         exec nix run .#deny
     else
         echo "run-gate: SKIPPED supply chain - no cargo-deny and no nix on this host."
-        echo "          CI runs it on every push; this only delays the finding."
+        echo "          CI runs it when dependencies changed; this only delays the finding."
     fi
     ;;
 secrets)

@@ -11,7 +11,7 @@
 //! # Where this actually runs, and what it does when the tier is absent
 //!
 //! **Every venue that runs the suite provisions the tier**, so these cells RUN rather than skip:
-//! `just test`, `just gates`, `just causality` and `nix/run-gate.sh tests` (which both hooks reach)
+//! `just test`, `just gates`, `just causality` and `nix/run-gate.sh tests` (which no commit or push hook reaches)
 //! all source `nix/with-tier.sh`, and the nix sandbox's `checks.nextest` provisions the same script
 //! through `preCheck`. That script exports `SUTURA_DEV_REQUIRE_TIER` **only where a tier is
 //! actually up**, so "the server is there" and "these cells are required" cannot come apart.
