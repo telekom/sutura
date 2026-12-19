@@ -4570,9 +4570,10 @@ and an error is not a place for credential material.</p>
 <p><strong>The one explicit exception to <code>Self::AmbiguousProof</code>, never a general loosening of it.</strong>
   This deployment still refuses a caller token and a gateway assertion arriving in the same
   header, or two unrelated verifiers' tokens arriving together; this variant exists only because
-  one verifier now deliberately reads two headers for one request. The cause is boxed and logged,
-  never rendered to the caller: whether the assertion was missing, wrong-issuer, expired or
-  forged, the response is the same <code>401</code>.
+  one verifier now deliberately reads two headers for one request. The cause is boxed so the log
+  keeps the chain, and the response follows it through <code>Self::decisive</code>: an outage of this
+  process or an oversize assertion answers as it would on its own, and whether the assertion was
+  missing, wrong-issuer, expired or forged is the same <code>401</code>.
 - <code>NoRequestPath</code> - Configured with the request-path alternative to <code>transit_audience</code>, a proof with no <code>requestPath</code> claim.
 - <code>RequestPathNotBound</code> - Configured with the request-path alternative to <code>transit_audience</code>, a proof whose <code>requestPath</code> does not start with the configured prefix. The value is never rendered.
 - <code>AudiencePresentInRequestPathMode</code> - An <code>aud</code> claim where this mode never compares one - refused rather than ignored, since admitting it would be a second, unchecked binding.
@@ -4917,6 +4918,9 @@ admission, so the wait for a concurrency slot sits inside the caller's own bound
 adds to it (the architecture decision). Inserted as a request extension, which is what lets the route
 handler read it with no state of its own to thread it through: <code>crate::inbound::VerifiedCaller</code>
 reaches the handler the same way, for the same reason.</p>
+<p><strong>A gRPC request gets the status alone.</strong> The Flight and worker routes speak <code>application/grpc</code>,
+and a JSON problem body is not a frame a gRPC client can read; the content type is read before the
+request is handed on.</p>
 <h3 id="type_alias-ratelimit"><code>type_alias RateLimit</code><a class="headerlink" href="#type_alias-ratelimit" title="Permanent link">&para;</a></h3>
 <p>A limiter layer reporting its bucket's state in response headers.</p>
 <p>With nested API limiters the outer network layer writes these headers last.</p>
@@ -5050,11 +5054,12 @@ halves are needed for the message to be actionable.</p>
 <h3 id="enum-unusablebillto"><code>enum UnusableBillTo</code><a class="headerlink" href="#enum-unusablebillto" title="Permanent link">&para;</a></h3>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-129-1"><a id="__codelineno-129-1" name="__codelineno-129-1" href="#__codelineno-129-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">UnusableBillTo</span>
 </span></code></pre></div>
-<p>Why a request's <code>Sutura-Bill-To</code> header was not used. Neither variant echoes the value.</p>
+<p>Why a request's <code>Sutura-Bill-To</code> header was not used. No variant echoes the value.</p>
 <h4 id="variants_14">Variants<a class="headerlink" href="#variants_14" title="Permanent link">&para;</a></h4>
 <ul>
 <li><code>NotAnAccount</code></li>
 <li><code>RawStatement</code> - <code>/v1/sql/run</code> bills no statement to a named payer, so a named one is refused, never dropped.</li>
+<li><code>Repeated</code> - More than one <code>Sutura-Bill-To</code> line: reading either is choosing which payer to believe, so none is read, as <code>Authorization</code> is.</li>
 </ul>
 <h4 id="implements_31">Implements<a class="headerlink" href="#implements_31" title="Permanent link">&para;</a></h4>
 <p><code>Debug</code>, <code>Display</code>, <code>Error</code></p>
