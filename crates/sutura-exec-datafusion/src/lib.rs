@@ -508,8 +508,8 @@ impl DataFusionWarehouse {
     /// projection, sort, limit. Nothing here is text, so nothing here can be a quoting or a
     /// placeholder bug.
     async fn logical_plan(&self, plan: &QueryPlan) -> Result<LogicalPlan, DataFusionError> {
-        let (builder, tiebreak) = self.grouped(plan).await?;
         let labels = plan.result_labels();
+        let (builder, tiebreak) = self.grouped(plan, &labels).await?;
         let group_count = plan.keys().len().saturating_add(1);
         let (sorts, limit) = top::sort_and_limit(plan.top(), &labels, group_count, tiebreak, plan.max_rows());
         builder
@@ -521,7 +521,7 @@ impl DataFusionWarehouse {
 
     /// The plan up to its projection to its result labels, and the tie-break to order it by: no
     /// order and no limit, which a stacked plan applies once, after its arms join.
-    async fn grouped(&self, plan: &QueryPlan) -> Result<(LogicalPlanBuilder, Vec<Expr>), DataFusionError> {
+    async fn grouped(&self, plan: &QueryPlan, labels: &[String]) -> Result<(LogicalPlanBuilder, Vec<Expr>), DataFusionError> {
         let scan = self.scan(plan.table()).await?;
         let mut builder = LogicalPlanBuilder::from(scan);
 
@@ -532,16 +532,13 @@ impl DataFusionWarehouse {
             builder = leg::dimension_join(builder, right, join)?;
         }
 
-        let mut conjuncts = Vec::with_capacity(plan.filters().len());
-        for filter in plan.filters() {
-            conjuncts.push(predicate(plan.params(), filter.predicate())?);
-        }
-        let mut remaining = conjuncts.into_iter();
-        let Some(first) = remaining.next() else {
-            return Err(DataFusionError::NoPredicate);
-        };
+        let mut conjuncts = plan
+            .filters()
+            .iter()
+            .map(|filter| predicate(plan.params(), filter.predicate()));
+        let first = conjuncts.next().ok_or(DataFusionError::NoPredicate)??;
         builder = builder
-            .filter(remaining.fold(first, Expr::and))
+            .filter(conjuncts.try_fold(first, |all, next| next.map(|next| all.and(next)))?)
             .map_err(|cause| DataFusionError::Build { cause })?;
 
         // Keys then the bucket, which is the order `QueryPlan::result_labels` states, so the
@@ -569,7 +566,7 @@ impl DataFusionWarehouse {
             .aggregate(grouping, aggregates)
             .map_err(|cause| DataFusionError::Build { cause })?;
 
-        let (projection, tiebreak) = outputs(builder.schema(), &plan.result_labels(), group_count)?;
+        let (projection, tiebreak) = outputs(builder.schema(), labels, group_count)?;
         let projected = builder
             .project(projection)
             .map_err(|cause| DataFusionError::Build { cause })?;
@@ -579,7 +576,7 @@ impl DataFusionWarehouse {
     /// A stacked plan: every arm's grouped plan, joined by [`stacked::logical`].
     async fn stacked_plan(&self, plan: &StackedPlan) -> Result<LogicalPlan, DataFusionError> {
         let arm = async |arm| {
-            let (grouped, _) = self.grouped(arm).await?;
+            let (grouped, _) = self.grouped(arm, &arm.result_labels()).await?;
             grouped.build().map_err(|cause| DataFusionError::Build { cause })
         };
         let first = arm(plan.arms().first()).await?;
@@ -651,13 +648,7 @@ impl DataFusionWarehouse {
         // The columns come from the frame's own schema rather than from the labels we asked for, and
         // then the two are compared. Building the result set from `result_labels` directly would
         // make a projection that came back a different shape look correct.
-        let expected = executable.result_labels();
-        let actual = collect::labels_of(&frame);
-        if actual != expected {
-            return Err(DataFusionError::SchemaMismatch { expected, actual });
-        }
-
-        drop(actual);
+        collect::expect_labels(&frame, &executable.result_labels())?;
         let rows = collect::collected(frame, self.working_set).await?;
         Ok(
             rows.with_execution(sutura_domain::warehouse::execution::Execution::DataFusion {
