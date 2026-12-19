@@ -265,7 +265,7 @@ is not a signature check - that is the router's job above - but the **compositio
   deployment that **does not start**, rather than one that starts, logs that it establishes a caller
   identity and answers `401` to everybody.
 
-**Two agent-surface rows are `unrun`.** The standing tests are `the_agent_route_refuses_an_unverified_caller_with_the_same_challenge_every_forgery_gets`
+**Two agent-surface rows are `unrun`.** The standing test `the_agent_route_refuses_an_unverified_caller_with_the_same_challenge_every_forgery_gets`
 (`sutura_http::inbound::tests::router`) proves leg 1 stands in front of `/mcp` exactly as it stands in
 front of the versioned surface, and `two_verified_callers_over_the_composed_binary_see_two_different_tool_lists`
 (`crates/sutura-cli/tests/served/agent.rs`) proves `establish_asked` derives each request's `Asked` from the
@@ -576,6 +576,10 @@ AND whose key set the pool's provider can reach.** That is an owner-provisioned 
 something this repository can mint, and it is why the row is `not built` rather than `unrun`.
 **Adding a settings key that granted capabilities to a scopeless verified caller would close this
 by weakening the fail-closed gate, and is not on the table here.**
+
+A run there must carry the same control as the adapter venue,
+`the_deployments_own_identity_is_neither_subjects_principal`, because without it a run in which both callers were
+answered as the deployment passes.
 
 **What that run would still not prove:** nothing about a caller's own possession of a credential at the data system. The
 caller's token is verified by this deployment and by nobody else on the path. A run can show two

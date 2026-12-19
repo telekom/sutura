@@ -163,8 +163,7 @@ markdown_extensions:
 # first. Measured: with an ADR linking one of these pages, `mkdocs build --strict` printed
 # *"contains a link to 'implementation-plan.md' which is excluded from the built site"* at INFO
 # and exited 0 - `--strict` escalates warnings, not info, so the dead link would have published
-# behind a green docs job. Cite one of these pages as a backticked path, which is what the seven
-# ADRs that used to link them now do.
+# behind a green docs job. Cite one of these pages as a backticked path.
 #
 # `/adr/` keeps the whole decision-record directory off the site, owner-decided. The records stay
 # under `docs/adr/`, so every citation in the repository keeps naming the file it names today, and

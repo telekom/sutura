@@ -208,9 +208,10 @@ impl Capability {
 /// # It fails closed, and the consequence is named rather than softened
 ///
 /// A verified caller whose token names no capability scope is permitted **nothing**: it sees no tools
-/// and every call is refused. That follows from `AGENTS.md`'s *fail closed on the query path*, and
-/// it means a deployment that switches `security.inbound` on without authoring scopes at its
-/// authorization server has switched every caller off.
+/// and every call is refused. That follows from the *fail closed on the query path* rule of
+/// `.agents/skills/sutura/secure-by-design/SKILL.md`, and it means a deployment that switches
+/// `security.inbound` on without authoring scopes at its authorization server has switched every
+/// caller off.
 ///
 /// **What keeps that discoverable rather than mysterious is the refusal**: the HTTP surface answers
 /// `403` with `code: insufficient_scope` and a sentence naming the exact scope string to grant, so an

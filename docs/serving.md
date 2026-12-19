@@ -299,8 +299,8 @@ Hidden tables have the same detail as absent tables; excluded columns have the s
 columns. Recognized unsupported input is `unsupported_syntax` with a fixed construct description,
 including `select 1`, table functions and `FETCH FIRST`. A planned source part that fails without a
 more specific safe refusal is `source_failed`; other planning or local execution failures remain
-`statement_failed`. A statement that reads a column under a text policy and reaches a source bound is
-`policy_search_needs_narrowing`; see [raw text search](raw-text-search.md). These details contain no engine or source
+`statement_failed`. A statement part that reads a column under a text policy is `policy_search_needs_narrowing` when it runs past the
+deadline at a source, or when a Cube answer exceeds a size or row bound; see [raw text search](raw-text-search.md). These details contain no engine or source
 error text. `describe_catalog` helps discover the admitted catalog; the operator can enable `prompt.list_physical_schema` to list physical
 names. These categories describe the planned path; a build without `sql` retains its source's generic
 `statement_failed` refusal.
@@ -357,7 +357,7 @@ carries that model's description, tags and glossary terms as `model_metadata`, w
 the description and terms and keeps the tags. A caller scoped by audience gets no `model_metadata` for a model with no
 audience of its own, even where that model's metrics are visible. The text is spent after the metrics, so it never costs
 a metric its place beyond the 32 bytes held back for the flag; text that does not fit is left out whole and flagged
-`model_metadata_omitted`. `?metric=<name>` narrows the answer to exactly that one metric's own entry, read back whole
+`model_metadata_omitted`. A discovery model's columns are spent before the metrics, out of their share. `?metric=<name>` narrows the answer to exactly that one metric's own entry, read back whole
 and outside the byte bound - the way to read back a metric that `omitted_metrics` named. Give at most one of the two.
 A name that does not parse as a model or a metric name is `400 not_a_question`; a name that parses but names nothing
 this caller may see (unknown, or real but invisible) is `404 model_unknown` or `404 catalog_metric_unknown`; `model` and
