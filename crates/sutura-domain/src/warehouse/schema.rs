@@ -79,8 +79,8 @@ impl PinnedSchemas {
         dialects: &BTreeMap<SourceName, TypeDialect>,
         numbers: &BTreeSet<SourceName>,
     ) -> Result<Self, NotValidated> {
-        check_column_text_policies(definitions, dialects)?;
         check_metric_text_policies(definitions)?;
+        check_column_text_policies(definitions, dialects)?;
         let federated: BTreeSet<&ModelName> = definitions
             .relationships()
             .values()
