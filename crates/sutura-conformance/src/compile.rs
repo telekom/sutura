@@ -103,9 +103,10 @@ impl CompileBehaviour {
     ///
     /// The same const pairing [`crate::Behaviour::index`] carries, and for the same reason: a
     /// variant deleted from `EVERY` shifts every later one, and the assertion after this impl walks
-    /// `EVERY` requiring `EVERY[i].index() == i`, so the mutation is a compile error rather than a
-    /// smaller green run. A NEW variant does not compile until it is given a position here, which is
-    /// the direction a wildcard would have handed to a default.
+    /// `EVERY` requiring `EVERY[i].index() == i`, so that mutation is a compile error rather than a
+    /// smaller green run. **Limit:** not for the LAST variant, which shifts nothing; a census sees
+    /// it only while the emitting list still holds it. A NEW variant does not compile until it is
+    /// given a position here, which is the direction a wildcard would have handed to a default.
     const fn index(self) -> usize {
         match self {
             Self::Plan => 0,
@@ -661,7 +662,7 @@ where
 /// BOUND on [`GoldenCatalog`], for the reason [`plan_is_the_oracles_own`] gives. The parameters are
 /// compared for every declared dialect, as the statement is, because a dialect's placeholder style
 /// decides how [`sutura_sql::generate`](fn@sutura_sql::generate) lays them out: Postgres binds by
-/// index and the others by occurrence, so one dialect's parameters say nothing of another's.
+/// index and the others by occurrence, so a plan whose guard is embedded more than once can differ between them.
 pub fn params_are_the_oracles_own<C>()
 where
     C: GoldenCatalog + Default,
