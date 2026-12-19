@@ -84,6 +84,7 @@ mod grpc_timeout;
 /// `GET /v1/catalog` over a source it must dial: no dial for a malformed query, and a dial is in flight.
 #[cfg(test)]
 mod catalog_admission;
+#[cfg(test)]
 mod catalog_admission_early;
 
 // -------------------------------------------------------------------- health ----
