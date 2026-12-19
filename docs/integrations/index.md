@@ -298,7 +298,7 @@ The data system reads files.
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
 | [DataFusion (files)](data-systems/datafusion.md) | `shared-service-user` only                                                                        |
 | [DuckDB](data-systems/duckdb.md)                 | `shared-service-user` only                                                                        |
-| [Foundry](data-systems/foundry.md)               | Experimental: `shared-service-user` only; no real-tenant venue                                    |
+| [Foundry](data-systems/foundry.md)               | Experimental: `shared-service-user`. `impersonation-at-source` is built and not verified          |
 | [BigQuery](data-systems/bigquery.md)             | `shared-service-user` and `impersonation-at-source`                                               |
 | [PostgreSQL](data-systems/postgres.md)           | `shared-service-user` only                                                                        |
 | [ClickHouse](data-systems/clickhouse.md)         | `shared-service-user` and `impersonation-at-source` (EXECUTE AS)                                  |

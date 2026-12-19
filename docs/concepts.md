@@ -95,8 +95,8 @@ A **refusal** is an answer, not an error. It is a variant of the result type, wi
 caller cannot mistake it for a transport hiccup and retry until something works.
 
 Reasons are typed, not prose, because the variant is the contract and the message is not. A
-dimension that does not resolve, a value outside the allowlist, a plan that would need two data
-systems, a data system this process did not open: each is its own `RefusalReason` variant.
+dimension that does not resolve, a value outside the allowlist, a plan that reads more data systems
+than `governance.source_ceiling` allows, a data system this process did not open: each is its own `RefusalReason` variant.
 
 A refusal is `ToolOutcome::Refusal { reason }`, a variant of the result rather
 than an `Err`. A rejected value
@@ -142,7 +142,7 @@ produced, and no signature omits it. A subject with no credential at a source is
 `credential_unavailable`. An adapter refuses credential material that it has nowhere to put.
 
 Nothing in the query path chooses an identity. `SemanticCatalog::load` takes no request context, so
-a catalogue cannot return one definition to one caller and another to the next. A plan resolves to
+a catalogue cannot return one definition to one caller and another to the next. Each leg of a plan resolves to
 exactly one named data system. `Secret` implements no `PartialEq` and has a hand-written `Debug`,
 so nobody can compare or print credential material by accident. `RefusalReason::SourceUnavailable`
 means that the plan names a data system this process did not open. It is not an identity failure.
