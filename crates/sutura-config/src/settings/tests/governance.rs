@@ -4,7 +4,7 @@
 //! max-lines` enforces. This is the settings-layer half of the review finding that the two
 //! composition roots' `.with_spend_ledger(..)` calls were held by nothing: neither root drives a
 //! `BudgetExhausted` refusal today (no shipped transport prices a dry run), so both composition
-//! roots' own reads of `settings.spend_budget()` are held by READING rather than by a cell - see `.agents/skills/sutura/invariants/SKILL.md`'s
+//! roots' own reads of `settings.spend_budget()` are held by READING rather than by a cell - see `.agents/skills/sutura/invariants/resources-and-spend.md`'s
 //! spend-counter row.
 
 use crate::governance::SpendBudget;
