@@ -115,8 +115,8 @@ const TAG: &str = "query";
         (
             status = 400,
             description = "The body is not a modelled question (`not_a_question`; the detail names \
-                           the field), or `Sutura-Bill-To` is not a billing account name \
-                           (`unusable_bill_to`).",
+                           the field), or `Sutura-Bill-To` is not a billing account name or is \
+                           sent more than once (`unusable_bill_to`).",
             body = crate::problem::ProblemBody
         ),
         (status = 401, description = "No valid bearer token was presented.", body = crate::problem::ProblemBody),
@@ -365,18 +365,23 @@ pub(crate) async fn ask(
 ///
 /// # Errors
 ///
-/// [`Failure::UnusableBillTo`] for a value that is not a billing account name.
+/// [`Failure::UnusableBillTo`] for a value that is not a billing account name, or for more than one
+/// line: with two payers named, taking either would be choosing for the caller.
 fn named_payer(headers: &axum::http::HeaderMap) -> Result<Option<sutura_domain::identity::BillingAccount>, Failure> {
-    headers
-        .get(BILL_TO)
-        .map(|value| {
-            sutura_domain::identity::BillingAccount::parse(&String::from_utf8_lossy(value.as_bytes())).map_err(|cause| {
-                Failure::UnusableBillTo {
-                    cause: crate::problem::UnusableBillTo::NotAnAccount(cause),
-                }
-            })
+    let mut lines = headers.get_all(BILL_TO).iter();
+    let Some(value) = lines.next() else {
+        return Ok(None);
+    };
+    if lines.next().is_some() {
+        return Err(Failure::UnusableBillTo {
+            cause: crate::problem::UnusableBillTo::Repeated,
+        });
+    }
+    sutura_domain::identity::BillingAccount::parse(&String::from_utf8_lossy(value.as_bytes()))
+        .map(Some)
+        .map_err(|cause| Failure::UnusableBillTo {
+            cause: crate::problem::UnusableBillTo::NotAnAccount(cause),
         })
-        .transpose()
 }
 
 /// The header a caller names its payer in.

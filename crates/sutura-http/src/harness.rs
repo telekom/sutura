@@ -65,6 +65,30 @@ mod catalog_refresh;
 #[cfg(test)]
 mod entropy;
 
+/// A catalog search that cannot answer is logged with its cause.
+#[cfg(test)]
+mod catalog_search_log;
+
+/// A failed catalog search logs the cause chain behind it, and a correctable request logs nothing.
+#[cfg(test)]
+mod catalog_search_cause;
+
+/// Two `Sutura-Bill-To` lines are refused.
+#[cfg(test)]
+mod bill_to_repeated;
+
+/// The outer request bound answers gRPC with the status alone.
+#[cfg(test)]
+mod grpc_timeout;
+#[cfg(test)]
+mod grpc_timeout_boundaries;
+
+/// `GET /v1/catalog` over a source it must dial: no dial for a malformed query, and a dial is in flight.
+#[cfg(test)]
+mod catalog_admission;
+#[cfg(test)]
+mod catalog_admission_early;
+
 // -------------------------------------------------------------------- health ----
 
 #[tokio::test]

@@ -48,6 +48,15 @@ mod describe_names;
 #[cfg(test)]
 mod refresh;
 #[cfg(test)]
+mod search_cause;
+#[cfg(test)]
+mod search_log;
+/// `describe_catalog_status` refuses an argument its schema does not declare.
+#[cfg(test)]
+mod status_arguments;
+#[cfg(test)]
+mod status_refusal_text;
+#[cfg(test)]
 mod variants;
 
 #[test]

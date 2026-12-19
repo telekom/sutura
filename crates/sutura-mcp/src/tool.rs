@@ -46,7 +46,7 @@ use std::sync::Arc;
 use rmcp::model::{JsonObject, Tool};
 use sutura_app::{Capability, Permitted};
 
-use crate::wire::{AskArgs, DescribeCatalogArgs, RunSqlArgs};
+use crate::wire::{AskArgs, DescribeCatalogArgs, DescribeCatalogStatusArgs, RunSqlArgs};
 
 /// What each tool is for, in the words a model reads before it decides to call it.
 ///
@@ -173,15 +173,11 @@ pub fn input_schema(capability: Capability) -> JsonObject {
     let schema = match capability {
         Capability::AskMetric => schemars::schema_for!(AskArgs),
         Capability::SearchCatalog => schemars::schema_for!(crate::wire::search::SearchArgs),
+        Capability::DescribeCatalogStatus => schemars::schema_for!(DescribeCatalogStatusArgs),
         // `RunRemoteLeg` and `DescribeCatalogStatusDetail` are never advertised: see `description`'s
         // own note on each. No wire type exists for a tool this surface never serves, so their schema
-        // is nominal - the same empty shape `DescribeCatalogArgs` has, reused rather than inventing a
-        // type with no caller. `DescribeCatalogStatus` IS served and genuinely takes no arguments, so
-        // it reuses the same empty shape for the opposite reason: there is nothing to add a field for.
-        Capability::DescribeCatalog
-        | Capability::RunRemoteLeg
-        | Capability::DescribeCatalogStatus
-        | Capability::DescribeCatalogStatusDetail => {
+        // is nominal - `DescribeCatalogArgs`'s, reused rather than inventing a type with no caller.
+        Capability::DescribeCatalog | Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail => {
             schemars::schema_for!(DescribeCatalogArgs)
         }
         Capability::RunSql => schemars::schema_for!(RunSqlArgs),

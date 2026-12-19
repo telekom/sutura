@@ -58,20 +58,34 @@ pub(crate) async fn search(
         result
     })
     .await
-    .map_err(|_cause| crate::problem::Failure::Internal)?
     .map_err(|cause| {
-        use sutura_app::catalog_search::SearchErrorClass;
-        match cause.class() {
-            SearchErrorClass::InvalidRequest => crate::problem::Failure::NotAQuestion {
-                detail: crate::problem::Detail::of(&cause),
-            },
-            SearchErrorClass::Unavailable => crate::problem::Failure::Unavailable,
-            SearchErrorClass::Internal => crate::problem::Failure::Internal,
-        }
-    })?;
+        tracing::error!(error = %cause, "searching the catalog panicked");
+        crate::problem::Failure::Internal
+    })?
+    .map_err(|cause| unanswered(&cause))?;
     if omit_prose {
         result.omit_prose();
     }
-    let body = serde_json::to_value(result).map_err(|_cause| crate::problem::Failure::Internal)?;
+    let body = serde_json::to_value(result).map_err(|cause| {
+        tracing::error!(error = %cause, "the catalog search page could not be encoded");
+        crate::problem::Failure::Internal
+    })?;
     Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], axum::Json(body)))
+}
+
+/// The response for a failed search. The cause and its chain go to the log and never to the caller; a
+/// request the caller can correct is told what to correct instead, so it earns no error line.
+fn unanswered(cause: &sutura_app::catalog_search::SearchError) -> crate::problem::Failure {
+    use crate::problem::Failure;
+    use sutura_app::catalog_search::SearchErrorClass;
+    if !cause.is_invalid_request() {
+        tracing::error!(error = %cause, causes = ?crate::surface::cause_chain(cause), "the catalog search could not answer");
+    }
+    match cause.class() {
+        SearchErrorClass::InvalidRequest => Failure::NotAQuestion {
+            detail: crate::problem::Detail::of(cause),
+        },
+        SearchErrorClass::Unavailable => Failure::Unavailable,
+        SearchErrorClass::Internal => Failure::Internal,
+    }
 }

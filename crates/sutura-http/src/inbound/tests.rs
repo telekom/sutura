@@ -959,6 +959,9 @@ mod client;
 #[cfg(test)]
 #[cfg(feature = "flight")]
 mod flight;
+/// The answer a request gets when the gateway assertion it is paired with fails because of this process.
+#[cfg(test)]
+mod gateway_outage;
 /// Leg 1 against an issuer that PUBLISHES its key set, so the rotation bound faces a source that changes.
 mod published;
 /// Where a refresh runs, what bounds it, and what the revocation bound does not cover - the cases

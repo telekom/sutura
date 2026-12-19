@@ -262,9 +262,10 @@ pub enum TokenRejected {
     /// **The one explicit exception to [`Self::AmbiguousProof`], never a general loosening of it.**
     /// This deployment still refuses a caller token and a gateway assertion arriving in the same
     /// header, or two unrelated verifiers' tokens arriving together; this variant exists only because
-    /// one verifier now deliberately reads two headers for one request. The cause is boxed and logged,
-    /// never rendered to the caller: whether the assertion was missing, wrong-issuer, expired or
-    /// forged, the response is the same `401`.
+    /// one verifier now deliberately reads two headers for one request. The cause is boxed so the log
+    /// keeps the chain, and the response follows it through [`Self::decisive`]: an outage of this
+    /// process or an oversize assertion answers as it would on its own, and whether the assertion was
+    /// missing, wrong-issuer, expired or forged is the same `401`.
     #[error("the required gateway assertion was absent or did not verify")]
     GatewayAssertionRequired(#[source] Box<Self>),
     /// Configured with the request-path alternative to `transit_audience`, a proof with no
@@ -449,6 +450,17 @@ pub struct TokenValidator {
     /// The claim the caller's address is read from, where the operator declared one; `None` reads
     /// `email` beside `email_verified: true`.
     address_claim: Option<ClaimName>,
+}
+
+impl TokenRejected {
+    /// The refusal the response is decided by: the boxed cause of a missing or failing gateway
+    /// assertion, once, and any other refusal itself.
+    pub(crate) fn decisive(&self) -> &Self {
+        match *self {
+            Self::GatewayAssertionRequired(ref cause) => cause,
+            _ => self,
+        }
+    }
 }
 
 const fn check_size(token: &str, limit: usize) -> Result<(), TokenRejected> {
