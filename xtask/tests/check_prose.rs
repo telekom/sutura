@@ -97,6 +97,30 @@ fn an_emoji_bullet_or_heading_is_refused_and_an_emoji_mid_sentence_is_not() {
 }
 
 #[test]
+fn an_emoji_after_an_ordered_marker_or_a_quote_marker_is_refused() {
+    refused("ordered", "# Page\n\n1. \u{2705} x\n", "opens with an emoji");
+    refused("quoted-bullet", "# Page\n\n> - \u{2705} x\n", "opens with an emoji");
+    refused("pictograph", "# Page\n\n- \u{26A1} x\n", "opens with an emoji");
+}
+
+#[test]
+fn a_phrase_ending_a_longer_word_is_not_the_phrase() {
+    accepted("inside", &[("docs/page.md", "# Page\n\nWe skydive into the water.\n")]);
+    refused("whole", "# Page\n\nWe dive into the water.\n", "pattern `dive into`");
+}
+
+#[test]
+fn the_semantic_catalogs_are_not_prose() {
+    accepted(
+        "catalog",
+        &[
+            ("examples/a/catalog/metrics/m.md", "---\nname: leverage_ratio\n---\n"),
+            ("catalog/models/m.md", "---\nname: leverage_ratio\n---\n"),
+        ],
+    );
+}
+
+#[test]
 fn a_phrase_in_code_is_quoted_not_written_and_a_word_inside_another_is_not_a_match() {
     accepted(
         "quoted",
