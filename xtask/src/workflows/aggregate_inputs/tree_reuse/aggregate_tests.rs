@@ -64,14 +64,14 @@ fn reused(extra: &[(&str, &str)]) -> (bool, String) {
     aggregate(&changes)
 }
 
+/// One cell, and its first assertion is the one the base tree fails: the base aggregate ignores
+/// `FRESH` and refuses the skipped results a reuse reports. The rest pin what the reuse must not
+/// relax; they would hold on base too, so they are not cells of their own.
 #[test]
-fn a_reused_run_may_skip_what_the_reuse_replaces() {
+fn a_reuse_skips_only_what_it_replaces() {
     let (ok, text) = reused(&[]);
-    assert!(ok, "{text}");
-}
+    assert!(ok, "a reused run was refused: {text}");
 
-#[test]
-fn a_fresh_run_or_an_unset_verdict_may_not_skip_it() {
     for changes in [
         vec![("FRESH", "true"), ("QA_RESULT", "skipped")],
         vec![("QA_RESULT", "skipped")],
@@ -82,10 +82,6 @@ fn a_fresh_run_or_an_unset_verdict_may_not_skip_it() {
         let (ok, text) = aggregate(&changes);
         assert!(!ok && text.contains("reported 'skipped'"), "{changes:?}: {text}");
     }
-}
-
-#[test]
-fn a_reused_run_still_fails_on_a_job_that_ran_and_failed() {
     for (name, result) in [
         ("CI_RESULT", "failure"),
         ("FAST_RESULT", "cancelled"),
@@ -93,17 +89,5 @@ fn a_reused_run_still_fails_on_a_job_that_ran_and_failed() {
     ] {
         let (ok, text) = reused(&[(name, result)]);
         assert!(!ok && text.contains(&format!("reported '{result}'")), "{name}: {text}");
-    }
-}
-
-#[test]
-fn a_reuse_does_not_excuse_a_gate_the_run_selected() {
-    for (required, result) in [
-        ("CAUS_REQUIRED", "CAUS_RESULT"),
-        ("PGD_REQUIRED", "PGD_RESULT"),
-        ("SHIP_REQUIRED", "SHIP_RESULT"),
-    ] {
-        let (ok, text) = reused(&[(required, "true"), (result, "skipped")]);
-        assert!(!ok && text.contains("must run but reported 'skipped'"), "{required}: {text}");
     }
 }

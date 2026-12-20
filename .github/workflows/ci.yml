@@ -151,12 +151,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # REUSES A GREEN RUN WHEN A PUSH LEFT THE TESTED TREE IDENTICAL (#2261 A6): a reworded commit, an
-  # empty fixup or a merge that changes nothing re-ran every job on a tree that had already passed.
-  # `nix/ci-tree-reuse.sh` looks for an earlier completed, successful `ci` run of THIS pull request,
-  # from this repository, under 3 days old, whose `QA checkout (<merge commit>)` receipt names a merge
-  # commit with the SAME TREE as this run's. The tree holds this file and every script it runs, so
-  # the workflow's content is part of the match: a changed `ci.yml` is a changed tree and runs fresh.
+  # REUSES A GREEN RUN WHEN A PUSH LEFT WHAT WAS TESTED IDENTICAL (#2261 A6): a reworded commit or an
+  # empty fixup re-ran every job on a tree that had already passed. `nix/ci-tree-reuse.sh` looks for an
+  # earlier completed, successful `ci` run of THIS pull request, from this repository, under 3 days old,
+  # that executed the graph, whose merge checkout has the SAME BASE COMMIT and the SAME TREE as this
+  # run's, whose pull request head has the same tree as this one's (so `ci.yml` and every script are the
+  # ones now running), and whose commits carry the same commit-message trailer lines - `causality` reads
+  # those and a tree does not hold them. The merge checkout is named by a job of that run's own
+  # workflow, so git must agree with the name before it is believed; see the script's header.
   #
   # WHAT A REUSE SKIPS: `classify` and `identity-classify`, and through them every job that needs
   # `classify` or reads `identity-classify` - the rest of the graph is skipped by GitHub, not by a
@@ -164,14 +166,25 @@ jobs:
   # skip it was not told to expect), `pr-title`, and the `QA checkout` and `tree-reuse-receipt` jobs
   # that let the merge queue follow the reuse back to the run that did the testing.
   #
+  # WHAT IT COVERS: a push that rewords a message without touching a `Word:` line, or adds an empty
+  # commit, while main has not moved. A push after main advanced, any change to a trailer line, a rebase
+  # or a merge that changes the tree runs everything.
+  #
   # THE LIMITS. (1) The required context `ci` is SKIPPED on a reused run, and a skipped required job
   # passes - GitHub documents that for a job skipped by a condition; it is not observed here until the
   # first reused pull request. (2) Anything that read live state - a QA suite, an advisory database -
-  # answered when the earlier run ran; the age bound limits that and the merge queue runs `ci` fresh.
-  # (3) The lookup is code in the tree it judges: a pull request can rewrite it for its own run, as it
-  # can rewrite `ci-aggregate`. `check-workflows` holds its shape (`aggregate_inputs/tree_reuse.rs`),
-  # review and the queue hold the rest. (4) It runs on every event so `classify` can need it, and
-  # answers only on a same-repository pull request; elsewhere it prints why and reuses nothing.
+  # answered when the earlier run ran. The age bound limits that here; the queue reads the same bound
+  # and runs `ci` fresh. (3) The lookup is code in the tree it judges: a pull request can rewrite it
+  # for its own run, as it can rewrite `ci-aggregate`. `check-workflows` holds its shape
+  # (`aggregate_inputs/tree_reuse.rs`); the ruleset requires no approving review (read as 0), so the
+  # queue's fresh `ci` and a person's attention are all that hold the rest. (4) It runs on every event
+  # so `classify` can need it, and answers only on a same-repository pull request. (5) If this job
+  # itself fails - a lost runner, the 5 minute timeout - both roots skip and `ci-aggregate` goes red
+  # with nothing run: closed, but a new failure point on every event. The checkout and the lookup
+  # step cannot fail it. (6) It adds a hosted-runner job and a full-history checkout before `classify`;
+  # the wall time is not measured. (7) "Same pull request" is read from the run's `pull_requests` at
+  # query time, so an earlier closed pull request on the same branch name can match; base and tree
+  # bind the content.
   tree-reuse:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -184,16 +197,21 @@ jobs:
       reused: ${{ steps.reuse.outputs.reused }}
       run_id: ${{ steps.reuse.outputs.run_id }}
     steps:
-      # Depth 2 so the merge commit's two parents are readable; the script needs no file but itself.
+      # Full history, no blobs: the trailer digest reads every commit between the base and the head.
+      # `continue-on-error`: a failed checkout leaves the lookup step to fail, and that step runs
+      # every job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
+        continue-on-error: true
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
-          sparse-checkout: nix/ci-tree-reuse.sh
+          sparse-checkout: |
+            nix/ci-tree-reuse.sh
+            nix/ci-range-digest.sh
           sparse-checkout-cone-mode: false
 
-      # `continue-on-error`: a lookup that breaks runs every job, never none.
+      # `continue-on-error`: a lookup that breaks leaves `reused` empty, and every job runs.
       - name: Find an identical tested tree
         id: reuse
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository

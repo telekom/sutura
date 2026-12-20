@@ -52,9 +52,9 @@ fn a_lookup_that_can_write_fail_the_job_or_skip_the_label_is_refused() {
             "must carry the line `actions: read`",
         ),
         (
-            "        continue-on-error: true\n",
-            "",
-            "must carry the line `continue-on-error: true`",
+            "        continue-on-error: true\n        env:\n          GH_TOKEN",
+            "        env:\n          GH_TOKEN",
+            "lookup step must carry the line `continue-on-error: true`",
         ),
         (
             "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository",
@@ -176,4 +176,25 @@ fn a_receipt_that_stands_in_for_a_verdict_is_refused() {
     ] {
         refused(&mutate(&ci, "tree-reuse-receipt", before, after), expected);
     }
+}
+
+#[test]
+fn a_lookup_job_that_gains_a_write_scope_is_refused() {
+    let granted = mutate(
+        &committed(),
+        "tree-reuse",
+        "      actions: read",
+        "      actions: read\n      packages: write",
+    );
+    refused(&granted, "must hold no write scope");
+}
+
+#[test]
+fn a_second_input_that_reads_the_switch_is_refused() {
+    const READ: &str = "FRESH: ${{ needs.tree-reuse.outputs.reused != 'true' }}";
+    let extra = format!("{READ}\n          SKIP: ${{{{ needs.tree-reuse.outputs.reused == 'true' }}}}");
+    refused(
+        &mutate(&committed(), "ci-aggregate", READ, &extra),
+        "reads the switch on 2 line(s)",
+    );
 }

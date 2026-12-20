@@ -1,13 +1,13 @@
 //! A reused tree skips the graph through one switch, and the aggregate relaxes four reads for it.
 //!
-//! `tree-reuse` answers `reused` when an earlier green run of the pull request tested this exact tree
-//! (`nix/ci-tree-reuse.sh`). `classify` and `identity-classify` then skip, and GitHub skips every job
+//! `tree-reuse` answers `reused` when an earlier green run of the pull request tested what this run
+//! would: the same base, tree, head tree and commit-message trailers (`nix/ci-tree-reuse.sh`). `classify` and `identity-classify` then skip, and GitHub skips every job
 //! that needs `classify`. `ci-aggregate` accepts that skip for the four reads that otherwise demand a
 //! success - and for nothing else. Held here as text, because a looser spelling of any of these turns a
 //! lookup bug into a green merge check:
 //!
-//! * the lookup job asks for a read scope only, runs only on a same-repository pull request, never
-//!   fails the job, and honours `ci:full`;
+//! * the lookup job asks for a read scope only, and its lookup step runs only on a same-repository
+//!   pull request, cannot fail the job, and honours `ci:full`;
 //! * the two roots wait for it and are gated on exactly `reused != 'true'`, so an absent output runs;
 //! * no other job reads the switch, so the skip stays in one place;
 //! * the aggregate's `FRESH` read is spelled once and used by exactly the four reads, with `:-true` as
@@ -36,17 +36,19 @@ const RECEIPT_IF: &str = "${{ !cancelled() && github.event_name == 'pull_request
 const FRESH_ENV: &str = "          FRESH: ${{ needs.tree-reuse.outputs.reused != 'true' }}";
 
 /// Lines the lookup job must carry verbatim.
-const LOOKUP_LINES: [&str; 8] = [
+const LOOKUP_LINES: [&str; 5] = [
     "    runs-on: ubuntu-latest",
     "      contents: read",
     "      actions: read",
     "      reused: ${{ steps.reuse.outputs.reused }}",
     "      run_id: ${{ steps.reuse.outputs.run_id }}",
+];
+/// Lines the lookup STEP, not just the job, must carry: a `continue-on-error` on the checkout does not
+/// stand in for the one that keeps a failed lookup from failing the job.
+const LOOKUP_STEP_LINES: [&str; 6] = [
     "        id: reuse",
     "        continue-on-error: true",
     "        run: bash nix/ci-tree-reuse.sh",
-];
-const LOOKUP_STEP_LINES: [&str; 3] = [
     "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository",
     "          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}",
     "          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}",
@@ -134,6 +136,16 @@ fn aggregate(ci: &str) -> Vec<String> {
     let mut out = Vec::new();
     if !job_needs(ci, AGGREGATE).iter().any(|need| need == LOOKUP) {
         out.push(format!("tree-reuse rule: `{AGGREGATE}` must need `{LOOKUP}`"));
+    }
+    let readers = lines
+        .iter()
+        .filter_map(|line| code(line))
+        .filter(|line| line.contains(SWITCH))
+        .count();
+    if readers != 1 {
+        out.push(format!(
+            "tree-reuse rule: `{AGGREGATE}` reads the switch on {readers} line(s); `FRESH` must be the only read, or a second input can relax a fifth check"
+        ));
     }
     if !lines.contains(&FRESH_ENV) {
         out.push(format!("tree-reuse rule: `{AGGREGATE}` must carry `{}`", FRESH_ENV.trim()));

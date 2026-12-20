@@ -18,48 +18,62 @@ git config user.name Fixture
 git config user.email user@example.com
 git config commit.gpgsign false
 git config core.hooksPath /dev/null
+: "${HEAD_ONE_MESSAGE:=topic}" "${HEAD_TWO_MESSAGE:=reworded}"
 mkdir src
 printf base > src/f
 git add src
 git commit -qm base
 base=$(git rev-parse HEAD)
 printf topic > src/f
-git commit -qam topic
+git commit -qam "$HEAD_ONE_MESSAGE"
 head_one=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
-head_two=$(git commit-tree "$tree" -p "$base" -m reworded)
+other_base=$(git commit-tree "$(git rev-parse "$base^{tree}")" -m moved-main)
+head_two=$(git commit-tree "$tree" -p "$base" -m "$HEAD_TWO_MESSAGE")
 printf other > src/f
 git commit -qam other
 other_tree=$(git rev-parse 'HEAD^{tree}')
 origin_merge=$(git commit-tree "$tree" -p "$base" -p "$head_one" -m origin)
 other_merge=$(git commit-tree "$other_tree" -p "$base" -p "$head_one" -m other-tree)
 foreign_merge=$(git commit-tree "$tree" -p "$base" -p "$head_one" -m foreign)
+moved_merge=$(git commit-tree "$tree" -p "$other_base" -p "$head_two" -m moved-base)
+forged_head=$(git commit-tree "$other_tree" -p "$base" -m forged)
+forged_merge=$(git commit-tree "$tree" -p "$base" -p "$forged_head" -m forged-merge)
 reuse_merge=$(git commit-tree "$tree" -p "$base" -p "$head_two" -m reuse)
 queue=$(git commit-tree "$tree" -p "$base" -m queue)
 git checkout -q --detach "$queue"
 
 : "${SCENARIO:=reuse}" "${ORIGIN_PR:=7}" "${ORIGIN_CONCLUSION:=success}" "${ORIGIN_TESTED:=origin}"
 : "${REUSE_CHECKOUT:=reuse}" "${RECEIPT:=yes}"
-case "$ORIGIN_TESTED" in origin) origin_tested=$origin_merge ;; head) origin_tested=$reuse_merge ;; *) origin_tested=$other_merge ;; esac
-case "$REUSE_CHECKOUT" in reuse) reuse_tested=$reuse_merge ;; *) reuse_tested=$foreign_merge ;; esac
+: "${ORIGIN_AGE_DAYS:=1}" "${ORIGIN_BASE_REF:=main}" "${ORIGIN_REPO:=org/repo}"
+origin_head=$head_one
+case "$ORIGIN_TESTED" in
+  origin) origin_tested=$origin_merge ;;
+  head) origin_tested=$reuse_merge ;;
+  forged) origin_head=$forged_head; origin_tested=$forged_merge ;;
+  *) origin_tested=$other_merge ;;
+esac
+case "$REUSE_CHECKOUT" in reuse) reuse_tested=$reuse_merge ;; base) reuse_tested=$moved_merge ;; *) reuse_tested=$foreign_merge ;; esac
 pr_head=$head_two
 [ "$SCENARIO" = reuse ] || pr_head=$head_one
 
-run_json() { # id head pull-request-number conclusion
-  jq -n --argjson id "$1" --arg head "$2" --argjson pr "$3" --arg conclusion "$4" '
+# GitHub reports the pull request's CURRENT head in `pull_requests[].head`, not the run's own.
+run_json() { # id head pull-request-number conclusion age-days
+  jq -n --argjson id "$1" --arg head "$2" --argjson pr "$3" --arg conclusion "$4" --argjson age "$5" --arg current "$pr_head" --arg base_ref "$6" --arg repo "$7" '
     {id: $id, run_number: $id, run_attempt: 1, event: "pull_request", path: ".github/workflows/ci.yml",
-     head_sha: $head, status: "completed", conclusion: $conclusion, head_repository: {full_name: "org/repo"},
-     pull_requests: [{number: $pr, head: {sha: $head}, base: {ref: "main"}}]}'
+     head_sha: $head, status: "completed", conclusion: $conclusion, head_repository: {full_name: $repo},
+     created_at: (now - $age * 86400 | todate),
+     pull_requests: [{number: $pr, head: {sha: $current}, base: {ref: $base_ref}}]}'
 }
 jobs_json() { # head names...
   head=$1; shift
   printf '%s\n' "$@" | jq -R '{name: ., head_sha: "'"$head"'", run_attempt: 1, status: "completed", conclusion: "success"}' |
     jq -s '{total_count: length, jobs: .}'
 }
-run_json 100 "$head_one" "$ORIGIN_PR" "$ORIGIN_CONCLUSION" > origin.json
-jobs_json "$head_one" ci ci-aggregate 'qa / integration-verdict' "QA checkout ($origin_tested)" > origin-jobs.json
+run_json 100 "$origin_head" "$ORIGIN_PR" "$ORIGIN_CONCLUSION" "$ORIGIN_AGE_DAYS" "$ORIGIN_BASE_REF" "$ORIGIN_REPO" > origin.json
+jobs_json "$origin_head" ci ci-aggregate 'qa / integration-verdict' "QA checkout ($origin_tested)" > origin-jobs.json
 if [ "$SCENARIO" = reuse ]; then
-  run_json 300 "$head_two" 7 success | jq -s '{workflow_runs: .}' > latest.json
+  run_json 300 "$head_two" 7 success 0 main org/repo | jq -s '{workflow_runs: .}' > latest.json
   names=(tree-reuse ci-aggregate "QA checkout ($reuse_tested)")
   [ "$RECEIPT" != yes ] || names+=("tree-reuse-receipt from PR run 100")
   jobs_json "$head_two" "${names[@]}" > latest-jobs.json
@@ -151,20 +165,26 @@ fn refused(changes: &[(&str, &str)], reason: &str) {
 }
 
 #[test]
-fn an_ordinary_green_run_is_still_accepted() {
-    let answer = lookup(&[("SCENARIO", "plain")]);
-    assert_eq!(answer.exit, Some(0), "{}", answer.stderr);
-    assert_eq!(answer.accepted(), answer.origin(), "{} {}", answer.stdout, answer.stderr);
-    assert!(answer.accepted().is_some(), "{} {}", answer.stdout, answer.stderr);
-}
-
-#[test]
 fn a_reused_run_is_followed_to_the_run_that_tested_the_tree() {
     let answer = lookup(&[]);
     assert_eq!(answer.exit, Some(0), "{}", answer.stderr);
     assert!(answer.accepted().is_some(), "{} {}", answer.stdout, answer.stderr);
     assert_eq!(answer.accepted(), answer.origin(), "{}", answer.stdout);
     assert!(answer.stdout.lines().any(|line| line == "run_id=100"), "{}", answer.stdout);
+    // The same trailer lines on both heads digest alike, so a reword that keeps them is followed.
+    let kept = "Co-Authored-By: A <user@example.com>";
+    let kept_both = lookup(&[
+        ("HEAD_ONE_MESSAGE", &format!("topic\n\n{kept}")),
+        ("HEAD_TWO_MESSAGE", &format!("reworded\n\n{kept}")),
+    ]);
+    assert!(kept_both.accepted().is_some(), "{} {}", kept_both.stdout, kept_both.stderr);
+    // The ordinary run, with no receipt, is accepted as before; a reusing run WITHOUT its receipt is
+    // never taken for a tested one.
+    assert!(lookup(&[("SCENARIO", "plain")]).accepted().is_some());
+    refused(
+        &[("RECEIPT", "no")],
+        "lacks required aggregate or integration-verdict receipt jobs",
+    );
 }
 
 #[test]
@@ -186,18 +206,37 @@ fn a_reuse_whose_checkout_merges_another_head_is_refused() {
 }
 
 #[test]
-fn a_reuse_naming_a_run_that_did_not_succeed_or_belongs_elsewhere_is_refused() {
-    refused(
-        &[("ORIGIN_CONCLUSION", "failure")],
-        "is not a successful run of this pull request",
-    );
-    refused(&[("ORIGIN_PR", "8")], "is not a successful run of this pull request");
+fn a_reuse_on_another_base_than_the_run_it_names_is_refused() {
+    refused(&[("REUSE_CHECKOUT", "base")], "is on a different base from the run it names");
 }
 
 #[test]
-fn a_reused_run_with_no_receipt_is_never_taken_for_a_tested_one() {
+fn a_reuse_whose_origin_head_held_another_workflow_is_refused() {
     refused(
-        &[("RECEIPT", "no")],
-        "lacks required aggregate or integration-verdict receipt jobs",
+        &[("ORIGIN_TESTED", "forged")],
+        "head holds a different tree from the run it names",
     );
+}
+
+#[test]
+fn a_reuse_whose_commit_trailers_differ_from_the_origin_is_refused() {
+    refused(
+        &[("HEAD_ONE_MESSAGE", "topic\n\nClaim-Cell: a_test")],
+        "commit-message trailers differ",
+    );
+    refused(
+        &[("HEAD_TWO_MESSAGE", "reworded\n\nWeakens-Test: a_test")],
+        "commit-message trailers differ",
+    );
+}
+
+#[test]
+fn a_reuse_naming_a_run_that_did_not_succeed_is_old_or_belongs_elsewhere_is_refused() {
+    let reason = "is not a successful run of this pull request";
+    refused(&[("ORIGIN_CONCLUSION", "failure")], reason);
+    refused(&[("ORIGIN_PR", "8")], reason);
+    refused(&[("ORIGIN_BASE_REF", "release")], reason);
+    refused(&[("ORIGIN_REPO", "fork/repo")], reason);
+    refused(&[("ORIGIN_AGE_DAYS", "4")], reason);
+    assert!(lookup(&[("ORIGIN_AGE_DAYS", "2")]).accepted().is_some());
 }

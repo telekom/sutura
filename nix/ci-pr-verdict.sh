@@ -2,6 +2,9 @@
 # Look up a singleton queue entry's latest successful ordinary PR run.
 set -euo pipefail
 
+# shellcheck source=nix/ci-range-digest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ci-range-digest.sh"
+
 sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 refuse() { printf 'queue PR verdict fallback: %s\n' "$1" >&2; exit 0; }
 refuse_causality() { printf 'queue causality fallback: %s\n' "$1" >&2; exit 0; }
@@ -51,8 +54,11 @@ run_head=$pr_head
 green=$(green_of "$run_id" "$pr_head" "$run_attempt") || refuse "PR job inventory is incomplete or has no unique successful jobs for this attempt"
 
 # A run that reused an earlier run's tested tree has no `ci` or QA verdict of its own. It carries a
-# receipt naming the run that did, followed once, and only to a run of this pull request whose merge
-# checkout is checked below to hold the same tree as the reusing run's.
+# receipt naming the run that did, followed once, and only to a run of this pull request, under the
+# same age bound the lookup applies (`ci-tree-reuse.sh`, keep equal), whose checkouts are checked below
+# against the reusing run's: same base, same head tree, same merge tree, same commit-message trailers.
+# GitHub's `pull_requests[].head` is the PR's CURRENT head, not the run's, so the run is tied to its
+# own head through its merge checkout's parents instead.
 reuse_origin=$(jq -r '
     [.[] | select(test("^tree-reuse-receipt from PR run [1-9][0-9]*$"))] | select(length == 1)
     | .[0] | capture("run (?<id>[0-9]+)$").id' <<< "$green")
@@ -60,10 +66,11 @@ if [ -n "$reuse_origin" ]; then
   reuse_checkout=$(qa_checkout "$green") || refuse "reusing PR run lacks exactly one successful QA checkout receipt"
   origin=$(gh api "$repo/actions/runs/$reuse_origin") || refuse "the reused PR run could not be read"
   jq -e --argjson pr "$pr_number" --arg repo "$GITHUB_REPOSITORY" '
-    select(. as $r | .event == "pull_request" and .path == ".github/workflows/ci.yml"
+    select(.event == "pull_request" and .path == ".github/workflows/ci.yml"
       and .status == "completed" and .conclusion == "success" and .head_repository.full_name == $repo
+      and (now - (.created_at | fromdateiso8601)) <= 259200
       and (.pull_requests | length) == 1
-      and (.pull_requests[0] | .number == $pr and .base.ref == "main" and .head.sha == $r.head_sha))' \
+      and (.pull_requests[0] | .number == $pr and .base.ref == "main"))' \
     <<< "$origin" >/dev/null || refuse "the reused run is not a successful run of this pull request"
   run_id=$reuse_origin
   run_attempt=$(jq -er '.run_attempt | select(type == "number")' <<< "$origin") || refuse "reused PR run has no numeric attempt"
@@ -80,13 +87,21 @@ read -r tested_base tested_pr_head extra <<< "$tested_parents"
 sha "$tested_base" && [ "$tested_pr_head" = "$run_head" ] && [ -z "$extra" ] || refuse "QA checkout is not the expected two-parent PR merge for the tested head"
 git merge-base --is-ancestor "$tested_base" "$QUEUE_BASE" || refuse "PR QA base is not an ancestor of the queue base"
 if [ -n "$reuse_origin" ]; then
-  # The reusing run's own checkout must be a merge of the CURRENT head and hold the tested tree.
+  # The reusing run's own checkout must be a merge of the CURRENT head on the SAME base, and hold the
+  # tested tree, the tested head's tree and the tested range's commit-message trailers.
   git cat-file -e "$reuse_checkout^{commit}" 2>/dev/null ||
     git fetch --no-tags origin "$reuse_checkout" || refuse "reusing PR run's QA checkout commit could not be fetched"
-  read -r _ reuse_pr_head extra <<< "$(git show -s --format=%P "$reuse_checkout")"
+  git cat-file -e "$run_head^{commit}" 2>/dev/null ||
+    git fetch --no-tags origin "$run_head" || refuse "reused PR run's head commit could not be fetched"
+  read -r reuse_base reuse_pr_head extra <<< "$(git show -s --format=%P "$reuse_checkout")"
   [ "$reuse_pr_head" = "$pr_head" ] && [ -z "$extra" ] || refuse "reusing run's QA checkout is not a merge of the current head"
+  [ "$reuse_base" = "$tested_base" ] || refuse "reusing run's checkout is on a different base from the run it names"
   [ "$(git rev-parse "$reuse_checkout^{tree}")" = "$(git rev-parse "$tested_commit^{tree}")" ] ||
     refuse "reusing run's checkout holds a different tree from the run it names"
+  [ "$(git rev-parse "$pr_head^{tree}")" = "$(git rev-parse "$run_head^{tree}")" ] ||
+    refuse "reusing run's head holds a different tree from the run it names"
+  [ "$(range_digest "$tested_base" "$run_head")" = "$(range_digest "$reuse_base" "$pr_head")" ] ||
+    refuse "reusing run's commit-message trailers differ from the run it names"
 fi
 
 # Bind the current PR head to this queue tree. A force update or a different merge result
