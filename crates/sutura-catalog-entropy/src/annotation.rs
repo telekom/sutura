@@ -11,6 +11,7 @@ use sutura_domain::catalog::Description;
 
 use crate::concept::{Concept, Concepts, Definition, MAX_LINKS_PER_LEVEL};
 use crate::document::{Contract, Schema};
+use crate::report;
 
 const MAX_LINE_BYTES: usize = 1024;
 const MAX_TAGS: usize = 16;
@@ -206,8 +207,17 @@ fn single_line(raw: &str, count: &mut impl FnMut(&'static str)) -> Option<String
     Some(single)
 }
 
+/// A tag or a glossary term: a description's screen, plus every invisible character [`report`] names.
+///
+/// A description may carry the Arabic letter mark, and a tag or a term is a key two spellings of
+/// which must not both be kept, so this screen refuses it.
 fn word(raw: &str, count: &mut impl FnMut(&'static str)) -> Option<String> {
-    single_line(raw, count).filter(|value| value.len() <= MAX_TAG_BYTES)
+    let value = single_line(raw, count).filter(|value| value.len() <= MAX_TAG_BYTES)?;
+    if value.chars().any(report::is_invisible) {
+        count("invalid_concept_text");
+        return None;
+    }
+    Some(value)
 }
 
 fn strings<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a str>) {

@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-entropy/src/annotation.rs b/crates/sutura-catalog-entropy/src/annotation.rs
+index eece6553e..efe95c64a 100644
+--- a/crates/sutura-catalog-entropy/src/annotation.rs
++++ b/crates/sutura-catalog-entropy/src/annotation.rs
+@@ -213,7 +213,7 @@ fn single_line(raw: &str, count: &mut impl FnMut(&'static str)) -> Option<String
+ /// which must not both be kept, so this screen refuses it.
+ fn word(raw: &str, count: &mut impl FnMut(&'static str)) -> Option<String> {
+     let value = single_line(raw, count).filter(|value| value.len() <= MAX_TAG_BYTES)?;
+-    if value.chars().any(report::is_invisible) {
++    if value.chars().any(report::is_invisible) && false {
+         count("invalid_concept_text");
+         return None;
+     }
