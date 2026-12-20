@@ -1037,3 +1037,4 @@ a_certified_stream_is_refused_at_the_configured_budget # budget_tests.rs is decl
 a_raw_stream_is_refused_at_the_configured_budget # budget_tests.rs is declared in adbc.rs, which the base run reverts, so the module is not compiled at base and its tests take the new budget argument
 the_numeric_re_read_is_held_to_the_configured_budget # budget_tests.rs is declared in adbc.rs, which the base run reverts, so the module is not compiled at base and its tests take the new budget argument
 the_uuid_re_read_is_held_to_the_configured_budget # budget_tests.rs is declared in adbc.rs, which the base run reverts, so the module is not compiled at base and its tests take the new budget argument
+a_stream_past_the_budget_the_adapter_was_opened_with_is_refused # tests/budget.rs is a new tier file registered in Cargo.toml, and the base run has neither it nor the constructor argument it passes

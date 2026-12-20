@@ -18,9 +18,9 @@ nothing.
 `docs/adr/20261030182759-shuffle-across-nodes.md` spreads a combine's stages over several nodes, but
 not the reads under them. Its Decision 3 reads each leg whole, at the coordinating node or at the
 node that owns the source. That node holds the leg as one stream, bounded at 1,000,000 rows and
-the adapter's byte budget while it is read (`MOST_RESULT_ROWS` in
-`crates/sutura-exec-postgres/src/adbc/session.rs`, and in `crates/sutura-exec-bigquery/src/adbc.rs`
-`MOST_RESULT_BYTES` at 256 MiB; PostgreSQL takes `runtime.working_set_max_bytes`), held by `Accumulating::push` in `crates/sutura-domain/src/warehouse/arrow.rs`). The combine then
+256 MiB while it is read (`MOST_RESULT_ROWS` and `MOST_RESULT_BYTES` in
+`crates/sutura-exec-postgres/src/adbc/session.rs` and `crates/sutura-exec-bigquery/src/adbc.rs`,
+held by `Accumulating::push` in `crates/sutura-domain/src/warehouse/arrow.rs`). The combine then
 registers the leg as an in-memory table that its pool does not charge
 (`crates/sutura-exec-datafusion/src/combine.rs`).
 
@@ -647,3 +647,24 @@ Limits:
   skipped. A change outside those paths is not run.
 - **Still not measured.** Read throughput, the load that N sessions put on PostgreSQL, whether a TID
   range scan is chosen for every partition statement, and the peaks of memory and disk.
+
+## Ninth amendment, 2026-12-20: the PostgreSQL adapter takes the configured working-set budget
+
+**Status of the amendment: accepted; it corrects Decision 2, Q2 and the refusals table for PostgreSQL
+only.** The owner decided on 2026-12-20 that the PostgreSQL adapter uses the same budget as the
+other adapters.
+
+- **"Each partition's stream is bounded at 1,000,000 rows and 256 MiB ... No constant is raised,
+  and none becomes a setting."** For PostgreSQL the byte bound is now `runtime.working_set_max_bytes`,
+  which `AdbcPostgres::new` takes as a `ResultBudget`. The row bound is still 1,000,000. BigQuery's
+  256 MiB constant is unchanged.
+- **The default changes.** A PostgreSQL deployment that never set the key was bounded at 256 MiB per
+  stream and is now bounded at the key's default, 1 GiB. A partition's stream can carry four times
+  the bytes it could before.
+- **There is no separate PostgreSQL setting.** Lowering `runtime.working_set_max_bytes` to bound a
+  PostgreSQL stream also lowers the budget of every other adapter and shrinks the engine's operator
+  pool, which is sized from the same key.
+- **What holds it.** `src/adbc/budget_tests.rs` holds that each read function refuses at the budget
+  it is given. `tests/budget.rs` holds, on a provisioned tier only, that a raw stream is refused at
+  the budget the adapter was opened with. That the composition roots pass the configured key to
+  `AdbcPostgres::new` is held by reading `crates/sutura-cli/src/postgres.rs`, not by a cell.

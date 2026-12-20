@@ -1,4 +1,7 @@
-//! The byte budget a source is opened with is the one every read, and every re-read of it, is held to.
+//! Each read function, and each re-read of its result, refuses at the byte budget it is given.
+//!
+//! What these cells do not hold is that the adapter passes its configured budget to them: that is
+//! the field read in `adbc.rs` and `split.rs`, covered by `tests/budget.rs` for one path on a tier.
 
 use core::num::NonZeroUsize;
 use std::collections::HashMap;

@@ -68,6 +68,10 @@ rcgen = { workspace = true }
 fixtures = ["sutura-domain/fixtures", "sutura-adbc-postgres/fixtures"]
 
 [[test]]
+name = "budget"
+required-features = ["fixtures"]
+
+[[test]]
 name = "conformance"
 required-features = ["fixtures"]
 
