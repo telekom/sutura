@@ -1,5 +1,5 @@
 ''
-with subtest("roomy reference and source-read refusal at the common ceiling"):
+with subtest("roomy reference and combine-only refusal at the common ceiling"):
     config = copy.deepcopy(get("configmap/sutura-config"))
     # Keep the exact base bytes; only the environment topology is erased.
     config["metadata"] = {"name": "reference-config"}
@@ -45,18 +45,40 @@ with subtest("roomy reference and source-read refusal at the common ceiling"):
         if "charged against the source budget" in line:
             print("roomy legs charged:", line)
     evidence["roomy"]["answer"] = exact(reply)
+    # Every leg is charged against the source budget as it is read, and the combine holds the legs.
+    # The roomy run measures both: the heaviest leg's charge, and the combine's total over the legs.
+    # The common ceiling is 15% above the heaviest charge, so every source read fits, and it must
+    # sit at least 5% under the combine's total so the combine is what a single node refuses. The
+    # total must also sit between two and three shares of `across_above`, which is what puts exactly
+    # two other nodes in demand. Anything else fails here with the measured figures.
+    import re
+    charged = []
+    for line in evidence["roomy"]["log"].splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and "charged against the source budget" in str(event.get("msg")):
+            charged.append(event)
+    assert len(charged) == 1, evidence["roomy"]
+    figures = lambda value: [int(n) for n in re.findall(r"\d+", str(value))]
+    event = charged[0]
+    legs_bytes = int(event["legs_bytes"])
+    charges = figures(event["fact_charged"]) + figures(event["second_fact_charged"]) + figures(event["lookups_charged"])
+    heaviest = max(charges)
+    ceiling = heaviest * 115 // 100 + 1
+    evidence["measured"] = {"charges": charges, "heaviest": heaviest, "legs_bytes": legs_bytes,
+                            "ceiling": ceiling, "across_above": ACROSS_ABOVE}
+    print("worker-pool measured legs:", evidence["measured"])
+    assert ceiling * 105 <= legs_bytes * 100, evidence["measured"]
+    assert 2 * ACROSS_ABOVE < legs_bytes <= 3 * ACROSS_ABOVE, evidence["measured"]
     bounded = {}
     evidence["calibration"] = [bounded]
-    # The Postgres source read takes this same ceiling, so a reference that reads a lookup leg whole
-    # is refused at the leg (413 `result_too_large`, phase `leg`) before the combine runs: a source
-    # read needs more than 10.875 MiB here (run 50615743036), and the combine once refused at 10 MiB
-    # and answered at 11 MiB. The pool reads each leg as partitions under the same ceiling and answers.
-    status, reply, phase = calibration_request(10 * 1024 * 1024, "calibration-bounded", bounded)
-    ceiling = bounded["ceiling"]
+    status, reply, phase = calibration_request(ceiling, "calibration-bounded", bounded)
     assert bounded["pod"]["images"] == runtime_images, bounded
-    assert status == 413 and reply.get("reason", {}).get("code") == "result_too_large", bounded
+    assert status == 422 and reply.get("reason", {}).get("code") == "resources_exhausted", bounded
     assert str(ceiling) in reply["reason"]["detail"], bounded
-    assert phase == "leg", bounded
+    assert phase == "combine", bounded
     assert identity(get("pod/reference"))["restarts"] == [0]
     evidence["ceiling"] = ceiling
     print("worker-pool common ceiling (bytes):", ceiling)
