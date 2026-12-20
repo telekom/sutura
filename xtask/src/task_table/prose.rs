@@ -1,9 +1,8 @@
 //! Tasks that judge the PUBLISHED and GUIDANCE surface: the docs nav, the generated API pages
 //! (generated, never read from the tree), the skill tree, guidance claims, the examples, and how gates classify.
 //!
-//! Why it is its own area: a `docs/*.md`-only diff skips the `hygiene` build, and the argument
-//! for that skip is a classification of what each gate READS. These are the rows that make it
-//! true, so `Reads::Prose` and this file should be read together.
+//! Why it is its own area: `docs/hygiene-sweep.md` classifies what each hygiene gate READS, and
+//! several rows here read `docs/*.md` pages, so `Reads::Prose` and this file should be read together.
 
 use crate::registry::{Edit, Falsifier, Kind, Paired, Reads, Task};
 use crate::{api_docs, docs, examples, gate_classification, guidance, inconclusive, prose, skills, tasks};

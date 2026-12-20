@@ -277,8 +277,7 @@ services:
   # `docs/where-identity-is-proven.md` lists no venue for that claim. The refusal corpus
   # already covers the port's shape with a fake, per the paragraphs above. It is also the slowest of the
   # three to become ready, and a tier that starts it on every pull request pays for it on every pull
-  # request - the plan's own selective-service-CI section is DEFERRED precisely because this tier's
-  # runtime has never been measured.
+  # request.
   keycloak:
     # CI venue: nix native - nix/keycloak-tier.nix
     #   Which is what the `compose only` declaration that used to stand here predicted, so this

@@ -19,9 +19,9 @@
 #   `cargo xtask <task>`  names come from the `TASKS` table in xtask/src/task_table/, which
 #                         same table `--help` and dispatch are built from
 #
-# FAIL CLOSED IN THE DIRECTION THAT COSTS A RUNNER MINUTE. Either authority coming back empty
-# means the SCAN is broken rather than the prose, so this exits 2 - a distinct code the caller
-# turns into "run the full gates" rather than into a pass. An empty list would otherwise make
+# A BROKEN SCAN IS NOT A PASS. Either authority coming back empty means the SCAN is broken
+# rather than the prose, so this exits 2 - a distinct code the caller reports as a broken scan
+# (`docs.yml` warns, and `hygiene` judges the same citations). An empty list would otherwise make
 # the check pass by looking at nothing, which is the failure mode a text-scanning gate is most
 # prone to.
 #
@@ -34,7 +34,7 @@
 # Exit codes:
 #   0  every citation names a task that exists
 #   1  a citation names a task that does not
-#   2  the scan could not be performed - the caller must run the full gates
+#   2  the scan could not be performed - the caller must not read it as a pass
 #
 # POSIX sh, and no heredoc anywhere. An indented heredoc terminator does not terminate, which
 # is what broke the first attempt at this step; `sh -n` and `shellcheck` - the latter through
@@ -67,7 +67,7 @@ else
     candidates="$(git ls-files '*.md')"
 fi
 
-# Nothing to read AT ALL means the scan is broken - exit 2, and the caller runs the full gates.
+# Nothing to read AT ALL means the scan is broken - exit 2, which is not a pass.
 if [ -z "$(printf '%s' "$candidates" | tr -d ' \t\n')" ]; then
     echo "check-task-citations: no markdown to read" >&2
     echo "  the scan is broken, not the prose" >&2
@@ -87,7 +87,7 @@ fi
 # limit `check-guidance` has, and is why the full gate still runs on `main`.
 #
 # shellcheck disable=SC2086
-# ^ DELIBERATE word splitting: `files` is a newline-separated path list. No tracked path here
+# ^ DELIBERATE word splitting: `candidates` is a newline-separated path list. No tracked path here
 #   contains a space; `git ls-files` would quote one if it did, and awk would then fail to open
 #   it - a loud failure rather than a silent skip.
 printf '%s\n' "$recipes" | awk -v gates="$gates" '

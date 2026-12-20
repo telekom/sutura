@@ -987,7 +987,7 @@ dev-clear:
 demo-check:
     bash examples/demo-chatinterface/start.sh --check
 
-# NOT a gate, deliberately - the plan's own rule and #595's: a demo that fails a gate gets disabled,
+# NOT a gate, deliberately - #595's rule: a demo that fails a gate gets disabled,
 # and a disabled demo holds nothing. It needs a language model, which no gate has. The configuration,
 # image build and supervision are in `examples/demo-chatinterface/start.sh`; `docs/demo.md` is the walkthrough.
 # The local chat demo: the sutura server and a chat client over `examples/single-player`.

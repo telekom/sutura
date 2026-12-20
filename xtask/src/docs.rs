@@ -14,8 +14,8 @@
 //!
 //! There is a THIRD state, and it is a state rather than an exemption: a page under the docs
 //! directory that `exclude_docs` names is deliberately not part of the site, and mkdocs drops it
-//! from the build entirely. That is what the implementation plans are - written for whoever is
-//! building sutura, kept where every path citation in the repository already names them, and no
+//! from the build entirely. That is what `docs/crap.md` and `docs/hygiene-sweep.md` are - written for whoever
+//! is building sutura, kept where every path citation in the repository already names them, and no
 //! part of what a reader came for. It would otherwise be the orphan case above, so the rule is
 //! that a page is in `nav` OR excluded, never neither and never both, and every exclusion names
 //! a page that exists. An exclusion over nothing is the shape a stale one takes, and it reads as

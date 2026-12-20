@@ -334,9 +334,9 @@ still has one - so the rule stands whatever the number is. The decision is that 
 yields: it is bounded by
 the front door on any route that has one, rather than the front door being treated as an operational
 detail a default may ignore. And where a governed turn can exceed that bound, the surface on that route
-becomes submit-and-poll rather than the deadline becoming a number nothing enforces. The implementation
-plan's *what the agent surface must survive* section owns which of those two happens and owes a measured
-turn before choosing - the point here is that the two numbers can no longer sit in two records
+becomes submit-and-poll rather than the deadline becoming a number nothing enforces. Which of those two
+happens, and the measured turn it owes before choosing, was the implementation plan's section on what the
+agent surface must survive, since deleted - the point here is that the two numbers can no longer sit in two records
 disagreeing by an order of magnitude with nothing said about it.
 
 **The legs run SEQUENTIALLY, so the wall clock bounds their SUM.**
@@ -547,18 +547,13 @@ one is release plumbing and one is a CI measurement - so they are scheduled in t
 to be *done when* about here. Every other row of that table appears here.
 
 **One branch that was in this table is no longer in it.** `ci/service-category-selection` - one CI job
-per service category, selected from the diff - is DEFERRED rather than scheduled, and the reason is a
-claim of its own that did not survive being checked: it was justified partly on `xtask`'s fail-open
-behaviour covering a new adapter nobody registered, and `xtask/src/changes.rs` has one `Area` named
-`rust` whose patterns include `crates/**`, so a new adapter crate MATCHES and the unmapped-path branch
-is never reached. The property that sold the design cannot be exercised by the case it was sold for. It
-comes back when there are at least two real service categories to select between and a measured runtime
-that a selector would actually reduce - which is a measurement nobody can take before the tier exists.
-What survives of the design, from the implementation plan since deleted, for whoever picks it up: a service
-category is an `Area`, not a second selector, and the semantic core's areas list every category as a consumer;
-`crates/**` has to be split before a per-adapter rule can exist, because only then is an unregistered adapter
-an unmapped path; the category list is emitted from the `tests/adapters` registry and never typed into a
-workflow; and the selection, with the rule that made it, is printed in the run.
+per service category, selected from the diff - was deferred when this record was written, and is built
+since: `xtask/src/affected.rs` maps a changed path to a category named by the adapter crate it lives in,
+read from the registry in `crates/sutura-app/tests/adapters/adapters.rs`, as a second axis beside the areas
+of `xtask/src/changes.rs`. An unmapped path, an empty diff or a registry it could not read selects `core`,
+which subsumes every category. The reason for the deferral still holds for the areas: the `rust` area in
+`xtask/src/areas.rs` lists `crates/**`, so a new adapter crate matches an area and never reaches the area
+axis's unmapped-path branch; the fail-open that selects `core` is the category axis's.
 
 Two properties of that order are the decision rather than the schedule. **The agent surface is first**,
 because it is the interface everything else is judged through and building it last means every earlier

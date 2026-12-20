@@ -37,9 +37,8 @@ const PROSE_TABLE: &str = "| Gate | What it reads that a docs diff can change |"
 
 /// Every gate named in the first column of the table under `header`.
 ///
-/// The header is matched as a whole trimmed line, so the tables can stay indented inside the
-/// numbered list they live in, and a table that appears twice is a failure rather than a choice
-/// between two candidates.
+/// The header is matched as a whole trimmed line, so an indented table still matches, and a table
+/// that appears twice is a failure rather than a choice between two candidates.
 fn table_gates(text: &str, header: &str) -> Result<BTreeSet<String>, String> {
     let mut lines = text.lines().map(str::trim).peekable();
     let mut seen_header = false;
@@ -83,8 +82,8 @@ fn table_gates(text: &str, header: &str) -> Result<BTreeSet<String>, String> {
     Ok(gates)
 }
 
-/// Every backtick-delimited span in `cell`. A row may name more than one gate - two gates whose
-/// deferred verdict is the same sentence are one row on the page.
+/// Every backtick-delimited span in `cell`. A row may name more than one gate - two gates that
+/// read the same thing are one row on the page.
 fn backticked(cell: &str) -> Vec<String> {
     cell.split('`')
         .skip(1)

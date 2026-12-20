@@ -1,9 +1,9 @@
 //! Every directory under `examples/` is run by a test, or it does not exist.
 //!
-//! The plan's own rule for deployment variants is *"every deployment variant gets a WORKING
-//! end-to-end example, and 'working' means a test runs it. Not a README describing what would
-//! happen"* - and `github.com/telekom/sutura#130` measured what it looks like when nothing holds
-//! it: `examples/multi-player` was a README and nothing else, describing a shape no binary here
+//! The rule for deployment variants is that every one gets a WORKING end-to-end example, and
+//! "working" means a test runs it, not a README describing what would happen - and
+//! `github.com/telekom/sutura#130` measured what it looks like when nothing holds it:
+//! `examples/multi-player` was a README and nothing else, describing a shape no binary here
 //! could open. Every example directory satisfies the rule today. Nothing made them.
 //!
 //! **A README is the failure this catches**, because a directory of prose under `examples/` reads
