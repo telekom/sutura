@@ -1511,8 +1511,8 @@ explicit about what to do with that: a `RefusalReason` variant no test can provo
 refuses to carry. It is deleted rather than left as defence in depth, for the same reason 5d deletes
 `SubjectOnlyDataOnSharedSource` - an arm that reads as a mechanism and resolves to nothing spends a
 reviewer's trust on nothing. The credential-port step in
-`docs/implementation-plan-identity-and-services.md` listed it when this was written and no
-longer does; the variant exists in no record and in no branch.
+the implementation plan, since deleted, listed it when this was written and no
+longer did; the variant exists in no record and in no branch.
 
 **An expired token mid-query is deliberately not on that list**, and the reason is worth more than a
 variant. Once a leg is running there is nothing for sutura to refuse: the data system decides what
@@ -1685,7 +1685,7 @@ and no tenant, and the enforcement has to be the data system's rather than ours.
 **The mechanism it is written for is `oauth`, not `SET ROLE`, and an earlier version of this section had
 it the other way round.** That version tested two roles a pooled service switched into, with a fourth
 assertion on `SET ROLE NONE` versus `RESET ALL`. [The plan](0009-the-plan-from-one-source-to-many.md)'s
-Decision 1 and the Postgres-over-OAuth step of `docs/implementation-plan-identity-and-services.md` both **reject** that mechanism -
+Decision 1 and the Postgres-over-OAuth step of the implementation plan, since deleted, both **reject** that mechanism -
 per-subject connections authenticated as the subject, not role switching on a shared pool - so a test
 written for it describes a fixture nobody is building. It is rewritten below for what the plan builds.
 The `SET ROLE` findings earlier in this record keep their place, as the evidence for why the mechanism
@@ -2371,3 +2371,31 @@ Oracle that accepts a token (`docs/where-identity-is-proven.md`, the row for the
 source), and no cell presents a token or an end-user security context to a database. The `oracle-tier` job
 reaches a live Oracle with a password login only. So whether a database accepts the shipped token
 path, and whether a 26ai context would apply any grant, are both unmeasured.
+
+## Eighth amendment, 2026-12-20: what the deleted implementation plan held about an `oauth` server and is kept here
+
+The implementation plan, since deleted, held operator facts about a PostgreSQL 18 server and a validator
+choice that no record carried. They are kept as it recorded them. **The limit:** they were checked against
+`REL_18_STABLE` source and the PostgreSQL 18 documentation when the plan was written and are not re-measured
+here, and no Postgres source in this tree authenticates over OAuth: `crates/sutura-exec-postgres/src/adbc.rs`
+documents that `Conninfo` refuses it.
+
+- **`issuer` and `scope` are required on an `oauth` line; `validator=` is required only when
+  `oauth_validator_libraries` lists more than one library; without `map=` the validator's identity must equal the
+  requested role by exact, case-sensitive comparison.**
+- **`delegate_ident_mapping` is compared as the string `1`.** `=true`, `=on` and `=yes` silently mean off. `map=`
+  together with `delegate_ident_mapping=1` is refused at load. Under delegation a validator that returns no
+  identity leaves `SYSTEM_USER` null and no `connection authenticated` line is logged, so a source declaring
+  impersonation needs at least a pseudonymous identifier from it.
+- **`hostssl` on that line is this project's policy, not PostgreSQL's.** The server rejects `cert` on anything
+  but `hostssl` and says nothing of `oauth`, and `libpq` has no transport check on this path and sends a bearer
+  token over cleartext. PostgreSQL's own tests authenticate OAuth over a `local` socket. The HTTPS enforcement
+  that exists is on the client's calls to its identity provider, which is another leg.
+- **The validator is told the token, the requested role and its own state, and never which `pg_hba.conf` line
+  matched.** A deployment with two identity providers needs a validator that finds the issuer in the token.
+- **Percona's verifier also accepts a JWKS entry of key type `oct`**, a symmetric key used to verify a signature,
+  which is a weakness apart from the missing audience check recorded above.
+- **The plan chose audience validation over packaging.** It compiled `proddata/pg_oauth_validator` into an image
+  we control, pinned by commit because no tag exists, with a `VENDOR.md` entry that states its MPL-2.0
+  static-link obligation, and proposed `.with_audience(...)` to Percona's verifier upstream so that a package
+  could replace it. No validator is vendored or built in this tree, so none of this is in force.

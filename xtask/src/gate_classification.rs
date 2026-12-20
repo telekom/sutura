@@ -1,18 +1,15 @@
-//! The `hygiene` sweep's classification, held against the page that argues from it.
+//! The `hygiene` sweep's classification, held against the page that states it.
 //!
-//! `.github/workflows/docs.yml` skips the `hygiene` build for a diff of `docs/*.md` and
-//! `mkdocs.yml` alone, and the argument for that skip is not the sweep's SIZE - it is that every
-//! gate in it either reads nothing such a diff can touch, or reads prose and therefore defers a
-//! verdict the page has to name. So the number in that page was never the claim; the two groups
-//! were.
+//! Each gate in the sweep declares on `Kind::Hygiene` whether a diff of `docs/*.md` and
+//! `mkdocs.yml` alone can change what it reads. The page keeps the two groups as tables, and no
+//! workflow skips the sweep on such a diff today (#982), so the groups state what a skip would
+//! defer rather than a skip in force.
 //!
-//! **Why this is a gate over the page rather than a count in it.** The page said the sweep was
-//! thirteen gates while it collected twenty-two, so nine were unaccounted for. A gated count
-//! would have caught THAT, and would then have gone green the moment a tenth code-reading gate
-//! landed - a number that looks maintained while the sentence it serves rots. What the argument
-//! needs is that the groups cover the set, and that is what this checks. The classification
-//! itself is not here: [`crate::Reads`] is a payload on `Kind::Hygiene`, so the compiler makes a
-//! new gate declare a side and no check has to notice a missing one.
+//! **Why this is a gate over the page rather than a count in it.** A count stays green when a
+//! gate joins the set unclassified. What the page needs is that the groups cover the set, and
+//! that is what this checks. The classification itself is not here: [`crate::Reads`] is a
+//! payload on `Kind::Hygiene`, so the compiler makes a new gate declare a side and no check has
+//! to notice a missing one.
 //!
 //! **The limit, next to the claim.** This compares two NAMES lists - the page's against the
 //! registry's. It does not read a gate's code, so a gate whose inputs grow to include a
@@ -29,14 +26,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Reads, Verdict, hygiene_gates, repo};
 
-/// The page whose two tables ARE the classification the workflow's skip argues from.
-const PAGE: &str = "docs/implementation-plan-identity-and-services.md";
+/// The page whose two tables ARE the classification.
+const PAGE: &str = "docs/hygiene-sweep.md";
 
 /// The header row of the group a `docs/*.md`-only diff cannot reach.
 const CODE_TABLE: &str = "| Gate | What it reads |";
 
 /// The header row of the group it can.
-const PROSE_TABLE: &str = "| Gate | On a prose-only pull request |";
+const PROSE_TABLE: &str = "| Gate | What it reads that a docs diff can change |";
 
 /// Every gate named in the first column of the table under `header`.
 ///
@@ -147,7 +144,7 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
         Ok(text) => text,
         Err(error) => {
             eprintln!("xtask check-gate-classification: could not read {PAGE}: {error}");
-            eprintln!("  That page is where the prose-only skip in .github/workflows/docs.yml is argued.");
+            eprintln!("  That page states which hygiene gates read prose and which read code.");
             return Verdict::Fail;
         }
     };
@@ -176,9 +173,7 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
     }
     eprintln!();
     eprintln!("A hygiene gate declares what it reads on `Kind::Hygiene` in its xtask/src/task_table/ area,");
-    eprintln!("{PAGE} argues from that classification:");
-    eprintln!("a diff of docs/*.md and mkdocs.yml skips the sweep, which is only safe while every");
-    eprintln!("gate reading prose has a row saying which verdict that defers. Add the row, or move it.");
+    eprintln!("and {PAGE} lists every gate in the group it declares. Add the row, or move it.");
     Verdict::Fail
 }
 
@@ -203,9 +198,9 @@ mod tests {
 
    **Reads prose.**
 
-   | Gate | On a prose-only pull request |
+   | Gate | What it reads that a docs diff can change |
    | --- | --- |
-   | `text-hygiene`, `line-endings` | Deferred |
+   | `text-hygiene`, `line-endings` | whitespace and CRLF |
 
    Prose after the table.
 ";

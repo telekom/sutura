@@ -172,21 +172,19 @@ pub(crate) const TASKS: &[Task] = &[
         run: examples::run,
     },
     Task {
-        // `Reads::Prose`, and it has to be: the page it reads is a `docs/*.md` one, so the
-        // classification it holds is itself deferred by the skip it describes. That is not a
-        // circularity - the `main` push runs it unconditionally, and a wrong classification
-        // merged is exactly what the row for this gate in that table says is deferred.
+        // `Reads::Prose`, and it has to be: the page it reads is a `docs/*.md` one, so a diff of
+        // that page alone can change what this gate reads.
         name: "check-gate-classification",
-        description: "every hygiene gate is in exactly one of the plan's two groups",
+        description: "every hygiene gate is in exactly one of the sweep page's two groups",
         kind: Kind::Hygiene(Reads::Prose),
         falsifier: Falsifier {
             // Both tables parse and each contains a real gate. The other registered gates are
             // unclassified, so the disagreement walk, not a missing-page floor, must refuse.
             seeds: &[(
-                "docs/implementation-plan-identity-and-services.md",
-                "| Gate | What it reads |\n| --- | --- |\n| `check-pins` | code |\n\n| Gate | On a prose-only pull request |\n| --- | --- |\n| `text-hygiene` | deferred |\n",
+                "docs/hygiene-sweep.md",
+                "| Gate | What it reads |\n| --- | --- |\n| `check-pins` | code |\n\n| Gate | What it reads that a docs diff can change |\n| --- | --- |\n| `text-hygiene` | whitespace |\n",
             )],
-            in_scope: Some("docs/implementation-plan-identity-and-services.md"),
+            in_scope: Some("docs/hygiene-sweep.md"),
             paired: None,
         },
         run: gate_classification::run,

@@ -554,8 +554,11 @@ behaviour covering a new adapter nobody registered, and `xtask/src/changes.rs` h
 is never reached. The property that sold the design cannot be exercised by the case it was sold for. It
 comes back when there are at least two real service categories to select between and a measured runtime
 that a selector would actually reduce - which is a measurement nobody can take before the tier exists.
-`docs/implementation-plan-identity-and-services.md` records what survives of the design for whoever
-picks it up.
+What survives of the design, from the implementation plan since deleted, for whoever picks it up: a service
+category is an `Area`, not a second selector, and the semantic core's areas list every category as a consumer;
+`crates/**` has to be split before a per-adapter rule can exist, because only then is an unregistered adapter
+an unmapped path; the category list is emitted from the `tests/adapters` registry and never typed into a
+workflow; and the selection, with the rule that made it, is printed in the run.
 
 Two properties of that order are the decision rather than the schedule. **The agent surface is first**,
 because it is the interface everything else is judged through and building it last means every earlier

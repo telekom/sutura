@@ -925,36 +925,11 @@ services:
       retries: 60
       start_period: 45s
 
-# ## Services the plan names that are NOT here, and why - stated rather than left as an omission
+# ## Adding a service
 #
-# The compose-tier section of `docs/implementation-plan-identity-and-services.md` names Oracle,
-# Datahub and OpenMetadata. All three have left this list, below. The tier's job is to stand up the
-# source an adapter is tested against - so a service with no live leg to test is cost with no coverage.
-#
-#   * **Oracle has LEFT this list**: the `oracle` service is above and the `oracle-tier` CI job
-#     converges it. The vendor's own `oracle/database-free` is not on Docker Hub; the community
-#     `gvenzl/oracle-free` rebuild is, under the Oracle Free licence - the `oracle-tier` job's
-#     comment in `ci.yml` carries the licence note and its limit. `docs/adr/0008` still records
-#     Oracle's per-subject impersonation as DEFERRED; this tier serves the shared fixture user only.
-#   * **OpenMetadata has LEFT this list**: the stack is above, four containers behind an
-#     `openmetadata` profile, and the `ci-openmetadata-tier` CI job runs the live golden round trip
-#     against it. What it buys is the measurement `docs/what-openmetadata-can-carry.md` left open - the
-#     HTTP reader had only been run against a fake server.
-#   * **`Datahub` was in the bullet above and has LEFT it, and which half of the argument was spent
-#     when is the part worth reading.** The first half went earlier: this cell used to say
-#     `sutura-datahub` was planned and non-existent, and `sutura-catalog-datahub` exists - the first
-#     DECLARING catalog adapter, `docs/adr/0016` - so something WOULD read from an instance, and the
-#     deferral was restated as resting on CONTAINER COUNT alone. That is the half this change pays,
-#     and it pays it the way this file's own rules allow rather than by revisiting the cost: the
-#     stack is above, five containers behind a `datahub` profile, so a run that does not ask for it
-#     costs nothing. What it buys is exactly the measurement 0016 leaves open - the only
-#     `AspectReader` implementor is `fixture::FixtureReader` over recorded aspects, so the HTTP read
-#     path has never been asked of a real instance.
-#
-# Each arrives as a REGISTRATION when its adapter does: a row in `sutura_dev::scope::SERVICES` and a
-# block here, plus a profile if it should be off by default. That is the property the plan asks for -
-# adding a data system is a registration, not a test edit - and it is why deferring them costs
-# nothing later.
+# A service arrives as a REGISTRATION when its adapter does: a row in `sutura_dev::scope::SERVICES` and a
+# block here, plus a profile if it should be off by default. Adding a data system is a registration, not a
+# test edit.
 
 volumes:
   clickhouse-data:

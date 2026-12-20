@@ -140,8 +140,8 @@ markdown_extensions:
 #
 # `exclude_docs` removes a page from the build entirely - not rendered, not searchable, not a
 # link target - which is the difference between it and `not_in_nav`, where the page is still
-# published and merely unlisted. The implementation-plan page is the case it exists for: it argues
-# why the steps went in the order they did, which is not what a reader of this site came for.
+# published and merely unlisted. `crap.md` and `hygiene-sweep.md` are the cases it exists for: they
+# are for whoever builds sutura, not for a reader of this site.
 #
 # They stay under `docs/` rather than moving out of it so that every path citation in the
 # repository - ADRs, doc comments, `xtask`'s own gates, the `docs/**` globs `check-guidance`
@@ -172,7 +172,7 @@ markdown_extensions:
 # number.
 exclude_docs: |
   /adr/
-  implementation-plan-identity-and-services.md
+  hygiene-sweep.md
   crap.md
   publishing.md
   how-a-join-key-is-compared.md

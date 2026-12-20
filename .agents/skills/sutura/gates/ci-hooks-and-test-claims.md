@@ -81,8 +81,9 @@ What `ship-check` and `hook-coverage` measure, which CI contexts gate a merge, a
   second still collide, and that is still the queue's catch.
 - **`check-gate-classification` holds an argument, and stops short of the inputs it argues about.**
   `Kind::Hygiene` carries a `Reads`, so the compiler makes every gate in the sweep say whether a
-  `docs/*.md`-only diff can reach what it reads, and the gate fails unless the implementation plan's
-  two tables are exactly those two groups - in both directions. What it cannot see is a gate whose
+  `docs/*.md`-only diff can reach what it reads, and the gate fails unless the two tables in
+  `docs/hygiene-sweep.md` are exactly those two groups - in both directions. No workflow skips the sweep
+  on such a diff today (#982), so the groups state what a skip would defer. What it cannot see is a gate whose
   INPUTS grow into `docs/` while its `Reads` still says `Code`: that is how `check-crap` sat in the
   code group while reading `docs/crap.md` for the `cargo-crap` version. **The reason it gates the
   classification rather than the sweep's size:** a count goes green the moment a new gate is added,
