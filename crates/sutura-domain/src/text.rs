@@ -120,7 +120,11 @@ const ARABIC_LETTER_MARK: char = '\u{061C}';
 /// [`crate::knowledge::NoteBody::parse`] and by nothing else in this crate, never in an identifier, a
 /// phrase, a fragment of SQL or a version label, and it is kept in the text and its digest. **A
 /// caller outside the crate that screens a tag or a term through `Description::parse` accepts it
-/// too**, and has to screen it itself if that is wrong there.
+/// too**, and has to screen it itself if that is wrong there. **Limit:** a SQL fragment's refusal
+/// of it is held by the walk in this module's tests. That a dimension or anchor value, a column
+/// type, a source name, a version and a principal id still refuse it rests on each calling
+/// [`first_invisible`] and on review: no cell feeds them `U+061C`. A phrase does not refuse it, it
+/// drops it, as it drops every code point [`is_invisible`] names.
 pub(crate) fn first_invisible_in_prose(text: &str) -> Option<char> {
     text.chars()
         .find(|character| *character != ARABIC_LETTER_MARK && is_invisible(*character))

@@ -1,4 +1,5 @@
-//! The code points a column name hides are invisible in prose too, except the three it alone refuses.
+//! Every code point a column name hides is one `is_invisible` names, except the three it alone
+//! refuses, and prose refuses all of those but the Arabic letter mark.
 
 use crate::catalog::{Description, InvalidDescription};
 use crate::knowledge::{InvalidNoteBody, NoteBody};
