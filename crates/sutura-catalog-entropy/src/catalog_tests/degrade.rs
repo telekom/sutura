@@ -7,6 +7,8 @@ use sutura_domain::pinned::{CatalogLoadStatus, PinnedDefinitions};
 use super::*;
 use crate::http::ReadError;
 
+mod folded_claim;
+
 fn binding(field: &str, value: &str, source: &str) -> Binding {
     Binding::new(
         Backend::Postgres,
