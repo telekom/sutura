@@ -1,7 +1,11 @@
 This mutation flips EVERY `Whole` decision to a two-bucket split, not only the past-capacity one,
 so it shows that the cell reads whole at all and not that `decide`'s past-capacity arm is the cause.
-The cell declares one ready worker, so it cannot see a regression in that arm of `decide`: that arm
-is held by `crates/sutura-domain/tests/split_past_capacity_reads_whole.rs` alone.
+That arm has other holders. `arithmetic_at_the_widest_values_does_not_panic` asserts `Whole` and
+fails on any `Split(k)` there, and `a_table_too_large_for_the_ready_workers_is_read_whole_and_never_refused`
+in `buckets.rs` fails if the arm is deleted (`Some(5000)`) or capped at the ready workers (`Some(2)`).
+This tier cell uses one ready worker and sees the arm deleted, because `Planned::Split` then fails
+its `Planned::Whole` assertion. The one regression it misses is a cap at that single worker, which
+`decide` answers as `Split(1)` and `buckets.rs` maps to a whole read.
 
 diff --git a/crates/sutura-exec-clickhouse/src/adbc/buckets.rs b/crates/sutura-exec-clickhouse/src/adbc/buckets.rs
 --- a/crates/sutura-exec-clickhouse/src/adbc/buckets.rs
