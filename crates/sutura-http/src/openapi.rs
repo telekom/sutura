@@ -70,11 +70,12 @@ one is, is a deployment decision and this document does not say.\n\
 \n\
 CALLER IDENTITY DOES NOT BY ITSELF PROVE SOURCE ACCESS. A credential is obtained per question for \
 the source it reads. A BigQuery source can federate your verified assertion through its declared \
-per-subject account map; an undeclared subject is refused, not run as the service. No served run has \
-yet shown the source accepting that identity. Other sources execute under their declared shared \
-identity, so their rows are governed by that identity's access. A credential_unavailable 403 means \
-the source credential could not be obtained. No request field carries an identity: a body naming a \
-subject is a 400 that says so.";
+workload identity pool; an anonymous caller is refused, not run as the service. No served run has \
+yet shown the source accepting that identity. ClickHouse, Cube, Node, Foundry and Oracle sources can \
+be declared to run a question as you at the source. A source declared with a shared identity \
+executes under that identity, so its rows are governed by that identity's access. A \
+credential_unavailable 403 means the source credential could not be obtained. No request field \
+carries an identity: a body naming a subject is a 400 that says so.";
 
 /// The document, before the route fragments are merged into it.
 ///
