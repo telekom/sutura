@@ -44,7 +44,7 @@ tests)
         nix_check nextest
     else
         echo "run-gate: SKIPPED tests - no cargo-nextest and no nix on this host."
-        echo "          CI runs them on every push; this only delays the finding."
+        echo "          CI runs them when Rust changed, never on a push; this only delays the finding."
     fi
     ;;
 supply-chain)
@@ -75,7 +75,7 @@ supply-chain)
             if [ "$status" -ne 0 ] && printf '%s' "$output" | grep -q 'failed to fetch advisory database'; then
                 echo
                 echo "run-gate: SKIPPED supply chain - the advisory database is unreachable from"
-                echo "          this host, so nothing was checked. CI fetches it on every push."
+                echo "          this host, so nothing was checked. CI fetches it when dependencies changed, and a weekly run does."
                 return 0
             fi
             return "$status"
@@ -88,7 +88,7 @@ supply-chain)
         exec nix run .#deny
     else
         echo "run-gate: SKIPPED supply chain - no cargo-deny and no nix on this host."
-        echo "          CI runs it on every push; this only delays the finding."
+        echo "          CI runs it when dependencies changed, and a weekly run does; this only delays the finding."
     fi
     ;;
 secrets)
@@ -103,7 +103,7 @@ secrets)
         exec nix run .#betterleaks -- dir . --config devco/gitleaks.toml --redact
     else
         echo "run-gate: SKIPPED the secret sweep - no betterleaks and no nix on this host."
-        echo "          CI runs it on every push; this only delays the finding."
+        echo "          CI runs it on a pull request, merge group or push to main; this only delays the finding."
     fi
     ;;
 crap)
@@ -116,7 +116,7 @@ crap)
         exec nix run .#crap
     else
         echo "run-gate: SKIPPED the CRAP score - no cargo-crap/cargo-llvm-cov and no nix here."
-        echo "          CI runs it on every push; this only delays the finding."
+        echo "          CI runs it whenever Rust changed, a push included; this only delays the finding."
     fi
     ;;
 jscpd)

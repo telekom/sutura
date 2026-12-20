@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-entropy/src/ossie.rs b/crates/sutura-catalog-entropy/src/ossie.rs
+index 57bdf587b..780ff6c7f 100644
+--- a/crates/sutura-catalog-entropy/src/ossie.rs
++++ b/crates/sutura-catalog-entropy/src/ossie.rs
+@@ -232,7 +232,7 @@ pub(crate) fn metrics(
+             report.skip(SkipReason::OssieDocument, DOCUMENT_SUBJECT, Some(&position));
+             continue;
+         }
+-        let resolved = if targets.is_empty() {
++        let resolved = if false {
+             None
+         } else {
+             targets

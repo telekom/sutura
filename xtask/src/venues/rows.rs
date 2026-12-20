@@ -6,7 +6,7 @@
 //! unexemptable 1000-line gate a third time - nothing under `xtask/` may be listed in
 //! `devco/max-lines-ignore`, so the file splits or the gate fails.
 //!
-//! **The split moved no assertion**, which is what `.agents/skills/sutura/gates` prescribes: the
+//! **The split moved no assertion**, which is what `.agents/skills/sutura/gates/causality-plan.md` prescribes: the
 //! causality gate never reverts a file that adds a `#[test]`, so every `#[test]` stayed in
 //! `venues.rs` and nothing is orphaned. That file carries implementation and tests together, so
 //! the plan is `NotSeparable`, nothing is reverted and no base build is attempted - the verdict is

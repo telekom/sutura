@@ -355,7 +355,7 @@ mod tests {
         // SEVEN of the thirteen: the six the report measured by hand once the suite, the CRAP
         // score and the fuzz replay left the commit stage, plus `chart` - #149's local half, which
         // reaches the chart gate the same tiered way. (The retired `fmt-parity` hook was once
-        // another, and `run-gate.sh` still carries its arm for `just` to reach.)
+        // another; `run-gate.sh` still carries its arm, which no hook or `just` recipe calls.)
         // THESE TWO ASSERTIONS are what make the counts above a measurement rather than a memory,
         // and it takes both: review found that pinning only the seven left the THIRTEEN unheld, so
         // a fourteenth hook that does not self-skip kept this cell green while every header saying

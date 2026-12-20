@@ -59,6 +59,8 @@ pub enum MetricRefusal {
     UnknownDataset,
     #[error("the metric names a field its dataset does not declare")]
     UnknownField,
+    #[error("the dataset declares the field the metric names more than once")]
+    RepeatedField,
     #[error("the dataset field is not a plain column of its contract schema")]
     NotAColumn,
     #[error("the metric name is not a valid metric name")]
@@ -81,6 +83,7 @@ impl MetricRefusal {
             Self::TimeDataset => "ossie_metric_time_dataset",
             Self::UnknownDataset => "ossie_metric_unknown_dataset",
             Self::UnknownField => "ossie_metric_unknown_field",
+            Self::RepeatedField => "ossie_metric_repeated_field",
             Self::NotAColumn => "ossie_metric_not_a_column",
             Self::Name => "ossie_metric_name",
             Self::Definition => "ossie_metric_definition",
@@ -177,10 +180,21 @@ fn entropy_data(extensions: &[Extension]) -> Option<&str> {
     found.next().is_none().then_some(first.data.as_str())
 }
 
-/// The `(contract id, schema name)` a dataset reads, or `None` when it declares none readable.
-fn target(dataset: &PeekDataset) -> Option<(String, String)> {
-    let data: DatasetData = serde_json::from_str(entropy_data(&dataset.custom_extensions)?).ok()?;
-    Some((data.data_contract, data.schema))
+/// What a dataset says about the model it reads.
+enum Target {
+    Bound(String, String),
+    /// Names no model, for example a dataset with no vendor extension.
+    Unbound,
+    /// A vendor extension whose data is not JSON or names no contract and schema.
+    Malformed,
+}
+
+fn target(dataset: &PeekDataset) -> Target {
+    entropy_data(&dataset.custom_extensions).map_or(Target::Unbound, |raw| {
+        serde_json::from_str(raw).map_or(Target::Malformed, |data: DatasetData| {
+            Target::Bound(data.data_contract, data.schema)
+        })
+    })
 }
 
 /// What an Ossie document is listed under in a skip: it has no owner identifier of its own.
@@ -208,18 +222,27 @@ pub(crate) fn metrics(
 ) -> Result<Vec<Metric>, CatalogError> {
     let mut compiled = Vec::new();
     for (position, value) in documents.iter().enumerate() {
-        let targets = Peek::deserialize(value).ok().and_then(|peek| {
-            (!peek.datasets.is_empty())
-                .then(|| peek.datasets.iter().map(target).collect::<Option<Vec<_>>>())
-                .flatten()
-        });
-        let resolved = targets.and_then(|targets| {
+        let position = position.to_string();
+        let Ok(peek) = Peek::deserialize(value) else {
+            report.skip(SkipReason::OssieDocument, DOCUMENT_SUBJECT, Some(&position));
+            continue;
+        };
+        let targets: Vec<Target> = peek.datasets.iter().map(target).collect();
+        if targets.iter().any(|target| matches!(target, Target::Malformed)) {
+            report.skip(SkipReason::OssieDocument, DOCUMENT_SUBJECT, Some(&position));
+            continue;
+        }
+        let resolved = if targets.is_empty() {
+            None
+        } else {
             targets
                 .into_iter()
-                .map(|key| executables.get(&key))
+                .map(|target| match target {
+                    Target::Bound(contract, schema) => executables.get(&(contract, schema)),
+                    Target::Unbound | Target::Malformed => None,
+                })
                 .collect::<Option<Vec<_>>>()
-        });
-        let position = position.to_string();
+        };
         let Some(resolved) = resolved else {
             report.skip(SkipReason::OssieModelNotLoaded, DOCUMENT_SUBJECT, Some(&position));
             continue;
@@ -336,11 +359,11 @@ fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Co
 
 /// The contract column a dataset field reads: its expression must be exactly one column name.
 fn column_of<'a>(dataset: &'a Dataset, executable: &Executable, field: &str) -> Result<&'a str, MetricRefusal> {
-    let field = dataset
-        .fields
-        .iter()
-        .find(|candidate| candidate.name == field)
-        .ok_or(MetricRefusal::UnknownField)?;
+    let mut named = dataset.fields.iter().filter(|candidate| candidate.name == field);
+    let field = named.next().ok_or(MetricRefusal::UnknownField)?;
+    if named.next().is_some() {
+        return Err(MetricRefusal::RepeatedField);
+    }
     let column = field.expression.sql().map_err(|_cause| MetricRefusal::NotAColumn)?.trim();
     executable
         .columns

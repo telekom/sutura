@@ -84,7 +84,7 @@ docs/*.md
 # a skill's length is a function of how many measured findings it carries, and the failure the cap
 # exists to catch is a source file accreting responsibilities nobody notices.
 #
-# MEASURED, and it is the same wrong lesson as the implementation plan's: `sutura/gates/SKILL.md`
+# MEASURED, and it is the same wrong lesson as the implementation plan's: the gates skill, when it was one file,
 # reached 997 of 1000 when two branches added findings to it in the same week, and one of them then
 # spent a pass compressing its own evidence to get back to 989. That is a budget on evidence, paid
 # in the only currency this page has. Splitting a skill is still right when it has a reason of its

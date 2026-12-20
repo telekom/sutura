@@ -19,10 +19,12 @@ pub(crate) const TASKS: &[Task] = &[
         description: "version-bump.yml's release commit still formats, locks and hygiene-checks before it commits",
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
-            // A real violation of all four rules at once - the exact review mutation - rather
+            // A real violation of rules 1-5 at once (the review's four deletions, plus no describe) rather
             // than one seed per rule: `in_scope` only needs the scan to have reached this path,
-            // and `xtask/src/workflows/version_bump.rs`'s own unit tests hold each rule
-            // separately, with a fixture per rule, which this shared tree does not replace.
+            // and each rule is held separately, with a fixture per rule, which this shared tree
+            // does not replace: rules 1-6 by `xtask/src/workflows/version_bump.rs`'s own unit
+            // tests, rule 7 by `xtask/tests/version_bump_order.rs`, rules 8 and 9 by
+            // `xtask/tests/version_bump_swallowed_failures.rs`.
             seeds: &[(
                 ".github/workflows/version-bump.yml",
                 "jobs:\n  bump:\n    steps:\n      - name: Write the release changelog\n        run: |\n          nix run .#git-cliff -- -o CHANGELOG.md\n      - name: Set the workspace version\n        run: |\n          nix run .#cargo -- update --workspace\n      - name: Commit and tag\n        run: |\n          git add CHANGELOG.md Cargo.toml Cargo.lock\n          git commit -m \"chore(release): $VERSION\"\n",

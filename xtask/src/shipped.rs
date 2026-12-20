@@ -87,8 +87,8 @@
 use std::collections::BTreeMap;
 
 // All split off under the unexemptable 1000-line cap, and each takes its own NEW tests with it -
-// `.agents/skills/sutura/gates/SKILL.md`'s orphan rule is about moving tests OUT of a file, and
-// every assertion that was here is still here. `documented` reads pages, `refusal` locates a
+// `.agents/skills/sutura/gates/causality-plan.md`'s orphan rule is about moving
+// tests OUT of a file, and every assertion that was here is still here. `documented` reads pages, `refusal` locates a
 // workflow, `declaration` reads and classifies the YAML; none touches the nix parse below.
 mod adapters;
 mod declaration;

@@ -43,7 +43,7 @@
 //! deliberately leaves in reach - test code in the package a measured test is in - and the
 //! falsifier [`base`] prints when a run contradicts it.
 //!
-//! **This paragraph belongs in `.agents/skills/sutura/gates/SKILL.md`'s causality section**, whose
+//! **This paragraph belongs in `.agents/skills/sutura/gates/causality-plan.md`**, whose
 //! whole subject is how this gate can lie; it is here because that page was held by another change
 //! when this landed.
 //!

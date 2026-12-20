@@ -6,7 +6,7 @@
 //!
 //! Split out when `venues.rs` crossed the unexemptable 1000-line gate a second time, and split at
 //! this seam because these items are the only ones there that read the TREE rather than the page.
-//! The split MOVED no assertion, which is what `.agents/skills/sutura/gates` prescribes: a file
+//! The split MOVED no assertion, which is what `.agents/skills/sutura/gates/causality-plan.md` prescribes: a file
 //! that adds an assertion is never reverted, so moving the harness orphans nothing. A rule written
 //! here since then is asserted here, beside the escape it closes.
 //!

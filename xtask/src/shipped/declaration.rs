@@ -323,7 +323,8 @@ pub(super) struct Spellings {
 /// produces `files`, the walk produces this - because a verdict over a scan that stopped early
 /// reads exactly like one over the whole tree, and a row total cannot tell them apart: a file that
 /// declares nothing contributes no row either way. `api_links`' `scanned == pages.len()` is
-/// the same rule, and `.agents/skills/sutura/gates/SKILL.md` records what one total cost there.
+/// the same rule, and `.agents/skills/sutura/gates/docs-and-site-gates.md` records what one total cost
+/// there.
 ///
 /// NAMES rather than a count, so the caller can say WHICH file went unread and so the witness
 /// cannot be satisfied by assigning the finder's own number to a variable.
