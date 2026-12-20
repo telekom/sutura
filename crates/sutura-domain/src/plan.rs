@@ -78,7 +78,7 @@ pub use crate::plan::remote::{
 };
 pub use crate::plan::split::{
     EstimatedRows, GrantExpired, Granted, Grantee, LookupSplit, NotGranted, NotOffered, NotTheCallersPrincipal,
-    NotTheCallersToken, PartitionReader, Partitioned, ReadAs, SplitDecision, SplitRefusal, decide,
+    NotTheCallersToken, PartitionReader, Partitioned, ReadAs, SplitDecision, decide,
 };
 pub use crate::plan::stacked::{StackedPlan, StackedPlanError};
 pub use crate::plan::tables::{AmbiguousTables, StatementTables};

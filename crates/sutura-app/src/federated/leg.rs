@@ -315,8 +315,6 @@ where
     /// [`usable`]'s guards are asked before the split, and the grant's `still_usable_at` again before
     /// each partition is asked for - the call after the last one too, so a grant that expires during
     /// the last read refuses the leg. Each partition's failure is [`classified`] as a whole leg's is.
-    /// [`Partitioned::Refused`] is `ResultTooLarge`: no partition count the declared readers allow
-    /// keeps each under the source's per-stream bound, so nothing is read.
     ///
     /// **A request with no verified caller is refused here, before the source is asked anything**,
     /// whatever the leg's size, columns or link: a split leg may be granted, a grant names its
@@ -373,9 +371,6 @@ where
                 }))))
             }
             Ok(Partitioned::Granted(grant)) => Ok(Asked::Granted(grant)),
-            Ok(Partitioned::Refused(capacity)) => {
-                Err(LegError::Refusal(RefusalReason::ResultTooLarge { bound: capacity.into() }))
-            }
             Ok(Partitioned::NotGranted(refused)) => Err(self.not_granted(leg, refused)),
             Err(cause) => Err(classified::<W, B, C>(warehouse, cause, deadline)),
         }

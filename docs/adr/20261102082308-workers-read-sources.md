@@ -647,3 +647,27 @@ Limits:
   skipped. A change outside those paths is not run.
 - **Still not measured.** Read throughput, the load that N sessions put on PostgreSQL, whether a TID
   range scan is chosen for every partition statement, and the peaks of memory and disk.
+
+## Ninth amendment, 2026-12-20: a leg past capacity is read whole where an estimate splits it
+
+**Status of the amendment: accepted; owner decision 2026-12-20.** It widens the fifth amendment's
+rule that a table past what the ready workers can split is read whole from ClickHouse to every
+adapter that splits by an estimate (PostgreSQL, Oracle, ClickHouse), and it removes the refusal PostgreSQL and Oracle returned instead.
+
+The estimate is of the root table, not of the rows the leg's filter and the caller's row policy keep,
+so a shortfall in the readers is no evidence that the answer is too large. `decide` now answers
+`Whole` there, and the refusal that reported the whole-table row estimate to the caller on both
+transports is removed (`ResultBound::SplitCapacity`). BigQuery never calls `decide`: it splits by
+the job's stream count, at most the readers, so it is outside this rule. The trigger is a table that is large for the
+few readers declared, not a large number of workers.
+
+Limits:
+
+- **The whole read is held by the adapter's own bounds, and they differ.** On PostgreSQL and
+  ClickHouse a leg whose kept rows exceed one stream is still refused, now when it is read and not
+  before the source ran, naming the per-stream limit and no table size; the result byte budget
+  applies as well. On Oracle a leg has no row limit, so only the working-set byte budget and the
+  deadline apply.
+- **No cell drives a PostgreSQL or Oracle leg past capacity.** The decision is held offline by
+  `crates/sutura-domain/tests/split_past_capacity_reads_whole.rs` and `split_tests.rs`, and the ClickHouse tier cell uses
+  one ready worker. The adapter paths are not measured.

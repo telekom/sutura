@@ -15,8 +15,10 @@
 //! PRIVILEGE` and `GRANT ANY ROLE` held that way, a role granted
 //! to the service user that is not enabled when it signs in, and a table it is handed that does not
 //! read at a snapshot. Every other source, a fact leg, a root the dictionary holds no table row for (a view, a
-//! synonym), a root with no integer `NUMBER` column among the leg's keys, and an estimate at or
-//! under the threshold are read whole.
+//! synonym), a root with no integer `NUMBER` column among the leg's keys, an estimate at or
+//! under the threshold, and an estimate no partition count the ready readers allow keeps under the
+//! per-stream bound are read whole. A leg has no row limit here, so that whole read is held by the
+//! working-set byte budget and the deadline alone.
 //!
 //! **The limits**:
 //!
@@ -40,7 +42,7 @@ use std::collections::BTreeSet;
 
 use sutura_domain::identity::Presented;
 use sutura_domain::model::QualifiedTable;
-use sutura_domain::plan::{EstimatedRows, KeyValue, LegPlan, SplitDecision, SplitRefusal, decide};
+use sutura_domain::plan::{EstimatedRows, KeyValue, LegPlan, SplitDecision, decide};
 use sutura_domain::source::SourcePosture;
 use sutura_domain::warehouse::arrow::of_row_set;
 use sutura_domain::warehouse::deadline::{Budget, Deadline};
@@ -106,8 +108,6 @@ pub enum Planned {
     Whole,
     /// Over the threshold: one partition per bucket, at one snapshot.
     Split(SplitLeg),
-    /// Over the threshold, but even the most partitions allowed still leave one over the bound.
-    Refused(SplitRefusal),
 }
 
 /// A leg cut into buckets at one snapshot. Nothing is held open: the snapshot is in each
@@ -202,7 +202,6 @@ pub(super) fn split_by_estimate(
     };
     match decide(root.bytes, root.rows, above_bytes, per_stream_bound, ready_workers) {
         SplitDecision::Whole => Ok(Planned::Whole),
-        SplitDecision::Refused(refusal) => Ok(Planned::Refused(refusal)),
         SplitDecision::Split(partitions) if partitions.get() < 2 => Ok(Planned::Whole),
         SplitDecision::Split(partitions) => {
             let scn = snapshot(&warehouse.run_with_deadline(Session::Boot, (SNAPSHOT, &[]), deadline, None)?)?;

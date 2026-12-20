@@ -61,7 +61,7 @@ use adbc_driver_manager::ManagedConnection;
 use arrow_schema::SchemaRef;
 use sutura_adbc::parameter_batch;
 use sutura_domain::identity::Presented;
-use sutura_domain::plan::{EstimatedRows, LegPlan, SplitDecision, SplitRefusal, decide};
+use sutura_domain::plan::{EstimatedRows, LegPlan, SplitDecision, decide};
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::estimate::EstimatedBytes;
 use sutura_domain::warehouse::{ParamValue, ResultBatches, RowSet, Value};
@@ -99,14 +99,13 @@ pub struct Partition<'split> {
 /// the estimate was read from - over to [`SplitLeg`] for a [`SplitDecision::Split`], never a second
 /// export of its own.
 pub enum Planned<'adapter> {
-    /// At or under the threshold, or no usable estimate: `leg`'s own statement, read whole exactly
-    /// as [`Warehouse::execute`](sutura_domain::warehouse::Warehouse::execute) would. The exporting
+    /// At or under the threshold, no usable estimate, or none the ready workers can split under the
+    /// per-stream bound (no cell drives a leg past that capacity here): `leg`'s own statement, read whole exactly as
+    /// [`Warehouse::execute`](sutura_domain::warehouse::Warehouse::execute) would. The exporting
     /// connection this read is over is dropped here - nothing past this point needs its snapshot.
     Whole,
     /// Over the threshold: `leg` cut under the very snapshot its estimate was read from.
     Split(SplitLeg<'adapter>),
-    /// Over the threshold, but even the most partitions allowed still leave one over the bound.
-    Refused(SplitRefusal),
 }
 
 /// `leg`'s root, read once over [`session::export`]'s round trip: the snapshot id (`None` for a
@@ -238,7 +237,6 @@ pub(super) fn split_by_estimate<'adapter>(
     let rows = EstimatedRows::parse(exported.reltuples);
     match decide(bytes, rows, above_bytes, per_stream_bound, ready_workers) {
         SplitDecision::Whole => Ok(Planned::Whole),
-        SplitDecision::Refused(refusal) => Ok(Planned::Refused(refusal)),
         SplitDecision::Split(partitions) => cut_under(adapter, leg, whole, exported, partitions).map(Planned::Split),
     }
 }
