@@ -6,7 +6,7 @@
 //! true, so `Reads::Prose` and this file should be read together.
 
 use crate::registry::{Edit, Falsifier, Kind, Paired, Reads, Task};
-use crate::{api_docs, docs, examples, gate_classification, guidance, inconclusive, skills, tasks};
+use crate::{api_docs, docs, examples, gate_classification, guidance, inconclusive, prose, skills, tasks};
 
 /// `stale_phrases`' own rule: a `FORBIDDEN` needle in README.md, outside a code span so no
 /// citation rule reads it.
@@ -85,6 +85,20 @@ pub(crate) const TASKS: &[Task] = &[
         kind: Kind::Hygiene(Reads::Prose),
         falsifier: Falsifier::paired(&CHECK_GUIDANCE_PAIRED),
         run: guidance::run,
+    },
+    Task {
+        name: "check-prose",
+        description: "no filler phrase or emoji bullet in the Markdown a person reads",
+        kind: Kind::Hygiene(Reads::Prose),
+        falsifier: Falsifier {
+            seeds: &[(
+                "README.md",
+                "# Title\n\nIt is worth noting that this delves into the details.\n",
+            )],
+            in_scope: Some("README.md"),
+            paired: None,
+        },
+        run: prose::run,
     },
     Task {
         name: "check-docs",
