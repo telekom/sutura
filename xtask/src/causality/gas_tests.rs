@@ -153,12 +153,12 @@ fn an_exemption_naming_no_fn_in_the_tree_is_refused() {
     );
 }
 
-/// `causality::run` DISPATCHES to `claim::run` rather than merely being able to. Nothing else
-/// in this module exercises that: `claim::tests` calls `claim::run` directly, and the round
-/// reviews of #790 name this exact seam as "read by review, not measured by a cell". Proven
-/// by mutation, not merely by asserting `Verdict::Pass`: with the `if let ... { return
-/// claim::run(..) }` neutralised by `&& false`, this same fixture answers `Inconclusive`
-/// instead (the ordinary proof has nothing in reach to revert against `the_wired_one`) - a
+/// `causality::run` DISPATCHES to `claim::run` rather than merely being able to. This test holds
+/// the dispatch in `separable_verdict`, reached when a declared diff also changes an
+/// implementation file; `tests_only`'s own dispatch is held by the two tests further down.
+/// `claim::tests` calls `claim::run` directly, so it sees neither. Proven by mutation on an
+/// earlier shape of the dispatch (an `if let ... { return claim::run(..) }` neutralised by
+/// `&& false`; the fixture then answered `Inconclusive`). It was not re-run on the new shape. A
 /// tiny real cargo crate, not the string-only fixtures `claim::tests` uses, because
 /// `kill_cell` runs a real `cargo test`.
 #[test]
@@ -206,11 +206,11 @@ fn run_dispatches_to_the_claim_arm() {
     .unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("src/lib.rs"), "pub fn f() -> u8 { 1 }\n").unwrap();
-    // An UNRELATED impl-only file, changed alongside the claim cell: `run` returns
-    // `Verdict::Pass` before ever consulting `Claim::of` when `Plan::Separable`'s `revert`
-    // set is empty (a pure test-only diff has nothing else to prove causal, by design), so a
-    // diff with no OTHER changed file never reaches the claim arm at all. A real branch that
-    // declares a claim cell is never JUST that test; this fixture keeps that true too.
+    // An UNRELATED impl-only file, changed alongside the claim cell: with it something is
+    // reverted, so `run` takes `separable_verdict` and its claim arm. A diff with no OTHER
+    // changed file has an empty `revert` set and goes to `tests_only`, which has its own
+    // dispatch. A real branch that declares a claim cell is rarely JUST that test; this
+    // fixture keeps that true too.
     std::fs::write(dir.join("src/other.rs"), "pub fn g() -> u8 { 9 }\n").unwrap();
     std::fs::create_dir_all(dir.join("devco/claim-mutations")).unwrap();
     std::fs::write(dir.join("devco/claim-mutations/the_wired_one.patch"), &patch).unwrap();
