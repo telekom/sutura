@@ -96,7 +96,7 @@ impl Finding {
 ///
 /// Conflict markers and file size are still checked. A conflict marker in a generated file
 /// means a bad merge, which is worth hearing about wherever it happens.
-fn is_generated(text: &str) -> bool {
+pub(crate) fn is_generated(text: &str) -> bool {
     text.lines().take(5).any(|l| l.to_ascii_lowercase().contains("do not edit"))
 }
 
@@ -123,7 +123,7 @@ fn oversized(bytes: &[u8]) -> Option<Finding> {
 const VENDORED_PROSE: &[&str] = &[".agents/skill-library/", ".agents/skills/engineering/ms-rust/"];
 
 /// Is this path vendored prose, exempt from the em-dash rule?
-fn is_vendored_prose(path: &str) -> bool {
+pub(crate) fn is_vendored_prose(path: &str) -> bool {
     VENDORED_PROSE.iter().any(|prefix| path.starts_with(prefix))
 }
 
