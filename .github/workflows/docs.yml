@@ -173,7 +173,7 @@ jobs:
       # and by nothing else in this job, so this repeats that one property in seconds rather than
       # relying on `ci`'s copy alone: every `just <task>` and `cargo xtask <task>` a page cites,
       # against `just --summary` and against the one table `xtask`'s `--help` and dispatch are
-      # built from. The script carries the grammar, the authorities and the one exemption;
+      # built from. The script carries the grammar and the authorities;
       # `nix run .#just` is how the list is obtained from the locked nixpkgs rather than from a
       # copy kept in the script.
       #

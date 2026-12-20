@@ -302,9 +302,8 @@ mod tests {
     fn the_sweep_has_a_gate_on_each_side_of_the_prose_line() {
         // `Kind::Hygiene(Reads)` makes the classification total - a gate cannot join the sweep
         // without declaring a side - so what is left to check is that neither side is EMPTY.
-        // An empty side is how the plan's argument passes vacuously: with nothing classified as
-        // reading prose there is no table of deferred verdicts to be wrong, and with nothing
-        // classified as reading code the skip it justifies covers nothing.
+        // An empty side is how the classification passes vacuously: a table with no gate in it
+        // states nothing.
         let mut code = 0_usize;
         let mut prose = 0_usize;
         for (_, reads) in super::hygiene_gates() {
@@ -313,14 +312,8 @@ mod tests {
                 super::Reads::Prose => prose += 1,
             }
         }
-        assert!(
-            code > 0,
-            "no hygiene gate reads code - the skip in docs.yml justifies nothing"
-        );
-        assert!(
-            prose > 0,
-            "no hygiene gate reads prose - the deferred-verdict table is then empty"
-        );
+        assert!(code > 0, "no hygiene gate reads code - the code group is empty");
+        assert!(prose > 0, "no hygiene gate reads prose - the prose group is empty");
     }
 
     #[test]

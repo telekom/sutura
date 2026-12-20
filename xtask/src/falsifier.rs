@@ -332,7 +332,7 @@ mod tests {
         // spellings of one expression are two enforcers of one key: measured, `.take(18)` on BOTH
         // left the previous version green with 13 gates unexecuted. `hygiene_gates` is the
         // registry's other reader - `check-gate-classification` reconciles it against the
-        // implementation plan's two tables, both directions - so narrowing it to hide a narrowed
+        // two tables in `docs/hygiene-sweep.md`, both directions - so narrowing it to hide a narrowed
         // loop reddens that gate instead. The hand-written anchor list this replaces was #371's
         // own defect 8: red when a name joins the list, green when one is left out of it.
         let registered: Vec<&str> = crate::hygiene_gates().map(|(name, _)| name).collect();

@@ -565,7 +565,7 @@ branch, in the same diff as this record, because an overstated claim is itself t
   associated item with **no default**, so an adapter cannot be silent about what it cannot supply, with
   a `compile_fail` doctest and its compiling twin to pin that the omission does not build. `dry_run` is
   the counter-example to imitate deliberately, not accidentally - it is defaulted, and its doc says why.
-- **`docs/implementation-plan-identity-and-services.md` said the remaining metadata connectors are
+- **The implementation plan, since deleted, said the remaining metadata connectors are
   all "`feat/source-registry`-shaped once the packs exist: a registration, a declaration, and
   fixtures."** That is closer to right than the first version of this record allowed, and it is still
   not right: a registration and a declaration is exactly the cost, **once the declaration exists to

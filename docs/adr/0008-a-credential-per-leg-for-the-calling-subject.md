@@ -1511,8 +1511,8 @@ explicit about what to do with that: a `RefusalReason` variant no test can provo
 refuses to carry. It is deleted rather than left as defence in depth, for the same reason 5d deletes
 `SubjectOnlyDataOnSharedSource` - an arm that reads as a mechanism and resolves to nothing spends a
 reviewer's trust on nothing. The credential-port step in
-`docs/implementation-plan-identity-and-services.md` listed it when this was written and no
-longer does; the variant exists in no record and in no branch.
+the implementation plan, since deleted, listed it when this was written and no
+longer did; the variant exists in no record and in no branch.
 
 **An expired token mid-query is deliberately not on that list**, and the reason is worth more than a
 variant. Once a leg is running there is nothing for sutura to refuse: the data system decides what
@@ -1685,7 +1685,7 @@ and no tenant, and the enforcement has to be the data system's rather than ours.
 **The mechanism it is written for is `oauth`, not `SET ROLE`, and an earlier version of this section had
 it the other way round.** That version tested two roles a pooled service switched into, with a fourth
 assertion on `SET ROLE NONE` versus `RESET ALL`. [The plan](0009-the-plan-from-one-source-to-many.md)'s
-Decision 1 and the Postgres-over-OAuth step of `docs/implementation-plan-identity-and-services.md` both **reject** that mechanism -
+Decision 1 and the Postgres-over-OAuth step of the implementation plan, since deleted, both **reject** that mechanism -
 per-subject connections authenticated as the subject, not role switching on a shared pool - so a test
 written for it describes a fixture nobody is building. It is rewritten below for what the plan builds.
 The `SET ROLE` findings earlier in this record keep their place, as the evidence for why the mechanism
@@ -2371,3 +2371,48 @@ Oracle that accepts a token (`docs/where-identity-is-proven.md`, the row for the
 source), and no cell presents a token or an end-user security context to a database. The `oracle-tier` job
 reaches a live Oracle with a password login only. So whether a database accepts the shipped token
 path, and whether a 26ai context would apply any grant, are both unmeasured.
+
+## Eighth amendment, 2026-12-20: what the deleted implementation plan held about an `oauth` server and is kept here
+
+The implementation plan, since deleted, held operator facts about a PostgreSQL 18 server, and about three
+third-party validator modules, that no record carried. They are kept as it recorded them, except the closing fact about the upstream pull
+request, which is not from the plan and was checked against the upstream repository. **The limit:** the
+server facts were checked against `REL_18_STABLE` source and the PostgreSQL 18 documentation when the plan was
+written; the module facts came from reading those projects' source and documentation at the same time. None is
+re-measured here, and none was tried on a live server. No Postgres source in this tree authenticates over OAuth:
+`crates/sutura-exec-postgres/src/adbc.rs` documents that `Conninfo` refuses it.
+
+- **`pg_hba.conf` `oauth` options.** `issuer` and `scope` are required. An `issuer` with no `/.well-known/`
+  segment gets `/.well-known/openid-configuration` appended in the discovery response. `scope=""` is accepted by
+  the server, because its required-argument check tests for null rather than empty - a separate trap from the one
+  in `pg_oidc_validator` recorded above. `validator=` is required only when `oauth_validator_libraries` lists more
+  than one library. Without `map=`, the validator's identity must equal the requested role by exact,
+  case-sensitive comparison.
+- **`delegate_ident_mapping` is compared as the string `1`.** `=true`, `=on` and `=yes` silently mean off. `map=`
+  together with `delegate_ident_mapping=1` is refused at load. Under delegation a validator that returns no
+  identity leaves `SYSTEM_USER` null and no `connection authenticated` line is logged, so a source declaring
+  impersonation needs at least a pseudonymous identifier from it.
+- **`oauth_validator_libraries` can also be set with `ALTER SYSTEM`.** It is `PGC_SIGHUP`, and "only in
+  `postgresql.conf`" is the documentation's phrase for that context, which also admits `ALTER SYSTEM` and the
+  server command line and excludes only a session-level `SET`. The paragraph above that says "nowhere else" is
+  wrong on this point.
+- **`hostssl` on that line is this project's policy, not PostgreSQL's.** The server rejects `cert` on anything
+  but `hostssl` and says nothing of `oauth`, and `libpq` has no transport check on this path and sends a bearer
+  token over cleartext. PostgreSQL's own tests authenticate OAuth over a `local` socket. The HTTPS enforcement
+  that exists is on the client's calls to its identity provider, which is another leg.
+- **The validator callback is given the token, the requested role and its own state, and no issuer.** Whether a
+  module learns the matched line's `issuer=` therefore depends on the module reading it, as the check of `iss`
+  against the `pg_hba.conf` `issuer=` recorded above does. A module that does not leaves a two-provider
+  deployment needing one that finds the issuer in the token.
+- **"Reachable only from C" above is wrong.** `PQsetAuthDataHook` takes a C function pointer, and `extern "C"` is
+  how Rust supplies one, so supplying a held token needs no C source. What `libpq` costs is a linked native
+  library on every target. There is still no connection parameter for a token.
+- **CloudNativePG's `kc_validator` checks no `aud` claim.** Its `audience` setting is the request parameter of a
+  Keycloak decision call, not a claim check.
+- **Percona's verifier also accepts a JWKS entry of key type `oct`**, a symmetric key used to verify a
+  signature, which is a weakness apart from the missing audience check recorded above.
+- **The plan's validator choice was audience validation over packaging, and none of it was built.** It would
+  compile `proddata/pg_oauth_validator` into an image we control, pinned by commit because no tag exists, with a
+  `VENDOR.md` entry that states its MPL-2.0 static-link obligation. It also proposed `.with_audience(...)` to
+  Percona's verifier so that a package could replace the build. That upstream pull request,
+  `percona/pg_oidc_validator#50`, closed unmerged on 2026-11-18. No validator is vendored or built in this tree.

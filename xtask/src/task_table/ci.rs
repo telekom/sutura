@@ -20,8 +20,8 @@ const CHECK_VENUES_PAIRED: Paired = Paired {
 pub(crate) const TASKS: &[Task] = &[
     Task {
         // The identity venue map, and the one venue whose limit is a workflow property. `Prose`,
-        // because the map is a `docs/*.md` page - so a prose-only pull request DEFERS this verdict
-        // to the `main` push, which the plan's second table has to say.
+        // because the map is a `docs/*.md` page, so a diff of that page alone can change what this
+        // gate reads.
         name: "check-venues",
         description: "every identity claim's venue states its limit, and the acceptance job holds it",
         kind: Kind::Hygiene(Reads::Prose),

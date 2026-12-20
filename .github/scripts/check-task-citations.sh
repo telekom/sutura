@@ -2,20 +2,14 @@
 # The cheap, text-only half of the citation gate: does every task this repository's prose
 # CITES actually exist?
 #
-# WHY THIS EXISTS AT ALL. `docs.yml`'s verify job skips the `hygiene` nix build for a
-# prose-only pull request, because that build is 15m45s of Rust dependency closure so that
-# `xtask` can read files, against 3 seconds for the site build. Exactly one property of
-# `hygiene` was worth paying that for on a prose change - a citation of a task that does not
-# exist is a failure - and deferring it to the `main` push moves that failure from the pull
-# request to the default branch, where it blocks the publish instead of the merge. A post-merge
-# failure is not a pull-request gate. So the property is checked HERE, in seconds of shell with
-# no compiler, and `docs/implementation-plan-identity-and-services.md` records the trade.
+# WHY THIS EXISTS AT ALL. A citation of a task that does not exist is a failure, and `hygiene`'s
+# `check-guidance` is the authority on it - but `hygiene` is a nix build with a Rust dependency
+# closure, and this check reads the same property as text in seconds, with no compiler. `docs.yml`'s
+# `verify` job runs it on a pull request for that reason.
 #
 # NARROWER THAN `check-guidance`, AND SAID SO RATHER THAN IMPLIED. This checks citations and
 # nothing else - not a stale phrase, not a version against its pin, not a contradicted claim,
-# not a count in prose. Those are still deferred to the `main` push on a prose-only pull
-# request, and the plan section names them as the residual risk rather than leaving the reader
-# to assume parity.
+# not a count in prose. `hygiene` still judges those.
 #
 # TWO CITATION FORMS, TWO AUTHORITIES, NEITHER OF THEM A LIST KEPT HERE. A second copy of the
 # task names would be one more thing to keep in step, which is the class of drift this
@@ -25,9 +19,9 @@
 #   `cargo xtask <task>`  names come from the `TASKS` table in xtask/src/task_table/, which
 #                         same table `--help` and dispatch are built from
 #
-# FAIL CLOSED IN THE DIRECTION THAT COSTS A RUNNER MINUTE. Either authority coming back empty
-# means the SCAN is broken rather than the prose, so this exits 2 - a distinct code the caller
-# turns into "run the full gates" rather than into a pass. An empty list would otherwise make
+# A BROKEN SCAN IS NOT A PASS. Either authority coming back empty means the SCAN is broken
+# rather than the prose, so this exits 2 - a distinct code the caller reports as a broken scan
+# (`docs.yml` warns, and `hygiene` judges the same citations). An empty list would otherwise make
 # the check pass by looking at nothing, which is the failure mode a text-scanning gate is most
 # prone to.
 #
@@ -40,7 +34,7 @@
 # Exit codes:
 #   0  every citation names a task that exists
 #   1  a citation names a task that does not
-#   2  the scan could not be performed - the caller must run the full gates
+#   2  the scan could not be performed - the caller must not read it as a pass
 #
 # POSIX sh, and no heredoc anywhere. An indented heredoc terminator does not terminate, which
 # is what broke the first attempt at this step; `sh -n` and `shellcheck` - the latter through
@@ -73,28 +67,11 @@ else
     candidates="$(git ls-files '*.md')"
 fi
 
-# ONE EXEMPTION, AND IT IS A SPEECH-ACT DISTINCTION RATHER THAN A HOLE TO PUT THINGS IN. An
-# implementation plan's job is to name what does NOT exist yet - `docs/implementation-plan-*.md`
-# has a section headed "`just demo`" about a task nobody has written - so a forward reference
-# there is the document working correctly, and a gate that failed on it would be a gate people
-# route around. State the limit with the claim: a plan that cites a task which was RENAMED is
-# not caught here either, by the same exemption.
-
-# EMPTINESS IS TWO DIFFERENT ANSWERS, and conflating them is how a plan-only pull request would
-# come to pay the 15m45s this whole step exists to avoid. Nothing to read AT ALL means the scan
-# is broken - exit 2, and the caller runs the full gates. Nothing left AFTER the exemption means
-# there was genuinely nothing here to check - exit 0.
+# Nothing to read AT ALL means the scan is broken - exit 2, which is not a pass.
 if [ -z "$(printf '%s' "$candidates" | tr -d ' \t\n')" ]; then
     echo "check-task-citations: no markdown to read" >&2
     echo "  the scan is broken, not the prose" >&2
     exit 2
-fi
-
-files="$(printf '%s\n' "$candidates" | tr ' ' '\n' | grep -v '^docs/implementation-plan' || true)"
-
-if [ -z "$(printf '%s' "$files" | tr -d ' \t\n')" ]; then
-    echo "check-task-citations: ok - nothing outside the implementation plans to read"
-    exit 0
 fi
 
 # One awk pass. Candidates come from two places, because this repository writes citations in
@@ -110,7 +87,7 @@ fi
 # limit `check-guidance` has, and is why the full gate still runs on `main`.
 #
 # shellcheck disable=SC2086
-# ^ DELIBERATE word splitting: `files` is a newline-separated path list. No tracked path here
+# ^ DELIBERATE word splitting: `candidates` is a newline-separated path list. No tracked path here
 #   contains a space; `git ls-files` would quote one if it did, and awk would then fail to open
 #   it - a loud failure rather than a silent skip.
 printf '%s\n' "$recipes" | awk -v gates="$gates" '
@@ -178,4 +155,4 @@ printf '%s\n' "$recipes" | awk -v gates="$gates" '
         printf "check-task-citations: ok - %d file(s), %d just task(s), %d xtask task(s)\n", \
             seen, nrecipes, nxtasks
     }
-' - $files
+' - $candidates

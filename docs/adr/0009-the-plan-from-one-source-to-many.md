@@ -334,9 +334,8 @@ still has one - so the rule stands whatever the number is. The decision is that 
 yields: it is bounded by
 the front door on any route that has one, rather than the front door being treated as an operational
 detail a default may ignore. And where a governed turn can exceed that bound, the surface on that route
-becomes submit-and-poll rather than the deadline becoming a number nothing enforces. The implementation
-plan's *what the agent surface must survive* section owns which of those two happens and owes a measured
-turn before choosing - the point here is that the two numbers can no longer sit in two records
+becomes submit-and-poll rather than the deadline becoming a number nothing enforces. Which of those two
+happens is not decided here, and a measured turn is owed before choosing - the point here is that the two numbers can no longer sit in two records
 disagreeing by an order of magnitude with nothing said about it.
 
 **The legs run SEQUENTIALLY, so the wall clock bounds their SUM.**
@@ -511,7 +510,7 @@ that review will ask for, and having it already green is the difference between 
 Stacked, smallest first, each step green before the next. `stax` manages the stack; the
 `git-ops/stacked-branches` skill has the mechanics.
 
-**The numbering lives in the implementation plan, since deleted, not here.** An earlier
+**The numbering lived in the implementation plan, since deleted, not here.** An earlier
 version of this section numbered its own steps 0 to 8 while the plan numbered its branches differently
 and 0007 numbered a third set 1 to 8, so "step 5" meant three things depending on which file was open -
 two owners too many for one artefact, which is the thing this repository has a table about. So this
@@ -543,19 +542,20 @@ number at all:
 **Two branches in the table of the implementation plan, since deleted, are deliberately absent
 from this one, and naming them is cheaper than leaving a reader to diff two tables.**
 `build/supply-chain` and `ci/prose-change-cost` carry no decision from any record this order executes -
-one is release plumbing and one is a CI measurement - so they are scheduled in the plan and have nothing
+one is release plumbing and one is a CI measurement - so they were scheduled in the plan and have nothing
 to be *done when* about here. Every other row of that table appears here.
 
 **One branch that was in this table is no longer in it.** `ci/service-category-selection` - one CI job
-per service category, selected from the diff - is DEFERRED rather than scheduled, and the reason is a
-claim of its own that did not survive being checked: it was justified partly on `xtask`'s fail-open
-behaviour covering a new adapter nobody registered, and `xtask/src/changes.rs` has one `Area` named
-`rust` whose patterns include `crates/**`, so a new adapter crate MATCHES and the unmapped-path branch
-is never reached. The property that sold the design cannot be exercised by the case it was sold for. It
-comes back when there are at least two real service categories to select between and a measured runtime
-that a selector would actually reduce - which is a measurement nobody can take before the tier exists.
-`docs/implementation-plan-identity-and-services.md` records what survives of the design for whoever
-picks it up.
+per service category, selected from the diff - was deferred when this record was written, and is built
+since: `xtask/src/affected.rs` maps a changed path to a category as a second axis beside the areas of
+`xtask/src/changes.rs`. An adapter crate's category comes from the path prefix: a path under
+`crates/sutura-exec-` or `crates/sutura-catalog-` is `data_source_<crate>` or `catalog_<crate>`, so a new
+adapter appears as its own category with no workflow edit. The registry in
+`crates/sutura-app/tests/adapters/adapters.rs` supplies the set of categories that get an output line and
+attributes generated snapshots to an adapter. A path that matches no category, an empty diff or a registry it
+could not read selects `core`, which subsumes every category. One reason for the deferral still holds: a
+category's output line starts no leg unless `ci.yml` re-publishes it as a job output (the header of
+`affected.rs` names this boundary), so deriving a new category does not start a leg by itself.
 
 Two properties of that order are the decision rather than the schedule. **The agent surface is first**,
 because it is the interface everything else is judged through and building it last means every earlier

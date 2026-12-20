@@ -165,8 +165,8 @@ pub(crate) const TASKS: &[Task] = &[
         //
         // `Reads::Prose` because its second rule reads `docs/**` - the documented `cargo build
         // --features` a `probeFeatures` entry has to cover. Declared here rather than left at
-        // `Code`, which is the failure `docs/implementation-plan-identity-and-services.md` records
-        // for `check-crap`: a gate whose inputs grew into `docs/` while its classification did not.
+        // `Code`, which is the failure `docs/hygiene-sweep.md` records for `check-crap`: a gate whose
+        // inputs grew into `docs/` while its classification did not.
         name: "check-shipped-binaries",
         description: "every release-path binary literal equals nix/shipped.nix, every documented feature build is probed, and unrequired shipped adapters are refused as a fifth rule",
         kind: Kind::Hygiene(Reads::Prose),

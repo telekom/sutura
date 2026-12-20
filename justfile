@@ -659,9 +659,9 @@ lint-ci:
     test "${#scripts[@]}" -gt 0
     nix run .#shellcheck -- -x "${scripts[@]}"
 
-# It exists because `docs.yml`'s verify job skips the 15m45s `hygiene` build for a docs-only pull
-# request, and a citation of a task that does not exist is the one property that skip cannot defer.
-# Same script CI runs, and the task list comes from `just --summary` rather than from a copy.
+# It exists because a citation of a task that does not exist is a failure `docs.yml`'s verify job can
+# judge in seconds, without the `hygiene` build. Same script CI runs, and the task list comes from
+# `just --summary` rather than from a copy.
 # The cheap, text-only half of the citation gate. Seconds, and no compiler.
 citations:
     #!/usr/bin/env bash
@@ -987,7 +987,7 @@ dev-clear:
 demo-check:
     bash examples/demo-chatinterface/start.sh --check
 
-# NOT a gate, deliberately - the plan's own rule and #595's: a demo that fails a gate gets disabled,
+# NOT a gate, deliberately - #595's rule: a demo that fails a gate gets disabled,
 # and a disabled demo holds nothing. It needs a language model, which no gate has. The configuration,
 # image build and supervision are in `examples/demo-chatinterface/start.sh`; `docs/demo.md` is the walkthrough.
 # The local chat demo: the sutura server and a chat client over `examples/single-player`.
