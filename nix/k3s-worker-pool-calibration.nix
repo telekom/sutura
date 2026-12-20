@@ -41,6 +41,9 @@ with subtest("roomy reference and source-read refusal at the common ceiling"):
     status, reply, phase = calibration_request(512 * 1024 * 1024, "calibration-roomy", evidence["roomy"])
     assert status == 200 and phase == "answer", evidence["roomy"]
     runtime_images = evidence["roomy"]["pod"]["images"]
+    for line in evidence["roomy"]["log"].splitlines():
+        if "charged against the source budget" in line:
+            print("roomy legs charged:", line)
     evidence["roomy"]["answer"] = exact(reply)
     bounded = {}
     evidence["calibration"] = [bounded]

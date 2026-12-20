@@ -775,6 +775,7 @@ pkgs.testers.runNixOSTest {
             reading_groups(pause[0])
 
         exec(${builtins.toJSON (import ./k3s-worker-pool-calibration.nix)}, globals())
+        exec(${builtins.toJSON (import ./k3s-worker-pool-diagnostics.nix)}, globals())
         roomy_record = evidence["roomy"]
         assert isinstance(roomy_record, dict), roomy_record
         expected = roomy_record["answer"]
@@ -802,7 +803,7 @@ pkgs.testers.runNixOSTest {
             pool(idleAfterSeconds=60)
             settled(0)
             request = start_query("cold", question(), address)
-            demand = eventually(lambda: gauge(serving, "sutura_worker_slots_wanted"))
+            demand = diagnosed(request, serving, lambda: gauge(serving, "sutura_worker_slots_wanted"))
             status, reply, took = finish_query(request)
             workers = pods(WORKERS)
             evidence["cold"] = {"demand": demand, "status": status, "reply": reply}

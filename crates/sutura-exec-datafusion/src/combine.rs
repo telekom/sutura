@@ -87,6 +87,8 @@ use crate::pool::{self, WorkingSet};
 mod across;
 /// The one logical plan above the legs, and the labels and leaves it reads.
 mod arm;
+#[cfg(feature = "distributed")]
+mod charges;
 mod collecting;
 use collecting::collected;
 /// The cast a relationship's declared key comparison asks of a link column.
@@ -760,6 +762,8 @@ impl FederationCombiner for DataFusionCombiner {
         working_set_bytes: u64,
         deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
+        #[cfg(feature = "distributed")]
+        charges::log(&legs, working_set_bytes);
         let run = |context: &SessionContext, working_set| {
             self.runtime()?.block_on(Self::assembled(
                 plan,
