@@ -11,8 +11,10 @@
 //!
 //! Scope is every tracked `.md` file except the trees whose bytes are somebody else's - generated
 //! pages (`docs/api/`, and any page whose first lines say "do not edit", the changelog among them),
-//! `vendor/`, the semantic catalogs (their identifiers and front matter are not prose), and the
-//! vendored prose [`crate::text`] already exempts from its em-dash rule.
+//! `vendor/` and the vendored prose [`crate::text`] already exempts from its em-dash rule. A page
+//! under a `catalog/` directory is a semantic catalog: its leading `---` front matter holds
+//! identifiers such as `leverage_ratio`, so that block is blanked and the body is judged. A page
+//! whose front matter never closes is judged whole.
 
 use std::path::Path;
 
@@ -37,9 +39,29 @@ const NOT_OURS: &[&str] = &["docs/api/", "vendor/"];
 fn markdown_page(rel: &str) -> bool {
     Path::new(rel).extension().is_some_and(|extension| extension == "md")
         && !NOT_OURS.iter().any(|prefix| rel.starts_with(prefix))
-        && !rel.starts_with("catalog/")
-        && !rel.contains("/catalog/")
         && !text::is_vendored_prose(rel)
+}
+
+/// Is this a semantic catalog page, whose front matter holds identifiers?
+fn is_catalog(rel: &str) -> bool {
+    rel.starts_with("catalog/") || rel.contains("/catalog/")
+}
+
+/// The page with a leading `---` block blanked, line for line, so a line number is still true.
+fn without_front_matter(page: &str) -> String {
+    let lines: Vec<&str> = page.lines().collect();
+    let closes = (lines.first() == Some(&"---"))
+        .then(|| lines.iter().skip(1).position(|line| *line == "---"))
+        .flatten();
+    let Some(close) = closes else {
+        return String::from(page);
+    };
+    lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| if at <= close.saturating_add(1) { "" } else { *line })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// One refusal rule: what it is called in a finding, and what it matches.
@@ -91,7 +113,14 @@ fn line_of(text: &str, offset: usize) -> usize {
 }
 
 /// Every refusal in one page. `Err` is a page that cannot be told apart from its code.
-fn findings(page: &str, rules: &Rules) -> Result<Vec<Finding>, markdown::Unlexable> {
+fn findings(page: &str, rules: &Rules, front_matter: bool) -> Result<Vec<Finding>, markdown::Unlexable> {
+    let blanked;
+    let page = if front_matter {
+        blanked = without_front_matter(page);
+        &blanked
+    } else {
+        page
+    };
     let lines = markdown::prose(page)?;
     let read = lines.join("\n").replace('\u{2019}', "'");
     let mut found = Vec::new();
@@ -103,7 +132,10 @@ fn findings(page: &str, rules: &Rules) -> Result<Vec<Finding>, markdown::Unlexab
             let what = if *entry == EMOJI_FINDING {
                 String::from(EMOJI_FINDING)
             } else {
-                format!("`{}` (pattern `{entry}`)", hit.as_str())
+                format!(
+                    "`{}` (pattern `{entry}`)",
+                    hit.as_str().split_whitespace().collect::<Vec<_>>().join(" ")
+                )
             };
             found.push(Finding {
                 line: line_of(&read, hit.start()),
@@ -138,7 +170,7 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
         if text::is_generated(&page) {
             return;
         }
-        match findings(&page, &rules) {
+        match findings(&page, &rules, is_catalog(rel)) {
             Ok(found) => {
                 for finding in found {
                     offenders.push((format!("{rel}:{}", finding.line), finding.what));

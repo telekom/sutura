@@ -110,14 +110,97 @@ fn a_phrase_ending_a_longer_word_is_not_the_phrase() {
 }
 
 #[test]
-fn the_semantic_catalogs_are_not_prose() {
+fn a_catalog_pages_front_matter_is_not_read_but_its_body_is() {
     accepted(
-        "catalog",
+        "catalog-front-matter",
         &[
-            ("examples/a/catalog/metrics/m.md", "---\nname: leverage_ratio\n---\n"),
+            (
+                "examples/a/catalog/metrics/m.md",
+                "---\nname: leverage_ratio\n---\n\nA ratio.\n",
+            ),
             ("catalog/models/m.md", "---\nname: leverage_ratio\n---\n"),
         ],
     );
+    let root = tree(
+        "catalog-body",
+        &[(
+            "examples/a/catalog/metrics/m.md",
+            "---\nname: x\n---\n\nThis leverages a ratio.\n",
+        )],
+    );
+    let (output, said) = check_prose(&root);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("examples/a/catalog/metrics/m.md:5"),
+        "the line survives the blanking: {said}"
+    );
+}
+
+#[test]
+fn front_matter_is_read_outside_a_catalog_and_an_unclosed_one_is_judged_whole() {
+    refused(
+        "plain-front-matter",
+        "---\ntitle: leverage_ratio\n---\n",
+        "pattern `leverag*`",
+    );
+    let root = tree(
+        "catalog-no-front-matter",
+        &[("catalog/m.md", "It leverages a ratio.\n\n---\n\nBody.\n")],
+    );
+    let (output, said) = check_prose(&root);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a rule later in the page is not front matter: {said}"
+    );
+    let root = tree(
+        "catalog-unclosed",
+        &[("catalog/m.md", "---\nname: leverage_ratio\n\nBody.\n")],
+    );
+    let (output, said) = check_prose(&root);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+}
+
+#[test]
+fn every_list_marker_and_nesting_opens_an_emoji_item_and_prose_with_none_does_not() {
+    accepted(
+        "no-marker",
+        &[(
+            "docs/page.md",
+            "# Page\n\nShip it \u{1F680} today.\n\n\u{1F680} Ship.\n\nWait - \u{1F680} go.\n",
+        )],
+    );
+    refused("star", "# Page\n\n* \u{2705} x\n", "opens with an emoji");
+    refused("plus", "# Page\n\n+ \u{2705} x\n", "opens with an emoji");
+    refused("paren", "# Page\n\n1) \u{2705} x\n", "opens with an emoji");
+    refused("nested", "# Page\n\n- a\n  - \u{2705} x\n", "opens with an emoji");
+}
+
+#[test]
+fn one_page_tripping_two_rules_reports_both_with_their_lines() {
+    let root = tree(
+        "two-rules",
+        &[(
+            "docs/page.md",
+            "# Page\n\nIt delves here.\n\nPlain.\n\n- \u{2705} x\n\nA robust one.\n",
+        )],
+    );
+    let (output, said) = check_prose(&root);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    for expected in [
+        "docs/page.md:3: `delves`",
+        "docs/page.md:7: a list item or heading that opens with an emoji",
+        "docs/page.md:9: `robust`",
+    ] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+}
+
+#[test]
+fn a_phrase_split_over_a_wrap_is_printed_on_one_line() {
+    let root = tree("wrap-print", &[("docs/page.md", "# Page\n\nIt is worth\nnoting this.\n")]);
+    let (_, said) = check_prose(&root);
+    assert!(said.contains(": `worth noting` (pattern"), "{said}");
 }
 
 #[test]
