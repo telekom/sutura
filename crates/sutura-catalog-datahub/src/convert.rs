@@ -854,7 +854,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         }
 
         let anchor = content.anchor().cloned().map(SuturaAnchor::into_domain);
-        let description = match Description::parse(content.description()) {
+        let description = match Description::parse(prose::fold_line_endings(content.description())) {
             Ok(description) => description,
             Err(cause) => {
                 if strict {

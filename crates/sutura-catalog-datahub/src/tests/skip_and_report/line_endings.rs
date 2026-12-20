@@ -82,6 +82,16 @@ fn a_bound_column_description_with_crlf_is_kept_as_the_lf_text() {
 fn a_lone_carriage_return_is_folded_to_a_line_feed() {
     assert_eq!(metadata_column("one\rtwo\r\r\nthree").0.as_deref(), Some("one\ntwo\n\nthree"));
     assert_eq!(bound_column("one\rtwo").0, "one\ntwo");
+    assert_eq!(
+        metadata_column("one\ntwo").0.as_deref(),
+        Some("one\ntwo"),
+        "LF text is kept as it was"
+    );
+    assert_eq!(
+        metadata_column("one\u{85}two\r").0,
+        None,
+        "a C1 control is refused beside a CR"
+    );
 }
 
 #[test]
@@ -126,8 +136,51 @@ fn a_strict_load_keeps_a_crlf_description_and_still_refuses_a_c1_control() {
     );
 
     let refused = over(Snapshot::new(vec![crlf_dataset("a\u{85}b", "c")], Vec::new(), Vec::new())).with_strict(true);
+    let error = refused
+        .load()
+        .expect_err("a C1 control in a column description refuses a strict load");
     assert!(
-        refused.load().is_err(),
-        "a C1 control in a column description still refuses a strict load"
+        matches!(error, DataHubError::ColumnDescription { ref column, .. } if column.as_str() == "calc_flag"),
+        "{error:?}"
     );
+}
+
+#[test]
+fn a_metric_description_with_a_crlf_escape_is_kept_as_the_lf_text() {
+    let content = |description: &str| {
+        format!(
+            concat!(
+                r#"{{"model":"bigquery__fct_order","measure":{{"simple":{{"aggregate":"sum","column":"amount_cents"}}}},"#,
+                r#""time_column":"order_date","grains":["month"],"description":"{}"}}"#
+            ),
+            description
+        )
+    };
+    let described = |description: &str| {
+        let catalog = over(corpus_carrying(&content(description)));
+        let pinned = catalog.load().expect("the bundle loads");
+        let metric = pinned
+            .definitions()
+            .metrics()
+            .values()
+            .next()
+            .map(|metric| metric.description().to_owned());
+        let skipped = catalog
+            .last_report()
+            .and_then(|report| report.counts().get("invalid_metric_description").copied());
+        (metric, skipped)
+    };
+    assert_eq!(
+        described(r"Net\r\nrevenue.").0.as_deref(),
+        Some("Net\nrevenue."),
+        "a CRLF escape drops the description"
+    );
+    assert_eq!(
+        described(r"Net\nrevenue.").0.as_deref(),
+        Some("Net\nrevenue."),
+        "the LF text is kept as it was"
+    );
+    let (refused, skipped) = described(r"Net\u0085revenue.\r\n");
+    assert_eq!(refused.as_deref(), Some(""), "a C1 control is refused beside a CRLF");
+    assert_eq!(skipped, Some(1));
 }

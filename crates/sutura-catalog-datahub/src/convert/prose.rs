@@ -11,13 +11,25 @@ use std::borrow::Cow;
 ///
 /// A lone `\r` is folded too, because it is the old Mac line ending and cannot be told from an
 /// overwrite trick by anything this adapter can see; as `\n` it prints on its own line and
-/// overwrites nothing. **Limit:** this is the only change. Every other control character,
-/// including `U+0085`, still reaches `Description::parse` and is refused, and the stored text is
-/// the folded one, so its bytes (and any digest of them) differ from the source's.
+/// overwrites nothing.
+///
+/// **Limit:** this is the only change made here. Every other control character, including `U+0085`,
+/// still reaches `Description::parse` and is refused, and `Description::parse` still trims leading
+/// and trailing whitespace afterwards. The stored text is the folded one, so its bytes (and any
+/// digest of them) differ from the source's.
 pub(super) fn fold_line_endings(text: &str) -> Cow<'_, str> {
-    if text.contains('\r') {
-        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-    } else {
-        Cow::Borrowed(text)
+    if !text.contains('\r') {
+        return Cow::Borrowed(text);
     }
+    let mut folded = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\r' {
+            characters.next_if_eq(&'\n');
+            folded.push('\n');
+        } else {
+            folded.push(character);
+        }
+    }
+    Cow::Owned(folded)
 }

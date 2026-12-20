@@ -109,12 +109,15 @@ drops every colliding dataset, and a relationship or metric naming a model that 
 dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.
 
-**Line endings in a description.** A model or column description served by DataHub keeps its text
-when it uses `\r\n` or a lone `\r`: each becomes one `\n`, so the stored text differs from the source
-in those bytes only. Any other control character (a stray `U+0085`, for one) still drops that one
-description, counted as `invalid_description` or `invalid_column_description`, or refuses the load
-under `strict: true`. A metric's description is part of the metric document and keeps the stricter
-rule that a description in a file has.
+**Line endings in a description.** A model, column or metric description keeps its text when it
+uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those
+bytes, and in the leading and trailing whitespace the description rules always trim. Any other
+control character (a stray `U+0085`, for one) still drops that one description, counted as
+`invalid_description`, `invalid_column_description` or `invalid_metric_description`. Under
+`strict: true` that refuses the load for a model, bound column or metric description. A column
+description on a `metadata_only` model is dropped and counted in both modes. A **dimension**
+description inside a metric document is not folded: a `\r` there fails the whole document, and the
+metric is dropped as `invalid_metric`, or refuses the load under `strict: true`.
 
 **Which bound column names are admitted.** A column name may hold a space, be digits-only, start with a
 digit, or hold a Unicode letter - `Zip Code`, `16630` and `1st_visit` all load. A column name is
