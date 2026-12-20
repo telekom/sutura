@@ -803,3 +803,6 @@ mod raw_prefilter_tests;
 
 #[cfg(test)]
 mod collation_tests;
+
+#[cfg(test)]
+mod cube_case_tests;

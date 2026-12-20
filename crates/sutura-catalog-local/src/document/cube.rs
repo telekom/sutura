@@ -77,7 +77,8 @@ pub enum InvalidCubeDocument {
     #[error("cube {cube} declares no measure")]
     NoMeasures { cube: MetricName },
     /// Held here rather than left to `InconsistentDefinitions::DuplicateMetric`, which would fire
-    /// too but name neither the cube nor its file.
+    /// too but name neither the cube nor its file. Two measures whose names differ only in ASCII case
+    /// are one measure here, as their metrics are one label; `measure` is the later spelling.
     #[error("cube {cube} declares measure {measure} more than once")]
     DuplicateMeasure { cube: MetricName, measure: MetricName },
     /// `<cube>_<measure>` is not a metric name. Both halves already parsed, so the one fault left is
@@ -98,7 +99,11 @@ impl CubeDoc {
     /// One metric per measure, in the order the measures are written.
     pub fn into_domain(self, prose: &Description) -> Result<Vec<Metric>, InvalidCubeDocument> {
         let mut seen = BTreeSet::new();
-        if let Some(repeat) = self.measures.iter().find(|measure| !seen.insert(&measure.name)) {
+        if let Some(repeat) = self
+            .measures
+            .iter()
+            .find(|measure| !seen.insert(measure.name.as_str().to_ascii_lowercase()))
+        {
             return Err(InvalidCubeDocument::DuplicateMeasure {
                 cube: self.name,
                 measure: repeat.name.clone(),
