@@ -193,10 +193,6 @@ pub(super) fn check(ci: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod aggregate_tests;
-#[cfg(test)]
-mod queue_tests;
-#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod tests;

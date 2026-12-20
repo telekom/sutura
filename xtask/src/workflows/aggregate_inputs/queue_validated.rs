@@ -185,6 +185,10 @@ fn live_jobs_use_plan(workflow: &str, ready: &[&str]) -> bool {
 }
 
 #[cfg(test)]
+mod reuse_aggregate;
+#[cfg(test)]
+mod reuse_queue;
+#[cfg(test)]
 mod tests {
     use super::check;
 
