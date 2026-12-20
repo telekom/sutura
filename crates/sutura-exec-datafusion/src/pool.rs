@@ -31,8 +31,8 @@
 //! driver's own buffering, which is a foreign adapter's business rather than this engine's, and the
 //! per-batch peak - one batch arrives whole before it can be charged, so the budget is exceeded
 //! transiently by whatever the engine's largest single batch costs. And the two are separate
-//! budgets sized from one number, so the two together reach twice the configured ceiling rather
-//! than once. Neither is alertable as process memory.
+//! budgets sized from one number, so for a single-source query the two together reach twice the
+//! configured ceiling rather than once. Neither is alertable as process memory.
 //!
 //! # Greedy, and never spilling
 //!
@@ -112,7 +112,7 @@ impl WorkingSet {
     ///
     /// **The limit, next to the claim:** two budgets sized from one number are still two budgets.
     /// The operators may reserve up to the ceiling and one result may cost up to the ceiling, so a
-    /// query's worst case is twice it - not once, which is what a reader of one number would assume.
+    /// single-source query's worst case is twice it - not once, which is what a reader of one number would assume.
     /// `docs/adr/0009`'s amendment carries the arithmetic.
     #[inline]
     #[must_use]

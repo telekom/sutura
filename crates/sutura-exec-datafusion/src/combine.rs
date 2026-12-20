@@ -47,7 +47,7 @@
 //! batches, already accumulated under the budget of whichever adapter produced them, and this module
 //! never allocates a second copy of them. Neither bound is a superset of the other - the pool sees
 //! operators and not results, this budget sees the result and not operators - and the two are sized
-//! from the same configured number: the pool and one result each, every other leg under its own budget.
+//! from the same configured number: the pool and one result each, each leg under its own adapter's budget.
 //!
 //! # Every refusal the hand-written combine made, and where each one went
 //!

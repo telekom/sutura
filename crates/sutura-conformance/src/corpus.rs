@@ -247,8 +247,11 @@ pub fn presented() -> Presented {
     Presented::SharedServiceUser { declared: declared() }
 }
 
-/// The result byte budget every pack opens an adapter with: a gibibyte, the default of the
-/// configured working-set ceiling.
+/// The result byte budget every pack opens an adapter with: a gibibyte.
+///
+/// A COPY of the configured working-set ceiling's default. Nothing compares the two - this crate may
+/// not depend on the settings crate - and `sutura-config` pins its own default to a gibibyte, so a
+/// changed default leaves this one behind.
 #[must_use]
 pub const fn result_budget() -> sutura_domain::warehouse::ResultBudget {
     sutura_domain::warehouse::ResultBudget::of_bytes(

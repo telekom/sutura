@@ -49,12 +49,13 @@ with subtest("roomy reference and source-read refusal under the heaviest leg"):
     # heaviest leg's charge and the combine's total over the legs. The common ceiling is 15% above
     # the heaviest charge, so every source read fits. The total must sit between two and three
     # shares of `across_above`, which is what puts exactly two other nodes in demand: a CI run
-    # measured 39,278,056 bytes against 31,457,280 and 47,185,920 for 15 MiB, so about 25% above the
-    # lower edge and 20% under the upper one. The combine's own need stays under the heaviest charge
-    # for this plan shape (it counts operator state, about one copy of each join's build side, while
-    # a source read charges two copies), so a single node is refused at the source read: the
-    # reference runs 10% under the heaviest charge, 413 at the leg. This venue no longer shows the
-    # worker pool answering a question that one node refuses at the same ceiling.
+    # measured 39,278,056 bytes against 31,457,280 and 47,185,920 for 15 MiB, which is 24.9% above
+    # the lower edge and 16.8% under the upper edge (7,907,864 bytes, 20.1% of the total). The
+    # combine's own need was measured under the heaviest charge on eleven shapes in a scratch run
+    # that is not committed, so it cannot be reproduced from the tree. A single node is therefore
+    # refused at the source read: the reference runs 10% under the heaviest charge, 413 at the leg.
+    # This venue no longer shows the worker pool answering a question that one node refuses at the
+    # same ceiling.
     import re
     charged = []
     for line in evidence["roomy"]["log"].splitlines():
