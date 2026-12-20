@@ -556,6 +556,7 @@ pkgs.testers.runNixOSTest {
         return (int(machine.succeed(f"cat {base}.status")),
                 json.loads(machine.succeed(f"cat {base}.json")), time.monotonic() - started)
 
+    ${import ./k3s-worker-pool-diagnostics.nix}
     def exact(reply, size="large", federated=True):
         assert reply.get("outcome") == "answer", reply
         count = 32768 if size == "large" else 8
@@ -775,7 +776,6 @@ pkgs.testers.runNixOSTest {
             reading_groups(pause[0])
 
         exec(${builtins.toJSON (import ./k3s-worker-pool-calibration.nix)}, globals())
-        exec(${builtins.toJSON (import ./k3s-worker-pool-diagnostics.nix)}, globals())
         roomy_record = evidence["roomy"]
         assert isinstance(roomy_record, dict), roomy_record
         expected = roomy_record["answer"]
