@@ -250,11 +250,16 @@ pub fn assemble_bounded(
 /// longer representable).
 ///
 /// On a collision between two contributors providing the same metric or element: the
-/// higher-precedence contributor's value is kept and the lower one's is dropped, silently - this is
-/// precedence doing exactly what it is configured to do, not a thing to report. Equal precedence on
-/// an actual collision is unresolved by definition and stays the typed
+/// higher-precedence contributor's value is kept and the lower one's is dropped without a refusal -
+/// this is precedence doing exactly what it is configured to do, and it is logged at `info`. Equal
+/// precedence on an actual collision is unresolved by definition and stays the typed
 /// [`CompositionError::MetricCollision`]/[`CompositionError::ElementCollision`] refusal, naming both
 /// sources, exactly as [`assemble_linked_bounded`] (every weight `0`) always has.
+///
+/// **The limit:** metric names that differ only in ASCII case are one metric here. A glossary
+/// entry, caveat or worked example that names the dropped twin's own spelling no longer resolves, so
+/// the composition is refused without naming a source. An exact twin's notes resolve against the
+/// winner. It fails closed and nothing is served.
 pub fn assemble_weighted_bounded(
     bundles: &[(PinnedDefinitions, CatalogPrecedence)],
     unlinked: &[(UnlinkedContribution, CatalogPrecedence)],
@@ -483,9 +488,9 @@ fn resolve_metrics(
                     losers.insert(dropped.clone());
                     by_name.insert(folded, (contribution.precedence, contribution.name.clone(), metric.clone()));
                 }
-                Some((weight, existing, _)) if contribution.precedence < *weight => {
+                Some((weight, existing, winner)) if contribution.precedence < *weight => {
                     tracing::info!(
-                        metric = %name,
+                        metric = %winner.name(),
                         dropped_metric = %name,
                         winner = %existing,
                         dropped = %contribution.name,

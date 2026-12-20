@@ -23,6 +23,11 @@ definition, silently; an actual collision at equal weight is a typed startup ref
 (`CompositionError::MetricCollision`/`ElementCollision`) naming both source catalogs and the
 colliding entity. A non-colliding entity from any kind survives untouched.
 
+Metric names that differ only in ASCII case count as one metric in that comparison. Notes that
+name the dropped twin's own spelling (glossary entries, caveats, worked examples) then fail the
+composition without naming a source, where an exact twin's notes resolve against the winner. The
+failure is closed: nothing is served.
+
 This replaces the former `RdbmsWithMarkdown` special-cased variant: an RDBMS entry's native
 dictionary allowlist (when it declares one) is still checked against every model in the full
 composed mix after loading, not only against markdown contributors - the one behavior the
