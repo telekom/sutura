@@ -5,9 +5,10 @@
 //! and a machine with none writes `NOT RUN` and the reason to stderr.
 //!
 //! **What it holds:** a stream past the budget `AdbcPostgres::new` was given is refused through the
-//! port's `execute_raw`. **What it does not hold:** the certified `execute` and the partition reads,
-//! which read the same field; those are covered by the unit cells in `src/adbc/budget_tests.rs` and
-//! by reading, not by a tier cell.
+//! port's `execute_raw`. **What it does not hold:** that the certified `execute`, the boot path, the
+//! export and the partition reads pass the same field to their read function. The unit cells in
+//! `src/adbc/budget_tests.rs` hold that each read function refuses at the budget it is given, not
+//! that the adapter hands it the configured one; that link is held by reading `adbc.rs` and `split.rs`.
 
 #[cfg(test)]
 mod budget {

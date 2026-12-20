@@ -4,7 +4,12 @@ use sutura_domain::plan::federated::{Legs, LookupRead};
 
 /// Logs what each leg was charged against a source's byte budget and what the combine holds in
 /// all, so an operator reads how close a leg came to the ceiling it was opened under.
+///
+/// Walks every leg's batches, so it does nothing unless info events are recorded.
 pub(super) fn log(legs: &Legs<'_>, ceiling_bytes: u64) {
+    if !tracing::enabled!(tracing::Level::INFO) {
+        return;
+    }
     let lookups: Vec<Option<usize>> = legs
         .lookups()
         .iter()

@@ -7,8 +7,7 @@
             status, reply, _ = finish_query(request)
             log = machine.succeed("kubectl logs pod/" + serving["metadata"]["name"] + " --tail=-1")
             events = [line for line in log.splitlines()
-                      if "result boundary" in line or "charged against the source budget" in line
-                      or "wants other nodes" in line]
+                      if "result boundary" in line or "charged against the source budget" in line]
             raise AssertionError({"condition": str(failure), "status": status, "reply": reply,
                                   "serving events": events}) from failure
 ''

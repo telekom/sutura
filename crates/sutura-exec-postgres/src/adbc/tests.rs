@@ -66,6 +66,8 @@ pub(super) struct FakeConnection {
     times: usize,
     /// How many statements this connection has handed out.
     made: usize,
+    /// A statement ordinal that answers its own batch instead of `reply`.
+    apart: Option<(usize, RecordBatch)>,
 }
 
 impl FakeConnection {
@@ -86,7 +88,14 @@ impl FakeConnection {
             reply,
             times,
             made: 0,
+            apart: None,
         }
+    }
+
+    /// The statement handed out `ordinal`th answers `batch`, and every other answers as before.
+    pub(super) fn with_statement(mut self, ordinal: usize, batch: RecordBatch) -> Self {
+        self.apart = Some((ordinal, batch));
+        self
     }
 
     /// What reached this connection, in order.
@@ -141,9 +150,13 @@ impl Connection for FakeConnection {
     fn new_statement(&mut self) -> AdbcResult<Self::StatementType> {
         let ordinal = self.made;
         self.made += 1;
+        let reply = match self.apart {
+            Some((apart, ref batch)) if apart == ordinal => Some(batch.clone()),
+            _ => self.reply.clone(),
+        };
         Ok(FakeStatement {
             log: Rc::clone(&self.log),
-            reply: self.reply.clone(),
+            reply,
             times: self.times,
             sql: String::new(),
             ordinal,
@@ -326,6 +339,7 @@ fn run(reply: Option<RecordBatch>, bound: Option<RecordBatch>, deadline: Deadlin
         reply,
         times: 1,
         made: 0,
+        apart: None,
     };
     let outcome = answer(&mut connection, "SELECT 1", bound, CEILING_MS, budget(), deadline);
     let sent = log.borrow().clone();

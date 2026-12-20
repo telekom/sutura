@@ -934,9 +934,7 @@ fn result_limit_warehouse() -> super::kind::AnyWarehouse {
             posture,
             driver,
             conninfo,
-            sutura_domain::warehouse::ResultBudget::of_bytes(
-                core::num::NonZeroUsize::new(1024 * 1024 * 1024).expect("a gibibyte is positive"),
-            ),
+            crate::sources::working_set(one_worker()).result_budget(),
         )
         .expect("adapter builds"),
     ))

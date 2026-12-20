@@ -62,7 +62,12 @@ fn loaded_password_tier() -> Option<PasswordTier> {
         },
         driver,
         conninfo,
-        sutura_domain::warehouse::ResultBudget::of_bytes(core::num::NonZeroUsize::new(1024 * 1024 * 1024)?),
+        sutura_exec_datafusion::WorkingSet::of_bytes(
+            sutura_config::WorkingSetCeiling::parse(sutura_config::WorkingSetCeiling::DEFAULT_BYTES, None)
+                .expect("the default ceiling parses")
+                .bytes(),
+        )
+        .result_budget(),
     )
     .expect("the default ceiling parses");
     for entry in std::fs::read_dir(example_root().join("data")).expect("the example data directory reads") {

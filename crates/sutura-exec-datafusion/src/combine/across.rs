@@ -356,15 +356,8 @@ impl Nodes {
     /// The other nodes a question whose legs hold `legs_bytes` under `ceiling_bytes` wants, counted
     /// in [`Self::slots_wanted`] until the hold is dropped.
     pub(super) fn hold(&self, legs_bytes: u64, ceiling_bytes: u64) -> SlotsHeld<'_> {
-        let wanted = wait::others_wanted(self.across_above, legs_bytes, ceiling_bytes);
-        tracing::info!(
-            legs_bytes,
-            ceiling_bytes,
-            across_above = self.across_above.map(NonZeroU64::get),
-            others_wanted = wanted,
-            "the combine wants other nodes for its legs"
-        );
-        self.slots_wanted.hold(wanted)
+        self.slots_wanted
+            .hold(wait::others_wanted(self.across_above, legs_bytes, ceiling_bytes))
     }
 
     /// The worker a node serves: its stages reserve against a pool of `working_set` and spill

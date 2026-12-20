@@ -318,7 +318,7 @@ let
   # The combine's total over the legs must sit between two and three shares of this threshold, which
   # puts exactly two other nodes in demand.
   linkPad = 300;
-  acrossAbove = 13 * 1024 * 1024;
+  acrossAbove = 15 * 1024 * 1024;
 in
 pkgs.testers.runNixOSTest {
   name = "k3s-worker-pool";

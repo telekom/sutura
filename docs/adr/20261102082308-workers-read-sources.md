@@ -675,20 +675,33 @@ Limits:
 ## Tenth amendment, 2026-12-20: the PostgreSQL adapter takes the configured working-set budget
 
 **Status of the amendment: accepted; it corrects Decision 2, Q2 and the refusals table for PostgreSQL
-only.** The owner decided on 2026-12-20 that the PostgreSQL adapter uses the same budget as the
-other adapters.
+only.** The owner decided on 2026-12-20 that the PostgreSQL adapter takes the budget DuckDB,
+ClickHouse and Oracle already take, `runtime.working_set_max_bytes`.
 
 - **"Each partition's stream is bounded at 1,000,000 rows and 256 MiB ... No constant is raised,
   and none becomes a setting."** For PostgreSQL the byte bound is now `runtime.working_set_max_bytes`,
   which `AdbcPostgres::new` takes as a `ResultBudget`. The row bound is still 1,000,000. BigQuery's
   256 MiB constant is unchanged.
 - **The default changes.** A PostgreSQL deployment that never set the key was bounded at 256 MiB per
-  stream and is now bounded at the key's default, 1 GiB. A partition's stream can carry four times
-  the bytes it could before.
+  stream and is now bounded at the key's default, 1 GiB. A stream can carry four times the bytes it
+  could before.
+- **What that does to a question, not a stream.** The combine's pool does not count the legs
+  (`crates/sutura-exec-datafusion/src/combine.rs:45-50`, `src/pool.rs:16-19`): each leg is held under
+  its own adapter's budget. So a federated question held on one node can hold up to the ceiling for
+  every leg stream and every partition read there, plus the combine's own pool of up to the ceiling.
+  A leg with a `numeric` or `uuid` column starts a second accumulation under a fresh full budget
+  while the first is alive (`src/adbc/numeric.rs:74`, `src/adbc/uuid.rs:46`), so one such leg can hold
+  up to twice the ceiling while it is re-read. BigQuery's 256 MiB is a quarter of the default so that
+  two legs plus the combine fit (`crates/sutura-exec-bigquery/src/adbc/tests.rs:666`); PostgreSQL no
+  longer has that headroom. Each stream's charge counts its rows held and converted, so these are
+  ceilings on that accounting, not measured peak memory, and nothing bounds their sum below
+  legs x ceiling.
 - **There is no separate PostgreSQL setting.** Lowering `runtime.working_set_max_bytes` to bound a
-  PostgreSQL stream also lowers the budget of every other adapter and shrinks the engine's operator
-  pool, which is sized from the same key.
-- **What holds it.** `src/adbc/budget_tests.rs` holds that each read function refuses at the budget
-  it is given. `tests/budget.rs` holds, on a provisioned tier only, that a raw stream is refused at
-  the budget the adapter was opened with. That the composition roots pass the configured key to
-  `AdbcPostgres::new` is held by reading `crates/sutura-cli/src/postgres.rs`, not by a cell.
+  PostgreSQL stream also lowers the budget of DuckDB, ClickHouse and Oracle streams and shrinks the
+  engine's operator pool, which is sized from the same key. BigQuery keeps its own 256 MiB.
+- **What holds it.** `src/adbc/budget_tests.rs` holds that `answer`, `raw`, `boot`, `partition`, both
+  of `export`'s streams and the numeric and uuid re-reads each refuse at the budget they are given.
+  `tests/budget.rs` holds, on a provisioned tier only, that a raw stream is refused at the budget the
+  adapter was opened with. That the adapter passes its configured budget to each read function, and
+  that the composition roots pass the configured key to `AdbcPostgres::new`, are held by reading
+  `adbc.rs`, `split.rs` and `crates/sutura-cli/src/postgres.rs`, not by a cell.
