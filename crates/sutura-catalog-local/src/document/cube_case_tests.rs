@@ -26,9 +26,21 @@ fn measures_that_differ_only_in_case_are_refused_and_two_that_differ_in_spelling
         .into_domain(&Description::default())
         .expect_err("a case twin of a measure is refused");
     assert!(
-        matches!(refused, InvalidCubeDocument::DuplicateMeasure { ref cube, ref measure }
-            if cube.as_str() == "sales" && measure.as_str() == "Revenue"),
+        matches!(refused, InvalidCubeDocument::MeasuresOneLabel { ref cube, ref first, ref second }
+            if cube.as_str() == "sales" && first.as_str() == "revenue" && second.as_str() == "Revenue"),
         "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "cube sales declares measures revenue and Revenue, which are one label once case is folded"
+    );
+    let repeated = cube(&["revenue", "revenue"])
+        .into_domain(&Description::default())
+        .expect_err("an exact repeat of a measure is refused");
+    assert!(
+        matches!(repeated, InvalidCubeDocument::DuplicateMeasure { ref cube, ref measure }
+            if cube.as_str() == "sales" && measure.as_str() == "revenue"),
+        "{repeated:?}"
     );
     let loaded = cube(&["revenue", "margin"])
         .into_domain(&Description::default())
