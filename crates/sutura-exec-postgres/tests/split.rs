@@ -51,7 +51,7 @@ mod split {
             .unwrap_or_else(|e| panic!("no connection string for the tier at {endpoint}: {e}"));
         let driver = PostgresDriver::from_host().expect("the tier is up, so a driver is named");
         let admin = FixtureAdmin::open(&driver, &conninfo).unwrap_or_else(|e| panic!("the admin connection did not open: {e}"));
-        let warehouse = AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo)
+        let warehouse = AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo, corpus::result_budget())
             .unwrap_or_else(|e| panic!("postgres did not open at {endpoint}: {e}"));
         warehouse
             .create_schema(&schema)

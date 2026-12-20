@@ -8,7 +8,7 @@ use std::time::Duration;
 use arrow_array::StringArray;
 
 use super::super::session::{self, SnapshotId};
-use super::super::tests::{CEILING_MS, FakeConnection, Sent, a_number, one_column, open_for};
+use super::super::tests::{CEILING_MS, FakeConnection, Sent, a_number, budget, one_column, open_for};
 use super::cut;
 
 fn partitions(n: usize) -> NonZeroUsize {
@@ -62,7 +62,13 @@ fn a_snapshot_id_is_hex_digits_and_hyphens_and_nothing_else() {
 fn the_export_reads_its_snapshot_and_pages_and_leaves_its_transaction_open() {
     let mut connection = FakeConnection::replying(one_column("id", Arc::new(StringArray::from(vec!["00000003-0000001B-1"]))));
     let relation = Some(a_number());
-    let outcome = session::export(&mut connection, relation, CEILING_MS, open_for(Duration::from_secs(60)));
+    let outcome = session::export(
+        &mut connection,
+        relation,
+        CEILING_MS,
+        budget(),
+        open_for(Duration::from_secs(60)),
+    );
     assert!(outcome.is_ok(), "{outcome:?}");
     let sent = connection.sent();
     assert!(
@@ -102,7 +108,14 @@ fn the_export_reads_its_snapshot_and_pages_and_leaves_its_transaction_open() {
 fn the_pages_query_also_reads_row_count_and_page_size_for_split_by_estimate() {
     let mut connection = FakeConnection::replying(one_column("id", Arc::new(StringArray::from(vec!["00000003-0000001B-1"]))));
     let relation = Some(a_number());
-    session::export(&mut connection, relation, CEILING_MS, open_for(Duration::from_secs(60))).expect("export reads");
+    session::export(
+        &mut connection,
+        relation,
+        CEILING_MS,
+        budget(),
+        open_for(Duration::from_secs(60)),
+    )
+    .expect("export reads");
     let sent = connection.sent();
     let Some(Sent::Query { sql: pages, .. }) = sent.into_iter().nth(4) else {
         panic!("the fifth message sent is the bound pages query");
@@ -121,6 +134,7 @@ fn a_partition_imports_the_snapshot_before_its_statement_and_rolls_back() {
         "SELECT 1",
         None,
         CEILING_MS,
+        budget(),
         open_for(Duration::from_secs(60)),
     );
     assert!(outcome.is_ok(), "{outcome:?}");

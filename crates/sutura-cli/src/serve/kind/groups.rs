@@ -46,8 +46,10 @@ pub(super) fn bigquery_group(
 pub(super) fn postgres_group(
     sources: &[&SourceName],
     registry: &sutura_config::SourceRegistry,
+    runtime: sutura_config::RuntimeSettings,
 ) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    let crate::serve::OpenedSources::Postgres(engines) = crate::serve::postgres::open_postgres(sources, registry)? else {
+    let crate::serve::OpenedSources::Postgres(engines) = crate::serve::postgres::open_postgres(sources, registry, runtime)?
+    else {
         return Err(String::from(
             "`open_postgres` returned an arm this dispatcher does not expect",
         ));
@@ -60,8 +62,9 @@ pub(super) fn postgres_group(
 pub(super) fn postgres_group(
     sources: &[&SourceName],
     registry: &sutura_config::SourceRegistry,
+    runtime: sutura_config::RuntimeSettings,
 ) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    crate::serve::postgres::open_postgres(sources, registry)?;
+    crate::serve::postgres::open_postgres(sources, registry, runtime)?;
     // Unreachable, for `bigquery_group`'s feature-off twin's exact reason.
     Err(String::from(
         "`open_postgres` returned an open registry on a build with no Postgres adapter linked",

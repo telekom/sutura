@@ -49,7 +49,8 @@ mod kerberos {
             Channel::Plaintext,
         )
         .expect("the tier's env names a keytab");
-        AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo).expect("the default ceiling parses")
+        AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo, corpus::result_budget())
+            .expect("the default ceiling parses")
     }
 
     fn statement() -> RawStatement {

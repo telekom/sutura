@@ -894,7 +894,7 @@ fn open_named(
         (true, false, true, true, true, true, true, true, true) => {
             bigquery::open_bigquery(&grouped.bigquery, registry, request_timeout, outbound)
         }
-        (true, true, false, true, true, true, true, true, true) => postgres::open_postgres(&grouped.postgres, registry),
+        (true, true, false, true, true, true, true, true, true) => postgres::open_postgres(&grouped.postgres, registry, runtime),
         (true, true, true, false, true, true, true, true, true) => {
             clickhouse::open_clickhouse(&grouped.clickhouse, registry, runtime)
         }

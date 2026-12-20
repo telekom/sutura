@@ -929,7 +929,14 @@ fn result_limit_warehouse() -> super::kind::AnyWarehouse {
     .expect("fixture connection");
     let driver = PostgresDriver::parse("/nonexistent/libadbc_driver_postgresql.so").expect("absolute fixture path");
     AnyWarehouse::Postgres(Box::new(
-        AdbcPostgres::new(source, posture, driver, conninfo).expect("adapter builds"),
+        AdbcPostgres::new(
+            source,
+            posture,
+            driver,
+            conninfo,
+            crate::sources::working_set(one_worker()).result_budget(),
+        )
+        .expect("adapter builds"),
     ))
 }
 

@@ -66,6 +66,8 @@ pub(super) struct FakeConnection {
     times: usize,
     /// How many statements this connection has handed out.
     made: usize,
+    /// A statement ordinal that answers its own batch instead of `reply`.
+    apart: Option<(usize, RecordBatch)>,
 }
 
 impl FakeConnection {
@@ -86,7 +88,14 @@ impl FakeConnection {
             reply,
             times,
             made: 0,
+            apart: None,
         }
+    }
+
+    /// The statement handed out `ordinal`th answers `batch`, and every other answers as before.
+    pub(super) fn with_statement(mut self, ordinal: usize, batch: RecordBatch) -> Self {
+        self.apart = Some((ordinal, batch));
+        self
     }
 
     /// What reached this connection, in order.
@@ -141,9 +150,13 @@ impl Connection for FakeConnection {
     fn new_statement(&mut self) -> AdbcResult<Self::StatementType> {
         let ordinal = self.made;
         self.made += 1;
+        let reply = match self.apart {
+            Some((apart, ref batch)) if apart == ordinal => Some(batch.clone()),
+            _ => self.reply.clone(),
+        };
         Ok(FakeStatement {
             log: Rc::clone(&self.log),
-            reply: self.reply.clone(),
+            reply,
             times: self.times,
             sql: String::new(),
             ordinal,
@@ -310,6 +323,10 @@ pub(super) fn one_column(name: &str, column: ArrayRef) -> RecordBatch {
     RecordBatch::try_new(Arc::new(schema), vec![column]).expect("one column is a batch")
 }
 
+pub(super) fn budget() -> sutura_domain::warehouse::ResultBudget {
+    sutura_conformance::corpus::result_budget()
+}
+
 pub(super) fn open_for(budget: Duration) -> Deadline {
     Deadline::opened_at(Instant::now(), Budget::parse(budget).expect("a positive budget parses"))
 }
@@ -322,8 +339,9 @@ fn run(reply: Option<RecordBatch>, bound: Option<RecordBatch>, deadline: Deadlin
         reply,
         times: 1,
         made: 0,
+        apart: None,
     };
-    let outcome = answer(&mut connection, "SELECT 1", bound, CEILING_MS, deadline);
+    let outcome = answer(&mut connection, "SELECT 1", bound, CEILING_MS, budget(), deadline);
     let sent = log.borrow().clone();
     (outcome, sent)
 }
@@ -476,14 +494,6 @@ fn a_stream_past_the_row_ceiling_is_refused_while_it_is_read() {
 }
 
 #[test]
-fn the_result_byte_budget_is_the_bigquery_transports_quarter_gibibyte() {
-    // A constant pinned by a literal, because nothing else here would notice it growing: a
-    // stream past a quarter gibibyte is too costly to build in a cell, and `Accumulating`'s own
-    // refusal is held in the domain. The row ceiling is held by the cell above instead.
-    assert_eq!(super::session::MOST_RESULT_BYTES.get(), 256 * 1024 * 1024);
-}
-
-#[test]
 fn a_path_naming_no_driver_fails_at_the_load_and_the_uri_is_never_printed() {
     // THE NEGATIVE CONTROL: the real `execute`, which every guard above lets through, fails on
     // the one thing a fake cannot stand in for. And the connection string, which carries the
@@ -505,6 +515,7 @@ fn a_path_naming_no_driver_fails_at_the_load_and_the_uri_is_never_printed() {
         sutura_conformance::corpus::posture(),
         driver,
         conninfo,
+        sutura_conformance::corpus::result_budget(),
     )
     .expect("the default ceiling parses");
     assert!(
@@ -532,8 +543,14 @@ fn a_path_naming_no_driver_fails_at_the_load_and_the_uri_is_never_printed() {
 #[test]
 fn a_raw_result_is_cut_to_one_row_past_the_cap() {
     let mut connection = FakeConnection::replying(one_column("n", Arc::new(Int8Array::from(vec![0_i8; 10_005]))));
-    let batches = super::session::raw(&mut connection, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60)))
-        .expect("a stream past the raw cap is still read");
+    let batches = super::session::raw(
+        &mut connection,
+        "SELECT 1",
+        CEILING_MS,
+        budget(),
+        open_for(Duration::from_secs(60)),
+    )
+    .expect("a stream past the raw cap is still read");
     let rows = super::raw_rows(&batches).expect("the raw rows are read");
     assert_eq!(rows.rows().len(), 10_001);
 }
@@ -554,7 +571,8 @@ fn the_port_reads_a_refusal_and_the_deadline_by_their_sqlstate() {
         Channel::Plaintext,
     )
     .expect("plaintext builds");
-    let transport = AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo).expect("the default ceiling parses");
+    let transport = AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo, corpus::result_budget())
+        .expect("the default ceiling parses");
     let failed = |code| crate::PostgresError::Adbc {
         cause: with_sqlstate(code),
     };

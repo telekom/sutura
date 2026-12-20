@@ -46,6 +46,7 @@ mod raw {
             corpus::posture(),
             sutura_exec_postgres::adbc::PostgresDriver::from_host().expect("the tier is up, so a driver is named"),
             conninfo,
+            corpus::result_budget(),
         )
         .unwrap_or_else(|e| panic!("postgres did not open at {endpoint}: {e}"));
         warehouse

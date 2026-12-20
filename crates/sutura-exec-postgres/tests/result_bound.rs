@@ -18,6 +18,9 @@ mod result_bound {
     use sutura_exec_postgres::adbc::{AdbcError, AdbcPostgres, Channel, Conninfo, PostgresDriver};
     use sutura_exec_postgres::connection::ConnectionTarget;
 
+    /// A budget any adapter may be opened with; the classification does not read the number.
+    const BUDGET_BYTES: usize = 64 * 1024 * 1024;
+
     fn warehouse() -> AdbcPostgres {
         let driver = PostgresDriver::parse("/nonexistent/libadbc_driver_postgresql.so").expect("an absolute path parses");
         let conninfo = Conninfo::new(
@@ -30,7 +33,8 @@ mod result_bound {
             Channel::Plaintext,
         )
         .expect("plaintext builds");
-        AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo).expect("the default ceiling parses")
+        AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo, corpus::result_budget())
+            .expect("the default ceiling parses")
     }
 
     fn refused(cause: UnannouncedBatch) -> PostgresError {
@@ -53,7 +57,7 @@ mod result_bound {
     fn the_byte_budget_is_a_result_too_large_and_a_mislabelled_stream_is_not() {
         let warehouse = warehouse();
         let over = refused(UnannouncedBatch::OverBudget {
-            most_bytes: 256 * 1024 * 1024,
+            most_bytes: BUDGET_BYTES,
         });
         assert!(warehouse.result_did_not_fit(&over), "{over:?}");
         let mislabelled = refused(UnannouncedBatch::Mislabelled {

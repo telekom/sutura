@@ -302,6 +302,7 @@ mod switched {
             SourcePosture::ImpersonationAtSource,
             PostgresDriver::parse("/nonexistent/libadbc_driver_postgresql.so").expect("an absolute driver path"),
             conninfo,
+            crate::sources::working_set(crate::serve::tests::one_worker()).result_budget(),
         )
         .expect("the default timeout ceiling")
     }

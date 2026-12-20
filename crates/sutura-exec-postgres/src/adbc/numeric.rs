@@ -26,7 +26,6 @@ use sutura_domain::warehouse::arrow::arrow_column;
 use sutura_domain::warehouse::{Accumulating, NotFinite, ResultBatches, ResultBudget, RowSet, UnreadableCell, Value};
 
 use super::AdbcError;
-use super::session::MOST_RESULT_BYTES;
 use crate::PostgresError;
 
 /// The field metadata key the driver names a column's PostgreSQL type under.
@@ -41,7 +40,7 @@ const TYPNAME: &str = "ADBC:postgresql:typname";
 /// by type: a leg whose `SUM(int8)` is `NUMERIC` must still carry its `DATE` bucket as `Date32`,
 /// the type the other leg's arrives in (measured: rebuilding the whole batch from rows turned it
 /// into text, and the combine refused `coalesce(Date32, Utf8)`).
-pub(super) fn batches(batches: ResultBatches) -> Result<ResultBatches, PostgresError> {
+pub(super) fn batches(batches: ResultBatches, budget: ResultBudget) -> Result<ResultBatches, PostgresError> {
     let numeric = numeric_columns(&batches);
     if numeric.is_empty() {
         return Ok(batches);
@@ -72,7 +71,7 @@ pub(super) fn batches(batches: ResultBatches) -> Result<ResultBatches, PostgresE
         })
         .collect();
     let schema = Arc::new(Schema::new_with_metadata(fields, announced.metadata().clone()));
-    let mut accumulating = Accumulating::announcing(Arc::clone(&schema), usize::MAX, ResultBudget::of_bytes(MOST_RESULT_BYTES));
+    let mut accumulating = Accumulating::announcing(Arc::clone(&schema), usize::MAX, budget);
     let mut offset = 0;
     for batch in batches.batches() {
         let length = batch.num_rows();
@@ -178,7 +177,7 @@ mod tests {
     use sutura_domain::warehouse::{NotFinite, ResultBatches, Value};
 
     use crate::PostgresError;
-    use crate::adbc::tests::{CEILING_MS, FakeConnection, one_column, open_for};
+    use crate::adbc::tests::{CEILING_MS, FakeConnection, budget, one_column, open_for};
 
     fn batch_of(rows: Vec<&str>, numeric: bool) -> RecordBatch {
         let column = Arc::new(StringArray::from(rows));
@@ -200,6 +199,7 @@ mod tests {
             "SELECT 1",
             None,
             CEILING_MS,
+            budget(),
             open_for(Duration::from_secs(60)),
         )
         .expect("a certified stream reads")
@@ -220,12 +220,12 @@ mod tests {
 
     #[test]
     fn the_certified_answer_re_reads_a_tagged_numeric_column_and_hands_any_other_on() {
-        let tagged = super::batches(answered(batch_of(vec!["1"], true))).expect("a tagged column is re-read");
+        let tagged = super::batches(answered(batch_of(vec!["1"], true)), budget()).expect("a tagged column is re-read");
         assert_eq!(
             tagged.to_rows().expect("the re-read batch reads").rows(),
             [vec![Value::Integer(1)]]
         );
-        let untagged = super::batches(answered(batch_of(vec!["1"], false))).expect("an untagged column is handed on");
+        let untagged = super::batches(answered(batch_of(vec!["1"], false)), budget()).expect("an untagged column is handed on");
         assert_eq!(
             untagged.to_rows().expect("the batch reads").rows(),
             [vec![Value::Text(String::from("1"))]]
@@ -244,7 +244,7 @@ mod tests {
         ];
         let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), vec![day, Arc::clone(numeric.column(0))])
             .expect("two columns are a batch");
-        let read = super::batches(answered(batch)).expect("a tagged column is re-read");
+        let read = super::batches(answered(batch), budget()).expect("a tagged column is re-read");
         let schema = read.schema();
         assert_eq!(schema.field(0).data_type(), &arrow_schema::DataType::Date32, "{schema:?}");
         assert_eq!(schema.field(1).data_type(), &arrow_schema::DataType::Int64, "{schema:?}");
@@ -279,8 +279,14 @@ mod tests {
     #[test]
     fn a_fractional_or_wide_numeric_stays_exact_text_and_untagged_text_is_never_promoted() {
         let mut tagged = FakeConnection::replying(batch_of(vec!["1.50", "123456789012345678901234567890"], true));
-        let batches = crate::adbc::session::raw(&mut tagged, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60)))
-            .expect("a raw stream reads");
+        let batches = crate::adbc::session::raw(
+            &mut tagged,
+            "SELECT 1",
+            CEILING_MS,
+            budget(),
+            open_for(Duration::from_secs(60)),
+        )
+        .expect("a raw stream reads");
         let rows = super::rows(&batches).expect("tagged numeric cells are read");
         assert_eq!(
             rows.rows(),
@@ -290,8 +296,14 @@ mod tests {
             ]
         );
         let mut untagged = FakeConnection::replying(batch_of(vec!["1"], false));
-        let batches = crate::adbc::session::raw(&mut untagged, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60)))
-            .expect("a raw stream reads");
+        let batches = crate::adbc::session::raw(
+            &mut untagged,
+            "SELECT 1",
+            CEILING_MS,
+            budget(),
+            open_for(Duration::from_secs(60)),
+        )
+        .expect("a raw stream reads");
         let rows = super::rows(&batches).expect("untagged text cells are read");
         assert_eq!(rows.rows(), [vec![Value::Text(String::from("1"))]]);
     }

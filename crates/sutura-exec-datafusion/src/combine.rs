@@ -47,7 +47,7 @@
 //! batches, already accumulated under the budget of whichever adapter produced them, and this module
 //! never allocates a second copy of them. Neither bound is a superset of the other - the pool sees
 //! operators and not results, this budget sees the result and not operators - and the two are sized
-//! from the same configured number, so a combine's worst case is twice it rather than once.
+//! from the same configured number: the pool and one result each, each leg under its own adapter's budget.
 //!
 //! # Every refusal the hand-written combine made, and where each one went
 //!
@@ -87,6 +87,8 @@ use crate::pool::{self, WorkingSet};
 mod across;
 /// The one logical plan above the legs, and the labels and leaves it reads.
 mod arm;
+#[cfg(feature = "distributed")]
+mod charges;
 mod collecting;
 use collecting::collected;
 /// The cast a relationship's declared key comparison asks of a link column.
@@ -494,9 +496,9 @@ impl DataFusionCombiner {
     /// One combine, which `run` answers in the session it is placed in, bounded to `ceiling_bytes`.
     ///
     /// On this node, unless [`Self::across`] declared nodes and the question reads more than one data
-    /// system, in which case `legs_bytes` measures what its legs hold - and is asked only then, so a
-    /// combiner with no nodes does not walk its batches to measure their size. Then it is planned across the nodes
-    /// at once when [`Nodes`] says its legs are too large for one, and otherwise tried on this node
+    /// system, in which case `legs_bytes` measures what its legs hold - and is asked only then, though
+    /// `charges::log` also walks the legs when info events are recorded. Then it is planned across the
+    /// nodes at once when [`Nodes`] says its legs are too large for one, and otherwise tried on this node
     /// first and planned across only when that is refused for its working set. Planning across may
     /// first wait for other nodes - see [`Nodes::wait_for_workers`] - and a node it was planned onto
     /// that cannot be reached refuses it as [`CombineError::NodeLost`], one that refused a stage for
@@ -760,6 +762,8 @@ impl FederationCombiner for DataFusionCombiner {
         working_set_bytes: u64,
         deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
+        #[cfg(feature = "distributed")]
+        charges::log(&legs, working_set_bytes);
         let run = |context: &SessionContext, working_set| {
             self.runtime()?.block_on(Self::assembled(
                 plan,

@@ -384,6 +384,13 @@ impl ResultBatches {
         self.batches
     }
 
+    /// What [`Accumulating::push`] charges for these batches: the figure a [`ResultBudget`] is
+    /// compared with, summed over the batches held.
+    #[must_use]
+    pub fn materialised_bytes(&self) -> usize {
+        self.batches.iter().map(materialised).fold(0, usize::saturating_add)
+    }
+
     /// How many rows the stream delivered.
     #[inline]
     #[must_use]
@@ -833,6 +840,9 @@ pub use ordered::UnorderedResult;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod charged;
 
 #[cfg(test)]
 mod decimals;

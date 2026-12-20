@@ -456,7 +456,7 @@ fn from_the_registry(
                     given.display()
                 ));
             }
-            postgres::open(source, configured, registry)
+            postgres::open(source, configured, registry, working_set(runtime))
         }
         sutura_config::SourceKind::ClickHouse => {
             if let Some(given) = data {

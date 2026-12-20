@@ -35,9 +35,8 @@
 //!   two: that they agree is the operator's configuration.
 //! - Each partition's stream is bounded at the combine's whole working-set ceiling in bytes
 //!   (`runtime.working_set_max_bytes`), clamped to `u32`, and at the grant's own row bound - at that
-//!   key's default of 1 GiB, looser than the 256 MiB a PostgreSQL read on this node is bounded at
-//!   (`sutura_exec_postgres`'s `MOST_RESULT_BYTES`, a constant, not a setting). No worker enforces
-//!   either yet, so this node's count of the answer stays the check.
+//!   key's default of 1 GiB, which is also the byte budget a PostgreSQL read on this node is held
+//!   to. No worker enforces either yet, so this node's count of the answer stays the check.
 
 #[cfg(feature = "distributed")]
 use std::sync::Arc;

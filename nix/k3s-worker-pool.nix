@@ -127,14 +127,14 @@ let
     document("declaration", dict(kind="declaration",
         definitions=["structure", "descriptions", "relationships", "cardinality",
                      "metrics", "grains", "allowed_values", "anchors", "column_types"], knowledge=[]))
-    for size, fact_count in [("large", 32768), ("small", 8)]:
+    for size, fact_count in [("large", 8192), ("small", 8)]:
         fact, lookup, link = "fact_" + size, "lookup_" + size, "link_" + size
         lookup_segment, link_segment = "lookup_" + size + "_segment", "link_" + size + "_segment"
         lookup_segment_two, link_segment_two = "lookup_" + size + "_segment_two", "link_" + size + "_segment_two"
         with (root / "data" / (fact + ".csv")).open("w") as handle:
             rows = csv.writer(handle)
             rows.writerow(["day", "link", "amount"])
-            rows.writerows(("2026-06-01", "c" + str(n), 100) for n in range(fact_count))
+            rows.writerows(("2026-06-01", "c" + str(n) + "x" * ${toString linkPad}, 100) for n in range(fact_count))
         document(fact, dict(kind="model", name=fact, source="local", table=fact,
                             columns=[dict(name="day", type="date"),
                                      dict(name="link", type="text"),
@@ -214,7 +214,7 @@ let
         workerPool = {
           enabled = true;
           # Request two peers for the large fixture while the small control stays local.
-          acrossAboveBytes = 4 * 1024 * 1024;
+          acrossAboveBytes = acrossAbove;
           issuer.name = "sutura-nodes";
           min = 0;
           max = 2;
@@ -314,6 +314,11 @@ let
       ++ certManagerImages;
     };
   };
+  # A link is `c<n>` and this many padding bytes, so a leg's cost is its payload and not per-row structure.
+  # The combine's total over the legs must sit between two and three shares of this threshold, which
+  # puts exactly two other nodes in demand.
+  linkPad = 300;
+  acrossAbove = 15 * 1024 * 1024;
 in
 pkgs.testers.runNixOSTest {
   name = "k3s-worker-pool";
@@ -352,21 +357,18 @@ pkgs.testers.runNixOSTest {
         CREATE ROLE sutura LOGIN PASSWORD 'fixture-password';
         CREATE DATABASE sutura OWNER sutura;
         \connect sutura
-        CREATE TABLE lookup_large AS SELECT 'c' || n AS link,
+        CREATE TABLE lookup_large AS SELECT 'c' || n || repeat('x', ${toString linkPad}) AS link,
           CASE WHEN n % 2 = 0 THEN 'north' ELSE 'south' END AS region
-          FROM generate_series(0, 131071) AS n;
-        CREATE TABLE lookup_large_segment AS SELECT 'c' || n AS link,
+          FROM generate_series(0, 32767) AS n;
+        CREATE TABLE lookup_large_segment AS SELECT 'c' || n || repeat('x', ${toString linkPad}) AS link,
           CASE WHEN n % 4 < 2 THEN 'segment-a' ELSE 'segment-b' END AS segment
-          FROM generate_series(0, 131071) AS n;
-        CREATE TABLE lookup_large_segment_two AS SELECT 'c' || n AS link,
+          FROM generate_series(0, 32767) AS n;
+        CREATE TABLE lookup_large_segment_two AS SELECT 'c' || n || repeat('x', ${toString linkPad}) AS link,
           CASE WHEN n % 8 < 4 THEN 'segment-a' ELSE 'segment-b' END AS segment_two
-          FROM generate_series(0, 131071) AS n;
-        CREATE TABLE lookup_small AS SELECT * FROM lookup_large WHERE link IN
-          ('c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7');
-        CREATE TABLE lookup_small_segment AS SELECT * FROM lookup_large_segment WHERE link IN
-          ('c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7');
-        CREATE TABLE lookup_small_segment_two AS SELECT * FROM lookup_large_segment_two WHERE link IN
-          ('c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7');
+          FROM generate_series(0, 32767) AS n;
+        CREATE TABLE lookup_small AS SELECT * FROM lookup_large WHERE link ~ '^c[0-7]x+$';
+        CREATE TABLE lookup_small_segment AS SELECT * FROM lookup_large_segment WHERE link ~ '^c[0-7]x+$';
+        CREATE TABLE lookup_small_segment_two AS SELECT * FROM lookup_large_segment_two WHERE link ~ '^c[0-7]x+$';
         ALTER TABLE lookup_large OWNER TO sutura;
         ALTER TABLE lookup_large_segment OWNER TO sutura;
         ALTER TABLE lookup_large_segment_two OWNER TO sutura;
@@ -438,6 +440,7 @@ pkgs.testers.runNixOSTest {
     HOSTS = {"machine": machine, "agent1": agent1, "agent2": agent2}
     SOURCE = "${nodes.db.networking.primaryIPAddress}"
     CEILING_KEY = "SUTURA__RUNTIME__WORKING_SET_MAX_BYTES"
+    ACROSS_ABOVE = ${toString acrossAbove}
     WORKERS = "app.kubernetes.io/name=sutura-worker,app.kubernetes.io/instance=sutura"
     SERVING = "app.kubernetes.io/name=sutura,app.kubernetes.io/instance=sutura"
     OPERATOR = "app.kubernetes.io/name=sutura-operator,app.kubernetes.io/instance=sutura"
@@ -556,9 +559,10 @@ pkgs.testers.runNixOSTest {
         return (int(machine.succeed(f"cat {base}.status")),
                 json.loads(machine.succeed(f"cat {base}.json")), time.monotonic() - started)
 
+    ${import ./k3s-worker-pool-diagnostics.nix}
     def exact(reply, size="large", federated=True):
         assert reply.get("outcome") == "answer", reply
-        count = 32768 if size == "large" else 8
+        count = 8192 if size == "large" else 8
         expected = ([{"period": "2026-06-01", "region": region, "segment": segment, "segment_two": segment_two,
                       "total_" + size: str(count * 100 // 8)}
                      for region in ["north", "south"]
@@ -802,7 +806,7 @@ pkgs.testers.runNixOSTest {
             pool(idleAfterSeconds=60)
             settled(0)
             request = start_query("cold", question(), address)
-            demand = eventually(lambda: gauge(serving, "sutura_worker_slots_wanted"))
+            demand = diagnosed(request, serving, lambda: gauge(serving, "sutura_worker_slots_wanted"))
             status, reply, took = finish_query(request)
             workers = pods(WORKERS)
             evidence["cold"] = {"demand": demand, "status": status, "reply": reply}

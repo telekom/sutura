@@ -40,7 +40,8 @@ mod refusals {
             Channel::Plaintext,
         )
         .expect("plaintext builds");
-        AdbcPostgres::new(corpus::source(), posture, driver, conninfo).expect("the default ceiling parses")
+        AdbcPostgres::new(corpus::source(), posture, driver, conninfo, corpus::result_budget())
+            .expect("the default ceiling parses")
     }
 
     fn warehouse() -> AdbcPostgres {
