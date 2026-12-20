@@ -125,7 +125,13 @@ struct Exported {
 fn export(adapter: &AdbcPostgres, leg: &LegPlan, deadline: Deadline) -> Result<Exported, PostgresError> {
     let relation = parameter_batch(&[ParamValue::Text(regclass(leg))]).map_err(AdbcError::Parameters)?;
     let mut exporting = adapter.connection()?;
-    let exported = session::export(&mut exporting, relation, adapter.statement_timeout_ceiling_ms, deadline)?;
+    let exported = session::export(
+        &mut exporting,
+        relation,
+        adapter.statement_timeout_ceiling_ms,
+        adapter.result_budget,
+        deadline,
+    )?;
     let (snapshot, pages) = (numeric::rows(&exported.snapshot)?, numeric::rows(&exported.pages)?);
     let row = pages.rows().first();
     let snapshot = match (first(&snapshot), row.and_then(|row| row.first())) {
@@ -328,10 +334,10 @@ fn read_range(
     let bound = parameter_batch(query.params()).map_err(AdbcError::Parameters)?;
     let (sql, ceiling) = (query.sql(), adapter.statement_timeout_ceiling_ms);
     let batches = adapter.connected(|connection| match snapshot {
-        Some(snapshot) => session::partition(connection, snapshot, sql, bound, ceiling, deadline),
-        None => session::answer(connection, sql, bound, ceiling, deadline),
+        Some(snapshot) => session::partition(connection, snapshot, sql, bound, ceiling, adapter.result_budget, deadline),
+        None => session::answer(connection, sql, bound, ceiling, adapter.result_budget, deadline),
     })?;
-    numeric::batches(batches).map(|rows| {
+    numeric::batches(batches, adapter.result_budget).map(|rows| {
         rows.with_execution(sutura_domain::warehouse::execution::Execution::sql(
             adapter.source.clone(),
             sutura_domain::warehouse::schema::TypeDialect::Postgres,

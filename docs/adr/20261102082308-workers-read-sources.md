@@ -18,9 +18,9 @@ nothing.
 `docs/adr/20261030182759-shuffle-across-nodes.md` spreads a combine's stages over several nodes, but
 not the reads under them. Its Decision 3 reads each leg whole, at the coordinating node or at the
 node that owns the source. That node holds the leg as one stream, bounded at 1,000,000 rows and
-256 MiB while it is read (`MOST_RESULT_ROWS` and `MOST_RESULT_BYTES` in
-`crates/sutura-exec-postgres/src/adbc/session.rs` and `crates/sutura-exec-bigquery/src/adbc.rs`,
-held by `Accumulating::push` in `crates/sutura-domain/src/warehouse/arrow.rs`). The combine then
+the adapter's byte budget while it is read (`MOST_RESULT_ROWS` in
+`crates/sutura-exec-postgres/src/adbc/session.rs`, and in `crates/sutura-exec-bigquery/src/adbc.rs`
+`MOST_RESULT_BYTES` at 256 MiB; PostgreSQL takes `runtime.working_set_max_bytes`), held by `Accumulating::push` in `crates/sutura-domain/src/warehouse/arrow.rs`). The combine then
 registers the leg as an in-memory table that its pool does not charge
 (`crates/sutura-exec-datafusion/src/combine.rs`).
 

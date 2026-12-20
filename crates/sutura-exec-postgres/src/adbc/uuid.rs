@@ -7,12 +7,12 @@ use arrow_array::{Array as _, ArrayRef, BinaryArray, RecordBatch, StringArray};
 use arrow_schema::{DataType, FieldRef, Schema};
 use sutura_domain::warehouse::{Accumulating, ResultBatches, ResultBudget};
 
-use super::{AdbcError, session::MOST_RESULT_BYTES};
+use super::AdbcError;
 use crate::PostgresError;
 
 const TYPNAME: &str = "ADBC:postgresql:typname";
 
-pub(super) fn batches(mut batches: ResultBatches) -> Result<ResultBatches, PostgresError> {
+pub(super) fn batches(mut batches: ResultBatches, budget: ResultBudget) -> Result<ResultBatches, PostgresError> {
     let indexes: Vec<_> = batches
         .schema()
         .fields()
@@ -43,7 +43,7 @@ pub(super) fn batches(mut batches: ResultBatches) -> Result<ResultBatches, Postg
         })
         .collect();
     let schema = Arc::new(Schema::new_with_metadata(fields, announced.metadata().clone()));
-    let mut output = Accumulating::announcing(Arc::clone(&schema), usize::MAX, ResultBudget::of_bytes(MOST_RESULT_BYTES));
+    let mut output = Accumulating::announcing(Arc::clone(&schema), usize::MAX, budget);
     for batch in batches.batches() {
         let columns: Vec<ArrayRef> = batch
             .columns()

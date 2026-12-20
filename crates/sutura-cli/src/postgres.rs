@@ -50,7 +50,11 @@ pub(crate) type PostgresSource = AdbcPostgres;
 /// `impersonation-at-source` posture, which this adapter has nowhere to put; a password file that
 /// cannot be read or is empty; a declared channel libpq cannot hold to or material that cannot be
 /// read; or no driver to open.
-pub(crate) fn build(source: &SourceName, configured: &sutura_config::ConfiguredSource) -> Result<AdbcPostgres, String> {
+pub(crate) fn build(
+    source: &SourceName,
+    configured: &sutura_config::ConfiguredSource,
+    working_set: sutura_exec_datafusion::WorkingSet,
+) -> Result<AdbcPostgres, String> {
     // Matched rather than read off accessors every kind would have to have: the dispatcher has
     // already decided this is the Postgres arm, and a second openable kind should arrive as a
     // compile error at this line too.
@@ -110,7 +114,13 @@ pub(crate) fn build(source: &SourceName, configured: &sutura_config::ConfiguredS
     let conninfo = Conninfo::new(source, target, port, database, user, &password, channel).map_err(|cause| render(&cause))?;
     let driver =
         PostgresDriver::from_host().map_err(|none| format!("`sources.{source}` has no driver to open: {}", render(&none)))?;
-    AdbcPostgres::new(source.clone(), identity.posture().clone(), driver, conninfo)
-        .map(|warehouse| warehouse.with_unbounded_number(configured.unbounded_number()))
-        .map_err(|cause| render(&cause))
+    AdbcPostgres::new(
+        source.clone(),
+        identity.posture().clone(),
+        driver,
+        conninfo,
+        working_set.result_budget(),
+    )
+    .map(|warehouse| warehouse.with_unbounded_number(configured.unbounded_number()))
+    .map_err(|cause| render(&cause))
 }

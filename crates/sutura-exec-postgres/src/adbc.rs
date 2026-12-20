@@ -75,7 +75,7 @@ use sutura_domain::source::{ImpersonationCapability, SourcePosture};
 use sutura_domain::warehouse::cardinality::{DeclaredKey, KeyUniqueness};
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::schema::TypeDialect;
-use sutura_domain::warehouse::{AnchorRows, PreFlight, RawExecution, RawRows, ResultBatches, RowSet, Warehouse};
+use sutura_domain::warehouse::{AnchorRows, PreFlight, RawExecution, RawRows, ResultBatches, ResultBudget, RowSet, Warehouse};
 use sutura_sql::generate::{generate, generate_key_probe, generate_leg, generate_stacked};
 use sutura_sql::{Dialect, GeneratedQuery};
 
@@ -90,11 +90,13 @@ pub struct AdbcPostgres {
     driver: PostgresDriver,
     conninfo: Conninfo,
     statement_timeout_ceiling_ms: u32,
+    result_budget: ResultBudget,
     unbounded_number: Option<sutura_domain::warehouse::schema::UnboundedNumber>,
 }
 
 impl AdbcPostgres {
-    /// Takes the source, the driver and the connection string it connects with.
+    /// Takes the source, the driver, the connection string it connects with and the byte budget a
+    /// result stream is held to - the deployment's configured working set.
     ///
     /// Reads the statement-timeout ceiling a request's own budget may only narrow:
     /// `SUTURA_DEV_STATEMENT_TIMEOUT_MS` in a `fixtures` build, a fixed 15 s in every other.
@@ -107,6 +109,7 @@ impl AdbcPostgres {
         posture: SourcePosture,
         driver: PostgresDriver,
         conninfo: Conninfo,
+        result_budget: ResultBudget,
     ) -> Result<Self, PostgresError> {
         Ok(Self {
             source,
@@ -114,6 +117,7 @@ impl AdbcPostgres {
             driver,
             conninfo,
             statement_timeout_ceiling_ms: crate::statement_timeout_ms()?,
+            result_budget,
             unbounded_number: None,
         })
     }
@@ -213,14 +217,23 @@ impl AdbcPostgres {
         crate::deliverable(&self.source, &self.posture, presented)?;
         refuse_if_spent(deadline)?;
         let ceiling = self.statement_timeout_ceiling_ms;
-        raw_rows(&self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?)
+        raw_rows(
+            &self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, self.result_budget, deadline))?,
+        )
     }
 
     /// A boot-path statement's rows: no deadline, the connect-time ceiling alone.
     fn boot(&self, query: &GeneratedQuery) -> Result<RowSet, PostgresError> {
         let bound = parameter_batch(query.params()).map_err(AdbcError::Parameters)?;
-        let batches =
-            self.connected(|connection| session::boot(connection, query.sql(), bound, self.statement_timeout_ceiling_ms))?;
+        let batches = self.connected(|connection| {
+            session::boot(
+                connection,
+                query.sql(),
+                bound,
+                self.statement_timeout_ceiling_ms,
+                self.result_budget,
+            )
+        })?;
         numeric::rows(&batches)
     }
 
@@ -352,8 +365,8 @@ fn raw_rows(batches: &ResultBatches) -> Result<RawRows, PostgresError> {
     Ok(cap_raw_rows(numeric::rows(batches)?))
 }
 
-fn planned_raw_rows(batches: ResultBatches, exact_numeric: &[usize]) -> Result<RawRows, PostgresError> {
-    let batches = uuid::batches(batches)?;
+fn planned_raw_rows(batches: ResultBatches, exact_numeric: &[usize], budget: ResultBudget) -> Result<RawRows, PostgresError> {
+    let batches = uuid::batches(batches, budget)?;
     Ok(cap_raw_rows(numeric::planned_rows(&batches, exact_numeric)?))
 }
 
@@ -418,8 +431,9 @@ impl Warehouse for AdbcPostgres {
         refuse_if_spent(deadline)?;
         let bound = parameter_batch(query.params()).map_err(AdbcError::Parameters)?;
         let ceiling = self.statement_timeout_ceiling_ms;
-        let batches = self.connected(|connection| session::answer(connection, query.sql(), bound, ceiling, deadline))?;
-        numeric::batches(batches).map(|rows| {
+        let batches =
+            self.connected(|connection| session::answer(connection, query.sql(), bound, ceiling, self.result_budget, deadline))?;
+        numeric::batches(batches, self.result_budget).map(|rows| {
             rows.with_execution(sutura_domain::warehouse::execution::Execution::sql(
                 self.source.clone(),
                 TypeDialect::Postgres,
@@ -458,13 +472,14 @@ impl Warehouse for AdbcPostgres {
             crate::deliverable(&self.source, &self.posture, presented)?;
             refuse_if_spent(deadline)?;
             let ceiling = self.statement_timeout_ceiling_ms;
-            let batches = self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, deadline))?;
+            let batches =
+                self.connected(|connection| session::raw(connection, statement.as_str(), ceiling, self.result_budget, deadline))?;
             let exact = if self.unbounded_number.is_some() {
                 statement.exact_numeric()
             } else {
                 &[]
             };
-            planned_raw_rows(batches, exact)
+            planned_raw_rows(batches, exact, self.result_budget)
         })())
     }
 
@@ -515,5 +530,7 @@ impl PostgresError {
     }
 }
 
+#[cfg(test)]
+mod budget_tests;
 #[cfg(test)]
 mod tests;

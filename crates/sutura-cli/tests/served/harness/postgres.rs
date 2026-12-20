@@ -142,6 +142,7 @@ pub(crate) fn load_into_tier(case: &str, loader_source: &str) -> Option<LoadedTi
             posture,
             PostgresDriver::from_host().expect("the tier is up, so a driver is named"),
             conninfo,
+            sutura_domain::warehouse::ResultBudget::of_bytes(core::num::NonZeroUsize::new(1024 * 1024 * 1024)?),
         )
         .expect("the default ceiling parses");
         for entry in std::fs::read_dir(&data).expect("the single-player data directory is readable") {

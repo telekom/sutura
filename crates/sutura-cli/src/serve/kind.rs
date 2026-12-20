@@ -532,7 +532,7 @@ pub(crate) fn open_mixed(
         trust_into(&mut attached, pinned, &grouped.bigquery);
     }
     if !grouped.postgres.is_empty() {
-        engines = Some(accumulate(engines, postgres_group(&grouped.postgres, registry)?)?);
+        engines = Some(accumulate(engines, postgres_group(&grouped.postgres, registry, runtime)?)?);
         trust_into(&mut attached, pinned, &grouped.postgres);
     }
     if !grouped.clickhouse.is_empty() {

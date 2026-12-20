@@ -247,6 +247,15 @@ pub fn presented() -> Presented {
     Presented::SharedServiceUser { declared: declared() }
 }
 
+/// The result byte budget every pack opens an adapter with: a gibibyte, the default of the
+/// configured working-set ceiling.
+#[must_use]
+pub const fn result_budget() -> sutura_domain::warehouse::ResultBudget {
+    sutura_domain::warehouse::ResultBudget::of_bytes(
+        core::num::NonZeroUsize::new(1024 * 1024 * 1024).expect("a gibibyte is positive"),
+    )
+}
+
 /// The port's deadline every pack executes under.
 ///
 /// A generous budget, opened now: these packs assert content and refusal shapes, not timing, so the

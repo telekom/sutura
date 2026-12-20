@@ -29,9 +29,10 @@ pub(super) fn open(
     source: &SourceName,
     configured: &sutura_config::ConfiguredSource,
     registry: &sutura_config::SourceRegistry,
+    working_set: sutura_exec_datafusion::WorkingSet,
 ) -> Result<Opened, String> {
     Ok(Opened::Postgres(OpenedWith {
-        engines: sutura_app::Warehouses::of(crate::postgres::build(source, configured)?),
+        engines: sutura_app::Warehouses::of(crate::postgres::build(source, configured, working_set)?),
         // Nothing to compare: the tables are the database's. See the field's own note, and the caller's.
         attached: None,
         broker: sutura_config::StaticCredentialBroker::from_registry(registry),
@@ -49,6 +50,7 @@ pub(super) fn open(
     source: &SourceName,
     _configured: &sutura_config::ConfiguredSource,
     _registry: &sutura_config::SourceRegistry,
+    _working_set: sutura_exec_datafusion::WorkingSet,
 ) -> Result<Opened, String> {
     Err(format!(
         "`sources.{source}` is `kind: postgres`, and this binary was built without the `postgres` \

@@ -302,6 +302,9 @@ mod switched {
             SourcePosture::ImpersonationAtSource,
             PostgresDriver::parse("/nonexistent/libadbc_driver_postgresql.so").expect("an absolute driver path"),
             conninfo,
+            sutura_domain::warehouse::ResultBudget::of_bytes(
+                core::num::NonZeroUsize::new(1024 * 1024 * 1024).expect("a gibibyte is positive"),
+            ),
         )
         .expect("the default timeout ceiling")
     }

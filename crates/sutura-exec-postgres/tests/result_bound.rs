@@ -30,7 +30,8 @@ mod result_bound {
             Channel::Plaintext,
         )
         .expect("plaintext builds");
-        AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo).expect("the default ceiling parses")
+        AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo, corpus::result_budget())
+            .expect("the default ceiling parses")
     }
 
     fn refused(cause: UnannouncedBatch) -> PostgresError {

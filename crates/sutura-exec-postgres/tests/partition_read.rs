@@ -58,7 +58,7 @@ mod partition_read {
             .unwrap_or_else(|e| panic!("no connection string for the tier at {endpoint}: {e}"));
         let driver = PostgresDriver::from_host().expect("the tier is up, so a driver is named");
         let admin = FixtureAdmin::open(&driver, &conninfo).unwrap_or_else(|e| panic!("the admin connection did not open: {e}"));
-        let warehouse = AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo)
+        let warehouse = AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo, corpus::result_budget())
             .unwrap_or_else(|e| panic!("postgres did not open at {endpoint}: {e}"));
         warehouse
             .create_schema(&schema)
@@ -329,8 +329,8 @@ mod partition_read {
             Channel::Plaintext,
         )
         .expect("plaintext builds");
-        let warehouse =
-            AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo).expect("the default ceiling parses");
+        let warehouse = AdbcPostgres::new(corpus::source(), corpus::posture(), driver, conninfo, corpus::result_budget())
+            .expect("the default ceiling parses");
         let version_two = [2, 1, b'0', 0, 0, 0, 0, 0];
         let refused = read_descriptor(&warehouse, &lookup("paged"), &version_two);
         assert!(

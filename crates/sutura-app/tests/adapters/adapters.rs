@@ -503,6 +503,9 @@ impl DataSystemUnderTest for sutura_exec_postgres::adbc::AdbcPostgres {
             posture(),
             sutura_exec_postgres::adbc::PostgresDriver::from_host().expect("the tier is up, so a driver is named"),
             conninfo,
+            sutura_domain::warehouse::ResultBudget::of_bytes(
+                core::num::NonZeroUsize::new(1024 * 1024 * 1024).expect("a gibibyte is positive"),
+            ),
         )
         .unwrap_or_else(|e| panic!("postgres did not open at {endpoint}: {e}"));
         warehouse

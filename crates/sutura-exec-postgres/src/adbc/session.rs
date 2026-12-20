@@ -26,7 +26,7 @@
 //! driver's own `BEGIN`, read off the driver's source rather than observed; no cell here reaches a
 //! server. `tests/split.rs` is where an exported snapshot is imported, on a provisioned tier only.
 
-use core::num::{NonZeroU32, NonZeroUsize};
+use core::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use adbc_core::options::{OptionConnection, OptionValue};
@@ -44,12 +44,6 @@ use crate::deadline::deadline_statement_timeout_ms;
 /// is what makes a stream finite. `tests::a_stream_past_the_row_ceiling_is_refused_while_it_is_read`
 /// holds it.
 pub const MOST_RESULT_ROWS: usize = 1_000_000;
-
-/// The bytes one result stream may materialise, the `BigQuery` transport's budget.
-pub(super) const MOST_RESULT_BYTES: NonZeroUsize = match NonZeroUsize::new(256 * 1024 * 1024) {
-    Some(bytes) => bytes,
-    None => NonZeroUsize::MIN,
-};
 
 /// The SQLSTATE a statement cancelled by `statement_timeout` fails with, `query_canceled`.
 const QUERY_CANCELED: [u8; 5] = *b"57014";
@@ -157,6 +151,7 @@ pub(super) fn answer<C>(
     sql: &str,
     bound: Option<RecordBatch>,
     ceiling_ms: u32,
+    budget: ResultBudget,
     deadline: Deadline,
 ) -> Result<ResultBatches, AdbcError>
 where
@@ -164,7 +159,7 @@ where
 {
     let timeout = left(ceiling_ms, deadline)?;
     transaction(connection, &Setting::Certified(Some(timeout)), |connection| {
-        stream(connection, sql, bound, None, Some(timeout))
+        stream(connection, sql, bound, None, Some(timeout), budget)
     })
 }
 
@@ -191,13 +186,19 @@ where
 }
 
 /// The raw tool's one statement, `READ ONLY`, read to [`RAW_ROWS`] at most.
-pub(super) fn raw<C>(connection: &mut C, sql: &str, ceiling_ms: u32, deadline: Deadline) -> Result<ResultBatches, AdbcError>
+pub(super) fn raw<C>(
+    connection: &mut C,
+    sql: &str,
+    ceiling_ms: u32,
+    budget: ResultBudget,
+    deadline: Deadline,
+) -> Result<ResultBatches, AdbcError>
 where
     C: Connection,
 {
     let timeout = left(ceiling_ms, deadline)?;
     transaction(connection, &Setting::ReadOnly(timeout), |connection| {
-        stream(connection, sql, None, Some(RAW_ROWS), Some(timeout))
+        stream(connection, sql, None, Some(RAW_ROWS), Some(timeout), budget)
     })
 }
 
@@ -217,6 +218,7 @@ pub(super) fn export<C>(
     connection: &mut C,
     relation: Option<RecordBatch>,
     ceiling_ms: u32,
+    budget: ResultBudget,
     deadline: Deadline,
 ) -> Result<Exported, AdbcError>
 where
@@ -230,8 +232,8 @@ where
         .set_option(OptionConnection::AutoCommit, OptionValue::from(false))
         .map_err(AdbcError::Adbc)?;
     Setting::Exporting { statement, idle }.apply(connection)?;
-    let snapshot = stream(connection, EXPORT, None, None, Some(statement))?;
-    let pages = stream(connection, PAGES, relation, None, Some(statement))?;
+    let snapshot = stream(connection, EXPORT, None, None, Some(statement), budget)?;
+    let pages = stream(connection, PAGES, relation, None, Some(statement), budget)?;
     Ok(Exported { snapshot, pages })
 }
 
@@ -243,6 +245,7 @@ pub(super) fn partition<C>(
     sql: &str,
     bound: Option<RecordBatch>,
     ceiling_ms: u32,
+    budget: ResultBudget,
     deadline: Deadline,
 ) -> Result<ResultBatches, AdbcError>
 where
@@ -250,7 +253,7 @@ where
 {
     let timeout = left(ceiling_ms, deadline)?;
     transaction(connection, &Setting::Importing(snapshot, timeout), |connection| {
-        stream(connection, sql, bound, None, Some(timeout))
+        stream(connection, sql, bound, None, Some(timeout), budget)
     })
 }
 
@@ -260,13 +263,14 @@ pub(super) fn boot<C>(
     sql: &str,
     bound: Option<RecordBatch>,
     ceiling_ms: u32,
+    budget: ResultBudget,
 ) -> Result<ResultBatches, AdbcError>
 where
     C: Connection,
 {
     let timeout = NonZeroU32::new(ceiling_ms);
     transaction(connection, &Setting::Certified(timeout), |connection| {
-        stream(connection, sql, bound, None, timeout)
+        stream(connection, sql, bound, None, timeout, budget)
     })
 }
 
@@ -286,7 +290,7 @@ pub(super) fn deadline_exceeded(error: &AdbcError) -> bool {
     }
 }
 
-/// Whether `error` is a stream refused at [`MOST_RESULT_ROWS`] or [`MOST_RESULT_BYTES`] - a result
+/// Whether `error` is a stream refused at [`MOST_RESULT_ROWS`] or the configured byte budget - a result
 /// that did not fit, which no retry answers. A stream refused for its shape is not one, and every
 /// variant is named so a new one is a compile error here rather than a silent `false`.
 pub(super) const fn result_limit(error: &AdbcError) -> Option<sutura_domain::warehouse::ResultLimit> {
@@ -369,6 +373,7 @@ fn stream<C>(
     bound: Option<RecordBatch>,
     stop: Option<usize>,
     timeout: Option<NonZeroU32>,
+    budget: ResultBudget,
 ) -> Result<ResultBatches, AdbcError>
 where
     C: Connection,
@@ -379,7 +384,7 @@ where
         statement.bind(batch).map_err(AdbcError::Adbc)?;
     }
     let sent = Instant::now();
-    drained(statement.execute().map_err(AdbcError::Adbc)?, stop).map_err(|error| timed_out(error, sent, timeout))
+    drained(statement.execute().map_err(AdbcError::Adbc)?, stop, budget).map_err(|error| timed_out(error, sent, timeout))
 }
 
 /// A failure READING the stream is the timeout when the server's own cancel text says so, and
@@ -410,8 +415,12 @@ fn timed_out(error: AdbcError, sent: Instant, timeout: Option<NonZeroU32>) -> Ad
 
 /// Reads a stream into the port's batches, refusing past either ceiling at the batch that crosses
 /// it, and stopping once `stop` rows are in.
-fn drained(reader: Box<dyn RecordBatchReader + Send>, stop: Option<usize>) -> Result<ResultBatches, AdbcError> {
-    let mut accumulating = Accumulating::announcing(reader.schema(), MOST_RESULT_ROWS, ResultBudget::of_bytes(MOST_RESULT_BYTES));
+fn drained(
+    reader: Box<dyn RecordBatchReader + Send>,
+    stop: Option<usize>,
+    budget: ResultBudget,
+) -> Result<ResultBatches, AdbcError> {
+    let mut accumulating = Accumulating::announcing(reader.schema(), MOST_RESULT_ROWS, budget);
     for batch in reader {
         accumulating
             .push(batch.map_err(AdbcError::Batch)?)
@@ -432,7 +441,7 @@ mod tests {
 
     use arrow_array::Int8Array;
 
-    use crate::adbc::tests::{CEILING_MS, FakeConnection, Sent, a_number, one_column, open_for, with_sqlstate};
+    use crate::adbc::tests::{CEILING_MS, FakeConnection, Sent, a_number, budget, one_column, open_for, with_sqlstate};
 
     #[test]
     fn dry_run_describes_the_statement_inside_the_deadline_and_never_runs_it() {
@@ -456,7 +465,13 @@ mod tests {
     #[test]
     fn a_raw_statement_runs_read_only_beside_its_deadline() {
         let mut connection = FakeConnection::answering(Some(a_number()));
-        let outcome = super::raw(&mut connection, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60)));
+        let outcome = super::raw(
+            &mut connection,
+            "SELECT 1",
+            CEILING_MS,
+            budget(),
+            open_for(Duration::from_secs(60)),
+        );
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(
             connection.sent(),
@@ -477,8 +492,14 @@ mod tests {
         // Five batches of 4000 rows: the third takes the count past 10 001, so it is the last one
         // read. Literals, so moving the cap reddens this cell instead of moving it.
         let mut connection = FakeConnection::streaming(Some(one_column("n", Arc::new(Int8Array::from(vec![0_i8; 4_000])))), 5);
-        let batches =
-            super::raw(&mut connection, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60))).expect("a raw stream reads");
+        let batches = super::raw(
+            &mut connection,
+            "SELECT 1",
+            CEILING_MS,
+            budget(),
+            open_for(Duration::from_secs(60)),
+        )
+        .expect("a raw stream reads");
         assert_eq!(batches.batches().len(), 3);
         let mut certified = FakeConnection::streaming(Some(one_column("n", Arc::new(Int8Array::from(vec![0_i8; 4_000])))), 5);
         let batches = super::answer(
@@ -486,6 +507,7 @@ mod tests {
             "SELECT 1",
             None,
             CEILING_MS,
+            budget(),
             open_for(Duration::from_secs(60)),
         )
         .expect("a certified stream reads");
@@ -495,7 +517,7 @@ mod tests {
     #[test]
     fn the_boot_path_runs_under_the_ceiling_alone_and_sends_no_setting_when_it_is_disabled() {
         let mut connection = FakeConnection::answering(Some(a_number()));
-        let outcome = super::boot(&mut connection, "SELECT 1", None, CEILING_MS);
+        let outcome = super::boot(&mut connection, "SELECT 1", None, CEILING_MS, budget());
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(
             connection.sent(),
@@ -510,7 +532,7 @@ mod tests {
             ]
         );
         let mut disabled = FakeConnection::answering(Some(a_number()));
-        let outcome = super::boot(&mut disabled, "SELECT 1", None, 0);
+        let outcome = super::boot(&mut disabled, "SELECT 1", None, 0, budget());
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(
             disabled.sent(),
