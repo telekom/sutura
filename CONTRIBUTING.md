@@ -164,17 +164,18 @@ request. Read the verdict line, never a step's colour.
 **Splitting a test file that hit the 1000-line cap has two answers.**
 Move the assertions into a new module and declare it `#[cfg(test)] mod <name>;` - that form keeps
 the declaring file at HEAD, so the base tree still has the declaration and the new module is not
-orphaned. A bare `mod <name>;` reverts the declarer instead, and that is the whole difference
-between exit 0 and *the tests this diff added did not run on base*. The `#[cfg(test)]` form alone does
-not pass moved assertions: they read as added tests, and the gate fails each one that no `Claim-Cell:`
-declares. To declare the move instead, add `Cleanup-Split: <path>` as a commit trailer naming the file
+orphaned. A bare `mod <name>;` reverts the declarer instead, and *the tests this diff added did
+not run on base*. The `#[cfg(test)]` form alone does not pass moved assertions. When the range changes
+no implementation file they read as added tests, and the gate fails each one that no `Claim-Cell:`
+declares; beside an implementation change they run on base and end inconclusive (exit 3). To declare the move instead, add `Cleanup-Split: <path>` as a commit trailer naming the file
 you split: the gate then verifies the commit moved test code and changed none - every changed line
 except a blank one is test code in its own image, and the code-line multiset is equal on both
 sides - and answers `nothing to measure`. Only three shapes may be in surplus, and only on the
 added side: a `#[cfg(test)]`, a `mod` declaration that resolves into the same diff, and a
 `super::`-relative `use`. So move the imports the new module needs from `super::`, keep every other
-line byte-identical, and put anything else in a second commit. **The trailer is a claim, not a
-permission**: one added, deleted or reworded line - a comment and an attribute included - and the
+line byte-identical. The trailer is read over the whole range the gate runs on, not per commit, so a
+second commit in the same pull request that changes a counted line breaks the claim: land that change
+in another pull request. **The trailer is a claim, not a permission**: one added, deleted or reworded line - a comment and an attribute included - and the
 gate fails and names it.
 
 **The gate measures the MERGE BASE, it says which commit that was, and on a stack it derives it.**

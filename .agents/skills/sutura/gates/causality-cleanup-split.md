@@ -78,8 +78,10 @@ the declaring file is HELD at HEAD and the declaration survives into the base tr
 third row both reverts the declarer AND leaves the new file looking like test code, which is what it
 takes to be separable and therefore measured - and therefore orphaned. **So one attribute on the
 declaration removes the orphaning failure with no gate change, and the first row is what it then
-reaches: the moved assertions are added tests, refused without a `Claim-Cell:`.** The `Cleanup-Split:`
-trailer is the declaration for a commit that only moves test code. **Read the middle row as a trap of its own:** `NOT MECHANICALLY SEPARABLE` at
+reaches: the moved assertions are added tests, refused without a `Claim-Cell:` when the range reverts
+nothing, and inconclusive (exit 3) beside an implementation change.** The `Cleanup-Split:` trailer is
+the declaration for a range that only moves test code, read over the whole range and not per commit.
+**Read the middle row as a trap of its own:** `NOT MECHANICALLY SEPARABLE` at
 exit 0 there means the new module read as PRODUCTION code - no `#[cfg(test)]` region, not under
 `tests/` - so its assertions were held OUT of the proof and that exit 0 covered nothing. The first row
 asks for a `Claim-Cell:` because a tests-only diff adds tests with nothing to revert; a `Cleanup-Split:`
