@@ -312,11 +312,8 @@ mod tests {
                 super::Reads::Prose => prose += 1,
             }
         }
-        assert!(code > 0, "no hygiene gate reads code - the classification has no code group");
-        assert!(
-            prose > 0,
-            "no hygiene gate reads prose - the classification has no prose group"
-        );
+        assert!(code > 0, "no hygiene gate reads code - the code group is empty");
+        assert!(prose > 0, "no hygiene gate reads prose - the prose group is empty");
     }
 
     #[test]
