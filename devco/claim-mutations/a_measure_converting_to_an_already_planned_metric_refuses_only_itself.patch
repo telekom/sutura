@@ -5,8 +5,8 @@ diff --git a/crates/sutura-catalog-wren/src/convert.rs b/crates/sutura-catalog-w
              ) else {
                  continue;
              };
--            if !metrics.insert(metric) {
-+            if !metrics.insert(metric) && false {
+-            if !metrics.insert(metric.as_str().to_ascii_lowercase()) {
++            if !metrics.insert(metric.as_str().to_ascii_lowercase()) && false {
                  out.refusals.push(Refusal::new(
                      "duplicate_metric",
                      &full_name,

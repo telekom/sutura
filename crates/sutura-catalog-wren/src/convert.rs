@@ -284,8 +284,8 @@ fn planned_term(term: &recognize::Term, describe: impl FnOnce() -> String, refus
 }
 
 fn convert_cubes(manifest: &Manifest, models: &BTreeMap<String, ModelName>, out: &mut Converted) {
-    // Every `<cube>_<measure>` planned so far, across the manifest: the loader fails the whole
-    // catalog over a metric declared twice.
+    // Every `<cube>_<measure>` planned so far, across the manifest, ASCII-lowercased: the loader
+    // fails the whole catalog over a metric declared twice, and over two whose names fold together.
     let mut metrics = BTreeSet::new();
     for cube in &manifest.cubes {
         let Some(base_model) = models.get(&cube.base_object) else {
@@ -404,11 +404,11 @@ fn convert_cubes(manifest: &Manifest, models: &BTreeMap<String, ModelName>, out:
             ) else {
                 continue;
             };
-            if !metrics.insert(metric) {
+            if !metrics.insert(metric.as_str().to_ascii_lowercase()) {
                 out.refusals.push(Refusal::new(
                     "duplicate_metric",
                     &full_name,
-                    "an earlier measure already converts to this `<cube>_<measure>` metric",
+                    "an earlier measure already converts to this `<cube>_<measure>` metric, or to one that differs only in case",
                 ));
                 continue;
             }
