@@ -4,6 +4,7 @@ use crate::constants::{API_V1_PREFIX, HEALTH_PATH, base_paths};
 
 use super::{document, document_json};
 
+#[cfg(test)]
 mod identity_text;
 
 #[test]

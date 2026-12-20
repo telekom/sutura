@@ -1,6 +1,7 @@
 use super::{Converted, convert};
 use crate::wire::Manifest;
 
+#[cfg(test)]
 mod case_twin;
 
 /// A manifest naming one instance of most refusal kinds alongside two mapped models, one

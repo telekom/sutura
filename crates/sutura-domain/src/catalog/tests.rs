@@ -828,6 +828,7 @@ mod comparison;
 mod folded_metric_group;
 mod folded_metrics;
 mod label_shadows;
+#[cfg(test)]
 mod metric_time_bucket;
 mod shared_calendar;
 
