@@ -8,6 +8,9 @@ use crate::openapi::document_json;
 /// The sources startup lists as able to run a question as the caller at the source.
 const AT_SOURCE: &str = "ClickHouse, Cube, Node, Foundry and Oracle";
 
+/// The limit both texts carry beside that list.
+const AT_SOURCE_LIMIT: &str = "no served run has yet shown any of them";
+
 #[test]
 fn the_notice_names_no_account_map_and_lists_the_sources_startup_lists() {
     let rendered = document_json(true).expect("the document serializes");
@@ -21,4 +24,12 @@ fn the_notice_names_no_account_map_and_lists_the_sources_startup_lists() {
         "startup no longer says it"
     );
     assert!(rendered.contains(AT_SOURCE), "the description does not say it");
+    assert!(
+        InboundIdentity::what_it_does_not_do().contains(AT_SOURCE_LIMIT),
+        "startup lists the sources without the limit"
+    );
+    assert!(
+        rendered.contains(AT_SOURCE_LIMIT),
+        "the description lists the sources without the limit"
+    );
 }

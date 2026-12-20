@@ -72,8 +72,9 @@ CALLER IDENTITY DOES NOT BY ITSELF PROVE SOURCE ACCESS. A credential is obtained
 the source it reads. A BigQuery source can federate your verified assertion through its declared \
 workload identity pool; an anonymous caller is refused, not run as the service. No served run has \
 yet shown the source accepting that identity. ClickHouse, Cube, Node, Foundry and Oracle sources can \
-be declared to run a question as you at the source. A source declared with a shared identity \
-executes under that identity, so its rows are governed by that identity's access. A \
+be declared to run a question as you at the source, but no served run has yet shown any of them \
+execute as the asking subject. A source declared with a shared identity executes under that \
+identity, so its rows are governed by that identity's access. A \
 credential_unavailable 403 means the source credential could not be obtained. No request field \
 carries an identity: a body naming a subject is a 400 that says so.";
 
