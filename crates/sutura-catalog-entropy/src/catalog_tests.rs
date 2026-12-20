@@ -182,6 +182,7 @@ fn a_product_port_without_a_contract_is_counted_and_does_not_hide_other_catalog_
 
 mod binding;
 
+#[cfg(test)]
 mod concepts;
 
 mod definitions;
