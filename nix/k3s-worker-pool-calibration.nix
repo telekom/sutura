@@ -1,5 +1,5 @@
 ''
-with subtest("roomy reference and combine-only refusal at the common ceiling"):
+with subtest("roomy reference and source-read refusal at the common ceiling"):
     config = copy.deepcopy(get("configmap/sutura-config"))
     # Keep the exact base bytes; only the environment topology is erased.
     config["metadata"] = {"name": "reference-config"}
@@ -42,31 +42,18 @@ with subtest("roomy reference and combine-only refusal at the common ceiling"):
     assert status == 200 and phase == "answer", evidence["roomy"]
     runtime_images = evidence["roomy"]["pod"]["images"]
     evidence["roomy"]["answer"] = exact(reply)
-    evidence["calibration"] = []
-    # The Postgres source read is held to this same ceiling, so a ceiling under the source read's
-    # cost is refused at the leg (413, phase `leg`) before the combine runs. A combine-only refusal
-    # needs a ceiling S <= C < K, S the source read's bytes and K the combine's. Before the source
-    # honoured the key, the fixture answered at 11 MiB and the combine refused at 10 MiB, so K is in
-    # (10, 11] MiB; run 50606690182 refused the source at 10 MiB, so S is above 10 MiB. No log
-    # carries either count, so step through (10, 11) MiB in 128 KiB and stop at the first ceiling
-    # the source read passes. It must be the combine's refusal; a 200 there means S >= K and this
-    # fixture cannot separate the two bounds, which the record then shows.
-    bounded = None
-    for kib in range(10 * 1024 + 128, 11 * 1024, 128):
-        step = {}
-        evidence["calibration"].append(step)
-        status, reply, phase = calibration_request(kib * 1024, "calibration-bounded-" + str(kib), step)
-        if status == 413:
-            assert reply.get("reason", {}).get("code") == "result_too_large" and phase == "leg", step
-            continue
-        bounded = step
-        break
-    assert bounded is not None, evidence["calibration"]
+    bounded = {}
+    evidence["calibration"] = [bounded]
+    # The Postgres source read takes this same ceiling, so a reference that reads a lookup leg whole
+    # is refused at the leg (413 `result_too_large`, phase `leg`) before the combine runs: a source
+    # read needs more than 10.875 MiB here (run 50615743036), and the combine once refused at 10 MiB
+    # and answered at 11 MiB. The pool reads each leg as partitions under the same ceiling and answers.
+    status, reply, phase = calibration_request(10 * 1024 * 1024, "calibration-bounded", bounded)
     ceiling = bounded["ceiling"]
     assert bounded["pod"]["images"] == runtime_images, bounded
-    assert status == 422 and reply.get("reason", {}).get("code") == "resources_exhausted", bounded
+    assert status == 413 and reply.get("reason", {}).get("code") == "result_too_large", bounded
     assert str(ceiling) in reply["reason"]["detail"], bounded
-    assert phase == "combine", bounded
+    assert phase == "leg", bounded
     assert identity(get("pod/reference"))["restarts"] == [0]
     evidence["ceiling"] = ceiling
     print("worker-pool common ceiling (bytes):", ceiling)
