@@ -472,6 +472,7 @@ mod tests {
             "          FAST_RESULT: ${{ needs.identity-classify.result }}",
             "          PLAN_RESULT: ${{ needs.classify.result }}",
             "          QA_RESULT: ${{ needs.qa.result }}",
+            "          FRESH: ${{ needs.tree-reuse.outputs.reused != 'true' }}",
             "          BQ_REQUIRED: ${{ contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'bigquery-conformance') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}",
             "          BQ_RESULT: ${{ needs.bigquery-conformance.result }}",
             "          DATAHUB_REQUIRED: ${{ contains(fromJSON(needs.classify.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}",

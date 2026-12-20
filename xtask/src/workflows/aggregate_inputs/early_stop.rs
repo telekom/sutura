@@ -187,6 +187,9 @@ pub(super) fn check(ci: &str) -> Vec<String> {
 mod tests {
     use super::{AGGREGATE, STOP, check, condition};
 
+    /// The pull-request branch's read of `ci`; the tree-reuse switch relaxes it, so it reads `FRESH`.
+    const PULL_REQUEST_CI_READ: &str = "            require ci \"$CI_RESULT\" \"${FRESH:-true}\"\n";
+
     fn committed() -> String {
         let root = crate::repo::root().expect("repository root");
         std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml")
@@ -274,7 +277,7 @@ mod tests {
     #[test]
     fn a_gate_read_in_one_branch_only_is_refused() {
         let ci = committed();
-        let pull_request_branch = "            require ci \"$CI_RESULT\" true\n";
+        let pull_request_branch = PULL_REQUEST_CI_READ;
         assert_eq!(ci.matches(pull_request_branch).count(), 1);
         refused(
             &ci.replacen(pull_request_branch, "", 1),
@@ -292,7 +295,7 @@ mod tests {
     fn a_read_after_the_release_verdict_does_not_count_for_the_other_branch() {
         let ci = committed();
         let release_verdict = "            require QA \"$QA_RESULT\" false\n";
-        let pull_request_read = "            require ci \"$CI_RESULT\" true\n";
+        let pull_request_read = PULL_REQUEST_CI_READ;
         assert_eq!(ci.matches(release_verdict).count(), 1);
         let moved = ci.replacen(pull_request_read, "", 1).replacen(
             release_verdict,
