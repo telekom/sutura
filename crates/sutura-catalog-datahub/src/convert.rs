@@ -18,6 +18,7 @@ use crate::{AspectReader, DataHubCatalog, DataHubError, ElementPath, Skip, SkipR
 
 pub(crate) mod facets;
 mod metadata;
+mod prose;
 
 /// Which cascade a dangling model reference falls into - told apart so the caller can pick the
 /// matching [`SkipReason`] variant. `github.com/telekom/sutura#2138` parts a (`Dropped`) and c
@@ -490,7 +491,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             return Ok(None);
         }
 
-        let description = match Description::parse(dataset.description()) {
+        let description = match Description::parse(prose::fold_line_endings(dataset.description())) {
             Ok(description) => description,
             Err(cause) => {
                 if self.strict {
@@ -625,8 +626,10 @@ impl<R: AspectReader> DataHubCatalog<R> {
             };
             let metadata = dataset.column_metadata(column);
             let data_type = metadata.and_then(document::ColumnMetadata::data_type);
-            let description = metadata.and_then(document::ColumnMetadata::description);
-            let built = match Column::from_metadata(column_name, data_type, description, None) {
+            let description = metadata
+                .and_then(document::ColumnMetadata::description)
+                .map(prose::fold_line_endings);
+            let built = match Column::from_metadata(column_name, data_type, description.as_deref(), None) {
                 Ok(built) => built,
                 Err(refusal) => {
                     let (column_name, cause) = refusal.into_parts();

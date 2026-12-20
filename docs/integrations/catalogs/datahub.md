@@ -109,6 +109,13 @@ drops every colliding dataset, and a relationship or metric naming a model that 
 dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.
 
+**Line endings in a description.** A model or column description served by DataHub keeps its text
+when it uses `\r\n` or a lone `\r`: each becomes one `\n`, so the stored text differs from the source
+in those bytes only. Any other control character (a stray `U+0085`, for one) still drops that one
+description, counted as `invalid_description` or `invalid_column_description`, or refuses the load
+under `strict: true`. A metric's description is part of the metric document and keeps the stricter
+rule that a description in a file has.
+
 **Which bound column names are admitted.** A column name may hold a space, be digits-only, start with a
 digit, or hold a Unicode letter - `Zip Code`, `16630` and `1st_visit` all load. A column name is
 still dropped (counted as an unusable column, or refused under `strict: true`) when it holds a
