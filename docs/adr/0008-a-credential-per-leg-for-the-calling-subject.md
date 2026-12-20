@@ -2375,7 +2375,8 @@ path, and whether a 26ai context would apply any grant, are both unmeasured.
 ## Eighth amendment, 2026-12-20: what the deleted implementation plan held about an `oauth` server and is kept here
 
 The implementation plan, since deleted, held operator facts about a PostgreSQL 18 server, and about three
-third-party validator modules, that no record carried. They are kept as it recorded them. **The limit:** the
+third-party validator modules, that no record carried. They are kept as it recorded them, except the closing fact about the upstream pull
+request, which is not from the plan and was checked against the upstream repository. **The limit:** the
 server facts were checked against `REL_18_STABLE` source and the PostgreSQL 18 documentation when the plan was
 written; the module facts came from reading those projects' source and documentation at the same time. None is
 re-measured here, and none was tried on a live server. No Postgres source in this tree authenticates over OAuth:

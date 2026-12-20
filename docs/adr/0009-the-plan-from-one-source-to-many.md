@@ -335,8 +335,7 @@ yields: it is bounded by
 the front door on any route that has one, rather than the front door being treated as an operational
 detail a default may ignore. And where a governed turn can exceed that bound, the surface on that route
 becomes submit-and-poll rather than the deadline becoming a number nothing enforces. Which of those two
-happens, and the measured turn it owes before choosing, was the implementation plan's section on what the
-agent surface must survive, since deleted - the point here is that the two numbers can no longer sit in two records
+happens is not decided here, and a measured turn is owed before choosing - the point here is that the two numbers can no longer sit in two records
 disagreeing by an order of magnitude with nothing said about it.
 
 **The legs run SEQUENTIALLY, so the wall clock bounds their SUM.**
@@ -511,7 +510,7 @@ that review will ask for, and having it already green is the difference between 
 Stacked, smallest first, each step green before the next. `stax` manages the stack; the
 `git-ops/stacked-branches` skill has the mechanics.
 
-**The numbering lives in the implementation plan, since deleted, not here.** An earlier
+**The numbering lived in the implementation plan, since deleted, not here.** An earlier
 version of this section numbered its own steps 0 to 8 while the plan numbered its branches differently
 and 0007 numbered a third set 1 to 8, so "step 5" meant three things depending on which file was open -
 two owners too many for one artefact, which is the thing this repository has a table about. So this
@@ -543,17 +542,20 @@ number at all:
 **Two branches in the table of the implementation plan, since deleted, are deliberately absent
 from this one, and naming them is cheaper than leaving a reader to diff two tables.**
 `build/supply-chain` and `ci/prose-change-cost` carry no decision from any record this order executes -
-one is release plumbing and one is a CI measurement - so they are scheduled in the plan and have nothing
+one is release plumbing and one is a CI measurement - so they were scheduled in the plan and have nothing
 to be *done when* about here. Every other row of that table appears here.
 
 **One branch that was in this table is no longer in it.** `ci/service-category-selection` - one CI job
 per service category, selected from the diff - was deferred when this record was written, and is built
-since: `xtask/src/affected.rs` maps a changed path to a category named by the adapter crate it lives in,
-read from the registry in `crates/sutura-app/tests/adapters/adapters.rs`, as a second axis beside the areas
-of `xtask/src/changes.rs`. An unmapped path, an empty diff or a registry it could not read selects `core`,
-which subsumes every category. The reason for the deferral still holds for the areas: the `rust` area in
-`xtask/src/areas.rs` lists `crates/**`, so a new adapter crate matches an area and never reaches the area
-axis's unmapped-path branch; the fail-open that selects `core` is the category axis's.
+since: `xtask/src/affected.rs` maps a changed path to a category as a second axis beside the areas of
+`xtask/src/changes.rs`. An adapter crate's category comes from the path prefix: a path under
+`crates/sutura-exec-` or `crates/sutura-catalog-` is `data_source_<crate>` or `catalog_<crate>`, so a new
+adapter appears as its own category with no workflow edit. The registry in
+`crates/sutura-app/tests/adapters/adapters.rs` supplies the set of categories that get an output line and
+attributes generated snapshots to an adapter. A path that matches no category, an empty diff or a registry it
+could not read selects `core`, which subsumes every category. One reason for the deferral still holds: a
+category's output line starts no leg unless `ci.yml` re-publishes it as a job output (the header of
+`affected.rs` names this boundary), so deriving a new category does not start a leg by itself.
 
 Two properties of that order are the decision rather than the schedule. **The agent surface is first**,
 because it is the interface everything else is judged through and building it last means every earlier

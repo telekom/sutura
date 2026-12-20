@@ -186,7 +186,7 @@ mod tests {
         names.iter().map(|n| String::from(*n)).collect()
     }
 
-    /// A page with both tables, indented the way the real one is inside its numbered list.
+    /// A page with both tables, indented so that the reader's trimming is exercised.
     const PAGE_TEXT: &str = "\
    **Reads code.**
 

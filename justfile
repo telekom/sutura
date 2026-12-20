@@ -659,9 +659,9 @@ lint-ci:
     test "${#scripts[@]}" -gt 0
     nix run .#shellcheck -- -x "${scripts[@]}"
 
-# It exists because `docs.yml`'s verify job skips the 15m45s `hygiene` build for a docs-only pull
-# request, and a citation of a task that does not exist is the one property that skip cannot defer.
-# Same script CI runs, and the task list comes from `just --summary` rather than from a copy.
+# It exists because a citation of a task that does not exist is a failure `docs.yml`'s verify job can
+# judge in seconds, without the `hygiene` build. Same script CI runs, and the task list comes from
+# `just --summary` rather than from a copy.
 # The cheap, text-only half of the citation gate. Seconds, and no compiler.
 citations:
     #!/usr/bin/env bash

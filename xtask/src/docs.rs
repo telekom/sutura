@@ -902,8 +902,8 @@ extra:
 
     #[test]
     fn an_excluded_page_is_not_an_orphan() {
-        // The whole point of the third state: the implementation plans are under the docs
-        // directory, are in no nav entry, and are not a finding.
+        // The whole point of the third state: an excluded page is under the docs directory, is in
+        // no nav entry, and is not a finding.
         let found = problems(
             &set(&["index.md"]),
             &set(&["index.md", "implementation-plan.md"]),
