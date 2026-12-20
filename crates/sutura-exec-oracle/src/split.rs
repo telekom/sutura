@@ -15,8 +15,10 @@
 //! PRIVILEGE` and `GRANT ANY ROLE` held that way, a role granted
 //! to the service user that is not enabled when it signs in, and a table it is handed that does not
 //! read at a snapshot. Every other source, a fact leg, a root the dictionary holds no table row for (a view, a
-//! synonym), a root with no integer `NUMBER` column among the leg's keys, and an estimate at or
-//! under the threshold are read whole.
+//! synonym), a root with no integer `NUMBER` column among the leg's keys, an estimate at or
+//! under the threshold, and an estimate no partition count the ready readers allow keeps under the
+//! per-stream bound are read whole. A leg has no row limit here, so that whole read is held by the
+//! working-set byte budget and the deadline alone.
 //!
 //! **The limits**:
 //!

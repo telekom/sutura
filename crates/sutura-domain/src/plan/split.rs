@@ -9,7 +9,9 @@
 //! ready for one - [`SplitDecision::Split`] - or, where even that many still leave one over the
 //! bound, [`SplitDecision::Whole`] again: the estimate is of the root table, not of the rows the
 //! leg's filter and the caller's row policy keep, so it never refuses the leg and is never reported.
-//! A stream past the per-stream bound is refused when it is read, naming the bound and no table size.
+//! The whole read is then held only by what the adapter bounds: a stream past a per-stream row limit
+//! is refused when it is read, naming that limit and no table size, and an adapter with no row limit
+//! (Oracle) is held by its byte budget and the deadline alone.
 //!
 //! **The limits**:
 //!

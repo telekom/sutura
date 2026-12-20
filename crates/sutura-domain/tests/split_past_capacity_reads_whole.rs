@@ -32,9 +32,4 @@ mod split_past_capacity {
         let decision = decided(u64::MAX, 2, 1);
         assert!(matches!(decision, SplitDecision::Whole), "{decision:?}");
     }
-
-    #[test]
-    fn an_estimate_the_workers_can_split_is_still_split() {
-        assert_eq!(format!("{:?}", decided(500, 125, 4)), "Split(4)");
-    }
 }

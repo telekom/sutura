@@ -100,7 +100,7 @@ pub struct Partition<'split> {
 /// export of its own.
 pub enum Planned<'adapter> {
     /// At or under the threshold, no usable estimate, or none the ready workers can split under the
-    /// per-stream bound: `leg`'s own statement, read whole exactly as
+    /// per-stream bound (no cell drives a leg past that capacity here): `leg`'s own statement, read whole exactly as
     /// [`Warehouse::execute`](sutura_domain::warehouse::Warehouse::execute) would. The exporting
     /// connection this read is over is dropped here - nothing past this point needs its snapshot.
     Whole,
