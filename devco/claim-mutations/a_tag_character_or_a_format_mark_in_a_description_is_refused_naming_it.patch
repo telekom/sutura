@@ -1,0 +1,11 @@
+diff --git a/crates/sutura-domain/src/text.rs b/crates/sutura-domain/src/text.rs
+index 673812025..1d6bac76b 100644
+--- a/crates/sutura-domain/src/text.rs
++++ b/crates/sutura-domain/src/text.rs
+@@ -128,5 +128,5 @@ const ARABIC_LETTER_MARK: char = '\u{061C}';
+ pub(crate) fn first_invisible_in_prose(text: &str) -> Option<char> {
+     text.chars()
+-        .find(|character| *character != ARABIC_LETTER_MARK && is_invisible(*character))
++        .find(|character| *character != ARABIC_LETTER_MARK && *character != '\u{180E}' && is_invisible(*character))
+ }
+ 

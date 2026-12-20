@@ -48,7 +48,7 @@
 //! `sutura_domain::catalog::DimensionValue` - because the module is the unit of API and the files are
 //! not. Same arrangement as [`crate::knowledge`]'s `note` and `bundle`.
 
-use crate::text::{first_altered_control, first_invisible};
+use crate::text::{first_altered_control, first_invisible, first_invisible_in_prose};
 
 /// The longest declared dimension value, in characters.
 ///
@@ -466,7 +466,7 @@ pub const MAX_DESCRIPTION_LINES: usize = 200;
 /// render` held in one direction here and not the other, and the alteration in the other direction
 /// was reachable from a CRLF working tree. Both sets are refused now:
 /// [`InvalidDescription::ControlCharacter`] names the renderer's set, minus the newline and the tab it
-/// keeps, and [`InvalidDescription::InvisibleCharacter`] names [`crate::text`]'s. The renderer's own
+/// keeps, and [`InvalidDescription::InvisibleCharacter`] names [`crate::text`]'s, less the Arabic letter mark. The renderer's own
 /// filter stays where it is, because a [`crate::knowledge::NoteBody`] still reaches it and still
 /// permits a control character mid-prose.
 ///
@@ -523,7 +523,8 @@ pub enum InvalidDescription {
         "a description may not contain the control character {code:#06x}; a newline and a tab are the only ones a description may hold"
     )]
     ControlCharacter { code: u32 },
-    /// One of the code points [`crate::text::is_invisible`] names, anywhere in the prose.
+    /// One of the code points [`crate::text::is_invisible`] names, anywhere in the prose, except the
+    /// Arabic letter mark.
     ///
     /// The whole reason this type exists. It is not folded into a length or an emptiness check
     /// because it cannot be: `char::is_control` is false for every one of these code points, so a
@@ -555,7 +556,7 @@ impl Description {
                 code: u32::from(offending),
             });
         }
-        if let Some(offending) = first_invisible(trimmed) {
+        if let Some(offending) = first_invisible_in_prose(trimmed) {
             return Err(InvalidDescription::InvisibleCharacter {
                 code: u32::from(offending),
             });

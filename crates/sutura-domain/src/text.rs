@@ -28,8 +28,9 @@
 //! bytes, and it has nothing to say about the types this module exists for. A phrase, a note body, a
 //! version label and an authored SQL fragment each accept a different, much wider character set -
 //! spaces, non-ASCII letters, quotes, parentheses, newlines - and the ONE thing all four agree on is
-//! this set. That agreement is what the module is: the rule that survives when every other rule
-//! about the shape of the text is different.
+//! this set, with one exception: a note body and a description read it through
+//! [`first_invisible_in_prose`], which lets `U+061C` through. That agreement is what the module is:
+//! the rule that survives when every other rule about the shape of the text is different.
 //!
 //! # `pub(crate)`, and why it stops here
 //!
@@ -75,8 +76,9 @@
 /// carry meaning in Persian, in several Indic scripts and inside an emoji sequence, so text needing
 /// one cannot be written in a phrase or a note body here. The tag characters are the tail of the
 /// England, Scotland and Wales flag emoji, which cannot be written there either, and `U+180E` is
-/// found in older Mongolian text; `U+061C` is also written in Arabic prose, which cannot carry it
-/// here. The set is not the whole of `model`'s column-name table: it leaves out
+/// found in older Mongolian text. `U+061C` is written in Arabic prose, so a description and a note
+/// body read [`first_invisible_in_prose`] instead; every other caller keeps it refused. The set is
+/// not the whole of `model`'s column-name table: it leaves out
 /// `U+2028..2029`, `U+2065` and `U+206A..206F`. That is the price of a glossary whose two entries
 /// cannot look identical to a reader, and it is one line to revisit.
 pub(crate) const fn is_invisible(character: char) -> bool {
@@ -103,6 +105,29 @@ pub(crate) const fn is_invisible(character: char) -> bool {
 /// is in there leaves an author looking at prose that appears correct.
 pub(crate) fn first_invisible(text: &str) -> Option<char> {
     text.chars().find(|character| is_invisible(*character))
+}
+
+/// The Arabic letter mark, the one invisible code point running prose may carry.
+const ARABIC_LETTER_MARK: char = '\u{061C}';
+
+/// [`first_invisible`] for running prose, which may carry `U+061C`.
+///
+/// Arabic text needs the mark to order a number or a punctuation run beside right-to-left letters,
+/// and refusing it made such prose unwritable. Every other code point [`is_invisible`] names is
+/// still refused here, including the other bidirectional controls. **The limit:** the mark is
+/// itself a bidirectional control, so beside digits or punctuation it can change how a line is
+/// drawn. It is accepted by [`crate::catalog::Description::parse`] and
+/// [`crate::knowledge::NoteBody::parse`] and by nothing else in this crate, never in an identifier, a
+/// phrase, a fragment of SQL or a version label, and it is kept in the text and its digest. **A
+/// caller outside the crate that screens a tag or a term through `Description::parse` accepts it
+/// too**, and has to screen it itself if that is wrong there. **Limit:** a SQL fragment's refusal
+/// of it is held by the walk in this module's tests. That a dimension or anchor value, a column
+/// type, a source name, a version and a principal id still refuse it rests on each calling
+/// [`first_invisible`] and on review: no cell feeds them `U+061C`. A phrase does not refuse it, it
+/// drops it, as it drops every code point [`is_invisible`] names.
+pub(crate) fn first_invisible_in_prose(text: &str) -> Option<char> {
+    text.chars()
+        .find(|character| *character != ARABIC_LETTER_MARK && is_invisible(*character))
 }
 
 /// The first control character a renderer would remove, if the text holds one.

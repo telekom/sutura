@@ -123,7 +123,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::DimensionValue;
 use crate::model::{ColumnName, DimensionName, MetricName, ModelName, identifier_newtype};
-use crate::text::{first_altered_control, first_invisible, is_invisible};
+use crate::text::{first_altered_control, first_invisible_in_prose, is_invisible};
 
 // Three splits rather than one file, because `cargo xtask max-lines` fails at a thousand lines under
 // `crates/` and cannot be exempted. The seams are real ones: `note` holds the four records, `bundle`
@@ -330,8 +330,9 @@ impl core::fmt::Display for Phrase {
 /// for [`first_altered_control`](crate::text::first_altered_control) and is not a fact about that
 /// type alone.
 ///
-/// **What also does not survive parsing is an invisible or direction-changing code point, and unlike
-/// a [`Phrase`] a body is not normalised** - it is refused, naming the character. The two types
+/// **What also does not survive parsing is an invisible or direction-changing code point other than
+/// the Arabic letter mark, and unlike a [`Phrase`] a body is not normalised** - it is refused, naming
+/// the character. The two types
 /// differ because what they are is different: a phrase is a key, so two spellings that read as one
 /// word have to become one value, and a body is prose a person reviewed, so silently editing it would
 /// make the rendered document differ from the text the definition digest certifies. This is the same
@@ -365,7 +366,7 @@ pub enum InvalidNoteBody {
         "a note body may not contain the control character {code:#06x}; a newline and a tab are the only ones a note body may hold"
     )]
     ControlCharacter { code: u32 },
-    /// One of them, mixed into prose. **Separate from [`Self::Empty`], because a body made ENTIRELY
+    /// One of them, mixed into prose, except the Arabic letter mark. **Separate from [`Self::Empty`], because a body made ENTIRELY
     /// of these characters was already refused and a body with one in the middle of a sentence was
     /// not** - and the second is the dangerous one: the first renders as a blank heading somebody
     /// notices, the second renders as a paragraph that reads correctly and is not what it says.
@@ -416,7 +417,7 @@ impl NoteBody {
         // EMPTY, which is the more accurate thing to tell its author, and a body with one mixed into
         // a sentence is the defect this refusal exists for. Reversing the two would report a blank
         // note as a hidden character.
-        if let Some(offending) = first_invisible(trimmed) {
+        if let Some(offending) = first_invisible_in_prose(trimmed) {
             return Err(InvalidNoteBody::InvisibleCharacter {
                 code: u32::from(offending),
             });
