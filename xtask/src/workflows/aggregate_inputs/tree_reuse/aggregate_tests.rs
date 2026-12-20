@@ -33,14 +33,15 @@ fn aggregate(changes: &[(&str, &str)]) -> (bool, String) {
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
     let aggregate = step::named_step(&ci, "ci-aggregate", "Aggregate the required checks").expect("the aggregate step");
     let script = step::shell(&aggregate).into_iter().skip(1).collect::<Vec<_>>().join("\n");
-    let mut command = std::process::Command::new("bash");
-    command
+    // A cleared environment: an ambient `FRESH` or result variable would change the verdict.
+    let output = std::process::Command::new("bash")
         .args(["--noprofile", "--norc", "-c", &script])
-        .env_remove("BASH_ENV")
-        .env_remove("FRESH")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .envs(QUIET)
-        .envs(changes.iter().copied());
-    let output = command.output().expect("the aggregate shell executes");
+        .envs(changes.iter().copied())
+        .output()
+        .expect("the aggregate shell executes");
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),

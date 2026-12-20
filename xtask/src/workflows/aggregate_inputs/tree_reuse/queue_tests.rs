@@ -114,17 +114,21 @@ fn lookup(changes: &[(&str, &str)]) -> Answer {
     let root = crate::repo::root().expect("repository root");
     let tag = format!("queue-verdict-{}", RUNS.fetch_add(1, Ordering::Relaxed));
     let tree = crate::scratch_tree::Tree::of(&tag, &[]);
-    let mut command = Command::new("bash");
-    command
+    // Nothing ambient reaches the fixture: the causality job exports `PR_HEAD` and a CI run sets
+    // `GITHUB_*`, and the fixture defaults its knobs from the environment, so a leaked name changes
+    // the cell. Only `PATH` (git, jq, bash) and what the cell sets are passed. `HOME` is the scratch
+    // directory and git reads no global or system config, so no commit or `init` can reach the
+    // caller's repository or identity.
+    let output = Command::new("bash")
         .args(["--noprofile", "--norc", "-c", FIXTURE])
-        .current_dir(tree.root())
-        .env("SCRIPT", root.join("nix/ci-pr-verdict.sh"))
-        .envs(changes.iter().copied());
-    crate::repo::strip_git_env(&mut command);
-    let output = command
-        .env_remove("BASH_ENV")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", tree.root())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(tree.root())
+        .env("SCRIPT", root.join("nix/ci-pr-verdict.sh"))
+        .envs(changes.iter().copied())
         .output()
         .expect("the lookup shell executes");
     Answer {
