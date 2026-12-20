@@ -25,8 +25,8 @@ pub(super) fn is_shown(text: &str) -> bool {
 /// character is kept (`U+0009..U+000D` and `U+0085`, so a CRLF line ending stays).
 ///
 /// Limit: the drop set is [`sutura_domain::model::is_hidden_character`]'s table, which is not
-/// `Description::parse`'s. This drops `U+2028`, `U+2029`, `U+2065` and `U+206A..U+206F`, which
-/// `Description::parse` keeps, and it keeps `U+000B`, `U+000C`, `U+000D` and `U+0085`, which
+/// `Description::parse`'s. This drops `U+061C`, `U+2028`, `U+2029`, `U+2065` and `U+206A..U+206F`,
+/// which `Description::parse` keeps, and it keeps `U+000B`, `U+000C`, `U+000D` and `U+0085`, which
 /// `Description::parse` refuses. Both refuse `U+200C` and `U+200D`. An invisible code point outside
 /// the table passes.
 pub(super) fn is_shown_prose(text: &str) -> bool {

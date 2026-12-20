@@ -28,7 +28,7 @@ const MAX_ECHOED_BYTES: usize = 128;
 /// Whether `ch` is a Unicode format character (general category Cf), a line or paragraph separator,
 /// a variation selector, a combining grapheme joiner or a Hangul filler: characters that reorder, hide
 /// or split what a log line shows.
-const fn is_invisible(ch: char) -> bool {
+pub(crate) const fn is_invisible(ch: char) -> bool {
     matches!(
         ch,
         '\u{AD}'

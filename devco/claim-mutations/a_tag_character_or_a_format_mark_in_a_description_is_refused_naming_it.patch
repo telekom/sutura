@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-domain/src/text.rs b/crates/sutura-domain/src/text.rs
+index 52147a1a4..a0f2347d3 100644
+--- a/crates/sutura-domain/src/text.rs
++++ b/crates/sutura-domain/src/text.rs
+@@ -123,7 +123,7 @@ const ARABIC_LETTER_MARK: char = '\u{061C}';
+ /// too**, and has to screen it itself if that is wrong there.
+ pub(crate) fn first_invisible_in_prose(text: &str) -> Option<char> {
+     text.chars()
+-        .find(|character| *character != ARABIC_LETTER_MARK && is_invisible(*character))
++        .find(|character| *character != ARABIC_LETTER_MARK && *character != '\u{180E}' && is_invisible(*character))
+ }
+ 
+ /// The first control character a renderer would remove, if the text holds one.

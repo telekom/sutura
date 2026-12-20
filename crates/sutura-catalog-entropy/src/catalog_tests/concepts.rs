@@ -265,6 +265,24 @@ fn a_concept_text_a_description_refuses_is_dropped_and_counted_without_losing_th
 }
 
 #[test]
+fn a_tag_or_a_term_with_the_arabic_letter_mark_is_dropped_and_counted_while_the_model_loads() {
+    let marked = json!([{
+        "id": "customer", "name": "customer", "business_name": "Cust\u{61c}omer",
+        "description": "A paying customer", "tags": ["co\u{61c}re", "core"]
+    }]);
+    let server = serve(
+        &contract(&postgres()),
+        vec![Scripted::ok(&json!([{"namespace": "finance"}])), Scripted::ok(&marked)],
+    );
+    let catalog = catalog_over(&server, true, true, Audience::Open);
+    let model = orders(&catalog.load().expect("the model still loads"));
+    drop(server.finish());
+    assert_eq!(model.tags().collect::<Vec<_>>(), ["core"]);
+    assert_eq!(model.terms(), ["customer"]);
+    assert_eq!(catalog.load_status().counts().get("invalid_concept_text"), Some(&2));
+}
+
+#[test]
 fn a_description_with_no_room_for_the_concept_keeps_the_contract_prose_and_counts() {
     let mut full = contract(&postgres());
     full["schema"][0]["description"] = json!("x".repeat(4090));

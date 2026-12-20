@@ -466,7 +466,7 @@ pub const MAX_DESCRIPTION_LINES: usize = 200;
 /// render` held in one direction here and not the other, and the alteration in the other direction
 /// was reachable from a CRLF working tree. Both sets are refused now:
 /// [`InvalidDescription::ControlCharacter`] names the renderer's set, minus the newline and the tab it
-/// keeps, and [`InvalidDescription::InvisibleCharacter`] names [`crate::text`]'s. The renderer's own
+/// keeps, and [`InvalidDescription::InvisibleCharacter`] names [`crate::text`]'s, less the Arabic letter mark. The renderer's own
 /// filter stays where it is, because a [`crate::knowledge::NoteBody`] still reaches it and still
 /// permits a control character mid-prose.
 ///

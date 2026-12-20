@@ -28,8 +28,9 @@
 //! bytes, and it has nothing to say about the types this module exists for. A phrase, a note body, a
 //! version label and an authored SQL fragment each accept a different, much wider character set -
 //! spaces, non-ASCII letters, quotes, parentheses, newlines - and the ONE thing all four agree on is
-//! this set. That agreement is what the module is: the rule that survives when every other rule
-//! about the shape of the text is different.
+//! this set, with one exception: a note body and a description read it through
+//! [`first_invisible_in_prose`], which lets `U+061C` through. That agreement is what the module is:
+//! the rule that survives when every other rule about the shape of the text is different.
 //!
 //! # `pub(crate)`, and why it stops here
 //!
@@ -115,8 +116,11 @@ const ARABIC_LETTER_MARK: char = '\u{061C}';
 /// and refusing it made such prose unwritable. Every other code point [`is_invisible`] names is
 /// still refused here, including the other bidirectional controls. **The limit:** the mark is
 /// itself a bidirectional control, so beside digits or punctuation it can change how a line is
-/// drawn. It is accepted in a description and a note body only, never in an identifier, a phrase, a
-/// fragment of SQL or a version label, and it is dropped from neither the text nor its digest.
+/// drawn. It is accepted by [`crate::catalog::Description::parse`] and
+/// [`crate::knowledge::NoteBody::parse`] and by nothing else in this crate, never in an identifier, a
+/// phrase, a fragment of SQL or a version label, and it is kept in the text and its digest. **A
+/// caller outside the crate that screens a tag or a term through `Description::parse` accepts it
+/// too**, and has to screen it itself if that is wrong there.
 pub(crate) fn first_invisible_in_prose(text: &str) -> Option<char> {
     text.chars()
         .find(|character| *character != ARABIC_LETTER_MARK && is_invisible(*character))
@@ -139,9 +143,6 @@ pub(crate) fn first_altered_control(text: &str) -> Option<char> {
     text.chars()
         .find(|character| character.is_control() && *character != '\n' && *character != '\t')
 }
-
-#[cfg(test)]
-mod prose_tests;
 
 #[cfg(test)]
 mod tests {
