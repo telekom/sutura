@@ -3380,8 +3380,8 @@ output is streamed into that guard.</p>
 driver's own buffering, which is a foreign adapter's business rather than this engine's, and the
 per-batch peak - one batch arrives whole before it can be charged, so the budget is exceeded
 transiently by whatever the engine's largest single batch costs. And the two are separate
-budgets sized from one number, so the two together reach twice the configured ceiling rather
-than once. Neither is alertable as process memory.</p>
+budgets sized from one number, so for a single-source query the two together reach twice the
+configured ceiling rather than once. Neither is alertable as process memory.</p>
 <h1 id="greedy-and-never-spilling">Greedy, and never spilling<a class="headerlink" href="#greedy-and-never-spilling" title="Permanent link">&para;</a></h1>
 <p><code>GreedyMemoryPool</code> rather than
 <code>FairSpillPool</code>: first come, first served, and a reservation over the ceiling fails immediately.
@@ -3434,7 +3434,7 @@ unset, cannot default to unlimited, and cannot disagree with the number an opera
 second key could be all three.</p>
 <p><strong>The limit, next to the claim:</strong> two budgets sized from one number are still two budgets.
 The operators may reserve up to the ceiling and one result may cost up to the ceiling, so a
-query's worst case is twice it - not once, which is what a reader of one number would assume.
+single-source query's worst case is twice it - not once, which is what a reader of one number would assume.
 the architecture decision's amendment carries the arithmetic.</p>
 <h4 id="implements_3">Implements<a class="headerlink" href="#implements_3" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code></p>
