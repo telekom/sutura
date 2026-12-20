@@ -9395,17 +9395,14 @@ transaction - is released then, every partition read or not.</p>
 <h3 id="use-readas"><code>use ReadAs</code><a class="headerlink" href="#use-readas" title="Permanent link">&para;</a></h3>
 <p>How a node reading a granted partition reaches its source.</p>
 <h3 id="use-splitdecision"><code>use SplitDecision</code><a class="headerlink" href="#use-splitdecision" title="Permanent link">&para;</a></h3>
-<p><code>decide</code>'s one output: a leg's root read whole, split into this many partitions, or refused.</p>
-<h3 id="use-splitrefusal"><code>use SplitRefusal</code><a class="headerlink" href="#use-splitrefusal" title="Permanent link">&para;</a></h3>
-<p>Why a leg was not split: not even <code>ready_workers</code> partitions keep each one's row share at or
-under <code>per_stream_bound</code>.</p>
+<p><code>decide</code>'s one output: a leg's root read whole, or split into this many partitions.</p>
 <h3 id="use-decide"><code>use decide</code><a class="headerlink" href="#use-decide" title="Permanent link">&para;</a></h3>
 <p>Decides <code>SplitDecision</code> for one leg's root.</p>
 <p><code>bytes</code> against <code>above_bytes</code> decides whether to split at all - at or under it,
 <code>SplitDecision::Whole</code>. Over it, the fewest partitions in <code>1..=ready_workers</code> whose own share
 of <code>rows</code> sits at or under <code>per_stream_bound</code> (by the ceiling-division identity: <code>n</code> partitions
 of <code>rows</code> have none over <code>bound</code> exactly when <code>n &gt;= rows.div_ceil(bound)</code>); none of them do,
-<code>SplitDecision::Refused</code> names the shortfall rather than splitting past <code>ready_workers</code>.</p>
+<code>SplitDecision::Whole</code> rather than splitting past <code>ready_workers</code>.</p>
 <p>Checked throughout: every width change is <code>try_from</code> clamped to the target's maximum, so <code>rows</code>,
 <code>per_stream_bound</code> or <code>ready_workers</code> at their type's maximum decide rather than panic.</p>
 <h3 id="use-stackedplan"><code>use StackedPlan</code><a class="headerlink" href="#use-stackedplan" title="Permanent link">&para;</a></h3>
@@ -12307,7 +12304,7 @@ sees without a second edit.</p>
 <h5 id="implements_148">Implements<a class="headerlink" href="#implements_148" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Debug</code>, <code>Deserialize&lt;'de&gt;</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
 <h3 id="module-limits">Module <code>limits</code><a class="headerlink" href="#module-limits" title="Permanent link">&para;</a></h3>
-<p>Bounds behind a result refusal. Source streams, split capacity and final answers have
+<p>Bounds behind a result refusal. Source streams and final answers have
 different units and scope; a known threshold is not the complete rejected result size.</p>
 <h4 id="enum-resultbound"><code>enum ResultBound</code><a class="headerlink" href="#enum-resultbound" title="Permanent link">&para;</a></h4>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-698-1"><a id="__codelineno-698-1" name="__codelineno-698-1" href="#__codelineno-698-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ResultBound</span>
@@ -12329,7 +12326,6 @@ different units and scope; a known threshold is not the complete rejected result
 - <code>Volume</code> - A result was refused without a known threshold. No scanned volume, estimated size or deployment default may stand in for the unknown limit. The fieldless remote protocol still reaches this fallback; it cannot yet preserve reader-bound provenance.
 - <code>SourceRows</code> - A source stream crossed this row limit, before the final answer was combined.
 - <code>Materialization</code> - A source result crossed its materialisation budget, not its rendered response size.
-- <code>SplitCapacity</code> - The estimate cannot fit the available partition capacity. No overflow was observed.
 - <code>Encoded</code> - The final answer's rendered-cell ceiling, measured after the row cap against <code>ResponseByteLimit</code>. This is neither source materialisation nor complete wire size.</p>
 <h5 id="implements_149">Implements<a class="headerlink" href="#implements_149" title="Permanent link">&para;</a></h5>
 <p><code>Clone</code>, <code>Copy</code>, <code>Debug</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Serialize</code></p>
