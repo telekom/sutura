@@ -567,16 +567,6 @@ fn too_much_data(bound: ResultBound) -> String {
              was NOT truncated to fit. Ask the deployment operator to add partition or reader capacity \
              or adjust configurable materialisation limits, or narrow the question. This is not the rendered answer size"
         ),
-        ResultBound::SplitCapacity {
-            estimated_rows,
-            per_stream_rows,
-            ready_readers,
-        } => format!(
-            "an estimated {estimated_rows} source rows cannot fit the available partition capacity: \
-             {ready_readers} ready readers with a per-stream limit of {per_stream_rows} rows. \
-             This is a planning estimate, not an observed stream overflow; the answer was NOT truncated to fit. Ask the deployment \
-             operator to add partition or reader capacity, or narrow the question; the estimate is not a limit"
-        ),
         // A figure again, and this one IS this deployment's own: unlike the row cap it is not a
         // count a caller can subtract dimensions from directly, so the sentence names the ceiling
         // rather than a number of rows or dimensions to remove.

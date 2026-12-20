@@ -47,7 +47,6 @@ impl SplitKind for OracleSource {
         let stream_rows = NonZeroUsize::new(MOST_PARTITION_ROWS).unwrap_or(NonZeroUsize::MIN);
         let split = match self.split_by_estimate(leg, presented, deadline, above_bytes, stream_rows, readers) {
             Ok(Planned::Whole) => return Ok(Partitioned::Whole),
-            Ok(Planned::Refused(refusal)) => return Ok(Partitioned::Refused(refusal)),
             Ok(Planned::Split(split)) => split,
             Err(cause) => return Err(AnyWarehouseError::Oracle(cause)),
         };

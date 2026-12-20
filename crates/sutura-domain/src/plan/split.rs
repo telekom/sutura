@@ -7,7 +7,11 @@
 //! table) reads whole without a separate case for it. Over the threshold, the fewest partitions
 //! whose own row share sits at or under the per-stream bound, never more than the reading workers
 //! ready for one - [`SplitDecision::Split`] - or, where even that many still leave one over the
-//! bound, [`SplitDecision::Refused`] naming the shortfall rather than splitting further.
+//! bound, [`SplitDecision::Whole`] again: the estimate is of the root table, not of the rows the
+//! leg's filter and the caller's row policy keep, so it never refuses the leg and is never reported.
+//! The whole read is then held only by what the adapter bounds: a stream past a per-stream row limit
+//! is refused when it is read, naming that limit and no table size, and an adapter with no row limit
+//! (Oracle) is held by its byte budget and the deadline alone.
 //!
 //! **The limits**:
 //!
@@ -78,53 +82,16 @@ impl EstimatedRows {
     }
 }
 
-/// Why a leg was not split: not even `ready_workers` partitions keep each one's row share at or
-/// under `per_stream_bound`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "{rows} estimated rows split {ready_workers} ways still leaves a partition over the {per_stream_bound}-row \
-     per-stream bound"
-)]
-pub struct SplitRefusal {
-    rows: u64,
-    per_stream_bound: NonZeroUsize,
-    ready_workers: NonZeroUsize,
-}
-
-impl SplitRefusal {
-    /// The estimate that would not fit, split as many ways as there were workers for it.
-    #[must_use]
-    #[inline]
-    pub const fn rows(self) -> EstimatedRows {
-        EstimatedRows(self.rows)
-    }
-
-    /// The per-stream bound a partition is refused for crossing.
-    #[must_use]
-    #[inline]
-    pub const fn per_stream_bound(self) -> NonZeroUsize {
-        self.per_stream_bound
-    }
-
-    /// The most partitions [`decide`] was allowed to try.
-    #[must_use]
-    #[inline]
-    pub const fn ready_workers(self) -> NonZeroUsize {
-        self.ready_workers
-    }
-}
-
-/// [`decide`]'s one output: a leg's root read whole, split into this many partitions, or refused.
+/// [`decide`]'s one output: a leg's root read whole, or split into this many partitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitDecision {
-    /// At or under the threshold, or no usable estimate: the leg's own statement, read whole - as
+    /// At or under the threshold, no usable estimate, or an estimate no partition count the ready
+    /// workers allow keeps under the per-stream bound: the leg's own statement, read whole - as
     /// every leg reads today.
     Whole,
     /// Over the threshold: this many partitions, each estimated at or under the per-stream bound
     /// and never more than the reading workers ready for this leg.
     Split(NonZeroUsize),
-    /// Over the threshold, but even the most partitions allowed still leave one over the bound.
-    Refused(SplitRefusal),
 }
 
 /// Decides [`SplitDecision`] for one leg's root.
@@ -133,7 +100,7 @@ pub enum SplitDecision {
 /// [`SplitDecision::Whole`]. Over it, the fewest partitions in `1..=ready_workers` whose own share
 /// of `rows` sits at or under `per_stream_bound` (by the ceiling-division identity: `n` partitions
 /// of `rows` have none over `bound` exactly when `n >= rows.div_ceil(bound)`); none of them do,
-/// [`SplitDecision::Refused`] names the shortfall rather than splitting past `ready_workers`.
+/// [`SplitDecision::Whole`] rather than splitting past `ready_workers`.
 ///
 /// Checked throughout: every width change is `try_from` clamped to the target's maximum, so `rows`,
 /// `per_stream_bound` or `ready_workers` at their type's maximum decide rather than panic.
@@ -152,11 +119,7 @@ pub fn decide(
     let workers = u64::try_from(ready_workers.get()).unwrap_or(u64::MAX);
     let required = rows.rows().div_ceil(bound).max(1);
     if required > workers {
-        return SplitDecision::Refused(SplitRefusal {
-            rows: rows.rows(),
-            per_stream_bound,
-            ready_workers,
-        });
+        return SplitDecision::Whole;
     }
     let partitions = usize::try_from(required).unwrap_or(usize::MAX);
     SplitDecision::Split(NonZeroUsize::new(partitions).unwrap_or(NonZeroUsize::MIN))
@@ -178,8 +141,6 @@ pub enum Partitioned<'r, E> {
     Whole,
     /// Split at the source: one item per partition.
     Split(PartitionReader<'r, E>),
-    /// Over the threshold, and [`decide`] refused the split.
-    Refused(SplitRefusal),
     /// Split at the source, and granted to the nodes that read it: none of it is read here.
     Granted(Granted<'r>),
     /// Split at the source for a [`Grantee`], and refused rather than read here.

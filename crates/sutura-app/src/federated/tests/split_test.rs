@@ -18,9 +18,7 @@ use sutura_domain::identity::{
     BillTo, BillingAccount, CredentialBroker, CredentialsDoNotFitTheRequest, Expiry, LegCredentials, Minted, PrincipalChain,
     RequestContext, SourceSet, Subject,
 };
-use sutura_domain::plan::{
-    EstimatedRows, Grantee, LegPlan, LinkKind, LookupSplit, Partitioned, SplitDecision, SplitRefusal, decide,
-};
+use sutura_domain::plan::{Grantee, LegPlan, LinkKind, LookupSplit, Partitioned};
 use sutura_domain::warehouse::PreFlight;
 use sutura_domain::warehouse::billed::{Billed, BilledResult};
 use sutura_domain::warehouse::estimate::EstimatedBytes;
@@ -38,8 +36,6 @@ enum Splits {
     /// One partition per row, the first read outliving
     /// [`FixedBroker::GrantsSomethingExpiringWithinTheSecond`]'s grant.
     PerRowOutlivingTheGrant,
-    /// No partition count the readers allow keeps each under the source's per-stream bound.
-    Refused(SplitRefusal),
     /// One partition per row, granted to the leg's readers when a grantee is offered - each one a
     /// descriptor another node can read, or none of them where `portable` is `false`, and handed
     /// back an hour later where `late` - else read here.
@@ -197,7 +193,6 @@ impl Warehouse for SplitLegs {
             }
             (Splits::PerRow, _) | (Splits::Granting { .. } | Splits::GrantingOutlivingTheGrant, None) => Duration::ZERO,
             (Splits::PerRowOutlivingTheGrant, _) => Duration::from_millis(1200),
-            (Splits::Refused(refusal), _) => return Ok(Partitioned::Refused(refusal)),
             (Splits::Granting { portable, late }, Some(grantee)) => return Ok(self.granting(grantee, portable, late)),
             (Splits::GrantingOutlivingTheGrant, Some(grantee)) => {
                 std::thread::sleep(Duration::from_millis(1200));
@@ -337,29 +332,6 @@ fn a_lookup_leg_split_at_its_source_answers_as_the_leg_read_whole() {
     assert_eq!(read_split, read_whole);
     assert_eq!(whole_reads(&whole), 1, "the unsplit lookup leg is read whole once");
     assert_eq!(whole_reads(&split), 0, "a split lookup leg is read by its partitions alone");
-}
-
-#[test]
-fn a_lookup_leg_no_partition_count_fits_is_refused_as_the_volume_bound() {
-    let one = NonZeroUsize::MIN;
-    let SplitDecision::Refused(refusal) = decide(EstimatedBytes::parse(2), EstimatedRows::parse(2), NonZeroU64::MIN, one, one)
-    else {
-        panic!("two rows over a one-row bound with one reader are refused");
-    };
-    let warehouses = registry(Splits::Refused(refusal)).splitting(geo(), NonZeroU64::MIN, one);
-
-    let outcome = answered(&warehouses);
-
-    let ToolOutcome::Refusal { ref reason } = outcome else {
-        panic!("capacity is refused");
-    };
-    let serialized = serde_json::to_value(reason).expect("the refusal serializes");
-    assert_eq!(
-        serialized["ResultTooLarge"]["bound"],
-        serde_json::json!({"SplitCapacity": {"estimated_rows": 2, "per_stream_rows": 1, "ready_readers": 1}}),
-        "the refused estimate must retain its per-stream limit and available capacity: {serialized}"
-    );
-    assert_eq!(whole_reads(&warehouses), 0, "a refused split is not read whole instead");
 }
 
 #[test]

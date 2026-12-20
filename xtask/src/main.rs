@@ -57,6 +57,7 @@ mod orphan_modules;
 mod pins;
 mod pr_body;
 mod pr_title;
+mod prose;
 mod refusals;
 mod registry;
 mod release_provenance;
