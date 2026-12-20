@@ -13,9 +13,9 @@ use std::borrow::Cow;
 /// overwrite trick by anything this adapter can see; as `\n` it prints on its own line and
 /// overwrites nothing.
 ///
-/// **Limit:** this is the only change made here. Every other control character, including `U+0085`,
-/// still reaches `Description::parse` and is refused, and `Description::parse` still trims leading
-/// and trailing whitespace afterwards. The stored text is the folded one, so its bytes (and any
+/// **Limit:** this is the only change made here. A control character inside the text, including
+/// `U+0085`, still reaches `Description::parse` and is refused; a leading or trailing `U+0085`,
+/// `U+000B` or `U+000C` is trimmed by it first, as is other leading and trailing whitespace. The stored text is the folded one, so its bytes (and any
 /// digest of them) differ from the source's.
 pub(super) fn fold_line_endings(text: &str) -> Cow<'_, str> {
     if !text.contains('\r') {

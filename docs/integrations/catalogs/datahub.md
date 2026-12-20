@@ -112,7 +112,8 @@ the first such element refuses the load, by name.
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those
 bytes, and in the leading and trailing whitespace the description rules always trim. Any other
-control character (a stray `U+0085`, for one) still drops that one description, counted as
+control character inside the text (a stray `U+0085`, for one; a leading or trailing `U+0085`,
+`U+000B` or `U+000C` is trimmed first) still drops that one description, counted as
 `invalid_description`, `invalid_column_description` or `invalid_metric_description`. Under
 `strict: true` that refuses the load for a model, bound column or metric description. A column
 description on a `metadata_only` model is dropped and counted in both modes. A **dimension**

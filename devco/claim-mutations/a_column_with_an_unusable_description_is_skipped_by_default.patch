@@ -1,13 +1,15 @@
-diff --git a/crates/sutura-catalog-datahub/src/convert/prose.rs b/crates/sutura-catalog-datahub/src/convert/prose.rs
-index 5a194c4d0..63c5d8543 100644
---- a/crates/sutura-catalog-datahub/src/convert/prose.rs
-+++ b/crates/sutura-catalog-datahub/src/convert/prose.rs
-@@ -22,7 +22,7 @@ pub(super) fn fold_line_endings(text: &str) -> Cow<'_, str> {
-     let mut folded = String::with_capacity(text.len());
-     let mut characters = text.chars().peekable();
-     while let Some(character) = characters.next() {
--        if character == '\r' {
-+        if character == '\r' || character == '\u{85}' {
-             characters.next_if_eq(&'\n');
-             folded.push('\n');
-         } else {
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+index 87b485f49..f404ee026 100644
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -644,9 +644,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
+                         format!("{subject}.{column}"),
+                         dataset,
+                         Some(ElementPath::new(column_name.as_str())),
+-                        SkipReason::InvalidColumnDescription {
+-                            column: ElementPath::new(column_name.as_str()),
+-                        },
++                        SkipReason::InvalidColumn { column: column.clone() },
+                     ));
+                     // A column's description is the only thing `from_metadata` can refuse (see
+                     // the crate header on identifiers being checked earlier), and dropping it here

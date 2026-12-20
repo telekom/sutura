@@ -1,13 +1,13 @@
-diff --git a/crates/sutura-catalog-datahub/src/convert/prose.rs b/crates/sutura-catalog-datahub/src/convert/prose.rs
-index 5a194c4d0..63c5d8543 100644
---- a/crates/sutura-catalog-datahub/src/convert/prose.rs
-+++ b/crates/sutura-catalog-datahub/src/convert/prose.rs
-@@ -22,7 +22,7 @@ pub(super) fn fold_line_endings(text: &str) -> Cow<'_, str> {
-     let mut folded = String::with_capacity(text.len());
-     let mut characters = text.chars().peekable();
-     while let Some(character) = characters.next() {
--        if character == '\r' {
-+        if character == '\r' || character == '\u{85}' {
-             characters.next_if_eq(&'\n');
-             folded.push('\n');
-         } else {
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+index 87b485f49..63d9b5bcf 100644
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -501,7 +501,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
+                     subject.clone(),
+                     dataset,
+                     Some(ElementPath::new("description")),
+-                    SkipReason::InvalidDescription,
++                    SkipReason::NoFields,
+                 ));
+                 Description::default()
+             }
