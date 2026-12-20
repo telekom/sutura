@@ -32,23 +32,62 @@ run=$(gh api "$repo/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$p
       (.pull_requests[0] | .number == $pr and .head.sha == $sha and .base.ref == "main"))') || refuse "no latest successful PR workflow run matches the current PR head"
 run_id=$(jq -er '.id | select(type == "number")' <<< "$run") || refuse "successful PR run has no numeric run ID"
 run_attempt=$(jq -er '.run_attempt | select(type == "number")' <<< "$run") || refuse "successful PR run has no numeric attempt"
-green=$(gh api "$repo/actions/runs/$run_id/jobs?filter=latest&per_page=100" |
-  jq -ce --arg sha "$pr_head" --argjson attempt "$run_attempt" '
-    select(.total_count == (.jobs | length))
-    | .jobs | sort_by(.name) | group_by(.name)
-    | map(select(length == 1) | .[0]
-      | select(.head_sha == $sha and .run_attempt == $attempt and .status == "completed"
-        and .conclusion == "success") | .name)') || refuse "PR job inventory is incomplete or has no unique successful jobs for this attempt"
-tested_commit=$(jq -er '
+# The names of the unique successful jobs of one attempt of one run, whose jobs ran on $2.
+green_of() {
+  gh api "$repo/actions/runs/$1/jobs?filter=latest&per_page=100" |
+    jq -ce --arg sha "$2" --argjson attempt "$3" '
+      select(.total_count == (.jobs | length))
+      | .jobs | sort_by(.name) | group_by(.name)
+      | map(select(length == 1) | .[0]
+        | select(.head_sha == $sha and .run_attempt == $attempt and .status == "completed"
+          and .conclusion == "success") | .name)'
+}
+qa_checkout() {
+  jq -er '
     map(select(test("^QA checkout \\([0-9a-f]{40}\\)$"))) | select(length == 1)
-    | .[0] | capture("\\((?<sha>[0-9a-f]{40})\\)").sha' <<< "$green") || refuse "PR run lacks exactly one successful QA checkout receipt"
+    | .[0] | capture("\\((?<sha>[0-9a-f]{40})\\)").sha' <<< "$1"
+}
+run_head=$pr_head
+green=$(green_of "$run_id" "$pr_head" "$run_attempt") || refuse "PR job inventory is incomplete or has no unique successful jobs for this attempt"
+
+# A run that reused an earlier run's tested tree has no `ci` or QA verdict of its own. It carries a
+# receipt naming the run that did, followed once, and only to a run of this pull request whose merge
+# checkout is checked below to hold the same tree as the reusing run's.
+reuse_origin=$(jq -r '
+    [.[] | select(test("^tree-reuse-receipt from PR run [1-9][0-9]*$"))] | select(length == 1)
+    | .[0] | capture("run (?<id>[0-9]+)$").id' <<< "$green")
+if [ -n "$reuse_origin" ]; then
+  reuse_checkout=$(qa_checkout "$green") || refuse "reusing PR run lacks exactly one successful QA checkout receipt"
+  origin=$(gh api "$repo/actions/runs/$reuse_origin") || refuse "the reused PR run could not be read"
+  jq -e --argjson pr "$pr_number" --arg repo "$GITHUB_REPOSITORY" '
+    select(. as $r | .event == "pull_request" and .path == ".github/workflows/ci.yml"
+      and .status == "completed" and .conclusion == "success" and .head_repository.full_name == $repo
+      and (.pull_requests | length) == 1
+      and (.pull_requests[0] | .number == $pr and .base.ref == "main" and .head.sha == $r.head_sha))' \
+    <<< "$origin" >/dev/null || refuse "the reused run is not a successful run of this pull request"
+  run_id=$reuse_origin
+  run_attempt=$(jq -er '.run_attempt | select(type == "number")' <<< "$origin") || refuse "reused PR run has no numeric attempt"
+  run_head=$(jq -er '.head_sha' <<< "$origin")
+  sha "$run_head" || refuse "reused PR run head SHA is malformed"
+  green=$(green_of "$run_id" "$run_head" "$run_attempt") || refuse "reused PR job inventory is incomplete or has no unique successful jobs"
+fi
+tested_commit=$(qa_checkout "$green") || refuse "PR run lacks exactly one successful QA checkout receipt"
 git cat-file -e "$tested_commit^{commit}" 2>/dev/null ||
   git fetch --no-tags origin "$tested_commit" || refuse "PR QA checkout commit could not be fetched"
 # Actions' pull_requests base SHA may lag the base used by the tested merge checkout.
 tested_parents=$(git show -s --format=%P "$tested_commit") || refuse "PR QA checkout commit is unavailable"
 read -r tested_base tested_pr_head extra <<< "$tested_parents"
-sha "$tested_base" && [ "$tested_pr_head" = "$pr_head" ] && [ -z "$extra" ] || refuse "QA checkout is not the expected two-parent PR merge for the current head"
+sha "$tested_base" && [ "$tested_pr_head" = "$run_head" ] && [ -z "$extra" ] || refuse "QA checkout is not the expected two-parent PR merge for the tested head"
 git merge-base --is-ancestor "$tested_base" "$QUEUE_BASE" || refuse "PR QA base is not an ancestor of the queue base"
+if [ -n "$reuse_origin" ]; then
+  # The reusing run's own checkout must be a merge of the CURRENT head and hold the tested tree.
+  git cat-file -e "$reuse_checkout^{commit}" 2>/dev/null ||
+    git fetch --no-tags origin "$reuse_checkout" || refuse "reusing PR run's QA checkout commit could not be fetched"
+  read -r _ reuse_pr_head extra <<< "$(git show -s --format=%P "$reuse_checkout")"
+  [ "$reuse_pr_head" = "$pr_head" ] && [ -z "$extra" ] || refuse "reusing run's QA checkout is not a merge of the current head"
+  [ "$(git rev-parse "$reuse_checkout^{tree}")" = "$(git rev-parse "$tested_commit^{tree}")" ] ||
+    refuse "reusing run's checkout holds a different tree from the run it names"
+fi
 
 # Bind the current PR head to this queue tree. A force update or a different merge result
 # needs a new run even if the queue ref still carries the same PR number.

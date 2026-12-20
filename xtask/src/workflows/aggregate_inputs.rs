@@ -3,12 +3,14 @@
 
 mod early_stop;
 mod queue_validated;
+mod tree_reuse;
 mod write_scopes;
 
 use std::path::Path;
 
 /// Required inputs and the primary job each reads. The release event selector reads no job.
 const REQUIRED: &[(&str, &str)] = &[
+    ("FRESH", "tree-reuse"),
     ("CI_RESULT", "ci"),
     ("FAST_RESULT", "identity-classify"),
     ("PLAN_RESULT", "classify"),
@@ -31,6 +33,7 @@ const REQUIRED: &[(&str, &str)] = &[
 
 /// The exact conditions for the aggregate's inputs.
 const EXPRESSIONS: &[(&str, &str)] = &[
+    ("FRESH", "needs.tree-reuse.outputs.reused != 'true'"),
     ("CI_RESULT", "needs.ci.result"),
     ("FAST_RESULT", "needs.identity-classify.result"),
     ("PLAN_RESULT", "needs.classify.result"),
@@ -81,6 +84,10 @@ const UNAGGREGATED: &[(&str, &str)] = &[
         "records a reusable causality verdict after the causality job",
     ),
     (
+        "tree-reuse-receipt",
+        "names the run a reuse stood on for the merge queue, after this aggregate",
+    ),
+    (
         "cancel-on-fast-gate-failure",
         "stops a pull request run after a red fast gate; this aggregate reads that gate itself",
     ),
@@ -128,6 +135,7 @@ pub(super) fn problems(root: &Path) -> Vec<String> {
     out.extend(fast_dependencies(&text));
     out.extend(queue_validated::check(root, &text));
     out.extend(early_stop::check(&text));
+    out.extend(tree_reuse::check(&text));
     out.extend(write_scopes::check(&text));
     out
 }
@@ -206,7 +214,7 @@ fn fast_dependencies(text: &str) -> Vec<String> {
             // The aggregate must report a failure. The lookup and release observer run no checks.
             !matches!(
                 job.as_str(),
-                AGGREGATE | "ci" | "classify" | "identity-classify" | "release-status"
+                AGGREGATE | "ci" | "classify" | "identity-classify" | "release-status" | "tree-reuse"
             )
         })
         .filter(|(_, job)| {

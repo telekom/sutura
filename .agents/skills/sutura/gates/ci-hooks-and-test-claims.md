@@ -62,6 +62,18 @@ What `ship-check` and `hook-coverage` measure, which CI contexts gate a merge, a
   is ABOUT: a matrix leg reports `<job> (<value>)` and a reusable-workflow call
   `<caller> / <job> (<value>)`, which no `jobs:` key spells - so such an entry is refused, pointing at
   the aggregating job whose plain context IS checkable.
+- **A pull request run can reuse an earlier green run, and the skip is one switch.** `tree-reuse` in
+  `ci.yml` runs `nix/ci-tree-reuse.sh`: a completed, successful `ci` run of the same pull request, from
+  this repository, under three days old, whose `QA checkout (<merge commit>)` receipt names a merge commit
+  with this run's tree. The tree holds `ci.yml` and every script, so a changed workflow never matches.
+  `classify` and `identity-classify` skip and GitHub skips what needs them; `ci-aggregate` accepts that
+  skip for four reads only, through `FRESH`, and `aggregate_inputs/tree_reuse.rs` holds that shape as text.
+  The queue follows the `tree-reuse-receipt` back to the run that tested, and re-checks the two checkouts
+  hold one tree (`nix/ci-pr-verdict.sh`); without that a reused run has no QA receipts and the queue runs
+  every suite. **Limits:** a skipped required `ci` passing is GitHub's documented behaviour, not read here
+  until a reused pull request shows it; live state (a QA suite, an advisory database) is as old as the
+  earlier run, bounded by the age and by the queue's fresh `ci`; and a pull request can rewrite the lookup
+  for its own run exactly as it can rewrite `ci-aggregate`, so review and the queue hold that, not the gate.
 - **THE SUBJECT THAT LANDS IS THE PULL-REQUEST TITLE, and no local hook sees it.** The queue squashes
   and composes `main`'s subject from the title, so `commit-msg` judged every commit except the one that
   becomes history. The title is judged by the required `pr-title` context

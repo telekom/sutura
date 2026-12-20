@@ -1,10 +1,10 @@
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -1820,7 +1820,6 @@
+@@ -1955,7 +1955,6 @@
              require "QA plan" "$PLAN_RESULT" false
              require QA "$QA_RESULT" false
            else
--            require "fast checks" "$FAST_RESULT" true
-             require ci "$CI_RESULT" true
-             require "QA plan" "$PLAN_RESULT" true
-             require QA "$QA_RESULT" true
+-            require "fast checks" "$FAST_RESULT" "${FRESH:-true}"
+             require ci "$CI_RESULT" "${FRESH:-true}"
+             require "QA plan" "$PLAN_RESULT" "${FRESH:-true}"
+             require QA "$QA_RESULT" "${FRESH:-true}"

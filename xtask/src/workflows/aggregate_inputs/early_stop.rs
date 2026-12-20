@@ -37,7 +37,7 @@ const RESULT_VARIABLES: [(&str, &str); 5] = [
 ];
 
 /// The `if:` of `job`, joined onto one line.
-fn condition(text: &str, job: &str) -> Option<String> {
+pub(super) fn condition(text: &str, job: &str) -> Option<String> {
     let lines = step::job(text, job)?;
     let mut rest = lines.into_iter().skip_while(|line| !line.starts_with("    if:"));
     let mut out = String::from(rest.next()?.trim_start_matches("    if:").trim_start());

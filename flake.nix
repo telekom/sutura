@@ -887,7 +887,9 @@
             # missing-binary refusal. Hygiene already uses this same pinned scanner.
             # `openssl` mints the throwaway CA `examples/demo-chatinterface/test_mcp.py` serves its
             # `https://` issuer fake under, so the minting helper's CA-pinned arm runs here.
-            nativeCheckInputs = [ postgresTier.tier clickhouseTier.tier pkgs.git pkgs.python3 pkgs.openssl jscpd ];
+            # `jq` is what `nix/ci-tree-reuse.sh` reads its API answers with; `tree_reuse::script_tests`
+            # runs that script under a fake `gh` and would fail on its absence, not skip.
+            nativeCheckInputs = [ postgresTier.tier clickhouseTier.tier pkgs.git pkgs.python3 pkgs.openssl pkgs.jq jscpd ];
             # A real Postgres, provisioned from nixpkgs inside this sandbox over a unix socket, so
             # the postgres corpus and differential cells run HERE (in this single sandboxed test
             # pass) rather than in a separate `nix develop` job. `ciArtifacts` - the expensive

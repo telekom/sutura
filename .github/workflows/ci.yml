@@ -151,10 +151,69 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # REUSES A GREEN RUN WHEN A PUSH LEFT THE TESTED TREE IDENTICAL (#2261 A6): a reworded commit, an
+  # empty fixup or a merge that changes nothing re-ran every job on a tree that had already passed.
+  # `nix/ci-tree-reuse.sh` looks for an earlier completed, successful `ci` run of THIS pull request,
+  # from this repository, under 3 days old, whose `QA checkout (<merge commit>)` receipt names a merge
+  # commit with the SAME TREE as this run's. The tree holds this file and every script it runs, so
+  # the workflow's content is part of the match: a changed `ci.yml` is a changed tree and runs fresh.
+  #
+  # WHAT A REUSE SKIPS: `classify` and `identity-classify`, and through them every job that needs
+  # `classify` or reads `identity-classify` - the rest of the graph is skipped by GitHub, not by a
+  # condition of its own. WHAT IT KEEPS: this job, `ci-aggregate` (which reads the verdict and rejects a
+  # skip it was not told to expect), `pr-title`, and the `QA checkout` and `tree-reuse-receipt` jobs
+  # that let the merge queue follow the reuse back to the run that did the testing.
+  #
+  # THE LIMITS. (1) The required context `ci` is SKIPPED on a reused run, and a skipped required job
+  # passes - GitHub documents that for a job skipped by a condition; it is not observed here until the
+  # first reused pull request. (2) Anything that read live state - a QA suite, an advisory database -
+  # answered when the earlier run ran; the age bound limits that and the merge queue runs `ci` fresh.
+  # (3) The lookup is code in the tree it judges: a pull request can rewrite it for its own run, as it
+  # can rewrite `ci-aggregate`. `check-workflows` holds its shape (`aggregate_inputs/tree_reuse.rs`),
+  # review and the queue hold the rest. (4) It runs on every event so `classify` can need it, and
+  # answers only on a same-repository pull request; elsewhere it prints why and reuses nothing.
+  tree-reuse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Reading runs and jobs is `actions: read`; the checkout is `contents: read`. No write scope: this
+    # job decides nothing but a string, and `ci-aggregate` is what turns that string into a verdict.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reused: ${{ steps.reuse.outputs.reused }}
+      run_id: ${{ steps.reuse.outputs.run_id }}
+    steps:
+      # Depth 2 so the merge commit's two parents are readable; the script needs no file but itself.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: nix/ci-tree-reuse.sh
+          sparse-checkout-cone-mode: false
+
+      # `continue-on-error`: a lookup that breaks runs every job, never none.
+      - name: Find an identical tested tree
+        id: reuse
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: bash nix/ci-tree-reuse.sh
+
   # Classification is cheap enough to run before the fast checks. The heavy jobs can start from
   # its outputs while hygiene and clippy still provide the required fast verdict.
   classify:
-    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
+    needs: [tree-reuse]
+    # `reused != 'true'`: an absent output is not a reuse, so a lookup that failed runs the graph.
+    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') && needs.tree-reuse.outputs.reused != 'true' }}
     runs-on: rust-mcp-16core
     timeout-minutes: 30
     permissions:
@@ -256,7 +315,8 @@ jobs:
 
   # The aggregate requires the fast verdict alongside the test results.
   identity-classify:
-    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') }}
+    needs: [tree-reuse]
+    if: ${{ !startsWith(github.event.head_commit.message || '', 'chore(release):') && needs.tree-reuse.outputs.reused != 'true' }}
     runs-on: rust-mcp-16core
     timeout-minutes: 30
     permissions:
@@ -1819,6 +1879,7 @@ jobs:
     # 5: it only reads `needs` results in shell; measured 0.1 min at p95 over 39 runs.
     timeout-minutes: 5
     needs: [
+      tree-reuse,
       ci,
       classify,
       identity-classify,
@@ -1841,6 +1902,12 @@ jobs:
     steps:
       - name: Aggregate the required checks
         env:
+          # False only when `tree-reuse` found a green run on this exact tree. Then `classify`,
+          # `identity-classify` and `ci` are skipped and may report so, and nothing else relaxes: a
+          # job that ran must still be green, and the selection flags below read the skipped `ci` and
+          # `classify` as unselected. Anything else - an absent output, a failed lookup, an unset
+          # variable (`:-true` below) - is fresh, so the four reads below demand a success.
+          FRESH: ${{ needs.tree-reuse.outputs.reused != 'true' }}
           CI_RESULT: ${{ needs.ci.result }}
           FAST_RESULT: ${{ needs.identity-classify.result }}
           PLAN_RESULT: ${{ needs.classify.result }}
@@ -1888,10 +1955,10 @@ jobs:
             require "QA plan" "$PLAN_RESULT" false
             require QA "$QA_RESULT" false
           else
-            require "fast checks" "$FAST_RESULT" true
-            require ci "$CI_RESULT" true
-            require "QA plan" "$PLAN_RESULT" true
-            require QA "$QA_RESULT" true
+            require "fast checks" "$FAST_RESULT" "${FRESH:-true}"
+            require ci "$CI_RESULT" "${FRESH:-true}"
+            require "QA plan" "$PLAN_RESULT" "${FRESH:-true}"
+            require QA "$QA_RESULT" "${FRESH:-true}"
           fi
           require_when_selected bigquery-conformance "$BQ_RESULT" "$BQ_REQUIRED"
           require_when_selected e2e-datahub-adbc "$DATAHUB_RESULT" "$DATAHUB_REQUIRED"
@@ -1930,3 +1997,16 @@ jobs:
     timeout-minutes: 2
     steps:
       - run: echo "Records a conclusive PR causality verdict."
+
+  # A reused run has no `ci` or `qa / integration-verdict` of its own, which is what the merge queue
+  # reads a pull request run for. This names the run that tested the tree; `nix/ci-pr-verdict.sh`
+  # follows it, and re-checks that the two checkouts hold the same tree, before it trusts that run.
+  # After the aggregate, like `qa-receipt`, so it records a verdict rather than standing in for one.
+  tree-reuse-receipt:
+    name: tree-reuse-receipt from PR run ${{ needs.tree-reuse.outputs.run_id }}
+    needs: [tree-reuse, ci-aggregate]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.tree-reuse.outputs.reused == 'true' && needs.ci-aggregate.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Records the earlier run whose tested tree this pull request run reused."

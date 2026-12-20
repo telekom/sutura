@@ -155,6 +155,11 @@ ci.yml:cancel-on-fast-gate-failure
 # Classification precedes core CI and publishes routing metadata only.
 ci.yml:classify
 
+# Looks for an earlier green run on the same tested tree; `ci-aggregate` reads its answer, and the
+# receipt names the run a reuse stood on for the merge queue.
+ci.yml:tree-reuse
+ci.yml:tree-reuse-receipt
+
 # Fast checks run alongside core CI, reusable QA and the independently gated Rust checks.
 ci.yml:identity-classify
 ci.yml:causality
