@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+index 87b485f49..63d9b5bcf 100644
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -501,7 +501,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
+                     subject.clone(),
+                     dataset,
+                     Some(ElementPath::new("description")),
+-                    SkipReason::InvalidDescription,
++                    SkipReason::NoFields,
+                 ));
+                 Description::default()
+             }

@@ -1,0 +1,15 @@
+diff --git a/crates/sutura-catalog-datahub/src/convert.rs b/crates/sutura-catalog-datahub/src/convert.rs
+index 87b485f49..f404ee026 100644
+--- a/crates/sutura-catalog-datahub/src/convert.rs
++++ b/crates/sutura-catalog-datahub/src/convert.rs
+@@ -644,9 +644,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
+                         format!("{subject}.{column}"),
+                         dataset,
+                         Some(ElementPath::new(column_name.as_str())),
+-                        SkipReason::InvalidColumnDescription {
+-                            column: ElementPath::new(column_name.as_str()),
+-                        },
++                        SkipReason::InvalidColumn { column: column.clone() },
+                     ));
+                     // A column's description is the only thing `from_metadata` can refuse (see
+                     // the crate header on identifiers being checked earlier), and dropping it here
