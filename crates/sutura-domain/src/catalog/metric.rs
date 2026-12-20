@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Anchor, Audience, Description, Dimension, InconsistentDefinitions, Metric, SharedCalendars};
+use super::{Anchor, Audience, Description, Dimension, InconsistentDefinitions, Metric, SharedCalendars, TIME_BUCKET_LABEL};
 use crate::definitions::{DefinitionDigest, NotDigestible};
 use crate::expression::Computation;
 use crate::measure::{Measure, RequiredFilter};
@@ -60,6 +60,12 @@ impl Metric {
     /// over the same list. A cap on declared dimensions is worth having on its own merits and is not
     /// this constructor's to add.
     ///
+    /// A name that folds to [`TIME_BUCKET_LABEL`] is refused first, as
+    /// [`InconsistentDefinitions::MetricShadowsTimeBucket`]: every question projects the bucket under
+    /// that label, so the measure would be a second column of one label. **The limit:** what each
+    /// target does with that pair was not run, so it is refused for every target, as a dimension of
+    /// that name already is.
+    ///
     /// The refusal is an [`InconsistentDefinitions`] rather than an error of this constructor's own,
     /// so both adapters map it through the variant they already have for that type and neither
     /// grows a second one.
@@ -75,6 +81,9 @@ impl Metric {
         description: Description,
         audience: Audience,
     ) -> Result<Self, InconsistentDefinitions> {
+        if IdentifierCase::COARSEST.names_one_thing(name.as_str(), TIME_BUCKET_LABEL) {
+            return Err(InconsistentDefinitions::MetricShadowsTimeBucket { metric: name });
+        }
         let mut declared: BTreeMap<DimensionName, Dimension> = BTreeMap::new();
         for dimension in dimensions {
             let collision = declared

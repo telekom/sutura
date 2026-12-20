@@ -194,6 +194,8 @@ pub enum InconsistentDefinitions {
         "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under"
     )]
     DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
+    #[error("metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under")]
+    MetricShadowsTimeBucket { metric: MetricName },
     #[error(
         "dimension {dimension} of metric {metric} has the metric's own name, which is the label the measure is projected under"
     )]

@@ -89,7 +89,7 @@ pub fn labels(federation: &Federation) -> Vec<InternalLabel> {
 /// bucket's [`TIME_BUCKET_LABEL`](crate::catalog::TIME_BUCKET_LABEL) and the measure's metric name.
 /// Those are held against each other at load by
 /// [`Definitions::assemble`](crate::catalog::Definitions::assemble) -
-/// `DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `TwoDimensionsOneLabel`,
+/// `DimensionShadowsTimeBucket`, `MetricShadowsTimeBucket`, `DimensionShadowsMeasure`, `TwoDimensionsOneLabel`,
 /// `MetricsOneLabel` and `LabelShadowsTable`, each case-folded to the coarsest dialect rule. So a public label collides
 /// with another public label at load, and cannot collide with an internal one at all. **The limit:**
 /// nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
