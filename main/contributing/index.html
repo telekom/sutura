@@ -2979,7 +2979,7 @@ step people skip. <code>just</code> with no argument lists every task.</p>
 enforce some gates before CI. <code>pre-commit</code> runs fmt, clippy, a check of the changed packages, and the structural, text
 and chart gates. <code>pre-push</code> runs the secret scan and the supply-chain gate. <code>commit-msg</code> checks the conventional-commit
 subject. CI runs every gate again, except the most expensive ones. The fuzzers run only on a release tag, or when
-someone starts them by hand.</p>
+someone starts them by hand; a pull request that touches the fuzzed tree compiles the targets and runs none.</p>
 <p>Run <code>just setup</code> before your first commit, and again when an environment file changes. A hook that is not installed
 does not fire, and it gives no warning.</p>
 <h2 id="working-in-parallel-worktrees">Working in parallel worktrees<a class="headerlink" href="#working-in-parallel-worktrees" title="Permanent link">&para;</a></h2>
@@ -3091,19 +3091,21 @@ had - a MOVED test, which the gate reads out of the base tree because a diff can
 an addition. A harness move and a changed public signature that a test file kept at HEAD calls both
 land there too. Substitute a mutation run, or scope the gate per commit, and say which in the pull
 request. Read the verdict line, never a step's colour.</p>
-<p><strong>Splitting a test file that hit the 1000-line cap has two answers, and the cheap one comes first.</strong>
+<p><strong>Splitting a test file that hit the 1000-line cap has two answers.</strong>
 Move the assertions into a new module and declare it <code>#[cfg(test)] mod &lt;name&gt;;</code> - that form keeps
 the declaring file at HEAD, so the base tree still has the declaration and the new module is not
-orphaned. A bare <code>mod &lt;name&gt;;</code> reverts the declarer instead, and that is the whole difference
-between exit 0 and <em>the tests this diff added did not run on base</em>. Only where the split has to land
-beside a real implementation change, add <code>Cleanup-Split: &lt;path&gt;</code> as a commit trailer naming the file
+orphaned. A bare <code>mod &lt;name&gt;;</code> reverts the declarer instead, and <em>the tests this diff added did
+not run on base</em>. The <code>#[cfg(test)]</code> form alone does not pass moved assertions. When the range changes
+no implementation file they read as added tests, and the gate fails each one that no <code>Claim-Cell:</code>
+declares; beside an implementation change they run on base and end inconclusive (exit 3). To declare the move instead, add <code>Cleanup-Split: &lt;path&gt;</code> as a commit trailer naming the file
 you split: the gate then verifies the commit moved test code and changed none - every changed line
 except a blank one is test code in its own image, and the code-line multiset is equal on both
 sides - and answers <code>nothing to measure</code>. Only three shapes may be in surplus, and only on the
 added side: a <code>#[cfg(test)]</code>, a <code>mod</code> declaration that resolves into the same diff, and a
 <code>super::</code>-relative <code>use</code>. So move the imports the new module needs from <code>super::</code>, keep every other
-line byte-identical, and put anything else in a second commit. <strong>The trailer is a claim, not a
-permission</strong>: one added, deleted or reworded line - a comment and an attribute included - and the
+line byte-identical. The trailer is read over the whole range the gate runs on, not per commit, so a
+second commit in the same pull request that changes a counted line breaks the claim: land that change
+in another pull request. <strong>The trailer is a claim, not a permission</strong>: one added, deleted or reworded line - a comment and an attribute included - and the
 gate fails and names it.</p>
 <p><strong>The gate measures the MERGE BASE, it says which commit that was, and on a stack it derives it.</strong>
 It resolves <code>git merge-base &lt;ref&gt; HEAD</code> itself, so a base branch that has moved on cannot put other
