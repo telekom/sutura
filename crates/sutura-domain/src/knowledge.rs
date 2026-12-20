@@ -123,7 +123,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::DimensionValue;
 use crate::model::{ColumnName, DimensionName, MetricName, ModelName, identifier_newtype};
-use crate::text::{first_altered_control, first_invisible, is_invisible};
+use crate::text::{first_altered_control, first_invisible_in_prose, is_invisible};
 
 // Three splits rather than one file, because `cargo xtask max-lines` fails at a thousand lines under
 // `crates/` and cannot be exempted. The seams are real ones: `note` holds the four records, `bundle`
@@ -416,7 +416,7 @@ impl NoteBody {
         // EMPTY, which is the more accurate thing to tell its author, and a body with one mixed into
         // a sentence is the defect this refusal exists for. Reversing the two would report a blank
         // note as a hidden character.
-        if let Some(offending) = first_invisible(trimmed) {
+        if let Some(offending) = first_invisible_in_prose(trimmed) {
             return Err(InvalidNoteBody::InvisibleCharacter {
                 code: u32::from(offending),
             });

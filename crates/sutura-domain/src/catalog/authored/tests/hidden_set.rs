@@ -12,7 +12,7 @@ fn column_name_only(character: char) -> bool {
 
 #[test]
 fn a_tag_character_or_a_format_mark_in_a_description_is_refused_naming_it() {
-    for code in [0x061C_u32, 0x180E, 0xE0000, 0xE0001, 0xE0041, 0xE007F] {
+    for code in [0x180E_u32, 0xE0000, 0xE0001, 0xE0041, 0xE007F] {
         let character = char::from_u32(code).expect("a listed code point is a character");
         let refused = Description::parse(format!("monthly{character}revenue"));
         assert!(
@@ -21,6 +21,13 @@ fn a_tag_character_or_a_format_mark_in_a_description_is_refused_naming_it() {
         );
         assert!(!character.is_control(), "{code:#06x} is not a control character");
     }
+}
+
+#[test]
+fn the_arabic_letter_mark_is_the_one_invisible_code_point_a_description_may_hold() {
+    let kept = Description::parse("\u{0627}\u{0644}\u{0645}\u{0628}\u{064A}\u{0639}\u{0627}\u{062A}\u{061C} 2026");
+    assert!(kept.is_ok(), "{kept:?}");
+    assert!(is_invisible('\u{061C}'), "every other caller still refuses it");
 }
 
 #[test]

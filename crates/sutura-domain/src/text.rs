@@ -75,8 +75,9 @@
 /// carry meaning in Persian, in several Indic scripts and inside an emoji sequence, so text needing
 /// one cannot be written in a phrase or a note body here. The tag characters are the tail of the
 /// England, Scotland and Wales flag emoji, which cannot be written there either, and `U+180E` is
-/// found in older Mongolian text; `U+061C` is also written in Arabic prose, which cannot carry it
-/// here. The set is not the whole of `model`'s column-name table: it leaves out
+/// found in older Mongolian text. `U+061C` is written in Arabic prose, so a description and a note
+/// body read [`first_invisible_in_prose`] instead; every other caller keeps it refused. The set is
+/// not the whole of `model`'s column-name table: it leaves out
 /// `U+2028..2029`, `U+2065` and `U+206A..206F`. That is the price of a glossary whose two entries
 /// cannot look identical to a reader, and it is one line to revisit.
 pub(crate) const fn is_invisible(character: char) -> bool {
@@ -105,6 +106,22 @@ pub(crate) fn first_invisible(text: &str) -> Option<char> {
     text.chars().find(|character| is_invisible(*character))
 }
 
+/// The Arabic letter mark, the one invisible code point running prose may carry.
+const ARABIC_LETTER_MARK: char = '\u{061C}';
+
+/// [`first_invisible`] for running prose, which may carry `U+061C`.
+///
+/// Arabic text needs the mark to order a number or a punctuation run beside right-to-left letters,
+/// and refusing it made such prose unwritable. Every other code point [`is_invisible`] names is
+/// still refused here, including the other bidirectional controls. **The limit:** the mark is
+/// itself a bidirectional control, so beside digits or punctuation it can change how a line is
+/// drawn. It is accepted in a description and a note body only, never in an identifier, a phrase, a
+/// fragment of SQL or a version label, and it is dropped from neither the text nor its digest.
+pub(crate) fn first_invisible_in_prose(text: &str) -> Option<char> {
+    text.chars()
+        .find(|character| *character != ARABIC_LETTER_MARK && is_invisible(*character))
+}
+
 /// The first control character a renderer would remove, if the text holds one.
 ///
 /// Named for what it is about rather than for what it matches: the set is *the control characters
@@ -122,6 +139,9 @@ pub(crate) fn first_altered_control(text: &str) -> Option<char> {
     text.chars()
         .find(|character| character.is_control() && *character != '\n' && *character != '\t')
 }
+
+#[cfg(test)]
+mod prose_tests;
 
 #[cfg(test)]
 mod tests {
