@@ -156,9 +156,9 @@ fn an_exemption_naming_no_fn_in_the_tree_is_refused() {
 /// `causality::run` DISPATCHES to `claim::run` rather than merely being able to. Nothing else
 /// in this module exercises that: `claim::tests` calls `claim::run` directly, and the round
 /// reviews of #790 name this exact seam as "read by review, not measured by a cell". Proven
-/// by mutation, not merely by asserting `Verdict::Pass`: with the `if let ... { return
-/// claim::run(..) }` neutralised by `&& false`, this same fixture answers `Inconclusive`
-/// instead (the ordinary proof has nothing in reach to revert against `the_wired_one`) - a
+/// by mutation on an earlier shape of the dispatch (an `if let ... { return claim::run(..) }`
+/// neutralised by `&& false`; the fixture then answered `Inconclusive`, as the ordinary proof has
+/// nothing in reach to revert against `the_wired_one`). It was not re-run on the new shape. A
 /// tiny real cargo crate, not the string-only fixtures `claim::tests` uses, because
 /// `kill_cell` runs a real `cargo test`.
 #[test]

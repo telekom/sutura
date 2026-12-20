@@ -902,9 +902,10 @@ fn kill_cell_refuses_a_restore_failure() {
 }
 
 // The whole arm refuses a declared cell that does not hold. This asserts `claim::run`'s OWN
-// refusal; the site that routes a declared diff INTO `claim::run` (the `return claim::run(..)` in
-// `crate::causality::run`) is one level up, in a function this unit surface does not reach, so that
-// wiring is read by review, not measured here.
+// refusal; the site that routes a tests-only declared diff INTO `claim::run` (the `return
+// claim::run(..)` in `crate::causality::tests_only`) is one level up, in a function this unit surface
+// does not reach. `a_declared_tests_only_claim_cell_is_evaluated` and
+// `a_tests_only_claim_cell_whose_mutation_does_not_kill_is_refused` in `causality/gas_tests.rs` hold it.
 #[test]
 fn the_arm_refuses_a_declared_cell_that_has_no_patch() {
     let repo = Repo::with("crates/x/src/lib.rs", "pub fn f() -> u8 { 1 }\n");
