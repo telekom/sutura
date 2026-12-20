@@ -96,7 +96,7 @@ pub(super) fn convert_metadata_table(
         let description = field_metadata
             .and_then(document::ColumnMetadata::description)
             .and_then(|text| {
-                Description::parse(text).map_or_else(
+                Description::parse(super::prose::fold_line_endings(text)).map_or_else(
                     |_| {
                         skips.push(Skip::dataset(
                             format!("{subject}.{raw}"),

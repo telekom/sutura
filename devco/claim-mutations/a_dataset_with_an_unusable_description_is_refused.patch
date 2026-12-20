@@ -4,7 +4,7 @@
              return Ok(None);
          }
 
--        let description = match Description::parse(dataset.description()) {
+-        let description = match Description::parse(prose::fold_line_endings(dataset.description())) {
 -            Ok(description) => description,
 -            Err(cause) => {
 -                if self.strict {
@@ -19,7 +19,7 @@
 -                Description::default()
 -            }
 -        };
-+        let description = Description::parse(dataset.description()).unwrap_or_default();
++        let description = Description::parse(prose::fold_line_endings(dataset.description())).unwrap_or_default();
 
          let primary_key = if metadata_only {
              Vec::new()
