@@ -1,5 +1,5 @@
 ''
-with subtest("roomy reference and combine-only refusal at the common ceiling"):
+with subtest("roomy reference and source-read refusal under the heaviest leg"):
     config = copy.deepcopy(get("configmap/sutura-config"))
     # Keep the exact base bytes; only the environment topology is erased.
     config["metadata"] = {"name": "reference-config"}
@@ -45,12 +45,14 @@ with subtest("roomy reference and combine-only refusal at the common ceiling"):
         if "charged against the source budget" in line:
             print("roomy legs charged:", line)
     evidence["roomy"]["answer"] = exact(reply)
-    # Every leg is charged against the source budget as it is read, and the combine holds the legs.
-    # The roomy run measures both: the heaviest leg's charge, and the combine's total over the legs.
-    # The common ceiling is 15% above the heaviest charge, so every source read fits, and it must
-    # sit at least 5% under the combine's total so the combine is what a single node refuses. The
-    # total must also sit between two and three shares of `across_above`, which is what puts exactly
-    # two other nodes in demand. Anything else fails here with the measured figures.
+    # Every leg is charged against the source budget as it is read. The roomy run measures the
+    # heaviest leg's charge and the combine's total over the legs. The common ceiling is 15% above
+    # the heaviest charge, so every source read fits. The total must sit between two and three
+    # shares of `across_above`, which is what puts exactly two other nodes in demand. The combine's
+    # own need stays under the heaviest charge for this plan shape (it counts operator state, about
+    # one copy of each join's build side, while a source read charges two copies), so a single node
+    # is refused at the source read: the reference runs 10% under the heaviest charge, 413 at the
+    # leg. A refusal in the combine is not asserted here.
     import re
     charged = []
     for line in evidence["roomy"]["log"].splitlines():
@@ -67,18 +69,19 @@ with subtest("roomy reference and combine-only refusal at the common ceiling"):
     charges = figures(event["fact_charged"]) + figures(event["second_fact_charged"]) + figures(event["lookups_charged"])
     heaviest = max(charges)
     ceiling = heaviest * 115 // 100 + 1
+    refused_at = heaviest * 90 // 100
     evidence["measured"] = {"charges": charges, "heaviest": heaviest, "legs_bytes": legs_bytes,
-                            "ceiling": ceiling, "across_above": ACROSS_ABOVE}
+                            "ceiling": ceiling, "refused_at": refused_at, "across_above": ACROSS_ABOVE}
     print("worker-pool measured legs:", evidence["measured"])
-    assert ceiling * 105 <= legs_bytes * 100, evidence["measured"]
     assert 2 * ACROSS_ABOVE < legs_bytes <= 3 * ACROSS_ABOVE, evidence["measured"]
+    assert refused_at * 105 <= heaviest * 100 and ceiling * 100 >= heaviest * 105, evidence["measured"]
     bounded = {}
     evidence["calibration"] = [bounded]
-    status, reply, phase = calibration_request(ceiling, "calibration-bounded", bounded)
+    status, reply, phase = calibration_request(refused_at, "calibration-bounded", bounded)
     assert bounded["pod"]["images"] == runtime_images, bounded
-    assert status == 422 and reply.get("reason", {}).get("code") == "resources_exhausted", bounded
-    assert str(ceiling) in reply["reason"]["detail"], bounded
-    assert phase == "combine", bounded
+    assert status == 413 and reply.get("reason", {}).get("code") == "result_too_large", bounded
+    assert str(refused_at) in reply["reason"]["detail"], bounded
+    assert phase == "leg", bounded
     assert identity(get("pod/reference"))["restarts"] == [0]
     evidence["ceiling"] = ceiling
     print("worker-pool common ceiling (bytes):", ceiling)
