@@ -3143,6 +3143,16 @@ catalog cannot carry is dropped, not a reason to refuse the whole load - a model
 drops every colliding dataset, and a relationship or metric naming a model that was itself
 dropped cascades rather than failing. <code>strict: true</code> reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.</p>
+<p><strong>Line endings in a description.</strong> A model, column or metric description keeps its text when it
+uses <code>\r\n</code> or a lone <code>\r</code>: each becomes one <code>\n</code>. The stored text differs from the source in those
+bytes, and in the leading and trailing whitespace the description rules always trim. Any other
+control character inside the text (a stray <code>U+0085</code>, for one; a leading or trailing <code>U+0085</code>,
+<code>U+000B</code> or <code>U+000C</code> is trimmed first) still drops that one description, counted as
+<code>invalid_description</code>, <code>invalid_column_description</code> or <code>invalid_metric_description</code>. Under
+<code>strict: true</code> that refuses the load for a model, bound column or metric description. A column
+description on a <code>metadata_only</code> model is dropped and counted in both modes. A <strong>dimension</strong>
+description inside a metric document is not folded: a <code>\r</code> there fails the whole document, and the
+metric is dropped as <code>invalid_metric</code>, or refuses the load under <code>strict: true</code>.</p>
 <p><strong>Which bound column names are admitted.</strong> A column name may hold a space, be digits-only, start with a
 digit, or hold a Unicode letter - <code>Zip Code</code>, <code>16630</code> and <code>1st_visit</code> all load. A column name is
 still dropped (counted as an unusable column, or refused under <code>strict: true</code>) when it holds a
