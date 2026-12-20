@@ -76,25 +76,6 @@ fn the_partition_count_is_capped_at_the_ready_workers_when_that_is_exactly_what_
 }
 
 #[test]
-fn one_worker_short_of_what_the_bound_needs_is_refused_not_split_short() {
-    // The same 500 rows and 125-row bound still need 4 partitions; only 3 workers are ready, and
-    // 500 rows split 3 ways (167 each, rounding up) is still over the bound.
-    let decision = decide(
-        EstimatedBytes::parse(2_000),
-        EstimatedRows::parse(500),
-        nz_u64(1_000),
-        nz_usize(125),
-        nz_usize(3),
-    );
-    let SplitDecision::Refused(refusal) = decision else {
-        panic!("expected a refusal: {decision:?}");
-    };
-    assert_eq!(refusal.rows(), EstimatedRows::parse(500));
-    assert_eq!(refusal.per_stream_bound(), nz_usize(125));
-    assert_eq!(refusal.ready_workers(), nz_usize(3));
-}
-
-#[test]
 fn a_zero_or_unknown_estimate_reads_whole() {
     // A source with no statistics yet (PostgreSQL's `reltuples = -1`, `relpages = 0`) is measured
     // as zero bytes and zero rows by its caller, which is at or under every threshold.
@@ -118,8 +99,8 @@ fn arithmetic_at_the_widest_values_does_not_panic() {
         nz_usize(1),
     );
     // u64::MAX rows at a bound of two need `2^63` partitions - far more than the one ready
-    // worker, so this is refused rather than claiming a partition count nothing could hold.
-    assert!(matches!(decision, SplitDecision::Refused(_)), "{decision:?}");
+    // worker, so this reads whole rather than claiming a partition count nothing could hold.
+    assert_eq!(decision, SplitDecision::Whole);
 
     let decision = decide(
         EstimatedBytes::parse(u64::MAX),

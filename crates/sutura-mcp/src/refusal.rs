@@ -265,16 +265,6 @@ fn result_too_large(bound: ResultBound) -> String {
              was NOT truncated to fit. Ask the deployment operator to add partition or reader capacity \
              or adjust configurable materialisation limits, or narrow the question. This is not the rendered answer size"
         ),
-        ResultBound::SplitCapacity {
-            estimated_rows,
-            per_stream_rows,
-            ready_readers,
-        } => format!(
-            "an estimated {estimated_rows} source rows cannot fit the available partition capacity: \
-             {ready_readers} ready readers with a per-stream limit of {per_stream_rows} rows. \
-             This is a planning estimate, not an observed stream overflow; the answer was NOT truncated to fit. Ask the deployment \
-             operator to add partition or reader capacity, or narrow the question; the estimate is not a limit"
-        ),
         // This deployment's own ceiling, and unlike `Volume` a figure it was told - so the
         // sentence names it rather than leaving an agent to guess how much to narrow by.
         ResultBound::Encoded { limit_bytes } => format!(

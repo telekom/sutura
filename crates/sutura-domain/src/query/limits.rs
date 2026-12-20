@@ -1,9 +1,6 @@
-//! Bounds behind a result refusal. Source streams, split capacity and final answers have
+//! Bounds behind a result refusal. Source streams and final answers have
 //! different units and scope; a known threshold is not the complete rejected result size.
 
-use core::num::NonZeroUsize;
-
-use crate::plan::SplitRefusal;
 use crate::warehouse::ResultLimit;
 
 /// Which bound refused the result. Both transports match this closed vocabulary exhaustively.
@@ -30,12 +27,6 @@ pub enum ResultBound {
     SourceRows { limit: usize },
     /// A source result crossed its materialisation budget, not its rendered response size.
     Materialization { limit_bytes: usize },
-    /// The estimate cannot fit the available partition capacity. No overflow was observed.
-    SplitCapacity {
-        estimated_rows: u64,
-        per_stream_rows: NonZeroUsize,
-        ready_readers: NonZeroUsize,
-    },
     /// The final answer's rendered-cell ceiling, measured after the row cap against
     /// [`ResponseByteLimit`]. This is neither source materialisation nor complete wire size.
     Encoded { limit_bytes: u64 },
@@ -48,16 +39,6 @@ impl From<ResultLimit> for ResultBound {
             ResultLimit::AnswerRows { limit } => Self::Rows { limit },
             ResultLimit::StreamRows { limit } => Self::SourceRows { limit },
             ResultLimit::MaterializationBytes { limit_bytes } => Self::Materialization { limit_bytes },
-        }
-    }
-}
-
-impl From<SplitRefusal> for ResultBound {
-    fn from(refusal: SplitRefusal) -> Self {
-        Self::SplitCapacity {
-            estimated_rows: refusal.rows().rows(),
-            per_stream_rows: refusal.per_stream_bound(),
-            ready_readers: refusal.ready_workers(),
         }
     }
 }
