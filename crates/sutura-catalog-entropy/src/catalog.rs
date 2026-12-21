@@ -543,8 +543,10 @@ impl EntropyCatalog {
 
     /// The metric names to hold, and every name a reached contract declares. A name declared by more
     /// than one contract, or by one that is withheld or has no query route, is held: no contract serves
-    /// it. A name two contracts declare in spellings that differ only in ASCII case is held too, as
-    /// they are one result label; one contract's own case twins are left to the consistency check.
+    /// it. Names are compared with ASCII case folded, so a bound contract's `Revenue` is held by a
+    /// withheld contract's `revenue`: the withheld contract still claims the name, and no other
+    /// contract serves a name that is claimed. Two bound contracts declaring case twins are held for
+    /// the same reason. One contract's own case twins are left to the consistency check.
     /// Every declared name is claimed against the semantic-model metrics, whatever became of the
     /// contract that wrote it.
     fn metric_claims(&self, plan: &Plan<'_>, withheld: &Withheld<'_>) -> MetricClaims {
