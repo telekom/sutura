@@ -109,6 +109,10 @@ drops every colliding dataset, and a relationship or metric naming a model that 
 dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.
 
+A metric named `period` is dropped as `invalid_metric`, or refuses the load under `strict: true`:
+every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
+another label for its own column.
+
 **Names and labels that collide.** The load checks the whole set of metrics at the end, so some
 refusals name a metric only there: a dimension named `period`, a dimension named like its own
 metric, a metric or dimension named like a table the metric's declaration names (its model, a

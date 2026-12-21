@@ -267,15 +267,21 @@ impl Exclusions {
             | Cause::DimensionShadowsMeasure { metric, .. }
             | Cause::TwoDimensionsOneLabel { metric, .. }
             | Cause::LabelShadowsTable { metric, .. }
+            | Cause::MetricLabelSpellsName { metric, .. }
             | Cause::CrossModelTermHasNoEmptyValue { metric, .. }
             | Cause::CrossModelTermDoesNotReaggregate { metric, .. }
             | Cause::AnchorOnCrossModelRatio { metric } => self.metrics.insert(metric.clone()),
-            Cause::MetricsOneLabel { metrics } => {
+            Cause::MetricsOneLabel { metrics } | Cause::MetricsOneName { metrics } => {
                 let mut added = false;
                 for metric in metrics {
                     added |= self.metrics.insert(metric.clone());
                 }
                 added
+            }
+            Cause::DimensionLabelsDisagree { first, second, .. } => {
+                let first = self.metrics.insert(first.clone());
+                let second = self.metrics.insert(second.clone());
+                first || second
             }
             Cause::DuplicateRelationship { relationship }
             | Cause::RelationshipFromUnknownModel { relationship, .. }
@@ -283,7 +289,17 @@ impl Exclusions {
             | Cause::RelationshipUnknownColumn { relationship, .. }
             | Cause::RelationshipComparisonContradicted { relationship, .. }
             | Cause::RelationshipObjectStoreModel { relationship, .. } => self.relationships.insert(relationship.clone()),
-            _ => false,
+            // Leave nothing out: a model or the byte bound, or a shared calendar, which no metric here
+            // declares. `Metric::new` raises `MetricShadowsTimeBucket`, so it reaches the compile step
+            // and never this assembly.
+            Cause::DuplicateModel { .. }
+            | Cause::UnknownPrimaryKeyColumn { .. }
+            | Cause::MetricShadowsTimeBucket { .. }
+            | Cause::DefinitionsTooLarge { .. }
+            | Cause::SharedCalendarNotReachable { .. }
+            | Cause::SharedCalendarsShareASource { .. }
+            | Cause::NoSharedCalendarOnSource { .. }
+            | Cause::SharedCalendarsDisagreeOnTimeType { .. } => false,
         }
     }
 }
@@ -870,3 +886,6 @@ impl SemanticCatalog for EntropyCatalog {
         self.last_status.lock().clone().unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+mod exclusions_tests;
