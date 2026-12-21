@@ -25,9 +25,14 @@
 //! through the SQL builder this workspace renders with**, which was measured rather than assumed
 //! against the pinned `polyglot-sql`: `SelectBuilder::from_expr` takes an expression, so the `FROM` side
 //! could carry an `AS`, but `left_join` and every other join method take a `&str` table name and
-//! `join_with_kind` is private - so the JOINED side cannot be aliased without hand-building a select
-//! expression with upwards of thirty fields, which `sutura_sql`'s renderer rules out at its own header
-//! for a reason. An alias on one side of a join and not the other is not a fix.
+//! `join_with_kind` is private - so the JOINED side cannot be aliased by the builder. An alias on one
+//! side of a join and not the other is not a fix.
+//!
+//! **A pass over the finished statement can alias a table, and one does, for another reason.**
+//! `sutura_sql::generate` reads a table through an internal alias when its name folds to a label the
+//! statement projects, on the `FROM` or the `JOIN` item alike. It does not alias two tables that
+//! share an identifier, so this refusal stands. Using that pass to answer such a question would be a
+//! new decision.
 //!
 //! So the decision is the other one, and it is made where the plan is built rather than where it is
 //! rendered: **a statement whose tables cannot be told apart is unrepresentable.** There is no
@@ -59,9 +64,9 @@
 //! crosses onto its data system and carries on joins further there. And two LEGS whose tables collide
 //! are not this defect:
 //! each leg is its own statement on its own data system, so nothing binds one identifier to two
-//! tables; what the combiner joins on is a label, and a label that shadowed a table is
-//! [`LabelShadowsTable`](crate::catalog::InconsistentDefinitions::LabelShadowsTable)'s refusal at
-//! load.
+//! tables; what the combiner joins on is a label, and a metric's or dimension's label that shadowed a
+//! table is [`LabelShadowsTable`](crate::catalog::InconsistentDefinitions::LabelShadowsTable)'s
+//! refusal at load. The time bucket's label is not: the generator aliases that table.
 
 use crate::model::{IdentifierCase, QualifiedTable, TableName};
 use crate::plan::PlanJoin;
