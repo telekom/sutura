@@ -191,6 +191,13 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   shipped packages' library and binaries with no dev-dependency feature on. `just validate` builds
   with every feature and does not see it, and the pass does not cover a crate that does not ship, or
   one reached only through a non-default feature.
+- **A table named `period` loads; a label spelling a table does not.** `LabelShadowsTable` holds a
+  metric's and a dimension's label against every table a statement reads, and no longer holds the
+  time-bucket label: the generator reads a table whose name folds to a projected label through an
+  internal alias (`generate/qualify.rs`). Cells read a table named `period` on every data system
+  that runs here, and `golden/period_table.rs` does it from a catalog document. **The limit:** no
+  run showed an engine that needed the alias, and none covers a metric or dimension label spelling a
+  table, so those stay refused. The variant keeps its name for them.
 - **The DataHub catalog adapter decides a whole metric, and now serves it behind a feature.**
   `sutura-catalog-datahub` provides `Structure`, `Descriptions` and `Relationships` unconditionally
   and declares the metric kinds as **declared-and-empty may-provide** kinds

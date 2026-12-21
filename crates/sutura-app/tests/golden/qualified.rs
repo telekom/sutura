@@ -428,7 +428,8 @@ fn the_plans_serialize_with_their_paths_as_text() {
 /// It is asserted at plan CONSTRUCTION and not on a rendered string, because that is where the fix
 /// is: `StatementTables::parse` is the only way to a `QueryPlan`, so there is no ambiguous plan for
 /// any dialect to render. `sutura_domain::plan::tables` carries why a refusal rather than distinct
-/// explicit aliases - the builder this workspace renders through cannot alias a joined table - and
+/// explicit aliases - the builder this workspace renders through cannot alias a joined table, and
+/// the pass that aliases a table a projected label shadows does not cover two same-named tables - and
 /// `golden/service.rs` is where the same collision is provoked through a catalog and a question,
 /// which is what makes the refusal a caller can see.
 #[test]

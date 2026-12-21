@@ -105,6 +105,10 @@ mod data_systems;
 mod table_alias;
 
 #[cfg(test)]
+#[path = "golden/period_table.rs"]
+mod period_table;
+
+#[cfg(test)]
 #[path = "golden/service.rs"]
 mod service;
 

@@ -1,9 +1,10 @@
 //! A source table named like the answer's `period` column, executed.
 //!
-//! `LabelShadowsTable` still refuses such a catalog at load, so each cell builds its plan by hand and
-//! runs it through the data system's own port: the same generator and the same adapter an answer
-//! takes. The table holds a column of its own named `period` too, read as the dimension `tier`, so a
-//! reference that resolved to the time bucket instead of the table would answer dates under `tier`.
+//! Each cell builds its plan by hand and runs it through the data system's own port: the same
+//! generator and the same adapter an answer takes. `period_table.rs` runs the same table from a
+//! catalog document. The table holds a column of its own named `period` too, read as the dimension
+//! `tier`, so a reference that resolved to the time bucket instead of the table would answer dates
+//! under `tier`.
 //!
 //! **Which engines read the aliased statement.** `DataFusion` builds a logical plan and renders no
 //! SQL, so its row is the reference the literal rows were written against, not a test of the alias.
