@@ -426,6 +426,9 @@ fn jobs_in(value: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
+mod comment_tests;
+
+#[cfg(test)]
 mod tests {
     use core::fmt::Write as _;
 

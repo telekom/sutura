@@ -145,3 +145,7 @@ fn the_release_verdict_covers_skipped_branch_fast_checks() {
     ]);
     assert!(ok, "{text}");
 }
+
+#[cfg(test)]
+#[path = "aggregate_shell/every_red.rs"]
+mod every_red;

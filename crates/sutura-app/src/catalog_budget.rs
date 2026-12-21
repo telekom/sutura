@@ -93,6 +93,23 @@ pub const MAX_CATALOG_LISTING_BYTES: usize = 128 * 1024;
 /// Entry costs include both MCP representations so transports page the same entries.
 pub const NAMES_INDEX_ENVELOPE_RESERVE: usize = 2048;
 
+/// The bytes `value` serialises to, counted as they are written and never held; 0 for one that does
+/// not serialise, which is what a listing's budget has always charged it.
+pub fn json_len(value: &impl serde::Serialize) -> usize {
+    struct Counting(usize);
+    impl std::io::Write for Counting {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counting = Counting(0);
+    serde_json::to_writer(&mut counting, value).map_or(0, |()| counting.0)
+}
+
 fn json_string_content_len(value: &str) -> usize {
     value
         .chars()
@@ -143,10 +160,9 @@ pub fn names_index_page<'a>(
         };
         structured + name.len() + table_text_len + 12
     };
-    let (model_page, models_next) = paged_names(candidates.into_iter(), model_after, None, budget, model_cost, |model| {
+    let (model_page, models_spent, models_next) = page(candidates.into_iter(), model_after, None, budget, model_cost, |model| {
         model.name().as_str()
     });
-    let models_spent = model_page.iter().map(model_cost).sum::<usize>();
     let metric_after = match &cursor {
         Some(NamesCursor::Metric(name)) => Some(name.as_str()),
         _ => None,
@@ -273,6 +289,25 @@ pub fn paged_names<T, N>(
 where
     N: AsRef<str>,
 {
+    let (included, _, cursor) = page(items, after, prefix, budget, cost, name_of);
+    (included, cursor)
+}
+
+/// A page, the bytes it was charged and the cursor to resume from.
+type Page<T> = (Vec<T>, usize, Option<String>);
+
+/// [`paged_names`]' page, cursor and the bytes the page was charged, each item's cost taken once.
+fn page<T, N>(
+    items: impl Iterator<Item = T>,
+    after: Option<&str>,
+    prefix: Option<&str>,
+    budget: usize,
+    cost: impl Fn(&T) -> usize,
+    name_of: impl Fn(&T) -> N,
+) -> Page<T>
+where
+    N: AsRef<str>,
+{
     let candidates = items
         .filter(|item| prefix.is_none_or(|prefix| name_of(item).as_ref().starts_with(prefix)))
         .filter(|item| after.is_none_or(|after| name_of(item).as_ref() > after));
@@ -282,12 +317,12 @@ where
         let size = cost(&item);
         if !included.is_empty() && used.saturating_add(size) > budget {
             let cursor = included.last().map(|item| name_of(item).as_ref().to_owned());
-            return (included, cursor);
+            return (included, used, cursor);
         }
         used = used.saturating_add(size);
         included.push(item);
     }
-    (included, None)
+    (included, used, None)
 }
 
 /// A `names: true` listing's single paging cursor - ONE sequential walk, models then metrics, never
@@ -516,3 +551,6 @@ mod tests {
         NamesCursor::parse("metric:not an identifier!!").unwrap_err();
     }
 }
+
+#[cfg(test)]
+mod names_pin;

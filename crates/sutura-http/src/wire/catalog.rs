@@ -10,7 +10,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use sutura_app::catalog_budget::{
-    MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, MalformedNamesCursor, fill_to_budget, omission_reserve,
+    MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, MalformedNamesCursor, fill_to_budget, json_len, omission_reserve,
 };
 use sutura_app::prompt::CatalogProse;
 use sutura_domain::catalog::{Lineage, Siblings};
@@ -303,7 +303,7 @@ impl CatalogBody {
                     .collect(),
             })
             .collect();
-        let metric_cost = |m: &MetricBody| serde_json::to_vec(m).map_or(0, |bytes| bytes.len()) + 1;
+        let metric_cost = |m: &MetricBody| json_len(m) + 1;
         let (metrics, omitted_metrics, omitted_metrics_more, claimed) = if metric.is_some() {
             (all_metrics, Vec::new(), 0, 0)
         } else {
@@ -312,12 +312,10 @@ impl CatalogBody {
             // comma separator; `metric_cost` below gets the same "+1" so the array as a whole can
             // never cost more than the sum of what `fill_to_budget` charged for it.
             let reserve = omission_reserve(&all_metrics, |m| {
-                serde_json::to_vec(&OmittedMetric {
+                json_len(&OmittedMetric {
                     metric: m.name.clone(),
                     model: m.model.clone(),
-                })
-                .map_or(0, |bytes| bytes.len())
-                    + 1
+                }) + 1
             });
             let remaining = MAX_CATALOG_LISTING_BYTES.saturating_sub(fixed_cost).saturating_sub(reserve);
             let (included, omitted_names, omitted_count) =
@@ -722,6 +720,8 @@ mod tests {
 
     use super::CatalogBody;
     use crate::testing::{column, description, source};
+
+    mod budget_pin;
 
     /// `count` metrics over one model, each described at `description_bytes` - large enough that a
     /// handful already dwarfs the shared catalog budget, small enough that `count` of them stays
