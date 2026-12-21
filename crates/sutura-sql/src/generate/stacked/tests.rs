@@ -63,6 +63,9 @@ fn arm(metric: &str, table: &str) -> QueryPlan {
     )
 }
 
+#[cfg(test)]
+mod table_alias;
+
 fn stacked() -> StackedPlan {
     StackedPlan::new(arm("revenue", "orders"), arm("refunds", "returns"), Vec::new())
         .expect("two arms on one source with one bucket and range stack")
