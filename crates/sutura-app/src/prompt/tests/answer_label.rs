@@ -85,8 +85,6 @@ fn a_labelled_entry_states_its_answer_column_and_an_unlabelled_one_does_not() {
 
 #[test]
 fn the_top_bullet_says_the_bucket_wins_only_where_an_entry_is_named_period() {
-    const NOTE: &str = "`by: period` ranks by the time bucket, also for the metric or dimension of that name.";
-    let flowed = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let named_period = prompt_of(vec![metric(
         MetricIdentity::from(metric_name("period")).answered_as(label("period_value")),
         Vec::new(),
@@ -98,4 +96,40 @@ fn the_top_bullet_says_the_bucket_wins_only_where_an_entry_is_named_period() {
     )]);
     assert!(other.contains("- Answered as `revenue_total`\n"), "{other}");
     assert!(!flowed(&other).contains(NOTE), "{other}");
+}
+
+fn plain(name: &str) -> Dimension {
+    Dimension::new(dimension_name(name), column("term"), None, None, Description::default())
+}
+
+const NOTE: &str = "`by: period` ranks by the time bucket, also for the metric or dimension of that name.";
+
+fn flowed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn a_dimension_named_period_alone_adds_the_top_sentence() {
+    let kind = plain("period").with_answer_label(label("period_kind"));
+    let text = prompt_of(vec![metric(MetricIdentity::from(metric_name("revenue")), vec![kind])]);
+    assert!(flowed(&text).contains(NOTE), "{text}");
+}
+
+#[test]
+fn a_metric_named_period_in_another_case_adds_the_top_sentence() {
+    let text = prompt_of(vec![metric(
+        MetricIdentity::from(metric_name("Period")).answered_as(label("period_value")),
+        Vec::new(),
+    )]);
+    assert!(flowed(&text).contains(NOTE), "{text}");
+}
+
+#[test]
+fn a_label_equal_to_the_name_says_nothing_and_one_differing_in_case_is_shown() {
+    let same = plain("region").with_answer_label(label("region"));
+    let cased = plain("zone").with_answer_label(label("Zone"));
+    let text = prompt_of(vec![metric(MetricIdentity::from(metric_name("revenue")), vec![same, cased])]);
+    assert!(text.contains("\n  - `region` - group by only"), "{text}");
+    assert!(text.contains("\n  - `zone` (answered as `Zone`) - group by only"), "{text}");
+    assert_eq!(text.matches("nswered as").count(), 1, "{text}");
 }

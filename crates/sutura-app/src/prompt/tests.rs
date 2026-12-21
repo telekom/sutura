@@ -4,12 +4,13 @@
 //! have names that appear nowhere in any prose, so a leak of one is detectable; and one description
 //! is written as an injection attempt, so the quoting can be asserted rather than described.
 
+#[cfg(test)]
+mod answer_label;
+
 // One case lives in its own file, and the split is mechanical rather than a seam somebody chose:
 // `cargo xtask max-lines` fails at a thousand lines under `crates/` and this file plus that case is
 // over it. What moved is the whole of the column-zero property, which is one decision and one
 // hostile fixture; the fixture itself stays here, because `definitions` above declares it.
-#[cfg(test)]
-mod answer_label;
 mod budget;
 mod column_zero;
 mod injection_corpus;

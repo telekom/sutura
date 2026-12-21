@@ -118,9 +118,10 @@ A cube measure takes no `answer_label:`, because its metric name is `<cube>_<mea
 
 The DataHub and Entropy catalogs have no such field yet.
 
-The prompt and the MCP catalog text say `answered as <label>` beside the name of an entry that has
-a label. The HTTP catalog body and the JSON half of the MCP result carry it as `answer_label`. An
-entry with no label, or a label equal to its name, shows nothing extra. In a question,
+The prompt and the MCP catalog text say `answered as <label>` for an entry whose label differs from
+its name. The prompt puts it on its own `Answered as` line under a metric and in parentheses after a
+dimension name. The HTTP catalog body and the JSON half of the MCP result carry it as
+`answer_label`. An entry with no label, or a label equal to its name, shows nothing extra. In a question,
 `top: {by: period}` ranks by the time bucket, also when a metric is named `period`. The prompt says
 so when a metric or dimension has that name.
 

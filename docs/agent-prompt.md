@@ -71,10 +71,11 @@ would leave the document internally inconsistent: it would say "there is no way 
 advertise `run_sql`. That is worse than either sentence alone.
 
 **No measure expression.** Of what a metric *is*, the document renders what `GET /v1/catalog`
-renders, and no further field. A caller needs a metric's name, prose, grains, dimensions,
-permitted values and, where an entry has one, its answer label to ask a valid question. It needs no
-column name for that, and a column name in an agent's context is a name the agent will eventually
-try to use. By default no model,
+renders, and no further field. A caller needs a metric's name, prose, grains, dimensions and
+permitted values to ask a valid question. Where an entry's answer label differs from its name, it
+also needs that label to read the answer column. It needs no physical column name for a question,
+and a physical column name in an agent's context is a name the agent will eventually try to use. By
+default no model,
 table or column name reaches the output. An operator can enable
 `prompt.list_physical_schema` to list descriptive model, table and column metadata. That listing
 does not make a physical name queryable, and it does not certify a metric.

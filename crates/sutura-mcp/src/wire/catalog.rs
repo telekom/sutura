@@ -446,7 +446,7 @@ impl CatalogContent {
             .map(|m| MetricContent {
                 name: String::from(m.name().as_str()),
                 model: String::from(m.model().as_str()),
-                answer_label: m.renamed_answer_label().map(String::from),
+                answer_label: m.renamed_answer_label().map(|label| String::from(label.as_str())),
                 description: Carried::under(prose, m.description()),
                 grains: {
                     let mut grains: Vec<Grain> = m.grains().iter().copied().collect();
@@ -460,7 +460,7 @@ impl CatalogContent {
                     .values()
                     .map(|dimension| DimensionContent {
                         name: String::from(dimension.name().as_str()),
-                        answer_label: dimension.renamed_answer_label().map(String::from),
+                        answer_label: dimension.renamed_answer_label().map(|label| String::from(label.as_str())),
                         description: Carried::under(prose, dimension.description()),
                         filterable: dimension.is_filterable(),
                         allowed_values: dimension

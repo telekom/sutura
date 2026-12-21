@@ -1,6 +1,7 @@
 //! The bounds section: the numbers a question is held to, quoted from where they are enforced.
 
 use sutura_domain::catalog::TIME_BUCKET_LABEL;
+use sutura_domain::model::IdentifierCase;
 use sutura_domain::pinned::view::ScopedView;
 use sutura_domain::plan::{Ceilings, MAX_ROWS};
 use sutura_domain::query::{MAX_DIMENSIONS, MAX_FILTERS, MAX_RANGE_DAYS};
@@ -22,10 +23,12 @@ pub(super) fn bounds(ceilings: Ceilings, view: &ScopedView<'_>) -> String {
         rows => format!(" A question spanning two data systems is held to {rows} rows instead."),
     };
     // Said only where the catalog has an entry named like the bucket, so every other prompt keeps its
-    // bytes. `Query::top` reads `by: period` as the bucket whatever the catalog defines.
-    let bucket_is_a_name = view.metrics().any(|metric| {
-        metric.name().as_str() == TIME_BUCKET_LABEL || metric.dimensions().keys().any(|name| name.as_str() == TIME_BUCKET_LABEL)
-    });
+    // bytes. `Query::top` reads `by: period` as the bucket whatever the catalog defines. Folded under
+    // the load rules' own case rule, so a name like `Period` counts too.
+    let like_bucket = |name: &str| IdentifierCase::COARSEST.names_one_thing(name, TIME_BUCKET_LABEL);
+    let bucket_is_a_name = view
+        .metrics()
+        .any(|metric| like_bucket(metric.name().as_str()) || metric.dimensions().keys().any(|name| like_bucket(name.as_str())));
     let bucket_note = if bucket_is_a_name {
         format!(" `by: {TIME_BUCKET_LABEL}` ranks by the time bucket, also for the metric or dimension of that name.")
     } else {
