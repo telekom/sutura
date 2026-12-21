@@ -93,11 +93,11 @@ impl RemoteLegOutcome {
 
 /// What a result column is called, as it travels: an internal label or a dimension's answer label.
 ///
-/// There is no `Deserialize` on [`ResultLabel`], by design, so the wire holds the two things a leg's
+/// There is no `Deserialize` on [`super::ResultLabel`], by design, so the wire holds the two things a leg's
 /// column can be called and the receiver builds the label from the one it parsed. The dimension's
 /// answer label is its name when it declares no label, and shares the name's grammar. The receiver
 /// reads it as a label, against the dimensions it declares on that column, and builds the
-/// [`ResultLabel`] from the entry it found.
+/// [`super::ResultLabel`] from the entry it found.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum WireLabel {
