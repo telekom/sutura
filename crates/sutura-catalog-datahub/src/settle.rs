@@ -12,7 +12,7 @@ use crate::document::Snapshot;
 use crate::report::{ElementPath, Skip};
 use crate::{AspectReader, Assembly, DataHubCatalog, DataHubError};
 
-/// The most times one load is assembled: the first, and one more for each refusal that names a metric.
+/// The most times one load is assembled: the first, and one more for each such refusal.
 pub(crate) const MAX_ASSEMBLIES: usize = 32;
 
 /// Assembles, and while the consistency check refuses with a collision between metric names or
