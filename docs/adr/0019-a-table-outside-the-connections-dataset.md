@@ -134,12 +134,11 @@ The engine and the two binaries that link it refuse the same thing independently
 **No explicit table alias is emitted, except for a table a projected label shadows and a Foundry
 object, and that is a declaration rather than an oversight.** A column is qualified by the table's
 bare name, and `FROM a.b.c` gives the reference an implicit alias of `c` in every target that
-renders a path. Only the `BigQuery` cells run a generated statement over a qualified path. Saying so
-explicitly with `AS "c"` would be better, and it is not reachable through the fluent builder this
-repository uses deliberately: `left_join` takes a `&str` and the aliasing constructor is private, so
-it would mean hand-building the AST. The implicit alias is what holds, the live run is what measures
-it on the target where a misquoted identifier is not a syntax error, and
-`sutura_sql::generate::table_path` carries this paragraph beside the code.
+renders a path. Saying so explicitly with `AS "c"` would be better, and it is not reachable through
+the fluent builder this repository uses deliberately: `left_join` takes a `&str` and the aliasing
+constructor is private, so it would mean hand-building the AST. The implicit alias is what holds,
+the live run is what measures it on the target where a misquoted identifier is not a syntax error,
+and `sutura_sql::generate::table_path` carries this paragraph beside the code.
 
 **The two exceptions are made after the statement is built**, by a pass over the finished tree in
 `sutura_sql::generate`. A table whose name folds to a label the statement projects is read through an
@@ -227,16 +226,15 @@ name and now names those cases only.
 ## Decision 5 - two tables whose paths end in one name are refused, not aliased around
 
 Decision 1 says a column is qualified by the **last** part of a path, because `FROM a.b.orders`
-gives the reference an implicit alias of `orders` in every target that renders a path (only the
-`BigQuery` cells run a generated statement over a qualified path). What Decision 1 did not say is
-what happens when two of the tables in one statement end their paths the same way, and a review reproduced it by changing one fixture: a
-fact table at `analytics-prod.sales.orders` joined to a dimension table at
-`reference-data.crm.orders` rendered an `ON` clause reading `orders.customer_id = orders.id` - one
-table compared with itself - with every projected column qualified by an identifier naming two
-tables. A real DuckDB 1.5.5 answers that statement `Binder Error: Ambiguous reference to table
-"orders"`; a target that binds it to one side instead returns a number under a certified metric
-name. Same-name tables across datasets are the estate shape this record exists for, so it is
-reachable rather than exotic.
+gives the reference an implicit alias of `orders` in every target that renders a path. What Decision
+1 did not say is what happens when two of the tables in one statement end their paths the same way,
+and a review reproduced it by changing one fixture: a fact table at `analytics-prod.sales.orders`
+joined to a dimension table at `reference-data.crm.orders` rendered an `ON` clause reading
+`orders.customer_id = orders.id` - one table compared with itself - with every projected column
+qualified by an identifier naming two tables. A real DuckDB 1.5.5 answers that statement `Binder
+Error: Ambiguous reference to table "orders"`; a target that binds it to one side instead returns a
+number under a certified metric name. Same-name tables across datasets are the estate shape this
+record exists for, so it is reachable rather than exotic.
 
 **Distinct explicit aliases are the fix that keeps the question answerable, and they are not reachable
 through the builder this workspace renders with.** Measured against `polyglot-sql` 0.9.2:

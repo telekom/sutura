@@ -26,7 +26,7 @@
 //!
 //! **What did not.** No engine where the alias was NEEDED has been shown red without it. Only
 //! `DuckDB` was run with this pass off, and its cell stays green, because `DuckDB` resolves the
-//! bare name. Foundry's aliased text is never executed. No data-system run covers a table whose
+//! bare name. Foundry's aliased text is never executed. No data-system cell covers a table whose
 //! name equals a metric's or a dimension's label, or the Oracle compound key probe. No cell here
 //! renders a leg, a page, a bucket or a flashback statement over a shadowed table; they reach
 //! this pass through `named_objects_with` by reading the code. The one stacked alias test
