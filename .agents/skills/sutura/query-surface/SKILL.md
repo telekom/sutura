@@ -174,6 +174,15 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   that executes it. **The engine executing a leg does not narrow this**, and the reason is the same
   fact read the other way: that path builds a logical plan and renders nothing, so there is still no
   statement for an authored expression to be part of.
+- **Answer labels load and nothing sets one** (`docs/adr/20261221055826-answer-labels.md`). A metric
+  or a dimension may carry an `AnswerLabel`, and `Metric::new` and `Definitions::assemble` hold the
+  rules on the effective label. But no catalog adapter or document field produces a label, and the
+  planner and the SQL generator still project the NAME, so a label changes no answer column. **The
+  ordering constraint:** no producer may land before the generator reads the effective label, or a
+  label would be accepted at load and ignored in the answer. What holds it is the `check-guidance`
+  absence entry "no production code sets an answer label", which fails on a production call of
+  `.with_answer_label(` or `.answered_as(`. **The limit:** it matches that method-call spelling in
+  `crates/*/src`, so a call written as a path is not seen.
 - **The DataHub catalog adapter decides a whole metric, and now serves it behind a feature.**
   `sutura-catalog-datahub` provides `Structure`, `Descriptions` and `Relationships` unconditionally
   and declares the metric kinds as **declared-and-empty may-provide** kinds

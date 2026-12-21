@@ -822,16 +822,6 @@ fn a_dimension_naming_a_column_the_joined_model_does_not_have_is_refused() {
     );
 }
 
-#[cfg(test)]
-mod answer_label_definitions;
-#[cfg(test)]
-mod answer_label_digest;
-#[cfg(test)]
-mod answer_label_metric;
-#[cfg(test)]
-mod answer_label_parse;
-#[cfg(test)]
-mod answer_label_support;
 mod chain;
 mod column_metadata;
 mod comparison;

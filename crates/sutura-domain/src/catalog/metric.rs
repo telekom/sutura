@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::labels;
-use super::{Anchor, Audience, Description, Dimension, InconsistentDefinitions, Metric, SharedCalendars};
+use super::{Anchor, AnswerLabel, Audience, Description, Dimension, InconsistentDefinitions, Metric, SharedCalendars};
 use crate::definitions::{DefinitionDigest, NotDigestible};
 use crate::expression::Computation;
 use crate::measure::{Measure, RequiredFilter};
-use crate::model::{AnswerLabel, ColumnName, DimensionName, Grain, MetricName, ModelName};
+use crate::model::{ColumnName, DimensionName, Grain, MetricName, ModelName};
 use crate::pinned::MetricDigest;
 
 /// A metric's name, and the label it is projected under when that is not the name.
@@ -13,7 +13,7 @@ use crate::pinned::MetricDigest;
 /// A bare [`MetricName`] converts into one with no label, so [`Metric::new`] keeps its call sites.
 /// A parameter rather than a builder on the metric, because a metric named like the time bucket
 /// loads only when it carries a label, and the refusal is made before a builder could run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct MetricIdentity {
     name: MetricName,
     answer_label: Option<AnswerLabel>,

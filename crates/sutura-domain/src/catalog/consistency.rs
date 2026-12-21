@@ -192,14 +192,14 @@ pub enum InconsistentDefinitions {
         limit: usize,
     },
     #[error(
-        "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under"
+        "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under; declare an answer label to keep the name"
     )]
     DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
-    #[error(
-        "dimension {dimension} of metric {metric} has the metric's own name, which is the label the measure is projected under"
-    )]
+    /// A dimension answered under the measure's label, or named like the label of a labelled measure.
+    #[error("dimension {dimension} of metric {metric} collides with the label the measure is projected under")]
     DimensionShadowsMeasure { metric: MetricName, dimension: DimensionName },
-    /// Two dimensions of one metric whose labels fold together.
+    /// Two dimensions of one metric that cannot be told apart in a question and its answer: their
+    /// names fold together, their answer labels do, or the label of one spells the name of the other.
     ///
     /// **The pair the two variants above could not see**: a dimension was folded against the time
     /// bucket and against the measure, and every label was folded against every table, while two
@@ -208,15 +208,19 @@ pub enum InconsistentDefinitions {
     /// Raised by [`Metric::new`], which is where the measured cost of a folded pair and the argument
     /// for asking before the keying both live. `first` and `second` are in the order the document
     /// declared them, which is what makes the message tell an author which of the two to rename.
-    /// Both are the DECLARED spellings and neither is normalised: the folded form is what collided,
-    /// and the unfolded ones are what is written in the file.
-    #[error("metric {metric} declares dimensions {first} and {second}, which are one label once case is folded")]
+    /// Both are the DECLARED names and neither is normalised: the unfolded ones are what is written
+    /// in the file.
+    #[error(
+        "metric {metric} declares dimensions {first} and {second}, which are one name or one answer label once case is folded"
+    )]
     TwoDimensionsOneLabel {
         metric: MetricName,
         first: DimensionName,
         second: DimensionName,
     },
-    #[error("metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under")]
+    #[error(
+        "metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under; declare an answer label to keep the name"
+    )]
     MetricShadowsTimeBucket { metric: MetricName },
     /// One dimension name answered under two labels by two metrics, so a question over both
     /// projects it as two columns and plans stacked on them refuse at query time for a key the
@@ -232,22 +236,34 @@ pub enum InconsistentDefinitions {
         first: MetricName,
         second: MetricName,
     },
-    /// Metrics whose names fold together, so a question that asks for two of them projects two
-    /// measure columns under one label.
+    /// Metrics answered under labels that fold together, so a question that asks for two of them
+    /// projects two measure columns under one label.
     ///
     /// Raised by [`Definitions::assemble`], because no one metric can see the others. `metrics` is
-    /// the whole group that shares one ASCII-lowercase name, in name order and at least two long, so
-    /// a caller that drops the group drops every twin. The comparison is the lowercase of each name,
-    /// which is [`IdentifierCase::COARSEST`]'s identity for the identifier text a name parses to.
+    /// the whole group that shares one ASCII-lowercase effective label - the declared answer label,
+    /// else the name - in name order and at least two long, so a caller that drops the group drops
+    /// every twin. The comparison is the lowercase of each label, which is
+    /// [`IdentifierCase::COARSEST`]'s identity for the identifier text a label parses to.
     /// **The limit:** the measured wrong number is [`Self::TwoDimensionsOneLabel`]'s, on one `DuckDB`
     /// projection of two folded dimension labels. What each target does with folded measure labels
     /// was not run, so a group is refused for every target rather than for one seen to misbehave.
     /// Spellings are not normalised.
     #[error(
-        "metrics {} are one label once case is folded",
+        "metrics {} are answered under one label once case is folded",
         .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
     )]
     MetricsOneLabel { metrics: Vec<MetricName> },
+    /// Metrics whose names fold together, although their answer labels do not.
+    ///
+    /// A question that asks for both is refused at query time, because a metric is asked for by its
+    /// name, so the catalog that holds both is refused here. Checked after [`Self::MetricsOneLabel`],
+    /// so a catalog that declares no label reports that variant, as it always did. `metrics` is the
+    /// whole group, in name order and at least two long.
+    #[error(
+        "metrics {} are one name once case is folded, so no question can ask for both",
+        .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
+    )]
+    MetricsOneName { metrics: Vec<MetricName> },
     /// A label this metric projects is spelled the same as a table its statement reads.
     ///
     /// **This one is a wrong-answer report rather than a hypothetical, and it was found by a live

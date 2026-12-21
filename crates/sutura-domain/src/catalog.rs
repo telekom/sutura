@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // the assembled `Definitions` they gate, and this file holds the declarations. The names stay where
 // they were - a caller still writes `sutura_domain::catalog::DimensionValue` - because the module is
 // the unit of API and the files are not.
+mod answer_label;
 mod audience;
 mod authored;
 mod bigquery_database_id;
@@ -77,6 +78,7 @@ pub use view_facets::{
     ViewFacets,
 };
 
+pub use answer_label::{AnswerLabel, InvalidAnswerLabel};
 pub use audience::{Audience, AudienceGrant, GrantedAudiences, InvalidAudienceGrant};
 pub use authored::{
     AnchorValue, ColumnType, Description, DimensionValue, InvalidColumnType, InvalidDescription, InvalidDimensionValue,
@@ -99,7 +101,7 @@ use crate::calendar::TimeRange;
 use crate::expression::Computation;
 use crate::measure::RequiredFilter;
 use crate::model::{
-    AnswerLabel, ColumnName, DimensionName, Grain, MetricName, ModelName, ModelTable, RelationshipName, SourceName, TableName,
+    ColumnName, DimensionName, Grain, MetricName, ModelName, ModelTable, RelationshipName, SourceName, TableName,
 };
 
 /// The label a generated projection gives the truncated time column.
@@ -663,9 +665,10 @@ impl Dimension {
         }
     }
 
-    /// The same dimension, answered under `label` while still asked for by its name. What stops two
-    /// entries of one answer sharing a label is checked by [`Metric::new`] and
-    /// [`Definitions::assemble`], which see the neighbours.
+    /// The same dimension, answered under `label` while still asked for by its name.
+    ///
+    /// No production code sets an answer label. [`Metric::new`] and [`Definitions::assemble`]
+    /// refuse a label that collides with a neighbour, because only they see the neighbours.
     #[must_use]
     pub fn with_answer_label(mut self, label: AnswerLabel) -> Self {
         self.answer_label = Some(label);

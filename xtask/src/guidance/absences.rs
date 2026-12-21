@@ -202,6 +202,29 @@ const ABSENCES: &[Absence] = &[
         ],
     },
     Absence {
+        // `#2297`. The load rules accept a labelled entry while the planner and the SQL generator
+        // still project the name, so a producer landing first would be accepted at load and ignored
+        // in the answer. The dotted spelling skips the declarations, which read `fn answered_as(`.
+        name: "no production code sets an answer label",
+        claimed: &["No production code sets an answer label"],
+        stated_in: &[
+            "crates/sutura-domain/src/catalog.rs",
+            "docs/adr/20261221055826-answer-labels.md",
+        ],
+        refuted_by: &[
+            Sighting {
+                over: &["crates/*/src/**/*.rs"],
+                holds: ".with_answer_label(",
+                means: "something sets a dimension's answer label before the generator reads the effective label",
+            },
+            Sighting {
+                over: &["crates/*/src/**/*.rs"],
+                holds: ".answered_as(",
+                means: "something sets a metric's answer label before the generator reads the effective label",
+            },
+        ],
+    },
+    Absence {
         // `#370` row E, third item. `docs/adr/0015` specifies the gauge's absence, and an operator
         // is told not to alert on the reading - so a consumer landing without the record moving is
         // the instruction going stale.

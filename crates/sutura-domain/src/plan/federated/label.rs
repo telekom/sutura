@@ -87,17 +87,18 @@ pub fn labels(federation: &Federation) -> Vec<InternalLabel> {
 /// **The other half of the namespace is held elsewhere, and this is the whole of it in one place.**
 /// The labels a result carries besides these are public: the answer's dimension labels, the time
 /// bucket's [`TIME_BUCKET_LABEL`](crate::catalog::TIME_BUCKET_LABEL) and the measure's metric name.
-/// A dimension or metric may declare an [`AnswerLabel`](crate::model::AnswerLabel) to be projected
+/// A dimension or metric may declare an [`AnswerLabel`](crate::catalog::AnswerLabel) to be projected
 /// under instead of its name, and every rule below compares that effective label; no constructor of
 /// [`ResultLabel`](crate::plan::ResultLabel) takes one yet, so no plan carries one.
 /// Those are held against each other at load by
 /// [`Definitions::assemble`](crate::catalog::Definitions::assemble) -
-/// `DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `MetricsOneLabel`, `DimensionLabelsDisagree`
-/// and `LabelShadowsTable` (and `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket`, raised by
-/// [`Metric::new`](crate::catalog::Metric::new)), each case-folded to the coarsest dialect rule. So a public
-/// label collides with another public label at load, and cannot collide with an internal one at all. **The limit:**
-/// nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
-/// is the property the test asserts, and the thing to re-establish if this spelling ever changes.
+/// `DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `MetricsOneLabel`, `MetricsOneName`,
+/// `DimensionLabelsDisagree` and `LabelShadowsTable` (and `TwoDimensionsOneLabel` and
+/// `MetricShadowsTimeBucket`, raised by [`Metric::new`](crate::catalog::Metric::new)), each
+/// case-folded to the coarsest dialect rule. So a public label collides with another public label at
+/// load, and cannot collide with an internal one at all. **The limit:** nothing compares the two
+/// halves, because a leading digit makes the comparison unnecessary - which is the property the test
+/// asserts, and the thing to re-establish if this spelling ever changes.
 ///
 /// **Both halves are now held by a type, and that is `telekom/sutura#337`.** This half is
 /// [`InternalLabel`]; the public half is [`ResultLabel`](crate::plan::ResultLabel), whose only
