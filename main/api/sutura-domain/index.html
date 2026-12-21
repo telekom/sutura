@@ -11747,9 +11747,13 @@ exotic.</p>
 through the SQL builder this workspace renders with</strong>, which was measured rather than assumed
 against the pinned <code>polyglot-sql</code>: <code>SelectBuilder::from_expr</code> takes an expression, so the <code>FROM</code> side
 could carry an <code>AS</code>, but <code>left_join</code> and every other join method take a <code>&amp;str</code> table name and
-<code>join_with_kind</code> is private - so the JOINED side cannot be aliased without hand-building a select
-expression with upwards of thirty fields, which <code>sutura_sql</code>'s renderer rules out at its own header
-for a reason. An alias on one side of a join and not the other is not a fix.</p>
+<code>join_with_kind</code> is private - so the JOINED side cannot be aliased by the builder. An alias on one
+side of a join and not the other is not a fix.</p>
+<p><strong>A pass over the finished statement can alias a table, and one does, for another reason.</strong>
+<code>sutura_sql::generate</code> reads a table through an internal alias when its name folds to a label the
+statement projects, on the <code>FROM</code> or the <code>JOIN</code> item alike. It does not alias two tables that
+share an identifier, so this refusal stands. Using that pass to answer such a question would be a
+new decision.</p>
 <p>So the decision is the other one, and it is made where the plan is built rather than where it is
 rendered: <strong>a statement whose tables cannot be told apart is unrepresentable.</strong> There is no
 <code>QueryPlan</code> and no <code>LegPlan::Fact</code> holding
@@ -11777,9 +11781,9 @@ keeping from this.</strong></p>
 crosses onto its data system and carries on joins further there. And two LEGS whose tables collide
 are not this defect:
 each leg is its own statement on its own data system, so nothing binds one identifier to two
-tables; what the combiner joins on is a label, and a label that shadowed a table is
-<code>LabelShadowsTable</code>'s refusal at
-load.</p>
+tables; what the combiner joins on is a label, and a metric's or dimension's label that shadowed a
+table is <code>LabelShadowsTable</code>'s
+refusal at load. The time bucket's label is not: the generator aliases that table.</p>
 <h4 id="enum-ambiguoustables"><code>enum AmbiguousTables</code><a class="headerlink" href="#enum-ambiguoustables" title="Permanent link">&para;</a></h4>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-674-1"><a id="__codelineno-674-1" name="__codelineno-674-1" href="#__codelineno-674-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">AmbiguousTables</span>
 </span></code></pre></div>
