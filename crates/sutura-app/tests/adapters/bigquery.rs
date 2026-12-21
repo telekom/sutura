@@ -31,9 +31,10 @@ pub(crate) const BIGQUERY_TABLES: [DatasetTable; 7] = [
 
 /// `BigQuery`: cloud-only, so its venue is the dataset the `bigquery-conformance` CI job loads
 /// [`BIGQUERY_TABLES`] into before this axis runs. Every cell READS those tables and none writes, so
-/// an open over any other table is refused rather than loaded. Each CI run adds its GitHub run id to
-/// the physical table names, which lets merge-group jobs share one dataset without replacing each
-/// other's fixtures. It executes as the job's one CI identity under the matrix's `shared-service-user`
+/// an open over any other table is refused rather than loaded - except `golden/table_alias.rs`, which
+/// loads two tables of its own under fixed names and never opens through here. Each CI run adds its
+/// GitHub run id to the physical table names, which lets merge-group jobs share one dataset without
+/// replacing each other's fixtures. It executes as the job's one CI identity under the matrix's `shared-service-user`
 /// posture, so it says nothing about impersonation.
 impl DataSystemUnderTest for BigQueryWarehouse<AdbcBigQuery> {
     const NAME: &'static str = "bigquery";

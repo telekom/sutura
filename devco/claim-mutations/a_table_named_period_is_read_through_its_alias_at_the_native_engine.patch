@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-sql/src/generate/qualify.rs b/crates/sutura-sql/src/generate/qualify.rs
+index 54a80ed55..3eb33efb8 100644
+--- a/crates/sutura-sql/src/generate/qualify.rs
++++ b/crates/sutura-sql/src/generate/qualify.rs
+@@ -56,7 +56,7 @@ pub(super) fn apart_from_labels(ast: Expression, dialect: Dialect) -> Result<Exp
+                 Expression::Table(table)
+             }
+             Expression::Column(mut column) => {
+-                if let Some(internal) = column.table.as_ref().and_then(|table| aliases.get(table.name.as_str())) {
++                if let Some(internal) = column.table.as_ref().and_then(|table| aliases.get(table.name.as_str()).filter(|_| false)) {
+                     column.table = Some(Identifier::quoted(internal.as_str()));
+                 }
+                 Expression::Column(column)
