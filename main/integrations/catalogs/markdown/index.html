@@ -2946,7 +2946,7 @@ folded, except where a rule says exact. An entry with no label answers under its
 may share a label.</p>
 <p>A cube measure takes no <code>answer_label:</code>, because its metric name is <code>&lt;cube&gt;_&lt;measure&gt;</code> and never
 <code>period</code>. A cube dimension takes one, and every measure of the cube answers under it.</p>
-<p>The DataHub and Entropy catalogs have no such field yet.</p>
+<p>An Entropy semantic-model metric takes <code>answer_label</code> in its vendor extension (see the <a href="../entropy/">Entropy page</a>). DataHub has no such field.</p>
 <p>The text that sutura serves to an agent (the prompt, the HTTP catalog body and the MCP catalog
 text) shows names only, so it does not yet say which column an entry answers under. In a question,
 <code>top: {by: period}</code> ranks by the time bucket, also when a metric is named <code>period</code>.</p>

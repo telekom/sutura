@@ -3143,6 +3143,12 @@ catalog cannot carry is dropped, not a reason to refuse the whole load - a model
 drops every colliding dataset, and a relationship or metric naming a model that was itself
 dropped cascades rather than failing. <code>strict: true</code> reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.</p>
+<p>A metric named <code>period</code> is dropped as <code>invalid_metric</code>, or refuses the load under <code>strict: true</code>:
+every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
+another label for its own column.</p>
+<p>A DataHub dimension named <code>period</code> is refused by <code>Definitions::assemble</code> as <code>DimensionShadowsTimeBucket</code>.
+DataHub maps that to <code>DataHubError::Inconsistent</code> in both modes, so it refuses the load. The fix is
+tracked separately.</p>
 <p><strong>Line endings in a description.</strong> A model, column or metric description keeps its text when it
 uses <code>\r\n</code> or a lone <code>\r</code>: each becomes one <code>\n</code>. The stored text differs from the source in those
 bytes, and in the leading and trailing whitespace the description rules always trim. Any other

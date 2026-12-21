@@ -1074,6 +1074,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Ossie semantic models">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#answer-label" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Answer label
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2781,6 +2798,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Ossie semantic models">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#answer-label" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Answer label
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2895,14 +2929,59 @@ Entropy Data Open Data Product Standard (ODPS v1) output ports may refer to an O
 <p>A metric is read only when its <code>OSSIE_SQL_2026</code> expression is one aggregate over one dataset field: <code>SUM</code>, <code>AVG</code>, <code>MIN</code>, <code>MAX</code>, <code>COUNT</code>, <code>COUNT_DISTINCT(ds.field)</code> or <code>COUNT(DISTINCT ds.field)</code>. Its vendor extension must name a time field in <code>time[0]</code> on the same dataset, because a certified metric needs a time column. <code>grains</code> in that extension picks the grains; without it every calendar grain (day to year) is offered. Dataset fields other than the aggregated and time columns are not exposed as dimensions.</p>
 <p>A dataset resolves to a loaded model by its <code>data_contract</code> and <code>schema</code>. Each field read must be exactly one column of that schema, written as its physical name (<code>physicalName</code>, else the name). Anything else is refused and counted in the catalog load status, one count per reason: nested calls, arithmetic, filters, <code>*</code>, a missing time field, an unknown dataset or field, a field name a dataset declares twice (<code>ossie_metric_repeated_field</code>), or a field that is an expression. A model with any dataset that does not resolve to a loaded, bound model is skipped whole and counted, which is how the marketplace's own built-in analytics model is handled. A metric name that a contract metric already uses is skipped and the contract metric wins; a name two semantic models both define is skipped for both (<code>ossie_metric_collision</code>). A malformed semantic model is skipped and counted (<code>ossie_document</code>). A semantic-model list that advertises a next page, which the reader does not follow, refuses the load.</p>
 <p>The free-text <code>formula</code> on a native concept is metadata only. sutura does not read it and no metric is built from it.</p>
+<h3 id="answer-label">Answer label<a class="headerlink" href="#answer-label" title="Permanent link">&para;</a></h3>
+<p>The vendor extension may also hold <code>answer_label</code>. A caller still asks for the metric by its name. The
+answer column carries the label. The label is an identifier: ASCII, at most 63 bytes, no leading digit,
+and not <code>period</code> in any letter case, which is the label of the time-bucket column. A metric named
+<code>period</code> loads only when it declares a label:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"period"</span><span class="p">,</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"expression"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="nt">"dialects"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"dialect"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OSSIE_SQL_2026"</span><span class="p">,</span><span class="w"> </span><span class="nt">"expression"</span><span class="p">:</span><span class="w"> </span><span class="s2">"SUM(subscriptions.mrr_cents)"</span><span class="p">}]</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span><span class="nt">"custom_extensions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">      </span><span class="nt">"vendor_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ENTROPY_DATA"</span><span class="p">,</span>
+</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">      </span><span class="nt">"data"</span><span class="p">:</span><span class="w"> </span><span class="s2">"{\"time\": [\"subscriptions.month\"], \"answer_label\": \"period_value\"}"</span>
+</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="p">}</span>
+</span></code></pre></div>
+<p>The loaded metric is <code>period</code> and its answer label is <code>period_value</code>. A metric named <code>period</code> with no
+<code>answer_label</code> is skipped and counted as <code>ossie_metric_definition</code>.</p>
+<p>A label that cannot be used skips metrics. It does not refuse the load, except as the last bullet says:</p>
+<ul>
+<li>A label that is text but not an identifier, or folds to <code>period</code>, is counted as
+  <code>ossie_metric_answer_label</code>. A value that is not text is counted as <code>ossie_metric_extension</code>.</li>
+<li>A metric whose label spells the name or the label of a contract metric is skipped and the contract
+  metric stays (<code>ossie_metric_collision</code>).</li>
+<li>Semantic-model metrics under labels that fold together are all skipped, and so is a metric whose
+  label spells the name of another semantic-model metric. Each is counted as <code>ossie_metric_collision</code>.
+  A metric with no label answers under its name. So when the other metric answers under a label that
+  is not its own name, only the labelled metric is skipped. When it answers under its name, with no
+  label or with a label that spells its name, both are skipped.</li>
+<li>A metric whose label spells the name of a table it reads is found only when the definitions are
+  assembled, and is counted as <code>inconsistent_metric</code>. Each such metric spends one of the assemblies
+  that <a href="#what-a-bad-item-does-and-what-still-refuses">What a bad item does, and what still refuses</a>
+  limits to 32. Past that the whole load is refused.</li>
+</ul>
+<p>The label is read from a semantic-model metric only. A contract metric's definition has no such field,
+and an unknown field there skips the metric (<code>invalid_metric</code>). Entropy declares no label for a
+dimension.</p>
+<p>When catalogs are combined, precedence compares metric names only. A label that collides with a metric
+of another catalog is not resolved by precedence. The combined definitions are assembled once more, and
+a collision there refuses startup (<code>CompositionError::Definitions</code>). On a refresh the same collision
+keeps the bundle already served.</p>
+<p>No cell runs a labelled Entropy metric through a data system. The catalog cells check the loaded
+metric's label and the skips above.</p>
 <h2 id="semantic-concepts">Semantic concepts<a class="headerlink" href="#semantic-concepts" title="Permanent link">&para;</a></h2>
 <p>Set <code>semantic_concepts: true</code> and <code>concept_link_base</code> on the catalog entry to also read the marketplace's native semantic concepts and show them as descriptive metadata on the models and fields they are linked to. It is off by default. The semantics API is <strong>experimental</strong> and may change, and it needs an organization-scoped key; when the option is on, a 403, a 404 or any other non-success answer refuses the load.</p>
-<div class="language-yaml highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">catalogs</span><span class="p">:</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">marketplace</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">entropy</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="nt">semantic_concepts</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span><span class="nt">concept_link_base</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://marketplace.example.com/acme/semantics/</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span><span class="c1"># ...</span>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">catalogs</span><span class="p">:</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">marketplace</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">entropy</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="nt">semantic_concepts</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">    </span><span class="nt">concept_link_base</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://marketplace.example.com/acme/semantics/</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span><span class="c1"># ...</span>
 </span></code></pre></div>
 <p><code>concept_link_base</code> is the marketplace's own concept link prefix, <code>https://&lt;host&gt;/&lt;organization&gt;/semantics/</code>. It is required when <code>semantic_concepts</code> is on and refused when it is off. It must be an <code>https</code> URL, or an <code>http</code> URL on a loopback IP address, with no credentials, query or fragment, and it must end in <code>/semantics/</code>.</p>
 <p>What is read: <code>GET /api/semantics/experimental/namespaces</code>, then <code>GET /api/semantics/experimental/namespaces/{namespace}/concepts</code> for each namespace. Both go through the same bounded reader as every other read: same sign-in, deadline, response byte cap, no redirects, one origin. A next page, a body that is not a list, more than 256 namespaces and more than 20,000 concepts each refuse the load. A repeated namespace, a repeated concept ID in one namespace, an unsafe namespace and an invalid concept are skipped and counted; no copy of a repeated one resolves, and a concept is metadata only, so skipping one never widens access. Exactly 256 namespaces and exactly 20,000 concepts are read. An IRI that two concepts share does not refuse the load: it is counted as <code>ambiguous_concept_iri</code> and resolves neither concept, which stay reachable by namespace and ID.</p>
