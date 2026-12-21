@@ -83,6 +83,40 @@ A dataset resolves to a loaded model by its `data_contract` and `schema`. Each f
 
 The free-text `formula` on a native concept is metadata only. sutura does not read it and no metric is built from it.
 
+### Answer label
+
+The vendor extension may also hold `answer_label`. A caller still asks for the metric by its name. The
+answer column carries the label. The label is an identifier: ASCII, at most 63 bytes, no leading digit,
+and not `period` in any letter case, which is the label of the time-bucket column. A metric named
+`period` loads only when it declares a label:
+
+```json
+{
+  "name": "period",
+  "custom_extensions": [
+    {
+      "vendor_name": "ENTROPY_DATA",
+      "data": "{\"time\": [\"subscriptions.month\"], \"answer_label\": \"period_value\"}"
+    }
+  ]
+}
+```
+
+The loaded metric is `period` and its answer label is `period_value`. A metric named `period` with no
+`answer_label` is skipped and counted as `ossie_metric_definition`.
+
+A label that cannot be used skips metrics and never the load:
+
+- A label that is not an identifier, or folds to `period`, is counted as `ossie_metric_answer_label`.
+- Two metrics under labels that fold together are both skipped, and so is a metric whose label spells
+  the name of another metric or the name of a table it reads. Each is counted as
+  `inconsistent_metric`.
+
+The label is read from a semantic-model metric only. A contract metric's definition has no such field,
+and an unknown field there skips the metric (`invalid_metric`). Entropy declares no label for a
+dimension. No cell runs a labelled Entropy metric through a data system: the catalog cells check the
+loaded metric's label and the skips above.
+
 ## Semantic concepts
 
 Set `semantic_concepts: true` and `concept_link_base` on the catalog entry to also read the marketplace's native semantic concepts and show them as descriptive metadata on the models and fields they are linked to. It is off by default. The semantics API is **experimental** and may change, and it needs an organization-scoped key; when the option is on, a 403, a 404 or any other non-success answer refuses the load.

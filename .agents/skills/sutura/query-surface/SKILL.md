@@ -156,10 +156,12 @@ is prose.
 
 ## Answer labels
 
-**One producer, and the served text does not show them**
-(`docs/adr/20261221055826-answer-labels.md`). Only the local catalog declares an `answer_label:`.
-DataHub and Entropy do not yet. An answer under a label is measured through the service on DataFusion
-and DuckDB only. The prompt, the HTTP catalog body and the MCP catalog text show names, so a caller
+**Two producers, and the served text does not show them**
+(`docs/adr/20261221055826-answer-labels.md`). The local catalog declares an `answer_label:` on a
+metric or a dimension. An Entropy semantic-model metric declares one in its vendor extension, and no
+Entropy dimension does. DataHub sets none: its properties are display text and must not rename an
+answer column. An answer under a label is measured through the service on DataFusion and DuckDB only,
+for a local catalog. The prompt, the HTTP catalog body and the MCP catalog text show names, so a caller
 is not told which column an entry answers under (slice 4). A bare name labels a column only under
 the domain's `test-fakes` feature, and a name-only call in production code is refused only by the
 `check-production` pass of `just check-default-features`: `just validate` does not see it. That pass

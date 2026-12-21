@@ -267,15 +267,21 @@ impl Exclusions {
             | Cause::DimensionShadowsMeasure { metric, .. }
             | Cause::TwoDimensionsOneLabel { metric, .. }
             | Cause::LabelShadowsTable { metric, .. }
+            | Cause::MetricLabelSpellsName { metric, .. }
             | Cause::CrossModelTermHasNoEmptyValue { metric, .. }
             | Cause::CrossModelTermDoesNotReaggregate { metric, .. }
             | Cause::AnchorOnCrossModelRatio { metric } => self.metrics.insert(metric.clone()),
-            Cause::MetricsOneLabel { metrics } => {
+            Cause::MetricsOneLabel { metrics } | Cause::MetricsOneName { metrics } => {
                 let mut added = false;
                 for metric in metrics {
                     added |= self.metrics.insert(metric.clone());
                 }
                 added
+            }
+            Cause::DimensionLabelsDisagree { first, second, .. } => {
+                let first = self.metrics.insert(first.clone());
+                let second = self.metrics.insert(second.clone());
+                first || second
             }
             Cause::DuplicateRelationship { relationship }
             | Cause::RelationshipFromUnknownModel { relationship, .. }
@@ -870,3 +876,6 @@ impl SemanticCatalog for EntropyCatalog {
         self.last_status.lock().clone().unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+mod exclusions_tests;

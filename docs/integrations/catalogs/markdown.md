@@ -116,7 +116,7 @@ may share a label.
 A cube measure takes no `answer_label:`, because its metric name is `<cube>_<measure>` and never
 `period`. A cube dimension takes one, and every measure of the cube answers under it.
 
-The DataHub and Entropy catalogs have no such field yet.
+An Entropy metric takes `answer_label` in its vendor extension (see the [Entropy page](entropy.md)). DataHub has no such field.
 
 The text that sutura serves to an agent (the prompt, the HTTP catalog body and the MCP catalog
 text) shows names only, so it does not yet say which column an entry answers under. In a question,

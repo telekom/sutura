@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sutura_domain::catalog::{Audience, Metric};
+use sutura_domain::catalog::{AnswerLabel, Audience, Metric, MetricIdentity};
 use sutura_domain::model::{Grain, IdentifierDialect, MetricName, ModelName};
 
 use crate::catalog::CatalogError;
@@ -65,6 +65,8 @@ pub enum MetricRefusal {
     NotAColumn,
     #[error("the metric name is not a valid metric name")]
     Name,
+    #[error("the metric declares an answer label that is not usable")]
+    AnswerLabel,
     #[error("the compiled definition is refused by the certified metric checks")]
     Definition,
 }
@@ -86,6 +88,7 @@ impl MetricRefusal {
             Self::RepeatedField => "ossie_metric_repeated_field",
             Self::NotAColumn => "ossie_metric_not_a_column",
             Self::Name => "ossie_metric_name",
+            Self::AnswerLabel => "ossie_metric_answer_label",
             Self::Definition => "ossie_metric_definition",
         }
     }
@@ -160,6 +163,10 @@ struct MetricData {
     #[serde(default)]
     time: Vec<String>,
     grains: Option<Vec<String>>,
+    /// The label an answer carries this metric under. Read as text and parsed in [`definition`], so
+    /// a refusal is [`MetricRefusal::AnswerLabel`] and not the unreadable extension it would be if
+    /// the field were an [`AnswerLabel`] here.
+    answer_label: Option<String>,
 }
 
 impl Expression {
@@ -301,6 +308,10 @@ pub(crate) struct Definition<'a> {
     time_column: &'a str,
     grains: Vec<String>,
     description: &'a str,
+    /// The metric's identity, not a field of the document `decode` reads, so it is not serialised:
+    /// [`compile`] hands it to `Metric::new` beside the name.
+    #[serde(skip)]
+    answer_label: Option<AnswerLabel>,
 }
 
 #[derive(Debug, Serialize)]
@@ -320,9 +331,14 @@ fn compile(
     audience: &Audience,
     models: &BTreeMap<String, IdentifierDialect>,
 ) -> Result<Metric, MetricRefusal> {
-    let (name, definition) = definition(metric, datasets)?;
+    let (name, mut definition) = definition(metric, datasets)?;
+    let identity = MetricIdentity::from(name);
+    let identity = match definition.answer_label.take() {
+        Some(label) => identity.answered_as(label),
+        None => identity,
+    };
     let definition = serde_json::to_value(&definition).map_err(|_cause| MetricRefusal::Definition)?;
-    crate::metrics::from_definition(name, &definition, audience, models).map_err(|_cause| MetricRefusal::Definition)
+    crate::metrics::from_definition(identity, &definition, audience, models).map_err(|_cause| MetricRefusal::Definition)
 }
 
 fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Compiled<'a>, MetricRefusal> {
@@ -331,6 +347,12 @@ fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Co
     let data: MetricData = entropy_data(&metric.custom_extensions)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .ok_or(MetricRefusal::Extension)?;
+    let answer_label = data
+        .answer_label
+        .as_deref()
+        .map(AnswerLabel::parse)
+        .transpose()
+        .map_err(|_cause| MetricRefusal::AnswerLabel)?;
     let time = FieldRef::parse(data.time.first().ok_or(MetricRefusal::NoTime)?).map_err(MetricRefusal::TimeReference)?;
     if time.dataset() != aggregate.target().dataset() {
         return Err(MetricRefusal::TimeDataset);
@@ -353,6 +375,7 @@ fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Co
                 .grains
                 .unwrap_or_else(|| DEFAULT_GRAINS.iter().map(|grain| grain.as_str().to_owned()).collect()),
             description: metric.description.as_deref().unwrap_or_default(),
+            answer_label,
         },
     ))
 }

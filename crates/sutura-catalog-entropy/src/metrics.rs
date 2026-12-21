@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use sutura_domain::catalog::metric_document::decode;
-use sutura_domain::catalog::{Audience, Description, Metric};
+use sutura_domain::catalog::{Audience, Description, Metric, MetricIdentity};
 use sutura_domain::model::{ColumnName, IdentifierDialect, MetricName, ModelName};
 
 use crate::catalog::CatalogError;
@@ -74,7 +74,7 @@ pub(crate) fn declared_names<'a>(contract: &'a Contract, property: &'a str) -> i
 
 /// A certified metric from its definition document, under every check a contract-authored one gets.
 pub(crate) fn from_definition(
-    name: MetricName,
+    identity: impl Into<MetricIdentity>,
     definition: &serde_json::Value,
     audience: &Audience,
     models: &BTreeMap<String, IdentifierDialect>,
@@ -95,7 +95,7 @@ pub(crate) fn from_definition(
         .map(|dimension| dimension.into_domain().map_err(|_cause| CatalogError::MetricDocument))
         .collect::<Result<Vec<_>, _>>()?;
     Metric::new(
-        name,
+        identity,
         ModelName::parse(content.model()).map_err(|_cause| CatalogError::MetricDocument)?,
         content.measure().clone(),
         content.required_filters().to_vec(),
