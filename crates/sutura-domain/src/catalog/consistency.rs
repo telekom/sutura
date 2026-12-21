@@ -294,8 +294,8 @@ pub enum InconsistentDefinitions {
     ///
     /// **The time bucket's label is not held against a table.** The generator reads a table whose
     /// name folds to a label the statement projects through an internal alias. `DuckDB`, Postgres,
-    /// `ClickHouse`, `BigQuery` and Oracle read a table named `period` that way; Foundry has no cell.
-    /// No data-system run covered a metric's or a dimension's label: those stay refused.
+    /// `ClickHouse`, `BigQuery` and Oracle read a table named `period` that way. Foundry has no
+    /// registered data system. No data-system run covered a metric's or a dimension's label: refused.
     ///
     /// `label` is a `String`: which kind of label collided is not what a reader branches on.
     #[error("metric {metric} projects the label {label}, which is also the name of the table {table} its statement reads")]

@@ -192,14 +192,15 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   with every feature and does not see it, and the pass does not cover a crate that does not ship, or
   one reached only through a non-default feature.
 - **A table named `period` loads; a label spelling a table does not.** `LabelShadowsTable` holds a
-  metric's and a dimension's label against every table a statement reads, and no longer holds the
-  time-bucket label: the generator reads a table whose name folds to a projected label through an
-  internal alias (`generate/qualify.rs`). Cells read a table named `period` on `DuckDB`, Postgres,
-  `ClickHouse`, `BigQuery` and Oracle, and `golden/period_table.rs` does it from a catalog document
-  on the first three; `DataFusion` renders no SQL, Foundry renders SQL and has no cell, and Cube has
-  none. **The limit:** no run showed an engine that needed the
-  alias, no cell renders a several-metrics statement over such a table, and none covers a metric or
-  dimension label spelling a table, so those stay refused. The variant keeps its name for them.
+  metric's label and each of its dimensions' labels against the tables that metric's declaration
+  names: its model's table, a ratio term's table, each joined table of a dimension chain and each
+  shared calendar. It no longer holds the time-bucket label: the generator reads a table whose name
+  folds to a projected label through an internal alias (`generate/qualify.rs`). Cells read a table
+  named `period` on `DuckDB`, Postgres, `ClickHouse`, `BigQuery` and Oracle, and
+  `golden/period_table.rs` does it from a catalog document on the first three. `DataFusion` renders
+  no SQL, Foundry has no registered data system, and Cube has no cell. **The limit:** no data-system
+  cell covers a metric or dimension label spelling a table, so those stay refused. The variant keeps
+  its name for them.
 - **The DataHub catalog adapter decides a whole metric, and now serves it behind a feature.**
   `sutura-catalog-datahub` provides `Structure`, `Descriptions` and `Relationships` unconditionally
   and declares the metric kinds as **declared-and-empty may-provide** kinds
