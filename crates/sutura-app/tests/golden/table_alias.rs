@@ -15,7 +15,9 @@
 //! **The limit:** a green row proves that the aliased statement is accepted and reads the right rows
 //! on that engine. It does not prove the alias was needed there: with the pass switched off the
 //! `DuckDB` row stays green, because `DuckDB` resolves the bare table name. Only an engine that lets a
-//! select-list alias win over a table qualifier needs the alias, and a row for one is the proof.
+//! select-list alias win over a table qualifier needs the alias. A green row for one shows the aliased
+//! text works there. It shows the alias was needed only next to a red run with the pass switched off,
+//! and no such run has happened.
 
 use std::path::PathBuf;
 
