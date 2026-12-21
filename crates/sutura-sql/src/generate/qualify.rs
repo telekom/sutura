@@ -71,17 +71,22 @@ pub(super) fn apart_from_labels(ast: Expression, dialect: Dialect) -> Result<Exp
 ///
 /// Numbered in name order, so one statement always renders one way.
 fn shadowed(ast: &Expression) -> BTreeMap<String, String> {
-    let labels = || {
-        ast.dfs()
-            .filter_map(|node| match node {
-                Expression::Select(select) => Some(select),
-                _ => None,
-            })
-            .flat_map(|select| select.expressions.iter())
-            .filter_map(|projected| match projected {
-                Expression::Alias(alias) => Some(alias.alias.name.as_str()),
-                _ => None,
-            })
+    let labels: Vec<&str> = ast
+        .dfs()
+        .filter_map(|node| match node {
+            Expression::Select(select) => Some(select),
+            _ => None,
+        })
+        .flat_map(|select| select.expressions.iter())
+        .filter_map(|projected| match projected {
+            Expression::Alias(alias) => Some(alias.alias.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let spelled = |name: &str| {
+        labels
+            .iter()
+            .any(|label| IdentifierCase::COARSEST.names_one_thing(name, label))
     };
     let qualified = |name: &str| {
         ast.dfs().any(
@@ -94,7 +99,7 @@ fn shadowed(ast: &Expression) -> BTreeMap<String, String> {
             Expression::Table(table) => Some(table.alias.as_ref().unwrap_or(&table.name).name.as_str()),
             _ => None,
         })
-        .filter(|name| labels().any(|label| IdentifierCase::COARSEST.names_one_thing(name, label)) && qualified(name))
+        .filter(|name| spelled(name) && qualified(name))
         .collect();
     let mut next = 0_usize;
     names
@@ -103,7 +108,7 @@ fn shadowed(ast: &Expression) -> BTreeMap<String, String> {
             let alias = loop {
                 next = next.saturating_add(1);
                 let alias = format!("{PREFIX}{next}");
-                if !labels().any(|label| IdentifierCase::COARSEST.names_one_thing(&alias, label)) {
+                if !spelled(&alias) {
                     break alias;
                 }
             };

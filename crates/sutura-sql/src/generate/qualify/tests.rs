@@ -72,10 +72,12 @@ fn two_shadowed_tables_get_two_aliases_in_name_order() {
 #[test]
 fn a_qualifier_that_names_no_table_of_the_statement_is_not_rewritten() {
     let groups = projecting(&[("t.x", "group_rows")], "t");
-    let ast = projecting(&[("key_groups.group_rows", "rows")], "ignored")
+    let ast = projecting(&[("key_groups.group_rows", "t")], "ignored")
         .from_expr(builder::subquery(groups, "key_groups"))
         .build();
-    assert!(!rendered(ast).contains(PREFIX));
+    let text = rendered(ast);
+    assert!(text.contains(r#""0_t1"."x""#), "{text}");
+    assert!(text.contains(r#""key_groups"."group_rows""#), "{text}");
 }
 
 #[test]

@@ -8,7 +8,8 @@ use crate::dialect::Dialect;
 
 /// `ast` with each object a Foundry statement names by its local name named by its dotted name, as
 /// one quoted identifier, aliased to the local name every column is qualified by:
-/// `` FROM `com.palantir.system.Evolution` AS `com_palantir_system_Evolution` ``.
+/// `` FROM `com.palantir.system.Evolution` AS `com_palantir_system_Evolution` ``. An object whose
+/// local name a projected label shadows gets the internal alias of [`super::qualify`] instead.
 ///
 /// **One quoted identifier, not a path, and the reason is read and not measured.** Foundry's public
 /// Ontology SQL documentation references an object type by its RID in backticks, dots inside one
@@ -16,8 +17,8 @@ use crate::dialect::Dialect;
 /// that is itself dotted. The whole name in backticks follows the RID form and Spark SQL's quoting;
 /// no tenant has accepted it, and `docs/integrations/catalogs/foundry.md` says so.
 ///
-/// Every other dialect never renders an object (see [`super::table_path`]); a statement naming none
-/// is returned unchanged.
+/// Every other dialect never renders an object (see [`super::table_path`]), so for them only the
+/// alias pass of [`super::qualify`] can change the statement.
 pub(super) fn named_objects<'plan>(
     ast: Expression,
     tables: impl IntoIterator<Item = &'plan QualifiedTable>,
