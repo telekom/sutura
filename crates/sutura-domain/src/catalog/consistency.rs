@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::labels;
 use super::{Column, DefinitionsByteBound, Dimension, MAX_VALUES_PER_DIMENSION, Metric, Model, Relationship, TIME_BUCKET_LABEL};
 use crate::measure::Term;
 use crate::model::{
@@ -194,11 +195,14 @@ pub enum InconsistentDefinitions {
         "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under"
     )]
     DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
+    /// A dimension whose label spells the metric's name or label, or whose name spells the label of a
+    /// labelled metric. A dimension that declares no label is answered under its name.
     #[error(
-        "dimension {dimension} of metric {metric} has the metric's own name, which is the label the measure is projected under"
+        "dimension {dimension} of metric {metric} clashes with the metric: its label (its name when it declares none) spells the metric's name or label, or its name spells the metric's label"
     )]
     DimensionShadowsMeasure { metric: MetricName, dimension: DimensionName },
-    /// Two dimensions of one metric whose labels fold together.
+    /// Two dimensions of one metric that cannot be told apart in a question and its answer: their
+    /// names fold together, their answer labels do, or the label of one spells the name of the other.
     ///
     /// **The pair the two variants above could not see**: a dimension was folded against the time
     /// bucket and against the measure, and every label was folded against every table, while two
@@ -207,9 +211,11 @@ pub enum InconsistentDefinitions {
     /// Raised by [`Metric::new`], which is where the measured cost of a folded pair and the argument
     /// for asking before the keying both live. `first` and `second` are in the order the document
     /// declared them, which is what makes the message tell an author which of the two to rename.
-    /// Both are the DECLARED spellings and neither is normalised: the folded form is what collided,
-    /// and the unfolded ones are what is written in the file.
-    #[error("metric {metric} declares dimensions {first} and {second}, which are one label once case is folded")]
+    /// Both are the DECLARED names and neither is normalised: the unfolded ones are what is written
+    /// in the file.
+    #[error(
+        "metric {metric} declares dimensions {first} and {second}, which are one name or one answer label once case is folded"
+    )]
     TwoDimensionsOneLabel {
         metric: MetricName,
         first: DimensionName,
@@ -217,22 +223,51 @@ pub enum InconsistentDefinitions {
     },
     #[error("metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under")]
     MetricShadowsTimeBucket { metric: MetricName },
-    /// Metrics whose names fold together, so a question that asks for two of them projects two
-    /// measure columns under one label.
+    /// One dimension name answered under two labels by two metrics, so a question over both
+    /// projects it as two columns and plans stacked on them refuse at query time for a key the
+    /// caller did not choose.
+    ///
+    /// Raised by [`Definitions::assemble`], because no one metric can see the others. `first` is
+    /// the earlier metric in name order. The labels are not carried: the variant stays within the
+    /// size `Result` error types in this workspace are held to, and the two metrics name where to
+    /// read them.
+    #[error("dimension {dimension} is projected under different labels by metrics {first} and {second}")]
+    DimensionLabelsDisagree {
+        dimension: DimensionName,
+        first: MetricName,
+        second: MetricName,
+    },
+    /// Metrics answered under labels that fold together, so a question that asks for two of them
+    /// projects two measure columns under one label.
     ///
     /// Raised by [`Definitions::assemble`], because no one metric can see the others. `metrics` is
-    /// the whole group that shares one ASCII-lowercase name, in name order and at least two long, so
-    /// a caller that drops the group drops every twin. The comparison is the lowercase of each name,
-    /// which is [`IdentifierCase::COARSEST`]'s identity for the identifier text a name parses to.
+    /// the whole group that shares one ASCII-lowercase effective label - the declared answer label,
+    /// else the name - in name order and at least two long, so a caller that drops the group drops
+    /// every twin. The comparison is the lowercase of each label, which is
+    /// [`IdentifierCase::COARSEST`]'s identity for the identifier text a label parses to.
     /// **The limit:** the measured wrong number is [`Self::TwoDimensionsOneLabel`]'s, on one `DuckDB`
     /// projection of two folded dimension labels. What each target does with folded measure labels
     /// was not run, so a group is refused for every target rather than for one seen to misbehave.
     /// Spellings are not normalised.
     #[error(
-        "metrics {} are one label once case is folded",
+        "metrics {} are answered under one label once case is folded",
         .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
     )]
     MetricsOneLabel { metrics: Vec<MetricName> },
+    /// A metric answered under a label that spells another metric's name.
+    #[error("metric {metric} is answered under a label that spells the name of metric {other}")]
+    MetricLabelSpellsName { metric: MetricName, other: MetricName },
+    /// Metrics whose names fold together, although their answer labels do not.
+    ///
+    /// A question that asks for both is refused at query time, because a metric is asked for by its
+    /// name, so the catalog that holds both is refused here. Checked after [`Self::MetricsOneLabel`],
+    /// so a catalog that declares no label reports that variant, as it always did. `metrics` is the
+    /// whole group, in name order and at least two long.
+    #[error(
+        "metrics {} are one name once case is folded, so no question can ask for both",
+        .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
+    )]
+    MetricsOneName { metrics: Vec<MetricName> },
     /// A label this metric projects is spelled the same as a table its statement reads.
     ///
     /// **This one is a wrong-answer report rather than a hypothetical, and it was found by a live
@@ -419,7 +454,9 @@ impl Definitions {
             }
         }
 
-        Self::check_metric_names_fold_apart(&metric_map)?;
+        labels::check_metrics_fold_apart(&metric_map)?;
+        labels::check_metric_labels_spell_no_name(&metric_map)?;
+        labels::check_dimension_labels_agree(&metric_map)?;
 
         let assembled = Self {
             models: model_map,
@@ -661,28 +698,7 @@ impl Definitions {
         model: &Model,
         dimension: &Dimension,
     ) -> Result<(), InconsistentDefinitions> {
-        // Two columns with one label is not a modelling opinion, it is a result set a caller cannot
-        // read by name. Caught here, once, at load, rather than as a query-time refusal for
-        // something the caller did not choose.
-        //
-        // **Compared under `IdentifierCase::COARSEST` and not by equality**, because `GoogleSQL`
-        // documents a result column's name as case-insensitive, so `Period` beside `period` is one
-        // column there and two here. That type's own note is where the argument for using the
-        // coarsest rule at load time lives, and `sutura_sql::Dialect::identifier_case` is where each
-        // target declares its own.
-        if IdentifierCase::COARSEST.names_one_thing(dimension.name.as_str(), TIME_BUCKET_LABEL) {
-            return Err(InconsistentDefinitions::DimensionShadowsTimeBucket {
-                metric: metric.name.clone(),
-                dimension: dimension.name.clone(),
-            });
-        }
-        if IdentifierCase::COARSEST.names_one_thing(dimension.name.as_str(), metric.name.as_str()) {
-            return Err(InconsistentDefinitions::DimensionShadowsMeasure {
-                metric: metric.name.clone(),
-                dimension: dimension.name.clone(),
-            });
-        }
-
+        labels::check_dimension(metric, dimension)?;
         if dimension.allowed_values.as_ref().is_some_and(BTreeSet::is_empty) {
             return Err(InconsistentDefinitions::EmptyAllowlist {
                 metric: metric.name.clone(),
@@ -777,22 +793,6 @@ impl Definitions {
         Ok(())
     }
 
-    /// No two metrics share a label once case is folded, which the map's exact keys cannot see.
-    /// Grouped by ASCII-lowercase name, and the first group of two or more is refused whole.
-    /// Agreement with [`IdentifierCase::COARSEST`] rests on a name being identifier text, and a test
-    /// spot-checks five pairs against it rather than proving it.
-    fn check_metric_names_fold_apart(metrics: &BTreeMap<MetricName, Metric>) -> Result<(), InconsistentDefinitions> {
-        let mut folded: BTreeMap<String, Vec<&MetricName>> = BTreeMap::new();
-        for name in metrics.keys() {
-            folded.entry(name.as_str().to_ascii_lowercase()).or_default().push(name);
-        }
-        folded.into_values().find(|group| group.len() > 1).map_or(Ok(()), |group| {
-            Err(InconsistentDefinitions::MetricsOneLabel {
-                metrics: group.into_iter().cloned().collect(),
-            })
-        })
-    }
-
     /// Every label this metric projects, against one table name its statement reads.
     ///
     /// **Every label against every table, which is stricter than the collision that has to bite and
@@ -814,9 +814,9 @@ impl Definitions {
     /// reaches a shadowing position on each target was not run, so it is refused because the cross
     /// product is. A table a statement reads that no declaration names is not checked.
     pub(super) fn check_labels_against_table(metric: &Metric, table: &TableName) -> Result<(), InconsistentDefinitions> {
-        let projected = [metric.name.as_str(), TIME_BUCKET_LABEL]
+        let projected = [metric.answer_label(), TIME_BUCKET_LABEL]
             .into_iter()
-            .chain(metric.dimensions.values().map(|dimension| dimension.name.as_str()));
+            .chain(metric.dimensions.values().map(Dimension::answer_label));
         for label in projected {
             if IdentifierCase::COARSEST.names_one_thing(label, table.as_str()) {
                 return Err(InconsistentDefinitions::LabelShadowsTable {

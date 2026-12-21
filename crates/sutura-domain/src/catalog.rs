@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // the assembled `Definitions` they gate, and this file holds the declarations. The names stay where
 // they were - a caller still writes `sutura_domain::catalog::DimensionValue` - because the module is
 // the unit of API and the files are not.
+mod answer_label;
 mod audience;
 mod authored;
 mod bigquery_database_id;
@@ -43,6 +44,7 @@ mod lineage;
 pub use lineage::{
     ColumnLineage, Confidence, InvalidConfidence, Lineage, LineageField, LineageKind, Sibling, Siblings, UpstreamModel,
 };
+mod labels;
 mod metric;
 pub mod metric_document;
 mod pattern;
@@ -76,6 +78,7 @@ pub use view_facets::{
     ViewFacets,
 };
 
+pub use answer_label::{AnswerLabel, InvalidAnswerLabel};
 pub use audience::{Audience, AudienceGrant, GrantedAudiences, InvalidAudienceGrant};
 pub use authored::{
     AnchorValue, ColumnType, Description, DimensionValue, InvalidColumnType, InvalidDescription, InvalidDimensionValue,
@@ -86,6 +89,7 @@ pub use bounds::{DEFAULT_DEFINITIONS_BYTES, DEFINITIONS_BYTES_CEILING, Definitio
 pub use calendar::{InvalidSharedCalendars, SharedCalendars};
 pub use collation::{COLLATION_METADATA_KEY, Collation, CollationName, InvalidCollationName, MAX_COLLATION_NAME_CHARS};
 pub use consistency::{Definitions, InconsistentDefinitions};
+pub use metric::MetricIdentity;
 pub use pattern::{
     DictionaryInclude, DictionaryPattern, DictionarySelection, EmptyTablePolicy, InvalidDictionaryPattern,
     InvalidDictionarySelection, UnsupportedColumnPolicy,
@@ -637,6 +641,10 @@ pub struct Dimension {
     via: Option<ViaChain>,
     allowed_values: Option<BTreeSet<DimensionValue>>,
     description: Description,
+    /// The label an answer carries this dimension under when it is not the name. Absent from the
+    /// serialized form when `None`, so a definition that declares none keeps its digest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer_label: Option<AnswerLabel>,
 }
 
 impl Dimension {
@@ -653,12 +661,29 @@ impl Dimension {
             via,
             allowed_values,
             description,
+            answer_label: None,
         }
+    }
+
+    /// The same dimension, answered under `label` while still asked for by its name.
+    ///
+    /// No production code sets an answer label. [`Metric::new`] and [`Definitions::assemble`]
+    /// refuse a label that collides with a neighbour, because only they see the neighbours.
+    #[must_use]
+    pub fn with_answer_label(mut self, label: AnswerLabel) -> Self {
+        self.answer_label = Some(label);
+        self
     }
 
     #[inline]
     pub const fn name(&self) -> &DimensionName {
         &self.name
+    }
+
+    /// The label this dimension is projected under in an answer: the declared one, else the name.
+    #[inline]
+    pub fn answer_label(&self) -> &str {
+        self.answer_label.as_ref().map_or(self.name.as_str(), AnswerLabel::as_str)
     }
 
     #[inline]
@@ -753,6 +778,10 @@ impl Anchor {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Metric {
     name: MetricName,
+    /// The label an answer carries this metric under when it is not the name. Absent from the
+    /// serialized form when `None`, so a definition that declares none keeps its digest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer_label: Option<AnswerLabel>,
     model: ModelName,
     #[serde(flatten)]
     computation: Computation,

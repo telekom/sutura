@@ -360,6 +360,14 @@ pub(super) fn object_key_survives_the_serialization_corpus() {
     assert_eq!(checked, 3_409, "the object-key accept set has changed");
 }
 
+/// Keep `AnswerLabel` on the same generated input corpus, for the reason `ObjectKey` is.
+pub(super) fn answer_label_survives_the_serialization_corpus() {
+    let all = candidates();
+    let checked = survives("AnswerLabel", |raw| crate::catalog::AnswerLabel::parse(raw).ok(), &all);
+    assert_eq!(all.len(), 4_676, "the generated space has changed");
+    assert_eq!(checked, 104, "the answer-label accept set has changed");
+}
+
 /// **The property, asked of every parsed newtype whose serialized form the digest is taken over.**
 ///
 /// One row per type rather than a loop, because the rows are twenty-three different types and Rust has
