@@ -486,13 +486,15 @@ fn joined(statement: SelectBuilder, joins: &[PlanJoin], dialect: Dialect) -> Res
 /// `.`, so the split reconstructs exactly the parts that went in; `sutura_domain::model::qualified`
 /// is where that is parsed and where it is argued.
 ///
-/// **No explicit alias is emitted, except for a table a projected label shadows.** A column is
-/// qualified by the table's BARE name - `PlanColumn` holds a `TableName` - and `FROM a.b.c` gives the
-/// reference an implicit alias of `c` in all six targets - Oracle's own documented behaviour rather
-/// than something this workspace has an instance to measure. The builder cannot take an alias (`left_join`
-/// takes a `&str`, `join_with_kind` is private), so a table that needs one gets it from the
-/// AST pass in [`qualify`], after the statement is built; the live acceptance leg is what measures
-/// the implicit alias on the target where a misquoted identifier is not a syntax error.
+/// **No explicit alias is emitted, except for a table a projected label shadows and a Foundry
+/// object.** A column is qualified by the table's BARE name - `PlanColumn` holds a `TableName` - and
+/// `FROM a.b.c` gives the reference an implicit alias of `c` in the five targets that render a path -
+/// Oracle's own documented behaviour rather than something this workspace has an instance to
+/// measure. The builder cannot take an alias (`left_join` takes a `&str`, `join_with_kind` is
+/// private), so a table that needs one gets it after the statement is built: from the AST pass in
+/// [`qualify`] for a shadowed table, and from [`named_objects`] for a Foundry object. The live
+/// acceptance leg is what measures the implicit alias on the target where a misquoted identifier is
+/// not a syntax error.
 ///
 /// **An object named with dots** (`sutura_domain::model::ObjectPath`) is the one shape that is not a
 /// path, and only Foundry resolves it: here it is named by its local name, and [`named_objects`]
