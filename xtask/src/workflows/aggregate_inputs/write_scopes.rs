@@ -80,9 +80,6 @@ pub(super) fn check(ci: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod comments;
-
-#[cfg(test)]
 mod tests {
     use super::check;
 

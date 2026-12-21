@@ -17,4 +17,6 @@ fn every_failed_leg_is_named_and_the_first_names_the_cause() {
     let postgres = at("postgres-linked-driver must run but reported 'failure'");
     let qa = at("QA reported 'cancelled'");
     assert!(causality < postgres && postgres < qa, "{text}");
+    let naming_causality = text.lines().filter(|line| line.contains("causality")).count();
+    assert_eq!(naming_causality, 1, "one leg is named once: {text}");
 }

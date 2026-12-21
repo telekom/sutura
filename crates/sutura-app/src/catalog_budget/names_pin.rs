@@ -1,3 +1,5 @@
+//! A names listing cuts its metrics page by the exact bytes the models page was charged.
+
 use std::collections::BTreeSet;
 
 use sutura_domain::catalog::{Audience, Description, Metric, Model};
