@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-http/src/wire/catalog.rs b/crates/sutura-http/src/wire/catalog.rs
+index efb1b1519..94538f7e6 100644
+--- a/crates/sutura-http/src/wire/catalog.rs
++++ b/crates/sutura-http/src/wire/catalog.rs
+@@ -303,7 +303,7 @@ impl CatalogBody {
+                     .collect(),
+             })
+             .collect();
+-        let metric_cost = |m: &MetricBody| json_len(m) + 1;
++        let metric_cost = |m: &MetricBody| json_len(m) + 2;
+         let (metrics, omitted_metrics, omitted_metrics_more, claimed) = if metric.is_some() {
+             (all_metrics, Vec::new(), 0, 0)
+         } else {

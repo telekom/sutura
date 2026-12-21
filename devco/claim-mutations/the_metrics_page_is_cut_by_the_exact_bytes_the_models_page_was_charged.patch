@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-app/src/catalog_budget.rs b/crates/sutura-app/src/catalog_budget.rs
+index c268520b0..d4adee04a 100644
+--- a/crates/sutura-app/src/catalog_budget.rs
++++ b/crates/sutura-app/src/catalog_budget.rs
+@@ -320,7 +320,7 @@ where
+         used = used.saturating_add(size);
+         included.push(item);
+     }
+-    (included, used, None)
++    (included, 0, None)
+ }
+ 
+ /// A `names: true` listing's single paging cursor - ONE sequential walk, models then metrics, never

@@ -11,7 +11,7 @@
 //! `DescribeCatalogArgs` - `schemars` puts a root doc comment into the schema's `description`, which
 //! is text a MODEL reads.
 
-use sutura_app::catalog_budget::{MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, fill_to_budget, omission_reserve};
+use sutura_app::catalog_budget::{MAX_CATALOG_LISTING_BYTES, MAX_OMITTED_NAMES, fill_to_budget, json_len, omission_reserve};
 use sutura_app::prompt::CatalogProse;
 use sutura_domain::catalog::{Lineage, Siblings};
 use sutura_domain::model::{Grain, MetricName, ModelName};
@@ -431,8 +431,7 @@ impl CatalogContent {
             + json_string_cost(&provenance.definition_digest);
         let fixed_cost = text_fixed_cost + structured_fixed_cost;
 
-        let metric_cost =
-            |content: &MetricContent| serde_json::to_vec(content).map_or(0, |bytes| bytes.len()) + metric_text(content).len() + 2;
+        let metric_cost = |content: &MetricContent| json_len(content) + metric_text(content).len() + 2;
         let selected_metrics: Vec<MetricContent> = view
             .metrics()
             .filter(|m| model.is_none_or(|name| m.model() == name))
@@ -471,12 +470,10 @@ impl CatalogContent {
         } else {
             omission_reserve(&selected_metrics, |content| {
                 let text = format!("{} (model {})", content.name, content.model).len() + 2;
-                let structured = serde_json::to_vec(&OmittedMetric {
+                let structured = json_len(&OmittedMetric {
                     metric: content.name.clone(),
                     model: content.model.clone(),
-                })
-                .map_or(0, |bytes| bytes.len())
-                    + 1;
+                }) + 1;
                 text + structured
             })
         };
@@ -528,7 +525,7 @@ impl CatalogContent {
                     contents,
                     model_budget,
                     MAX_OMITTED_NAMES,
-                    |content| serde_json::to_vec(content).map_or(0, |bytes| bytes.len()) + model_text(content).len() + 2,
+                    |content| json_len(content) + model_text(content).len() + 2,
                     |content| content.name.clone(),
                 );
                 let more = omitted_count.saturating_sub(omitted_names.len());
@@ -953,3 +950,6 @@ mod relationships;
 #[cfg(test)]
 #[path = "catalog/discovery_tests.rs"]
 mod discovery_tests;
+
+#[cfg(test)]
+mod budget_pin;
