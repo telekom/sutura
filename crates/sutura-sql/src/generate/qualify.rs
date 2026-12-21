@@ -27,10 +27,11 @@
 //! **What did not.** No engine where the alias was NEEDED has been shown red without it. Only
 //! `DuckDB` was run with this pass off, and its cell stays green, because `DuckDB` resolves the
 //! bare name. Foundry's aliased text is never executed. No data-system cell covers a table whose
-//! name equals a metric's or a dimension's label. No cell renders the Oracle compound key probe over
-//! a shadowed table, or a leg, a page, a bucket or a flashback statement over a shadowed table; they reach
-//! this pass through `named_objects_with` by reading the code. The one stacked alias test
-//! shadows a metric label and checks text only.
+//! name equals a metric's or a dimension's label. No data-system cell runs the Oracle compound key
+//! probe over a shadowed table; `an_oracle_compound_key_probe_over_a_table_named_like_its_group_label_reads_it_through_an_alias`
+//! renders it as text only. No cell here renders a leg, a page, a bucket or a flashback statement
+//! over a shadowed table; they reach this pass through `named_objects_with` by reading the code.
+//! The one stacked alias test shadows a metric label and checks text only.
 //!
 //! **Authored SQL would bypass it.** An authored fragment qualifies its columns by the bare table
 //! name, and `expression::embed` inserts an `Expression::Raw`, which this pass does not walk. No
