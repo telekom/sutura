@@ -82,6 +82,10 @@
 //! Build dependencies, proc-macro hosts and dev dependencies are outside that projection. This is
 //! resolved feature selection, not inspection of emitted code or proof of runtime data disclosure.
 //!
+//! **A third pass compiles the library and binary targets alone**, so a dev-dependency's features
+//! are off: the other two enable them through `--all-targets`, which hid a production call of an
+//! item gated on `test-fakes` whenever the shipped package's tests asked for that feature.
+//!
 //! **What it does NOT do**, stated because a green run invites the wider reading: it compiles the
 //! host's default set only. A feature declared and never compiled by anything is still uncovered here - the
 //! `--all-features` gates are what reach those - and this says nothing about a package that does not
@@ -175,12 +179,21 @@ struct Pass {
     tail: &'static [&'static str],
 }
 
-/// The two passes, and they are two because they see different code.
+/// The three passes, and they are three because they see different code.
 ///
 /// `check` answers *does the default-feature configuration compile*; clippy answers *is it clean under this
 /// workspace's lint set*, which includes the whole `restriction` category and `-D warnings`. A
 /// `doc_markdown` on a `#[cfg(not(feature = ...))]` item is invisible to the first and to every
 /// `--all-features` run, which is the measured case that put both here.
+///
+/// **The third, `check-production`, has no `--all-targets`, and that is its whole difference.** Cargo
+/// turns on a dev-dependency's features only for a target that builds the dev-dependencies, so the
+/// two passes above compile a shipped package with, say, `sutura-domain/test-fakes` on whenever that
+/// package's own tests ask for it. Library and binary targets alone are what ships, and they are the
+/// one place `test-fakes`, `agreement` and `fixtures` are off, so an item gated on one of them that
+/// production code calls is refused here and nowhere else. **The limit:** it covers the shipped
+/// packages and what they reach through their default features. A crate that does not ship, and a
+/// crate reached only through a non-default feature, are not compiled by it.
 const PASSES: &[Pass] = &[
     Pass {
         what: "check",
@@ -191,6 +204,11 @@ const PASSES: &[Pass] = &[
         what: "clippy",
         lead: &["clippy", "--all-targets"],
         tail: &["--", "-D", "warnings"],
+    },
+    Pass {
+        what: "check-production",
+        lead: &["check"],
+        tail: &[],
     },
 ];
 
@@ -606,6 +624,9 @@ pub(crate) fn run(args: &[String]) -> Verdict {
 
 #[cfg(test)]
 mod parser_tests;
+
+#[cfg(test)]
+mod production_tests;
 
 #[cfg(test)]
 mod tests {

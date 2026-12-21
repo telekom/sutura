@@ -113,24 +113,54 @@ fn a_statement_over_several_metrics_projects_each_metrics_own_label() {
     );
 }
 
+/// `corpus`'s question by `region`, which is on another data system, and by `channel`, which is on
+/// the metric's own table.
+fn by_region_and_channel<'a>(corpus: &'a TwoSources, metric: &'a Metric) -> Resolution<'a> {
+    let mut asked = corpus.asking(vec![metric], true);
+    asked.keys.push(ResolvedDimension {
+        dimension: metric
+            .dimension(&dimension_name("channel"))
+            .expect("the metric declares this dimension"),
+        join: None,
+    });
+    asked
+}
+
 #[test]
-fn a_federated_answer_carries_the_label_of_its_measure_and_its_remote_key() {
+fn a_federated_answer_carries_the_label_of_its_measure_and_of_each_key() {
     let corpus = TwoSources::new();
-    let labelled = metric("period", Some("period_total"), Some("area"), None);
-    let Plan::Federated(planned) = plan(&corpus.asking(vec![&labelled], true)).expect("this plans") else {
+    let labelled = metric("period", Some("period_total"), Some("area"), Some("sales_channel"));
+    let Plan::Federated(planned) = plan(&by_region_and_channel(&corpus, &labelled)).expect("this plans") else {
         panic!("a dimension on another data system is a federated plan");
     };
     assert_eq!(planned.measure_label(), "period_total");
-    assert_eq!(planned.keys().iter().map(AnswerKey::label).collect::<Vec<_>>(), ["area"]);
-    let looked_up = lookup_at(&planned, 0).keys();
-    assert!(looked_up.iter().any(|key| key.label() == "area"), "{looked_up:?}");
+    assert_eq!(
+        planned.keys().iter().map(AnswerKey::label).collect::<Vec<_>>(),
+        ["area", "sales_channel"]
+    );
+    let on_fact: Vec<&str> = planned
+        .fact()
+        .keys()
+        .iter()
+        .map(sutura_domain::plan::PlanKey::label)
+        .collect();
+    assert!(on_fact.contains(&"sales_channel"), "the fact leg's own key: {on_fact:?}");
+    let on_lookup: Vec<&str> = lookup_at(&planned, 0)
+        .keys()
+        .iter()
+        .map(sutura_domain::plan::PlanKey::label)
+        .collect();
+    assert!(on_lookup.contains(&"area"), "the lookup leg's key: {on_lookup:?}");
 
     let unlabelled = metric("revenue", None, None, None);
-    let Plan::Federated(planned) = plan(&corpus.asking(vec![&unlabelled], true)).expect("this plans") else {
+    let Plan::Federated(planned) = plan(&by_region_and_channel(&corpus, &unlabelled)).expect("this plans") else {
         panic!("a dimension on another data system is a federated plan");
     };
     assert_eq!(planned.measure_label(), "revenue");
-    assert_eq!(planned.keys().iter().map(AnswerKey::label).collect::<Vec<_>>(), ["region"]);
+    assert_eq!(
+        planned.keys().iter().map(AnswerKey::label).collect::<Vec<_>>(),
+        ["region", "channel"]
+    );
 }
 
 #[test]

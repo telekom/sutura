@@ -102,6 +102,8 @@ impl RemoteLegOutcome {
 #[serde(try_from = "String", into = "String")]
 pub enum WireLabel {
     Internal(InternalLabel),
+    /// A dimension's answer label. It is held as a `DimensionName` because a label shares the name's
+    /// grammar and an older node reads the same text as a name; the receiver never treats it as one.
     Dimension(DimensionName),
 }
 

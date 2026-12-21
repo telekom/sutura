@@ -96,7 +96,8 @@ pub enum LegNotCertified {
         table: TableName,
         column: ColumnName,
     },
-    /// A term is labelled with a dimension's text, where only an internal label names a leaf.
+    /// A term is labelled with a dimension's text, where only an internal label names a leaf. The
+    /// text is held as a `DimensionName`, which shares a label's grammar.
     #[error("a term is labelled {label}, which is not an internal label")]
     TermNotInternal { label: DimensionName },
     /// A link key is not a key column of one of the metric's crossing hops, at the end the leg holds.

@@ -186,8 +186,11 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   production call of `.with_answer_label(`, `.answered_as(` or either with `::`. **The limit:** it
   matches those spellings in `crates/*/src`, so a struct literal inside `catalog`, or any other
   route to the field, is not seen. **A second limit:** a bare name labels a column only under the
-  domain's `test-fakes` feature, and only `just check-default-features` builds without it, so a
-  name-only call in production code is caught by `just gates` and not by `just validate`.
+  domain's `test-fakes` feature. A name-only call in production code is refused by the
+  `check-production` pass of `just check-default-features` (in `just gates`), which builds the
+  shipped packages' library and binaries with no dev-dependency feature on. `just validate` builds
+  with every feature and does not see it, and the pass does not cover a crate that does not ship, or
+  one reached only through a non-default feature.
 - **The DataHub catalog adapter decides a whole metric, and now serves it behind a feature.**
   `sutura-catalog-datahub` provides `Structure`, `Descriptions` and `Relationships` unconditionally
   and declares the metric kinds as **declared-and-empty may-provide** kinds

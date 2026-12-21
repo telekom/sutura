@@ -3,6 +3,7 @@
 //! Split out of `lib.rs` for the reason [`crate::tests_support`] is - the file reached the 1000-line
 //! gate, and the fakes it uses live there.
 
+#[cfg(test)]
 mod answer_label;
 
 /// The port's deadline, at this call site: `docs/adr/0029`'s two RED cells.

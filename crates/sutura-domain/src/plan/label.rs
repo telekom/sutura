@@ -13,9 +13,12 @@ mod sealed {
 /// off the name the entry is asked for by.
 ///
 /// Sealed: the entries are [`Dimension`] and, for a fixture that declares no label, a bare
-/// [`DimensionName`](crate::model::DimensionName) under the `test-fakes` feature. **The limit, next to the claim:** a name-only
-/// call site fails to compile in a build without `test-fakes`, which `just check-default-features`
-/// runs. Every other gate passes `--all-features`, so in those a name still compiles.
+/// [`DimensionName`](crate::model::DimensionName) under the `test-fakes` feature. **The limit, next
+/// to the claim:** a name-only call in production code fails to compile in the `check-production`
+/// pass of `just check-default-features`, which builds the shipped packages' library and binary
+/// targets without that feature. It does not cover a crate that does not ship, or one reached only
+/// through a non-default feature. `just validate` and `just lint` build with every feature, so a
+/// name still compiles there.
 pub trait DimensionEntry: sealed::Sealed {
     /// The label an answer carries this dimension under.
     fn effective_label(&self) -> &str;
