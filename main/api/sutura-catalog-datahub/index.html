@@ -2785,6 +2785,7 @@ reader back to all of them.</p>
 - <code>Description</code> - Prose on a snapshot is not a usable description.
 - <code>ColumnDescription</code> - A column's own description did not pass the authored-prose rule.
 - <code>Inconsistent</code> - The models, relationships and columns did not hold together.
+- <code>Reassembly</code> - The consistency check named a metric in each of the most assemblies one load may take, and the last one is still refused. <code>cause</code> is what the last assembly named.
 - <code>Knowledge</code> - The bundle's knowledge does not hold together.</p>
 <p>This adapter declares no knowledge capability, so any knowledge content it were handed would
   be refused here (the <code>UndeclaredContent</code> guard) rather than dropped or forwarded. Today no
@@ -3554,6 +3555,7 @@ carried as a report entry instead of a propagated <code>Err</code> when strict m
 <li><code>InvalidPrimaryKey</code></li>
 <li><code>InvalidRelationship</code></li>
 <li><code>InvalidMetric</code></li>
+<li><code>InconsistentMetric</code> - The consistency check refused the catalog over this metric's name, label or one of its dimensions, which a metric on its own cannot see. The element names the dimension or label where the refusal names one, and <code>metric</code> where it names only the metric.</li>
 <li><code>InvalidDimension</code></li>
 <li><code>InvalidMetricDescription</code></li>
 <li><code>MalformedEntity</code> - Wire-level, not domain-level: the entity's own JSON did not carry <code>field</code> in the shape <code>crate::http</code>'s <code>HttpAspectReader</code> expects - the non-strict mirror of <code>crate::http::HttpReaderError::UnexpectedShape</code>.</li>
