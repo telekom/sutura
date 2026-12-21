@@ -180,7 +180,8 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   planner and the SQL generator still project the NAME, so a label changes no answer column.
   **The ordering constraint, and the risk:** until the planner reads labels, a labelled metric named
   `period` (label `period_value`) would put two `period` columns in one answer, and a labelled
-  metric named like its table would give a wrong answer. So no producer may land first. What keeps
+  metric named like its table would give a wrong answer, and a labelled dimension carries the same
+  risks (named `period`, like its metric, or like a table). So no producer may land first. What keeps
   one from landing first is the `check-guidance` absence entry "no production code sets an answer
   label", which fails on a production call of `.with_answer_label(`, `.answered_as(` or either with
   `::`. **The limit:** it matches those spellings in `crates/*/src`, so a struct literal inside

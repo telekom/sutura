@@ -95,8 +95,11 @@ pub fn labels(federation: &Federation) -> Vec<InternalLabel> {
 /// `DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `MetricsOneLabel`, `MetricsOneName`,
 /// `MetricLabelSpellsName`, `DimensionLabelsDisagree` and `LabelShadowsTable` (and `TwoDimensionsOneLabel` and
 /// `MetricShadowsTimeBucket`, raised by [`Metric::new`](crate::catalog::Metric::new)), each
-/// case-folded to the coarsest dialect rule. So a public label collides with another public label at
-/// load, and cannot collide with an internal one at all. **The limit:** nothing compares the two
+/// case-folded to the coarsest dialect rule. So, while no producer sets an answer label and a plan
+/// projects names, a public label collides with another public label at load, and cannot collide
+/// with an internal one at all. Once a producer sets a label, the load rules compare labels while the
+/// plan still projects names, so that guarantee holds again only after the planner reads labels.
+/// **The limit:** nothing compares the two
 /// halves, because a leading digit makes the comparison unnecessary - which is the property the test
 /// asserts, and the thing to re-establish if this spelling ever changes.
 ///

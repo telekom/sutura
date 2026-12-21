@@ -196,9 +196,9 @@ pub enum InconsistentDefinitions {
     )]
     DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
     /// A dimension whose label spells the metric's name or label, or whose name spells the label of a
-    /// labelled metric. A dimension is labelled by its name when it declares no label.
+    /// labelled metric. A dimension that declares no label is answered under its name.
     #[error(
-        "dimension {dimension} of metric {metric} clashes with the metric: its label spells the metric's name or label, or its name spells the metric's label"
+        "dimension {dimension} of metric {metric} clashes with the metric: its label (its name when it declares none) spells the metric's name or label, or its name spells the metric's label"
     )]
     DimensionShadowsMeasure { metric: MetricName, dimension: DimensionName },
     /// Two dimensions of one metric that cannot be told apart in a question and its answer: their

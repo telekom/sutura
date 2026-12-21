@@ -351,7 +351,13 @@ mod tests {
         let by_label = metric_of("revenue", None, vec![dimension_as("region", Some("Revenue"))]);
         assert_eq!(assemble(vec![by_label]).unwrap_err(), shadows("revenue", "region"));
         let by_name = metric_of("revenue", Some("total"), vec![dimension_as("region", Some("revenue"))]);
-        assert_eq!(assemble(vec![by_name]).unwrap_err(), shadows("revenue", "region"));
+        let refused = assemble(vec![by_name]).unwrap_err();
+        assert_eq!(refused, shadows("revenue", "region"));
+        assert_eq!(
+            refused.to_string(),
+            "dimension region of metric revenue clashes with the metric: its label (its name when it declares none) spells the metric's name or label, or its name spells the metric's label",
+            "the message holds for a labelled metric"
+        );
         let by_metric_label = metric_of("revenue", Some("total"), vec![dimension_as("total", None)]);
         assert_eq!(assemble(vec![by_metric_label]).unwrap_err(), shadows("revenue", "total"));
         let name_spells_metric_label = metric_of("revenue", Some("total"), vec![dimension_as("total", Some("bucket"))]);
@@ -372,12 +378,17 @@ mod tests {
         let labelled = metric_of("revenue", None, vec![dimension_as("revenue", Some("revenue_bucket"))]);
         loads(assemble(vec![labelled]));
         let unlabelled = metric_of("revenue", None, vec![dimension_as("revenue", None)]);
+        let refused = assemble(vec![unlabelled]).unwrap_err();
         assert_eq!(
-            assemble(vec![unlabelled]).unwrap_err(),
+            refused,
             InconsistentDefinitions::DimensionShadowsMeasure {
                 metric: metric_name("revenue"),
                 dimension: dimension_name("revenue"),
             }
+        );
+        assert!(
+            refused.to_string().contains("its label (its name when it declares none)"),
+            "the message is right for a dimension that declares no label: {refused}"
         );
     }
 
@@ -435,6 +446,11 @@ mod tests {
             metric_of("beta", Some("gamma"), vec![]),
         ];
         assert_eq!(assemble(chained).unwrap_err(), spells("alpha", "beta"));
+        let folded_names = vec![
+            metric_of("alpha", Some("beta"), vec![]),
+            metric_of("Beta", Some("gamma"), vec![]),
+        ];
+        assert_eq!(assemble(folded_names).unwrap_err(), spells("alpha", "Beta"));
         let reversed = vec![
             metric_of("alpha", Some("gamma"), vec![]),
             metric_of("beta", Some("ALPHA"), vec![]),
@@ -445,23 +461,6 @@ mod tests {
             metric_of("beta", Some("gamma"), vec![]),
         ];
         loads(assemble(own_name));
-    }
-
-    #[test]
-    fn a_dimension_label_that_spells_the_measure_names_the_clash_for_a_labelled_metric() {
-        let labelled = metric_of("revenue", Some("total"), vec![dimension_as("region", Some("revenue"))]);
-        let refused = assemble(vec![labelled]).unwrap_err();
-        assert_eq!(
-            refused,
-            InconsistentDefinitions::DimensionShadowsMeasure {
-                metric: metric_name("revenue"),
-                dimension: dimension_name("region"),
-            }
-        );
-        assert_eq!(
-            refused.to_string(),
-            "dimension region of metric revenue clashes with the metric: its label spells the metric's name or label, or its name spells the metric's label"
-        );
     }
 
     #[test]
