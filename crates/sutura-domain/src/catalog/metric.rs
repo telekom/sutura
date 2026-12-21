@@ -58,7 +58,7 @@ impl Metric {
     /// whole mechanism.
     ///
     /// **One scan and two refusals, because a duplicate and a folded pair are one rule.** The
-    /// comparison is [`IdentifierCase::COARSEST`], which is true of two identical spellings too, so
+    /// comparison is [`IdentifierCase::COARSEST`](crate::model::IdentifierCase::COARSEST), which is true of two identical spellings too, so
     /// an exact repeat is the special case and is named as one:
     /// [`InconsistentDefinitions::DuplicateDimension`] says *declares dimension `region` twice*,
     /// which is what an author needs to read, and
@@ -72,7 +72,7 @@ impl Metric {
     ///
     /// **What a folded pair costs was measured rather than argued.** The pinned `DuckDB`, measured
     /// at both 1.5.5 and 2.0.0 with the same result, whose `sutura_sql::Dialect::identifier_case`
-    /// declares [`IdentifierCase::InsensitiveAscii`]:
+    /// declares [`IdentifierCase::InsensitiveAscii`](crate::model::IdentifierCase::InsensitiveAscii):
     /// `SELECT "Region" FROM (SELECT 1 AS region, 2 AS "Region")` returns **1** - the `region`
     /// column's value - in a result column named `region`, and raises no ambiguity error.
     /// `SELECT *` over the same subquery projects `region, Region_1`, so the second label a caller
@@ -98,7 +98,7 @@ impl Metric {
     /// pair was not run, so it is refused for every target, as a dimension of that label already is.
     ///
     /// The comparison between two dimensions covers their labels as well as their names, and a label
-    /// that spells the other's name: see [`labels::dimensions_clash`].
+    /// that spells the other's name: see `labels::dimensions_clash`.
     ///
     /// The refusal is an [`InconsistentDefinitions`] rather than an error of this constructor's own,
     /// so both adapters map it through the variant they already have for that type and neither

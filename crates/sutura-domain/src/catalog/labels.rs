@@ -2,8 +2,8 @@
 //! them apart.
 //!
 //! An entry is asked for by its name and answered under its **effective label**: the declared
-//! [`AnswerLabel`], or the name when none is declared. Every comparison here folds case under
-//! [`IdentifierCase::COARSEST`], for the reason that type carries. The refusals are the ones
+//! [`AnswerLabel`](crate::model::AnswerLabel), or the name when none is declared. Every comparison here folds case under
+//! [`IdentifierCase::COARSEST`](crate::model::IdentifierCase::COARSEST), for the reason that type carries. The refusals are the ones
 //! `docs/adr/20261221055826-answer-labels.md` lists, and `Metric::new` and `Definitions::assemble` call them.
 
 use std::collections::BTreeMap;
