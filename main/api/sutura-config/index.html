@@ -2683,7 +2683,8 @@ naming the key, not an override that silently did not happen.</p>
 <code>security.inbound</code> establishes who is asking. A published build links <code>BigQuery</code>, which can carry
 that caller's verified assertion to its declared pool; no served run has proven the exchange.
 <code>ClickHouse</code>, <code>Cube</code>, <code>Node</code>, <code>Foundry</code> and <code>Oracle</code> can be declared to run a question as the caller,
-and any source declared with a shared identity uses that identity. <code>AGENTS.md</code> records which half is
+but no served run has yet shown any of them execute as the asking subject. Any source declared with
+a shared identity uses that identity. <code>AGENTS.md</code> records which half is
 mechanised.</p>
 <p>That is a property of the runtime, so it is a property of every deployment this crate
 configures. An <code>AccessToken</code> authenticates <em>the deployment</em>: a caller

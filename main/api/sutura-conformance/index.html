@@ -2701,7 +2701,7 @@ and an adapter contributes a constructor.</p>
 </tr>
 <tr>
 <td>A behaviour that loses its test</td>
-<td>The <code>#[test]</code>s and the list <code>census</code> compares are ONE repetition inside <code>execute_packs</code>, so a test cannot be deleted without deleting its census element, and the element is compared against <code>Behaviour::EVERY</code>. <strong>This is the corrected version:</strong> it was two hand-written lists 370 lines apart in this file, and a review deleted the content behaviour's test while leaving the variant in both - every census passed</td>
+<td>The <code>#[test]</code>s and the list <code>census</code> compares are ONE repetition inside <code>execute_packs</code>, so a test cannot be deleted without deleting its census element, and the element is compared against <code>Behaviour::EVERY</code>. <strong>This is the corrected version:</strong> it was two hand-written lists 370 lines apart in this file, and a review deleted the content behaviour's test while leaving the variant in both - every census passed. <strong>Limit:</strong> a deleted LAST variant escapes the compile-time index walk, and <code>census</code> sees it only while the emitting list still holds the variant; <code>Behaviour</code> states both</td>
 </tr>
 <tr>
 <td>The corpus being empty, which would make every behaviour vacuously green</td>
@@ -3799,7 +3799,9 @@ metadata catalog to the shape its own definitions give a question: load its
 to the oracle - or, for a catalog that declares it supplies part of the model, to its own
 declaration. It is the compile half of issue telekom/sutura#349's conformance rack, and it is a
 REAL module in exactly the sense <code>Behaviour</code> is one for the execute pack: a
-deleted cell must redden rather than quietly shrink a green count.</p>
+deleted cell must redden rather than quietly shrink a green count. <strong>Limit:</strong> as there, a deleted
+LAST <code>CompileBehaviour</code> variant escapes the index walk, and <code>compile_census</code> sees it only
+while the emitting list still holds it.</p>
 <h1 id="how-it-mirrors-crateexecute_packs">How it mirrors <code>crate::execute_packs</code><a class="headerlink" href="#how-it-mirrors-crateexecute_packs" title="Permanent link">&para;</a></h1>
 <p>The same four mechanisms, so a reader who knows one pack knows the other:</p>
 <table>

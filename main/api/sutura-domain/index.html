@@ -3764,6 +3764,11 @@ position rather than size - it runs once per metric while a document that was re
 being converted, and <code>Definitions</code>'s own <code>check_labels_against_table</code> is already the same shape
 over the same list. A cap on declared dimensions is worth having on its own merits and is not
 this constructor's to add.</p>
+<p>A name that folds to <code>TIME_BUCKET_LABEL</code> is refused first, as
+<code>InconsistentDefinitions::MetricShadowsTimeBucket</code>: every question projects the bucket under
+that label, so the measure would be a second column of one label. <strong>The limit:</strong> what each
+target does with that pair was not run, so it is refused for every target, as a dimension of
+that name already is.</p>
 <p>The refusal is an <code>InconsistentDefinitions</code> rather than an error of this constructor's own,
 so both adapters map it through the variant they already have for that type and neither
 grows a second one.</p>
@@ -4310,10 +4315,10 @@ cannot both stand. Catching them here, once, is what lets the resolver assume th
 model exists and that a dimension's column is real: without it each of those becomes a runtime
 branch on the query path, and the failure surfaces as a data system error rather than as a
 refusal.</p>
-<p><strong>Two variants are raised by <code>Metric::new</code> and not by <code>Definitions::assemble</code></strong> -
-<code>Self::DuplicateDimension</code> and <code>Self::TwoDimensionsOneLabel</code>, both about a pair the
-constructor is the last place that can see. They are in this enum anyway, so an adapter maps one
-type from both seams.</p>
+<p><strong>Three variants are raised by <code>Metric::new</code> and not by <code>Definitions::assemble</code></strong> -
+<code>Self::DuplicateDimension</code>, <code>Self::TwoDimensionsOneLabel</code> and <code>Self::MetricShadowsTimeBucket</code>,
+all about a name the constructor is the last place that can see. They are in this enum anyway, so an
+adapter maps one type from both seams.</p>
 <h3 id="use-dictionaryinclude"><code>use DictionaryInclude</code><a class="headerlink" href="#use-dictionaryinclude" title="Permanent link">&para;</a></h3>
 <p>One schema/table include pair. Matching follows the dictionary's exact returned case.</p>
 <h3 id="use-dictionarypattern"><code>use DictionaryPattern</code><a class="headerlink" href="#use-dictionarypattern" title="Permanent link">&para;</a></h3>
@@ -8738,291 +8743,292 @@ use sutura_domain::warehouse::ParamValue;</p>
 </span><span id="__span-479-369"><a id="__codelineno-479-369" name="__codelineno-479-369" href="#__codelineno-479-369"></a>bucket's `TIME_BUCKET_LABEL` and the measure's metric name.
 </span><span id="__span-479-370"><a id="__codelineno-479-370" name="__codelineno-479-370" href="#__codelineno-479-370"></a>Those are held against each other at load by
 </span><span id="__span-479-371"><a id="__codelineno-479-371" name="__codelineno-479-371" href="#__codelineno-479-371"></a>`Definitions::assemble` -
-</span><span id="__span-479-372"><a id="__codelineno-479-372" name="__codelineno-479-372" href="#__codelineno-479-372"></a>`DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `TwoDimensionsOneLabel`,
-</span><span id="__span-479-373"><a id="__codelineno-479-373" name="__codelineno-479-373" href="#__codelineno-479-373"></a>`MetricsOneLabel` and `LabelShadowsTable`, each case-folded to the coarsest dialect rule. So a public label collides
-</span><span id="__span-479-374"><a id="__codelineno-479-374" name="__codelineno-479-374" href="#__codelineno-479-374"></a>with another public label at load, and cannot collide with an internal one at all. **The limit:**
-</span><span id="__span-479-375"><a id="__codelineno-479-375" name="__codelineno-479-375" href="#__codelineno-479-375"></a>nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
-</span><span id="__span-479-376"><a id="__codelineno-479-376" name="__codelineno-479-376" href="#__codelineno-479-376"></a>is the property the test asserts, and the thing to re-establish if this spelling ever changes.
-</span><span id="__span-479-377"><a id="__codelineno-479-377" name="__codelineno-479-377" href="#__codelineno-479-377"></a>
-</span><span id="__span-479-378"><a id="__codelineno-479-378" name="__codelineno-479-378" href="#__codelineno-479-378"></a>**Both halves are now held by a type, and that is `telekom/sutura#337`.** This half is
-</span><span id="__span-479-379"><a id="__codelineno-479-379" name="__codelineno-479-379" href="#__codelineno-479-379"></a>`InternalLabel`; the public half is `ResultLabel`, whose only
-</span><span id="__span-479-380"><a id="__codelineno-479-380" name="__codelineno-479-380" href="#__codelineno-479-380"></a>constructors take a `DimensionName`, a `MetricName`, `InternalLabel` or nothing at all - so a
-</span><span id="__span-479-381"><a id="__codelineno-479-381" name="__codelineno-479-381" href="#__codelineno-479-381"></a>computed string is not a label a plan can carry, and the derivation
-</span><span id="__span-479-382"><a id="__codelineno-479-382" name="__codelineno-479-382" href="#__codelineno-479-382"></a>`sutura_semantic::plan::federated_plan` used to be trusted to keep is the constructor's shape
-</span><span id="__span-479-383"><a id="__codelineno-479-383" name="__codelineno-479-383" href="#__codelineno-479-383"></a>instead. What that changes about the paragraph above: the two namespaces are still disjoint
-</span><span id="__span-479-384"><a id="__codelineno-479-384" name="__codelineno-479-384" href="#__codelineno-479-384"></a>*because* of the leading digit, and what the types add is that no producer can put a value in
-</span><span id="__span-479-385"><a id="__codelineno-479-385" name="__codelineno-479-385" href="#__codelineno-479-385"></a>both. **The limit, next to the claim:** what a `ResultLabel` records is that the text came from
-</span><span id="__span-479-386"><a id="__codelineno-479-386" name="__codelineno-479-386" href="#__codelineno-479-386"></a>something already parsed, never WHICH of the four constructors produced it - so a value built by
-</span><span id="__span-479-387"><a id="__codelineno-479-387" name="__codelineno-479-387" href="#__codelineno-479-387"></a>`ResultLabel::internal` is accepted anywhere a label is
-</span><span id="__span-479-388"><a id="__codelineno-479-388" name="__codelineno-479-388" href="#__codelineno-479-388"></a>taken, the bucket's position included. Nothing here reads the provenance back, because nothing
-</span><span id="__span-479-389"><a id="__codelineno-479-389" name="__codelineno-479-389" href="#__codelineno-479-389"></a>needs to: the disjointness is the leading digit.
-</span><span id="__span-479-390"><a id="__codelineno-479-390" name="__codelineno-479-390" href="#__codelineno-479-390"></a>
-</span><span id="__span-479-391"><a id="__codelineno-479-391" name="__codelineno-479-391" href="#__codelineno-479-391"></a>**Length is bounded by construction, which the scheme it replaces was not.** The identifier limit
-</span><span id="__span-479-392"><a id="__codelineno-479-392" name="__codelineno-479-392" href="#__codelineno-479-392"></a>is 63 characters because that is the tightest among the data systems targeted, and it is a
-</span><span id="__span-479-393"><a id="__codelineno-479-393" name="__codelineno-479-393" href="#__codelineno-479-393"></a>*silent* limit there: a longer alias is truncated rather than rejected, so two distinct leaf
-</span><span id="__span-479-394"><a id="__codelineno-479-394" name="__codelineno-479-394" href="#__codelineno-479-394"></a>columns become one. `metric__{n}` over a 63-character metric name is 66 characters, so the old
-</span><span id="__span-479-395"><a id="__codelineno-479-395" name="__codelineno-479-395" href="#__codelineno-479-395"></a>scheme could produce exactly that. Nothing here reads a metric's name, and the widest label a
-</span><span id="__span-479-396"><a id="__codelineno-479-396" name="__codelineno-479-396" href="#__codelineno-479-396"></a>`usize` pair can index is 46 characters.
-</span><span id="__span-479-397"><a id="__codelineno-479-397" name="__codelineno-479-397" href="#__codelineno-479-397"></a>
-</span><span id="__span-479-398"><a id="__codelineno-479-398" name="__codelineno-479-398" href="#__codelineno-479-398"></a>### `use LegAt`
-</span><span id="__span-479-399"><a id="__codelineno-479-399" name="__codelineno-479-399" href="#__codelineno-479-399"></a>
-</span><span id="__span-479-400"><a id="__codelineno-479-400" name="__codelineno-479-400" href="#__codelineno-479-400"></a>One leg of a federated plan, named by its place: the fact leg, or a lookup leg by its position
-</span><span id="__span-479-401"><a id="__codelineno-479-401" name="__codelineno-479-401" href="#__codelineno-479-401"></a>in `LookupLegs`.
-</span><span id="__span-479-402"><a id="__codelineno-479-402" name="__codelineno-479-402" href="#__codelineno-479-402"></a>
-</span><span id="__span-479-403"><a id="__codelineno-479-403" name="__codelineno-479-403" href="#__codelineno-479-403"></a>### `use LegResult`
-</span><span id="__span-479-404"><a id="__codelineno-479-404" name="__codelineno-479-404" href="#__codelineno-479-404"></a>
-</span><span id="__span-479-405"><a id="__codelineno-479-405" name="__codelineno-479-405" href="#__codelineno-479-405"></a>One leg's result, tagged with the side the `LegPlan` it was executed from named.
-</span><span id="__span-479-406"><a id="__codelineno-479-406" name="__codelineno-479-406" href="#__codelineno-479-406"></a>
-</span><span id="__span-479-407"><a id="__codelineno-479-407" name="__codelineno-479-407" href="#__codelineno-479-407"></a>**The tag is parsed, not passed.** `Self::of` takes the plan and reads the side off the
-</span><span id="__span-479-408"><a id="__codelineno-479-408" name="__codelineno-479-408" href="#__codelineno-479-408"></a>variant, so a caller cannot label a lookup leg's rows as the fact leg's - which is the mistake
-</span><span id="__span-479-409"><a id="__codelineno-479-409" name="__codelineno-479-409" href="#__codelineno-479-409"></a>`Legs` exists to make unrepresentable one level up.
-</span><span id="__span-479-410"><a id="__codelineno-479-410" name="__codelineno-479-410" href="#__codelineno-479-410"></a>
-</span><span id="__span-479-411"><a id="__codelineno-479-411" name="__codelineno-479-411" href="#__codelineno-479-411"></a>### `use LegRunner`
-</span><span id="__span-479-412"><a id="__codelineno-479-412" name="__codelineno-479-412" href="#__codelineno-479-412"></a>
-</span><span id="__span-479-413"><a id="__codelineno-479-413" name="__codelineno-479-413" href="#__codelineno-479-413"></a>Runs one leg at its source, under every guard the application holds for a leg.
-</span><span id="__span-479-414"><a id="__codelineno-479-414" name="__codelineno-479-414" href="#__codelineno-479-414"></a>
-</span><span id="__span-479-415"><a id="__codelineno-479-415" name="__codelineno-479-415" href="#__codelineno-479-415"></a>**The driven port a combiner calls back into.** The combiner runs the cut's
-</span><span id="__span-479-416"><a id="__codelineno-479-416" name="__codelineno-479-416" href="#__codelineno-479-416"></a>legs through it, so the credential per leg, the deadline and the refusal mapping stay in the
-</span><span id="__span-479-417"><a id="__codelineno-479-417" name="__codelineno-479-417" href="#__codelineno-479-417"></a>application, and an adapter still never calls another adapter. `sutura_app` implements it.
-</span><span id="__span-479-418"><a id="__codelineno-479-418" name="__codelineno-479-418" href="#__codelineno-479-418"></a>
-</span><span id="__span-479-419"><a id="__codelineno-479-419" name="__codelineno-479-419" href="#__codelineno-479-419"></a>### `use LegSide`
-</span><span id="__span-479-420"><a id="__codelineno-479-420" name="__codelineno-479-420" href="#__codelineno-479-420"></a>
-</span><span id="__span-479-421"><a id="__codelineno-479-421" name="__codelineno-479-421" href="#__codelineno-479-421"></a>Which leg's result an answer key is read from.
-</span><span id="__span-479-422"><a id="__codelineno-479-422" name="__codelineno-479-422" href="#__codelineno-479-422"></a>
-</span><span id="__span-479-423"><a id="__codelineno-479-423" name="__codelineno-479-423" href="#__codelineno-479-423"></a>### `use Legs`
-</span><span id="__span-479-424"><a id="__codelineno-479-424" name="__codelineno-479-424" href="#__codelineno-479-424"></a>
-</span><span id="__span-479-425"><a id="__codelineno-479-425" name="__codelineno-479-425" href="#__codelineno-479-425"></a>Every leg's result, assigned to the plan's legs, which cannot be built without every result.
-</span><span id="__span-479-426"><a id="__codelineno-479-426" name="__codelineno-479-426" href="#__codelineno-479-426"></a>
-</span><span id="__span-479-427"><a id="__codelineno-479-427" name="__codelineno-479-427" href="#__codelineno-479-427"></a>A two-fact plan (`telekom/sutura#780`) carries an optional second fact leg: a result from a
-</span><span id="__span-479-428"><a id="__codelineno-479-428" name="__codelineno-479-428" href="#__codelineno-479-428"></a>second fact model, joined above on the link and the time bucket. The combiner reads it through
-</span><span id="__span-479-429"><a id="__codelineno-479-429" name="__codelineno-479-429" href="#__codelineno-479-429"></a>`Self::second_fact` and routes each `Carried` leaf to the fact leg its model names. Each lookup
-</span><span id="__span-479-430"><a id="__codelineno-479-430" name="__codelineno-479-430" href="#__codelineno-479-430"></a>result arrives beside its `LookupLeg`, which names the leg it joins onto, as a `LookupRead`
-</span><span id="__span-479-431"><a id="__codelineno-479-431" name="__codelineno-479-431" href="#__codelineno-479-431"></a>(`LegRunner::lookup`).
-</span><span id="__span-479-432"><a id="__codelineno-479-432" name="__codelineno-479-432" href="#__codelineno-479-432"></a>
-</span><span id="__span-479-433"><a id="__codelineno-479-433" name="__codelineno-479-433" href="#__codelineno-479-433"></a>Borrowed rather than owned, because a combiner reads the batches and the caller still holds them
-</span><span id="__span-479-434"><a id="__codelineno-479-434" name="__codelineno-479-434" href="#__codelineno-479-434"></a>for the refusal it may have to build - and because Arrow batches are reference-counted buffers,
-</span><span id="__span-479-435"><a id="__codelineno-479-435" name="__codelineno-479-435" href="#__codelineno-479-435"></a>so an owned set would say *moved* about something that is shared either way.
-</span><span id="__span-479-436"><a id="__codelineno-479-436" name="__codelineno-479-436" href="#__codelineno-479-436"></a>
-</span><span id="__span-479-437"><a id="__codelineno-479-437" name="__codelineno-479-437" href="#__codelineno-479-437"></a>### `use LegsMiswired`
-</span><span id="__span-479-438"><a id="__codelineno-479-438" name="__codelineno-479-438" href="#__codelineno-479-438"></a>
-</span><span id="__span-479-439"><a id="__codelineno-479-439" name="__codelineno-479-439" href="#__codelineno-479-439"></a>Leg results that do not stand for the plan's legs, so there is nothing to combine.
-</span><span id="__span-479-440"><a id="__codelineno-479-440" name="__codelineno-479-440" href="#__codelineno-479-440"></a>
-</span><span id="__span-479-441"><a id="__codelineno-479-441" name="__codelineno-479-441" href="#__codelineno-479-441"></a>Unreachable through `FederationCombiner::execute`, which builds `Legs` from the plan's own
-</span><span id="__span-479-442"><a id="__codelineno-479-442" name="__codelineno-479-442" href="#__codelineno-479-442"></a>legs rather than through `Legs::assign`, but for `Self::NoPartition`. Typed anyway rather than
-</span><span id="__span-479-443"><a id="__codelineno-479-443" name="__codelineno-479-443" href="#__codelineno-479-443"></a>assumed away: a silent choice would combine a leg with the wrong rows, or read a missing leg as a
-</span><span id="__span-479-444"><a id="__codelineno-479-444" name="__codelineno-479-444" href="#__codelineno-479-444"></a>leg with no match.
-</span><span id="__span-479-445"><a id="__codelineno-479-445" name="__codelineno-479-445" href="#__codelineno-479-445"></a>
-</span><span id="__span-479-446"><a id="__codelineno-479-446" name="__codelineno-479-446" href="#__codelineno-479-446"></a>### `use LinkCast`
-</span><span id="__span-479-447"><a id="__codelineno-479-447" name="__codelineno-479-447" href="#__codelineno-479-447"></a>
-</span><span id="__span-479-448"><a id="__codelineno-479-448" name="__codelineno-479-448" href="#__codelineno-479-448"></a>Whether the combine may cast a lookup leg's link before it joins it, which it does only to rows
-</span><span id="__span-479-449"><a id="__codelineno-479-449" name="__codelineno-479-449" href="#__codelineno-479-449"></a>this node holds - so `LegRunner::lookup` grants no leg whose link the plan declares a
-</span><span id="__span-479-450"><a id="__codelineno-479-450" name="__codelineno-479-450" href="#__codelineno-479-450"></a>comparison for.
-</span><span id="__span-479-451"><a id="__codelineno-479-451" name="__codelineno-479-451" href="#__codelineno-479-451"></a>
-</span><span id="__span-479-452"><a id="__codelineno-479-452" name="__codelineno-479-452" href="#__codelineno-479-452"></a>### `use LinkKind`
-</span><span id="__span-479-453"><a id="__codelineno-479-453" name="__codelineno-479-453" href="#__codelineno-479-453"></a>
-</span><span id="__span-479-454"><a id="__codelineno-479-454" name="__codelineno-479-454" href="#__codelineno-479-454"></a>What equality over a link column means, once a type that cannot carry one exactly is refused.
-</span><span id="__span-479-455"><a id="__codelineno-479-455" name="__codelineno-479-455" href="#__codelineno-479-455"></a>
-</span><span id="__span-479-456"><a id="__codelineno-479-456" name="__codelineno-479-456" href="#__codelineno-479-456"></a>**Kinds rather than types, and the reason is that the interior's own row builder may give two
-</span><span id="__span-479-457"><a id="__codelineno-479-457" name="__codelineno-479-457" href="#__codelineno-479-457"></a>legs different types for one logical column.** A leg whose link values all fit an `i64` comes
-</span><span id="__span-479-458"><a id="__codelineno-479-458" name="__codelineno-479-458" href="#__codelineno-479-458"></a>back `Int64`; one whose column mixes a fitting value with exact integral text comes back
-</span><span id="__span-479-459"><a id="__codelineno-479-459" name="__codelineno-479-459" href="#__codelineno-479-459"></a>`Decimal128(38, 0)`. Both are exact integers and `DataFusion`'s comparison coercion joins them
-</span><span id="__span-479-460"><a id="__codelineno-479-460" name="__codelineno-479-460" href="#__codelineno-479-460"></a>correctly, so requiring the two types to be EQUAL would refuse a legal pair.
-</span><span id="__span-479-461"><a id="__codelineno-479-461" name="__codelineno-479-461" href="#__codelineno-479-461"></a>
-</span><span id="__span-479-462"><a id="__codelineno-479-462" name="__codelineno-479-462" href="#__codelineno-479-462"></a>What it must still refuse is a join across kinds - `telekom/sutura#138`: an integer column
-</span><span id="__span-479-463"><a id="__codelineno-479-463" name="__codelineno-479-463" href="#__codelineno-479-463"></a>against a text column misses on every row by construction, and the hand-written combine returned
-</span><span id="__span-479-464"><a id="__codelineno-479-464" name="__codelineno-479-464" href="#__codelineno-479-464"></a>that silently as an empty inner answer or a left answer whose every fact row had a null remote
-</span><span id="__span-479-465"><a id="__codelineno-479-465" name="__codelineno-479-465" href="#__codelineno-479-465"></a>side.
-</span><span id="__span-479-466"><a id="__codelineno-479-466" name="__codelineno-479-466" href="#__codelineno-479-466"></a>
-</span><span id="__span-479-467"><a id="__codelineno-479-467" name="__codelineno-479-467" href="#__codelineno-479-467"></a>**It is also the word a relationship declares its comparison in** (`compare_as`), so it is
-</span><span id="__span-479-468"><a id="__codelineno-479-468" name="__codelineno-479-468" href="#__codelineno-479-468"></a>serialised in `snake_case` and an unknown word is a deserialisation error at the document edge.
-</span><span id="__span-479-469"><a id="__codelineno-479-469" name="__codelineno-479-469" href="#__codelineno-479-469"></a>
-</span><span id="__span-479-470"><a id="__codelineno-479-470" name="__codelineno-479-470" href="#__codelineno-479-470"></a>### `use Looked`
-</span><span id="__span-479-471"><a id="__codelineno-479-471" name="__codelineno-479-471" href="#__codelineno-479-471"></a>
-</span><span id="__span-479-472"><a id="__codelineno-479-472" name="__codelineno-479-472" href="#__codelineno-479-472"></a>What `LegRunner::lookup` answers for one lookup leg.
-</span><span id="__span-479-473"><a id="__codelineno-479-473" name="__codelineno-479-473" href="#__codelineno-479-473"></a>
-</span><span id="__span-479-474"><a id="__codelineno-479-474" name="__codelineno-479-474" href="#__codelineno-479-474"></a>### `use LookupLeg`
-</span><span id="__span-479-475"><a id="__codelineno-479-475" name="__codelineno-479-475" href="#__codelineno-479-475"></a>
-</span><span id="__span-479-476"><a id="__codelineno-479-476" name="__codelineno-479-476" href="#__codelineno-479-476"></a>A lookup leg, the leg it joins onto, and whether a row it does not match survives.
-</span><span id="__span-479-477"><a id="__codelineno-479-477" name="__codelineno-479-477" href="#__codelineno-479-477"></a>
-</span><span id="__span-479-478"><a id="__codelineno-479-478" name="__codelineno-479-478" href="#__codelineno-479-478"></a>### `use LookupLegs`
-</span><span id="__span-479-479"><a id="__codelineno-479-479" name="__codelineno-479-479" href="#__codelineno-479-479"></a>
-</span><span id="__span-479-480"><a id="__codelineno-479-480" name="__codelineno-479-480" href="#__codelineno-479-480"></a>One to `MAX_LOOKUP_LEGS` lookup legs, each joined onto the fact leg or an earlier lookup leg.
-</span><span id="__span-479-481"><a id="__codelineno-479-481" name="__codelineno-479-481" href="#__codelineno-479-481"></a>
-</span><span id="__span-479-482"><a id="__codelineno-479-482" name="__codelineno-479-482" href="#__codelineno-479-482"></a>A leg can name only an earlier one, so the legs form a tree rooted at the fact leg and a cycle
-</span><span id="__span-479-483"><a id="__codelineno-479-483" name="__codelineno-479-483" href="#__codelineno-479-483"></a>cannot be written. A plan with no lookup leg or with more than the cap does not exist.
-</span><span id="__span-479-484"><a id="__codelineno-479-484" name="__codelineno-479-484" href="#__codelineno-479-484"></a>
-</span><span id="__span-479-485"><a id="__codelineno-479-485" name="__codelineno-479-485" href="#__codelineno-479-485"></a>### `use LookupLegsError`
-</span><span id="__span-479-486"><a id="__codelineno-479-486" name="__codelineno-479-486" href="#__codelineno-479-486"></a>
-</span><span id="__span-479-487"><a id="__codelineno-479-487" name="__codelineno-479-487" href="#__codelineno-479-487"></a>Why a list of lookup legs is not one a plan can carry.
-</span><span id="__span-479-488"><a id="__codelineno-479-488" name="__codelineno-479-488" href="#__codelineno-479-488"></a>
-</span><span id="__span-479-489"><a id="__codelineno-479-489" name="__codelineno-479-489" href="#__codelineno-479-489"></a>### `use LookupRead`
-</span><span id="__span-479-490"><a id="__codelineno-479-490" name="__codelineno-479-490" href="#__codelineno-479-490"></a>
-</span><span id="__span-479-491"><a id="__codelineno-479-491" name="__codelineno-479-491" href="#__codelineno-479-491"></a>A lookup leg's result as the combine reads it.
-</span><span id="__span-479-492"><a id="__codelineno-479-492" name="__codelineno-479-492" href="#__codelineno-479-492"></a>
-</span><span id="__span-479-493"><a id="__codelineno-479-493" name="__codelineno-479-493" href="#__codelineno-479-493"></a>### `use MetadataOnlyTable`
-</span><span id="__span-479-494"><a id="__codelineno-479-494" name="__codelineno-479-494" href="#__codelineno-479-494"></a>
-</span><span id="__span-479-495"><a id="__codelineno-479-495" name="__codelineno-479-495" href="#__codelineno-479-495"></a>A caller-visible table name retained for discovery but deliberately absent from execution.
-</span><span id="__span-479-496"><a id="__codelineno-479-496" name="__codelineno-479-496" href="#__codelineno-479-496"></a>
-</span><span id="__span-479-497"><a id="__codelineno-479-497" name="__codelineno-479-497" href="#__codelineno-479-497"></a>### `use PolicyRead`
-</span><span id="__span-479-498"><a id="__codelineno-479-498" name="__codelineno-479-498" href="#__codelineno-479-498"></a>
-</span><span id="__span-479-499"><a id="__codelineno-479-499" name="__codelineno-479-499" href="#__codelineno-479-499"></a>Whether a source part reads a column under a text policy, and where that policy runs.
-</span><span id="__span-479-500"><a id="__codelineno-479-500" name="__codelineno-479-500" href="#__codelineno-479-500"></a>
-</span><span id="__span-479-501"><a id="__codelineno-479-501" name="__codelineno-479-501" href="#__codelineno-479-501"></a>Decides what a leg that ran past the deadline means: one that never read masked text is a slow
-</span><span id="__span-479-502"><a id="__codelineno-479-502" name="__codelineno-479-502" href="#__codelineno-479-502"></a>statement, and a filter on another column can narrow masking at its source (`Self::AtSource`)
-</span><span id="__span-479-503"><a id="__codelineno-479-503" name="__codelineno-479-503" href="#__codelineno-479-503"></a>or the rows entering a local policy at Cube (`Self::Locally`). **The limit:** the engine reads it off the planned scans' projected
-</span><span id="__span-479-504"><a id="__codelineno-479-504" name="__codelineno-479-504" href="#__codelineno-479-504"></a>columns, so a column the planner pruned is not read, and a part that reads a policy column only to
-</span><span id="__span-479-505"><a id="__codelineno-479-505" name="__codelineno-479-505" href="#__codelineno-479-505"></a>project it is read all the same.
-</span><span id="__span-479-506"><a id="__codelineno-479-506" name="__codelineno-479-506" href="#__codelineno-479-506"></a>
-</span><span id="__span-479-507"><a id="__codelineno-479-507" name="__codelineno-479-507" href="#__codelineno-479-507"></a>### `use QuotedColumnType`
-</span><span id="__span-479-508"><a id="__codelineno-479-508" name="__codelineno-479-508" href="#__codelineno-479-508"></a>
-</span><span id="__span-479-509"><a id="__codelineno-479-509" name="__codelineno-479-509" href="#__codelineno-479-509"></a>A declared column type, quoted and escaped so a refusal may carry it.
-</span><span id="__span-479-510"><a id="__codelineno-479-510" name="__codelineno-479-510" href="#__codelineno-479-510"></a>
-</span><span id="__span-479-511"><a id="__codelineno-479-511" name="__codelineno-479-511" href="#__codelineno-479-511"></a>**A source's own dictionary supplied the text**, a catalog adapter read it off a platform nobody
-</span><span id="__span-479-512"><a id="__codelineno-479-512" name="__codelineno-479-512" href="#__codelineno-479-512"></a>here controls, and a refusal reaches a log, a person and an agent's context. So it is never
-</span><span id="__span-479-513"><a id="__codelineno-479-513" name="__codelineno-479-513" href="#__codelineno-479-513"></a>carried raw: the only way to build one is `From&lt;&amp;ColumnType&gt;`, which writes it as a quoted
-</span><span id="__span-479-514"><a id="__codelineno-479-514" name="__codelineno-479-514" href="#__codelineno-479-514"></a>literal with every quote, backslash and non-printing character escaped, and the field cannot be
-</span><span id="__span-479-515"><a id="__codelineno-479-515" name="__codelineno-479-515" href="#__codelineno-479-515"></a>reached any other way. The quoting is the standard library's `{:?}` over a string, the one
-</span><span id="__span-479-516"><a id="__codelineno-479-516" name="__codelineno-479-516" href="#__codelineno-479-516"></a>`InvalidColumnType` already gives a value in its own
-</span><span id="__span-479-517"><a id="__codelineno-479-517" name="__codelineno-479-517" href="#__codelineno-479-517"></a>messages.
-</span><span id="__span-479-518"><a id="__codelineno-479-518" name="__codelineno-479-518" href="#__codelineno-479-518"></a>
-</span><span id="__span-479-519"><a id="__codelineno-479-519" name="__codelineno-479-519" href="#__codelineno-479-519"></a>**What this does and does not bound.** A quoted type cannot close its own quotes or break a line,
-</span><span id="__span-479-520"><a id="__codelineno-479-520" name="__codelineno-479-520" href="#__codelineno-479-520"></a>so it stays one delimited span inside a sentence. It does not make the words inside it benign: a
-</span><span id="__span-479-521"><a id="__codelineno-479-521" name="__codelineno-479-521" href="#__codelineno-479-521"></a>type may still read like an instruction to a model, and is at most
-</span><span id="__span-479-522"><a id="__codelineno-479-522" name="__codelineno-479-522" href="#__codelineno-479-522"></a>`MAX_COLUMN_TYPE_CHARS` characters before escaping.
-</span><span id="__span-479-523"><a id="__codelineno-479-523" name="__codelineno-479-523" href="#__codelineno-479-523"></a>
-</span><span id="__span-479-524"><a id="__codelineno-479-524" name="__codelineno-479-524" href="#__codelineno-479-524"></a>### `use SlotsHeld`
-</span><span id="__span-479-525"><a id="__codelineno-479-525" name="__codelineno-479-525" href="#__codelineno-479-525"></a>
-</span><span id="__span-479-526"><a id="__codelineno-479-526" name="__codelineno-479-526" href="#__codelineno-479-526"></a>Slots counted in a `WorkerSlotsWanted` while this lives.
-</span><span id="__span-479-527"><a id="__codelineno-479-527" name="__codelineno-479-527" href="#__codelineno-479-527"></a>
-</span><span id="__span-479-528"><a id="__codelineno-479-528" name="__codelineno-479-528" href="#__codelineno-479-528"></a>The add and the subtract are the same number, so the count returns to where it was even if a sum
-</span><span id="__span-479-529"><a id="__codelineno-479-529" name="__codelineno-479-529" href="#__codelineno-479-529"></a>of holds wrapped in between.
-</span><span id="__span-479-530"><a id="__codelineno-479-530" name="__codelineno-479-530" href="#__codelineno-479-530"></a>
-</span><span id="__span-479-531"><a id="__codelineno-479-531" name="__codelineno-479-531" href="#__codelineno-479-531"></a>### `use StatementAnswer`
-</span><span id="__span-479-532"><a id="__codelineno-479-532" name="__codelineno-479-532" href="#__codelineno-479-532"></a>
-</span><span id="__span-479-533"><a id="__codelineno-479-533" name="__codelineno-479-533" href="#__codelineno-479-533"></a>The combiner's answer to a statement: `None` where it plans none.
-</span><span id="__span-479-534"><a id="__codelineno-479-534" name="__codelineno-479-534" href="#__codelineno-479-534"></a>
-</span><span id="__span-479-535"><a id="__codelineno-479-535" name="__codelineno-479-535" href="#__codelineno-479-535"></a>### `use StatementLegs`
-</span><span id="__span-479-536"><a id="__codelineno-479-536" name="__codelineno-479-536" href="#__codelineno-479-536"></a>
-</span><span id="__span-479-537"><a id="__codelineno-479-537" name="__codelineno-479-537" href="#__codelineno-479-537"></a>Runs the part of a statement one source answers, under the caller, through the raw port.
-</span><span id="__span-479-538"><a id="__codelineno-479-538" name="__codelineno-479-538" href="#__codelineno-479-538"></a>
-</span><span id="__span-479-539"><a id="__codelineno-479-539" name="__codelineno-479-539" href="#__codelineno-479-539"></a>### `use StatementQuestion`
-</span><span id="__span-479-540"><a id="__codelineno-479-540" name="__codelineno-479-540" href="#__codelineno-479-540"></a>
-</span><span id="__span-479-541"><a id="__codelineno-479-541" name="__codelineno-479-541" href="#__codelineno-479-541"></a>What the SQL tool asks the combiner.
-</span><span id="__span-479-542"><a id="__codelineno-479-542" name="__codelineno-479-542" href="#__codelineno-479-542"></a>
-</span><span id="__span-479-543"><a id="__codelineno-479-543" name="__codelineno-479-543" href="#__codelineno-479-543"></a>### `use StatementStopped`
-</span><span id="__span-479-544"><a id="__codelineno-479-544" name="__codelineno-479-544" href="#__codelineno-479-544"></a>
-</span><span id="__span-479-545"><a id="__codelineno-479-545" name="__codelineno-479-545" href="#__codelineno-479-545"></a>Why a statement got no answer from the combiner.
-</span><span id="__span-479-546"><a id="__codelineno-479-546" name="__codelineno-479-546" href="#__codelineno-479-546"></a>
-</span><span id="__span-479-547"><a id="__codelineno-479-547" name="__codelineno-479-547" href="#__codelineno-479-547"></a>### `use StatementTable`
-</span><span id="__span-479-548"><a id="__codelineno-479-548" name="__codelineno-479-548" href="#__codelineno-479-548"></a>
-</span><span id="__span-479-549"><a id="__codelineno-479-549" name="__codelineno-479-549" href="#__codelineno-479-549"></a>One table a statement may read: a model's table on a listed source, typed by its pinned schema.
-</span><span id="__span-479-550"><a id="__codelineno-479-550" name="__codelineno-479-550" href="#__codelineno-479-550"></a>
-</span><span id="__span-479-551"><a id="__codelineno-479-551" name="__codelineno-479-551" href="#__codelineno-479-551"></a>### `use WorkerSlotsWanted`
-</span><span id="__span-479-552"><a id="__codelineno-479-552" name="__codelineno-479-552" href="#__codelineno-479-552"></a>
-</span><span id="__span-479-553"><a id="__codelineno-479-553" name="__codelineno-479-553" href="#__codelineno-479-553"></a>The other nodes this node's questions that go across hold or wait for, summed over them.
-</span><span id="__span-479-554"><a id="__codelineno-479-554" name="__codelineno-479-554" href="#__codelineno-479-554"></a>
-</span><span id="__span-479-555"><a id="__codelineno-479-555" name="__codelineno-479-555" href="#__codelineno-479-555"></a>The demand the architecture decision sizes the worker pool from:
-</span><span id="__span-479-556"><a id="__codelineno-479-556" name="__codelineno-479-556" href="#__codelineno-479-556"></a>a serving node exports it on `/metrics`, and a scrape reads it without making the service work.
-</span><span id="__span-479-557"><a id="__codelineno-479-557" name="__codelineno-479-557" href="#__codelineno-479-557"></a>A clone shares the count.
-</span><span id="__span-479-558"><a id="__codelineno-479-558" name="__codelineno-479-558" href="#__codelineno-479-558"></a>
-</span><span id="__span-479-559"><a id="__codelineno-479-559" name="__codelineno-479-559" href="#__codelineno-479-559"></a>### `use WorkersShort`
-</span><span id="__span-479-560"><a id="__codelineno-479-560" name="__codelineno-479-560" href="#__codelineno-479-560"></a>
-</span><span id="__span-479-561"><a id="__codelineno-479-561" name="__codelineno-479-561" href="#__codelineno-479-561"></a>Other nodes a combine wanted beside this one, and how many of them were ready when the wait ended.
-</span><span id="__span-479-562"><a id="__codelineno-479-562" name="__codelineno-479-562" href="#__codelineno-479-562"></a>
-</span><span id="__span-479-563"><a id="__codelineno-479-563" name="__codelineno-479-563" href="#__codelineno-479-563"></a>Counts, never addresses: a refusal built from it crosses to the caller.
-</span><span id="__span-479-564"><a id="__codelineno-479-564" name="__codelineno-479-564" href="#__codelineno-479-564"></a>
-</span><span id="__span-479-565"><a id="__codelineno-479-565" name="__codelineno-479-565" href="#__codelineno-479-565"></a>### `use labels`
-</span><span id="__span-479-566"><a id="__codelineno-479-566" name="__codelineno-479-566" href="#__codelineno-479-566"></a>
-</span><span id="__span-479-567"><a id="__codelineno-479-567" name="__codelineno-479-567" href="#__codelineno-479-567"></a>The one definition of what a carried leaf is projected under.
-</span><span id="__span-479-568"><a id="__codelineno-479-568" name="__codelineno-479-568" href="#__codelineno-479-568"></a>
-</span><span id="__span-479-569"><a id="__codelineno-479-569" name="__codelineno-479-569" href="#__codelineno-479-569"></a>The splitter and the combiner both call this, so the column the combiner reads a leaf from and
-</span><span id="__span-479-570"><a id="__codelineno-479-570" name="__codelineno-479-570" href="#__codelineno-479-570"></a>the label the splitter projected it under cannot disagree - there is no second copy of the rule.
-</span><span id="__span-479-571"><a id="__codelineno-479-571" name="__codelineno-479-571" href="#__codelineno-479-571"></a>
-</span><span id="__span-479-572"><a id="__codelineno-479-572" name="__codelineno-479-572" href="#__codelineno-479-572"></a>**Position, and nothing else.** A ratio of two sums - `sum(a) / sum(b)` - is one aggregating
-</span><span id="__span-479-573"><a id="__codelineno-479-573" name="__codelineno-479-573" href="#__codelineno-479-573"></a>function twice, so naming by aggregate would give both leaves one label and a combine that
-</span><span id="__span-479-574"><a id="__codelineno-479-574" name="__codelineno-479-574" href="#__codelineno-479-574"></a>divides a column by itself. Position cannot collide, and it is all a leg needs: a leg carries one
-</span><span id="__span-479-575"><a id="__codelineno-479-575" name="__codelineno-479-575" href="#__codelineno-479-575"></a>metric, so the metric's name distinguishes nothing inside it. The answer's measure comes back
-</span><span id="__span-479-576"><a id="__codelineno-479-576" name="__codelineno-479-576" href="#__codelineno-479-576"></a>under the metric's own certified name, which `FederatedPlan`'s `measure_label` holds.
-</span><span id="__span-479-577"><a id="__codelineno-479-577" name="__codelineno-479-577" href="#__codelineno-479-577"></a>
-</span><span id="__span-479-578"><a id="__codelineno-479-578" name="__codelineno-479-578" href="#__codelineno-479-578"></a>### `use NothingCombined`
-</span><span id="__span-479-579"><a id="__codelineno-479-579" name="__codelineno-479-579" href="#__codelineno-479-579"></a>
-</span><span id="__span-479-580"><a id="__codelineno-479-580" name="__codelineno-479-580" href="#__codelineno-479-580"></a>What `RefusingCombiner` answers with.
-</span><span id="__span-479-581"><a id="__codelineno-479-581" name="__codelineno-479-581" href="#__codelineno-479-581"></a>
-</span><span id="__span-479-582"><a id="__codelineno-479-582" name="__codelineno-479-582" href="#__codelineno-479-582"></a>### `use RefusingCombiner`
-</span><span id="__span-479-583"><a id="__codelineno-479-583" name="__codelineno-479-583" href="#__codelineno-479-583"></a>
-</span><span id="__span-479-584"><a id="__codelineno-479-584" name="__codelineno-479-584" href="#__codelineno-479-584"></a>A combiner that answers nothing, for a transport's own tests.
-</span><span id="__span-479-585"><a id="__codelineno-479-585" name="__codelineno-479-585" href="#__codelineno-479-585"></a>
-</span><span id="__span-479-586"><a id="__codelineno-479-586" name="__codelineno-479-586" href="#__codelineno-479-586"></a>**A fake over the port, which is this workspace's rule for one** - never a mocked engine. It
-</span><span id="__span-479-587"><a id="__codelineno-479-587" name="__codelineno-479-587" href="#__codelineno-479-587"></a>exists because a transport's suite composes a whole `sutura_app::LocalService` to exercise
-</span><span id="__span-479-588"><a id="__codelineno-479-588" name="__codelineno-479-588" href="#__codelineno-479-588"></a>routing, credentials and refusal shapes, and a service takes a combiner: without this, each
-</span><span id="__span-479-589"><a id="__codelineno-479-589" name="__codelineno-479-589" href="#__codelineno-479-589"></a>transport would write its own, and two copies of a fake are two things to keep in step.
-</span><span id="__span-479-590"><a id="__codelineno-479-590" name="__codelineno-479-590" href="#__codelineno-479-590"></a>
-</span><span id="__span-479-591"><a id="__codelineno-479-591" name="__codelineno-479-591" href="#__codelineno-479-591"></a>**Refusing rather than answering, and that is the honest fake for its callers.** No transport
-</span><span id="__span-479-592"><a id="__codelineno-479-592" name="__codelineno-479-592" href="#__codelineno-479-592"></a>test asks a two-source question - the adapters those suites register are mono fakes - so a
-</span><span id="__span-479-593"><a id="__codelineno-479-593" name="__codelineno-479-593" href="#__codelineno-479-593"></a>combiner that produced rows would be inventing an answer nothing reads. A combine that is
-</span><span id="__span-479-594"><a id="__codelineno-479-594" name="__codelineno-479-594" href="#__codelineno-479-594"></a>reached through this fake is a test that has drifted into the federated path, and it fails
-</span><span id="__span-479-595"><a id="__codelineno-479-595" name="__codelineno-479-595" href="#__codelineno-479-595"></a>loudly rather than passing over a fabricated number.
-</span><span id="__span-479-596"><a id="__codelineno-479-596" name="__codelineno-479-596" href="#__codelineno-479-596"></a>
-</span><span id="__span-479-597"><a id="__codelineno-479-597" name="__codelineno-479-597" href="#__codelineno-479-597"></a>Behind `fixtures`, so nothing published holds it.
-</span><span id="__span-479-598"><a id="__codelineno-479-598" name="__codelineno-479-598" href="#__codelineno-479-598"></a>
-</span><span id="__span-479-599"><a id="__codelineno-479-599" name="__codelineno-479-599" href="#__codelineno-479-599"></a>### `use KeyValue`
-</span><span id="__span-479-600"><a id="__codelineno-479-600" name="__codelineno-479-600" href="#__codelineno-479-600"></a>
-</span><span id="__span-479-601"><a id="__codelineno-479-601" name="__codelineno-479-601" href="#__codelineno-479-601"></a>What a `PlanKey` groups by.
-</span><span id="__span-479-602"><a id="__codelineno-479-602" name="__codelineno-479-602" href="#__codelineno-479-602"></a>
-</span><span id="__span-479-603"><a id="__codelineno-479-603" name="__codelineno-479-603" href="#__codelineno-479-603"></a>### `use PlanKey`
-</span><span id="__span-479-604"><a id="__codelineno-479-604" name="__codelineno-479-604" href="#__codelineno-479-604"></a>
-</span><span id="__span-479-605"><a id="__codelineno-479-605" name="__codelineno-479-605" href="#__codelineno-479-605"></a>One group-by key.
-</span><span id="__span-479-606"><a id="__codelineno-479-606" name="__codelineno-479-606" href="#__codelineno-479-606"></a>
-</span><span id="__span-479-607"><a id="__codelineno-479-607" name="__codelineno-479-607" href="#__codelineno-479-607"></a>**The label is a `ResultLabel` and not a `String`, which is `telekom/sutura#337`.** A key used
-</span><span id="__span-479-608"><a id="__codelineno-479-608" name="__codelineno-479-608" href="#__codelineno-479-608"></a>to be labelled with whatever text its producer computed, and what kept that out of the internal
-</span><span id="__span-479-609"><a id="__codelineno-479-609" name="__codelineno-479-609" href="#__codelineno-479-609"></a>namespace a federated leg also projects into was a derivation held by review. The type is the
-</span><span id="__span-479-610"><a id="__codelineno-479-610" name="__codelineno-479-610" href="#__codelineno-479-610"></a>mechanism now: `ResultLabel` carries the compile-fail pair that says so.
-</span><span id="__span-479-611"><a id="__codelineno-479-611" name="__codelineno-479-611" href="#__codelineno-479-611"></a>
-</span><span id="__span-479-612"><a id="__codelineno-479-612" name="__codelineno-479-612" href="#__codelineno-479-612"></a>**The column is read only through `PlanKey::value`**, a closed enum, so a renderer that groups
-</span><span id="__span-479-613"><a id="__codelineno-479-613" name="__codelineno-479-613" href="#__codelineno-479-613"></a>by the raw column of a truncated key does not compile. A plain key serializes without a `grain`.
-</span><span id="__span-479-614"><a id="__codelineno-479-614" name="__codelineno-479-614" href="#__codelineno-479-614"></a>
-</span><span id="__span-479-615"><a id="__codelineno-479-615" name="__codelineno-479-615" href="#__codelineno-479-615"></a>### `use ResultLabel`
-</span><span id="__span-479-616"><a id="__codelineno-479-616" name="__codelineno-479-616" href="#__codelineno-479-616"></a>
-</span><span id="__span-479-617"><a id="__codelineno-479-617" name="__codelineno-479-617" href="#__codelineno-479-617"></a>The label one column of a result carries, which can only be built out of something already
-</span><span id="__span-479-618"><a id="__codelineno-479-618" name="__codelineno-479-618" href="#__codelineno-479-618"></a>parsed.
-</span><span id="__span-479-619"><a id="__codelineno-479-619" name="__codelineno-479-619" href="#__codelineno-479-619"></a>
-</span><span id="__span-479-620"><a id="__codelineno-479-620" name="__codelineno-479-620" href="#__codelineno-479-620"></a>**The half of the labelling scheme that used to be held by review.** A federated leg's result
-</span><span id="__span-479-621"><a id="__codelineno-479-621" name="__codelineno-479-621" href="#__codelineno-479-621"></a>carries two kinds of label in one namespace. The internal kind is
-</span><span id="__span-479-622"><a id="__codelineno-479-622" name="__codelineno-479-622" href="#__codelineno-479-622"></a>`InternalLabel`, a type: every rendering starts with a digit, and
-</span><span id="__span-479-623"><a id="__codelineno-479-623" name="__codelineno-479-623" href="#__codelineno-479-623"></a>`crate::model`'s identifier parser refuses a leading digit as a FIRST character, so no
-</span><span id="__span-479-624"><a id="__codelineno-479-624" name="__codelineno-479-624" href="#__codelineno-479-624"></a>`DimensionName`, `MetricName`, `ColumnName` or `TableName` can spell one. The public kind was
-</span><span id="__span-479-625"><a id="__codelineno-479-625" name="__codelineno-479-625" href="#__codelineno-479-625"></a>a `String` on `PlanKey` and `LegTerm`, and what
-</span><span id="__span-479-626"><a id="__codelineno-479-626" name="__codelineno-479-626" href="#__codelineno-479-626"></a>kept a public label out of the internal namespace was that `sutura_semantic::plan` happened to
-</span><span id="__span-479-627"><a id="__codelineno-479-627" name="__codelineno-479-627" href="#__codelineno-479-627"></a>derive every one of them from a dimension name, a metric name or
-</span><span id="__span-479-628"><a id="__codelineno-479-628" name="__codelineno-479-628" href="#__codelineno-479-628"></a>`TIME_BUCKET_LABEL` - a derivation held by review, and by no
-</span><span id="__span-479-629"><a id="__codelineno-479-629" name="__codelineno-479-629" href="#__codelineno-479-629"></a>test. `telekom/sutura#337` is the report.
-</span><span id="__span-479-630"><a id="__codelineno-479-630" name="__codelineno-479-630" href="#__codelineno-479-630"></a>
-</span><span id="__span-479-631"><a id="__codelineno-479-631" name="__codelineno-479-631" href="#__codelineno-479-631"></a>This type is the other half. There is no constructor taking text, so the four functions below are
-</span><span id="__span-479-632"><a id="__codelineno-479-632" name="__codelineno-479-632" href="#__codelineno-479-632"></a>the whole of what a label can come from, and a computed string is not one of them. That turns
-</span><span id="__span-479-633"><a id="__codelineno-479-633" name="__codelineno-479-633" href="#__codelineno-479-633"></a>*nothing compares the two halves* into *nothing can put a value in both*, which is the stronger
-</span><span id="__span-479-634"><a id="__codelineno-479-634" name="__codelineno-479-634" href="#__codelineno-479-634"></a>version of the same argument and the one the leading digit was chosen to support.
-</span><span id="__span-479-635"><a id="__codelineno-479-635" name="__codelineno-479-635" href="#__codelineno-479-635"></a>
-</span><span id="__span-479-636"><a id="__codelineno-479-636" name="__codelineno-479-636" href="#__codelineno-479-636"></a>**Why a newtype over the rendering rather than the four-variant enum the report sketched.** An
-</span><span id="__span-479-637"><a id="__codelineno-479-637" name="__codelineno-479-637" href="#__codelineno-479-637"></a>enum would have to hand out its text, and `Internal(InternalLabel::Leaf(n))` has no `&amp;'static
-</span><span id="__span-479-638"><a id="__codelineno-479-638" name="__codelineno-479-638" href="#__codelineno-479-638"></a>str` rendering to hand out - the position is formatted - so `label()` would return a
-</span><span id="__span-479-639"><a id="__codelineno-479-639" name="__codelineno-479-639" href="#__codelineno-479-639"></a>`Cow` and the five alias call sites in `sutura_sql::generate` would change
-</span><span id="__span-479-640"><a id="__codelineno-479-640" name="__codelineno-479-640" href="#__codelineno-479-640"></a>with it. Measured, not assumed: `aliased(inner: Expr, label: &amp;str)` is called five times there,
-</span><span id="__span-479-641"><a id="__codelineno-479-641" name="__codelineno-479-641" href="#__codelineno-479-641"></a>once per projected column shape. So the rendering is stored and the four constructors are the
-</span><span id="__span-479-642"><a id="__codelineno-479-642" name="__codelineno-479-642" href="#__codelineno-479-642"></a>gate. **The limit, next to the claim:** which of the four a label came from is not recoverable
-</span><span id="__span-479-643"><a id="__codelineno-479-643" name="__codelineno-479-643" href="#__codelineno-479-643"></a>from the value, because nothing reads it back - what the type buys is that the TEXT can only come
-</span><span id="__span-479-644"><a id="__codelineno-479-644" name="__codelineno-479-644" href="#__codelineno-479-644"></a>from one of them.
-</span><span id="__span-479-645"><a id="__codelineno-479-645" name="__codelineno-479-645" href="#__codelineno-479-645"></a>
-</span><span id="__span-479-646"><a id="__codelineno-479-646" name="__codelineno-479-646" href="#__codelineno-479-646"></a>A computed string is not a label, and that is a compile error rather than a review finding:
-</span><span id="__span-479-647"><a id="__codelineno-479-647" name="__codelineno-479-647" href="#__codelineno-479-647"></a>
-</span><span id="__span-479-648"><a id="__codelineno-479-648" name="__codelineno-479-648" href="#__codelineno-479-648"></a>```compile_fail
-</span><span id="__span-479-649"><a id="__codelineno-479-649" name="__codelineno-479-649" href="#__codelineno-479-649"></a>use sutura_domain::model::{ColumnName, TableName};
-</span><span id="__span-479-650"><a id="__codelineno-479-650" name="__codelineno-479-650" href="#__codelineno-479-650"></a>use sutura_domain::plan::{PlanColumn, PlanKey};
-</span><span id="__span-479-651"><a id="__codelineno-479-651" name="__codelineno-479-651" href="#__codelineno-479-651"></a>
-</span><span id="__span-479-652"><a id="__codelineno-479-652" name="__codelineno-479-652" href="#__codelineno-479-652"></a>// The failure `telekom/sutura#325`'s F2 reproduced: a public key labelled with a computed
-</span><span id="__span-479-653"><a id="__codelineno-479-653" name="__codelineno-479-653" href="#__codelineno-479-653"></a>// string that lands in the internal namespace.
-</span><span id="__span-479-654"><a id="__codelineno-479-654" name="__codelineno-479-654" href="#__codelineno-479-654"></a>fn _computed(table: TableName, column: ColumnName, leaf: usize) -&gt; PlanKey {
-</span><span id="__span-479-655"><a id="__codelineno-479-655" name="__codelineno-479-655" href="#__codelineno-479-655"></a>    PlanKey::new(format!("0_leaf_{leaf}"), PlanColumn::new(table, column))
-</span><span id="__span-479-656"><a id="__codelineno-479-656" name="__codelineno-479-656" href="#__codelineno-479-656"></a>}
+</span><span id="__span-479-372"><a id="__codelineno-479-372" name="__codelineno-479-372" href="#__codelineno-479-372"></a>`DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `MetricsOneLabel` and `LabelShadowsTable`
+</span><span id="__span-479-373"><a id="__codelineno-479-373" name="__codelineno-479-373" href="#__codelineno-479-373"></a>(and `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket`, raised by
+</span><span id="__span-479-374"><a id="__codelineno-479-374" name="__codelineno-479-374" href="#__codelineno-479-374"></a>`Metric::new`), each case-folded to the coarsest dialect rule. So a public
+</span><span id="__span-479-375"><a id="__codelineno-479-375" name="__codelineno-479-375" href="#__codelineno-479-375"></a>label collides with another public label at load, and cannot collide with an internal one at all. **The limit:**
+</span><span id="__span-479-376"><a id="__codelineno-479-376" name="__codelineno-479-376" href="#__codelineno-479-376"></a>nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
+</span><span id="__span-479-377"><a id="__codelineno-479-377" name="__codelineno-479-377" href="#__codelineno-479-377"></a>is the property the test asserts, and the thing to re-establish if this spelling ever changes.
+</span><span id="__span-479-378"><a id="__codelineno-479-378" name="__codelineno-479-378" href="#__codelineno-479-378"></a>
+</span><span id="__span-479-379"><a id="__codelineno-479-379" name="__codelineno-479-379" href="#__codelineno-479-379"></a>**Both halves are now held by a type, and that is `telekom/sutura#337`.** This half is
+</span><span id="__span-479-380"><a id="__codelineno-479-380" name="__codelineno-479-380" href="#__codelineno-479-380"></a>`InternalLabel`; the public half is `ResultLabel`, whose only
+</span><span id="__span-479-381"><a id="__codelineno-479-381" name="__codelineno-479-381" href="#__codelineno-479-381"></a>constructors take a `DimensionName`, a `MetricName`, `InternalLabel` or nothing at all - so a
+</span><span id="__span-479-382"><a id="__codelineno-479-382" name="__codelineno-479-382" href="#__codelineno-479-382"></a>computed string is not a label a plan can carry, and the derivation
+</span><span id="__span-479-383"><a id="__codelineno-479-383" name="__codelineno-479-383" href="#__codelineno-479-383"></a>`sutura_semantic::plan::federated_plan` used to be trusted to keep is the constructor's shape
+</span><span id="__span-479-384"><a id="__codelineno-479-384" name="__codelineno-479-384" href="#__codelineno-479-384"></a>instead. What that changes about the paragraph above: the two namespaces are still disjoint
+</span><span id="__span-479-385"><a id="__codelineno-479-385" name="__codelineno-479-385" href="#__codelineno-479-385"></a>*because* of the leading digit, and what the types add is that no producer can put a value in
+</span><span id="__span-479-386"><a id="__codelineno-479-386" name="__codelineno-479-386" href="#__codelineno-479-386"></a>both. **The limit, next to the claim:** what a `ResultLabel` records is that the text came from
+</span><span id="__span-479-387"><a id="__codelineno-479-387" name="__codelineno-479-387" href="#__codelineno-479-387"></a>something already parsed, never WHICH of the four constructors produced it - so a value built by
+</span><span id="__span-479-388"><a id="__codelineno-479-388" name="__codelineno-479-388" href="#__codelineno-479-388"></a>`ResultLabel::internal` is accepted anywhere a label is
+</span><span id="__span-479-389"><a id="__codelineno-479-389" name="__codelineno-479-389" href="#__codelineno-479-389"></a>taken, the bucket's position included. Nothing here reads the provenance back, because nothing
+</span><span id="__span-479-390"><a id="__codelineno-479-390" name="__codelineno-479-390" href="#__codelineno-479-390"></a>needs to: the disjointness is the leading digit.
+</span><span id="__span-479-391"><a id="__codelineno-479-391" name="__codelineno-479-391" href="#__codelineno-479-391"></a>
+</span><span id="__span-479-392"><a id="__codelineno-479-392" name="__codelineno-479-392" href="#__codelineno-479-392"></a>**Length is bounded by construction, which the scheme it replaces was not.** The identifier limit
+</span><span id="__span-479-393"><a id="__codelineno-479-393" name="__codelineno-479-393" href="#__codelineno-479-393"></a>is 63 characters because that is the tightest among the data systems targeted, and it is a
+</span><span id="__span-479-394"><a id="__codelineno-479-394" name="__codelineno-479-394" href="#__codelineno-479-394"></a>*silent* limit there: a longer alias is truncated rather than rejected, so two distinct leaf
+</span><span id="__span-479-395"><a id="__codelineno-479-395" name="__codelineno-479-395" href="#__codelineno-479-395"></a>columns become one. `metric__{n}` over a 63-character metric name is 66 characters, so the old
+</span><span id="__span-479-396"><a id="__codelineno-479-396" name="__codelineno-479-396" href="#__codelineno-479-396"></a>scheme could produce exactly that. Nothing here reads a metric's name, and the widest label a
+</span><span id="__span-479-397"><a id="__codelineno-479-397" name="__codelineno-479-397" href="#__codelineno-479-397"></a>`usize` pair can index is 46 characters.
+</span><span id="__span-479-398"><a id="__codelineno-479-398" name="__codelineno-479-398" href="#__codelineno-479-398"></a>
+</span><span id="__span-479-399"><a id="__codelineno-479-399" name="__codelineno-479-399" href="#__codelineno-479-399"></a>### `use LegAt`
+</span><span id="__span-479-400"><a id="__codelineno-479-400" name="__codelineno-479-400" href="#__codelineno-479-400"></a>
+</span><span id="__span-479-401"><a id="__codelineno-479-401" name="__codelineno-479-401" href="#__codelineno-479-401"></a>One leg of a federated plan, named by its place: the fact leg, or a lookup leg by its position
+</span><span id="__span-479-402"><a id="__codelineno-479-402" name="__codelineno-479-402" href="#__codelineno-479-402"></a>in `LookupLegs`.
+</span><span id="__span-479-403"><a id="__codelineno-479-403" name="__codelineno-479-403" href="#__codelineno-479-403"></a>
+</span><span id="__span-479-404"><a id="__codelineno-479-404" name="__codelineno-479-404" href="#__codelineno-479-404"></a>### `use LegResult`
+</span><span id="__span-479-405"><a id="__codelineno-479-405" name="__codelineno-479-405" href="#__codelineno-479-405"></a>
+</span><span id="__span-479-406"><a id="__codelineno-479-406" name="__codelineno-479-406" href="#__codelineno-479-406"></a>One leg's result, tagged with the side the `LegPlan` it was executed from named.
+</span><span id="__span-479-407"><a id="__codelineno-479-407" name="__codelineno-479-407" href="#__codelineno-479-407"></a>
+</span><span id="__span-479-408"><a id="__codelineno-479-408" name="__codelineno-479-408" href="#__codelineno-479-408"></a>**The tag is parsed, not passed.** `Self::of` takes the plan and reads the side off the
+</span><span id="__span-479-409"><a id="__codelineno-479-409" name="__codelineno-479-409" href="#__codelineno-479-409"></a>variant, so a caller cannot label a lookup leg's rows as the fact leg's - which is the mistake
+</span><span id="__span-479-410"><a id="__codelineno-479-410" name="__codelineno-479-410" href="#__codelineno-479-410"></a>`Legs` exists to make unrepresentable one level up.
+</span><span id="__span-479-411"><a id="__codelineno-479-411" name="__codelineno-479-411" href="#__codelineno-479-411"></a>
+</span><span id="__span-479-412"><a id="__codelineno-479-412" name="__codelineno-479-412" href="#__codelineno-479-412"></a>### `use LegRunner`
+</span><span id="__span-479-413"><a id="__codelineno-479-413" name="__codelineno-479-413" href="#__codelineno-479-413"></a>
+</span><span id="__span-479-414"><a id="__codelineno-479-414" name="__codelineno-479-414" href="#__codelineno-479-414"></a>Runs one leg at its source, under every guard the application holds for a leg.
+</span><span id="__span-479-415"><a id="__codelineno-479-415" name="__codelineno-479-415" href="#__codelineno-479-415"></a>
+</span><span id="__span-479-416"><a id="__codelineno-479-416" name="__codelineno-479-416" href="#__codelineno-479-416"></a>**The driven port a combiner calls back into.** The combiner runs the cut's
+</span><span id="__span-479-417"><a id="__codelineno-479-417" name="__codelineno-479-417" href="#__codelineno-479-417"></a>legs through it, so the credential per leg, the deadline and the refusal mapping stay in the
+</span><span id="__span-479-418"><a id="__codelineno-479-418" name="__codelineno-479-418" href="#__codelineno-479-418"></a>application, and an adapter still never calls another adapter. `sutura_app` implements it.
+</span><span id="__span-479-419"><a id="__codelineno-479-419" name="__codelineno-479-419" href="#__codelineno-479-419"></a>
+</span><span id="__span-479-420"><a id="__codelineno-479-420" name="__codelineno-479-420" href="#__codelineno-479-420"></a>### `use LegSide`
+</span><span id="__span-479-421"><a id="__codelineno-479-421" name="__codelineno-479-421" href="#__codelineno-479-421"></a>
+</span><span id="__span-479-422"><a id="__codelineno-479-422" name="__codelineno-479-422" href="#__codelineno-479-422"></a>Which leg's result an answer key is read from.
+</span><span id="__span-479-423"><a id="__codelineno-479-423" name="__codelineno-479-423" href="#__codelineno-479-423"></a>
+</span><span id="__span-479-424"><a id="__codelineno-479-424" name="__codelineno-479-424" href="#__codelineno-479-424"></a>### `use Legs`
+</span><span id="__span-479-425"><a id="__codelineno-479-425" name="__codelineno-479-425" href="#__codelineno-479-425"></a>
+</span><span id="__span-479-426"><a id="__codelineno-479-426" name="__codelineno-479-426" href="#__codelineno-479-426"></a>Every leg's result, assigned to the plan's legs, which cannot be built without every result.
+</span><span id="__span-479-427"><a id="__codelineno-479-427" name="__codelineno-479-427" href="#__codelineno-479-427"></a>
+</span><span id="__span-479-428"><a id="__codelineno-479-428" name="__codelineno-479-428" href="#__codelineno-479-428"></a>A two-fact plan (`telekom/sutura#780`) carries an optional second fact leg: a result from a
+</span><span id="__span-479-429"><a id="__codelineno-479-429" name="__codelineno-479-429" href="#__codelineno-479-429"></a>second fact model, joined above on the link and the time bucket. The combiner reads it through
+</span><span id="__span-479-430"><a id="__codelineno-479-430" name="__codelineno-479-430" href="#__codelineno-479-430"></a>`Self::second_fact` and routes each `Carried` leaf to the fact leg its model names. Each lookup
+</span><span id="__span-479-431"><a id="__codelineno-479-431" name="__codelineno-479-431" href="#__codelineno-479-431"></a>result arrives beside its `LookupLeg`, which names the leg it joins onto, as a `LookupRead`
+</span><span id="__span-479-432"><a id="__codelineno-479-432" name="__codelineno-479-432" href="#__codelineno-479-432"></a>(`LegRunner::lookup`).
+</span><span id="__span-479-433"><a id="__codelineno-479-433" name="__codelineno-479-433" href="#__codelineno-479-433"></a>
+</span><span id="__span-479-434"><a id="__codelineno-479-434" name="__codelineno-479-434" href="#__codelineno-479-434"></a>Borrowed rather than owned, because a combiner reads the batches and the caller still holds them
+</span><span id="__span-479-435"><a id="__codelineno-479-435" name="__codelineno-479-435" href="#__codelineno-479-435"></a>for the refusal it may have to build - and because Arrow batches are reference-counted buffers,
+</span><span id="__span-479-436"><a id="__codelineno-479-436" name="__codelineno-479-436" href="#__codelineno-479-436"></a>so an owned set would say *moved* about something that is shared either way.
+</span><span id="__span-479-437"><a id="__codelineno-479-437" name="__codelineno-479-437" href="#__codelineno-479-437"></a>
+</span><span id="__span-479-438"><a id="__codelineno-479-438" name="__codelineno-479-438" href="#__codelineno-479-438"></a>### `use LegsMiswired`
+</span><span id="__span-479-439"><a id="__codelineno-479-439" name="__codelineno-479-439" href="#__codelineno-479-439"></a>
+</span><span id="__span-479-440"><a id="__codelineno-479-440" name="__codelineno-479-440" href="#__codelineno-479-440"></a>Leg results that do not stand for the plan's legs, so there is nothing to combine.
+</span><span id="__span-479-441"><a id="__codelineno-479-441" name="__codelineno-479-441" href="#__codelineno-479-441"></a>
+</span><span id="__span-479-442"><a id="__codelineno-479-442" name="__codelineno-479-442" href="#__codelineno-479-442"></a>Unreachable through `FederationCombiner::execute`, which builds `Legs` from the plan's own
+</span><span id="__span-479-443"><a id="__codelineno-479-443" name="__codelineno-479-443" href="#__codelineno-479-443"></a>legs rather than through `Legs::assign`, but for `Self::NoPartition`. Typed anyway rather than
+</span><span id="__span-479-444"><a id="__codelineno-479-444" name="__codelineno-479-444" href="#__codelineno-479-444"></a>assumed away: a silent choice would combine a leg with the wrong rows, or read a missing leg as a
+</span><span id="__span-479-445"><a id="__codelineno-479-445" name="__codelineno-479-445" href="#__codelineno-479-445"></a>leg with no match.
+</span><span id="__span-479-446"><a id="__codelineno-479-446" name="__codelineno-479-446" href="#__codelineno-479-446"></a>
+</span><span id="__span-479-447"><a id="__codelineno-479-447" name="__codelineno-479-447" href="#__codelineno-479-447"></a>### `use LinkCast`
+</span><span id="__span-479-448"><a id="__codelineno-479-448" name="__codelineno-479-448" href="#__codelineno-479-448"></a>
+</span><span id="__span-479-449"><a id="__codelineno-479-449" name="__codelineno-479-449" href="#__codelineno-479-449"></a>Whether the combine may cast a lookup leg's link before it joins it, which it does only to rows
+</span><span id="__span-479-450"><a id="__codelineno-479-450" name="__codelineno-479-450" href="#__codelineno-479-450"></a>this node holds - so `LegRunner::lookup` grants no leg whose link the plan declares a
+</span><span id="__span-479-451"><a id="__codelineno-479-451" name="__codelineno-479-451" href="#__codelineno-479-451"></a>comparison for.
+</span><span id="__span-479-452"><a id="__codelineno-479-452" name="__codelineno-479-452" href="#__codelineno-479-452"></a>
+</span><span id="__span-479-453"><a id="__codelineno-479-453" name="__codelineno-479-453" href="#__codelineno-479-453"></a>### `use LinkKind`
+</span><span id="__span-479-454"><a id="__codelineno-479-454" name="__codelineno-479-454" href="#__codelineno-479-454"></a>
+</span><span id="__span-479-455"><a id="__codelineno-479-455" name="__codelineno-479-455" href="#__codelineno-479-455"></a>What equality over a link column means, once a type that cannot carry one exactly is refused.
+</span><span id="__span-479-456"><a id="__codelineno-479-456" name="__codelineno-479-456" href="#__codelineno-479-456"></a>
+</span><span id="__span-479-457"><a id="__codelineno-479-457" name="__codelineno-479-457" href="#__codelineno-479-457"></a>**Kinds rather than types, and the reason is that the interior's own row builder may give two
+</span><span id="__span-479-458"><a id="__codelineno-479-458" name="__codelineno-479-458" href="#__codelineno-479-458"></a>legs different types for one logical column.** A leg whose link values all fit an `i64` comes
+</span><span id="__span-479-459"><a id="__codelineno-479-459" name="__codelineno-479-459" href="#__codelineno-479-459"></a>back `Int64`; one whose column mixes a fitting value with exact integral text comes back
+</span><span id="__span-479-460"><a id="__codelineno-479-460" name="__codelineno-479-460" href="#__codelineno-479-460"></a>`Decimal128(38, 0)`. Both are exact integers and `DataFusion`'s comparison coercion joins them
+</span><span id="__span-479-461"><a id="__codelineno-479-461" name="__codelineno-479-461" href="#__codelineno-479-461"></a>correctly, so requiring the two types to be EQUAL would refuse a legal pair.
+</span><span id="__span-479-462"><a id="__codelineno-479-462" name="__codelineno-479-462" href="#__codelineno-479-462"></a>
+</span><span id="__span-479-463"><a id="__codelineno-479-463" name="__codelineno-479-463" href="#__codelineno-479-463"></a>What it must still refuse is a join across kinds - `telekom/sutura#138`: an integer column
+</span><span id="__span-479-464"><a id="__codelineno-479-464" name="__codelineno-479-464" href="#__codelineno-479-464"></a>against a text column misses on every row by construction, and the hand-written combine returned
+</span><span id="__span-479-465"><a id="__codelineno-479-465" name="__codelineno-479-465" href="#__codelineno-479-465"></a>that silently as an empty inner answer or a left answer whose every fact row had a null remote
+</span><span id="__span-479-466"><a id="__codelineno-479-466" name="__codelineno-479-466" href="#__codelineno-479-466"></a>side.
+</span><span id="__span-479-467"><a id="__codelineno-479-467" name="__codelineno-479-467" href="#__codelineno-479-467"></a>
+</span><span id="__span-479-468"><a id="__codelineno-479-468" name="__codelineno-479-468" href="#__codelineno-479-468"></a>**It is also the word a relationship declares its comparison in** (`compare_as`), so it is
+</span><span id="__span-479-469"><a id="__codelineno-479-469" name="__codelineno-479-469" href="#__codelineno-479-469"></a>serialised in `snake_case` and an unknown word is a deserialisation error at the document edge.
+</span><span id="__span-479-470"><a id="__codelineno-479-470" name="__codelineno-479-470" href="#__codelineno-479-470"></a>
+</span><span id="__span-479-471"><a id="__codelineno-479-471" name="__codelineno-479-471" href="#__codelineno-479-471"></a>### `use Looked`
+</span><span id="__span-479-472"><a id="__codelineno-479-472" name="__codelineno-479-472" href="#__codelineno-479-472"></a>
+</span><span id="__span-479-473"><a id="__codelineno-479-473" name="__codelineno-479-473" href="#__codelineno-479-473"></a>What `LegRunner::lookup` answers for one lookup leg.
+</span><span id="__span-479-474"><a id="__codelineno-479-474" name="__codelineno-479-474" href="#__codelineno-479-474"></a>
+</span><span id="__span-479-475"><a id="__codelineno-479-475" name="__codelineno-479-475" href="#__codelineno-479-475"></a>### `use LookupLeg`
+</span><span id="__span-479-476"><a id="__codelineno-479-476" name="__codelineno-479-476" href="#__codelineno-479-476"></a>
+</span><span id="__span-479-477"><a id="__codelineno-479-477" name="__codelineno-479-477" href="#__codelineno-479-477"></a>A lookup leg, the leg it joins onto, and whether a row it does not match survives.
+</span><span id="__span-479-478"><a id="__codelineno-479-478" name="__codelineno-479-478" href="#__codelineno-479-478"></a>
+</span><span id="__span-479-479"><a id="__codelineno-479-479" name="__codelineno-479-479" href="#__codelineno-479-479"></a>### `use LookupLegs`
+</span><span id="__span-479-480"><a id="__codelineno-479-480" name="__codelineno-479-480" href="#__codelineno-479-480"></a>
+</span><span id="__span-479-481"><a id="__codelineno-479-481" name="__codelineno-479-481" href="#__codelineno-479-481"></a>One to `MAX_LOOKUP_LEGS` lookup legs, each joined onto the fact leg or an earlier lookup leg.
+</span><span id="__span-479-482"><a id="__codelineno-479-482" name="__codelineno-479-482" href="#__codelineno-479-482"></a>
+</span><span id="__span-479-483"><a id="__codelineno-479-483" name="__codelineno-479-483" href="#__codelineno-479-483"></a>A leg can name only an earlier one, so the legs form a tree rooted at the fact leg and a cycle
+</span><span id="__span-479-484"><a id="__codelineno-479-484" name="__codelineno-479-484" href="#__codelineno-479-484"></a>cannot be written. A plan with no lookup leg or with more than the cap does not exist.
+</span><span id="__span-479-485"><a id="__codelineno-479-485" name="__codelineno-479-485" href="#__codelineno-479-485"></a>
+</span><span id="__span-479-486"><a id="__codelineno-479-486" name="__codelineno-479-486" href="#__codelineno-479-486"></a>### `use LookupLegsError`
+</span><span id="__span-479-487"><a id="__codelineno-479-487" name="__codelineno-479-487" href="#__codelineno-479-487"></a>
+</span><span id="__span-479-488"><a id="__codelineno-479-488" name="__codelineno-479-488" href="#__codelineno-479-488"></a>Why a list of lookup legs is not one a plan can carry.
+</span><span id="__span-479-489"><a id="__codelineno-479-489" name="__codelineno-479-489" href="#__codelineno-479-489"></a>
+</span><span id="__span-479-490"><a id="__codelineno-479-490" name="__codelineno-479-490" href="#__codelineno-479-490"></a>### `use LookupRead`
+</span><span id="__span-479-491"><a id="__codelineno-479-491" name="__codelineno-479-491" href="#__codelineno-479-491"></a>
+</span><span id="__span-479-492"><a id="__codelineno-479-492" name="__codelineno-479-492" href="#__codelineno-479-492"></a>A lookup leg's result as the combine reads it.
+</span><span id="__span-479-493"><a id="__codelineno-479-493" name="__codelineno-479-493" href="#__codelineno-479-493"></a>
+</span><span id="__span-479-494"><a id="__codelineno-479-494" name="__codelineno-479-494" href="#__codelineno-479-494"></a>### `use MetadataOnlyTable`
+</span><span id="__span-479-495"><a id="__codelineno-479-495" name="__codelineno-479-495" href="#__codelineno-479-495"></a>
+</span><span id="__span-479-496"><a id="__codelineno-479-496" name="__codelineno-479-496" href="#__codelineno-479-496"></a>A caller-visible table name retained for discovery but deliberately absent from execution.
+</span><span id="__span-479-497"><a id="__codelineno-479-497" name="__codelineno-479-497" href="#__codelineno-479-497"></a>
+</span><span id="__span-479-498"><a id="__codelineno-479-498" name="__codelineno-479-498" href="#__codelineno-479-498"></a>### `use PolicyRead`
+</span><span id="__span-479-499"><a id="__codelineno-479-499" name="__codelineno-479-499" href="#__codelineno-479-499"></a>
+</span><span id="__span-479-500"><a id="__codelineno-479-500" name="__codelineno-479-500" href="#__codelineno-479-500"></a>Whether a source part reads a column under a text policy, and where that policy runs.
+</span><span id="__span-479-501"><a id="__codelineno-479-501" name="__codelineno-479-501" href="#__codelineno-479-501"></a>
+</span><span id="__span-479-502"><a id="__codelineno-479-502" name="__codelineno-479-502" href="#__codelineno-479-502"></a>Decides what a leg that ran past the deadline means: one that never read masked text is a slow
+</span><span id="__span-479-503"><a id="__codelineno-479-503" name="__codelineno-479-503" href="#__codelineno-479-503"></a>statement, and a filter on another column can narrow masking at its source (`Self::AtSource`)
+</span><span id="__span-479-504"><a id="__codelineno-479-504" name="__codelineno-479-504" href="#__codelineno-479-504"></a>or the rows entering a local policy at Cube (`Self::Locally`). **The limit:** the engine reads it off the planned scans' projected
+</span><span id="__span-479-505"><a id="__codelineno-479-505" name="__codelineno-479-505" href="#__codelineno-479-505"></a>columns, so a column the planner pruned is not read, and a part that reads a policy column only to
+</span><span id="__span-479-506"><a id="__codelineno-479-506" name="__codelineno-479-506" href="#__codelineno-479-506"></a>project it is read all the same.
+</span><span id="__span-479-507"><a id="__codelineno-479-507" name="__codelineno-479-507" href="#__codelineno-479-507"></a>
+</span><span id="__span-479-508"><a id="__codelineno-479-508" name="__codelineno-479-508" href="#__codelineno-479-508"></a>### `use QuotedColumnType`
+</span><span id="__span-479-509"><a id="__codelineno-479-509" name="__codelineno-479-509" href="#__codelineno-479-509"></a>
+</span><span id="__span-479-510"><a id="__codelineno-479-510" name="__codelineno-479-510" href="#__codelineno-479-510"></a>A declared column type, quoted and escaped so a refusal may carry it.
+</span><span id="__span-479-511"><a id="__codelineno-479-511" name="__codelineno-479-511" href="#__codelineno-479-511"></a>
+</span><span id="__span-479-512"><a id="__codelineno-479-512" name="__codelineno-479-512" href="#__codelineno-479-512"></a>**A source's own dictionary supplied the text**, a catalog adapter read it off a platform nobody
+</span><span id="__span-479-513"><a id="__codelineno-479-513" name="__codelineno-479-513" href="#__codelineno-479-513"></a>here controls, and a refusal reaches a log, a person and an agent's context. So it is never
+</span><span id="__span-479-514"><a id="__codelineno-479-514" name="__codelineno-479-514" href="#__codelineno-479-514"></a>carried raw: the only way to build one is `From&lt;&amp;ColumnType&gt;`, which writes it as a quoted
+</span><span id="__span-479-515"><a id="__codelineno-479-515" name="__codelineno-479-515" href="#__codelineno-479-515"></a>literal with every quote, backslash and non-printing character escaped, and the field cannot be
+</span><span id="__span-479-516"><a id="__codelineno-479-516" name="__codelineno-479-516" href="#__codelineno-479-516"></a>reached any other way. The quoting is the standard library's `{:?}` over a string, the one
+</span><span id="__span-479-517"><a id="__codelineno-479-517" name="__codelineno-479-517" href="#__codelineno-479-517"></a>`InvalidColumnType` already gives a value in its own
+</span><span id="__span-479-518"><a id="__codelineno-479-518" name="__codelineno-479-518" href="#__codelineno-479-518"></a>messages.
+</span><span id="__span-479-519"><a id="__codelineno-479-519" name="__codelineno-479-519" href="#__codelineno-479-519"></a>
+</span><span id="__span-479-520"><a id="__codelineno-479-520" name="__codelineno-479-520" href="#__codelineno-479-520"></a>**What this does and does not bound.** A quoted type cannot close its own quotes or break a line,
+</span><span id="__span-479-521"><a id="__codelineno-479-521" name="__codelineno-479-521" href="#__codelineno-479-521"></a>so it stays one delimited span inside a sentence. It does not make the words inside it benign: a
+</span><span id="__span-479-522"><a id="__codelineno-479-522" name="__codelineno-479-522" href="#__codelineno-479-522"></a>type may still read like an instruction to a model, and is at most
+</span><span id="__span-479-523"><a id="__codelineno-479-523" name="__codelineno-479-523" href="#__codelineno-479-523"></a>`MAX_COLUMN_TYPE_CHARS` characters before escaping.
+</span><span id="__span-479-524"><a id="__codelineno-479-524" name="__codelineno-479-524" href="#__codelineno-479-524"></a>
+</span><span id="__span-479-525"><a id="__codelineno-479-525" name="__codelineno-479-525" href="#__codelineno-479-525"></a>### `use SlotsHeld`
+</span><span id="__span-479-526"><a id="__codelineno-479-526" name="__codelineno-479-526" href="#__codelineno-479-526"></a>
+</span><span id="__span-479-527"><a id="__codelineno-479-527" name="__codelineno-479-527" href="#__codelineno-479-527"></a>Slots counted in a `WorkerSlotsWanted` while this lives.
+</span><span id="__span-479-528"><a id="__codelineno-479-528" name="__codelineno-479-528" href="#__codelineno-479-528"></a>
+</span><span id="__span-479-529"><a id="__codelineno-479-529" name="__codelineno-479-529" href="#__codelineno-479-529"></a>The add and the subtract are the same number, so the count returns to where it was even if a sum
+</span><span id="__span-479-530"><a id="__codelineno-479-530" name="__codelineno-479-530" href="#__codelineno-479-530"></a>of holds wrapped in between.
+</span><span id="__span-479-531"><a id="__codelineno-479-531" name="__codelineno-479-531" href="#__codelineno-479-531"></a>
+</span><span id="__span-479-532"><a id="__codelineno-479-532" name="__codelineno-479-532" href="#__codelineno-479-532"></a>### `use StatementAnswer`
+</span><span id="__span-479-533"><a id="__codelineno-479-533" name="__codelineno-479-533" href="#__codelineno-479-533"></a>
+</span><span id="__span-479-534"><a id="__codelineno-479-534" name="__codelineno-479-534" href="#__codelineno-479-534"></a>The combiner's answer to a statement: `None` where it plans none.
+</span><span id="__span-479-535"><a id="__codelineno-479-535" name="__codelineno-479-535" href="#__codelineno-479-535"></a>
+</span><span id="__span-479-536"><a id="__codelineno-479-536" name="__codelineno-479-536" href="#__codelineno-479-536"></a>### `use StatementLegs`
+</span><span id="__span-479-537"><a id="__codelineno-479-537" name="__codelineno-479-537" href="#__codelineno-479-537"></a>
+</span><span id="__span-479-538"><a id="__codelineno-479-538" name="__codelineno-479-538" href="#__codelineno-479-538"></a>Runs the part of a statement one source answers, under the caller, through the raw port.
+</span><span id="__span-479-539"><a id="__codelineno-479-539" name="__codelineno-479-539" href="#__codelineno-479-539"></a>
+</span><span id="__span-479-540"><a id="__codelineno-479-540" name="__codelineno-479-540" href="#__codelineno-479-540"></a>### `use StatementQuestion`
+</span><span id="__span-479-541"><a id="__codelineno-479-541" name="__codelineno-479-541" href="#__codelineno-479-541"></a>
+</span><span id="__span-479-542"><a id="__codelineno-479-542" name="__codelineno-479-542" href="#__codelineno-479-542"></a>What the SQL tool asks the combiner.
+</span><span id="__span-479-543"><a id="__codelineno-479-543" name="__codelineno-479-543" href="#__codelineno-479-543"></a>
+</span><span id="__span-479-544"><a id="__codelineno-479-544" name="__codelineno-479-544" href="#__codelineno-479-544"></a>### `use StatementStopped`
+</span><span id="__span-479-545"><a id="__codelineno-479-545" name="__codelineno-479-545" href="#__codelineno-479-545"></a>
+</span><span id="__span-479-546"><a id="__codelineno-479-546" name="__codelineno-479-546" href="#__codelineno-479-546"></a>Why a statement got no answer from the combiner.
+</span><span id="__span-479-547"><a id="__codelineno-479-547" name="__codelineno-479-547" href="#__codelineno-479-547"></a>
+</span><span id="__span-479-548"><a id="__codelineno-479-548" name="__codelineno-479-548" href="#__codelineno-479-548"></a>### `use StatementTable`
+</span><span id="__span-479-549"><a id="__codelineno-479-549" name="__codelineno-479-549" href="#__codelineno-479-549"></a>
+</span><span id="__span-479-550"><a id="__codelineno-479-550" name="__codelineno-479-550" href="#__codelineno-479-550"></a>One table a statement may read: a model's table on a listed source, typed by its pinned schema.
+</span><span id="__span-479-551"><a id="__codelineno-479-551" name="__codelineno-479-551" href="#__codelineno-479-551"></a>
+</span><span id="__span-479-552"><a id="__codelineno-479-552" name="__codelineno-479-552" href="#__codelineno-479-552"></a>### `use WorkerSlotsWanted`
+</span><span id="__span-479-553"><a id="__codelineno-479-553" name="__codelineno-479-553" href="#__codelineno-479-553"></a>
+</span><span id="__span-479-554"><a id="__codelineno-479-554" name="__codelineno-479-554" href="#__codelineno-479-554"></a>The other nodes this node's questions that go across hold or wait for, summed over them.
+</span><span id="__span-479-555"><a id="__codelineno-479-555" name="__codelineno-479-555" href="#__codelineno-479-555"></a>
+</span><span id="__span-479-556"><a id="__codelineno-479-556" name="__codelineno-479-556" href="#__codelineno-479-556"></a>The demand the architecture decision sizes the worker pool from:
+</span><span id="__span-479-557"><a id="__codelineno-479-557" name="__codelineno-479-557" href="#__codelineno-479-557"></a>a serving node exports it on `/metrics`, and a scrape reads it without making the service work.
+</span><span id="__span-479-558"><a id="__codelineno-479-558" name="__codelineno-479-558" href="#__codelineno-479-558"></a>A clone shares the count.
+</span><span id="__span-479-559"><a id="__codelineno-479-559" name="__codelineno-479-559" href="#__codelineno-479-559"></a>
+</span><span id="__span-479-560"><a id="__codelineno-479-560" name="__codelineno-479-560" href="#__codelineno-479-560"></a>### `use WorkersShort`
+</span><span id="__span-479-561"><a id="__codelineno-479-561" name="__codelineno-479-561" href="#__codelineno-479-561"></a>
+</span><span id="__span-479-562"><a id="__codelineno-479-562" name="__codelineno-479-562" href="#__codelineno-479-562"></a>Other nodes a combine wanted beside this one, and how many of them were ready when the wait ended.
+</span><span id="__span-479-563"><a id="__codelineno-479-563" name="__codelineno-479-563" href="#__codelineno-479-563"></a>
+</span><span id="__span-479-564"><a id="__codelineno-479-564" name="__codelineno-479-564" href="#__codelineno-479-564"></a>Counts, never addresses: a refusal built from it crosses to the caller.
+</span><span id="__span-479-565"><a id="__codelineno-479-565" name="__codelineno-479-565" href="#__codelineno-479-565"></a>
+</span><span id="__span-479-566"><a id="__codelineno-479-566" name="__codelineno-479-566" href="#__codelineno-479-566"></a>### `use labels`
+</span><span id="__span-479-567"><a id="__codelineno-479-567" name="__codelineno-479-567" href="#__codelineno-479-567"></a>
+</span><span id="__span-479-568"><a id="__codelineno-479-568" name="__codelineno-479-568" href="#__codelineno-479-568"></a>The one definition of what a carried leaf is projected under.
+</span><span id="__span-479-569"><a id="__codelineno-479-569" name="__codelineno-479-569" href="#__codelineno-479-569"></a>
+</span><span id="__span-479-570"><a id="__codelineno-479-570" name="__codelineno-479-570" href="#__codelineno-479-570"></a>The splitter and the combiner both call this, so the column the combiner reads a leaf from and
+</span><span id="__span-479-571"><a id="__codelineno-479-571" name="__codelineno-479-571" href="#__codelineno-479-571"></a>the label the splitter projected it under cannot disagree - there is no second copy of the rule.
+</span><span id="__span-479-572"><a id="__codelineno-479-572" name="__codelineno-479-572" href="#__codelineno-479-572"></a>
+</span><span id="__span-479-573"><a id="__codelineno-479-573" name="__codelineno-479-573" href="#__codelineno-479-573"></a>**Position, and nothing else.** A ratio of two sums - `sum(a) / sum(b)` - is one aggregating
+</span><span id="__span-479-574"><a id="__codelineno-479-574" name="__codelineno-479-574" href="#__codelineno-479-574"></a>function twice, so naming by aggregate would give both leaves one label and a combine that
+</span><span id="__span-479-575"><a id="__codelineno-479-575" name="__codelineno-479-575" href="#__codelineno-479-575"></a>divides a column by itself. Position cannot collide, and it is all a leg needs: a leg carries one
+</span><span id="__span-479-576"><a id="__codelineno-479-576" name="__codelineno-479-576" href="#__codelineno-479-576"></a>metric, so the metric's name distinguishes nothing inside it. The answer's measure comes back
+</span><span id="__span-479-577"><a id="__codelineno-479-577" name="__codelineno-479-577" href="#__codelineno-479-577"></a>under the metric's own certified name, which `FederatedPlan`'s `measure_label` holds.
+</span><span id="__span-479-578"><a id="__codelineno-479-578" name="__codelineno-479-578" href="#__codelineno-479-578"></a>
+</span><span id="__span-479-579"><a id="__codelineno-479-579" name="__codelineno-479-579" href="#__codelineno-479-579"></a>### `use NothingCombined`
+</span><span id="__span-479-580"><a id="__codelineno-479-580" name="__codelineno-479-580" href="#__codelineno-479-580"></a>
+</span><span id="__span-479-581"><a id="__codelineno-479-581" name="__codelineno-479-581" href="#__codelineno-479-581"></a>What `RefusingCombiner` answers with.
+</span><span id="__span-479-582"><a id="__codelineno-479-582" name="__codelineno-479-582" href="#__codelineno-479-582"></a>
+</span><span id="__span-479-583"><a id="__codelineno-479-583" name="__codelineno-479-583" href="#__codelineno-479-583"></a>### `use RefusingCombiner`
+</span><span id="__span-479-584"><a id="__codelineno-479-584" name="__codelineno-479-584" href="#__codelineno-479-584"></a>
+</span><span id="__span-479-585"><a id="__codelineno-479-585" name="__codelineno-479-585" href="#__codelineno-479-585"></a>A combiner that answers nothing, for a transport's own tests.
+</span><span id="__span-479-586"><a id="__codelineno-479-586" name="__codelineno-479-586" href="#__codelineno-479-586"></a>
+</span><span id="__span-479-587"><a id="__codelineno-479-587" name="__codelineno-479-587" href="#__codelineno-479-587"></a>**A fake over the port, which is this workspace's rule for one** - never a mocked engine. It
+</span><span id="__span-479-588"><a id="__codelineno-479-588" name="__codelineno-479-588" href="#__codelineno-479-588"></a>exists because a transport's suite composes a whole `sutura_app::LocalService` to exercise
+</span><span id="__span-479-589"><a id="__codelineno-479-589" name="__codelineno-479-589" href="#__codelineno-479-589"></a>routing, credentials and refusal shapes, and a service takes a combiner: without this, each
+</span><span id="__span-479-590"><a id="__codelineno-479-590" name="__codelineno-479-590" href="#__codelineno-479-590"></a>transport would write its own, and two copies of a fake are two things to keep in step.
+</span><span id="__span-479-591"><a id="__codelineno-479-591" name="__codelineno-479-591" href="#__codelineno-479-591"></a>
+</span><span id="__span-479-592"><a id="__codelineno-479-592" name="__codelineno-479-592" href="#__codelineno-479-592"></a>**Refusing rather than answering, and that is the honest fake for its callers.** No transport
+</span><span id="__span-479-593"><a id="__codelineno-479-593" name="__codelineno-479-593" href="#__codelineno-479-593"></a>test asks a two-source question - the adapters those suites register are mono fakes - so a
+</span><span id="__span-479-594"><a id="__codelineno-479-594" name="__codelineno-479-594" href="#__codelineno-479-594"></a>combiner that produced rows would be inventing an answer nothing reads. A combine that is
+</span><span id="__span-479-595"><a id="__codelineno-479-595" name="__codelineno-479-595" href="#__codelineno-479-595"></a>reached through this fake is a test that has drifted into the federated path, and it fails
+</span><span id="__span-479-596"><a id="__codelineno-479-596" name="__codelineno-479-596" href="#__codelineno-479-596"></a>loudly rather than passing over a fabricated number.
+</span><span id="__span-479-597"><a id="__codelineno-479-597" name="__codelineno-479-597" href="#__codelineno-479-597"></a>
+</span><span id="__span-479-598"><a id="__codelineno-479-598" name="__codelineno-479-598" href="#__codelineno-479-598"></a>Behind `fixtures`, so nothing published holds it.
+</span><span id="__span-479-599"><a id="__codelineno-479-599" name="__codelineno-479-599" href="#__codelineno-479-599"></a>
+</span><span id="__span-479-600"><a id="__codelineno-479-600" name="__codelineno-479-600" href="#__codelineno-479-600"></a>### `use KeyValue`
+</span><span id="__span-479-601"><a id="__codelineno-479-601" name="__codelineno-479-601" href="#__codelineno-479-601"></a>
+</span><span id="__span-479-602"><a id="__codelineno-479-602" name="__codelineno-479-602" href="#__codelineno-479-602"></a>What a `PlanKey` groups by.
+</span><span id="__span-479-603"><a id="__codelineno-479-603" name="__codelineno-479-603" href="#__codelineno-479-603"></a>
+</span><span id="__span-479-604"><a id="__codelineno-479-604" name="__codelineno-479-604" href="#__codelineno-479-604"></a>### `use PlanKey`
+</span><span id="__span-479-605"><a id="__codelineno-479-605" name="__codelineno-479-605" href="#__codelineno-479-605"></a>
+</span><span id="__span-479-606"><a id="__codelineno-479-606" name="__codelineno-479-606" href="#__codelineno-479-606"></a>One group-by key.
+</span><span id="__span-479-607"><a id="__codelineno-479-607" name="__codelineno-479-607" href="#__codelineno-479-607"></a>
+</span><span id="__span-479-608"><a id="__codelineno-479-608" name="__codelineno-479-608" href="#__codelineno-479-608"></a>**The label is a `ResultLabel` and not a `String`, which is `telekom/sutura#337`.** A key used
+</span><span id="__span-479-609"><a id="__codelineno-479-609" name="__codelineno-479-609" href="#__codelineno-479-609"></a>to be labelled with whatever text its producer computed, and what kept that out of the internal
+</span><span id="__span-479-610"><a id="__codelineno-479-610" name="__codelineno-479-610" href="#__codelineno-479-610"></a>namespace a federated leg also projects into was a derivation held by review. The type is the
+</span><span id="__span-479-611"><a id="__codelineno-479-611" name="__codelineno-479-611" href="#__codelineno-479-611"></a>mechanism now: `ResultLabel` carries the compile-fail pair that says so.
+</span><span id="__span-479-612"><a id="__codelineno-479-612" name="__codelineno-479-612" href="#__codelineno-479-612"></a>
+</span><span id="__span-479-613"><a id="__codelineno-479-613" name="__codelineno-479-613" href="#__codelineno-479-613"></a>**The column is read only through `PlanKey::value`**, a closed enum, so a renderer that groups
+</span><span id="__span-479-614"><a id="__codelineno-479-614" name="__codelineno-479-614" href="#__codelineno-479-614"></a>by the raw column of a truncated key does not compile. A plain key serializes without a `grain`.
+</span><span id="__span-479-615"><a id="__codelineno-479-615" name="__codelineno-479-615" href="#__codelineno-479-615"></a>
+</span><span id="__span-479-616"><a id="__codelineno-479-616" name="__codelineno-479-616" href="#__codelineno-479-616"></a>### `use ResultLabel`
+</span><span id="__span-479-617"><a id="__codelineno-479-617" name="__codelineno-479-617" href="#__codelineno-479-617"></a>
+</span><span id="__span-479-618"><a id="__codelineno-479-618" name="__codelineno-479-618" href="#__codelineno-479-618"></a>The label one column of a result carries, which can only be built out of something already
+</span><span id="__span-479-619"><a id="__codelineno-479-619" name="__codelineno-479-619" href="#__codelineno-479-619"></a>parsed.
+</span><span id="__span-479-620"><a id="__codelineno-479-620" name="__codelineno-479-620" href="#__codelineno-479-620"></a>
+</span><span id="__span-479-621"><a id="__codelineno-479-621" name="__codelineno-479-621" href="#__codelineno-479-621"></a>**The half of the labelling scheme that used to be held by review.** A federated leg's result
+</span><span id="__span-479-622"><a id="__codelineno-479-622" name="__codelineno-479-622" href="#__codelineno-479-622"></a>carries two kinds of label in one namespace. The internal kind is
+</span><span id="__span-479-623"><a id="__codelineno-479-623" name="__codelineno-479-623" href="#__codelineno-479-623"></a>`InternalLabel`, a type: every rendering starts with a digit, and
+</span><span id="__span-479-624"><a id="__codelineno-479-624" name="__codelineno-479-624" href="#__codelineno-479-624"></a>`crate::model`'s identifier parser refuses a leading digit as a FIRST character, so no
+</span><span id="__span-479-625"><a id="__codelineno-479-625" name="__codelineno-479-625" href="#__codelineno-479-625"></a>`DimensionName`, `MetricName`, `ColumnName` or `TableName` can spell one. The public kind was
+</span><span id="__span-479-626"><a id="__codelineno-479-626" name="__codelineno-479-626" href="#__codelineno-479-626"></a>a `String` on `PlanKey` and `LegTerm`, and what
+</span><span id="__span-479-627"><a id="__codelineno-479-627" name="__codelineno-479-627" href="#__codelineno-479-627"></a>kept a public label out of the internal namespace was that `sutura_semantic::plan` happened to
+</span><span id="__span-479-628"><a id="__codelineno-479-628" name="__codelineno-479-628" href="#__codelineno-479-628"></a>derive every one of them from a dimension name, a metric name or
+</span><span id="__span-479-629"><a id="__codelineno-479-629" name="__codelineno-479-629" href="#__codelineno-479-629"></a>`TIME_BUCKET_LABEL` - a derivation held by review, and by no
+</span><span id="__span-479-630"><a id="__codelineno-479-630" name="__codelineno-479-630" href="#__codelineno-479-630"></a>test. `telekom/sutura#337` is the report.
+</span><span id="__span-479-631"><a id="__codelineno-479-631" name="__codelineno-479-631" href="#__codelineno-479-631"></a>
+</span><span id="__span-479-632"><a id="__codelineno-479-632" name="__codelineno-479-632" href="#__codelineno-479-632"></a>This type is the other half. There is no constructor taking text, so the four functions below are
+</span><span id="__span-479-633"><a id="__codelineno-479-633" name="__codelineno-479-633" href="#__codelineno-479-633"></a>the whole of what a label can come from, and a computed string is not one of them. That turns
+</span><span id="__span-479-634"><a id="__codelineno-479-634" name="__codelineno-479-634" href="#__codelineno-479-634"></a>*nothing compares the two halves* into *nothing can put a value in both*, which is the stronger
+</span><span id="__span-479-635"><a id="__codelineno-479-635" name="__codelineno-479-635" href="#__codelineno-479-635"></a>version of the same argument and the one the leading digit was chosen to support.
+</span><span id="__span-479-636"><a id="__codelineno-479-636" name="__codelineno-479-636" href="#__codelineno-479-636"></a>
+</span><span id="__span-479-637"><a id="__codelineno-479-637" name="__codelineno-479-637" href="#__codelineno-479-637"></a>**Why a newtype over the rendering rather than the four-variant enum the report sketched.** An
+</span><span id="__span-479-638"><a id="__codelineno-479-638" name="__codelineno-479-638" href="#__codelineno-479-638"></a>enum would have to hand out its text, and `Internal(InternalLabel::Leaf(n))` has no `&amp;'static
+</span><span id="__span-479-639"><a id="__codelineno-479-639" name="__codelineno-479-639" href="#__codelineno-479-639"></a>str` rendering to hand out - the position is formatted - so `label()` would return a
+</span><span id="__span-479-640"><a id="__codelineno-479-640" name="__codelineno-479-640" href="#__codelineno-479-640"></a>`Cow` and the five alias call sites in `sutura_sql::generate` would change
+</span><span id="__span-479-641"><a id="__codelineno-479-641" name="__codelineno-479-641" href="#__codelineno-479-641"></a>with it. Measured, not assumed: `aliased(inner: Expr, label: &amp;str)` is called five times there,
+</span><span id="__span-479-642"><a id="__codelineno-479-642" name="__codelineno-479-642" href="#__codelineno-479-642"></a>once per projected column shape. So the rendering is stored and the four constructors are the
+</span><span id="__span-479-643"><a id="__codelineno-479-643" name="__codelineno-479-643" href="#__codelineno-479-643"></a>gate. **The limit, next to the claim:** which of the four a label came from is not recoverable
+</span><span id="__span-479-644"><a id="__codelineno-479-644" name="__codelineno-479-644" href="#__codelineno-479-644"></a>from the value, because nothing reads it back - what the type buys is that the TEXT can only come
+</span><span id="__span-479-645"><a id="__codelineno-479-645" name="__codelineno-479-645" href="#__codelineno-479-645"></a>from one of them.
+</span><span id="__span-479-646"><a id="__codelineno-479-646" name="__codelineno-479-646" href="#__codelineno-479-646"></a>
+</span><span id="__span-479-647"><a id="__codelineno-479-647" name="__codelineno-479-647" href="#__codelineno-479-647"></a>A computed string is not a label, and that is a compile error rather than a review finding:
+</span><span id="__span-479-648"><a id="__codelineno-479-648" name="__codelineno-479-648" href="#__codelineno-479-648"></a>
+</span><span id="__span-479-649"><a id="__codelineno-479-649" name="__codelineno-479-649" href="#__codelineno-479-649"></a>```compile_fail
+</span><span id="__span-479-650"><a id="__codelineno-479-650" name="__codelineno-479-650" href="#__codelineno-479-650"></a>use sutura_domain::model::{ColumnName, TableName};
+</span><span id="__span-479-651"><a id="__codelineno-479-651" name="__codelineno-479-651" href="#__codelineno-479-651"></a>use sutura_domain::plan::{PlanColumn, PlanKey};
+</span><span id="__span-479-652"><a id="__codelineno-479-652" name="__codelineno-479-652" href="#__codelineno-479-652"></a>
+</span><span id="__span-479-653"><a id="__codelineno-479-653" name="__codelineno-479-653" href="#__codelineno-479-653"></a>// The failure `telekom/sutura#325`'s F2 reproduced: a public key labelled with a computed
+</span><span id="__span-479-654"><a id="__codelineno-479-654" name="__codelineno-479-654" href="#__codelineno-479-654"></a>// string that lands in the internal namespace.
+</span><span id="__span-479-655"><a id="__codelineno-479-655" name="__codelineno-479-655" href="#__codelineno-479-655"></a>fn _computed(table: TableName, column: ColumnName, leaf: usize) -&gt; PlanKey {
+</span><span id="__span-479-656"><a id="__codelineno-479-656" name="__codelineno-479-656" href="#__codelineno-479-656"></a>    PlanKey::new(format!("0_leaf_{leaf}"), PlanColumn::new(table, column))
+</span><span id="__span-479-657"><a id="__codelineno-479-657" name="__codelineno-479-657" href="#__codelineno-479-657"></a>}
 </span></code></pre></div></p>
 <p>And the twin, so a rename cannot make that block pass vacuously:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-480-1"><a id="__codelineno-480-1" name="__codelineno-480-1" href="#__codelineno-480-1"></a>use sutura_domain::model::{ColumnName, DimensionName, TableName};
@@ -10260,9 +10266,10 @@ The labels a result carries besides these are public: the answer's dimension lab
 bucket's <code>TIME_BUCKET_LABEL</code> and the measure's metric name.
 Those are held against each other at load by
 <code>Definitions::assemble</code> -
-<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>TwoDimensionsOneLabel</code>,
-<code>MetricsOneLabel</code> and <code>LabelShadowsTable</code>, each case-folded to the coarsest dialect rule. So a public label collides
-with another public label at load, and cannot collide with an internal one at all. <strong>The limit:</strong>
+<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>MetricsOneLabel</code> and <code>LabelShadowsTable</code>
+(and <code>TwoDimensionsOneLabel</code> and <code>MetricShadowsTimeBucket</code>, raised by
+<code>Metric::new</code>), each case-folded to the coarsest dialect rule. So a public
+label collides with another public label at load, and cannot collide with an internal one at all. <strong>The limit:</strong>
 nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
 is the property the test asserts, and the thing to re-establish if this spelling ever changes.</p>
 <p><strong>Both halves are now held by a type, and that is <code>telekom/sutura#337</code>.</strong> This half is
@@ -10757,9 +10764,10 @@ The labels a result carries besides these are public: the answer's dimension lab
 bucket's <code>TIME_BUCKET_LABEL</code> and the measure's metric name.
 Those are held against each other at load by
 <code>Definitions::assemble</code> -
-<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>TwoDimensionsOneLabel</code>,
-<code>MetricsOneLabel</code> and <code>LabelShadowsTable</code>, each case-folded to the coarsest dialect rule. So a public label collides
-with another public label at load, and cannot collide with an internal one at all. <strong>The limit:</strong>
+<code>DimensionShadowsTimeBucket</code>, <code>DimensionShadowsMeasure</code>, <code>MetricsOneLabel</code> and <code>LabelShadowsTable</code>
+(and <code>TwoDimensionsOneLabel</code> and <code>MetricShadowsTimeBucket</code>, raised by
+<code>Metric::new</code>), each case-folded to the coarsest dialect rule. So a public
+label collides with another public label at load, and cannot collide with an internal one at all. <strong>The limit:</strong>
 nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
 is the property the test asserts, and the thing to re-establish if this spelling ever changes.</p>
 <p><strong>Both halves are now held by a type, and that is <code>telekom/sutura#337</code>.</strong> This half is

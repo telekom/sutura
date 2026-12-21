@@ -4349,6 +4349,7 @@ join into one: a measure's metric is <code>&lt;cube&gt;_&lt;measure&gt;</code>.<
 <ul>
 <li><code>NoMeasures</code> - <code>measures: []</code>, which would otherwise load as nothing and say so nowhere.</li>
 <li><code>DuplicateMeasure</code> - Held here rather than left to <code>InconsistentDefinitions::DuplicateMetric</code>, which would fire too but name neither the cube nor its file.</li>
+<li><code>MeasuresOneLabel</code> - Two measures whose names differ only in ASCII case, so their metrics are one label. Both are the declared spellings, in the order written.</li>
 <li><code>MetricName</code> - <code>&lt;cube&gt;_&lt;measure&gt;</code> is not a metric name. Both halves already parsed, so the one fault left is length.</li>
 <li><code>Metric</code> - A measure's metric refused as a metric document would be; the message names the metric.</li>
 </ul>
