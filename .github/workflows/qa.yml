@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
@@ -109,7 +109,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
@@ -148,7 +148,7 @@ jobs:
           ls -l /dev/kvm
 
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # 32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
