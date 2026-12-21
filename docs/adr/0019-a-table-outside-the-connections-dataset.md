@@ -212,12 +212,14 @@ bundle unsafe, so measuring either one tightens the self-check and moves no comp
 
 **Amended: the time bucket's label is no longer held against a table.** The generator reads a table
 whose name folds to a label the statement projects through an internal alias (Decision 3), so a table
-named `period`, in any case, loads. A cell per data system reads such a table through the alias:
-`DataFusion` and `DuckDB` offline, Postgres and `ClickHouse` in the nix tiers, `BigQuery` and Oracle in
-their CI jobs. The metric's and the dimensions' labels are still held against every table, because no
-data system has run that shape. **The limit:** no run shows the alias was needed. With the pass off
-the `DuckDB` row stays green, and neither `BigQuery` nor `ClickHouse` has been run that way.
-`LabelShadowsTable` keeps its name and now names those two cases only.
+named `period`, in any case, loads. The engines that render SQL read such a table through the alias:
+`DuckDB` offline, Postgres and `ClickHouse` in the nix tiers, `BigQuery` and Oracle in their CI jobs,
+from a hand-built plan; `DuckDB`, Postgres and `ClickHouse` also from a catalog document. `DataFusion`
+renders no SQL, so no alias exists there and its cell is a reference. Cube and Foundry have no cell.
+The metric's and the dimensions' labels are still held against every table, because no data system
+has run that shape. **The limit:** no run shows the alias was needed. Only `DuckDB` was run with the
+pass off, and its cell stays green. No cell renders a several-metrics statement over a table named
+`period`. `LabelShadowsTable` keeps its name and now names those two cases only.
 
 ## Decision 5 - two tables whose paths end in one name are refused, not aliased around
 

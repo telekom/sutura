@@ -293,11 +293,11 @@ pub enum InconsistentDefinitions {
     /// target's.
     ///
     /// **The time bucket's label is not held against a table.** The generator reads a table whose
-    /// name folds to a label the statement projects through an internal alias, and a cell per data
-    /// system reads a table named `period` that way. No data-system run covered a metric's or a
-    /// dimension's label, so those are still refused.
+    /// name folds to a label the statement projects through an internal alias, and the engines that
+    /// render SQL read a table named `period` that way. No data-system run covered a metric's or a
+    /// dimension's label: those stay refused.
     ///
-    /// `label` is a `String`: whether a metric's or a dimension's collided is not what a reader branches on.
+    /// `label` is a `String`: which kind of label collided is not what a reader branches on.
     #[error("metric {metric} projects the label {label}, which is also the name of the table {table} its statement reads")]
     LabelShadowsTable {
         metric: MetricName,
@@ -795,9 +795,10 @@ impl Definitions {
         Ok(())
     }
 
-    /// Every label this metric projects, against one table name its statement reads.
+    /// Every label this metric and its dimensions project except the time bucket's, against one table
+    /// name its statement reads.
     ///
-    /// **Every label against every table, which is stricter than the collision that has to bite and
+    /// **Every such label against every table, which is stricter than the collision that has to bite and
     /// deliberately so.** A joined table is in the `FROM` only when a dimension reached through it is
     /// asked for, but any *other* dimension can be asked for in the same question - so which pairs
     /// can meet at query time is a function of the question, and a load-time check that tried to
@@ -806,9 +807,8 @@ impl Definitions {
     ///
     /// [`TIME_BUCKET_LABEL`] is not in the list: the generator aliases a table of that name.
     ///
-    /// Compared under [`IdentifierCase::COARSEST`] rather than by equality: a table named `Orders`
-    /// collides with the label `orders`. The variant's own note carries the report and the doc
-    /// reference.
+    /// Compared under [`IdentifierCase::COARSEST`], not by equality: a table `Orders` collides with
+    /// the label `orders`. The variant's own note carries the report and the doc reference.
     ///
     /// **Called for the tables a metric's declaration names:** its own model, a ratio term's model,
     /// every hop target of each dimension's chain, and each shared calendar. **The limit:** the live

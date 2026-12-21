@@ -64,9 +64,9 @@
 //! crosses onto its data system and carries on joins further there. And two LEGS whose tables collide
 //! are not this defect:
 //! each leg is its own statement on its own data system, so nothing binds one identifier to two
-//! tables; what the combiner joins on is a label, and a label that shadowed a table is
-//! [`LabelShadowsTable`](crate::catalog::InconsistentDefinitions::LabelShadowsTable)'s refusal at
-//! load.
+//! tables; what the combiner joins on is a label, and a metric's or dimension's label that shadowed a
+//! table is [`LabelShadowsTable`](crate::catalog::InconsistentDefinitions::LabelShadowsTable)'s
+//! refusal at load. The time bucket's label is not: the generator aliases that table.
 
 use crate::model::{IdentifierCase, QualifiedTable, TableName};
 use crate::plan::PlanJoin;
