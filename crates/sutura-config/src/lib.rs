@@ -40,7 +40,8 @@
 //! `security.inbound` establishes who is asking. A published build links `BigQuery`, which can carry
 //! that caller's verified assertion to its declared pool; no served run has proven the exchange.
 //! `ClickHouse`, `Cube`, `Node`, `Foundry` and `Oracle` can be declared to run a question as the caller,
-//! and any source declared with a shared identity uses that identity. `AGENTS.md` records which half is
+//! but no served run has yet shown any of them execute as the asking subject. Any source declared with
+//! a shared identity uses that identity. `AGENTS.md` records which half is
 //! mechanised.
 //!
 //! That is a property of the runtime, so it is a property of every deployment this crate
