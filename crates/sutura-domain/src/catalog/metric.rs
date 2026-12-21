@@ -1,11 +1,41 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Anchor, Audience, Description, Dimension, InconsistentDefinitions, Metric, SharedCalendars, TIME_BUCKET_LABEL};
+use super::labels;
+use super::{Anchor, Audience, Description, Dimension, InconsistentDefinitions, Metric, SharedCalendars};
 use crate::definitions::{DefinitionDigest, NotDigestible};
 use crate::expression::Computation;
 use crate::measure::{Measure, RequiredFilter};
-use crate::model::{ColumnName, DimensionName, Grain, IdentifierCase, MetricName, ModelName};
+use crate::model::{AnswerLabel, ColumnName, DimensionName, Grain, MetricName, ModelName};
 use crate::pinned::MetricDigest;
+
+/// A metric's name, and the label it is projected under when that is not the name.
+///
+/// A bare [`MetricName`] converts into one with no label, so [`Metric::new`] keeps its call sites.
+/// A parameter rather than a builder on the metric, because a metric named like the time bucket
+/// loads only when it carries a label, and the refusal is made before a builder could run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetricIdentity {
+    name: MetricName,
+    answer_label: Option<AnswerLabel>,
+}
+
+impl MetricIdentity {
+    /// The same metric, answered under `label`.
+    #[must_use]
+    pub fn answered_as(mut self, label: AnswerLabel) -> Self {
+        self.answer_label = Some(label);
+        self
+    }
+}
+
+impl From<MetricName> for MetricIdentity {
+    fn from(name: MetricName) -> Self {
+        Self {
+            name,
+            answer_label: None,
+        }
+    }
+}
 
 impl Metric {
     /// A certified metric, or a refusal if two of its dimensions answer to one label.
@@ -60,17 +90,21 @@ impl Metric {
     /// over the same list. A cap on declared dimensions is worth having on its own merits and is not
     /// this constructor's to add.
     ///
-    /// A name that folds to [`TIME_BUCKET_LABEL`] is refused first, as
+    /// A label that folds to [`TIME_BUCKET_LABEL`](super::TIME_BUCKET_LABEL) is refused first, as
     /// [`InconsistentDefinitions::MetricShadowsTimeBucket`]: every question projects the bucket under
-    /// that label, so the measure would be a second column of one label. **The limit:** what each
-    /// target does with that pair was not run, so it is refused for every target, as a dimension of
-    /// that name already is.
+    /// that label, so the measure would be a second column of one label. The label is the declared
+    /// one carried by the [`MetricIdentity`], else the name, so a metric named like the bucket loads
+    /// only when it is answered under another label. **The limit:** what each target does with that
+    /// pair was not run, so it is refused for every target, as a dimension of that label already is.
+    ///
+    /// The comparison between two dimensions covers their labels as well as their names, and a label
+    /// that spells the other's name: see [`labels::dimensions_clash`].
     ///
     /// The refusal is an [`InconsistentDefinitions`] rather than an error of this constructor's own,
     /// so both adapters map it through the variant they already have for that type and neither
     /// grows a second one.
     pub fn new(
-        name: MetricName,
+        identity: impl Into<MetricIdentity>,
         model: ModelName,
         computation: impl Into<Computation>,
         required_filters: Vec<RequiredFilter>,
@@ -81,15 +115,16 @@ impl Metric {
         description: Description,
         audience: Audience,
     ) -> Result<Self, InconsistentDefinitions> {
-        if IdentifierCase::COARSEST.names_one_thing(name.as_str(), TIME_BUCKET_LABEL) {
+        let MetricIdentity { name, answer_label } = identity.into();
+        if labels::shadows_time_bucket(answer_label.as_ref().map_or(name.as_str(), AnswerLabel::as_str)) {
             return Err(InconsistentDefinitions::MetricShadowsTimeBucket { metric: name });
         }
         let mut declared: BTreeMap<DimensionName, Dimension> = BTreeMap::new();
         for dimension in dimensions {
             let collision = declared
-                .keys()
-                .find(|earlier| IdentifierCase::COARSEST.names_one_thing(earlier.as_str(), dimension.name.as_str()))
-                .cloned();
+                .values()
+                .find(|earlier| labels::dimensions_clash(earlier, &dimension))
+                .map(|earlier| earlier.name.clone());
             if let Some(first) = collision {
                 let second = dimension.name;
                 return Err(if first == second {
@@ -109,6 +144,7 @@ impl Metric {
         }
         Ok(Self {
             name,
+            answer_label,
             model,
             computation: computation.into(),
             required_filters,
@@ -132,6 +168,13 @@ impl Metric {
     #[inline]
     pub const fn name(&self) -> &MetricName {
         &self.name
+    }
+
+    /// The label this metric's measure is projected under in an answer: the declared one, else the
+    /// name.
+    #[inline]
+    pub fn answer_label(&self) -> &str {
+        self.answer_label.as_ref().map_or(self.name.as_str(), AnswerLabel::as_str)
     }
 
     /// This definition's digest beside its name - what a leg planned from it carries, so the leg

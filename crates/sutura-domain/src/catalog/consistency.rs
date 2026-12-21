@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::labels;
 use super::{Column, DefinitionsByteBound, Dimension, MAX_VALUES_PER_DIMENSION, Metric, Model, Relationship, TIME_BUCKET_LABEL};
 use crate::measure::Term;
 use crate::model::{
@@ -217,6 +218,20 @@ pub enum InconsistentDefinitions {
     },
     #[error("metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under")]
     MetricShadowsTimeBucket { metric: MetricName },
+    /// One dimension name answered under two labels by two metrics, so a question over both
+    /// projects it as two columns and plans stacked on them refuse at query time for a key the
+    /// caller did not choose.
+    ///
+    /// Raised by [`Definitions::assemble`], because no one metric can see the others. `first` is
+    /// the earlier metric in name order. The labels are not carried: the variant stays within the
+    /// size `Result` error types in this workspace are held to, and the two metrics name where to
+    /// read them.
+    #[error("dimension {dimension} is projected under different labels by metrics {first} and {second}")]
+    DimensionLabelsDisagree {
+        dimension: DimensionName,
+        first: MetricName,
+        second: MetricName,
+    },
     /// Metrics whose names fold together, so a question that asks for two of them projects two
     /// measure columns under one label.
     ///
@@ -419,7 +434,8 @@ impl Definitions {
             }
         }
 
-        Self::check_metric_names_fold_apart(&metric_map)?;
+        labels::check_metrics_fold_apart(&metric_map)?;
+        labels::check_dimension_labels_agree(&metric_map)?;
 
         let assembled = Self {
             models: model_map,
@@ -661,28 +677,7 @@ impl Definitions {
         model: &Model,
         dimension: &Dimension,
     ) -> Result<(), InconsistentDefinitions> {
-        // Two columns with one label is not a modelling opinion, it is a result set a caller cannot
-        // read by name. Caught here, once, at load, rather than as a query-time refusal for
-        // something the caller did not choose.
-        //
-        // **Compared under `IdentifierCase::COARSEST` and not by equality**, because `GoogleSQL`
-        // documents a result column's name as case-insensitive, so `Period` beside `period` is one
-        // column there and two here. That type's own note is where the argument for using the
-        // coarsest rule at load time lives, and `sutura_sql::Dialect::identifier_case` is where each
-        // target declares its own.
-        if IdentifierCase::COARSEST.names_one_thing(dimension.name.as_str(), TIME_BUCKET_LABEL) {
-            return Err(InconsistentDefinitions::DimensionShadowsTimeBucket {
-                metric: metric.name.clone(),
-                dimension: dimension.name.clone(),
-            });
-        }
-        if IdentifierCase::COARSEST.names_one_thing(dimension.name.as_str(), metric.name.as_str()) {
-            return Err(InconsistentDefinitions::DimensionShadowsMeasure {
-                metric: metric.name.clone(),
-                dimension: dimension.name.clone(),
-            });
-        }
-
+        labels::check_dimension(metric, dimension)?;
         if dimension.allowed_values.as_ref().is_some_and(BTreeSet::is_empty) {
             return Err(InconsistentDefinitions::EmptyAllowlist {
                 metric: metric.name.clone(),
@@ -777,22 +772,6 @@ impl Definitions {
         Ok(())
     }
 
-    /// No two metrics share a label once case is folded, which the map's exact keys cannot see.
-    /// Grouped by ASCII-lowercase name, and the first group of two or more is refused whole.
-    /// Agreement with [`IdentifierCase::COARSEST`] rests on a name being identifier text, and a test
-    /// spot-checks five pairs against it rather than proving it.
-    fn check_metric_names_fold_apart(metrics: &BTreeMap<MetricName, Metric>) -> Result<(), InconsistentDefinitions> {
-        let mut folded: BTreeMap<String, Vec<&MetricName>> = BTreeMap::new();
-        for name in metrics.keys() {
-            folded.entry(name.as_str().to_ascii_lowercase()).or_default().push(name);
-        }
-        folded.into_values().find(|group| group.len() > 1).map_or(Ok(()), |group| {
-            Err(InconsistentDefinitions::MetricsOneLabel {
-                metrics: group.into_iter().cloned().collect(),
-            })
-        })
-    }
-
     /// Every label this metric projects, against one table name its statement reads.
     ///
     /// **Every label against every table, which is stricter than the collision that has to bite and
@@ -814,9 +793,9 @@ impl Definitions {
     /// reaches a shadowing position on each target was not run, so it is refused because the cross
     /// product is. A table a statement reads that no declaration names is not checked.
     pub(super) fn check_labels_against_table(metric: &Metric, table: &TableName) -> Result<(), InconsistentDefinitions> {
-        let projected = [metric.name.as_str(), TIME_BUCKET_LABEL]
+        let projected = [metric.answer_label(), TIME_BUCKET_LABEL]
             .into_iter()
-            .chain(metric.dimensions.values().map(|dimension| dimension.name.as_str()));
+            .chain(metric.dimensions.values().map(Dimension::answer_label));
         for label in projected {
             if IdentifierCase::COARSEST.names_one_thing(label, table.as_str()) {
                 return Err(InconsistentDefinitions::LabelShadowsTable {

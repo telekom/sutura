@@ -153,8 +153,8 @@ use crate::knowledge::{NoteBody, NoteName, Phrase};
 use crate::measure::{AggregatedColumn, Term};
 use crate::model::AudienceId;
 use crate::model::{
-    Aggregate, ColumnName, DatasetName, DimensionName, MetricName, ModelName, ProjectName, QualifiedTable, RelationshipName,
-    SourceName, TableName,
+    Aggregate, AnswerLabel, ColumnName, DatasetName, DimensionName, MetricName, ModelName, ProjectName, QualifiedTable,
+    RelationshipName, SourceName, TableName,
 };
 use crate::pinned::DefinitionVersion;
 use crate::plan::remote::WireLabel;
@@ -383,6 +383,7 @@ fn a_parsed_value_serializes_the_way_it_came_and_reparses_unchanged() {
     checked += survives("ModelName", |raw| ModelName::parse(raw).ok(), &all);
     checked += survives("TableName", |raw| TableName::parse(raw).ok(), &all);
     checked += survives("ColumnName", |raw| ColumnName::parse(raw).ok(), &all);
+    checked += survives("AnswerLabel", |raw| AnswerLabel::parse(raw).ok(), &all);
     checked += survives("MetricName", |raw| MetricName::parse(raw).ok(), &all);
     checked += survives("DimensionName", |raw| DimensionName::parse(raw).ok(), &all);
     checked += survives("RelationshipName", |raw| RelationshipName::parse(raw).ok(), &all);
@@ -409,7 +410,7 @@ fn a_parsed_value_serializes_the_way_it_came_and_reparses_unchanged() {
         // identifier does, but still refuses surrounding whitespace and the explicit
         // `FORBIDDEN_COLUMN_RANGES` table - measured, not assumed.
         checked,
-        24_167,
+        24_271,
         "a different number of generated values parsed than this test was measured on, so some parser's accept set moved"
     );
 }
