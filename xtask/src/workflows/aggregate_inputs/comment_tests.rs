@@ -7,7 +7,7 @@ use crate::workflows::step::{job, keyed_block};
 const WORKFLOW: &str = "\
 permissions:
   contents: read
-# a note at column zero
+#a note at column zero
   packages: write
 env:
   A: b
@@ -29,7 +29,7 @@ jobs:
 #[test]
 fn a_shallow_comment_inside_a_block_does_not_end_it() {
     let workflow = keyed_block(WORKFLOW, "", "permissions").expect("the workflow block");
-    assert_eq!(workflow, ["  contents: read", "# a note at column zero", "  packages: write"]);
+    assert_eq!(workflow, ["  contents: read", "#a note at column zero", "  packages: write"]);
 
     let first = job(WORKFLOW, "first").expect("the first job");
     assert!(first.contains(&"      pull-requests: write"), "{first:?}");

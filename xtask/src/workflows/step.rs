@@ -17,7 +17,8 @@
 #[cfg(test)]
 use super::{Kind, collect};
 
-/// One job's own lines, from its header to the next thing at the same indentation.
+/// One job's own lines, from its header to the next key at the same indentation or shallower. A
+/// comment line never ends the block.
 ///
 /// Two spaces is where a job's name sits and four is where its keys do, so a comment block
 /// introducing the NEXT job - which `ci.yml` writes at two spaces - ends the block rather than
@@ -30,7 +31,8 @@ pub(crate) fn job<'a>(text: &'a str, name: &str) -> Option<Vec<&'a str>> {
     keyed_block(text, "  ", name)
 }
 
-/// The lines under `name:` written at `indent`, up to the next line no deeper than that key.
+/// The lines under `name:` written at `indent`, up to the next key no deeper than that key. A
+/// comment line never ends the block.
 ///
 /// One reader for two scopes, because the second one is what `venues::acceptance`'s
 /// `configures_tracing` was missing: column zero is the WORKFLOW's own mapping, where `defaults:`
@@ -47,9 +49,10 @@ pub(crate) fn keyed_block<'a>(text: &'a str, indent: &str, name: &str) -> Option
 /// The leading lines of `lines` that sit under a key, `deeper` being the prefix of its children.
 ///
 /// A comment line is not a key, so one written shallower than `deeper` does not end the block: YAML
-/// ignores its indentation, and ending there hid every key after it from the gate reading it. The
-/// comments and blanks directly before the NEXT key introduce that key, so they are cut off the end;
-/// blanks before the first of them stay in the block, as they did before.
+/// ignores its indentation, and ending there hid every key after it from the gate reading it. A run
+/// of comments and blanks directly before the NEXT key that sits shallower than `deeper` introduces
+/// that key, so it is cut off the end. A comment written at child depth stays in the block, and so
+/// do the blanks before the first comment of the run.
 pub(crate) fn under<'a>(lines: impl Iterator<Item = &'a str>, deeper: &str) -> Vec<&'a str> {
     let mut taken = Vec::new();
     let mut introduction = None;
