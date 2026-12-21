@@ -116,8 +116,9 @@ A label that cannot be used skips metrics. It does not refuse the load, except a
   metric stays (`ossie_metric_collision`).
 - Semantic-model metrics under labels that fold together are all skipped, and so is a metric whose
   label spells the name of another semantic-model metric. Each is counted as `ossie_metric_collision`.
-  A metric with no label answers under its name. So when the other metric declares a label of its own,
-  only the labelled metric is skipped, and when it does not, both are skipped.
+  A metric with no label answers under its name. So when the other metric answers under a label that
+  is not its own name, only the labelled metric is skipped. When it answers under its name, with no
+  label or with a label that spells its name, both are skipped.
 - A metric whose label spells the name of a table it reads is found only when the definitions are
   assembled, and is counted as `inconsistent_metric`. Each such metric spends one of the assemblies
   that [What a bad item does, and what still refuses](#what-a-bad-item-does-and-what-still-refuses)
