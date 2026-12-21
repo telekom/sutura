@@ -4,6 +4,9 @@ use crate::constants::{API_V1_PREFIX, HEALTH_PATH, base_paths};
 
 use super::{document, document_json};
 
+#[cfg(test)]
+mod identity_text;
+
 #[test]
 fn the_document_is_byte_stable_across_independent_builds() {
     // THE determinism check, and the one that matters. Each call builds a fresh document, so

@@ -732,7 +732,8 @@ impl InboundIdentity {
         "this establishes WHO is asking; it does not prove that a data source executes as that \
          person. BigQuery can carry the caller's verified assertion to its declared pool, but no \
          served run has yet shown the source accepting that identity. ClickHouse, Cube, Node, Foundry \
-         and Oracle can be declared to run a question as the caller at the source; a source declared \
+         and Oracle can be declared to run a question as the caller at the source, but no served run \
+         has yet shown any of them execute as the asking subject; a source declared \
          with a shared identity executes under that declared shared identity. A question cannot \
          execute without a credential for its source, and an anonymous caller is refused rather \
          than answered as this process"

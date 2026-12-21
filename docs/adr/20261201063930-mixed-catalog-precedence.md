@@ -19,9 +19,14 @@ Every entry opens through its own existing single-kind opener - no new trait, no
 by `serve` and `mcp`) loads each opened catalog to its own `PinnedDefinitions`, then feeds every
 bundle with its precedence weight into `sutura_app::assemble::assemble_weighted_bounded`. A
 collision between two contributors defining the same metric or element keeps the higher weight's
-definition, silently; an actual collision at equal weight is a typed startup refusal
+definition, and logs the drop at `info`; an actual collision at equal weight is a typed startup refusal
 (`CompositionError::MetricCollision`/`ElementCollision`) naming both source catalogs and the
 colliding entity. A non-colliding entity from any kind survives untouched.
+
+Metric names that differ only in ASCII case count as one metric in that comparison. Notes that
+name the dropped twin's own spelling (glossary entries, caveats, worked examples) then fail the
+composition without naming a source, where an exact twin's notes resolve against the winner. The
+failure is closed: nothing is served.
 
 This replaces the former `RdbmsWithMarkdown` special-cased variant: an RDBMS entry's native
 dictionary allowlist (when it declares one) is still checked against every model in the full

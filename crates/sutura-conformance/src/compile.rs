@@ -6,7 +6,9 @@
 //! to the oracle - or, for a catalog that declares it supplies part of the model, to its own
 //! declaration. It is the compile half of issue telekom/sutura#349's conformance rack, and it is a
 //! REAL module in exactly the sense [`Behaviour`](crate::Behaviour) is one for the execute pack: a
-//! deleted cell must redden rather than quietly shrink a green count.
+//! deleted cell must redden rather than quietly shrink a green count. **Limit:** as there, a deleted
+//! LAST [`CompileBehaviour`] variant escapes the index walk, and [`compile_census`] sees it only
+//! while the emitting list still holds it.
 //!
 //! # How it mirrors [`crate::execute_packs`]
 //!

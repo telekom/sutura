@@ -886,14 +886,15 @@ impl<R: AspectReader> DataHubCatalog<R> {
         ) {
             Ok(metric) => Ok(Some(metric)),
             Err(cause) if strict => Err(DataHubError::Inconsistent { cause }),
-            // `Metric::new` only ever refuses over its own declared dimensions - a duplicated
-            // name or two dimensions sharing one label - so the element path names the offending
-            // dimension; any future cause this adapter does not yet know falls back to a neutral
-            // path rather than mis-naming one.
+            // `Metric::new` refuses over the metric's own name (the time-bucket label) or over its
+            // declared dimensions - a duplicated name or two dimensions sharing one label - so the
+            // element path names the offender; any future cause this adapter does not yet know falls
+            // back to a neutral path rather than mis-naming one.
             Err(cause) => {
                 let element = match &cause {
                     InconsistentDefinitions::DuplicateDimension { dimension, .. } => dimension.as_str(),
                     InconsistentDefinitions::TwoDimensionsOneLabel { second, .. } => second.as_str(),
+                    InconsistentDefinitions::MetricShadowsTimeBucket { .. } => "metric",
                     _ => "dimensions",
                 };
                 skips.push(Skip::metric(

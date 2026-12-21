@@ -12,7 +12,7 @@
 //!   naming both sources - "guessing which wins is how a metric silently means something different
 //!   after a configuration change", which is the exact sentence ADR 0011 refuses. Unequal
 //!   precedence - operator config, `github.com/telekom/sutura#2127` - resolves the collision
-//!   silently instead; see [`assemble_weighted_bounded`].
+//!   instead, and logs the drop at `info`; see [`assemble_weighted_bounded`].
 //! - **The declaration-fidelity check runs per contributor, not per bundle.** `checked_against`
 //!   on the merged result would say nothing once two sources are merged - a narrow source's
 //!   undeclared kind could be hidden by what another source produced. Each contributor is held to
@@ -78,8 +78,8 @@ pub enum CompositionError {
         second: DefinitionVersion,
     },
     /// Two sources define one metric at *equal* precedence - `github.com/telekom/sutura#2127`.
-    /// Unequal precedence silently resolves (see [`assemble_weighted_bounded`]); this is only the
-    /// tie, because guessing which wins on a tie is the exact "a precedence rule nobody stated"
+    /// Unequal precedence resolves, logging the drop at `info` (see [`assemble_weighted_bounded`]);
+    /// this is only the tie, because guessing which wins on a tie is the exact "a precedence rule nobody stated"
     /// shape ADR 0011 refuses.
     #[error("a metric can be defined by one source: {metric} is defined by both {first} and {second}")]
     MetricCollision {
@@ -250,11 +250,16 @@ pub fn assemble_bounded(
 /// longer representable).
 ///
 /// On a collision between two contributors providing the same metric or element: the
-/// higher-precedence contributor's value is kept and the lower one's is dropped, silently - this is
-/// precedence doing exactly what it is configured to do, not a thing to report. Equal precedence on
-/// an actual collision is unresolved by definition and stays the typed
+/// higher-precedence contributor's value is kept and the lower one's is dropped without a refusal -
+/// this is precedence doing exactly what it is configured to do, and it is logged at `info`. Equal
+/// precedence on an actual collision is unresolved by definition and stays the typed
 /// [`CompositionError::MetricCollision`]/[`CompositionError::ElementCollision`] refusal, naming both
 /// sources, exactly as [`assemble_linked_bounded`] (every weight `0`) always has.
+///
+/// **The limit:** metric names that differ only in ASCII case are one metric here. A glossary
+/// entry, caveat or worked example that names the dropped twin's own spelling no longer resolves, so
+/// the composition is refused without naming a source. An exact twin's notes resolve against the
+/// winner. It fails closed and nothing is served.
 pub fn assemble_weighted_bounded(
     bundles: &[(PinnedDefinitions, CatalogPrecedence)],
     unlinked: &[(UnlinkedContribution, CatalogPrecedence)],
@@ -347,8 +352,8 @@ fn assemble_weighted<'a>(
     }
 
     // Exactly one source may provide a given kind for a given entity, at a given precedence. A
-    // higher-precedence contributor silently wins a collision; equal precedence on an actual
-    // collision is refused, naming both sources - a silent winner between two EQUALLY weighted
+    // higher-precedence contributor wins a collision, and the drop is logged at `info`; equal
+    // precedence on an actual collision is refused, naming both sources - a silent winner between two EQUALLY weighted
     // sources is the failure ADR 0011 exists to refuse.
     // A contributor that lost at least one actual collision, and never won one anywhere else, is
     // excluded from the composed manifest - `github.com/telekom/sutura#2127` review: it
@@ -449,10 +454,10 @@ pub fn assemble_linked(
 /// `BTreeMap` below names the tuple inline.
 type Precedented<T> = (CatalogPrecedence, SourceName, T);
 
-/// Resolves every contributor's metrics by precedence: a higher weight silently wins a collision;
-/// equal weight on an actual collision refuses, naming both sources. Names that differ only in ASCII
-/// case are one metric here, because [`Definitions::assemble_bounded`] refuses such a pair; the
-/// collision names the later spelling.
+/// Resolves every contributor's metrics by precedence: a higher weight wins a collision and the
+/// drop is logged at `info`; equal weight on an actual collision refuses, naming both sources. Names
+/// that differ only in ASCII case are one metric here, because [`Definitions::assemble_bounded`]
+/// refuses such a pair; the collision names the later spelling.
 ///
 /// **The limit:** a dropped twin's glossary entries, caveats and worked examples still name its own
 /// spelling, which no longer resolves, so [`Knowledge::assemble`] refuses the composition without
@@ -483,9 +488,9 @@ fn resolve_metrics(
                     losers.insert(dropped.clone());
                     by_name.insert(folded, (contribution.precedence, contribution.name.clone(), metric.clone()));
                 }
-                Some((weight, existing, _)) if contribution.precedence < *weight => {
+                Some((weight, existing, winner)) if contribution.precedence < *weight => {
                     tracing::info!(
-                        metric = %name,
+                        metric = %winner.name(),
                         dropped_metric = %name,
                         winner = %existing,
                         dropped = %contribution.name,
@@ -514,7 +519,8 @@ fn resolve_metrics(
 
 /// Resolves one element kind (a model, a relationship, a glossary term, a caveat, an absence or a
 /// worked example) across every contributor by precedence, the same rule as [`resolve_metrics`]:
-/// higher weight silently wins, equal weight on an actual collision refuses naming both sources.
+/// higher weight wins and the drop is logged at `info`, equal weight on an actual collision refuses
+/// naming both sources.
 ///
 /// `items` projects one contributor's content to `(identifier, owned element)` pairs; boxed because
 /// each of the six call sites in [`assemble_weighted`] names a different element and key type.

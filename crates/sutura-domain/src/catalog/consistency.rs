@@ -47,10 +47,10 @@ pub struct Definitions {
 /// branch on the query path, and the failure surfaces as a data system error rather than as a
 /// refusal.
 ///
-/// **Two variants are raised by [`Metric::new`] and not by [`Definitions::assemble`]** -
-/// [`Self::DuplicateDimension`] and [`Self::TwoDimensionsOneLabel`], both about a pair the
-/// constructor is the last place that can see. They are in this enum anyway, so an adapter maps one
-/// type from both seams.
+/// **Three variants are raised by [`Metric::new`] and not by [`Definitions::assemble`]** -
+/// [`Self::DuplicateDimension`], [`Self::TwoDimensionsOneLabel`] and [`Self::MetricShadowsTimeBucket`],
+/// all about a name the constructor is the last place that can see. They are in this enum anyway, so an
+/// adapter maps one type from both seams.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InconsistentDefinitions {
     #[error("model {model} is declared twice")]
@@ -200,9 +200,9 @@ pub enum InconsistentDefinitions {
     DimensionShadowsMeasure { metric: MetricName, dimension: DimensionName },
     /// Two dimensions of one metric whose labels fold together.
     ///
-    /// **The pair the two variants above could not see**, and the last of the label collisions to be
-    /// closed: a dimension was folded against the time bucket and against the measure, and every
-    /// label was folded against every table, while two dimensions were compared by nothing at all.
+    /// **The pair the two variants above could not see**: a dimension was folded against the time
+    /// bucket and against the measure, and every label was folded against every table, while two
+    /// dimensions were compared by nothing at all.
     ///
     /// Raised by [`Metric::new`], which is where the measured cost of a folded pair and the argument
     /// for asking before the keying both live. `first` and `second` are in the order the document
@@ -215,6 +215,8 @@ pub enum InconsistentDefinitions {
         first: DimensionName,
         second: DimensionName,
     },
+    #[error("metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under")]
+    MetricShadowsTimeBucket { metric: MetricName },
     /// Metrics whose names fold together, so a question that asks for two of them projects two
     /// measure columns under one label.
     ///

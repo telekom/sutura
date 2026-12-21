@@ -13,6 +13,9 @@ use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersio
 
 use crate::assemble::{CompositionError, assemble_weighted_bounded};
 
+#[cfg(test)]
+mod logged;
+
 fn column(raw: &str) -> ColumnName {
     ColumnName::parse(raw).expect("a test column is a name")
 }
