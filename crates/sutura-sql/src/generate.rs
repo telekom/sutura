@@ -488,9 +488,9 @@ fn joined(statement: SelectBuilder, joins: &[PlanJoin], dialect: Dialect) -> Res
 ///
 /// **No explicit alias is emitted, except for a table a projected label shadows.** A column is
 /// qualified by the table's BARE name - `PlanColumn` holds a `TableName` - and `FROM a.b.c` gives the
-/// reference an implicit alias of `c` in all five targets - Oracle's own documented behaviour rather
+/// reference an implicit alias of `c` in all six targets - Oracle's own documented behaviour rather
 /// than something this workspace has an instance to measure. The builder cannot take an alias (`left_join`
-/// takes a `&str`, `join_with_kind` is private), so the one table that needs one gets it from the
+/// takes a `&str`, `join_with_kind` is private), so a table that needs one gets it from the
 /// AST pass in [`qualify`], after the statement is built; the live acceptance leg is what measures
 /// the implicit alias on the target where a misquoted identifier is not a syntax error.
 ///

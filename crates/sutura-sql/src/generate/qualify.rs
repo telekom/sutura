@@ -7,13 +7,16 @@
 //!
 //! **A pass over the finished statement, not a parameter threaded through every column builder.** The
 //! tree already holds both halves of the question - the labels each `SELECT` projects, the tables it
-//! reads and the qualifiers its columns use - so one place decides for the whole-answer path, a leg, a
-//! stacked answer and the key probe alike, and no future statement shape can forget to ask.
+//! reads and the qualifiers its columns use - so one place decides for every statement that goes
+//! through `named_objects_with`: the whole-answer path, a leg, a stacked arm and the probes.
 //!
-//! **The alias starts with a digit, so it is disjoint from every label by construction.** A table, a
-//! metric, a dimension and a [`sutura_domain::model::TableName`] all refuse a leading digit when they
-//! parse, which makes the alias something no name in any catalog can equal; `the_alias_is_a_name_nothing_can_parse_to`
-//! holds that against the real parsers. It is quoted like every other identifier here.
+//! **The alias cannot equal a table, metric or dimension name, and the pass checks it against the
+//! labels of the statement.** A table, a metric and a dimension refuse a leading digit when they
+//! parse, so no name in any catalog equals `0_t1`; `the_alias_is_a_name_nothing_can_parse_to` holds
+//! that against the real parsers. Some internal labels also start with a digit (a leg's link and leaf
+//! labels, the key probe's labels), so the digit alone does not keep the alias apart from them. The
+//! pass therefore skips any number whose alias folds to a label the statement projects. It is quoted
+//! like every other identifier here.
 //!
 //! **The limit: whether each target accepts a quoted, digit-leading table alias was not run.** Quoted
 //! identifiers may start with any character in the grammars this crate reads; only the rendered text
@@ -36,8 +39,8 @@ const PREFIX: &str = "0_t";
 /// A table is shadowed when its local name (its alias, where the object naming already gave one)
 /// folds to a label a `SELECT` of the statement projects **and** a column is qualified by it - a table
 /// no column names has nothing to mis-resolve, so a bare `COUNT(*)` probe keeps its text. The fold is
-/// [`IdentifierCase::COARSEST`], for the reason `StatementTables` compares under it: nothing here knows
-/// which target will run the statement. Unchanged, and not copied, when nothing is shadowed.
+/// [`IdentifierCase::COARSEST`], for the reason `StatementTables` compares under it: an alias that one
+/// target did not need costs nothing. Unchanged, and not copied, when nothing is shadowed.
 pub(super) fn apart_from_labels(ast: Expression, dialect: Dialect) -> Result<Expression, GenerateError> {
     let aliases = shadowed(&ast);
     if aliases.is_empty() {
@@ -93,10 +96,19 @@ fn shadowed(ast: &Expression) -> BTreeMap<String, String> {
         })
         .filter(|name| labels().any(|label| IdentifierCase::COARSEST.names_one_thing(name, label)) && qualified(name))
         .collect();
+    let mut next = 0_usize;
     names
         .into_iter()
-        .enumerate()
-        .map(|(index, name)| (String::from(name), format!("{PREFIX}{}", index.saturating_add(1))))
+        .map(|name| {
+            let alias = loop {
+                next = next.saturating_add(1);
+                let alias = format!("{PREFIX}{next}");
+                if !labels().any(|label| IdentifierCase::COARSEST.names_one_thing(&alias, label)) {
+                    break alias;
+                }
+            };
+            (String::from(name), alias)
+        })
         .collect()
 }
 

@@ -77,3 +77,12 @@ fn a_qualifier_that_names_no_table_of_the_statement_is_not_rewritten() {
         .build();
     assert!(!rendered(ast).contains(PREFIX));
 }
+
+#[test]
+fn an_alias_that_a_projected_label_already_spells_is_skipped() {
+    let ast = projecting(&[("period.day", "period"), ("period.day", "0_t1")], "period").build();
+    assert_eq!(
+        rendered(ast),
+        r#"SELECT "0_t2"."day" AS "period", "0_t2"."day" AS "0_t1" FROM "period" AS "0_t2""#
+    );
+}

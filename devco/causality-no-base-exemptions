@@ -1042,3 +1042,11 @@ a_partition_is_refused_at_the_configured_budget # budget_tests.rs is declared in
 a_boot_statement_is_refused_at_the_configured_budget # budget_tests.rs is declared in adbc.rs, which the base run reverts, so the module is not compiled at base and its tests take the new budget argument
 an_exports_snapshot_stream_is_refused_at_the_configured_budget # budget_tests.rs is declared in adbc.rs, which the base run reverts, so the module is not compiled at base and its tests take the new budget argument
 an_exports_pages_stream_is_refused_at_the_configured_budget # budget_tests.rs is declared in adbc.rs, which the base run reverts, so the module is not compiled at base and its tests take the new budget argument
+the_alias_is_a_name_nothing_can_parse_to # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
+a_table_a_label_shadows_is_aliased_and_its_columns_follow_it_whatever_the_case # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
+a_table_no_label_shadows_is_left_as_written # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
+a_shadowed_table_no_column_names_is_left_as_written # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
+an_unqualified_reference_to_the_label_still_reads_the_label # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
+two_shadowed_tables_get_two_aliases_in_name_order # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
+a_qualifier_that_names_no_table_of_the_statement_is_not_rewritten # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
+an_alias_that_a_projected_label_already_spells_is_skipped # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell

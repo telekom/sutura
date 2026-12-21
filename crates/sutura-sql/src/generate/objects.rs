@@ -16,8 +16,8 @@ use crate::dialect::Dialect;
 /// that is itself dotted. The whole name in backticks follows the RID form and Spark SQL's quoting;
 /// no tenant has accepted it, and `docs/integrations/catalogs/foundry.md` says so.
 ///
-/// A no-op for every other dialect, which never renders an object (see [`super::table_path`]), and for a
-/// statement naming none.
+/// Every other dialect never renders an object (see [`super::table_path`]); a statement naming none
+/// is returned unchanged.
 pub(super) fn named_objects<'plan>(
     ast: Expression,
     tables: impl IntoIterator<Item = &'plan QualifiedTable>,
@@ -26,9 +26,10 @@ pub(super) fn named_objects<'plan>(
     named_objects_with(ast, tables, dialect, &ObjectReferences::NONE)
 }
 
-/// [`named_objects`], then any table a projected label shadows aliased (see [`super::qualify`]), with `references` naming a table that carries no object reference of its
+/// [`named_objects`], with `references` naming a table that carries no object reference of its
 /// own - a Foundry object type an author wrote by its API name, resolved to its resource
-/// identifier by the adapter before the statement is built.
+/// identifier by the adapter before the statement is built. Then every table a projected label
+/// shadows is read through an alias (see [`super::qualify`]), on every dialect.
 pub(super) fn named_objects_with<'plan>(
     ast: Expression,
     tables: impl IntoIterator<Item = &'plan QualifiedTable>,
