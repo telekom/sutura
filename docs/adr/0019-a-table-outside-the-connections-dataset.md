@@ -133,7 +133,7 @@ The engine and the two binaries that link it refuse the same thing independently
 
 **No explicit table alias is emitted, except for a table a projected label shadows and a Foundry
 object, and that is a declaration rather than an oversight.** A column is qualified by the table's
-bare name, and `FROM a.b.c` gives the reference an implicit alias of `c` in all four targets. Saying
+bare name, and `FROM a.b.c` gives the reference an implicit alias of `c` in every target that renders a path. Saying
 so explicitly with `AS "c"` would be better, and it is not reachable through the fluent builder this
 repository uses deliberately: `left_join` takes a `&str` and the aliasing constructor is private, so
 it would mean hand-building the AST. The implicit alias is what holds, the live run is what measures
@@ -212,10 +212,10 @@ bundle unsafe, so measuring either one tightens the self-check and moves no comp
 
 **Amended: the time bucket's label is no longer held against a table.** The generator reads a table
 whose name folds to a label the statement projects through an internal alias (Decision 3), so a table
-named `period`, in any case, loads. The engines that render SQL read such a table through the alias:
-`DuckDB` offline, Postgres and `ClickHouse` in the nix tiers, `BigQuery` and Oracle in their CI jobs,
+named `period`, in any case, loads. Five engines read such a table through the alias: `DuckDB` offline, Postgres and `ClickHouse` in the nix tiers, `BigQuery` and Oracle in their CI jobs,
 from a hand-built plan; `DuckDB`, Postgres and `ClickHouse` also from a catalog document. `DataFusion`
-renders no SQL, so no alias exists there and its cell is a reference. Cube and Foundry have no cell.
+renders no SQL, so no alias exists there and its cell is a reference. Foundry renders SQL and has no
+cell, so its aliased text is never executed. Cube has no cell.
 The metric's and the dimensions' labels are still held against every table, because no data system
 has run that shape. **The limit:** no run shows the alias was needed. Only `DuckDB` was run with the
 pass off, and its cell stays green. No cell renders a several-metrics statement over a table named
@@ -224,7 +224,7 @@ pass off, and its cell stays green. No cell renders a several-metrics statement 
 ## Decision 5 - two tables whose paths end in one name are refused, not aliased around
 
 Decision 1 says a column is qualified by the **last** part of a path, because `FROM a.b.orders` gives
-the reference an implicit alias of `orders` in all four targets. What Decision 1 did not say is what
+the reference an implicit alias of `orders` in every target that renders a path. What Decision 1 did not say is what
 happens when two of the tables in one statement end their paths the same way, and a review reproduced
 it by changing one fixture: a fact table at `analytics-prod.sales.orders` joined to a dimension table
 at `reference-data.crm.orders` rendered an `ON` clause reading `orders.customer_id = orders.id` - one

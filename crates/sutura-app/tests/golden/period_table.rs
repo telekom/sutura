@@ -6,9 +6,10 @@
 //! dimension `tier`, so a qualifier that resolved to the time bucket would answer dates under `tier`.
 //!
 //! **Which data systems run it.** `DataFusion` and `DuckDB` run it anywhere; Postgres and `ClickHouse`
-//! run it in the nix tiers of `just validate` and skip under a named exemption elsewhere. `BigQuery`
-//! and Oracle have no cell here: each runs only in its own CI job, and `table_alias.rs` is the cell
-//! that ran there. Cube takes no table and renders no SQL.
+//! skip offline under a named exemption and run in the nix tiers of `just validate`. `BigQuery` and
+//! Oracle have no cell here: each runs only in its own CI job, and `table_alias.rs` is the cell that
+//! ran there. Foundry renders SQL and has no registered data system, so no cell executes it. Cube
+//! takes no table and renders no SQL.
 //!
 //! **The limit:** a green row proves that the catalog loads and that the statement is accepted and
 //! reads the right rows on that data system. It does not prove the alias was needed there; see

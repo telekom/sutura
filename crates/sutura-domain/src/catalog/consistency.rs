@@ -293,9 +293,9 @@ pub enum InconsistentDefinitions {
     /// target's.
     ///
     /// **The time bucket's label is not held against a table.** The generator reads a table whose
-    /// name folds to a label the statement projects through an internal alias, and the engines that
-    /// render SQL read a table named `period` that way. No data-system run covered a metric's or a
-    /// dimension's label: those stay refused.
+    /// name folds to a label the statement projects through an internal alias. `DuckDB`, Postgres,
+    /// `ClickHouse`, `BigQuery` and Oracle read a table named `period` that way; Foundry, which also
+    /// renders SQL, was not run. No run covered a metric's or a dimension's label: those stay refused.
     ///
     /// `label` is a `String`: which kind of label collided is not what a reader branches on.
     #[error("metric {metric} projects the label {label}, which is also the name of the table {table} its statement reads")]
