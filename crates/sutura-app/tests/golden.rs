@@ -101,6 +101,10 @@ mod qualified;
 mod data_systems;
 
 #[cfg(test)]
+#[path = "golden/table_alias.rs"]
+mod table_alias;
+
+#[cfg(test)]
 #[path = "golden/service.rs"]
 mod service;
 
