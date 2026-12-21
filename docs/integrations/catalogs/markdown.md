@@ -118,9 +118,11 @@ A cube measure takes no `answer_label:`, because its metric name is `<cube>_<mea
 
 The DataHub and Entropy catalogs have no such field yet.
 
-The text that sutura serves to an agent (the prompt, the HTTP catalog body and the MCP catalog
-text) shows names only, so it does not yet say which column an entry answers under. In a question,
-`top: {by: period}` ranks by the time bucket, also when a metric is named `period`.
+The prompt and the MCP catalog text say `answered as <label>` beside the name of an entry that has
+a label. The HTTP catalog body and the JSON half of the MCP result carry it as `answer_label`. An
+entry with no label, or a label equal to its name, shows nothing extra. In a question,
+`top: {by: period}` ranks by the time bucket, also when a metric is named `period`. The prompt says
+so when a metric or dimension has that name.
 
 ## Identity
 

@@ -178,6 +178,13 @@ impl Metric {
         self.answer_label.as_ref().map_or(self.name.as_str(), AnswerLabel::as_str)
     }
 
+    /// The answer label, only where it differs from the name: what a served listing has to add to
+    /// the name to tell a caller which column the answer carries.
+    #[inline]
+    pub fn renamed_answer_label(&self) -> Option<&str> {
+        Some(self.answer_label()).filter(|label| *label != self.name.as_str())
+    }
+
     /// This definition's digest beside its name - what a leg planned from it carries, so the leg
     /// names the definition it was planned under rather than one read later off a pin.
     ///

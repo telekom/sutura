@@ -1049,3 +1049,5 @@ a_qualifier_that_names_no_table_of_the_statement_is_not_rewritten # qualify/test
 an_alias_that_a_projected_label_already_spells_is_skipped # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
 a_production_call_of_an_item_only_a_dev_dependency_feature_declares_is_refused_by_the_third_pass_alone # production_tests.rs is declared by default_features.rs, which the base run reverts, and the cell names the check-production pass that base lacks
 the_production_pass_names_no_target_that_builds_dev_dependencies # production_tests.rs is declared by default_features.rs, which the base run reverts, and the cell names the check-production pass that base lacks
+a_labelled_entry_carries_its_answer_label_and_an_unlabelled_one_is_unchanged # names answer_label_bundle, a domain fixture the base lacks; the base run reverts the domain file, so this test does not compile there
+a_labelled_entry_names_its_answer_column_and_an_unlabelled_one_is_unchanged # names answer_label_bundle, a domain fixture the base lacks; the base run reverts the domain file, so this test does not compile there

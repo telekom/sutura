@@ -133,6 +133,9 @@ fn one_metric(metric: &Metric, notes: &Knowledge, prose: CatalogProse) -> String
     let grain_names: Vec<&str> = grains.iter().map(|grain| grain.as_str()).collect();
 
     let mut lines = vec![wrap("- ", &format!("Grains: {}", grain_names.join(", ")), "  ")];
+    if let Some(label) = metric.renamed_answer_label() {
+        lines.push(format!("- Answered as `{label}`"));
+    }
     if metric.dimensions().is_empty() {
         lines.push(wrap(
             "- ",
@@ -150,7 +153,10 @@ fn one_metric(metric: &Metric, notes: &Knowledge, prose: CatalogProse) -> String
                     format!("group by or filter. Values: {}", listed.join(", "))
                 },
             );
-            lines.push(wrap("  - ", &format!("`{name}` - {how}"), "    "));
+            let answered = dimension
+                .renamed_answer_label()
+                .map_or_else(String::new, |label| format!(" (answered as `{label}`)"));
+            lines.push(wrap("  - ", &format!("`{name}`{answered} - {how}"), "    "));
         }
     }
     if prose.is_quoted() {

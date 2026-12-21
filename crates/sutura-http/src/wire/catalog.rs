@@ -95,6 +95,9 @@ pub struct MetricBody {
     /// listing, or to read that model's own physical detail where a transport exposes one. The only
     /// place this name is carried next to a metric.
     model: String,
+    /// The column the answer carries this metric under, present only when it is not `name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer_label: Option<String>,
     /// The author's own prose, or absent where the operator omitted it.
     ///
     /// `Option` rather than an empty string, because *this deployment ships no catalog prose* and
@@ -186,6 +189,9 @@ impl CatalogNamesBody {
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 pub struct DimensionBody {
     name: String,
+    /// The column the answer carries this dimension under, present only when it is not `name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer_label: Option<String>,
     /// The author's own prose, or absent where the operator omitted it. See [`MetricBody`].
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
@@ -283,6 +289,7 @@ impl CatalogBody {
             .map(|m| MetricBody {
                 name: String::from(m.name().as_str()),
                 model: String::from(m.model().as_str()),
+                answer_label: m.renamed_answer_label().map(String::from),
                 description: quoted.then(|| String::from(m.description())),
                 grains: {
                     let mut grains: Vec<Grain> = m.grains().iter().copied().collect();
@@ -294,6 +301,7 @@ impl CatalogBody {
                     .values()
                     .map(|dimension| DimensionBody {
                         name: String::from(dimension.name().as_str()),
+                        answer_label: dimension.renamed_answer_label().map(String::from),
                         description: quoted.then(|| String::from(dimension.description())),
                         filterable: dimension.is_filterable(),
                         allowed_values: dimension

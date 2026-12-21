@@ -37,6 +37,10 @@ pub use discovery_fixture::metadata_bundle;
 mod facets;
 pub use facets::{ForeignKey, IncidentCount, IncidentKind, ModelFacets};
 #[cfg(feature = "fixtures")]
+mod answer_label_fixture;
+#[cfg(feature = "fixtures")]
+pub use answer_label_fixture::answer_label_bundle;
+#[cfg(feature = "fixtures")]
 mod lineage_fixture;
 #[cfg(feature = "fixtures")]
 pub use lineage_fixture::lineage_bundle;
@@ -684,6 +688,12 @@ impl Dimension {
     #[inline]
     pub fn answer_label(&self) -> &str {
         self.answer_label.as_ref().map_or(self.name.as_str(), AnswerLabel::as_str)
+    }
+
+    /// The answer label, only where it differs from the name. See [`Metric::renamed_answer_label`].
+    #[inline]
+    pub fn renamed_answer_label(&self) -> Option<&str> {
+        Some(self.answer_label()).filter(|label| *label != self.name.as_str())
     }
 
     #[inline]

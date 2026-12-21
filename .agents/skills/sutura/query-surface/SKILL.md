@@ -156,12 +156,12 @@ is prose.
 
 ## Answer labels
 
-**One producer, and the served text does not show them**
-(`docs/adr/20261221055826-answer-labels.md`). Only the local catalog declares an `answer_label:`.
-DataHub and Entropy do not yet. An answer under a label is measured through the service on DataFusion
-and DuckDB only. The prompt, the HTTP catalog body and the MCP catalog text show names, so a caller
-is not told which column an entry answers under (slice 4). A bare name labels a column only under
-the domain's `test-fakes` feature, and a name-only call in production code is refused only by the
+**One producer** (`docs/adr/20261221055826-answer-labels.md`). Only the local catalog declares an
+`answer_label:`. DataHub and Entropy do not yet. An answer under a label is measured through the
+service on DataFusion and DuckDB only. The prompt, the HTTP catalog body (`answer_label`, skipped
+when absent) and the MCP catalog text and JSON show a label beside the name of an entry whose label
+differs from its name: unlabelled output is unchanged. A caller cannot choose a label. A bare name
+labels a column only under the domain's `test-fakes` feature, and a name-only call in production code is refused only by the
 `check-production` pass of `just check-default-features`: `just validate` does not see it. That pass
 compiles a shipped package's default-feature closure. A crate that does not ship, or one reached
 only through a non-default feature, is not compiled by it.
