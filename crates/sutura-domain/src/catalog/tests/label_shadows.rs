@@ -107,3 +107,33 @@ fn a_label_may_not_be_spelled_the_same_as_a_shared_calendars_table() {
     assert_eq!(bucketed_by("revenue").unwrap_err(), shadowed_by("revenue"));
     drop(bucketed_by("days").expect("a calendar table that shadows nothing loads"));
 }
+
+/// The spellings a table may take against the time bucket's label: its own and one that differs in
+/// case only, which the coarsest case rule folds to the same thing.
+const BUCKET_SPELLINGS: [&str; 2] = ["period", "Period"];
+
+#[test]
+fn a_table_named_like_the_time_bucket_loads_wherever_a_statement_reads_it() {
+    for spelling in BUCKET_SPELLINGS {
+        let own = vec![model_over("orders", "local", spelling, &["amount_cents", "order_date"])];
+        drop(Definitions::assemble(own, Vec::new(), vec![metric("revenue", Vec::new())]).expect("a metric's own table loads"));
+        drop(through_customers(spelling).expect("an intermediate hop's table loads"));
+        drop(ratio_over(spelling).expect("a ratio term's table loads"));
+        drop(bucketed_by(spelling).expect("a shared calendar's table loads"));
+    }
+}
+
+#[test]
+fn a_table_named_like_the_time_bucket_leaves_the_other_tables_held_against_the_labels() {
+    for spelling in BUCKET_SPELLINGS {
+        let beside = |customers_table: &str| {
+            let models = vec![
+                model_over("orders", "local", spelling, &["amount_cents", "order_date"]),
+                model_over("customers", "local", customers_table, &["id"]),
+            ];
+            Definitions::assemble(models, Vec::new(), vec![customer_ratio()])
+        };
+        drop(beside("customer_rows").expect("a table that shadows nothing loads beside it"));
+        assert_eq!(beside("revenue").unwrap_err(), shadowed_by("revenue"));
+    }
+}

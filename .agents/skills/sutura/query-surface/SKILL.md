@@ -166,6 +166,17 @@ labels a column only under the domain's `test-fakes` feature, and a name-only ca
 compiles a shipped package's default-feature closure. A crate that does not ship, or one reached
 only through a non-default feature, is not compiled by it.
 
+**A table named `period` loads; a label spelling a table does not.** `LabelShadowsTable` holds a
+metric's label and each of its dimensions' labels against the tables that metric's declaration
+names: its model's table, a ratio term's table, each joined table of a dimension chain and each
+shared calendar. It no longer holds the time-bucket label: the generator reads a table whose name
+folds to a projected label through an internal alias (`generate/qualify.rs`). Cells read a table
+named `period` on `DuckDB`, Postgres, `ClickHouse`, `BigQuery` and Oracle, and
+`golden/period_table.rs` does it from a catalog document on the first three. `DataFusion` renders
+no SQL, Foundry has no registered data system, and Cube has no cell. **The limit:** no data-system
+cell covers a metric or dimension label spelling a table, so those stay refused. The variant keeps
+its name for them.
+
 ## Built and not wired - do not cite as an invariant
 
 Exists, is tested, has no caller from any binary - a claim about the COMPILE step below, not

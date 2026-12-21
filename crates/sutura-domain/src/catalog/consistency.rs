@@ -292,10 +292,12 @@ pub enum InconsistentDefinitions {
     /// dialect-agnostic bundle has to be held to the coarsest rule rather than to the serving
     /// target's.
     ///
-    /// `label` is a `String` and not one of the three name types, because the three labels a
-    /// statement projects are a metric name, a dimension name and
-    /// [`TIME_BUCKET_LABEL`] - which is a `&str` constant. The variant says which text collided; the
-    /// three sources of it are not what a reader needs to branch on.
+    /// **The time bucket's label is not held against a table.** The generator aliases a table whose
+    /// name folds to a projected label. `DuckDB`, Postgres, `ClickHouse`, `BigQuery` and Oracle read a
+    /// table named `period` that way; Foundry has no registered data system. No data-system cell covers
+    /// a table named like a metric's or a dimension's label, so those stay refused.
+    ///
+    /// `label` is a `String`: which kind of label collided is not what a reader branches on.
     #[error("metric {metric} projects the label {label}, which is also the name of the table {table} its statement reads")]
     LabelShadowsTable {
         metric: MetricName,
@@ -793,20 +795,20 @@ impl Definitions {
         Ok(())
     }
 
-    /// Every label this metric projects, against one table name its statement reads.
+    /// Every label this metric and its dimensions project except the time bucket's, against one table
+    /// name that metric's declaration names.
     ///
-    /// **Every label against every table, which is stricter than the collision that has to bite and
+    /// **Every such label against every table, which is stricter than the collision that has to bite and
     /// deliberately so.** A joined table is in the `FROM` only when a dimension reached through it is
     /// asked for, but any *other* dimension can be asked for in the same question - so which pairs
     /// can meet at query time is a function of the question, and a load-time check that tried to
     /// predict it would be a check that sometimes let one through. Refusing the whole cross product
     /// costs a catalog author one rename and cannot be wrong in the direction that returns a number.
     ///
-    /// [`TIME_BUCKET_LABEL`] is in the list because it is projected for every question, so a table
-    /// literally named `period` collides with every one of them.
+    /// [`TIME_BUCKET_LABEL`] is not in the list: the generator aliases a table of that name.
     ///
-    /// Compared under [`IdentifierCase::COARSEST`] rather than by equality: a table named `Period`
-    /// collides too. The variant's own note carries the report and the doc reference.
+    /// Compared under [`IdentifierCase::COARSEST`], not by equality: a table `Orders` collides with
+    /// the label `orders`. The variant's own note carries the report and the doc reference.
     ///
     /// **Called for the tables a metric's declaration names:** its own model, a ratio term's model,
     /// every hop target of each dimension's chain, and each shared calendar. **The limit:** the live
@@ -814,9 +816,7 @@ impl Definitions {
     /// reaches a shadowing position on each target was not run, so it is refused because the cross
     /// product is. A table a statement reads that no declaration names is not checked.
     pub(super) fn check_labels_against_table(metric: &Metric, table: &TableName) -> Result<(), InconsistentDefinitions> {
-        let projected = [metric.answer_label(), TIME_BUCKET_LABEL]
-            .into_iter()
-            .chain(metric.dimensions.values().map(Dimension::answer_label));
+        let projected = std::iter::once(metric.answer_label()).chain(metric.dimensions.values().map(Dimension::answer_label));
         for label in projected {
             if IdentifierCase::COARSEST.names_one_thing(label, table.as_str()) {
                 return Err(InconsistentDefinitions::LabelShadowsTable {

@@ -520,23 +520,6 @@ fn a_label_may_not_be_spelled_the_same_as_a_table_the_statement_reads() {
         "the metric's own label is the one the live run collided on"
     );
 
-    // The time bucket, which is projected for every question - so a table named after it collides
-    // with all of them and no dimension has to be involved.
-    let orders_named_period = vec![model_over(
-        "orders",
-        "local",
-        TIME_BUCKET_LABEL,
-        &["amount_cents", "order_date", "region"],
-    )];
-    assert_eq!(
-        Definitions::assemble(orders_named_period, vec![], vec![metric("revenue", vec![])]).unwrap_err(),
-        InconsistentDefinitions::LabelShadowsTable {
-            metric: metric_name("revenue"),
-            label: String::from(TIME_BUCKET_LABEL),
-            table: TableName::parse(TIME_BUCKET_LABEL).expect("a test table is a table"),
-        }
-    );
-
     // A dimension's label, against the metric's own table.
     let orders_named_region = || {
         vec![model_over(
@@ -593,7 +576,7 @@ fn a_label_may_not_be_spelled_the_same_as_a_table_the_statement_reads() {
         }
     );
 
-    // The positive half: distinct names still assemble. Without it the four assertions above would
+    // The positive half: distinct names still assemble. Without it the three assertions above would
     // pass on a check that refused everything.
     drop(
         Definitions::assemble(
@@ -620,8 +603,7 @@ fn a_label_and_a_table_that_differ_only_in_case_still_collide() {
     // number under a certified name. `sutura_sql::Dialect::identifier_case` is where each target
     // declares its own, and a test there holds this assumption to being the coarsest.
     //
-    // Three cases, because there are three sources of a projected label: the metric, the time bucket
-    // and a dimension.
+    // Two cases, because a metric and a dimension are the two labels held against a table.
     let orders_named_revenue = vec![model_over(
         "orders",
         "local",
@@ -636,22 +618,6 @@ fn a_label_and_a_table_that_differ_only_in_case_still_collide() {
             table: TableName::parse("revenue").expect("a test table is a table"),
         },
         "a metric label folds against the table name"
-    );
-
-    let orders_named_period = vec![model_over(
-        "orders",
-        "local",
-        "Period",
-        &["amount_cents", "order_date", "region"],
-    )];
-    assert_eq!(
-        Definitions::assemble(orders_named_period, vec![], vec![metric("revenue", vec![])]).unwrap_err(),
-        InconsistentDefinitions::LabelShadowsTable {
-            metric: metric_name("revenue"),
-            label: String::from(TIME_BUCKET_LABEL),
-            table: TableName::parse("Period").expect("a test table is a table"),
-        },
-        "the time bucket's label folds too, and it is projected for every question"
     );
 
     let orders_named_region = vec![model_over(
@@ -675,7 +641,7 @@ fn a_label_and_a_table_that_differ_only_in_case_still_collide() {
         "a dimension label folds as well"
     );
 
-    // The positive half, and it is what stops the three above passing on a check that refuses
+    // The positive half, and it is what stops the two above passing on a check that refuses
     // everything: two names that fold to different things still assemble.
     drop(
         Definitions::assemble(
