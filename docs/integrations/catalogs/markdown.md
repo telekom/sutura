@@ -93,15 +93,27 @@ monthly	2026-06-01	32598
 `period`. An entry with no `answer_label:` answers under its name, as before.
 
 A label follows the rules of a name: ASCII, at most 63 bytes, no leading digit. It must not be
-`period` in any case. The reader also refuses a label that clashes with a neighbour: another
-dimension or metric of the same label, or a label that spells the name of another entry. One
-dimension name has one label in the whole catalog. Two metrics that declare a dimension `region`,
-one labelled `area` and the other `zone`, are refused.
+`period` in any case. The reader refuses these clashes at load, with case folded:
+
+- Within one metric, two dimensions whose names or labels are equal, or whose label spells the
+  other's name.
+- A dimension whose label spells its own metric's name or label, or whose name spells its own
+  metric's label.
+- Two metrics whose labels are equal, or a metric label that spells another metric's name.
+- One dimension name with two labels in the catalog. Two metrics that declare a dimension `region`,
+  one labelled `area` and the other `zone`, are refused.
+
+The reader does not compare entries of different metrics that never meet in one question. Two such
+dimensions may share a label.
 
 A cube measure takes no `answer_label:`, because its metric name is `<cube>_<measure>` and never
 `period`. A cube dimension takes one, and every measure of the cube answers under it.
 
 The DataHub and Entropy catalogs have no such field yet.
+
+The text that sutura serves to an agent (the prompt, the HTTP catalog body and the MCP catalog
+text) shows names only, so it does not yet say which column an entry answers under. In a question,
+`top: {by: period}` ranks by the time bucket, also when a metric is named `period`.
 
 ## Identity
 

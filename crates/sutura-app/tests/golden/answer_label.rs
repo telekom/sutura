@@ -8,11 +8,11 @@
 //! Each cell asserts the exact columns and rows, so a column named by the entry's name where the
 //! label belongs, or the bucket where an entry's `period` belongs, fails the cell.
 //!
-//! **Where it runs.** `DataFusion` and `DuckDB`, offline. The other four data systems have no row.
-//! Postgres and `ClickHouse` run only under a provisioned tier, where a cell added here would skip and
-//! read green on the base run of `just causality`, so one is not added until that gate can tell the
-//! two apart. `BigQuery` and Oracle read only the tables their CI jobs provision, and Cube takes no
-//! table of its own.
+//! **Where it runs.** Seven data systems are registered. `DataFusion` and `DuckDB` have a row, offline.
+//! The other five arms are empty: no tier is provisioned on the host that wrote this, so a Postgres or
+//! `ClickHouse` row would have been unmeasured, and the other engines' rows belong to a later
+//! conformance run. `BigQuery` and Oracle read only the tables their CI jobs provision, and Cube takes
+//! no table of its own.
 //!
 //! **The limit:** a green row shows that the label reaches the answer through the plan and the
 //! generator on that engine. It does not show that every engine accepts every label the grammar
@@ -66,8 +66,9 @@ fn write(dir: &Path, file: &str, text: &str) -> PathBuf {
     path
 }
 
-/// `query` over the labelled catalog on `W`, or `None` where `W` has no venue here.
-fn answered_on<W>(query: &Query) -> Option<Result<RowSet, String>>
+/// `query` over the labelled catalog on `W`, in a scratch directory of the cell's own, or `None` where
+/// `W` has no venue here.
+fn answered_on<W>(cell: &str, query: &Query) -> Option<Result<RowSet, String>>
 where
     W: DataSystemUnderTest + Sync,
     W::Error: Send,
@@ -75,7 +76,7 @@ where
     if !runs_here::<W>() {
         return None;
     }
-    let dir = scratch(W::NAME);
+    let dir = scratch(&format!("{}-{cell}", W::NAME));
     write(&dir, "sales.md", MODEL);
     write(&dir, "period.md", &metric("period", Some("period_value")));
     write(&dir, "revenue.md", &metric("revenue", None));
@@ -142,7 +143,7 @@ macro_rules! data_system {
 
             #[test]
             fn a_metric_and_a_dimension_named_period_answer_under_their_labels_at_the_native_engine() {
-                let Some(read) = super::answered_on::<Warehouse>(&super::question("period", "period")) else {
+                let Some(read) = super::answered_on::<Warehouse>("labelled", &super::question("period", "period")) else {
                     return;
                 };
                 assert_eq!(read, Ok(super::expected_labelled()));
@@ -150,7 +151,7 @@ macro_rules! data_system {
 
             #[test]
             fn an_entry_that_declares_no_label_answers_under_its_name_at_the_native_engine() {
-                let Some(read) = super::answered_on::<Warehouse>(&super::question("revenue", "region")) else {
+                let Some(read) = super::answered_on::<Warehouse>("unlabelled", &super::question("revenue", "region")) else {
                     return;
                 };
                 assert_eq!(read, Ok(super::expected_unlabelled()));
