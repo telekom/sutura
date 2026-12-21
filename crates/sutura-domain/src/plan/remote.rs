@@ -43,7 +43,7 @@
 use crate::calendar::TimeRange;
 use crate::model::{DimensionName, Grain, QualifiedTable, RelationshipName, SourceName};
 use crate::pinned::{MetricDigest, PinnedDefinitions};
-use crate::plan::{InternalLabel, KeyValue, LegPlan, PlanColumn, PlanFilter, PlanKey, PlanTerm, ResultLabel};
+use crate::plan::{InternalLabel, KeyValue, LegPlan, PlanColumn, PlanFilter, PlanKey, PlanTerm};
 use crate::query::RefusalReason;
 use crate::warehouse::{ParamValue, ResultBatches};
 
@@ -91,14 +91,19 @@ impl RemoteLegOutcome {
     }
 }
 
-/// What a result column is called, as it travels: an internal label or a dimension's name.
+/// What a result column is called, as it travels: an internal label or a dimension's answer label.
 ///
-/// There is no `Deserialize` on [`ResultLabel`], by design, so the wire holds the two things a leg's
-/// column can be called and the receiver builds the label from the one it parsed.
+/// There is no `Deserialize` on [`super::ResultLabel`], by design, so the wire holds the two things a leg's
+/// column can be called and the receiver builds the label from the one it parsed. The dimension's
+/// answer label is its name when it declares no label, and shares the name's grammar. The receiver
+/// reads it as a label, against the dimensions it declares on that column, and builds the
+/// [`super::ResultLabel`] from the entry it found.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum WireLabel {
     Internal(InternalLabel),
+    /// A dimension's answer label. It is held as a `DimensionName` because a label shares the name's
+    /// grammar and an older node reads the same text as a name; the receiver never treats it as one.
     Dimension(DimensionName),
 }
 
@@ -118,13 +123,6 @@ impl WireLabel {
             .ok_or_else(|| InvalidWireLabel {
                 text: String::from(text),
             })
-    }
-
-    fn into_label(self) -> ResultLabel {
-        match self {
-            Self::Internal(label) => ResultLabel::internal(label),
-            Self::Dimension(name) => ResultLabel::dimension(&name),
-        }
     }
 }
 

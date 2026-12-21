@@ -83,10 +83,7 @@ pub(super) fn federated_plan(
     // lookup legs can be joined to it above.
     let mut fact_keys: Vec<PlanKey> = Vec::new();
     for key in resolution.keys.iter().filter(|key| lookups.index_of(key).is_none()) {
-        fact_keys.push(PlanKey::new(
-            ResultLabel::dimension(key.dimension.name()),
-            column_of(key, own_table),
-        ));
+        fact_keys.push(PlanKey::new(ResultLabel::dimension(key.dimension), column_of(key, own_table)));
     }
     for (at, (leg, key)) in lookups
         .iter()
@@ -160,7 +157,7 @@ pub(super) fn federated_plan(
         .keys
         .iter()
         .map(|key| {
-            let label = ResultLabel::dimension(key.dimension.name());
+            let label = ResultLabel::dimension(key.dimension);
             lookups
                 .index_of(key)
                 .map_or_else(|| AnswerKey::fact(label.clone()), |leg| AnswerKey::lookup(leg, label.clone()))
@@ -181,7 +178,7 @@ pub(super) fn federated_plan(
     let second_fact = second_fact_leg(resolution, lookups, &bucket, second_terms)?;
     let plan = FederatedPlan::new(
         metric.name().clone(),
-        ResultLabel::measure(metric.name()),
+        ResultLabel::measure(metric),
         bucket,
         fact,
         second_fact,
@@ -300,7 +297,7 @@ fn lookup_legs(
             .filter(|dimension| lookups.index_of(dimension) == Some(at))
         {
             keys.push(PlanKey::new(
-                ResultLabel::dimension(dimension.dimension.name()),
+                ResultLabel::dimension(dimension.dimension),
                 column_of(dimension, table),
             ));
         }

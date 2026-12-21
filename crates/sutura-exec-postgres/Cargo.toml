@@ -39,6 +39,8 @@ sutura-adbc = { workspace = true }
 # `sutura-cli` takes this crate as a normal dependency and a dev-dependency
 # propagates to no consumer.
 [dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
 sutura-conformance = { workspace = true }
 sutura-dev = { workspace = true }
 # `tests/tls.rs` names the anchors and the client identity a `Channel` carries.

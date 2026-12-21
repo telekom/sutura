@@ -96,6 +96,10 @@ pub enum LegNotCertified {
         table: TableName,
         column: ColumnName,
     },
+    /// A term is labelled with a dimension's text, where only an internal label names a leaf. The
+    /// text is held as a `DimensionName`, which shares a label's grammar.
+    #[error("a term is labelled {label}, which is not an internal label")]
+    TermNotInternal { label: DimensionName },
     /// A link key is not a key column of one of the metric's crossing hops, at the end the leg holds.
     #[error("column {column} of table {table} is not a key of a crossing this leg's metric declares")]
     LinkNotDeclared { table: TableName, column: ColumnName },
@@ -261,38 +265,44 @@ fn keys(
             let column = &key.column;
             statement.certifies(column)?;
             let (table, name) = (column.table().clone(), column.column().clone());
-            match key.label {
-                WireLabel::Dimension(ref dimension) if !scope.surface.reaches(dimension, column, scope.joins) => {
-                    return Err(LegNotCertified::DimensionNotDeclared {
-                        dimension: dimension.clone(),
-                        table,
-                        column: name,
-                    });
-                }
-                WireLabel::Internal(InternalLabel::Link { part, .. })
-                    if !scope.surface.links(scope.definitions, statement, part, column) =>
-                {
-                    return Err(LegNotCertified::LinkNotDeclared { table, column: name });
-                }
-                WireLabel::Internal(InternalLabel::Leaf(_)) => match measured {
-                    None => return Err(LegNotCertified::KeyNotDeclared { table, column: name }),
-                    Some(&Measured { metric, columns })
-                        if !columns.contains(column) || statement.root.table_name() != column.table() =>
-                    {
-                        return Err(LegNotCertified::TermNotMetrics {
-                            metric: metric.clone(),
+            let label = match key.label {
+                WireLabel::Dimension(ref dimension) => {
+                    let declared = scope.surface.declared_under(dimension, column, scope.joins);
+                    let Some(declared) = declared else {
+                        return Err(LegNotCertified::DimensionNotDeclared {
+                            dimension: dimension.clone(),
                             table,
                             column: name,
                         });
-                    }
-                    Some(_) => {}
-                },
-                WireLabel::Internal(InternalLabel::Link { leg, part }) => {
-                    links.entry(leg).or_default().push((part, column.clone()));
+                    };
+                    ResultLabel::dimension(declared)
                 }
-                WireLabel::Dimension(_) => {}
-            }
-            Ok(PlanKey::new(key.label.into_label(), key.column))
+                WireLabel::Internal(internal) => {
+                    match internal {
+                        InternalLabel::Link { part, .. } if !scope.surface.links(scope.definitions, statement, part, column) => {
+                            return Err(LegNotCertified::LinkNotDeclared { table, column: name });
+                        }
+                        InternalLabel::Leaf(_) => match measured {
+                            None => return Err(LegNotCertified::KeyNotDeclared { table, column: name }),
+                            Some(&Measured { metric, columns })
+                                if !columns.contains(column) || statement.root.table_name() != column.table() =>
+                            {
+                                return Err(LegNotCertified::TermNotMetrics {
+                                    metric: metric.clone(),
+                                    table,
+                                    column: name,
+                                });
+                            }
+                            Some(_) => {}
+                        },
+                        InternalLabel::Link { leg, part } => {
+                            links.entry(leg).or_default().push((part, column.clone()));
+                        }
+                    }
+                    ResultLabel::internal(internal)
+                }
+            };
+            Ok(PlanKey::new(label, key.column))
         })
         .collect::<Result<Vec<_>, LegNotCertified>>()?;
     for (&leg, carried) in &links {
@@ -549,7 +559,10 @@ fn certified_terms(
                 });
             }
             statement.certifies(term.column())?;
-            Ok(LegTerm::new(term, label.into_label()))
+            match label {
+                WireLabel::Internal(leaf) => Ok(LegTerm::new(term, ResultLabel::internal(leaf))),
+                WireLabel::Dimension(label) => Err(LegNotCertified::TermNotInternal { label }),
+            }
         })
         .collect()
 }

@@ -94,7 +94,7 @@ sha2 = { workspace = true }
 # row comparison the conformance binding's row check makes, and it is SHARED with
 # `crates/sutura-app/tests/differential.rs` rather than copied - the copy is what lets both compare
 # cells through a display form and call a null equal to the word `null`.
-sutura-domain = { workspace = true, features = ["agreement"] }
+sutura-domain = { workspace = true, features = ["agreement", "test-fakes"] }
 # The conformance packs, which `tests/conformance.rs` binds this adapter to over a canned transport
 # - see that file for why no tier and no transport feature is needed to make the binding honest. A
 # DEV-dependency and never more: the harness holds this adapter to the port's contract, and nothing

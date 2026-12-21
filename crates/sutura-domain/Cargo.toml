@@ -83,17 +83,24 @@ arrow-buffer = { workspace = true }
 # `warehouse::agreement`, the typed comparison the differential legs make, `fixtures`, which holds
 # `warehouse::csv`, the shared fixture schema, and `plan::RefusingCombiner` with its
 # `plan::NothingCombined` error, a federation combiner that answers every call with that error, and
-# `test-fakes`, which holds two items:
+# `test-fakes`, which holds three things:
 # `Definitions::from_parts`, which builds a bundle past `assemble`'s cross-reference checks so a test
-# can provoke `BundleInconsistent`, and `query::every_refusal`, one instance of every `RefusalReason`
-# variant. They are features rather than unconditional modules because all three are test support in
-# the interior of the hexagon, and `sutura_runtime`'s `test-capture` is the shape this repository
+# can provoke `BundleInconsistent`, `query::every_refusal`, one instance of every `RefusalReason`
+# variant, and the name-only form of `ResultLabel::dimension`, `ResultLabel::measure` and
+# `LocalArm::new`, which label a column as an entry with no answer label would. They are features
+# rather than unconditional modules because all three are test support in the interior of the
+# hexagon, and `sutura_runtime`'s `test-capture` is the shape this repository
 # already uses for that - a consumer asks for one explicitly.
 #
 # The limit, stated where the switches are: `check-default-features` (`just gates`) refuses
-# `agreement` and `test-fakes` in a shipped root's resolved normal dependencies; nothing asserts the
-# same of `fixtures`. `checks.shipped-features` reads the crate names out of an artefact and these
-# features add none.
+# `agreement` and `test-fakes` in a shipped root's resolved normal dependencies, and its
+# `check-production` pass compiles each shipped package's library and binaries with no
+# dev-dependency feature on, which is what makes a production call of an item gated on one of these
+# fail to build. The other two passes use `--all-targets`, where a dev-dependency's features are on.
+# `just validate` compiles with every feature, so it sees neither. The pass covers the shipped
+# packages and their default-feature closure: a crate that does not ship, and a crate reached only
+# through a non-default feature, are not compiled by it. Nothing asserts the same of `fixtures`.
+# `checks.shipped-features` reads the crate names out of an artefact and these features add none.
 [features]
 agreement = []
 fixtures = []

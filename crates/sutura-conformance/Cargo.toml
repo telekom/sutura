@@ -30,8 +30,10 @@ compile = ["dep:sutura-semantic", "dep:sutura-sql", "dep:serde_json"]
 # makes two answers the same answer is `sutura_domain::warehouse::agreement`'s to decide, and a pack
 # that compared rows any other way would be the second comparison policy that record forbids. The
 # feature is default-off in the domain and this crate is a dev-dependency everywhere, so nothing
-# published gains it - the limit that module states about itself is unchanged.
-sutura-domain = { workspace = true, features = ["agreement"] }
+# published gains it - the limit that module states about itself is unchanged. `test-fakes` is the
+# same argument for a corpus case read from a file, which holds names and no catalog entry, so it
+# labels a column as an entry that declares no answer label does.
+sutura-domain = { workspace = true, features = ["agreement", "test-fakes"] }
 thiserror = { workspace = true }
 # The compile packs' closure, all three OPTIONAL and only on behind the `compile` feature - the
 # manifest's whole point over `docs/adr/0012` and the portability contract: they never reach a data

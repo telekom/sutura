@@ -24,6 +24,8 @@ use super::{Plan, PlanError};
 use crate::resolve::{Resolution, ResolvedDimension, ResolvedFilter, ResolvedFilterValue, ResolvedJoin};
 use crate::{CompileFailure, Compiled};
 
+#[cfg(test)]
+mod answer_label;
 mod compound_link;
 mod corpus;
 mod drill_across;
