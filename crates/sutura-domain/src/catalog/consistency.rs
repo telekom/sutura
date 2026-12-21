@@ -192,11 +192,14 @@ pub enum InconsistentDefinitions {
         limit: usize,
     },
     #[error(
-        "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under; declare an answer label to keep the name"
+        "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under"
     )]
     DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
-    /// A dimension answered under the measure's label, or named like the label of a labelled measure.
-    #[error("dimension {dimension} of metric {metric} collides with the label the measure is projected under")]
+    /// A dimension whose label spells the metric's name or label, or whose name spells the label of a
+    /// labelled metric. A dimension is labelled by its name when it declares no label.
+    #[error(
+        "dimension {dimension} of metric {metric} clashes with the metric: its label spells the metric's name or label, or its name spells the metric's label"
+    )]
     DimensionShadowsMeasure { metric: MetricName, dimension: DimensionName },
     /// Two dimensions of one metric that cannot be told apart in a question and its answer: their
     /// names fold together, their answer labels do, or the label of one spells the name of the other.
@@ -218,9 +221,7 @@ pub enum InconsistentDefinitions {
         first: DimensionName,
         second: DimensionName,
     },
-    #[error(
-        "metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under; declare an answer label to keep the name"
-    )]
+    #[error("metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under")]
     MetricShadowsTimeBucket { metric: MetricName },
     /// One dimension name answered under two labels by two metrics, so a question over both
     /// projects it as two columns and plans stacked on them refuse at query time for a key the
@@ -253,6 +254,9 @@ pub enum InconsistentDefinitions {
         .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
     )]
     MetricsOneLabel { metrics: Vec<MetricName> },
+    /// A metric answered under a label that spells another metric's name.
+    #[error("metric {metric} is answered under a label that spells the name of metric {other}")]
+    MetricLabelSpellsName { metric: MetricName, other: MetricName },
     /// Metrics whose names fold together, although their answer labels do not.
     ///
     /// A question that asks for both is refused at query time, because a metric is asked for by its
@@ -451,6 +455,7 @@ impl Definitions {
         }
 
         labels::check_metrics_fold_apart(&metric_map)?;
+        labels::check_metric_labels_spell_no_name(&metric_map)?;
         labels::check_dimension_labels_agree(&metric_map)?;
 
         let assembled = Self {

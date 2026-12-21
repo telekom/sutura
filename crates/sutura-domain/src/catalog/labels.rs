@@ -2,9 +2,10 @@
 //! them apart.
 //!
 //! An entry is asked for by its name and answered under its **effective label**: the declared
-//! [`AnswerLabel`](super::AnswerLabel), or the name when none is declared. Every comparison here folds case under
-//! [`IdentifierCase::COARSEST`](crate::model::IdentifierCase::COARSEST), for the reason that type carries. The refusals are the ones
-//! `docs/adr/20261221055826-answer-labels.md` lists, and `Metric::new` and `Definitions::assemble` call them.
+//! [`AnswerLabel`](super::AnswerLabel), or the name when none is declared. Every comparison here
+//! folds case under [`IdentifierCase::COARSEST`](crate::model::IdentifierCase::COARSEST), for the
+//! reason that type carries. The refusals are the ones `docs/adr/20261221055826-answer-labels.md`
+//! lists, and `Metric::new` and `Definitions::assemble` call them.
 
 use std::collections::BTreeMap;
 
@@ -86,6 +87,29 @@ pub(super) fn check_metrics_fold_apart(metrics: &BTreeMap<MetricName, Metric>) -
     first_folded_group(metrics.keys().map(|name| (name.as_str(), name))).map_or(Ok(()), |group| {
         Err(InconsistentDefinitions::MetricsOneName { metrics: group })
     })
+}
+
+/// A declared label does not spell the name of another metric.
+///
+/// The dimension rule has the same shape: a label that spells a neighbour's name is a second spelling
+/// of that neighbour, so a reader of the answer cannot tell which entry a column belongs to. An
+/// unlabelled metric cannot reach this, because its label is its name and a folding pair of names is
+/// refused by [`check_metrics_fold_apart`]. A metric's own name is allowed: it is not a neighbour.
+pub(super) fn check_metric_labels_spell_no_name(metrics: &BTreeMap<MetricName, Metric>) -> Result<(), InconsistentDefinitions> {
+    let by_folded_name: BTreeMap<String, &MetricName> = metrics
+        .keys()
+        .map(|name| (name.as_str().to_ascii_lowercase(), name))
+        .collect();
+    for metric in metrics.values().filter(|metric| metric.answer_label.is_some()) {
+        let spelled = by_folded_name.get(&metric.answer_label().to_ascii_lowercase());
+        if let Some(other) = spelled.filter(|other| ***other != metric.name) {
+            return Err(InconsistentDefinitions::MetricLabelSpellsName {
+                metric: metric.name.clone(),
+                other: (*other).clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The first metric to project a dimension, and the label it used.
@@ -397,6 +421,46 @@ mod tests {
                 metrics: group(&["Revenue", "revenue"])
             },
             "a catalog that declares no label is refused as it always was"
+        );
+    }
+
+    #[test]
+    fn a_metric_label_that_spells_another_metrics_name_is_refused_from_either_side() {
+        let spells = |metric: &str, other: &str| InconsistentDefinitions::MetricLabelSpellsName {
+            metric: metric_name(metric),
+            other: metric_name(other),
+        };
+        let chained = vec![
+            metric_of("alpha", Some("beta"), vec![]),
+            metric_of("beta", Some("gamma"), vec![]),
+        ];
+        assert_eq!(assemble(chained).unwrap_err(), spells("alpha", "beta"));
+        let reversed = vec![
+            metric_of("alpha", Some("gamma"), vec![]),
+            metric_of("beta", Some("ALPHA"), vec![]),
+        ];
+        assert_eq!(assemble(reversed).unwrap_err(), spells("beta", "alpha"));
+        let own_name = vec![
+            metric_of("alpha", Some("Alpha"), vec![]),
+            metric_of("beta", Some("gamma"), vec![]),
+        ];
+        loads(assemble(own_name));
+    }
+
+    #[test]
+    fn a_dimension_label_that_spells_the_measure_names_the_clash_for_a_labelled_metric() {
+        let labelled = metric_of("revenue", Some("total"), vec![dimension_as("region", Some("revenue"))]);
+        let refused = assemble(vec![labelled]).unwrap_err();
+        assert_eq!(
+            refused,
+            InconsistentDefinitions::DimensionShadowsMeasure {
+                metric: metric_name("revenue"),
+                dimension: dimension_name("region"),
+            }
+        );
+        assert_eq!(
+            refused.to_string(),
+            "dimension region of metric revenue clashes with the metric: its label spells the metric's name or label, or its name spells the metric's label"
         );
     }
 

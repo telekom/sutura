@@ -204,7 +204,7 @@ const ABSENCES: &[Absence] = &[
     Absence {
         // `#2297`. The load rules accept a labelled entry while the planner and the SQL generator
         // still project the name, so a producer landing first would be accepted at load and ignored
-        // in the answer. The dotted spelling skips the declarations, which read `fn answered_as(`.
+        // in the answer. No spelling here matches a declaration, which reads `fn answered_as(`.
         name: "no production code sets an answer label",
         claimed: &["No production code sets an answer label"],
         stated_in: &[
@@ -221,6 +221,16 @@ const ABSENCES: &[Absence] = &[
                 over: &["crates/*/src/**/*.rs"],
                 holds: ".answered_as(",
                 means: "something sets a metric's answer label before the generator reads the effective label",
+            },
+            Sighting {
+                over: &["crates/*/src/**/*.rs"],
+                holds: "::with_answer_label",
+                means: "a path call or a function reference sets a dimension's answer label before the generator reads the effective label",
+            },
+            Sighting {
+                over: &["crates/*/src/**/*.rs"],
+                holds: "::answered_as",
+                means: "a path call or a function reference sets a metric's answer label before the generator reads the effective label",
             },
         ],
     },

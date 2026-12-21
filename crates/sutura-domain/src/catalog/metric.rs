@@ -58,8 +58,9 @@ impl Metric {
     /// whole mechanism.
     ///
     /// **One scan and two refusals, because a duplicate and a folded pair are one rule.** The
-    /// comparison is [`IdentifierCase::COARSEST`](crate::model::IdentifierCase::COARSEST), which is true of two identical spellings too, so
-    /// an exact repeat is the special case and is named as one:
+    /// comparison is
+    /// [`IdentifierCase::COARSEST`](crate::model::IdentifierCase::COARSEST), which is true of two
+    /// identical spellings too, so an exact repeat is the special case and is named as one:
     /// [`InconsistentDefinitions::DuplicateDimension`] says *declares dimension `region` twice*,
     /// which is what an author needs to read, and
     /// [`InconsistentDefinitions::TwoDimensionsOneLabel`] carries the pair. Asking it here rather
