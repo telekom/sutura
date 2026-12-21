@@ -25,6 +25,11 @@
 //! echoed" a property of the type rather than a discipline at every call site.
 
 use core::fmt;
+use std::collections::BTreeSet;
+
+use crate::catalog;
+use crate::model::SourceName;
+use crate::source::ExecutedAs;
 
 /// The largest raw statement this deployment will parse, in bytes.
 ///
@@ -42,7 +47,10 @@ pub const MAX_RAW_STATEMENT_BYTES: usize = 64 * 1024;
 /// might be tempted for, and this newtype's whole job is bounding the edge, not understanding the
 /// middle. Sutura hands the bytes to the data system's own parser unexamined.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawStatement(String);
+pub struct RawStatement {
+    text: String,
+    exact_numeric: Box<[usize]>,
+}
 
 /// Why text sent as a raw statement was refused before it ever reached a data system.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -82,7 +90,10 @@ impl RawStatement {
         if trimmed.contains('\0') {
             return Err(InvalidRawStatement::EmbeddedNul);
         }
-        Ok(Self(String::from(trimmed)))
+        Ok(Self {
+            text: String::from(trimmed),
+            exact_numeric: Box::default(),
+        })
     }
 
     /// The statement text, for the one adapter that runs it and for an audit record.
@@ -94,18 +105,77 @@ impl RawStatement {
     #[inline]
     #[must_use]
     pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// The output ordinals the planner mapped from native numeric to exact text.
+    ///
+    /// The planned execution port alone consumes this hint. Parsing caller SQL never sets it.
+    #[must_use]
+    pub fn with_exact_numeric(mut self, ordinals: Box<[usize]>) -> Self {
+        self.exact_numeric = ordinals;
+        self
+    }
+
+    #[must_use]
+    pub fn exact_numeric(&self) -> &[usize] {
+        &self.exact_numeric
+    }
+}
+
+/// The source aliases `tools.run_sql.sources` lists: at least one, none twice, in the order written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSqlSources(Vec<SourceName>);
+
+impl RunSqlSources {
+    /// The list, or [`InvalidRunSqlSources`] for an empty one or an alias written twice.
+    pub fn parse(aliases: Vec<SourceName>) -> Result<Self, InvalidRunSqlSources> {
+        if aliases.is_empty() {
+            return Err(InvalidRunSqlSources::Empty);
+        }
+        let mut seen = BTreeSet::new();
+        if let Some(alias) = aliases.iter().find(|alias| !seen.insert(*alias)) {
+            return Err(InvalidRunSqlSources::Repeated { alias: alias.clone() });
+        }
+        Ok(Self(aliases))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_slice(&self) -> &[SourceName] {
         &self.0
     }
+}
+
+/// Why `tools.run_sql.sources` is no list of sources.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidRunSqlSources {
+    #[error(
+        "tools.run_sql.sources lists no source. List the source aliases the raw SQL tool may run over, \
+         or remove the key"
+    )]
+    Empty,
+    #[error("tools.run_sql.sources lists `{alias}` more than once. List each source once")]
+    Repeated { alias: SourceName },
 }
 
 /// Why a raw statement was refused, or its execution did not produce rows a caller may see.
 ///
 /// **Closed, and deliberately narrower than [`crate::query::RefusalReason`].** That vocabulary is
 /// keyed to a compiled plan - a metric, a grain, a federation shape - and a raw statement has none of
-/// those. What can still refuse it is a bound this deployment applies, or the data system's own
-/// answer about the statement once it ran.
+/// those. It names deployment bounds, caller-scoped planning categories and safe source outcomes.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum RawRefusalReason {
+    /// The caller-visible table exists only for discovery and has no executable source.
+    MetadataOnlyModel { model: crate::model::ModelName },
+    /// No caller-visible table resolves the statement's path. Hidden and absent are identical.
+    UnknownTable,
+    /// No admitted column resolves the statement's name. Excluded and absent are identical.
+    UnknownColumn,
+    /// A closed construct the planner does not admit; never parser or driver text.
+    UnsupportedSyntax { construct: SqlConstruct },
+    /// A planned source part failed without a safe, more specific source refusal.
+    SourceFailed,
     /// The result had more rows than this deployment's row cap.
     ///
     /// Refused rather than truncated, the same argument `RefusalReason::ResultTooLarge` makes: a
@@ -156,24 +226,56 @@ pub enum RawRefusalReason {
     /// [`crate::query::RefusalReason::DeadlineExceeded`]'s own reason: a number an operator
     /// configured, safe in a log, not how long the statement ran.
     DeadlineExceeded { budget_seconds: u64 },
-    /// The statement reads tables of more than one source, and this deployment does not combine
-    /// sources in one statement.
+    /// The statement reads tables of more than one source, and `tools.run_sql.federation_allowed`
+    /// is off.
     ///
     /// Refused before any leg exists, so nothing reached a data system. Carries no source name: the
     /// caller already holds its own tool's source list.
     PlanSpansMoreThanOneSource,
-    /// This deployment opened more than one data system, and the raw tool runs a statement against
-    /// exactly one.
+    /// A statement part reading a text-policy column exceeded its deadline, or its Cube source
+    /// answer exceeded a size or row bound before local masking and filtering.
     ///
-    /// Refused before a credential is minted, so nothing reached a data system. A deployment with two
-    /// open sources has no way to say which one the statement means, and guessing would run the
-    /// caller's text against a source they did not name.
-    MoreThanOneSourceOpen,
-    /// The one data system this deployment opened does not accept a raw statement.
+    /// A supported filter on a column without a policy narrows the rows needing masking. This is a
+    /// backstop, not acceleration. A policy-column search leg's OWN deadline is narrower than the
+    /// rest of the request's: `sutura_app::raw::POLICY_LEG_TEARDOWN_MARGIN` carves two seconds off
+    /// the remaining budget so this leg's local masking and the carry back to the transport finish
+    /// before the per-request deadline fires, UNLESS doing so would leave less than
+    /// `sutura_app::raw::POLICY_LEG_MIN_BUDGET` (one second) left, in which case the leg keeps the
+    /// full, unnarrowed remaining budget instead. Neither narrowing is a hard stop: nothing here
+    /// `tokio::time::timeout`-aborts the adapter call mid-flight, so a leg that is already past its
+    /// (possibly narrowed) deadline when the data system's own round trip returns still has to run
+    /// local masking on whatever rows came back before this refusal is minted. Cube only accepts
+    /// the policy-free comparison shapes in `docs/raw-text-search.md`; other predicates stay local.
+    /// A projection over a policy column is classified the same way as a search.
     ///
-    /// Refused before a credential is minted. The adapter, not the caller, decides this, so asking
-    /// again changes nothing.
-    NoSourceAcceptsRawStatements,
+    /// **What it discloses, stated plainly rather than claimed safe:** per probe, the caller learns
+    /// which of three coarse categories applied -
+    /// [`PrefilterIneligible::caller_category`](catalog::PrefilterIneligible::caller_category): no
+    /// `raw_prefilter` is declared on this column, the search term's own shape is ineligible, or the
+    /// search term overlaps the column's redaction marker. A single probe says only that much. A
+    /// SWEEP of needles against the same column, each one read off this category, still lets a
+    /// caller map which characters a redaction marker's own shape contains, needle by needle - the
+    /// same way any membership oracle leaks its predicate's shape under repetition. `ineligible`
+    /// carries no replacement-rule index or other server-side detail outside this process; that
+    /// stays in the log line this refusal is built from.
+    ///
+    /// `ineligible` names WHY [`catalog::eligible`] could not admit pushing the search down, over
+    /// the same needle and the column's own policy, computed once before the leg is dispatched -
+    /// never derived from how long the search ran or what it returned. **`None` is not an
+    /// exhaustive, enumerable set** - it is every point where that check was never reached at all,
+    /// which includes but is not limited to: the statement's dialect has no raw-prefilter
+    /// capability, the column's own collation is one that capability does not admit, an Oracle
+    /// column that is declared but is not a LOB, a column that declares no text policy at all, and
+    /// Cube running its text policy locally rather than through this prefilter - plus every shape
+    /// the search-recognition pass (`sutura_exec_datafusion::combine::statement::text_prefilter::discover`)
+    /// does not parse as one isolated, row-preserving `LIKE '%needle%'` comparison over the column
+    /// at all: a projection-only read with no comparison to recognize, a sibling conjunct in the
+    /// same statement that could raise on an unredacted row, a join, subquery or CTE, an alias that
+    /// renames or shadows the column, and any other statement shape that pass's own structural
+    /// checks decline. The reason carries no signal distinguishing any of these from one another.
+    PolicySearchNeedsNarrowing {
+        ineligible: Option<catalog::PrefilterIneligible>,
+    },
 }
 
 impl RawRefusalReason {
@@ -186,14 +288,18 @@ impl RawRefusalReason {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::MetadataOnlyModel { .. } => "metadata_only_model",
             Self::TooManyRows { .. } => "too_many_rows",
+            Self::UnknownTable => "unknown_table",
+            Self::UnknownColumn => "unknown_column",
+            Self::UnsupportedSyntax { .. } => "unsupported_syntax",
+            Self::SourceFailed => "source_failed",
             Self::ResultTooLarge => "result_too_large",
             Self::StatementFailed => "statement_failed",
             Self::SourceRefused => "source_refused",
             Self::DeadlineExceeded { .. } => "deadline_exceeded",
             Self::PlanSpansMoreThanOneSource => "plan_spans_more_than_one_source",
-            Self::MoreThanOneSourceOpen => "more_than_one_source_open",
-            Self::NoSourceAcceptsRawStatements => "no_source_accepts_raw_statements",
+            Self::PolicySearchNeedsNarrowing { .. } => "policy_search_needs_narrowing",
         }
     }
 }
@@ -204,6 +310,14 @@ impl fmt::Display for RawRefusalReason {
     /// statement's author wrote.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MetadataOnlyModel { model } => write!(
+                f,
+                "metadata_only_model: `{model}` is discoverable but has no executable data source"
+            ),
+            Self::UnknownTable => write!(f, "unknown_table: no admitted table resolves this name; {SQL_DISCOVERY}"),
+            Self::UnknownColumn => write!(f, "unknown_column: no admitted column resolves this name; {SQL_DISCOVERY}"),
+            Self::UnsupportedSyntax { construct } => write!(f, "unsupported_syntax: {construct}; {SQL_DISCOVERY}"),
+            Self::SourceFailed => write!(f, "source_failed: a source part did not complete; {SQL_DISCOVERY}"),
             Self::TooManyRows { limit } => write!(f, "the result had more than {limit} rows; ask a narrower question"),
             Self::ResultTooLarge => write!(
                 f,
@@ -219,17 +333,60 @@ impl fmt::Display for RawRefusalReason {
                 f,
                 "the statement reads from more than one data system, and this deployment runs a statement against one"
             ),
-            Self::MoreThanOneSourceOpen => write!(
+            Self::PolicySearchNeedsNarrowing {
+                ineligible: Some(reason),
+            } => write!(
                 f,
-                "this deployment opened more than one data system, and a raw statement runs against exactly one; \
-                 use the certified tools, or ask the operator to open a single source"
+                "a statement over a column under a text policy reached a time or source result bound \
+                 ({category}); add a filter on a column without a policy",
+                category = reason.caller_category()
             ),
-            Self::NoSourceAcceptsRawStatements => write!(
+            Self::PolicySearchNeedsNarrowing { ineligible: None } => write!(
                 f,
-                "the data system this deployment opened does not accept a raw statement; \
-                 use the certified tools, or ask the operator to turn off `tools.run_sql.enabled`"
+                "a statement over a column under a text policy reached a time or source result bound; add a filter on a column without a policy"
             ),
         }
+    }
+}
+
+const SQL_DISCOVERY: &str =
+    "use describe_catalog; the operator can enable prompt.list_physical_schema to list admitted table and column names";
+
+/// The planner's caller-safe construct names. No SQL or metadata is carried here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum SqlConstruct {
+    /// The input does not parse as one admitted query.
+    Query,
+    /// The input asks for a definition, write, explanation or session operation.
+    NonQuery,
+    /// No physical table of the caller's sources is read.
+    SelectWithoutTable,
+    /// The planner's input dialect uses LIMIT instead.
+    FetchFirst,
+    /// The session registers no table function.
+    TableFunction,
+    /// A numeric source value cannot be ordered or evaluated locally as its text representation.
+    NumberText,
+    /// The planner's own rewrite of an aggregate could not be named back as text for this shape -
+    /// the whole class of an `Aggregate` the optimizer rewrote (e.g. `SingleDistinctToGroupBy`'s
+    /// two-level `count(DISTINCT ..)` split) under a plan the unparser's fold does not reach: a
+    /// planner limit, not a result the source produced, so retrying the same query will not help.
+    AggregateRewrite,
+}
+
+impl fmt::Display for SqlConstruct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Query => "query syntax is not supported",
+            Self::NonQuery => "only a SELECT query is supported",
+            Self::SelectWithoutTable => "SELECT without a table is not supported",
+            Self::FetchFirst => "FETCH FIRST is not supported; use LIMIT",
+            Self::TableFunction => "table functions are not supported",
+            Self::NumberText => "value-dependent operations over an unbounded NUMBER column require one Oracle source",
+            Self::AggregateRewrite => {
+                "this aggregate shape hits a planner limit, not a source error; rephrase the query rather than retry it"
+            }
+        })
     }
 }
 
@@ -253,7 +410,15 @@ pub enum RawOutcome {
     /// value as text - but there is no `RowSet` here and no shared constructor with one: the raw path
     /// builds this straight from the driver's own columns, so nothing about the certified answer's
     /// row-set type can leak a field this variant does not declare.
-    Rows { columns: Vec<String>, rows: Vec<Vec<String>> },
+    ///
+    /// `executed_as` is one entry for each source a federated statement read, and `None` for a
+    /// statement `tools.run_sql.federation_allowed` did not federate. It is not a `Provenance`: it
+    /// discloses who each leg ran as, and certifies nothing.
+    Rows {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+        executed_as: Option<ExecutedAs>,
+    },
     /// The statement was refused, before or after it reached the data system.
     Refusal { reason: RawRefusalReason },
 }
@@ -291,6 +456,7 @@ impl RawOutcome {
 ///     provenance: (),
 ///     columns: Vec::new(),
 ///     rows: Vec::new(),
+///     executed_as: None,
 /// };
 /// ```
 ///
@@ -303,13 +469,15 @@ impl RawOutcome {
 /// let _ = RawOutcome::Rows {
 ///     columns: Vec::new(),
 ///     rows: Vec::new(),
+///     executed_as: None,
 /// };
 /// ```
 mod compile_fail_has_no_provenance {}
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidRawStatement, RawOutcome, RawRefusalReason, RawStatement};
+    use super::{InvalidRawStatement, RawOutcome, RawRefusalReason, RawStatement, SqlConstruct};
+    use crate::catalog::PrefilterIneligible;
 
     #[test]
     fn a_statement_is_trimmed_and_bounded() {
@@ -340,6 +508,7 @@ mod tests {
         let raw = RawOutcome::Rows {
             columns: vec![String::from("n")],
             rows: vec![vec![String::from("1")]],
+            executed_as: None,
         };
         let value = serde_json::to_value(&raw).expect("a raw outcome serializes");
         let rendered = serde_json::to_string(&value).expect("a raw outcome round-trips through JSON text");
@@ -363,6 +532,7 @@ mod tests {
         let rows = RawOutcome::Rows {
             columns: Vec::new(),
             rows: vec![vec![]],
+            executed_as: None,
         };
         assert_eq!(rows.refusal(), None);
     }
@@ -370,14 +540,22 @@ mod tests {
     #[test]
     fn every_refusal_reason_has_a_stable_code_and_a_sentence_with_no_caller_text() {
         for reason in [
+            RawRefusalReason::MetadataOnlyModel {
+                model: crate::model::ModelName::parse("orders").expect("a model name"),
+            },
+            RawRefusalReason::UnknownTable,
+            RawRefusalReason::UnknownColumn,
+            RawRefusalReason::UnsupportedSyntax {
+                construct: SqlConstruct::Query,
+            },
+            RawRefusalReason::SourceFailed,
             RawRefusalReason::TooManyRows { limit: 10_000 },
             RawRefusalReason::ResultTooLarge,
             RawRefusalReason::StatementFailed,
             RawRefusalReason::SourceRefused,
             RawRefusalReason::DeadlineExceeded { budget_seconds: 30 },
             RawRefusalReason::PlanSpansMoreThanOneSource,
-            RawRefusalReason::MoreThanOneSourceOpen,
-            RawRefusalReason::NoSourceAcceptsRawStatements,
+            RawRefusalReason::PolicySearchNeedsNarrowing { ineligible: None },
         ] {
             assert_ne!(reason.code(), "");
             assert_ne!(reason.to_string(), "");
@@ -385,6 +563,23 @@ mod tests {
         assert_eq!(RawRefusalReason::TooManyRows { limit: 1 }.code(), "too_many_rows");
         assert_eq!(RawRefusalReason::ResultTooLarge.code(), "result_too_large");
         assert_eq!(RawRefusalReason::StatementFailed.code(), "statement_failed");
+        assert_eq!(
+            RawRefusalReason::MetadataOnlyModel {
+                model: crate::model::ModelName::parse("orders").expect("a model name"),
+            }
+            .code(),
+            "metadata_only_model"
+        );
+        assert_eq!(RawRefusalReason::UnknownTable.code(), "unknown_table");
+        assert_eq!(RawRefusalReason::UnknownColumn.code(), "unknown_column");
+        assert_eq!(
+            RawRefusalReason::UnsupportedSyntax {
+                construct: SqlConstruct::FetchFirst
+            }
+            .code(),
+            "unsupported_syntax"
+        );
+        assert_eq!(RawRefusalReason::SourceFailed.code(), "source_failed");
         assert_eq!(RawRefusalReason::SourceRefused.code(), "source_refused");
         assert_eq!(
             RawRefusalReason::DeadlineExceeded { budget_seconds: 30 }.code(),
@@ -394,10 +589,29 @@ mod tests {
             RawRefusalReason::PlanSpansMoreThanOneSource.code(),
             "plan_spans_more_than_one_source"
         );
-        assert_eq!(RawRefusalReason::MoreThanOneSourceOpen.code(), "more_than_one_source_open");
         assert_eq!(
-            RawRefusalReason::NoSourceAcceptsRawStatements.code(),
-            "no_source_accepts_raw_statements"
+            RawRefusalReason::PolicySearchNeedsNarrowing { ineligible: None }.code(),
+            "policy_search_needs_narrowing"
         );
+    }
+
+    /// A redaction rule's index never reaches a caller: the two [`PrefilterIneligible`] variants
+    /// that collapse into the same `caller_category` render identically, not merely "without a
+    /// digit" - this would also catch a mutation that kept the index out of the sentence but added
+    /// it elsewhere, e.g. in a debug-formatted field.
+    #[test]
+    fn a_redaction_rule_index_never_reaches_the_caller_sentence() {
+        let via_replacement = RawRefusalReason::PolicySearchNeedsNarrowing {
+            ineligible: Some(PrefilterIneligible::AgreesWithReplacement { replacement_index: 7 }),
+        }
+        .to_string();
+        assert!(!via_replacement.contains('7'), "{via_replacement}");
+        assert!(!via_replacement.contains('#'), "{via_replacement}");
+
+        let via_marker = RawRefusalReason::PolicySearchNeedsNarrowing {
+            ineligible: Some(PrefilterIneligible::AgreesWithTruncationMarker),
+        }
+        .to_string();
+        assert_eq!(via_replacement, via_marker);
     }
 }

@@ -4,20 +4,22 @@
 //!
 //! Limit: the login is the driver's half only. The fake checks no password and sends what the driver
 //! needs to finish: a protocol message, the verifier fields of the first phase and the session fields
-//! of the second. It answers nothing after the login: the first message after it is recorded and the
-//! connection is closed, so every statement fails at the client.
+//! of the second. After the login it answers the first two messages by their position and without
+//! reading them, as the two statements that pin a session's time zone to UTC: an
+//! `ALTER SESSION`, then a query that returns `+00:00`. The third message is recorded and the
+//! connection is closed, so every other statement fails at the client.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::{accept, field, negotiated, packet, session_data};
+use super::{accept, be, field, negotiated, packet, session_data};
 
 /// What one connection sent, one entry per packet.
 ///
-/// The CONNECT, the fast authentication message, the second login phase, and the first message after
-/// the login.
+/// The CONNECT, the fast authentication message, the second login phase, the two time zone pin
+/// messages, and the first message after them.
 pub type Sent = Vec<Vec<u8>>;
 
 /// A listener's port, and what each connection sent, in the order the connections ended.
@@ -56,7 +58,7 @@ where
     Ok((port, sent))
 }
 
-/// One connection: the CONNECT, the login, and the one message after it.
+/// One connection: the CONNECT, the login, the two time zone pin messages, and the one after them.
 fn serve<S>(session: &mut S, end_user_contexts: bool) -> Sent
 where
     S: Read + Write,
@@ -89,6 +91,8 @@ where
         packet(2, &accept()),
         negotiated(6, &fast_auth),
         negotiated(6, &session_data(&phase_two)),
+        negotiated(6, &error_message(None)),
+        negotiated(6, &utc_zone()),
     ] {
         if session.write_all(&answer).and_then(|()| session.flush()).is_err() {
             return sent;
@@ -99,6 +103,65 @@ where
         }
     }
     sent
+}
+
+/// The TTC message types of the answers below.
+const DESCRIBE_INFO: u8 = 16;
+const ERROR: u8 = 4;
+const ROW_DATA: u8 = 7;
+const ROW_HEADER: u8 = 6;
+
+/// How many fields of a TTC error message come before its error number. Each is zero here, which
+/// the driver encodes as one byte.
+const FIELDS_BEFORE_THE_ERROR_NUMBER: usize = 28;
+
+/// The ORA number of "no data found", which ends a query's fetch.
+const NO_DATA_FOUND: u16 = 1403;
+
+/// A TTC error message, which ends an answer: no error for `None`, otherwise the error number and
+/// its text. Every other field is zero.
+fn error_message(failure: Option<(u16, &str)>) -> Vec<u8> {
+    let mut message = vec![ERROR];
+    message.extend([0; FIELDS_BEFORE_THE_ERROR_NUMBER]);
+    match failure {
+        None => message.push(0),
+        Some((number, _)) => {
+            message.extend([2]);
+            message.extend(be(number));
+        }
+    }
+    // The row count, the SQL type and the server checksum.
+    message.extend([0, 0, 0]);
+    if let Some((_, text)) = failure {
+        message.push(u8::try_from(text.len()).unwrap_or(u8::MAX));
+        message.extend(text.as_bytes());
+    }
+    message
+}
+
+/// The answer to `SELECT SESSIONTIMEZONE FROM DUAL`: one `VARCHAR2` column, one row `+00:00`, and
+/// the end of the fetch.
+fn utc_zone() -> Vec<u8> {
+    let name = "SESSIONTIMEZONE";
+    let name_length = u8::try_from(name.len()).unwrap_or(u8::MAX);
+    let mut answer = vec![DESCRIBE_INFO, 0, 0, 1, 1, 0];
+    // The column: type `VARCHAR2`, flags, precision and scale, a buffer of 30, no array, the
+    // container flags, an empty object id, a version, `AL32UTF8` and its form, a size of 30, the
+    // collation id and nullable, then the name.
+    answer.extend([1, 0, 0, 0, 1, 30, 0, 0, 0, 0]);
+    answer.extend([2, 0x03, 0x69, 1, 1, 30, 0, 1, 0]);
+    answer.extend([1, name_length, name_length]);
+    answer.extend(name.as_bytes());
+    // The empty schema and type names, the position, the flags, the empty domain, no annotations and
+    // no vector.
+    answer.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // The current date, the four describe flags and the query cache key, all empty.
+    answer.extend([0, 0, 0, 0, 0, 0]);
+    answer.extend([ROW_HEADER, 0, 0, 0, 0, 0, 0, 0]);
+    answer.extend([ROW_DATA, 6]);
+    answer.extend(b"+00:00");
+    answer.extend(error_message(Some((NO_DATA_FOUND, "ORA-01403: no data found"))));
+    answer
 }
 
 /// A session key of two AES blocks, hex - the only thing the driver checks of it.

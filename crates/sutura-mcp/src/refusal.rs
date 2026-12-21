@@ -43,6 +43,9 @@ pub(crate) fn refused(reason: &RefusalReason) -> (&'static str, String) {
     // cannot drift from the HTTP surface. The match below decides the sentence only.
     let code = reason.code();
     let detail = match *reason {
+        RefusalReason::MetadataOnlyModel { ref metric } => {
+            format!("`{metric}` reaches a discovery-only model with no executable data source")
+        }
         RefusalReason::MetricUnknown { ref metric } => format!("this catalog defines no metric called `{metric}`"),
         RefusalReason::TooManyMetrics { requested, limit } => {
             format!("{requested} metrics were asked for; at most {limit} are allowed")
@@ -56,7 +59,6 @@ pub(crate) fn refused(reason: &RefusalReason) -> (&'static str, String) {
         RefusalReason::DuplicateMetricName { ref metric } => {
             format!("`{metric}` is listed more than once")
         }
-        RefusalReason::MultiMetricTopNotExecutable { ref metrics } => multi_metric_top_not_executable(metrics),
         RefusalReason::GrainNotSupported { ref metric, grain } => {
             format!("`{metric}` is not defined at `{grain}` grain")
         }
@@ -88,33 +90,10 @@ pub(crate) fn refused(reason: &RefusalReason) -> (&'static str, String) {
         // bound rather than a field: nothing about the question was wrong, and the same question over
         // a narrower range or with fewer dimensions is answerable.
         //
-        // One code for both bounds - the remedy an agent has to carry out is the same narrowing - and
-        // a nested exhaustive match for the sentence, so a bound with no number cannot be described
+        // One code for these bounds - the remedy an agent has to carry out is the same narrowing - and
+        // a separate exhaustive match for the sentence, so a bound with no number cannot be described
         // using the other one's.
-        RefusalReason::ResultTooLarge { bound } => match bound {
-            ResultBound::Rows { limit } => format!(
-                "the answer would have been more than {limit} rows; ask a narrower question, or add \
-                 `top: {{ n, by, direction }}` to ask for exactly the rows you want ranked by the \
-                 metric or the period - {limit} is this deployment's own bound and not one you or \
-                 the caller can raise; report it to whoever operates this deployment if it is \
-                 consistently too small"
-            ),
-            // No figure: the bound is the data system's and this deployment is not told it, so
-            // there is nothing to divide a range by. What an agent needs instead is that the
-            // remedy is still narrowing and that a retry is not one - see `ResultBound::Volume`.
-            ResultBound::Volume => String::from(
-                "the answer was more data than the data system would return at once; nothing was \
-                 cut down to fit and retrying will not help. Ask a narrower question - a shorter \
-                 period, or fewer dimensions.",
-            ),
-            // This deployment's own ceiling, and unlike `Volume` a figure it was told - so the
-            // sentence names it rather than leaving an agent to guess how much to narrow by.
-            ResultBound::Encoded { limit_bytes } => format!(
-                "the answer would have occupied more than {limit_bytes} bytes once rendered; nothing \
-                 was cut down to fit and retrying will not help. Ask a narrower question - a shorter \
-                 period, or fewer dimensions."
-            ),
-        },
+        RefusalReason::ResultTooLarge { bound } => result_too_large(bound),
         RefusalReason::TimeRangeTooLong { days, limit } => {
             format!("the period asked about is {days} days; at most {limit} are allowed")
         }
@@ -239,23 +218,61 @@ pub(crate) fn refused(reason: &RefusalReason) -> (&'static str, String) {
              calendar, so both facts cannot be bucketed through the same time dimension. Nothing \
              you can change in the question helps; report it to the person you are acting for."
         ),
-        RefusalReason::CrossModelRatioSpansSources { ref metric, ref model } => spans_sources(metric, model),
         RefusalReason::CrossModelRatioWithoutSharedDimension { ref metric, ref model } => without_shared_dimension(metric, model),
         RefusalReason::CrossModelRatioLinkAmbiguous { ref metric, ref model } => link_ambiguous(metric, model),
+        // Never reached: no tool this surface advertises names a remote leg. Kept exhaustive anyway.
+        RefusalReason::RemoteLegNotCertified { ref source } => format!(
+            "this node does not certify or does not run a remote leg through `{source}`. Nothing you \
+             can change in the question helps; report it to the person you are acting for."
+        ),
+        // With `SourceUnavailable` and `NodeLost`, one an agent may simply ask again: the question is
+        // fine, and the nodes it needs were still starting.
+        RefusalReason::WorkersNotReady { wanted, ready } => format!(
+            "this question needed {wanted} other nodes to answer and {ready} were ready in time. \
+             Nothing in the question is wrong; asking again shortly may succeed."
+        ),
+        RefusalReason::NodeLost => String::from(
+            "a node this question was planned across could not be reached while it ran; ask the same question again.",
+        ),
     };
     (code, detail)
 }
 
-fn metric_names(metrics: &[sutura_domain::model::MetricName]) -> String {
-    let names: Vec<&str> = metrics.iter().map(sutura_domain::model::MetricName::as_str).collect();
-    names.join(", ")
-}
-
-fn multi_metric_top_not_executable(metrics: &[sutura_domain::model::MetricName]) -> String {
-    format!(
-        "{} were asked together with `top`, which names no metric to rank by",
-        metric_names(metrics)
-    )
+fn result_too_large(bound: ResultBound) -> String {
+    match bound {
+        ResultBound::Rows { limit } => format!(
+            "the answer would have been more than {limit} rows; ask a narrower question, or add \
+             `top: {{ n, by, direction }}` to ask for exactly the rows you want ranked by the \
+             metric or the period - {limit} is this deployment's own bound and not one you or \
+             the caller can raise; report it to whoever operates this deployment if it is \
+             consistently too small"
+        ),
+        // No figure: the bound is the data system's and this deployment is not told it, so
+        // there is nothing to divide a range by. What an agent needs instead is that the
+        // remedy is still narrowing and that a retry is not one - see `ResultBound::Volume`.
+        ResultBound::Volume => String::from(
+            "the answer was more data than the data system would return at once; nothing was \
+             cut down to fit and retrying will not help. Ask a narrower question - a shorter \
+             period, or fewer dimensions. Ask the deployment operator to investigate the source limit.",
+        ),
+        ResultBound::SourceRows { limit } => format!(
+            "a source stream exceeded its limit of {limit} rows; the answer was NOT truncated to fit. \
+             Ask the deployment operator to add partition or reader capacity, or narrow the question. \
+             This is a per-stream limit, not the final answer's row cap; this request cannot raise it"
+        ),
+        ResultBound::Materialization { limit_bytes } => format!(
+            "a source result exceeded its materialisation budget of {limit_bytes} bytes; the answer \
+             was NOT truncated to fit. Ask the deployment operator to add partition or reader capacity \
+             or adjust configurable materialisation limits, or narrow the question. This is not the rendered answer size"
+        ),
+        // This deployment's own ceiling, and unlike `Volume` a figure it was told - so the
+        // sentence names it rather than leaving an agent to guess how much to narrow by.
+        ResultBound::Encoded { limit_bytes } => format!(
+            "the answer would have occupied more than {limit_bytes} bytes once rendered; nothing \
+             was cut down to fit and retrying will not help. Ask a narrower question - a shorter \
+             period, or fewer dimensions."
+        ),
+    }
 }
 
 fn dimension_not_conformed(
@@ -273,15 +290,6 @@ fn question_needs_too_many_legs(legs: usize, limit: usize) -> String {
     format!(
         "answering this would run {legs} queries against the data systems and one question runs \
          {limit} at most; ask for fewer metrics at a time"
-    )
-}
-
-/// Written for an agent: nothing in the question fixes where a cross-model ratio's models live.
-fn spans_sources(metric: &sutura_domain::model::MetricName, model: &sutura_domain::model::ModelName) -> String {
-    format!(
-        "`{metric}` measures a ratio over two fact models, and `{model}` lives on another data system \
-         than the metric's own, so both facts cannot join its shared calendar. Nothing you can change \
-         in the question helps; report it to the person you are acting for."
     )
 }
 
@@ -345,9 +353,6 @@ mod tests {
             },
             RefusalReason::QuestionNeedsTooManyLegs { legs: 8, limit: 6 },
             RefusalReason::DuplicateMetricName { metric: metric() },
-            RefusalReason::MultiMetricTopNotExecutable {
-                metrics: vec![metric(), MetricName::parse("margin").expect("a test metric is a metric")],
-            },
             RefusalReason::GrainNotSupported {
                 metric: metric(),
                 grain: Grain::Week,
@@ -417,10 +422,6 @@ mod tests {
                 metric: metric(),
                 model: sutura_domain::model::ModelName::parse("customers").expect("a test model is a model"),
             },
-            RefusalReason::CrossModelRatioSpansSources {
-                metric: metric(),
-                model: sutura_domain::model::ModelName::parse("calendar").expect("a test model is a model"),
-            },
             RefusalReason::CrossModelRatioWithoutSharedDimension {
                 metric: metric(),
                 model: sutura_domain::model::ModelName::parse("visits").expect("a test model is a model"),
@@ -428,6 +429,9 @@ mod tests {
             RefusalReason::CrossModelRatioLinkAmbiguous {
                 metric: metric(),
                 model: sutura_domain::model::ModelName::parse("visits").expect("a test model is a model"),
+            },
+            RefusalReason::RemoteLegNotCertified {
+                source: SourceName::parse("warehouse").expect("a test source is a source"),
             },
         ]
     }

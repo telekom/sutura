@@ -186,12 +186,10 @@ fn a_rdbms_catalog_declaring_the_system_trust_store_is_refused_naming_it() {
     );
 }
 
-/// `dialect: oracle` opens the Oracle documentation-schema reader - without dialling, as the
-/// Postgres one does not either - while `native_dictionary`, which no reader in this build reads, is
-/// refused naming the catalog and the key rather than opened as the documentation-schema reader.
+/// Both native dictionary readers open from the same settings path as documentation views.
 #[test]
 #[cfg(feature = "oracle")]
-fn an_oracle_catalog_opens_its_reader_and_a_native_dictionary_is_refused() {
+fn oracle_and_postgres_catalogs_open_native_dictionary_readers() {
     let scratch = ScratchDir::prepared();
     let oracle = oracle_connection(
         &readable_password_file(&scratch).display().to_string(),
@@ -203,15 +201,22 @@ fn an_oracle_catalog_opens_its_reader_and_a_native_dictionary_is_refused() {
         "one rdbms catalog opened"
     );
 
-    let postgres = "      host: \"127.0.0.1\"\n      port: 5432\n      database: \"dictionary\"\n      \
-         user: \"reader\"\n      password_file: \"/run/secrets/dictionary\"\n      transport_mode: \"plaintext\"\n";
-    for connection in [postgres, oracle.as_str()] {
-        let native = format!("{connection}    dictionary_source: \"native_dictionary\"\n");
-        let err = crate::catalog::open_catalog(&catalogs(&native), None).expect_err("no reader opens this declaration");
+    let postgres = format!(
+        "      host: 127.0.0.1\n      port: 5432\n      database: dictionary\n      \
+         user: reader\n      password_file: {}\n      transport_mode: plaintext\n",
+        readable_password_file(&scratch).display()
+    );
+    for connection in [postgres.as_str(), oracle.as_str()] {
+        let native = overlay(connection).replace(
+            "    environment: \"prod\"\n",
+            "    dictionary_source: native_dictionary\n    include: [{schema: PUBLIC, table: '*'}]\n",
+        );
+        let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(native))
+            .expect("native settings need no documentation view environment");
+        let opened = crate::catalog::open_catalog(settings.catalogs(), None).expect("the native reader opens without dialing");
         assert!(
-            err.contains("`catalogs.dictionary` declares `dictionary_source: native_dictionary`")
-                && err.contains("not supported by this build"),
-            "the refusal names the catalog and the key, under either dialect: {err}"
+            matches!(opened, crate::catalog::OpenedCatalogs::Rdbms(ref catalogs) if catalogs.len() == 1),
+            "one native dictionary opens"
         );
     }
 }
@@ -232,18 +237,19 @@ fn an_oracle_catalog_with_an_unreadable_password_file_is_refused_naming_it() {
 
 /// **A refresh whose Oracle login gets a malformed authentication response keeps the pinned
 /// bundle and logs the refusal.** The fake accepts the reader's CONNECT and answers the first
-/// authentication message with session data that has none of the verifier fields. The poll runs
-/// inside `catch_unwind`, so a poll that does not return fails this cell's first assertion.
+/// authentication message with session data that names the 12C verifier and has none of its
+/// fields. The poll runs inside `catch_unwind`, so a poll that does not return fails this cell's
+/// first assertion.
 #[test]
 #[cfg(feature = "oracle")]
 fn a_refresh_whose_oracle_login_fails_on_authentication_keeps_the_pinned_bundle() {
-    use crate::serve::refresh::tests::{FakeSurface, coverage};
+    use crate::serve::refresh::tests::{FakeSurface, coverage, skips};
     use crate::serve::refresh::{Outcome, Refresher};
 
     let scratch = ScratchDir::prepared();
     let issued = sutura_http_client::tls_test_support::issue();
-    let (port, _sent) =
-        sutura_dev::tns_listener::authenticating_over(tls(&issued), &[("AUTH_SESSKEY", "00")]).expect("the fake listener binds");
+    let session = [("AUTH_VFR_DATA", "00"), ("AUTH_SESSKEY", "00")];
+    let (port, _sent) = sutura_dev::tns_listener::authenticating_over(tls(&issued), &session).expect("the fake listener binds");
     let connection = oracle_connection(
         &readable_password_file(&scratch).display().to_string(),
         &anchors(&scratch, &issued),
@@ -257,7 +263,8 @@ fn a_refresh_whose_oracle_login_fails_on_authentication_keeps_the_pinned_bundle(
     let pinned = initial.digest().as_str().to_owned();
     let surface = FakeSurface::serving(initial, false);
     let (gauge, _registry) = coverage();
-    let refresher = Refresher::new(opened, std::sync::Arc::<FakeSurface>::clone(&surface), gauge);
+    let (skips_gauge, _skips_registry) = skips();
+    let refresher = Refresher::new(opened, std::sync::Arc::<FakeSurface>::clone(&surface), gauge, skips_gauge);
 
     let sink = sutura_runtime::testing::Capture::new();
     let telemetry = sutura_config::TelemetrySettings::new(

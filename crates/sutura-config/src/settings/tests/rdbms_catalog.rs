@@ -109,6 +109,23 @@ fn a_complete_rdbms_catalog_loads() {
 }
 
 #[test]
+fn an_rdbms_catalog_accepts_only_explicit_open_or_nonempty_restricted_audiences() {
+    for declaration in ["audience: open", "audience: {restricted: [finance]}"] {
+        load(&overlay("rdbms", &edit(ENTRY, &[declaration]), Some(CONNECTION)))
+            .expect("a declared audience is parsed through settings");
+    }
+    for declaration in [
+        "audience: everyone",
+        "audience: {restricted: []}",
+        "audience: {restricted: ['bad audience']}",
+    ] {
+        assert_names(&rdbms_refusal(&[declaration], &[]), "audience");
+    }
+    let markdown = overlay("markdown", &["audience: open"], None);
+    assert_names(&refusal(&markdown), "audience");
+}
+
+#[test]
 fn an_rdbms_catalog_without_a_connection_block_is_refused() {
     let chain = refusal(&overlay("rdbms", ENTRY, None));
     assert_names(&chain, "`connection` is required for `kind: rdbms`");
@@ -255,7 +272,7 @@ fn a_tls_connection_over_a_unix_socket_is_refused() {
 #[test]
 fn a_predicate_column_that_is_not_a_column_name_is_refused() {
     let chain = rdbms_refusal(
-        &["live_row_predicate: {column: \"deleted_at IS NULL OR 1=1\", operator: is_null}"],
+        &["live_row_predicate: {column: \"deleted_at\\\" OR 1=1\", operator: is_null}"],
         &[],
     );
     assert_names(&chain, "`live_row_predicate.column` is not a column name");
@@ -320,10 +337,10 @@ fn a_complete_oracle_catalog_loads() {
 #[test]
 fn a_loopback_oracle_plaintext_catalog_is_refused() {
     let plaintext = overlay("rdbms", ENTRY, Some(ORACLE_CONNECTION));
-    load(&plaintext).expect_err("an Oracle dictionary is read over verified TLS only, loopback or not");
+    load(&plaintext).expect_err("an Oracle dictionary requires an encrypted channel, loopback or not");
     assert_names(
         &refusal(&plaintext),
-        "`transport_mode` is `plaintext`, and an Oracle dictionary is read over verified TLS only",
+        "`transport_mode` is `plaintext`, and an Oracle dictionary requires verified TLS or acknowledged native encryption",
     );
 }
 
@@ -361,7 +378,15 @@ fn an_unknown_connection_dialect_is_refused() {
 
 #[test]
 fn a_native_dictionary_source_is_parsed_as_written() {
-    let entry = edit(ENTRY, &["dictionary_source: native_dictionary"]);
+    let entry = edit(
+        ENTRY,
+        &[
+            "dictionary_source: native_dictionary",
+            "-environment",
+            "-live_row_predicate",
+            "include: [{schema: public, table: '*'}]",
+        ],
+    );
     let settings = load(&overlay("rdbms", &entry, Some(CONNECTION))).expect("the entry loads");
     assert_eq!(rdbms(&settings).dictionary_source(), DictionarySource::NativeDictionary);
 }
@@ -413,4 +438,245 @@ fn an_oracle_connection_with_plaintext_and_transport_anchors_is_refused() {
         &chain,
         "`transport_mode: plaintext` does not read it - a control nothing honours is worse than one nobody wrote",
     );
+}
+
+#[test]
+fn oracle_unbounded_number_policy_is_explicit_and_refuses_other_representations_or_sources() {
+    let connection = edit(
+        ORACLE_CONNECTION,
+        &["transport_mode: verified", "transport_anchors: /etc/sutura/ca.pem"],
+    );
+    let files = overlay("rdbms", ENTRY, Some(&connection));
+    let oracle = files.replace("kind: files\n    data_dir: /srv/data", "kind: oracle\n    host: db.example.com\n    port: 1521\n    service_name: FREEPDB1\n    user: reader\n    password_file: /run/secrets/source\n    transport_mode: verified\n    transport_anchors: /etc/sutura/ca.pem");
+    let explicit = oracle.replace("    posture:", "    unbounded_number: utf8\n    posture:");
+    let settings = load(&explicit).expect("an exact text policy loads");
+    let source = settings
+        .sources()
+        .get(&sutura_domain::model::SourceName::parse("warehouse").unwrap())
+        .unwrap();
+    assert_eq!(source.kind(), crate::sources::SourceKind::Oracle);
+    assert_eq!(rdbms(&settings).source_alias().as_str(), "warehouse");
+    load(&oracle).expect("absence remains a valid fail-closed source declaration");
+    for text in [
+        explicit.replace("unbounded_number: utf8", "unbounded_number: decimal"),
+        files.replace("    posture:", "    unbounded_number: utf8\n    posture:"),
+    ] {
+        let error = load(&text).expect_err("unknown representations and other data systems are refused");
+        assert!(matches!(error.reason(), SettingsError::Sources { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn postgres_unbounded_numeric_policy_is_carried_into_rdbms_catalog_settings() {
+    let files = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let postgres = files.replace(
+        "kind: files\n    data_dir: /srv/data",
+        "kind: postgres\n    host: 127.0.0.1\n    port: 5432\n    database: analytics\n    user: reader\n    password_file: /run/secrets/source\n    transport_mode: plaintext",
+    );
+    let configured = postgres.replace(
+        "    posture: shared-service-user\ncatalogs:",
+        "    unbounded_number: utf8\n    posture: shared-service-user\ncatalogs:",
+    );
+    let settings = load(&configured).expect("Postgres accepts the explicit exact text representation");
+    let source = settings
+        .sources()
+        .get(&sutura_domain::model::SourceName::parse("warehouse").expect("a test source is valid"))
+        .expect("the source is configured");
+    assert_eq!(
+        source.unbounded_number(),
+        Some(sutura_domain::warehouse::schema::UnboundedNumber::Utf8)
+    );
+    assert_eq!(rdbms(&settings).unbounded_number(), source.unbounded_number());
+}
+
+#[test]
+fn description_references_refuse_unknown_self_and_cyclic_sources() {
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    for catalog in ["missing", "dict"] {
+        let text = format!("{base}    descriptions_from: [{{catalog: {catalog}}}]\n");
+        load(&text).expect_err("an unknown or self reference must refuse");
+    }
+    let first = format!("{base}    descriptions_from: [{{catalog: second}}]\n");
+    let entry = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let second = entry
+        .split_once("catalogs:\n")
+        .unwrap()
+        .1
+        .replace("name: dict", "name: second");
+    let cyclic = format!("{first}{second}    descriptions_from: [{{catalog: dict}}]\n");
+    load(&cyclic).expect_err("cyclic prose references must refuse");
+    assert_names(
+        &refusal(&cyclic),
+        "description catalog reference must name another declared rdbms or datahub catalog without a reference cycle",
+    );
+}
+
+#[test]
+fn rdbms_relationship_declarations_require_exact_complete_typed_shapes_and_bounded_checks() {
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let declaration = "    relationships:\n      - from: {table: public.events, columns: [tenant, app_id]}\n        to: {table: public.apps, columns: [tenant, id]}\n        cardinality: many_to_one\n        check_target_uniqueness: {max_rows: 100, max_bytes: 10000}\n";
+    let settings = load(&format!("{base}{declaration}")).unwrap();
+    let entry = settings.catalogs().each().next().unwrap();
+    let relation = entry.rdbms().unwrap().relationships().first().unwrap();
+    assert_eq!(
+        relation
+            .from()
+            .columns()
+            .iter()
+            .map(sutura_domain::model::ColumnName::as_str)
+            .collect::<Vec<_>>(),
+        ["tenant", "app_id"]
+    );
+    assert_eq!(relation.to().table().to_string(), "public.apps");
+    assert_eq!(relation.check().unwrap().max_rows().get(), 100);
+    for invalid in [
+        declaration.replace("many_to_one", "one_to_many"),
+        declaration.replace("columns: [tenant, id]", "columns: [id]"),
+        declaration.replace("columns: [tenant, id]", "columns: [id, id]"),
+        declaration.replace("public.apps", "apps"),
+        declaration.replace("max_rows: 100", "max_rows: 0"),
+        declaration.replace("cardinality: many_to_one", "cardinality: many_to_one\n        sql: select 1"),
+    ] {
+        load(&format!("{base}{invalid}")).expect_err("an invalid relationship declaration refuses");
+    }
+}
+
+// Parsing's default value (`on_missing_endpoint` absent stays `Refuse`) is not pinned by a
+// dedicated cell here: the whole `MissingEndpointPolicy` enum is new in this change, so no base
+// run exists for a parsing-level pin to redden against. The security default itself - a reading
+// identity gets no relationship it cannot resolve unless it opts into `omit` - IS pinned, by
+// `default_policy_still_refuses_a_hidden_endpoint_table` in `sutura-catalog-rdbms`'s
+// `relationships/tests.rs`, which compiles unchanged on base and carries its own `Claim-Cell`.
+#[test]
+fn on_missing_endpoint_accepts_the_omit_opt_in() {
+    use crate::catalog::MissingEndpointPolicy;
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let declaration = "    relationships:\n      - from: {table: public.events, columns: [app_id]}\n        to: {table: public.apps, columns: [id]}\n        cardinality: many_to_one\n        on_missing_endpoint: omit\n";
+    let settings = load(&format!("{base}{declaration}")).unwrap();
+    let entry = settings.catalogs().each().next().unwrap();
+    let relation = entry.rdbms().unwrap().relationships().first().unwrap();
+    assert_eq!(relation.on_missing_endpoint(), MissingEndpointPolicy::Omit);
+}
+
+#[test]
+fn an_unknown_on_missing_endpoint_value_is_refused() {
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let declaration = "    relationships:\n      - from: {table: public.events, columns: [app_id]}\n        to: {table: public.apps, columns: [id]}\n        cardinality: many_to_one\n        on_missing_endpoint: ignore\n";
+    assert_names(
+        &refusal(&format!("{base}{declaration}")),
+        "relationship on_missing_endpoint must be one of refuse, omit",
+    );
+}
+
+#[test]
+fn rdbms_relationship_declarations_are_capped_at_64_declarations_and_32_pairs() {
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let declarations = |count: usize, pairs: usize| {
+        let columns = (0..pairs).map(|column| format!("c{column}")).collect::<Vec<_>>().join(", ");
+        let entries = (0..count)
+            .map(|index| {
+                format!("      - from: {{table: public.events{index}, columns: [{columns}]}}\n        to: {{table: public.apps, columns: [{columns}]}}\n        cardinality: many_to_one\n")
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        format!("{base}    relationships:\n{entries}")
+    };
+    let accepted = |count, pairs| {
+        let settings = load(&declarations(count, pairs)).expect("a declaration set at its cap loads");
+        let relationships = settings.catalogs().each().next().unwrap().rdbms().unwrap().relationships();
+        assert_eq!((relationships.len(), relationships[0].from().columns().len()), (count, pairs));
+    };
+    accepted(64, 1);
+    accepted(1, 32);
+    for (count, pairs) in [(65, 1), (1, 33)] {
+        let chain = refusal(&declarations(count, pairs));
+        assert!(
+            chain.contains("at most 64 many_to_one declarations"),
+            "{count}x{pairs}: {chain}"
+        );
+    }
+}
+
+/// A catalog-level `on_missing_endpoint` default (`telekom/sutura#2039` ask 2) is what a
+/// relationship declaration with no key of its own follows - the per-relationship key, when
+/// present, still overrides it.
+#[test]
+fn a_catalog_level_on_missing_endpoint_default_applies_to_a_declaration_with_no_key_of_its_own() {
+    use crate::catalog::MissingEndpointPolicy;
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let declaration = "    on_missing_endpoint: omit\n    relationships:\n      - from: {table: public.events, columns: [app_id]}\n        to: {table: public.apps, columns: [id]}\n        cardinality: many_to_one\n";
+    let settings = load(&format!("{base}{declaration}")).unwrap();
+    let entry = settings.catalogs().each().next().unwrap();
+    let rdbms = entry.rdbms().unwrap();
+    assert_eq!(rdbms.relationships_on_missing_endpoint(), MissingEndpointPolicy::Omit);
+    let relation = rdbms.relationships().first().unwrap();
+    assert_eq!(relation.on_missing_endpoint(), MissingEndpointPolicy::Omit);
+}
+
+#[test]
+fn a_per_relationship_on_missing_endpoint_overrides_the_catalog_level_default() {
+    use crate::catalog::MissingEndpointPolicy;
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let declaration = "    on_missing_endpoint: omit\n    relationships:\n      - from: {table: public.events, columns: [app_id]}\n        to: {table: public.apps, columns: [id]}\n        cardinality: many_to_one\n        on_missing_endpoint: refuse\n";
+    let settings = load(&format!("{base}{declaration}")).unwrap();
+    let entry = settings.catalogs().each().next().unwrap();
+    let relation = entry.rdbms().unwrap().relationships().first().unwrap();
+    assert_eq!(relation.on_missing_endpoint(), MissingEndpointPolicy::Refuse);
+}
+
+/// Absent, the catalog-level default stays `Refuse` - a catalog that names neither key reads
+/// exactly as before `on_missing_endpoint` existed at either scope.
+#[test]
+fn the_catalog_level_on_missing_endpoint_default_stays_refuse_when_absent() {
+    use crate::catalog::MissingEndpointPolicy;
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let settings = load(&base).unwrap();
+    let entry = settings.catalogs().each().next().unwrap();
+    assert_eq!(
+        entry.rdbms().unwrap().relationships_on_missing_endpoint(),
+        MissingEndpointPolicy::Refuse
+    );
+}
+
+#[test]
+fn an_unknown_catalog_level_on_missing_endpoint_value_is_refused() {
+    let base = overlay("rdbms", ENTRY, Some(CONNECTION));
+    let declaration = "    on_missing_endpoint: ignore\n";
+    assert_names(
+        &refusal(&format!("{base}{declaration}")),
+        "relationship on_missing_endpoint must be one of refuse, omit",
+    );
+}
+
+/// `on_missing_endpoint` is an rdbms-only key like `relationships_view`; a non-rdbms catalog
+/// setting it must be refused the same way, not silently accepted because the raw shape knows the
+/// key and `deny_unknown_fields` cannot see past that (`refuse_rdbms_keys` in `settings/catalogs.rs`).
+#[test]
+fn an_on_missing_endpoint_key_on_another_kind_is_refused() {
+    let chain = refusal(&overlay("markdown", &["on_missing_endpoint: omit"], None));
+    assert_names(
+        &chain,
+        "`catalogs.dict.on_missing_endpoint` is read only when `kind` is `rdbms`",
+    );
+}
+
+/// `on_unsupported_column` and `on_empty_table` are native-dictionary-only rdbms keys, same as
+/// `on_missing_endpoint` above: a non-rdbms catalog setting either must be refused the same way.
+#[test]
+fn on_unsupported_column_and_on_empty_table_keys_on_another_kind_are_refused() {
+    for key in ["on_unsupported_column", "on_empty_table"] {
+        let chain = refusal(&overlay("markdown", &[&format!("{key}: omit")], None));
+        assert_names(&chain, &format!("`catalogs.dict.{key}` is read only when `kind` is `rdbms`"));
+    }
+}
+
+/// `telekom/sutura#2082`: `on_invalid_comment` and `sanitize_control_characters` are rdbms-only
+/// keys too, same as `on_missing_endpoint` above.
+#[test]
+fn on_invalid_comment_and_sanitize_control_characters_keys_on_another_kind_are_refused() {
+    for declaration in ["on_invalid_comment: omit", "sanitize_control_characters: true"] {
+        let chain = refusal(&overlay("markdown", &[declaration], None));
+        let key = declaration.split(':').next().expect("a key precedes the colon");
+        assert_names(&chain, &format!("`catalogs.dict.{key}` is read only when `kind` is `rdbms`"));
+    }
 }

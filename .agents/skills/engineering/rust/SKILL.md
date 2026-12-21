@@ -54,7 +54,7 @@ chore, the type is doing too much.
 | `Err(MyError::Invalid(format!("digest has {n} chars")))` | `MyError::WrongLength { value, len, expected }` - typed fields, not a sentence | *review*. The variant and its fields are the contract; the `#[error(..)]` text may be reworded, and a caller that parsed it was never promised anything |
 | one umbrella `Error` for a whole module | one enum per fallible operation, carrying only what that operation can produce | *review*. Ten variants where two apply makes the caller filter noise |
 | `.map_err(\|_\| MyError::Bad)` | `#[from]` or `#[source]`, so the cause survives the boundary | `clippy::map_err_ignore` - the `restriction` category is on. **Fires only on a bare `\|_\|`**; a named closure parameter (`\|cause\|`) that still drops it does not lint, which is why every such site in this tree carries an explicit `#[expect(clippy::map_err_ignore, ..)]` while the named-ignore sites carry none |
-| an expected outcome returned as `Err` | a variant of the result. A governance refusal is `ToolOutcome::Refusal { reason }`, never an error | *review* for the CHOICE of `Ok` over `Err`. `check-refusal-coverage` fails a variant of an ENROLLED refusal enum that no test NAMES and no snapshot records, unless that enum's own allow file excuses it with a date and reason. Enrolled today: `RefusalReason`, `NotFitToServe`, `NotValidated`, `RawRefusalReason`, `TlsNotUsable`. **A name is not a provocation or venue execution**; snapshot words are unqualified. **A refusal-shaped enum nobody enrolled is subject to nothing**, and the enrolment is a list rather than a discovery. `xtask/src/refusals/registry.rs` holds that narrow check, not the choice of result type |
+| an expected outcome returned as `Err` | a variant of the result. A governance refusal is `ToolOutcome::Refusal { reason }`, never an error | *review* for the CHOICE of `Ok` over `Err`. `check-refusal-coverage` fails a variant of an ENROLLED refusal enum that no test NAMES and no snapshot records, unless that enum's own allow file excuses it with a date and reason. Enrolled today: `RefusalReason`, `NotFitToServe`, `NotValidated`, `RawRefusalReason`, `TlsNotUsable`, `InvalidDelegation`, `InvalidApiGroup`, `InvalidPool`, `WorkerRefusal`, `CatalogSearchRefusal`. **A name is not a provocation or venue execution**; snapshot words are unqualified. **A refusal-shaped enum nobody enrolled is subject to nothing**, and the enrolment is a list rather than a discovery. `xtask/src/refusals/registry.rs` holds that narrow check, not the choice of result type |
 
 Two local deviations from the guide, both deliberate: `#[non_exhaustive]` is **not** used
 (`exhaustive_enums` is allowed in the lint table - nothing is published, so the compatibility
@@ -84,8 +84,10 @@ signature it has now is the one two implementors settled, not the one a sketch g
 | `FederationCombiner` | driven | One implementor - `sutura-exec-datafusion`'s `DataFusionCombiner` - plus the domain's own refusing fixture; its sub-port `DrillAcrossCombiner`, which joins a drill-across plan's arms, has the same implementor. `docs/adr/0007` designed it and recorded that it was not built; `docs/adr/0039` step 3 built it. It arrived WITH its implementor, which is why it is a row here rather than a guess at a signature |
 | `LegRunner` | driven | One implementor - `sutura_app`'s `LegsAtTheirSources`. A combiner calls back into it to run each leg of the cut, so the credential, the deadline and the refusal mapping stay in the application |
 | `SemanticCatalog` | driven | The local catalog, the declaring one, the fakes, and the hand-written oracle the goldens compare against |
+| `CatalogSearch` | driven | Discovery search over loaded metadata or a native provider, bounded by the caller's deadline |
 | `CredentialBroker` | driven | Two real implementors - see `sutura/identity` for which one every shipped binary builds |
 | `AuditSink` | driven | The tracing sink in `sutura-runtime`, and the recording fakes |
+| `CallerListing` | driven | One implementor - `sutura-catalog-foundry`'s `CallerObjectTypes`: which object types a caller's own token lists, for narrowing that caller's catalog view (not a data control) |
 | `QuestionMeter` | driven | `sutura_http::Metrics` counts each question's wait, shed and end through it for `/v1` and `/mcp` alike |
 | `Surface` | driving | `LocalService`, this crate's own service, plus a failing double |
 
@@ -95,7 +97,7 @@ for a job API, a reader for a metadata aspect - and several do; those are intern
 their crate, not to the interior. One of them, `sutura_http::inbound::keys::KeySetSource`, is
 allowlisted BY NAME in `xtask/src/boundaries/ports.rs` with the reason. The whole set is what
 `grep -rn 'pub trait ' crates --include='*.rs' | grep '/src/'` answers:
-21 `pub trait` declarations under `crates/*/src` against the rows above, and that gap is what this
+34 `pub trait` declarations under `crates/*/src` against the rows above, and that gap is what this
 paragraph is about.
 
 **The count is gated; the rows are not, and the difference is worth reading exactly.**
@@ -176,17 +178,18 @@ re-allow it locally. The exception is `sutura-adbc`'s linked-driver ADBC entrypo
 
 The flag went onto every entry point while it was still a no-op, which was the cheapest time to do
 it. **That day has passed:** several crates declare features and have optional dependencies, so an
-entry point missing the flag now lints and tests nothing behind them. `check-guidance` fails a cited
-cargo line without it, and `just gates` adds a DEFAULT-feature lane besides - because a
+entry point missing the flag now lints and tests nothing behind them. `check-guidance` fails two
+exact spellings of a clippy and a nextest line without it and no other cited cargo line, and `just gates` adds a DEFAULT-feature lane besides - because a
 `#[cfg(feature = ..)]` compiled only with the feature on is exactly the shipped set's blind spot.
 See `sutura/crate-map` for why an adapter is behind a default-off feature at all.
 
 **The limit that survives, because a green run invites the wider reading.** Its package list is
 DERIVED from `nix/shipped.nix`'s `binaries`, so it reaches the binaries a release publishes and
 nothing else - a feature on a crate that does not ship is compiled by the `--all-features` gates
-only, and by nothing at the default set. The lane's CI half is no longer partial: the required `ci`
-job runs `nix run .#default-features` for the compile and lint halves and
-`nix run .#default-feature-tests` for the tests, both gated on the Rust classification.
+only, and by nothing at the default set. The lane's CI half is no longer partial: the
+`shipped-features` job runs `nix run .#default-features` for the compile and lint halves and
+`nix run .#default-feature-tests` for the tests, selected by the Rust classification and held
+run-or-fail by the required `ci-aggregate`.
 `xtask/src/default_features.rs` and `xtask/src/default_feature_tests.rs` each state their own limit,
 and the shared one is that neither LINKS - both stop where `cargo check` and a host-triple test
 binary stop, so the four `cross` builds remain the authority on a musl link. Still run `just gates`

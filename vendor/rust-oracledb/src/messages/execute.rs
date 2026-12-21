@@ -32,8 +32,13 @@ use crate::bind_params::BindParameters;
 use crate::client::Client;
 use crate::constants;
 use crate::error::Error;
+use crate::messages::DataTypesMessage;
 use crate::messages::Message;
+use crate::messages::ProtocolMessage;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
+use crate::row_sink::NoOpRowSink;
+use crate::row_sink::RowSink;
 use crate::rowid::Rowid;
 use crate::statement::CachedStatement;
 use crate::write_buffer::WriteBuffer;
@@ -43,8 +48,8 @@ pub struct ExecuteMessage<'statement, 'params> {
     parse_only: bool,
     batch_errors: bool,
     array_dml_row_counts: bool,
+    data_types_message: Option<DataTypesMessage>,
     num_execs: u32,
-    num_fetch_columns: u32,
     autocommit: bool,
     fetch_orientation: u32,
     fetch_pos: u32,
@@ -52,7 +57,7 @@ pub struct ExecuteMessage<'statement, 'params> {
     params: BindParameters<'params>,
 }
 
-impl ExecuteMessage<'_, '_> {
+impl<'statement, 'params> ExecuteMessage<'statement, 'params> {
     /// Writes bind metadata to the buffer.
     fn write_bind_metadata(&self, client: &Client, buf: &mut WriteBuffer) {
         for bind_info in self.statement.binds() {
@@ -66,7 +71,7 @@ impl ExecuteMessage<'_, '_> {
         &self,
         buf: &mut WriteBuffer,
         bind_indexes: Vec<usize>,
-    ) {
+    ) -> Result<(), Error> {
         let binds = self.statement.binds();
         for row_index in 0..self.params.num_rows() {
             buf.write_u8(constants::TTC_MSG_TYPE_ROW_DATA);
@@ -76,9 +81,10 @@ impl ExecuteMessage<'_, '_> {
                     *column_index,
                     &binds[*column_index],
                     buf,
-                );
+                )?;
             }
         }
+        Ok(())
     }
 
     fn write_define_metadata(&self, client: &Client, buf: &mut WriteBuffer) {
@@ -87,7 +93,11 @@ impl ExecuteMessage<'_, '_> {
         }
     }
 
-    fn write_full_execute(&self, client: &Client, buf: &mut WriteBuffer) {
+    fn write_full_execute(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         // determine options and flags to use
         let mut options: u32 = 0;
         let mut exec_flags: u32 = 0;
@@ -172,7 +182,7 @@ impl ExecuteMessage<'_, '_> {
         buf.write_u8(0); // pointer (al8kvl)
         if statement.requires_define() {
             buf.write_u8(1); // pointer (al8doac)
-            buf.write_ub4(self.num_fetch_columns);
+            buf.write_ub4(statement.out_metadata().len().try_into()?);
         } else {
             buf.write_u8(0); // pointer (al8doac)
             buf.write_u8(0); // number of defines
@@ -209,6 +219,9 @@ impl ExecuteMessage<'_, '_> {
             buf.write_ub4(0); // number of chunk ids
         }
         if !statement.has_cursor() || statement.is_ddl() {
+            if statement.sql().is_empty() {
+                return Err(Error::empty_statement());
+            }
             let sql_bytes = statement.sql().as_bytes();
             buf.write_bytes_with_length(sql_bytes);
             buf.write_ub4(1); // al8i4[0] parse
@@ -243,13 +256,18 @@ impl ExecuteMessage<'_, '_> {
                 .statement
                 .bind_indexes_for_execute(client.max_string_size(), false);
             if !bind_indexes.is_empty() {
-                self.write_bind_params(buf, bind_indexes);
+                self.write_bind_params(buf, bind_indexes)?;
             }
         }
+        Ok(())
     }
 
     /// Writes the re-execute message to the buffer.
-    fn write_reexecute(&self, client: &Client, buf: &mut WriteBuffer) {
+    fn write_reexecute(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         // determine options and flags to use
         let fn_type: u8;
         let mut options_1: u32 = 0;
@@ -276,36 +294,24 @@ impl ExecuteMessage<'_, '_> {
             .statement
             .bind_indexes_for_execute(client.max_string_size(), true);
         if !bind_indexes.is_empty() {
-            self.write_bind_params(buf, bind_indexes);
-        }
-    }
-
-    /// Returns an error for a statement that has neither SQL to parse nor a
-    /// cursor to execute.
-    pub(crate) fn check_executable(
-        statement: &CachedStatement,
-    ) -> Result<(), Error> {
-        if (!statement.has_cursor() || statement.is_ddl())
-            && statement.sql().is_empty()
-        {
-            return Err(Error::empty_statement());
+            self.write_bind_params(buf, bind_indexes)?;
         }
         Ok(())
     }
 
     /// Creates a new execute message.
-    pub(crate) fn new<'statement, 'params>(
+    pub(crate) fn new(
         statement: &'statement mut CachedStatement,
         params: BindParameters<'params>,
         parse_only: bool,
-    ) -> ExecuteMessage<'statement, 'params> {
-        ExecuteMessage {
+    ) -> Self {
+        Self {
             parse_only,
             scroll_operation: false,
             batch_errors: false,
             array_dml_row_counts: false,
+            data_types_message: None,
             num_execs: params.num_rows().try_into().unwrap(),
-            num_fetch_columns: 0,
             autocommit: false,
             fetch_orientation: 0,
             fetch_pos: 0,
@@ -320,11 +326,13 @@ impl Message for ExecuteMessage<'_, '_> {
         &mut self,
         client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
-        resp.read_bytes_with_length()?;
-        self.statement.populate_from_describe_info(client, resp)?;
-        let num_metadata = self.statement.out_metadata().len();
-        self.num_fetch_columns = num_metadata.try_into().unwrap();
+        buf.read_bytes_with_length()?;
+        self.statement.populate_from_describe_info(client, buf, row_sink)?;
+        resp.set_num_columns(self.statement.out_metadata().len());
+        row_sink.set_metadata(self.statement.out_metadata())?;
         Ok(())
     }
 
@@ -332,42 +340,53 @@ impl Message for ExecuteMessage<'_, '_> {
         &mut self,
         _client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let _flags = resp.read_u8()?;
-        let _num_requests = resp.read_ub2()? as u32;
-        let _num_iters = resp.read_ub4()?;
+        let _flags = buf.read_u8()?;
+        let _num_requests = buf.read_ub2()? as u32;
+        let _num_iters = buf.read_ub4()?;
         let _num_binds = _num_iters * 256 + _num_requests;
-        let _num_iters_this_time = resp.read_ub4()?;
-        let _uac_buffer_length = resp.read_ub2()?;
-        resp.read_bit_vector()?;
+        let _num_iters_this_time = buf.read_ub4()?;
+        let _uac_buffer_length = buf.read_ub2()?;
+        resp.read_bit_vector(buf)?;
         let _rowid: Option<Rowid> = {
-            let num_bytes = resp.read_ub2()?;
-            if num_bytes == 0 {
-                None
-            } else {
-                Some(Rowid::deserialize(resp)?)
-            }
+            let num_bytes = buf.read_ub2()?;
+            if num_bytes == 0 { None } else { Some(Rowid::deserialize(buf)?) }
         };
-        self.statement.set_bind_directions(resp)
+        self.statement.set_bind_directions(buf)
+    }
+
+    /// Deserialize the renegotiation that takes place when an ALTER SESSION
+    /// SET CONTAINER statement is executed and the new PDB has different
+    /// characteristics requiring renegotiation.
+    fn deserialize_renegotiate(
+        &mut self,
+        client: &Client,
+        resp: &mut Response,
+        buf: &mut ReadBuffer,
+    ) -> Result<(), Error> {
+        self.data_types_message = Some(DataTypesMessage::new());
+        ProtocolMessage::new().deserialize(client, resp, buf, &mut NoOpRowSink)
     }
 
     fn deserialize_return_parameters(
         &mut self,
         _client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        for _ in 0..resp.read_ub2()? {
-            resp.read_ub4()?; // al804l
+        for _ in 0..buf.read_ub2()? {
+            buf.read_ub4()?; // al804l
         }
-        let mut num_bytes = resp.read_ub2()?;
+        let mut num_bytes = buf.read_ub2()?;
         if num_bytes > 0 {
-            resp.advance(num_bytes.into())?; // al8txl
+            let _al8txl = buf.read_bytes(num_bytes.into())?;
         }
-        let num_pairs = resp.read_ub2()?;
-        resp.process_keyword_value_pairs(num_pairs)?;
-        num_bytes = resp.read_ub2()?;
+        let num_pairs = buf.read_ub2()?;
+        resp.process_keyword_value_pairs(buf, num_pairs)?;
+        num_bytes = buf.read_ub2()?;
         if num_bytes > 0 {
-            resp.advance(num_bytes.into())?; // registration
+            let _registration = buf.read_bytes(num_bytes.into())?;
         }
         if self.array_dml_row_counts {
             return Err(Error::not_implemented(
@@ -382,66 +401,108 @@ impl Message for ExecuteMessage<'_, '_> {
         &mut self,
         client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
+        if row_sink.requires_metadata() {
+            row_sink.set_metadata(self.statement.out_metadata())?;
+        }
         resp.deserialize_row_data(
+            buf,
             client,
             self.statement,
+            row_sink,
             self.statement.is_query(),
         )
     }
 
+    /// Deserializes one TTC message.
+    fn deserialize_ttc_message(
+        &mut self,
+        client: &Client,
+        resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
+        message_type: u8,
+    ) -> Result<(), Error> {
+        if let Some(mut data_types_message) = self.data_types_message.take() {
+            data_types_message.deserialize_ttc_message(
+                client,
+                resp,
+                buf,
+                row_sink,
+                message_type,
+            )
+        } else {
+            self.deserialize_ttc_message_common(
+                client,
+                resp,
+                buf,
+                row_sink,
+                message_type,
+            )
+        }
+    }
+
+    /// Called after deserialization has taken place and performs bookkeeping
+    /// on the statement. It also determines if an error took place or not. If
+    /// a statement is executed and rows are fetched (or the end of fetch has
+    /// been detected) then a define is not required, even if normally such a
+    /// define would be required.
     fn post_deserialize(
         &mut self,
-        _client: &mut Client,
+        client: &mut Client,
         resp: &mut Response,
+        row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
+        if row_sink.requires_metadata() {
+            row_sink.set_metadata(self.statement.out_metadata())?;
+        }
         self.statement.set_cursor_id(resp.get_cursor_id());
         self.statement.set_binds_not_changed();
-        resp.check_for_end_of_fetch(self.statement)
+        let result = resp.check_for_statement_error(client, self.statement);
+        if self.statement.requires_define()
+            && (resp.is_end_of_fetch()
+                || resp.get_rowcount(self.statement) > 0)
+        {
+            self.statement.clear_requires_define();
+        }
+        result
     }
 
+    /// Runs before deserialization takes place. Ensures that the size of the
+    /// bit vector used for repeated values is correct, even when no describe
+    /// info is returned (which is true for statements that have already been
+    /// parsed before).
+    fn pre_deserialize(&mut self, _client: &mut Client, resp: &mut Response) {
+        resp.set_num_columns(self.statement.out_metadata().len());
+    }
+
+    /// Returns whether the message needs to be sent a second time in order to
+    /// complete the execution. Currently this occurs when a define is required
+    /// (LOB columns detected) or when renegotiation is required.
     fn resend_needed(&self) -> bool {
-        self.statement.requires_define()
+        self.data_types_message.is_some() || self.statement.requires_define()
     }
 
-    fn serialize(&self, client: &Client, buf: &mut WriteBuffer) {
-        if !self.statement.has_cursor()
+    fn serialize(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
+        if let Some(ref data_types_message) = self.data_types_message {
+            data_types_message.serialize(client, buf)
+        } else if !self.statement.has_cursor()
+            || self.statement.sql().is_empty()
             || self.statement.no_prefetch()
             || self.statement.binds_changed()
             || self.parse_only
             || self.statement.requires_define()
             || self.statement.is_ddl()
         {
-            self.write_full_execute(client, buf);
+            self.write_full_execute(client, buf)
         } else {
-            self.write_reexecute(client, buf);
+            self.write_reexecute(client, buf)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::error::ErrorKind;
-    use crate::statement::StatementOptions;
-
-    #[test]
-    fn a_statement_with_no_sql_and_no_cursor_returns_an_error() {
-        let statement =
-            CachedStatement::new("", &StatementOptions::new()).unwrap();
-        let error = ExecuteMessage::check_executable(&statement)
-            .err()
-            .expect("an empty statement is refused");
-        assert_eq!(*error.kind(), ErrorKind::EmptyStatement);
-    }
-
-    #[test]
-    fn a_statement_with_sql_is_executable() {
-        let statement = CachedStatement::new(
-            "select 1 from dual",
-            &StatementOptions::new(),
-        )
-        .unwrap();
-        assert!(ExecuteMessage::check_executable(&statement).is_ok());
     }
 }

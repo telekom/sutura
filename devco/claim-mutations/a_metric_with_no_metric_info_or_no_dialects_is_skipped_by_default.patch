@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-datahub/src/http/harvest.rs b/crates/sutura-catalog-datahub/src/http/harvest.rs
+index 739531986..a0515c06c 100644
+--- a/crates/sutura-catalog-datahub/src/http/harvest.rs
++++ b/crates/sutura-catalog-datahub/src/http/harvest.rs
+@@ -382,7 +382,7 @@ pub(super) fn harvest_metric(
+     strict: bool,
+     skips: &mut Vec<Skip>,
+ ) -> Result<Option<MetricAspect>, HttpReaderError> {
+-    const ENTITY: &str = "metric";
++    const ENTITY: &str = "metric.mutated";
+     macro_rules! skip_or_refuse {
+         ($field:expr, $reason:expr) => {{
+             let (urn, skip_entity) = urn_or_unparsed(entity);

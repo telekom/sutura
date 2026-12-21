@@ -22,6 +22,13 @@
 //! explains: `testing` there is `cfg(test)`, so there is nothing to share even if an adapter were
 //! allowed to reach into another adapter, which it is not.
 
+/// `describe_catalog(model: ...)`'s own fixtures - split off, the 1000-line `max-lines` cap.
+mod catalog_fixtures;
+pub(crate) use catalog_fixtures::{
+    bundle_with_a_restricted_metric, bundle_with_a_restricted_only_model, bundle_with_many_metrics, bundle_with_many_models,
+    bundle_with_many_models_and_metrics_at_max_name_len, bundle_with_two_metric_owning_models, bundle_with_two_models,
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -34,14 +41,9 @@ use sutura_domain::catalog::{Anchor, AnchorValue, Audience, Definitions, Descrip
 use sutura_domain::identity::{
     CredentialBroker, CredentialsDoNotCoverThePlan, Expiry, LegCredentials, Minted, Presented, RequestContext, SourceSet,
 };
-use sutura_domain::knowledge::{
-    Absence, Capability, Caveat, Example, GlossaryEntry, Knowledge, KnowledgeCapabilities, KnowledgeInput, NoteBody, NoteName,
-    Phrase, Referent,
-};
+use sutura_domain::knowledge::Knowledge;
 use sutura_domain::measure::{AggregatedColumn, Measure, Term};
-use sutura_domain::model::{
-    Aggregate, AudienceId, ColumnName, DimensionName, Grain, MetricName, ModelName, SourceName, TableName,
-};
+use sutura_domain::model::{Aggregate, ColumnName, DimensionName, Grain, MetricName, ModelName, SourceName, TableName};
 use sutura_domain::pinned::{
     CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
 };
@@ -50,6 +52,10 @@ use sutura_domain::query::{Query, ToolOutcome};
 use sutura_domain::source::{AcknowledgementReason, ExecutedAs, ImpersonationCapability, SharedIdentityDeclared, SourcePosture};
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::{AnchorRows, PreFlight, ResultBatches, RowSet, Value, Warehouse};
+
+/// The glossary fixture, in its own file for `cargo xtask max-lines`.
+mod glossary;
+pub(crate) use glossary::bundle_with_restricted_metric_and_glossary;
 
 /// The number the anchor certifies, and the number the answering fake reproduces.
 pub(crate) const ANCHORED_VALUE: i64 = 197_122;
@@ -165,183 +171,6 @@ pub(crate) fn described_bundle(metric_prose: &str, dimension_prose: &str) -> Pin
     .expect("the test definitions hash")
 }
 
-/// [`bundle`], plus a second metric restricted to the `finance` audience - `docs/adr/0028`.
-///
-/// One bundle, two callers, two different catalogs: `revenue` stays open so every caller can still
-/// ask the ordinary question, and `finance_only` is what tells the two callers apart through
-/// `ScopedView`'s per-identity filter. The mirror of `sutura_http`'s identity e2e fixture, so the two
-/// transports prove the same property with the same shape.
-pub(crate) fn bundle_with_a_restricted_metric() -> PinnedDefinitions {
-    let column = |raw: &str| ColumnName::parse(raw).expect("a test column is a column");
-    let model = Model::new(
-        ModelName::parse("orders").expect("a test model is a model"),
-        source(),
-        TableName::parse("orders").expect("a test table is a table"),
-        BTreeSet::from([column("amount_cents"), column("order_date"), column("region")]),
-        description("Orders, one row per order."),
-    );
-    let revenue = Metric::new(
-        MetricName::parse("revenue").expect("a test metric is a metric"),
-        ModelName::parse("orders").expect("a test model is a model"),
-        Measure::Simple(Term::Aggregate(AggregatedColumn::new(Aggregate::Sum, column("amount_cents")))),
-        Vec::new(),
-        column("order_date"),
-        BTreeSet::from([Grain::Day, Grain::Month]),
-        Vec::new(),
-        Some(Anchor::new(
-            june(),
-            AnchorValue::parse(ANCHORED_VALUE.to_string()).expect("a test anchor value is a value"),
-        )),
-        description("Revenue, in minor units."),
-        Audience::Open,
-    )
-    .expect("no dimensions to duplicate");
-    let restricted_to_finance = Audience::Restricted(
-        sutura_domain::catalog::AudienceGrant::parse(BTreeSet::from([
-            AudienceId::parse("finance").expect("a test audience id is one")
-        ]))
-        .expect("one id grants"),
-    );
-    let finance_only = Metric::new(
-        MetricName::parse("finance_only").expect("a test metric is a metric"),
-        ModelName::parse("orders").expect("a test model is a model"),
-        Measure::Simple(Term::Aggregate(AggregatedColumn::new(Aggregate::Sum, column("amount_cents")))),
-        Vec::new(),
-        column("order_date"),
-        BTreeSet::from([Grain::Month]),
-        Vec::new(),
-        None,
-        description("Only a finance-granted caller may see this."),
-        restricted_to_finance,
-    )
-    .expect("no dimensions to duplicate");
-    let definitions = sutura_domain::catalog::Definitions::assemble(vec![model], vec![], vec![revenue, finance_only])
-        .expect("the test bundle is consistent");
-    PinnedDefinitions::pin(
-        DefinitionVersion::parse("test-1").expect("a test version is a version"),
-        definitions.clone(),
-        Knowledge::none(),
-        ContributionManifest::single(
-            source(),
-            Contribution::of(MetadataCapabilities::produced(&definitions, &Knowledge::none())),
-        ),
-    )
-    .expect("the test definitions hash")
-}
-
-/// [`bundle_with_a_restricted_metric`], plus a glossary entry that names the `finance_only` metric
-/// and an operator instructions file - the fixture issue #971's audience-scoped knowledge test needs.
-///
-/// One bundle carries the two metrics and one glossary entry pointing at the RESTRICTED one, so a
-/// caller who may not see `finance_only` must not receive the entry either, while the deployment's
-/// own view keeps both.
-pub(crate) fn bundle_with_restricted_metric_and_glossary() -> PinnedDefinitions {
-    let column = |raw: &str| ColumnName::parse(raw).expect("a test column is a column");
-    let model = Model::new(
-        ModelName::parse("orders").expect("a test model is a model"),
-        source(),
-        TableName::parse("orders").expect("a test table is a table"),
-        BTreeSet::from([column("amount_cents"), column("order_date"), column("region")]),
-        description("Orders, one row per order."),
-    );
-    let revenue = Metric::new(
-        MetricName::parse("revenue").expect("a test metric is a metric"),
-        ModelName::parse("orders").expect("a test model is a model"),
-        Measure::Simple(Term::Aggregate(AggregatedColumn::new(Aggregate::Sum, column("amount_cents")))),
-        Vec::new(),
-        column("order_date"),
-        BTreeSet::from([Grain::Day, Grain::Month]),
-        Vec::new(),
-        None,
-        description("Revenue, in minor units."),
-        Audience::Open,
-    )
-    .expect("no dimensions to duplicate");
-    let restricted_to_finance = Audience::Restricted(
-        sutura_domain::catalog::AudienceGrant::parse(BTreeSet::from([
-            AudienceId::parse("finance").expect("a test audience id is one")
-        ]))
-        .expect("one id grants"),
-    );
-    let finance_only = Metric::new(
-        MetricName::parse("finance_only").expect("a test metric is a metric"),
-        ModelName::parse("orders").expect("a test model is a model"),
-        Measure::Simple(Term::Aggregate(AggregatedColumn::new(Aggregate::Sum, column("amount_cents")))),
-        Vec::new(),
-        column("order_date"),
-        BTreeSet::from([Grain::Month]),
-        Vec::new(),
-        None,
-        description("Only a finance-granted caller may see this."),
-        restricted_to_finance,
-    )
-    .expect("no dimensions to duplicate");
-    let definitions = sutura_domain::catalog::Definitions::assemble(vec![model], vec![], vec![revenue, finance_only])
-        .expect("the test bundle is consistent");
-    let finance_only_name = MetricName::parse("finance_only").expect("a restricted metric is a metric");
-    let finance_only_referent = Referent::Metric {
-        metric: finance_only_name.clone(),
-    };
-    let knowledge = Knowledge::assemble(
-        &definitions,
-        KnowledgeInput::new(
-            KnowledgeCapabilities::of([
-                Capability::Glossary,
-                Capability::Caveats,
-                Capability::Examples,
-                Capability::Absences,
-            ]),
-            vec![GlossaryEntry::new(
-                Phrase::parse("capital expense").expect("a test phrase is a phrase"),
-                BTreeSet::new(),
-                finance_only_referent.clone(),
-                NoteBody::parse("the finance-only meaning of capex").expect("a test body is a body"),
-            )],
-            vec![Caveat::new(
-                NoteName::parse("finance_only_caveat").expect("a test note name is a name"),
-                // About BOTH the open `revenue` and the restricted `finance_only`, so the
-                // all-referents rule is the thing under test: a caller who may see only
-                // `revenue` still loses this caveat because one of its referents is invisible.
-                vec![
-                    finance_only_referent,
-                    Referent::Metric {
-                        metric: MetricName::parse("revenue").expect("a test metric is a metric"),
-                    },
-                ],
-                NoteBody::parse("only a finance-granted caller should trust this number").expect("a test body is a body"),
-            )],
-            vec![Absence::new(
-                Phrase::parse("customer lifetime value").expect("a test phrase is a phrase"),
-                BTreeSet::new(),
-                NoteBody::parse("CLV is deliberately undefined here").expect("a test body is a body"),
-            )],
-            vec![Example::new(
-                NoteName::parse("finance_only_example").expect("a test note name is a name"),
-                vec![Phrase::parse("finance example").expect("a test phrase is a phrase")],
-                Query::single(
-                    finance_only_name,
-                    Grain::Month,
-                    crate::testing::june(),
-                    Vec::new(),
-                    Vec::new(),
-                ),
-                NoteBody::parse("ask exactly this").expect("a test body is a body"),
-            )],
-        ),
-    )
-    .expect("every note names a declared metric");
-    PinnedDefinitions::pin(
-        DefinitionVersion::parse("test-1").expect("a test version is a version"),
-        definitions.clone(),
-        knowledge.clone(),
-        ContributionManifest::single(
-            source(),
-            Contribution::of(MetadataCapabilities::produced(&definitions, &knowledge)),
-        ),
-    )
-    .expect("the test definitions hash")
-}
-
 /// A catalog port that hands back the bundle above.
 pub(crate) struct FixedCatalog;
 
@@ -358,7 +187,13 @@ pub(crate) struct Unreachable;
 /// `clippy.toml`'s `allow-expect-in-tests` is what permits saying that here rather than threading a
 /// `Result` through a canned answer.
 pub(crate) fn canned(rows: &RowSet) -> ResultBatches {
-    sutura_domain::warehouse::arrow::of_row_set(rows).expect("a row set's width invariant is the only failure this has")
+    sutura_domain::warehouse::arrow::of_row_set(rows)
+        .expect("a row set's width invariant is the only failure this has")
+        .with_execution(sutura_domain::warehouse::execution::Execution::DataFusion {
+            source: Some(SourceName::parse("fixture").expect("fixture source")),
+            stage: sutura_domain::warehouse::execution::PlanStage::Files,
+            logical_plan: String::from("fixture: materialize canned rows"),
+        })
 }
 
 impl SemanticCatalog for FixedCatalog {
@@ -383,6 +218,44 @@ impl SemanticCatalog for FixedCatalog {
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
         Ok(bundle())
+    }
+}
+
+/// A catalog port that hands back [`bundle_with_two_metric_owning_models`] - `describe_catalog(model:
+/// ...)`'s own narrowing test needs the excluded model to own a metric, so its absence is actually
+/// proven rather than restated.
+pub(crate) struct TwoMetricOwningModelsCatalog;
+
+impl SemanticCatalog for TwoMetricOwningModelsCatalog {
+    type Error = Unreachable;
+
+    const KIND: CatalogKind = CatalogKind::Golden;
+
+    fn capabilities() -> MetadataCapabilities {
+        MetadataCapabilities::everything()
+    }
+
+    fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
+        Ok(bundle_with_two_metric_owning_models())
+    }
+}
+
+/// A catalog port that hands back whatever [`PinnedDefinitions`] it is built with - for a test that
+/// needs its own generated fixture (e.g. [`bundle_with_many_models`]) served through a real
+/// `LocalService`, rather than one of the named fixed-bundle catalogs above.
+pub(crate) struct FixedBundleCatalog(pub(crate) PinnedDefinitions);
+
+impl SemanticCatalog for FixedBundleCatalog {
+    type Error = Unreachable;
+
+    const KIND: CatalogKind = CatalogKind::Golden;
+
+    fn capabilities() -> MetadataCapabilities {
+        MetadataCapabilities::everything()
+    }
+
+    fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
+        Ok(self.0.clone())
     }
 }
 
@@ -561,6 +434,41 @@ impl FailingSurface {
     }
 }
 
+/// `Surface::run_remote_leg`, repeated identically by every fixture in this file, so stated once.
+macro_rules! run_remote_leg_refuses_the_connection {
+    () => {
+        fn run_remote_leg(
+            &self,
+            _context: &sutura_domain::identity::RequestContext,
+            _leg: sutura_domain::plan::remote::LegWire,
+            _params: Vec<sutura_domain::warehouse::ParamValue>,
+            _deadline: Deadline,
+        ) -> Result<sutura_domain::plan::remote::RemoteLegOutcome, SurfaceFailure> {
+            Err(SurfaceFailure::Warehouse {
+                cause: Box::new(ConnectionRefused),
+            })
+        }
+    };
+}
+
+/// `Surface::run_sql`, repeated identically by [`FailingSurface`], [`RestrictedSurface`] and
+/// [`RestrictedKnowledgeSurface`] - none of the three records anything about a call, so one body
+/// for all three.
+macro_rules! run_sql_refuses_the_connection {
+    () => {
+        fn run_sql(
+            &self,
+            _context: &sutura_domain::identity::RequestContext,
+            _statement: &sutura_domain::raw::RawStatement,
+            _deadline: Deadline,
+        ) -> Result<sutura_domain::raw::RawOutcome, SurfaceFailure> {
+            Err(SurfaceFailure::Warehouse {
+                cause: Box::new(ConnectionRefused),
+            })
+        }
+    };
+}
+
 impl Surface for FailingSurface {
     fn definitions(&self) -> Arc<PinnedDefinitions> {
         Arc::clone(&self.definitions)
@@ -581,25 +489,29 @@ impl Surface for FailingSurface {
         })
     }
 
-    fn run_sql(
-        &self,
-        _context: &sutura_domain::identity::RequestContext,
-        _statement: &sutura_domain::raw::RawStatement,
-        _deadline: Deadline,
-    ) -> Result<sutura_domain::raw::RawOutcome, SurfaceFailure> {
-        Err(SurfaceFailure::Warehouse {
-            cause: Box::new(ConnectionRefused),
-        })
-    }
+    run_sql_refuses_the_connection!();
+
+    run_remote_leg_refuses_the_connection!();
 
     fn spend_headroom_bytes(&self) -> Option<u64> {
-        // This fixture carries no `SpendLedger` at all.
         None
     }
 
     fn spent_bytes_total(&self) -> Option<u64> {
-        // This fixture carries no `SpendLedger` at all.
         None
+    }
+
+    fn catalog_dials(&self, _context: &sutura_domain::identity::RequestContext) -> bool {
+        false
+    }
+
+    fn hidden_models(
+        &self,
+        _context: &sutura_domain::identity::RequestContext,
+        _pinned: &sutura_domain::pinned::PinnedDefinitions,
+        _deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<sutura_domain::visibility::HiddenModels, sutura_app::surface::SurfaceFailure> {
+        Ok(sutura_domain::visibility::HiddenModels::none())
     }
 }
 
@@ -616,8 +528,15 @@ pub(crate) struct RestrictedSurface {
 
 impl RestrictedSurface {
     pub(crate) fn new() -> Self {
+        Self::over(bundle_with_a_restricted_metric())
+    }
+
+    /// The same fixture shape over a caller-supplied bundle, for a scoping test that needs a
+    /// different audience arrangement than [`bundle_with_a_restricted_metric`]'s - a model whose
+    /// only metric is restricted, for instance.
+    pub(crate) fn over(definitions: PinnedDefinitions) -> Self {
         Self {
-            definitions: Arc::new(bundle_with_a_restricted_metric()),
+            definitions: Arc::new(definitions),
         }
     }
 }
@@ -642,25 +561,29 @@ impl Surface for RestrictedSurface {
         })
     }
 
-    fn run_sql(
-        &self,
-        _context: &sutura_domain::identity::RequestContext,
-        _statement: &sutura_domain::raw::RawStatement,
-        _deadline: Deadline,
-    ) -> Result<sutura_domain::raw::RawOutcome, SurfaceFailure> {
-        Err(SurfaceFailure::Warehouse {
-            cause: Box::new(ConnectionRefused),
-        })
-    }
+    run_sql_refuses_the_connection!();
+
+    run_remote_leg_refuses_the_connection!();
 
     fn spend_headroom_bytes(&self) -> Option<u64> {
-        // This fixture proves a caller's catalog scoping, not spend - it carries no `SpendLedger`.
         None
     }
 
     fn spent_bytes_total(&self) -> Option<u64> {
-        // This fixture proves a caller's catalog scoping, not spend - it carries no `SpendLedger`.
         None
+    }
+
+    fn catalog_dials(&self, _context: &sutura_domain::identity::RequestContext) -> bool {
+        false
+    }
+
+    fn hidden_models(
+        &self,
+        _context: &sutura_domain::identity::RequestContext,
+        _pinned: &sutura_domain::pinned::PinnedDefinitions,
+        _deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<sutura_domain::visibility::HiddenModels, sutura_app::surface::SurfaceFailure> {
+        Ok(sutura_domain::visibility::HiddenModels::none())
     }
 }
 
@@ -701,16 +624,9 @@ impl Surface for RestrictedKnowledgeSurface {
         })
     }
 
-    fn run_sql(
-        &self,
-        _context: &sutura_domain::identity::RequestContext,
-        _statement: &sutura_domain::raw::RawStatement,
-        _deadline: Deadline,
-    ) -> Result<sutura_domain::raw::RawOutcome, SurfaceFailure> {
-        Err(SurfaceFailure::Warehouse {
-            cause: Box::new(ConnectionRefused),
-        })
-    }
+    run_sql_refuses_the_connection!();
+
+    run_remote_leg_refuses_the_connection!();
 
     fn spend_headroom_bytes(&self) -> Option<u64> {
         None
@@ -720,6 +636,19 @@ impl Surface for RestrictedKnowledgeSurface {
         // This fixture carries no `SpendLedger` at all; `#993` added the trait method and this
         // metadata-visibility fixture must satisfy it like its sibling surfaces do.
         None
+    }
+
+    fn catalog_dials(&self, _context: &sutura_domain::identity::RequestContext) -> bool {
+        false
+    }
+
+    fn hidden_models(
+        &self,
+        _context: &sutura_domain::identity::RequestContext,
+        _pinned: &sutura_domain::pinned::PinnedDefinitions,
+        _deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<sutura_domain::visibility::HiddenModels, sutura_app::surface::SurfaceFailure> {
+        Ok(sutura_domain::visibility::HiddenModels::none())
     }
 }
 
@@ -796,14 +725,28 @@ impl Surface for RecordingSurface {
         })
     }
 
+    run_remote_leg_refuses_the_connection!();
+
     fn spend_headroom_bytes(&self) -> Option<u64> {
-        // This fixture carries no `SpendLedger` either - it exists to record subjects, not spend.
         None
     }
 
     fn spent_bytes_total(&self) -> Option<u64> {
         // This fixture carries no `SpendLedger` either - it exists to record subjects, not spend.
         None
+    }
+
+    fn catalog_dials(&self, _context: &sutura_domain::identity::RequestContext) -> bool {
+        false
+    }
+
+    fn hidden_models(
+        &self,
+        _context: &sutura_domain::identity::RequestContext,
+        _pinned: &sutura_domain::pinned::PinnedDefinitions,
+        _deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<sutura_domain::visibility::HiddenModels, sutura_app::surface::SurfaceFailure> {
+        Ok(sutura_domain::visibility::HiddenModels::none())
     }
 }
 
@@ -920,6 +863,8 @@ impl Surface for HoldingSurface {
         })
     }
 
+    run_remote_leg_refuses_the_connection!();
+
     fn spend_headroom_bytes(&self) -> Option<u64> {
         // The admission bound is this fixture's own concern; it carries no `SpendLedger`.
         None
@@ -928,6 +873,19 @@ impl Surface for HoldingSurface {
     fn spent_bytes_total(&self) -> Option<u64> {
         // The admission bound is this fixture's own concern; it carries no `SpendLedger`.
         None
+    }
+
+    fn catalog_dials(&self, _context: &sutura_domain::identity::RequestContext) -> bool {
+        false
+    }
+
+    fn hidden_models(
+        &self,
+        _context: &sutura_domain::identity::RequestContext,
+        _pinned: &sutura_domain::pinned::PinnedDefinitions,
+        _deadline: sutura_domain::warehouse::deadline::Deadline,
+    ) -> Result<sutura_domain::visibility::HiddenModels, sutura_app::surface::SurfaceFailure> {
+        Ok(sutura_domain::visibility::HiddenModels::none())
     }
 }
 

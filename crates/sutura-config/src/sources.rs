@@ -1,57 +1,31 @@
-//! The sources this deployment declares: one entry per data system, keyed by the alias a model names.
+//! Data-system entries keyed by the alias a model names. Catalog paths locate authored definitions;
+//! the service opens the declared source, refusing an undeclared alias before a listener binds.
 //!
-//! **Beside `catalogs[].data_dir` rather than instead of it, and the two answer different questions.**
-//! For directory-backed catalogs, `catalogs[].dir` and `catalogs[].data_dir` locate authored definitions;
-//! an `rdbms` catalog needs neither path. A `sources:` entry is a *data system*: what kind it is, where it is, which
-//! identity a query reaches it as, and which identity re-ran its anchors at boot. A model's `source:`
-//! is the key that selects one.
+//! Parsing rejects invalid names, duplicate aliases, unsupported kinds, missing or relative paths,
+//! unknown postures and contradictory declarations as [`SettingsError`](crate::SettingsError).
 //!
-//! **The service reads this tree and not `catalogs[].data_dir`**, which is the one operator-facing break
-//! worth stating at the top: a deployment that pointed the service at its files with
-//! `catalogs[].data_dir` has to declare a source instead, and one that declares none does not serve -
-//! the catalog names a source with no entry, and the composition root refuses before a listener is
-//! bound.
-//!
-//! # What is refused here, and what is refused later
-//!
-//! This module is the **parse**: an alias that is not a name, two entries whose aliases are one name,
-//! a kind this build has no adapter for, an entry with no file location, a relative path, a word that
-//! is not a posture, and a pairing of declarations that contradict each other. Every one of those is a
-//! value or a combination this type cannot hold, so it is a
-//! [`SettingsError`](crate::SettingsError) naming the key.
-//!
-//! Two checks are deliberately **not** here, and they are not here for two different reasons.
-//!
-//! - **The shared-identity acknowledgement** is a [`NotFitToServe`](crate::NotFitToServe) out of
-//!   `Settings::refusals`, because whether it is required depends on the *declared deployment mode* -
-//!   a fact about the tree as a whole rather than about this entry. A single-user deployment holds
-//!   every source under one static credential legitimately: that credential *is* the one user's.
-//! - **Whether the linked adapter can carry a per-subject credential at all** is a startup refusal in
-//!   the composition root, because it is a property of the BUILD. This crate cannot see which adapters
-//!   were linked and must not pretend to.
-//!
-//! And one is not a parse check on purpose: **whether the directory exists.** `CatalogSettings::parse`
-//! declines the same check for the reason that applies here unchanged - a directory that disappears
-//! between reading the configuration and opening the engine would make an existence check a claim that
-//! is already stale, and it would make configuration validation depend on the filesystem. A missing
-//! *file* is refused where it is discovered, at boot, by the composition root that tries to attach it.
+//! These checks belong later:
+//! - Shared-identity acknowledgement is a [`NotFitToServe`](crate::NotFitToServe) because its
+//!   requirement depends on the deployment's declared mode; a single-user credential is its user's.
+//! - Adapter credential support is checked by the composition root, which knows the linked build.
+//! - Filesystem existence is checked when the source opens. Checking it here would be stale before
+//!   use and make configuration parsing depend on the filesystem.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::security::DeploymentIdentity;
 use crate::sources::caller_identity::{CallerIdentity, CallerIdentityBlocks, InvalidDelegatingAccount};
-use crate::sources::placement::{
-    InvalidHostName, InvalidOracleServiceName, InvalidResourceName, InvalidSocketDirectory, SourcePlacement,
-};
+use crate::sources::placement::{InvalidHostName, InvalidOracleServiceName, InvalidSocketDirectory, SourcePlacement};
 use crate::sources::transport::InvalidTransport;
 use crate::sources::workload_identity::{
     InboundTokenAtPool, InvalidWorkloadIdentity, UnknownAcknowledgement, WorkloadIdentityConfig,
 };
+use sutura_domain::identity::VerifierId;
 use sutura_domain::model::{InvalidIdentifier, SourceName};
 use sutura_domain::source::{
-    AcknowledgementReason, ConflictingSourceIdentity, InvalidOperatorText, SharedIdentityDeclared, SourceIdentity, SourcePosture,
-    VerificationIdentity,
+    AcknowledgementReason, ConflictingSourceIdentity, HashBucketsDeclared, InvalidOperatorText, SharedIdentityDeclared,
+    SourceIdentity, SourcePosture, VerificationIdentity,
 };
 
 /// The domains a `domain_delegation` source runs a caller as.
@@ -62,17 +36,15 @@ pub mod billing;
 pub mod caller_identity;
 /// `sources.<alias>.caller_session`, an `oracle` source's way of opening each question's session.
 pub mod caller_session;
-/// The `clickhouse` entry's own keys, read and refused.
-///
-/// **Its own file because `cargo xtask max-lines` fails at 1000 lines rather than warning**, and
-/// this one crosses it if a fourth kind's key reading lives here. The split follows the seam the
-/// composition roots already use - one file per kind - so the arm in [`parse_placement`] stays one
-/// call and the reading stays beside the kind it is about.
+/// The `clickhouse` entry's own keys, read and refused; kept separate to stay below the line cap.
 mod clickhouse;
-/// The `cube` entry's own keys, read and refused - split out for the reason `clickhouse` is.
 mod cube;
+/// The `foundry` entry's own keys, read and refused.
+pub mod foundry;
+mod node;
 /// The `oracle` entry's own keys, read and refused - split out for the reason `clickhouse` is.
 mod oracle;
+pub mod oracle_transport;
 /// Where a source's data is, per kind, plus the two `BigQuery` resource newtypes.
 pub mod placement;
 /// How the channel to a source is secured, per source and never globally.
@@ -80,6 +52,12 @@ pub mod transport;
 /// The token-exchange setup one `impersonation-at-source` source declares.
 pub mod workload_identity;
 
+pub mod split;
+use split::{SourceSplit, SplitRefused};
+
+pub mod admission;
+/// Whether a source narrows each caller's catalog view.
+pub mod catalog_visibility;
 /// The per-entry reader - see its header for why it is its own file.
 mod entry;
 use entry::{parse_absolute, parse_delegation, parse_placement, refuse_foreign_keys, refuse_remote_plaintext, required};
@@ -92,11 +70,7 @@ use entry::{parse_absolute, parse_delegation, parse_placement, refuse_foreign_ke
 /// is a separate question, answered by that binary's features rather than here - [`Self::BigQuery`]
 /// says why the word is in the vocabulary either way.
 ///
-/// **It replaced a comparison against a hard-coded source NAME**, and that is the change worth reading
-/// rather than the enum. The composition root used to refuse any source not called `local`, on the
-/// argument that the engine has its own identity and does not borrow the catalog's. That argument was
-/// right while the catalog was the only signal - a catalog naming `production_warehouse` said nothing
-/// about what the deployment held - and it stops being right once the DEPLOYMENT declares each source:
+/// The deployment declares each source independently of its catalog:
 /// an operator who writes `sources.production_warehouse.kind: files` with a directory beside it has
 /// stated that this source is a directory of files, which is the statement the name comparison was
 /// standing in for. Under the old rule that deployment could not be served at all, and it is a
@@ -161,6 +135,14 @@ pub enum SourceKind {
     /// deployment's endpoint and the file its token is read from. The one token is the whole
     /// credential, so there is no place for a subject: `impersonation-at-source` is refused.
     Cube,
+    /// Another sutura node, which runs this source's legs of a federated answer.
+    ///
+    /// Declarable and openable behind the `node` feature. [`SourcePlacement::Node`] carries the
+    /// node's endpoint and the `delegation` each caller's token is exchanged through for that
+    /// node's audience; the entry is always `impersonation-at-source`.
+    Node,
+    /// A Foundry ontology SQL endpoint, queried over its synchronous Ontology SQL API.
+    Foundry,
 }
 
 /// The configured word did not name a kind of data system.
@@ -172,7 +154,17 @@ pub struct UnknownSourceKind {
 
 impl SourceKind {
     /// Every accepted spelling, so a message and the parser cannot disagree.
-    pub const NAMES: &'static [&'static str] = &["files", "bigquery", "postgres", "clickhouse", "oracle", "duckdb", "cube"];
+    pub const NAMES: &'static [&'static str] = &[
+        "files",
+        "bigquery",
+        "postgres",
+        "clickhouse",
+        "oracle",
+        "duckdb",
+        "cube",
+        "node",
+        "foundry",
+    ];
 
     /// Reads the configured word.
     pub fn parse(raw: impl AsRef<str>) -> Result<Self, UnknownSourceKind> {
@@ -184,6 +176,8 @@ impl SourceKind {
             "oracle" => Ok(Self::Oracle),
             "duckdb" => Ok(Self::Duckdb),
             "cube" => Ok(Self::Cube),
+            "node" => Ok(Self::Node),
+            "foundry" => Ok(Self::Foundry),
             other => Err(UnknownSourceKind {
                 found: String::from(other),
             }),
@@ -202,6 +196,8 @@ impl SourceKind {
             Self::Oracle => "oracle",
             Self::Duckdb => "duckdb",
             Self::Cube => "cube",
+            Self::Node => "node",
+            Self::Foundry => "foundry",
         }
     }
 }
@@ -216,10 +212,15 @@ impl SourceKind {
 /// `Settings::parse` is reachable from this crate's own tests without the refusal having run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfiguredSource {
+    unbounded_number: Option<sutura_domain::warehouse::schema::UnboundedNumber>,
+    admitted_by: Option<std::collections::BTreeSet<sutura_domain::identity::VerifierId>>,
     placement: SourcePlacement,
     identity: Option<SourceIdentity>,
     caller_identity: Option<CallerIdentity>,
     inbound_token_at_pool: Option<InboundTokenAtPool>,
+    hash_buckets: Option<HashBucketsDeclared>,
+    split: Option<SourceSplit>,
+    catalog_visibility: Option<catalog_visibility::CatalogVisibility>,
     caller_session: caller_session::CallerSession,
 }
 
@@ -232,6 +233,32 @@ impl ConfiguredSource {
     #[must_use]
     pub const fn caller_session(&self) -> caller_session::CallerSession {
         self.caller_session
+    }
+
+    #[must_use]
+    pub const fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
+        self.unbounded_number
+    }
+
+    /// Resolved names. `None` admits deployment-local contexts only; an empty set admits nobody.
+    #[must_use]
+    pub const fn admitted_by(&self) -> Option<&BTreeSet<VerifierId>> {
+        self.admitted_by.as_ref()
+    }
+
+    /// The operator's witness for reading this source's lookup leg in hash buckets, written as
+    /// `hash_buckets_acknowledged_because` on a `clickhouse` entry and refused on every other kind.
+    #[inline]
+    #[must_use]
+    pub const fn hash_buckets(&self) -> Option<&HashBucketsDeclared> {
+        self.hash_buckets.as_ref()
+    }
+
+    /// How this source's lookup legs may be split, where it declared `split` - see [`SourceSplit`].
+    #[inline]
+    #[must_use]
+    pub const fn split(&self) -> Option<SourceSplit> {
+        self.split
     }
 
     /// Whether this source acknowledged presenting its caller's inbound token to the pool with no
@@ -297,7 +324,13 @@ impl ConfiguredSource {
     pub const fn workload_identity(&self) -> Option<&WorkloadIdentityConfig> {
         match self.caller_identity {
             Some(CallerIdentity::WorkloadIdentity(ref config)) => Some(config),
-            Some(CallerIdentity::GoogleLogin(_) | CallerIdentity::DomainDelegation(_)) | None => None,
+            Some(
+                CallerIdentity::GoogleLogin(_)
+                | CallerIdentity::FoundryLogin(_)
+                | CallerIdentity::DomainDelegation(_)
+                | CallerIdentity::CallerGoogleToken(_),
+            )
+            | None => None,
         }
     }
 }
@@ -321,6 +354,19 @@ pub struct UnknownPosture {
 /// convenience, and nothing needs to clone a startup refusal.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidSourceRegistry {
+    #[error("`sources.{alias}.caller_google_token.acknowledged_because` must state the opt-in reason")]
+    CallerGoogleTokenReason {
+        alias: SourceName,
+        #[source]
+        cause: InvalidOperatorText,
+    },
+    /// An Oracle-only transport or password declaration was refused.
+    #[error("`sources.{alias}`: {cause}")]
+    OracleTransport {
+        alias: SourceName,
+        #[source]
+        cause: oracle_transport::NoOracleChannel,
+    },
     /// The key is not a name a model could write in its `source:` field.
     #[error("`sources.{written}` is not a source name")]
     Alias {
@@ -458,14 +504,8 @@ pub enum InvalidSourceRegistry {
         kind: SourceKind,
         key: &'static str,
     },
-    /// A declared cloud resource name is not usable.
-    #[error("`sources.{alias}.{key}` is not a usable name")]
-    ResourceName {
-        alias: SourceName,
-        key: &'static str,
-        #[source]
-        cause: InvalidResourceName,
-    },
+    #[error("`sources.{alias}.unbounded_number` must be utf8, got {value}")]
+    UnboundedNumber { alias: SourceName, value: String },
     /// A declared Oracle `service_name` the driver would not read as written.
     #[error("`sources.{alias}.service_name` is not a usable Oracle service name")]
     OracleServiceName {
@@ -506,16 +546,16 @@ pub enum InvalidSourceRegistry {
     /// **Corrected: `audience` is load-bearing again.** A round of this record said it "is read by
     /// no transport in this build", which was true while the shipped mechanism was a principal
     /// switch on the deployment's own credentials - and stopped being true when workload-identity
-    /// federation replaced it. The pool's own exchange needs the audience, and Google's library
-    /// refuses an empty one outright.
+    /// federation replaced it. The pool's own exchange needs the audience.
     ///
     /// Of the keys in the block, `audience` is read. There is no `impersonate` key: the federated
     /// token is the caller's own pool principal, and the data system's grants on it decide what the
-    /// caller may read. There is no `scope` key either: the credential document has no `scopes`
-    /// member, so one would reach nothing.
+    /// caller may read. There is no `scope` key either: the exchange asks for the `BigQuery`
+    /// client's own scope, so one would reach nothing.
     #[error(
         "`sources.{alias}` is `impersonation-at-source` and declares no caller-identity block - write \
-         `workload_identity`, or on a `bigquery` source `google_login` or `domain_delegation`"
+         `workload_identity`, or on a `bigquery` source `google_login` or `domain_delegation`, or on a \
+         `foundry` source `foundry_login`"
     )]
     NoCallerIdentityMode { alias: SourceName },
     /// More than one caller-identity block on one source: a source runs its callers one way.
@@ -525,10 +565,19 @@ pub enum InvalidSourceRegistry {
         first: &'static str,
         second: &'static str,
     },
-    /// A `google_login` or `domain_delegation` block on a source that is not `bigquery`, which
-    /// nothing would read.
-    #[error("`sources.{alias}.{block}` is read only on a `bigquery` source - remove the block")]
+    /// A caller-identity block on a kind that does not read it: `google_login`, `caller_google_token`
+    /// or `domain_delegation` off `bigquery`, `foundry_login` off `foundry`, or `workload_identity`
+    /// on `foundry`.
+    #[error("`sources.{alias}.{block}` {}", caller_identity::read_only_on(.block))]
     IdentityModeNotForKind { alias: SourceName, block: &'static str },
+    /// A `foundry` source's own identity keys do not agree with its posture - see
+    /// [`foundry::InvalidFoundrySource`].
+    #[error("`sources.{alias}` declares a Foundry identity this source cannot use")]
+    Foundry {
+        alias: SourceName,
+        #[source]
+        cause: foundry::InvalidFoundrySource,
+    },
     /// The declared `domain_delegation` block is not usable.
     #[error("`sources.{alias}.domain_delegation.delegating_account` is not usable")]
     DomainDelegation {
@@ -566,9 +615,6 @@ pub enum InvalidSourceRegistry {
         #[source]
         cause: crate::sources::placement::InvalidDelegation,
     },
-    /// A `cube` source's `endpoint` carries an `@`.
-    #[error("`sources.{alias}.endpoint` carries an `@` - credentials in the URL are refused, declare token_file")]
-    CubeEndpointCredentials { alias: SourceName },
     /// The removed `subjects` allow-list: sutura keeps no list of callers, so a configuration still
     /// declaring one is refused rather than read as if it still narrowed who is served.
     #[error(
@@ -592,6 +638,9 @@ pub enum InvalidSourceRegistry {
         #[source]
         cause: caller_session::InvalidCallerSession,
     },
+    /// A written `split` is not usable on this entry.
+    #[error("`sources.{alias}.split` is not usable: {cause}")]
+    Split { alias: SourceName, cause: SplitRefused },
     /// A written `inbound_token_at_pool` is not the one acknowledgement it accepts.
     #[error("`sources.{alias}.inbound_token_at_pool` is not usable: {cause}")]
     InboundTokenAtPool {
@@ -599,6 +648,13 @@ pub enum InvalidSourceRegistry {
         #[source]
         cause: UnknownAcknowledgement,
     },
+    /// `hash_buckets_acknowledged_because` is written beside a `delegation`: a hash bucket of a
+    /// delegated source is not read with the caller's token, so it would not run as that caller.
+    #[error(
+        "`sources.{alias}` declares `hash_buckets_acknowledged_because` and a `delegation`: a hash \
+         bucket of a delegated source is not read with the caller's token - remove one of the two"
+    )]
+    HashBucketsBesideDelegation { alias: SourceName },
     /// The declared workload-identity value is not usable.
     #[error("`sources.{alias}.workload_identity` is not usable")]
     WorkloadIdentity {
@@ -632,12 +688,11 @@ pub enum InvalidSourceRegistry {
          `transport_mode: mutual` with a `client_certificate`/`client_key` pair"
     )]
     RemoteWithoutTls { alias: SourceName, host: String },
-    /// An `oracle` source declared `plaintext`, on any host, in a build with the `oracle` feature:
-    /// its driver's channel is verified TLS only.
+    /// A linked Oracle source declared plaintext; verified TLS or acknowledged native encryption is required.
     #[error(
         "`sources.{alias}` is `kind: oracle` and `sources.{alias}.transport_mode` is `plaintext` - an Oracle \
-         source is read over verified TLS only. Write `transport_mode: verified` with `transport_anchors` \
-         naming a PEM bundle"
+         source requires verified TLS or acknowledged native encryption. Write `transport_mode: verified` with \
+         `transport_anchors`, or `native-encryption` with `native_encryption_acknowledged_because`"
     )]
     OraclePlaintext { alias: SourceName },
     /// A `verified` or `mutual` transport declared on a `unix_socket` dial.
@@ -666,63 +721,40 @@ pub enum InvalidSourceRegistry {
     },
 }
 
-/// Every source this deployment declares, keyed by the alias a model's `source:` names.
+/// Declared sources, keyed by the alias a model names.
 ///
-/// A newtype over the map rather than the map, so [`Self::parse_billed`] is the only way one
-/// comes into existence and the duplicate-alias refusal cannot be skipped by building the map
-/// directly.
-///
-/// **May be empty, and that is not a refusal here.** A deployment configuring no source is one that
-/// has not said where its data is; what refuses it is the composition root, which finds the catalog
-/// naming a source with no declaration and stops before a listener is bound. Refusing an empty tree in
-/// this crate would mean `Settings::load` on the embedded defaults could not produce a `Settings` at
-/// all, and the defaults are what the `prompt` command and every settings test read.
+/// The private map keeps duplicate-alias checks in the parser. An empty registry is valid;
+/// the composition root refuses a catalog naming an undeclared source before binding a listener.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceRegistry {
     by_alias: BTreeMap<SourceName, ConfiguredSource>,
+    google_endpoints: crate::google_endpoints::GoogleEndpoints,
 }
 
-/// One entry as it was read, before anything is parsed.
-///
-/// `pub(crate)`, with `pub(crate)` fields, for the reason `crate::raw`'s shapes are private: it is the
-/// *unparsed* form, so a public one would be a second door into [`SourceRegistry`] that skips nothing
-/// and proves nothing. That makes [`SourceRegistry::parse_billed`] crate-visible too - `Settings::parse` is
-/// the only caller, which is what makes the refusals unskippable.
-#[derive(Debug, Clone)]
-pub(crate) struct RawSourceEntry<'raw> {
-    /// The key, exactly as written, so a refusal can quote what the operator typed.
-    pub(crate) written: &'raw str,
-    pub(crate) kind: &'raw str,
-    pub(crate) data_dir: Option<&'raw str>,
-    pub(crate) billing_project: Option<&'raw str>,
-    pub(crate) dataset: Option<&'raw str>,
-    pub(crate) max_bytes_billed: Option<u64>,
-    pub(crate) posture: &'raw str,
-    pub(crate) acknowledged_because: Option<&'raw str>,
-    pub(crate) verification_identity: Option<&'raw str>,
-    pub(crate) workload_identity: Option<crate::raw::RawWorkloadIdentity>,
-    /// Whether the removed `impersonate` key is written - see [`InvalidSourceRegistry::ImpersonateRemoved`].
-    pub(crate) impersonate: bool,
-    /// Whether the removed `subjects` key is written - see [`InvalidSourceRegistry::SubjectsRemoved`].
-    pub(crate) subjects: bool,
-    pub(crate) delegation: Option<&'raw [crate::raw::RawDelegation]>,
-    pub(crate) host: Option<&'raw str>,
-    pub(crate) unix_socket: Option<&'raw str>,
-    pub(crate) port: Option<u16>,
-    pub(crate) database: Option<&'raw str>,
-    pub(crate) service_name: Option<&'raw str>,
-    pub(crate) endpoint: Option<&'raw str>,
-    pub(crate) token_file: Option<&'raw str>,
-    pub(crate) database_file: Option<&'raw str>,
-    pub(crate) user: Option<&'raw str>,
-    pub(crate) password_file: Option<&'raw str>,
-    pub(crate) transport_mode: Option<&'raw str>,
-    pub(crate) transport_anchors: Option<&'raw str>,
-    pub(crate) client_certificate: Option<&'raw str>,
-    pub(crate) client_key: Option<&'raw str>,
-}
+mod raw;
+pub(crate) use raw::RawSourceEntry;
 
 impl SourceRegistry {
+    pub(crate) fn with_google_endpoints(mut self, endpoints: crate::google_endpoints::GoogleEndpoints) -> Self {
+        self.google_endpoints = endpoints;
+        self
+    }
+
+    /// Process-wide destinations travel with the registry to every source opener, including reading workers.
+    #[must_use]
+    pub const fn google_endpoints(&self) -> &crate::google_endpoints::GoogleEndpoints {
+        &self.google_endpoints
+    }
+
+    pub(crate) fn declare_admitted_by(
+        &mut self,
+        written: &str,
+        raw: Option<&[String]>,
+        inbound: &[crate::inbound::InboundVerifier],
+    ) -> Result<(), admission::InvalidSourceAdmission> {
+        admission::declare_admitted_by(self, written, raw, inbound)
+    }
+
     /// Records the `inbound_token_at_pool` written on the entry `written`, after the entry itself
     /// parsed; whether it applies is `Settings::refusals`' combination check.
     pub(crate) fn acknowledge_inbound_token_at_pool(&mut self, written: &str, value: &str) -> Result<(), InvalidSourceRegistry> {
@@ -738,6 +770,16 @@ impl SourceRegistry {
             source.inbound_token_at_pool = Some(acknowledged);
         }
         Ok(())
+    }
+
+    /// Records the `hash_buckets_acknowledged_because` written on the entry `written`, after the
+    /// entry itself parsed.
+    ///
+    /// # Errors
+    ///
+    /// The key on a delegated or non-`clickhouse` entry, and a reason that is not usable text.
+    pub(crate) fn acknowledge_hash_buckets(&mut self, written: &str, value: &str) -> Result<(), InvalidSourceRegistry> {
+        clickhouse::acknowledge_hash_buckets(self, written, value)
     }
 
     /// Reads the whole `sources:` tree.
@@ -789,7 +831,10 @@ impl SourceRegistry {
             let configured = parse_entry(&alias, entry, blocks, billing.get(entry.written).copied(), mode)?;
             drop(by_alias.insert(alias, configured));
         }
-        Ok(Self { by_alias })
+        Ok(Self {
+            by_alias,
+            google_endpoints: crate::google_endpoints::GoogleEndpoints::default(),
+        })
     }
 
     /// [`Self::parse_declared`] with no `google_login` or `domain_delegation` block on any entry.
@@ -913,48 +958,20 @@ fn parse_entry(
         blocks,
     )?;
     Ok(ConfiguredSource {
+        unbounded_number: None,
+        admitted_by: None,
         placement,
         identity,
         caller_identity,
         inbound_token_at_pool: None,
         caller_session: caller_session::CallerSession::OwnLogin,
+        hash_buckets: None,
+        split: None,
+        catalog_visibility: None,
     })
-}
-
-/// Reads a `workload_identity` block and its delegation hops.
-fn parse_workload_identity(
-    alias: &SourceName,
-    raw: &crate::raw::RawWorkloadIdentity,
-) -> Result<WorkloadIdentityConfig, InvalidSourceRegistry> {
-    let config = WorkloadIdentityConfig::parse_with_expectations(
-        &raw.audience,
-        raw.expected_issuer.as_deref(),
-        raw.expected_audience.as_deref(),
-    )
-    .map_err(|cause| InvalidSourceRegistry::WorkloadIdentity {
-        alias: alias.clone(),
-        cause,
-    })?;
-    let hops = match raw.delegation.as_deref() {
-        None => Vec::new(),
-        Some([]) => {
-            return Err(InvalidSourceRegistry::WorkloadIdentity {
-                alias: alias.clone(),
-                cause: InvalidWorkloadIdentity::Empty {
-                    what: "`delegation` list",
-                },
-            });
-        }
-        Some(declared) => declared
-            .iter()
-            .enumerate()
-            .map(|(position, hop)| {
-                workload_identity::DelegationDeclared::of(alias, hop, "workload_identity.delegation", position)
-            })
-            .collect::<Result<_, _>>()?,
-    };
-    Ok(config.with_delegation(hops))
 }
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod type_mapping;

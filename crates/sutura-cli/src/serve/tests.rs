@@ -86,6 +86,8 @@ fn files(opened: Result<OpenedSources, String>) -> Opened {
         Ok(OpenedSources::Duckdb(_)) => panic!("expected the file engine, got the DuckDB arm"),
         #[cfg(feature = "cube")]
         Ok(OpenedSources::Cube(_)) => panic!("expected the file engine, got the Cube arm"),
+        #[cfg(feature = "foundry")]
+        Ok(OpenedSources::Foundry(_)) => panic!("expected the file engine, got the Foundry arm"),
         Ok(OpenedSources::Mixed(_)) => panic!("expected the file engine, got the Mixed arm"),
         Err(message) => panic!("{message}"),
     }
@@ -107,13 +109,11 @@ pub(super) fn registry(entries: &str) -> sutura_config::SourceRegistry {
 
 /// [`registry`] on a deployment that verifies callers `direct`ly, which a declared `delegation`
 /// needs.
-#[cfg(any(feature = "clickhouse", feature = "oracle", feature = "cube"))]
 pub(super) fn direct_registry(entries: &str) -> sutura_config::SourceRegistry {
     direct_settings(entries).sources().clone()
 }
 
 /// The settings [`direct_registry`] reads its registry from, for a cell that serves them.
-#[cfg(any(feature = "clickhouse", feature = "oracle", feature = "cube"))]
 pub(super) fn direct_settings(entries: &str) -> sutura_config::Settings {
     settings_under(
         "  inbound:\n    mode: \"direct\"\n    resource: \"https://sutura.example.com\"\n    \
@@ -153,8 +153,8 @@ pub(super) fn entry(alias: &str, posture: &str, extra: &str) -> String {
 
 /// The `workload_identity` block an `impersonation-at-source` source must now declare.
 ///
-/// Issue 87 made the declaration required (the ADBC transport's credential document names the
-/// pool a subject's assertion federates against, and that pool is this key), and these fixtures
+/// Issue 87 made the declaration required (the ADBC transport exchanges a subject's assertion at
+/// the pool this key names), and these fixtures
 /// thread it through so the test reaches the refusal it is actually about rather than stopping at
 /// the settings tree.
 pub(super) fn wif() -> &'static str {
@@ -410,6 +410,16 @@ mod postgres;
 #[cfg(not(feature = "agent"))]
 mod agent;
 
+mod entropy;
+
+#[cfg(not(feature = "flight"))]
+mod flight;
+
+#[cfg(not(feature = "sql"))]
+mod run_sql_federation;
+
+mod nodes;
+
 // The `bigquery`-kind cells: the settings-tree refusal, the no-adapter refusal, and (on a build that
 // linked it) the credential/ceiling/anchor/boot-line cells. Moved out as a pure relocation to keep
 // this file under the 1000-line cap.
@@ -424,9 +434,20 @@ mod bigquery;
 #[cfg(all(feature = "agent", feature = "bigquery"))]
 mod agent_identity;
 
+#[cfg(all(feature = "agent", feature = "flight"))]
+mod caller_rate;
+
 // The delegation exchange behind the served HTTP surface and the real leg-1 gate (#1230).
 #[cfg(feature = "bigquery")]
-mod delegation_served;
+pub(in crate::serve) mod delegation_served;
+
+// A `foundry_login` source behind the same router: each caller's own brokered Foundry token.
+#[cfg(all(feature = "foundry", feature = "bigquery"))]
+mod foundry_login;
+
+// `catalog_visibility: per-caller` on that source: each caller's catalog narrowed by their own token.
+#[cfg(all(feature = "foundry", feature = "bigquery"))]
+mod foundry_visibility;
 
 #[test]
 #[cfg(feature = "bigquery")]
@@ -774,39 +795,6 @@ fn a_declared_openmetadata_catalog_build_without_the_feature_is_refused_naming_i
 // `a_declared_catalog_kind_this_build_cannot_open_is_a_boot_refusal_naming_it` above (now
 // `cfg(not(feature = "datahub"))`) asserts the new, opposite rule for a build without the feature.
 
-#[test]
-fn catalogs_of_more_than_one_kind_in_one_deployment_are_refused() {
-    // `sutura_app::Surface::start_composed` is generic in ONE catalog type per call, and
-    // `SemanticCatalog::KIND`/`capabilities()` are per-TYPE associated items with no instance to
-    // dispatch on - `crate::catalog`'s module header explains why that rules out a single enum
-    // faithfully wrapping both a markdown and a datahub catalog. So a deployment naming both kinds
-    // is refused here, by name, rather than silently opening only one of them.
-    use sutura_config::{CatalogKind, CatalogSettings, Catalogs};
-    use sutura_domain::model::SourceName;
-    use sutura_domain::pinned::DefinitionVersion;
-    let version = DefinitionVersion::parse("test-1").expect("a test version is a version");
-    let markdown = CatalogSettings::parse(
-        SourceName::parse("prose").expect("a test name is a name"),
-        CatalogKind::Markdown,
-        PathBuf::from("/nowhere/catalog"),
-        PathBuf::from("/nowhere/data"),
-        version.clone(),
-    )
-    .expect("a directory and a version are a settings");
-    let datahub = CatalogSettings::parse(
-        SourceName::parse("metrics").expect("a test name is a name"),
-        CatalogKind::Datahub,
-        PathBuf::from("/nowhere/catalog"),
-        PathBuf::from("/nowhere/data"),
-        version,
-    )
-    .expect("a directory and a version are a settings");
-    let catalogs = Catalogs::parse(vec![markdown, datahub]).expect("two distinctly-named catalogs are a registry");
-    let err = crate::catalog::open_catalog(&catalogs, None).expect_err("a mix of catalog kinds is refused");
-    assert!(err.contains("markdown"), "{err}");
-    assert!(err.contains("datahub"), "{err}");
-}
-
 #[cfg(feature = "datahub")]
 mod datahub_served;
 
@@ -913,4 +901,66 @@ fn a_key_set_url_is_fetched_over_the_declared_outbound_anchors() {
     );
     let gate = super::inbound_gate(&settings);
     assert!(gate.as_ref().is_ok_and(Option::is_some), "{:?}", gate.err());
+}
+
+#[cfg(feature = "postgres")]
+fn result_limit_warehouse() -> super::kind::AnyWarehouse {
+    use super::kind::AnyWarehouse;
+    use sutura_domain::identity::Secret;
+    use sutura_domain::model::SourceName;
+    use sutura_exec_postgres::adbc::{AdbcPostgres, Channel, Conninfo, PostgresDriver};
+    use sutura_exec_postgres::connection::ConnectionTarget;
+
+    let source = SourceName::parse("fixture").expect("fixture source");
+    let posture = sutura_domain::source::SourcePosture::SharedServiceUser {
+        declared: sutura_domain::source::SharedIdentityDeclared::of(
+            sutura_domain::source::AcknowledgementReason::parse("fixture shared source").expect("fixture reason"),
+        ),
+    };
+    let conninfo = Conninfo::new(
+        &source,
+        ConnectionTarget::Host("127.0.0.1"),
+        1,
+        "fixture",
+        "fixture",
+        &Secret::new("unused"),
+        Channel::Plaintext,
+    )
+    .expect("fixture connection");
+    let driver = PostgresDriver::parse("/nonexistent/libadbc_driver_postgresql.so").expect("absolute fixture path");
+    AnyWarehouse::Postgres(Box::new(
+        AdbcPostgres::new(
+            source,
+            posture,
+            driver,
+            conninfo,
+            crate::sources::working_set(one_worker()).result_budget(),
+        )
+        .expect("adapter builds"),
+    ))
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn the_composed_warehouse_preserves_known_source_rows_and_materialization_bytes() {
+    use super::kind::AnyWarehouseError;
+    use sutura_domain::query::ResultBound;
+    use sutura_domain::warehouse::{UnannouncedBatch, Warehouse as _};
+    use sutura_exec_postgres::adbc::AdbcError;
+
+    let warehouse = result_limit_warehouse();
+    for (cause, expected) in [
+        (
+            UnannouncedBatch::OverBound { most: 17 },
+            serde_json::json!({"SourceRows": {"limit": 17}}),
+        ),
+        (
+            UnannouncedBatch::OverBudget { most_bytes: 31 },
+            serde_json::json!({"Materialization": {"limit_bytes": 31}}),
+        ),
+    ] {
+        let error = AnyWarehouseError::Postgres(AdbcError::Unannounced(cause).into());
+        let bound = warehouse.result_limit(&error).map(ResultBound::from).expect("a known limit");
+        assert_eq!(serde_json::to_value(bound).expect("bound serializes"), expected);
+    }
 }

@@ -39,7 +39,7 @@
 
 use arrow_array::cast::AsArray as _;
 use arrow_array::{Array, RecordBatch};
-use arrow_schema::{DataType, SchemaRef};
+use arrow_schema::{DataType, SchemaRef, TimeUnit};
 
 use crate::calendar::Date;
 use crate::warehouse::cell::{Real, Value};
@@ -57,6 +57,7 @@ pub struct ResultBatches {
     schema: SchemaRef,
     batches: Vec<RecordBatch>,
     rows: usize,
+    executions: Vec<super::execution::Execution>,
 }
 
 /// Why a result stream was refused, before any value in it was read.
@@ -94,6 +95,18 @@ pub enum UnannouncedBatch {
     /// observation about one caller's data.
     #[error("a result would cost more than the {most_bytes}-byte materialisation budget to hold")]
     OverBudget { most_bytes: usize },
+}
+
+impl UnannouncedBatch {
+    /// Classifies an accumulator whose row bound is a source-stream limit.
+    #[must_use]
+    pub const fn result_limit(&self) -> Option<super::ResultLimit> {
+        match *self {
+            Self::OverBound { most } => Some(super::ResultLimit::StreamRows { limit: most }),
+            Self::OverBudget { most_bytes } => Some(super::ResultLimit::MaterializationBytes { limit_bytes: most_bytes }),
+            Self::Width { .. } | Self::Mislabelled { .. } => None,
+        }
+    }
 }
 
 /// Why an Arrow array could not become a domain value.
@@ -301,11 +314,45 @@ impl Accumulating {
             schema: self.announced,
             batches: self.batches,
             rows: self.rows,
+            executions: Vec::new(),
         }
     }
 }
 
 impl ResultBatches {
+    /// Attaches facts from the same execution that produced these batches.
+    #[must_use]
+    pub fn with_execution(mut self, execution: super::execution::Execution) -> Self {
+        self.executions.push(execution);
+        self
+    }
+
+    /// Appends owned submissions, preserving their input order and multiplicity.
+    #[must_use]
+    pub fn with_executions(mut self, executions: Vec<super::execution::Execution>) -> Self {
+        self.executions.extend(executions);
+        self
+    }
+
+    /// Prepends earlier submissions, moving this result's existing records after them.
+    #[must_use]
+    pub fn with_prior_executions(mut self, mut executions: Vec<super::execution::Execution>) -> Self {
+        executions.extend(self.take_executions());
+        self.executions = executions;
+        self
+    }
+
+    /// Whether this result reports at least one actual submission, even with zero rows.
+    #[must_use]
+    pub const fn has_executions(&self) -> bool {
+        !self.executions.is_empty()
+    }
+
+    /// Takes the request's execution facts before the presentation edge decodes the batches.
+    pub fn take_executions(&mut self) -> Vec<super::execution::Execution> {
+        core::mem::take(&mut self.executions)
+    }
+
     /// A result with no rows, under a schema - what an adapter answers for an empty stream.
     ///
     /// The budget is the smallest one that exists and nothing is charged against it: no batch is
@@ -328,6 +375,20 @@ impl ResultBatches {
     #[must_use]
     pub fn batches(&self) -> &[RecordBatch] {
         &self.batches
+    }
+
+    /// The batches, owned - for a transport that streams them on.
+    #[inline]
+    #[must_use]
+    pub fn into_batches(self) -> Vec<RecordBatch> {
+        self.batches
+    }
+
+    /// What [`Accumulating::push`] charges for these batches: the figure a [`ResultBudget`] is
+    /// compared with, summed over the batches held.
+    #[must_use]
+    pub fn materialised_bytes(&self) -> usize {
+        self.batches.iter().map(materialised).fold(0, usize::saturating_add)
     }
 
     /// How many rows the stream delivered.
@@ -362,8 +423,8 @@ impl ResultBatches {
         // result, and whether this workspace maps a type depended on what the data happened to be.
         // `sutura-exec-bigquery`'s own decoder had this pass and the engine did not; it is here now,
         // so **every adapter that hands its Arrow batches on** gets it - the engine, `BigQuery` and
-        // the two ADBC adapters, `sutura-exec-duckdb` and `sutura-exec-postgres`, all of which
-        // decode through this function.
+        // the other ADBC adapters, `sutura-exec-clickhouse`, `sutura-exec-duckdb` and
+        // `sutura-exec-postgres`, all of which decode through this function.
         //
         // **NOT every adapter, which is what this comment used to claim.** A row-speaking adapter
         // decodes its own driver's vocabulary and builds Arrow from the rows it read, so the hole
@@ -373,9 +434,7 @@ impl ResultBatches {
         //   * `sutura-exec-oracle`'s `cell` dispatches on the column's declared type, so the
         //     all-null half is closed and the ZERO-ROW half is not: no rows means `cell` is never
         //     called, `of_rows` types every column of a zero-row result as `Int64`, and an unmapped
-        //     column passes as a successful empty result exactly as it used to here;
-        //   * `sutura-exec-clickhouse` is the other row-speaking adapter, and this paragraph does
-        //     not measure it.
+        //     column passes as a successful empty result exactly as it used to here.
         for (label, field) in columns.iter().zip(self.schema.fields()) {
             mapped(label, field.data_type())?;
         }
@@ -410,6 +469,9 @@ impl ResultBatches {
 /// `every_mapped_type_passes_the_schema_pass_and_float32_does_not` is what holds the two together,
 /// and it reads the mapping table rather than a list of its own.
 fn mapped(label: &str, kind: &DataType) -> Result<(), UnreadableCell> {
+    if matches!(kind, DataType::Timestamp(TimeUnit::Microsecond, Some(zone)) if zone.as_ref() == "UTC") {
+        return Ok(());
+    }
     match *kind {
         DataType::Int8
         | DataType::Int16
@@ -459,6 +521,18 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
         return Ok(Value::Null);
     }
     match *array.data_type() {
+        // UTC microseconds are the zoned Oracle mapping; other zones and units remain refused.
+        DataType::Timestamp(TimeUnit::Microsecond, ref zone) if zone.as_deref() == Some("UTC") => array
+            .as_primitive::<arrow_array::types::TimestampMicrosecondType>()
+            .value_as_datetime(row)
+            .map(|instant| {
+                let text = instant.format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+                Value::Text(format!("{}Z", text.trim_end_matches('0').trim_end_matches('.')))
+            })
+            .ok_or_else(|| UnreadableCell::UnsupportedType {
+                column: String::from(label),
+                arrow_type: String::from("UTC timestamp outside the supported calendar range"),
+            }),
         DataType::Int64 => Ok(Value::Integer(
             array.as_primitive::<arrow_array::types::Int64Type>().value(row),
         )),
@@ -517,10 +591,8 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
         // to another adapter's `1`.
         DataType::Boolean => Ok(Value::Integer(i64::from(array.as_boolean().value(row)))),
         DataType::Decimal128(_, 0) => {
-            let text = array
-                .as_primitive::<arrow_array::types::Decimal128Type>()
-                .value_as_string(row);
-            Ok(text.parse::<i64>().map_or_else(|_| Value::Text(text), Value::Integer))
+            let array = array.as_primitive::<arrow_array::types::Decimal128Type>();
+            Ok(i64::try_from(array.value(row)).map_or_else(|_| Value::Text(array.value_as_string(row)), Value::Integer))
         }
         DataType::Decimal128(..) => Ok(Value::Text(
             array
@@ -528,10 +600,12 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
                 .value_as_string(row),
         )),
         DataType::Decimal256(_, 0) => {
-            let text = array
-                .as_primitive::<arrow_array::types::Decimal256Type>()
-                .value_as_string(row);
-            Ok(text.parse::<i64>().map_or_else(|_| Value::Text(text), Value::Integer))
+            let array = array.as_primitive::<arrow_array::types::Decimal256Type>();
+            Ok(array
+                .value(row)
+                .to_i128()
+                .and_then(|whole| i64::try_from(whole).ok())
+                .map_or_else(|| Value::Text(array.value_as_string(row)), Value::Integer))
         }
         DataType::Decimal256(..) => Ok(Value::Text(
             array
@@ -580,40 +654,60 @@ fn cell(label: &str, array: &dyn Array, row: usize) -> Result<Value, UnreadableC
 /// its leading zero, and text a source declared as text is not a number this may decide about.
 #[must_use]
 pub fn arrow_column(values: &[Value]) -> (DataType, arrow_array::ArrayRef) {
+    column_of(values.iter())
+}
+
+/// [`arrow_column`] over cells read in place, so a caller holding rows builds a column without first
+/// copying it. The iterator is walked once per candidate type, which is why it must be `Clone`.
+fn column_of<'a, I>(values: I) -> (DataType, arrow_array::ArrayRef)
+where
+    I: Iterator<Item = &'a Value> + Clone,
+{
+    use std::fmt::Write as _;
     use std::sync::Arc;
 
-    let present = || values.iter().filter(|value| !matches!(**value, Value::Null));
+    let present = || values.clone().filter(|value| !matches!(**value, Value::Null));
     if present().all(|value| matches!(*value, Value::Integer(_))) {
-        let integers: Vec<Option<i64>> = values
-            .iter()
+        let integers: arrow_array::Int64Array = values
             .map(|value| match *value {
                 Value::Integer(number) => Some(number),
                 _ => None,
             })
             .collect();
-        return (DataType::Int64, Arc::new(arrow_array::Int64Array::from(integers)));
+        return (DataType::Int64, Arc::new(integers));
     }
     if present().all(|value| matches!(*value, Value::Real(_))) {
-        let reals: Vec<Option<f64>> = values
-            .iter()
+        let reals: arrow_array::Float64Array = values
             .map(|value| match *value {
                 Value::Real(number) => Some(number.get()),
                 _ => None,
             })
             .collect();
-        return (DataType::Float64, Arc::new(arrow_array::Float64Array::from(reals)));
+        return (DataType::Float64, Arc::new(reals));
     }
-    if let Some(exact) = exact_integers(values) {
+    if let Some(exact) = exact_integers(values.clone()) {
         return exact;
     }
-    let texts: Vec<Option<String>> = values
-        .iter()
-        .map(|value| match *value {
-            Value::Null => None,
-            ref other => Some(other.render()),
-        })
-        .collect();
-    (DataType::Utf8, Arc::new(arrow_array::StringArray::from(texts)))
+    let (cells, _) = values.size_hint();
+    let bytes = present().map(Value::rendered_len).sum();
+    let mut texts = arrow_array::builder::StringBuilder::with_capacity(cells, bytes);
+    for value in values {
+        match *value {
+            Value::Null => texts.append_null(),
+            Value::Text(ref text) => texts.append_value(text),
+            Value::Integer(_) | Value::Real(_) => {
+                // The builder's `fmt::Write` takes the text in place, and an empty value closes the
+                // cell. It never refuses a write, and `Real`'s `Display` adds no failure of its own.
+                let _written = match *value {
+                    Value::Integer(number) => write!(texts, "{number}"),
+                    Value::Real(number) => write!(texts, "{number}"),
+                    Value::Null | Value::Text(_) => Ok(()),
+                };
+                texts.append_value("");
+            }
+        }
+    }
+    (DataType::Utf8, Arc::new(texts.finish()))
 }
 
 /// How wide an exact integral column is declared, which is the widest `Decimal128` Arrow has.
@@ -630,27 +724,28 @@ const EXACT_PRECISION: u8 = 38;
 /// unreachable: `arrow` rejects only a precision past 38 or a scale past the precision. Answered as
 /// `None` rather than unwrapped because this workspace allows neither `unwrap` nor `expect` here,
 /// and the fallback is the behaviour this arm replaced rather than a new one.
-fn exact_integers(values: &[Value]) -> Option<(DataType, arrow_array::ArrayRef)> {
+fn exact_integers<'a, I>(values: I) -> Option<(DataType, arrow_array::ArrayRef)>
+where
+    I: Iterator<Item = &'a Value> + Clone,
+{
     use std::sync::Arc;
 
-    let present = || values.iter().filter(|value| !matches!(**value, Value::Null));
     // At least one real `Integer`: an all-TEXT column is never promoted. See `arrow_column`.
-    if !present().any(|value| matches!(*value, Value::Integer(_))) {
+    if !values.clone().any(|value| matches!(*value, Value::Integer(_))) {
         return None;
     }
-    let exact: Option<Vec<Option<i128>>> = values
-        .iter()
-        .map(|value| match *value {
-            Value::Null => Some(None),
-            Value::Integer(number) => Some(Some(i128::from(number))),
-            Value::Text(ref text) => text.parse::<i128>().ok().map(Some),
-            Value::Real(_) => None,
-        })
-        .collect();
-    let array = arrow_array::Decimal128Array::from(exact?)
+    let mut exact = arrow_array::builder::Decimal128Builder::with_capacity(values.size_hint().0)
         .with_precision_and_scale(EXACT_PRECISION, 0)
         .ok()?;
-    Some((DataType::Decimal128(EXACT_PRECISION, 0), Arc::new(array)))
+    for value in values {
+        exact.append_option(match *value {
+            Value::Null => None,
+            Value::Integer(number) => Some(i128::from(number)),
+            Value::Text(ref text) => Some(text.parse::<i128>().ok()?),
+            Value::Real(_) => return None,
+        });
+    }
+    Some((DataType::Decimal128(EXACT_PRECISION, 0), Arc::new(exact.finish())))
 }
 
 /// A [`RowSet`] as Arrow batches: what an adapter whose driver speaks rows returns from
@@ -686,13 +781,15 @@ pub fn of_row_set(rows: &RowSet) -> Result<ResultBatches, MalformedRowSet> {
 /// would be the one nobody had read.
 /// **It charges nothing against a [`ResultBudget`], and that is a limit rather than an oversight.**
 /// Its input is rows the caller already holds, so a budget here would check after the spend.
-/// `ClickHouse` and `Oracle` charge their decode loops before calling this conversion.
-/// `Postgres` does not call this function: it rebuilds only a `NUMERIC` column, through
-/// [`arrow_column`].
+/// `Oracle` bounds its rows by the row limit it hands its driver before calling this conversion.
+/// `ClickHouse` answers over ADBC and `Postgres` rebuilds only a `NUMERIC` column, through
+/// [`arrow_column`]; neither calls this function.
 pub fn of_rows(columns: &[String], rows: &[Vec<Value>]) -> Result<ResultBatches, MalformedRowSet> {
     use std::sync::Arc;
 
     use arrow_schema::{Field, Schema};
+
+    static ABSENT: Value = Value::Null;
 
     for (index, row) in rows.iter().enumerate() {
         if row.len() != columns.len() {
@@ -706,11 +803,7 @@ pub fn of_rows(columns: &[String], rows: &[Vec<Value>]) -> Result<ResultBatches,
     let mut fields = Vec::with_capacity(columns.len());
     let mut arrays = Vec::with_capacity(columns.len());
     for (index, label) in columns.iter().enumerate() {
-        let column: Vec<Value> = rows
-            .iter()
-            .map(|row| row.get(index).cloned().unwrap_or(Value::Null))
-            .collect();
-        let (kind, array) = arrow_column(&column);
+        let (kind, array) = column_of(rows.iter().map(|row| row.get(index).unwrap_or(&ABSENT)));
         fields.push(Field::new(label.as_str(), kind, true));
         arrays.push(array);
     }
@@ -741,5 +834,15 @@ pub fn of_rows(columns: &[String], rows: &[Vec<Value>]) -> Result<ResultBatches,
     Ok(accumulating.finish())
 }
 
+/// A result put in order on its typed values - what a federated `top` ranks with.
+mod ordered;
+pub use ordered::UnorderedResult;
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod charged;
+
+#[cfg(test)]
+mod decimals;

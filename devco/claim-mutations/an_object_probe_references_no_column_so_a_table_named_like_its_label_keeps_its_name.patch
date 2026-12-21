@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-sql/src/generate/qualify.rs b/crates/sutura-sql/src/generate/qualify.rs
+index 85178d9e2..0ad6ef5f3 100644
+--- a/crates/sutura-sql/src/generate/qualify.rs
++++ b/crates/sutura-sql/src/generate/qualify.rs
+@@ -95,7 +95,7 @@ fn shadowed(ast: &Expression) -> BTreeMap<String, String> {
+             Expression::Table(table) => Some(table.alias.as_ref().unwrap_or(&table.name).name.as_str()),
+             _ => None,
+         })
+-        .filter(|name| spelled(name) && qualified(name))
++        .filter(|name| spelled(name) && (qualified(name) || true))
+         .collect();
+     let mut next = 0_usize;
+     names

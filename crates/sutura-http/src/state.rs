@@ -42,7 +42,7 @@ use std::sync::Arc;
 use sutura_config::Settings;
 use sutura_runtime::{Admission, Counter, Gauge, Registry, RegistryBuilder};
 
-#[cfg(feature = "agent")]
+#[cfg(any(feature = "agent", feature = "flight", feature = "worker"))]
 use crate::router::Ungoverned;
 use crate::surface::Surface;
 
@@ -63,6 +63,13 @@ pub struct ServiceState {
     /// `sutura_catalog_metrics`: set from the served bundle at construction and again by whoever
     /// swaps that bundle ([`Self::catalog_coverage`]), so the series follows what is served.
     catalog_coverage: Gauge,
+    /// `sutura_catalog_skips_total`: the total entry count of [`Surface::catalog_status`] at
+    /// construction, and again by whoever re-reads the catalog ([`Self::catalog_skips`]) -
+    /// `github.com/telekom/sutura#2138` part d. One unlabeled gauge rather than a series keyed by
+    /// `SkipReason::code()`: ADR 0015 Decision 3 requires a CLOSED `&'static [Label]` set, and a
+    /// skip reason is an adapter-internal detail, not a stable label set this crate could declare
+    /// closed on every adapter's behalf.
+    catalog_skips: Gauge,
     /// `sutura_spend_headroom_bytes` and `sutura_spend_bytes_total` - registered only when this
     /// deployment's surface reports a headroom value at all, i.e. only when
     /// `governance.per_replica_spend_ceiling` is configured; both series exist under the one
@@ -134,7 +141,18 @@ pub struct ServiceState {
     /// `establish_asked`/`inbound_layered` layers the versioned surface runs behind. `crate::router`
     /// refuses to assemble when this is `Some` and no `security.inbound` gateway was attached.
     #[cfg(feature = "agent")]
-    agent: Option<AgentMount>,
+    agent: Vec<AgentMount>,
+    /// The mounted Flight transport, attached by a builder the same way the agent one is.
+    ///
+    /// Unlike the agent surface, this crate IS permitted to name `sutura_flight`'s types directly -
+    /// `FlightMount` wraps a concrete `tower::Service` rather than boxing it, because the mount
+    /// still only runs behind the ordinary `nest_service`-plus-layers shape every other ungoverned
+    /// mount does.
+    #[cfg(feature = "flight")]
+    flight: Option<FlightMount>,
+    /// The mounted worker transport, attached the same way.
+    #[cfg(feature = "worker")]
+    worker: Option<WorkerMount>,
     /// Where each request's job-label id is drawn from: the OS source, except in a test of a host
     /// that will not supply one.
     entropy: crate::correlation::Draw,
@@ -153,6 +171,7 @@ pub struct ServiceState {
 #[derive(Clone)]
 pub struct AgentMount {
     mount: Ungoverned,
+    path: sutura_config::McpPath,
     /// Which `sutura_spend_headroom_bytes` gauge and `sutura_spend_bytes_total` counter the
     /// mounted transport pushes onto.
     ///
@@ -314,14 +333,30 @@ impl AgentMount {
         S::Response: axum::response::IntoResponse,
         S::Future: Send + 'static,
     {
-        // The one physical `nest_service` in this crate or `sutura-cli` lives inside
-        // `Ungoverned::mount`, which is what makes an ungoverned mount and its allowlist row one
-        // value (`xtask::boundaries::ungoverned` holds that it is the only call site). Kept as the
-        // `Ungoverned` value itself, not unfused into a bare `Router` here - see the struct doc.
+        Self::at(service, spend, sutura_config::McpPath::conventional())
+    }
+
+    /// Mounts a transport at a parsed literal MCP path.
+    #[must_use]
+    pub fn at<S>(service: S, spend: SpendHeadroomPush, path: sutura_config::McpPath) -> Self
+    where
+        S: tower::Service<axum::http::Request<axum::body::Body>, Error = std::convert::Infallible>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Response: axum::response::IntoResponse,
+        S::Future: Send + 'static,
+    {
         Self {
-            mount: Ungoverned::mount(crate::constants::AGENT_MOUNT_PATH, service),
+            mount: Ungoverned::mount(crate::router::ungoverned::MountPath::Agent(path.clone()), service),
+            path,
             spend,
         }
+    }
+
+    pub(crate) const fn path(&self) -> &sutura_config::McpPath {
+        &self.path
     }
 
     /// What this mount declared about the spend-headroom series, for the assembly check.
@@ -343,6 +378,94 @@ impl AgentMount {
     /// `axum::Router` clones share one underlying transport, so nesting several routers over one
     /// mount are one mounted transport - the same property `sutura_mcp::http::service`'s own clone
     /// carries.
+    pub(crate) fn ungoverned(&self) -> Ungoverned {
+        self.mount.clone()
+    }
+}
+
+/// The mounted Flight transport.
+///
+/// Unlike [`AgentMount`], carries no spend declaration: the Flight surface charges leg 2's own
+/// ledger at the source, not the ledger `POST /v1/query` and `/mcp` share, so there is no gauge
+/// mismatch for this mount to disagree with the attaching state about.
+#[cfg(feature = "flight")]
+#[derive(Clone)]
+pub struct FlightMount {
+    mount: Ungoverned,
+}
+
+#[cfg(feature = "flight")]
+impl FlightMount {
+    /// Wraps any service `nest_service` can mount, nested at this crate's own `FLIGHT_MOUNT_PATH`.
+    ///
+    /// Unlike [`AgentMount::new`], this crate may name the wrapped type directly -
+    /// `sutura_flight::RemoteLegService` is reached through tonic's own generated
+    /// `FlightServiceServer`, which sees its full method path through
+    /// `crate::original_uri::RestoreOriginalUri`.
+    #[must_use]
+    pub fn new<S>(service: S) -> Self
+    where
+        S: tower::Service<axum::http::Request<axum::body::Body>, Error = std::convert::Infallible>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Response: axum::response::IntoResponse,
+        S::Future: Send + 'static,
+    {
+        Self {
+            mount: Ungoverned::mount(
+                crate::router::ungoverned::MountPath::Flight,
+                crate::original_uri::RestoreOriginalUri::new(service),
+            ),
+        }
+    }
+
+    /// A clone of the fused mount, for `crate::router::flight_subtree` to layer and merge into the
+    /// assembly. See [`AgentMount::ungoverned`] for why this hands back the whole [`Ungoverned`]
+    /// value rather than a bare router.
+    pub(crate) fn ungoverned(&self) -> Ungoverned {
+        self.mount.clone()
+    }
+}
+
+/// The mounted worker transport: the query engine's worker service, opaque to this crate.
+///
+/// Like [`FlightMount`], no spend declaration: what a worker computes was charged to the caller's
+/// ledger on the node that planned the query.
+#[cfg(feature = "worker")]
+#[derive(Clone)]
+pub struct WorkerMount {
+    mount: Ungoverned,
+}
+
+#[cfg(feature = "worker")]
+impl WorkerMount {
+    /// Wraps any service `nest_service` can mount, nested at this crate's own `WORKER_MOUNT_PATH`.
+    ///
+    /// The service sees its full method path through `crate::original_uri::RestoreOriginalUri`, as
+    /// [`FlightMount::new`]'s does: a nested gRPC service otherwise sees it with the service name
+    /// stripped and answers no method.
+    #[must_use]
+    pub fn new<S>(service: S) -> Self
+    where
+        S: tower::Service<axum::http::Request<axum::body::Body>, Error = std::convert::Infallible>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Response: axum::response::IntoResponse,
+        S::Future: Send + 'static,
+    {
+        Self {
+            mount: Ungoverned::mount(
+                crate::router::ungoverned::MountPath::Worker,
+                crate::original_uri::RestoreOriginalUri::new(service),
+            ),
+        }
+    }
+
+    /// A clone of the fused mount, for `crate::router::worker_subtree` to layer and merge.
     pub(crate) fn ungoverned(&self) -> Ungoverned {
         self.mount.clone()
     }
@@ -387,6 +510,12 @@ impl ServiceState {
         // number a coverage ramp is measured against.
         let catalog_coverage = builder.gauge("sutura_catalog_metrics");
         catalog_coverage.set(surface.definitions().definitions().metrics().len() as u64);
+        // `sutura_catalog_skips_total` - the same first-sample discipline as the gauge above: read
+        // from the surface's already-held status, no re-load, `github.com/telekom/sutura#2138`
+        // part d. A catalog kind that has not overridden `Surface::catalog_status`'s default reads
+        // zero here, which is the honest answer for one that tracks no skip at all.
+        let catalog_skips = builder.gauge("sutura_catalog_skips_total");
+        catalog_skips.set(surface.catalog_status().total() as u64);
         // Registered only when the surface reports SOME headroom right now - which it does
         // exactly when a ceiling is configured, since an unconfigured ledger's own accessor
         // returns `None` unconditionally. A fresh ledger's initial reading is its own ceiling, so
@@ -408,6 +537,10 @@ impl ServiceState {
             counter
         });
         let spend_headroom = spend_headroom.zip(spend_bytes_total);
+        // Registered only where the combiner goes across: the demand the worker pool is sized from.
+        if let Some(wanted) = surface.worker_slots_wanted() {
+            builder.slots_wanted("sutura_worker_slots_wanted", wanted.clone());
+        }
         let registry = Arc::new(builder.build());
         Self {
             surface,
@@ -416,10 +549,15 @@ impl ServiceState {
             registry,
             metrics,
             catalog_coverage,
+            catalog_skips,
             spend_headroom,
             inbound: None,
             #[cfg(feature = "agent")]
-            agent: None,
+            agent: Vec::new(),
+            #[cfg(feature = "flight")]
+            flight: None,
+            #[cfg(feature = "worker")]
+            worker: None,
             entropy: crate::correlation::from_the_os,
         }
     }
@@ -457,7 +595,7 @@ impl ServiceState {
     #[cfg(feature = "agent")]
     #[must_use]
     pub fn with_agent_surface(mut self, mount: AgentMount) -> Self {
-        self.agent = Some(mount);
+        self.agent.push(mount);
         self
     }
 
@@ -469,8 +607,49 @@ impl ServiceState {
     #[cfg(feature = "agent")]
     #[inline]
     #[must_use]
-    pub const fn agent_surface(&self) -> Option<&AgentMount> {
-        self.agent.as_ref()
+    pub fn agent_surface(&self) -> &[AgentMount] {
+        &self.agent
+    }
+
+    /// The same state, with the Flight surface's transport attached.
+    ///
+    /// Called by the composition root, under the `flight` feature, when the deployment set
+    /// `server.flight_surface.enabled: true`. A state carrying a mount on settings whose
+    /// `Settings::flight_surface_refusals` is not empty is a state `crate::router::assemble` refuses
+    /// (`FlightSurfaceNotFitToServe`), whether or not that switch was set.
+    #[cfg(feature = "flight")]
+    #[must_use]
+    pub fn with_flight_surface(mut self, mount: FlightMount) -> Self {
+        self.flight = Some(mount);
+        self
+    }
+
+    /// The mounted Flight transport, if this build and deployment carry one.
+    ///
+    /// Read by `crate::router` to nest it behind the same `establish_asked`/`inbound_layered`
+    /// layers the versioned surface runs behind, and to refuse assembly when it is present with no
+    /// inbound identity attached.
+    #[cfg(feature = "flight")]
+    #[inline]
+    #[must_use]
+    pub const fn flight_surface(&self) -> Option<&FlightMount> {
+        self.flight.as_ref()
+    }
+
+    /// The same state, with the worker transport attached.
+    #[cfg(feature = "worker")]
+    #[must_use]
+    pub fn with_worker_surface(mut self, mount: WorkerMount) -> Self {
+        self.worker = Some(mount);
+        self
+    }
+
+    /// The mounted worker transport, if this build and deployment carry one.
+    #[cfg(feature = "worker")]
+    #[inline]
+    #[must_use]
+    pub const fn worker_surface(&self) -> Option<&WorkerMount> {
+        self.worker.as_ref()
     }
 
     /// Leg 1, if this deployment has it.
@@ -521,6 +700,31 @@ impl ServiceState {
     #[must_use]
     pub fn catalog_coverage(&self) -> Gauge {
         self.catalog_coverage.clone()
+    }
+
+    /// The `sutura_catalog_skips_total` gauge, for the one caller that re-reads the catalog: it sets
+    /// the gauge to the re-read's own [`sutura_domain::pinned::CatalogLoadStatus::total`] so the
+    /// series follows the status the surface now holds. A clone shares the series.
+    #[inline]
+    #[must_use]
+    pub fn catalog_skips(&self) -> Gauge {
+        self.catalog_skips.clone()
+    }
+
+    /// The served catalog's current load status - `GET /v1/catalog/status`'s own source,
+    /// `github.com/telekom/sutura#2138` part d. Delegates to [`Surface::catalog_status`], so it
+    /// reads whatever the composition root or the refresh poll last pushed, never a second load.
+    #[must_use]
+    pub fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.surface.catalog_status()
+    }
+
+    /// Each catalog's own load status, for a `Mixed` deployment - `GET /v1/catalog/status`'s
+    /// per-catalog detail, `github.com/telekom/sutura#2147`. Delegates to
+    /// [`Surface::per_catalog_status`], empty for any deployment that never overrides it.
+    #[must_use]
+    pub fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.surface.per_catalog_status()
     }
 
     /// The transport's metrics observer: records question outcomes, admission and rate-limit

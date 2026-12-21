@@ -12,16 +12,39 @@ image:
   # before the variant's suffix (`<version>-performance-musl`). That image exists only for releases
   # where it was published. An explicit `tag` wins and is used as is.
   performance: false
+  # Pin the exact image by digest instead of a tag (github.com/telekom/sutura#1680 finding 7): set
+  # to e.g. "sha256:<64 hex digits>" as `docker inspect` or the registry reports it. When set, the
+  # chart renders `image.repository@digest` and ignores `tag`, `variant` and `performance`.
+  digest: ""
   pullPolicy: IfNotPresent
 
 # Secrets that hold image pull credentials.
 imagePullSecrets: []
 
+# Service account used by the pod. The chart creates a dedicated account by default and does not
+# mount Kubernetes' API token; an explicit projected token can still be added with extraVolumes.
+serviceAccount:
+  create: true
+  name: ""
+  automountServiceAccountToken: false
+
 # Deployment environment: development, test or production.
 environment: ""
 
-# Number of pod replicas.
+# Number of pod replicas. Not rendered while autoscaling is enabled.
 replicaCount: 1
+
+# A HorizontalPodAutoscaler for the Deployment. Enabled, it owns the replica count.
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  # Average CPU use across pods, as a percentage of each pod's CPU request. Empty leaves CPU out.
+  # Needs resources.requests.cpu or resources.limits.cpu.
+  targetCPUUtilizationPercentage: 70
+  # Average sutura_execution_slots_in_use per pod: questions running at once. Empty leaves it out.
+  # Needs an adapter that serves this Prometheus series through the custom metrics API.
+  targetSlotsInUsePerPod: ""
 
 # Settings files that the service reads.
 config:
@@ -54,7 +77,8 @@ security:
   tlsTermination: ""
   # Inbound caller identity.
   inbound:
-    # Secret that holds the key set that verifies caller tokens.
+    # Key set for a single inbound object. For a named list, leave this empty and mount
+    # each entry's key_set_file with extraVolumes and extraVolumeMounts.
     keySetSecretName: ""
     keySetSecretKey: jwks.json
 
@@ -74,6 +98,95 @@ rateLimit:
 
 # CPU and memory limits and requests for the container.
 resources: {}
+
+# Workers that a question reading several data systems is planned across, sized by `sutura-operator`
+# between `min` and `max`. Off renders no worker, operator or SuturaWorkerPool definition. On, the
+# serving pods terminate TLS themselves with a certificate from cert-manager's CSI driver, which must be
+# installed, and the release installs a cluster-wide CustomResourceDefinition. A question reading one
+# data system never goes across.
+workerPool:
+  enabled: false
+  # API group of the SuturaWorkerPool definition.
+  apiGroup: sutura.telekom.github.io
+  # Fewest workers, with no demand at all. 0 keeps none until a question wants one.
+  min: 0
+  # Most workers, whatever the demand.
+  max: 4
+  # Idle workers kept beyond demand, so a question does not wait for one to start.
+  warm: 0
+  # Seconds an idle worker above demand stays before it is removed.
+  idleAfterSeconds: 300
+  # cert-manager issuer that signs every node's certificate. Its CA certificate is the node
+  # authority, so it must be a CA issuer. Any certificate this issuer signs is a node
+  # (github.com/telekom/sutura#1680 finding 5) - dedicate it to this release, never share it with
+  # workloads this release does not run.
+  issuer:
+    name: ""
+    kind: Issuer
+    # A ClusterIssuer is reachable from every namespace, so any workload in the cluster can ask it
+    # for a certificate and be treated as a node. The chart refuses `kind: ClusterIssuer` unless this
+    # is set. Setting it does not make a shared issuer safe - it only records that the operator chose
+    # it anyway.
+    acknowledgeSharedIssuer: false
+  # Lifetime of a node certificate. A process reads its certificate once, at start, so a pod that runs
+  # longer than this presents an expired one until it restarts.
+  certificateDuration: 720h
+  # Leg bytes above which a question reading several data systems goes across. Empty: the question's
+  # own working set ceiling.
+  acrossAboveBytes: ""
+  # Seconds a question that goes across waits for a worker. Empty: no wait, and a question with no
+  # worker is refused. Must be below server.request_timeout_seconds.
+  waitForWorkersSeconds: 20
+  # Which family of address a worker's host name is dialled at: `auto`, `ipv4` or `ipv6`. Empty is
+  # `auto`: one family per host, its IPv4 addresses when it has any, so a dual-stack pod is not two
+  # nodes. Set `ipv6` for an IPv6-only cluster. It chooses among the addresses the name resolves to
+  # and does not make a worker reachable over a family the network does not carry.
+  addressFamily: ""
+  # CPU and memory limits and requests for each worker.
+  resources: {}
+  operator:
+    image:
+      # Empty means the app version with `-operator`, then `-musl` when image.variant is musl.
+      tag: ""
+      # Pin the operator's image by digest instead of a tag, the same way image.digest does for
+      # the app image. When set, the chart renders `image.repository@digest` and ignores `tag`.
+      digest: ""
+    resources: {}
+
+# Workers that read data sources themselves (`server.role: reading-worker`), in groups. Each group
+# is one Deployment, one headless Service and one settings file, and it opens only the sources it
+# names. Needs `workerPool.enabled`, whose issuer signs every node's certificate and whose serving
+# pod names the groups as `server.nodes` peers; the release then also needs `security.inbound`,
+# because a lookup leg a reading worker reads is granted for a verified caller. The operator sizes
+# the combining workers only, never a group: `replicas` is the count.
+readingWorkers:
+  # Groups by name, a DNS label no longer than the Service name allows. A group takes:
+  #   replicas:           Pods in the group. Default 1.
+  #   sources:            Aliases the group reads, each declared under `sources` in `config.base` or
+  #                       `config.environment`. At least one. The group's settings file carries those
+  #                       entries and no others.
+  #   catalogs:           The catalog list the group certifies a leg against, as `catalogs` in
+  #                       `config.base`. At least one.
+  #   resources:          CPU and memory limits and requests for each pod.
+  #   egress:             Where the group's pods may connect, as `{cidr, port}` entries - each network
+  #                       source or remote catalog's own address and port. Required for network-backed
+  #                       sources or catalogs when `networkPolicy.enabled` is set. Local `files`,
+  #                       `duckdb`, `markdown`, `okf` and `datacontract` entries need no destination.
+  #                       The policy admits these entries, DNS and this release's nodes.
+  #                       A zero-length prefix is refused. Choose ranges narrow enough for the source.
+  #   extraVolumes,
+  #   extraVolumeMounts:  What the group's sources read, such as a credential Secret. The release's
+  #                       own `extraVolumes`, `extraVolumeMounts` and `extraEnv` never reach a group.
+  #
+  # groups:
+  #   orders:
+  #     replicas: 2
+  #     sources: [orders]
+  #     egress:
+  #       - {cidr: 192.0.2.10/32, port: 5432}
+  #     catalogs:
+  #       - {name: model, kind: markdown, dir: /srv/sutura/catalog, data_dir: /srv/sutura/data, version: "1"}
+  groups: {}
 
 # Engine thread and memory settings for the runtime.
 runtime:
@@ -109,6 +222,8 @@ podLabels: {}
 podSecurityContext:
   runAsNonRoot: true
   # The image runs as user 65532. Set runAsUser and runAsGroup to pin a user.
+  # With the worker pool, fsGroup is set to the group node certificates are written for: fsGroup,
+  # else runAsGroup, else 65532.
   seccompProfile:
     type: RuntimeDefault
 
@@ -136,3 +251,16 @@ extraVolumeMounts: []
 # `config.environment`, or with `security.accessToken`, `security.metricsToken` or
 # `security.inbound.keySetSecretName`. A name sutura reads as a variable the chart sets is refused.
 extraEnv: []
+
+# NetworkPolicies for the serving, worker, reading worker and operator pods
+# (github.com/telekom/sutura#1680 finding 6). One policy per reading worker group, so a group holds
+# no route to a source another group reads; the release's nodes reach one another on the service
+# port. Off by default: this chart cannot tell whether the cluster's CNI enforces NetworkPolicy, or
+# whether something it cannot see - a service mesh, an ingress controller in another namespace, a
+# scrape target - already depends on reachability these rules would remove, so enabling it is a
+# decision for the operator who knows the cluster, not this chart's default.
+networkPolicy:
+  enabled: false
+
+# DNS overrides inherited by serving, combining and reading workers.
+hostAliases: []

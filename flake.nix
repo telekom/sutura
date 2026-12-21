@@ -45,7 +45,8 @@
     bigquery-adbc-src.flake = false;
     # The ADBC PostgreSQL driver (`c/driver/postgresql`, C++ over libpq), self-built
     # per release triple like the BigQuery one (telekom/sutura#913). Apache-2.0.
-    arrow-adbc-src.url = "github:apache/arrow-adbc/apache-arrow-adbc-24";
+    # GitHub archives expand export-subst abbreviations that can grow at the same revision.
+    arrow-adbc-src.url = "git+https://github.com/apache/arrow-adbc?ref=refs/tags/apache-arrow-adbc-24&shallow=1";
     arrow-adbc-src.flake = false;
   };
 
@@ -137,17 +138,18 @@
           #
           # WHAT THIS FILTER ACTUALLY REACHES, because the comment below used to overstate it in
           # both directions. What reads the filtered copy: `ciArtifacts`, the native and cross
-          # release packages, `packages.xtask`, `checks.clippy`, `checks.doctest` and
-          # `checks.fmt`. What does not: `checks.nextest`, `checks.hygiene`, `checks.crap` and
-          # `checks.api-docs` each take `wholeTree` and read the whole tree, so this filter never
-          # protected them and a prose edit re-runs all four by design.
+          # release packages, `packages.xtask`, `checks.clippy` and
+          # `checks.fmt`. What does not: `checks.nextest`, `checks.doctest`, `checks.hygiene`,
+          # `checks.crap` and `checks.api-docs` each take `wholeTree` and read the whole tree, so this
+          # filter never protected them and a prose edit re-runs all five by design, and `checks.helm-chart` and
+          # `checks.postgres-linked-driver` read `wholeTree` too.
           #
           # It does NOT reach the dependency closure, which is the expensive half. crane builds
           # `sutura-deps` from a DUMMIFIED source it synthesises out of the manifests, so that
           # derivation is byte-identical either side of this fix - checked with
           # `nix-store -q --references` on each consumer, one `sutura-deps` before and the same
           # one after. What a prose edit used to cost was every filtered-src check's own compile
-          # of our crates (clippy's is ~40 s warm here) plus the four unfiltered ones.
+          # of our crates (clippy's is ~40 s warm here) plus the five unfiltered ones.
           filter = path: type:
             let rel = pkgs.lib.removePrefix (srcRoot + "/") (toString path); in
             (builtins.match "devco/rust-toolchain-nightly\\.toml" rel != null)
@@ -174,10 +176,10 @@
             || (craneLibFor system).filterCargoSources path type;
         };
 
-        # The WHOLE tree, for the four checks that judge every file rather than the Rust ones -
-        # `nextest`, `hygiene`, `crap` and `api-docs`. Each used to write `src = ./.` for itself.
+        # The WHOLE tree, for the five checks that judge every file rather than the Rust ones -
+        # `nextest`, `doctest`, `hygiene`, `crap` and `api-docs`. Each used to write `src = ./.` for itself.
         #
-        # **It is a binding rather than four literals because of the NAME, and the name is
+        # **It is a binding rather than five literals because of the NAME, and the name is
         # load-bearing.** `src` above is `lib.cleanSourceWith` with no `name`, which defaults to
         # `source`, so every filtered-src derivation unpacks into `/build/source`. A bare `./.` is
         # the flake source, whose store path already carries its own hash in the name, so those
@@ -192,7 +194,7 @@
         # THIRD-PARTY crate while `checks.clippy` passed on the same tree.
         # `nix/purge-baked-out-dirs.sh` carries the whole failure and both build roots.
         #
-        # `filter` is the trivial one, so nothing is dropped - the whole point of these four is
+        # `filter` is the trivial one, so nothing is dropped - the whole point of these five is
         # that nothing is. But **agreement is no longer the mechanism**: see the two limits.
         #
         # **TWO LIMITS, and the first is the one to read before believing this bought anything
@@ -229,6 +231,7 @@
         # rest, including why the seam is here rather than at the checks.
         apiDocsWriter = import ./nix/api-docs.nix { inherit pkgs toolchain; };
         fuzzRunner = import ./nix/fuzz.nix { inherit pkgs toolchain; };
+        fuzzCompileRunner = import ./nix/fuzz-compile.nix { inherit pkgs toolchain; };
 
         # The one crane lib, over the one pinned nightly toolchain: the native build, the cross
         # builds, every gate and every shipped artifact all run the same compiler.
@@ -255,6 +258,85 @@
         # devenv.nix imports so the dev shell and CI cannot open two different libduckdbs.
         duckdb = import ./nix/duckdb.nix { inherit pkgs; };
         postgresTier = import ./nix/postgres-tier.nix { inherit pkgs; };
+        # TPC-H generated from the pinned DuckDB with its `tpch` extension linked in, one derivation
+        # per scale factor (`nix/tpch-data.nix`), failing the build unless the row counts are the
+        # specification's.
+        tpchData = import ./nix/tpch-data.nix { inherit pkgs; };
+
+        # The refusal-rate measurement at one scale. The served binary is the shipped one, so the
+        # latencies are a release build's. Not `exec`'d, so the trap that stops a tier this run
+        # started still fires.
+        tpchRefusalRate = scale: {
+          type = "app";
+          program = builtins.toString (pkgs.writeShellScript "sutura-tpch-refusal-rate-sf${toString scale}" ''
+            set -euo pipefail
+            export PATH="${shipped.nativeBinaries.sutura}/bin:${postgresTier.tier}/bin:${postgresTier.package}/bin:${pkgs.python3}/bin:$PATH"
+            export SUTURA_POSTGRES_ADBC_DRIVER="${postgresAdbcHostDriver}"
+            export SUTURA_DUCKDB_ADBC_DRIVER="${duckdbHostDriver}"
+            # `nix/with-tier.sh`'s Postgres arm without its ClickHouse one, which this corpus never reads.
+            rc=0
+            sutura-postgres-tier status >/dev/null 2>&1 || rc=$?
+            if [ "$rc" = 1 ]; then trap 'sutura-postgres-tier stop || true' EXIT; fi
+            sutura-postgres-tier start
+            python3 ${./nix/tpch-refusal-rate.py} --corpus ${./nix/tpch} --data ${tpchData.tpchSf scale} "$@"
+          '');
+        };
+        # `sutura-dev agree`: the one comparison policy of two answers (`dev/src/agree.rs`), behind
+        # the default-off `agreement` feature, so the across-nodes acceptance judges with it and
+        # with no second copy. Built on `ciArtifacts` as `packages.xtask` is. Nothing ships it.
+        suturaDevAgree = craneLib.buildPackage (ciArgs // inheritedArtifacts ciArtifacts // {
+          pname = "sutura-dev";
+          cargoExtraArgs = "--package sutura-dev --features agreement";
+          doCheck = false;
+          meta.mainProgram = "sutura-dev";
+        });
+
+        # TPC-H across nodes against one node, in four NixOS VMs (`telekom/sutura#828`) -
+        # `nix/tpch-across-nodes.nix` says what it observes and what it does not. The served binary
+        # is the shipped one, so the times are a release build's. A function of the scale; SF10 is
+        # the first published scale that splits both tables, and `apps.tpch-across-nodes` is it.
+        #
+        # AN APP AND NOT A CHECK, for two reasons that are both gates. `just ci` builds every check
+        # and this adds a VM test of about 13 minutes at SF10 (runs 42342552818 and 42343995219 of
+        # `.github/workflows/tpch-across-nodes.yml`). And `check-workflows` refuses a literal `nix
+        # build` of anything but a check in a pull-request workflow, which this one is. The app
+        # holds the test as a dependency, so it is built before the script runs and a failed
+        # test leaves nothing to copy. A stub on any other system, for `multi-node`'s reason.
+        tpchAcrossNodes = scale:
+          let
+            test = import ./nix/tpch-across-nodes.nix {
+              inherit pkgs scale;
+              sutura = shipped.nativeBinaries.sutura;
+              postgresDriver = postgresAdbcHostDriver;
+              duckdbDriver = duckdbHostDriver;
+              agree = suturaDevAgree;
+              inherit (tpchData) cli;
+              data = tpchData.tpchSf scale;
+              inherit (tpchData) dimensions;
+              corpus = ./nix/tpch;
+            };
+          in
+          {
+            type = "app";
+            program = builtins.toString (
+              if system == "x86_64-linux" then
+                pkgs.writeShellScript "sutura-tpch-across-nodes-sf${toString scale}" ''
+                  set -euo pipefail
+                  if [ "$#" -ne 2 ] || [ "$1" != --out ]; then
+                    echo 'usage: nix run .#tpch-across-nodes -- --out DIR' >&2
+                    exit 2
+                  fi
+                  mkdir -p "$2"
+                  cp -L ${test}/results.json ${test}/ranges.md "$2"/
+                ''
+              else
+                pkgs.writeShellScript "sutura-tpch-across-nodes-not-on-${system}" ''
+                  echo 'only x86_64-linux runs the VM test' >&2
+                  exit 1
+                ''
+            );
+          };
+
         # The ClickHouse execution venue, on Postgres's pattern: `checks.nextest` and `just test`
         # start the same script, so the golden matrix's `clickhouse` cells execute in both.
         clickhouseTier = import ./nix/clickhouse-tier.nix { inherit pkgs; };
@@ -286,6 +368,23 @@
           # distinction load-bearing rather than stylistic. `libiconv` is what `-liconv` resolves to
           # on a mac, where rustc emits it for every link and nix keeps it out of the SDK.
           buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ];
+          # Put `vendor/` back REAL after crane dummifies the tree for `buildDepsOnly`, and this is
+          # the trap behind `[patch.crates-io]`: crane stubs every crate it finds, vendored ones
+          # included, so a patched crate with REGISTRY dependents (datafusion-physical-plan, which
+          # a dozen datafusion crates import) becomes an empty `lib.rs` they then fail to compile
+          # against. `sutura-deps` exits 101, and the rustc error sits above the 25 log lines CI
+          # shows. A vendored crate only path crates import was stubbed harmlessly, since its
+          # importers were stubs too. `./vendor`, not `src`, so the dependency build is keyed on
+          # the vendored sources alone. Limits: any `vendor/` edit rebuilds the whole dependency
+          # closure; only a `buildDepsOnly` built from these args gets it, and every other crane
+          # call built from them carries it as an env var nothing reads; the vendored crates,
+          # mimalloc's C included unless `SUTURA_MIMALLOC_LIB_DIR` is set, now compile in the
+          # dependency build, and whether the workspace build reuses those units rather than
+          # recompiling them is unmeasured.
+          extraDummyScript = ''
+            rm -rf $out/vendor
+            cp -r ${./vendor} $out/vendor
+          '';
           # The mounted DuckDB ADBC driver every DuckDB cell opens (`nix/duckdb.nix`). A run-time path
           # nothing links: only the NATIVE args carry it, and the cross builds link the archive.
         } // duckdb.env;
@@ -494,20 +593,20 @@
         # WHAT `nix build .#<name>` OFFERS, and every name in it but `xtask` comes from
         # `nix/shipped.nix`'s `binaries` list rather than from a line here:
         #
-        #   * `sutura`                                        - the native release binary
-        #   * `sutura-performance`                            - the same, fat LTO
+        #   * `sutura`, `sutura-operator`                     - the native release binaries
+        #   * `<binary>-performance`                          - the same, fat LTO
         #   * `<binary>-<triple>`, plus `-performance` and `-ci` siblings - the cross matrix
-        #   * `oci`, and its `-performance` sibling           - the local Linux image
-        #   * `oci-<triple>`                                  - one image per shipped artifact
+        #   * `oci`, `oci-operator`, and `-performance` siblings - the local Linux images
+        #   * `oci-<key>`, `<key>` being `<triple>` or `operator-<triple>` - one per shipped artifact
         #   * `<binary>-<feature>-<triple>-ci`                - the feature-on link probes
         #   * `feature-probes-<triple>`                       - which of those exist, as a file
         #   * `<binary>-all-features-<musl-triple>-performance-probe` - #685 step 1: every
         #     optional feature, fat LTO, on musl - not a shipped artefact either
         #
-        # The HTTP surface is `sutura serve`, folded into this one binary by `github.com/telekom/
-        # sutura#685` step 2 - `sutura-serve` used to be a second entry here, published as its own
-        # binary and images, closing #111: before it, every published artefact was the
-        # command-line tool, so nothing a release published could answer a question over HTTP.
+        # The HTTP surface is `sutura serve`, folded into `sutura` by `github.com/telekom/
+        # sutura#685` step 2 - `sutura-serve` used to be a second entry here. `sutura-operator`
+        # is the second entry now, shipped as `sutura` is
+        # (`docs/adr/20261030193029-operator-sizes-the-worker-pool.md`, Decision 15).
         # `docs/serving.md` is where the deployment shape lives. The probes and their manifests
         # are the entries here that are NOT shipped artifacts - see `probeFeatures`.
         packages = crossPackages // shipped.ociImages // shipped.nativeBinaries
@@ -553,16 +652,29 @@
           deps-native-ci = crossPackages."sutura-${shipped.hostRustTarget}-ci".cargoArtifacts;
           deps-native-release = shipped.nativeBinaries.sutura.cargoArtifacts;
           deps-musl-release = crossPackages.sutura-x86_64-unknown-linux-musl.cargoArtifacts;
+          # The release checks also build both ARM targets; the CI-profile cache is distinct.
+          deps-aarch64-gnu-release = crossPackages.sutura-aarch64-unknown-linux-gnu.cargoArtifacts;
+          deps-aarch64-musl-release = crossPackages.sutura-aarch64-unknown-linux-musl.cargoArtifacts;
 
-          # The gate binary on its own, so CI can run `nix run .#xtask -- classify` with
+          # The gate binary on its own, so CI can run the `classify` app with
           # nothing but `nix` on the runner.
           #
-          # `ciArtifacts`: this binary is what CI runs as `nix run .#xtask -- classify`, and
+          # `ciArtifacts`: this binary is what CI's `classify` app runs, and
           # `classify` is the FIRST step, so on a cold cache whatever it waits for is on the
           # critical path before the pipeline can decide what to run. That step was 23.9 minutes
           # on the push that added the engine. At opt-level 0 it is a fraction of that, and it is
           # the same closure every gate uses rather than a second one.
           xtask = craneLib.buildPackage (ciArgs // inheritedArtifacts ciArtifacts // {
+            # Keep workspace manifests, with real sources for the two crates linked here.
+            cargoVendorDir = craneLib.vendorCargoDeps ciArgs;
+            src = craneLib.mkDummySrc (ciArgs // {
+              extraDummyScript = ciArgs.extraDummyScript + ''
+                rm -r $out/xtask $out/dev
+                cp -r ${./xtask} $out/xtask
+                cp -r ${./dev} $out/dev
+                cp --remove-destination ${./Cargo.toml} $out/Cargo.toml
+              '';
+            });
             pname = "xtask";
             cargoExtraArgs = "--package xtask";
             doCheck = false;
@@ -570,7 +682,11 @@
           });
 
         }
-        // adbcDrivers // postgresAdbcDrivers // duckdbAdbcDrivers // clickhouseAdbcDrivers;
+        // adbcDrivers // postgresAdbcDrivers // duckdbAdbcDrivers // clickhouseAdbcDrivers
+        // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # Dependency input only; the sign-in test remains in ordinary CI.
+          deps-postgres-kerberos-ci = shipped.linkedDriversTests.adbc-postgres-kerberos-x86_64-unknown-linux-musl-test.cargoArtifacts;
+        };
 
         # `nix flake check` IS the gate. Every entry reuses `cargoArtifacts`, so the
         # dependency tree is built once for the whole set, not once per check.
@@ -838,6 +954,128 @@
           postgres-linked-driver = shipped.linkedDriversTests."adbc-postgres-tier-x86_64-unknown-linux-musl-test"
             or (pkgs.runCommand "postgres-linked-driver-not-on-${system}" { } "echo 'only x86_64-linux runs the linked musl driver' > $out");
 
+          # Two `sutura serve` processes in two NixOS VMs, one leg crossing between them over Flight
+          # and the combine's stages planned across both (`telekom/sutura#828`) - `nix/multi-node.nix`
+          # says what it observes and what it does not.
+          # A VM test needs a linux builder with KVM, so on any other system this is a stub that says
+          # so and proves nothing.
+          multi-node =
+            if system == "x86_64-linux" then
+              import ./nix/multi-node.nix {
+                inherit pkgs;
+                sutura = shipped.nativeFor {
+                  binary = builtins.head shipped.binaries;
+                  profile = "ci";
+                  features = [ "clickhouse" "node" "flight" "tls" "distributed" ];
+                };
+                clickhouse = clickhouseTier.package;
+                clickhouseDriver = clickhouseAdbcHostDriver;
+                example = ./examples/single-player;
+                golden = builtins.path { path = ./crates/sutura-app/tests/snapshots + "/recurring-revenue-by-region__rows@postgres.snap"; name = "recurring-revenue-by-region.snap"; };
+              }
+            else
+              pkgs.runCommand "multi-node-not-on-${system}" { } "echo 'only x86_64-linux runs the multi-node VM test' > $out";
+
+          # A serving node, two reading workers and PostgreSQL in four NixOS VMs: a lookup leg split
+          # and granted to the readers (`telekom/sutura#828`) - `nix/multi-node-postgres.nix` says what
+          # it observes and what it does not. A stub on any other system, for `multi-node`'s reason.
+          multi-node-postgres =
+            if system == "x86_64-linux" then
+              import ./nix/multi-node-postgres.nix {
+                inherit pkgs;
+                sutura = shipped.nativeFor {
+                  binary = builtins.head shipped.binaries;
+                  profile = "ci";
+                  features = [ "postgres" "tls" "distributed" ];
+                };
+                postgresDriver = postgresAdbcHostDriver;
+                example = ./examples/single-player;
+                golden = builtins.path { path = ./crates/sutura-app/tests/snapshots + "/recurring-revenue-by-region__rows@postgres.snap"; name = "recurring-revenue-by-region.snap"; };
+              }
+            else
+              pkgs.runCommand "multi-node-postgres-not-on-${system}" { } "echo 'only x86_64-linux runs the multi-node VM test' > $out";
+
+          # Five VMs with an Oracle lookup split across two readers; the source trace distinguishes
+          # metadata parsing from row reads. Forty fixture rows prove placement, not capacity.
+          multi-node-oracle =
+            if system == "x86_64-linux" then
+              import ./nix/multi-node-oracle.nix {
+                inherit pkgs;
+                sutura = shipped.nativeFor {
+                  binary = builtins.head shipped.binaries;
+                  profile = "ci";
+                  features = [ "oracle" "tls" "distributed" ];
+                };
+                oracleImage = pkgs.dockerTools.pullImage {
+                  imageName = "gvenzl/oracle-free";
+                  imageDigest = "sha256:33322969a450d72c507b08d7f690d9e1d9b60aebaebc35a75b7c0b8ab4baac77";
+                  hash = "sha256-7cFAO4k+2auipVc57gWyn2KukHCSY1X2Jf66U1n4YVk=";
+                  finalImageName = "gvenzl/oracle-free";
+                  finalImageTag = "23.26.3-faststart";
+                };
+                walletImage = pkgs.dockerTools.pullImage {
+                  imageName = "container-registry.oracle.com/database/free";
+                  imageDigest = "sha256:f988b0c04c4c386cd306a2a914c0d7a9702d83acc31b064a28ad8eb6278a8fba";
+                  hash = "sha256-zcXS3l3YyfVy/f19URPGGbXgzrjG4PI8VuSmt6BD7b8=";
+                  finalImageName = "container-registry.oracle.com/database/free";
+                  finalImageTag = "23.26.3.0";
+                };
+                example = ./examples/single-player;
+              }
+            else
+              pkgs.runCommand "multi-node-oracle-not-on-${system}" { } "echo 'only x86_64-linux runs the multi-node VM test' > $out";
+
+          # A fixed local ClickHouse shard, two granted readers and two fixture callers. The venue
+          # records source-side identity and address evidence; it measures neither clusters nor load.
+          multi-node-clickhouse =
+            if system == "x86_64-linux" then
+              import ./nix/multi-node-clickhouse.nix {
+                inherit pkgs;
+                sutura = shipped.nativeFor {
+                  binary = builtins.head shipped.binaries;
+                  profile = "ci";
+                  features = [ "clickhouse" "tls" "distributed" ];
+                };
+                clickhouse = clickhouseTier.package;
+                clickhouseDriver = clickhouseAdbcHostDriver;
+                example = ./examples/single-player;
+              }
+            else
+              pkgs.runCommand "multi-node-clickhouse-not-on-${system}" { } "echo 'only x86_64-linux runs the multi-node VM test' > $out";
+
+          # This chart in a k3s cluster inside a NixOS VM, scaled up by its CPU autoscaler under load
+          # and back down (`telekom/sutura#828`) - `nix/k3s-autoscaling.nix` says what it observes and
+          # what it does not. A stub on any other system, for `multi-node`'s reason.
+          k3s-autoscaling =
+            if system == "x86_64-linux" then
+              import ./nix/k3s-autoscaling.nix {
+                inherit pkgs;
+                chartHelm = chart.helm;
+                ociImage = shipped.localImages.oci;
+                chart = ./charts/sutura;
+                example = ./examples/single-player;
+              }
+            else
+              pkgs.runCommand "k3s-autoscaling-not-on-${system}" { } "echo 'only x86_64-linux runs the k3s autoscaling VM test' > $out";
+
+          # This chart's worker pool in a k3s cluster inside a NixOS VM, started by `sutura-operator`
+          # for a federated question and stopped once idle (`telekom/sutura#828`) -
+          # `nix/k3s-worker-pool.nix` says what it observes and what it does not. A stub on any other
+          # system, for `multi-node`'s reason.
+          k3s-worker-pool =
+            if system == "x86_64-linux" then
+              import ./nix/k3s-worker-pool.nix {
+                inherit pkgs;
+                chartHelm = chart.helm;
+                ociImage = shipped.ociImages."oci-x86_64-unknown-linux-musl";
+                operatorImage = shipped.localImages.oci-operator;
+                chart = ./charts/sutura;
+                example = ./examples/single-player;
+                golden = builtins.path { path = ./crates/sutura-app/tests/snapshots + "/recurring-revenue-by-region__rows@datafusion.snap"; name = "recurring-revenue-by-region.snap"; };
+              }
+            else
+              pkgs.runCommand "k3s-worker-pool-not-on-${system}" { } "echo 'only x86_64-linux runs the k3s worker pool VM test' > $out";
+
           # The vendored `oracledb`'s own unit tests for the modules this repository patched, which
           # the workspace's `nextest` never compiles. `nix/vendored-oracledb.nix` says what it runs,
           # and it goes away with the vendored copy.
@@ -845,6 +1083,13 @@
             inherit craneLib;
             inherit (commonArgs) buildInputs;
             cargoVendorDir = craneLib.vendorCargoDeps ciArgs;
+            noArtifacts = inheritedArtifacts null;
+          };
+
+          # The vendored ClickHouse driver's own unit tests, on this host. `nix/vendored-clickhouse-adbc.nix`
+          # says why `nix/clickhouse-adbc.nix` does not run them, and it goes away with the vendored copy.
+          vendored-clickhouse-adbc = import ./nix/vendored-clickhouse-adbc.nix {
+            inherit pkgs crane;
             noArtifacts = inheritedArtifacts null;
           };
 
@@ -1089,12 +1334,12 @@
           program = "${keycloakTier.tier}/bin/sutura-keycloak-tier";
         };
 
-        # `nix run .#keycloak-served-test` - the one cell that needs a REAL identity provider rather
+        # `nix run .#keycloak-served-test` - the three cells that need a REAL identity provider rather
         # than the mock, on the pattern the since-removed `bigquery-acceptance` app established
         # (#430): an app rather than a check because
         # `checks.*` run once per `wholeTree` build and this leg's own JVM boot is a cost `just
         # validate` should not add to every one of them - `nix/keycloak-tier.nix`'s own header names
-        # the same tradeoff for why this tier is not yet in `checks.nextest`'s `preCheck`.
+        # the same tradeoff for why this tier is not in `checks.nextest`'s `preCheck`.
         #
         # **Unlike BigQuery this needs no secret and no network beyond loopback - the tier is
         # started HERE, by this app, rather than assumed already up.** `sutura-keycloak-tier` is put
@@ -1240,9 +1485,10 @@
         };
 
         # The Oracle venue (#127): starts the compose `oracle` profile and runs its `#[ignore]`d
-        # cells - `sutura-exec-oracle`'s acceptance and end-user context cells, `sutura-catalog-rdbms`'s live dictionary
-        # cells (#972) and `sutura-cli`'s served source-password cell - the only venue that
-        # executes a statement against a live Oracle, since a nix check has no docker socket. The
+        # cells - `sutura-exec-oracle`'s acceptance and importer cells, `sutura-catalog-rdbms`'s live
+        # dictionary cells (#972) and `sutura-cli`'s served source-password cell - then `sutura-app`'s
+        # golden and differential cells for the `oracle` data system (`nix/oracle-app-cells.sh`): the
+        # only venue that executes a statement against a live Oracle, since a nix check has no docker socket. The
         # `oracle-tier` CI job runs it; `just oracle-acceptance` is the by-hand twin. No teardown:
         # the CI runner is ephemeral, and a tier a developer started by hand is neither adopted nor
         # stopped.
@@ -1260,14 +1506,52 @@
             cargo run -q -p xtask -- dev-up --with oracle
             export SUTURA_DEV_REQUIRE_TIER=1
             export SUTURA_ORACLE_TIER_CA="$PWD/target/oracle-tier-tls/ca.pem"
+            if [ "''${SUTURA_ORACLE_SPLIT_CLAIM_PROOF:-0}" = 1 ]; then
+              exec bash nix/oracle-split-cells.sh --profile ci
+            fi
             set +e
             cargo nextest run --cargo-profile ci -p sutura-exec-oracle -p sutura-catalog-rdbms --all-features \
-              --run-ignored only --no-fail-fast -E 'test(/^acceptance::/) | test(/^oracle_provisioned::/) | test(/^tests::end_user::live::/)' "$@"
+              --run-ignored only --no-fail-fast -E 'test(/^acceptance::/) | test(/^oracle_provisioned::/)' "$@"
             status=$?
             (
               exec cargo test --profile ci -p sutura-cli --features agent,oracle --test served -- source_password::an_oracle_source_password_reaches_no_reply_and_no_log_line_of_a_served_binary --ignored --nocapture
             ) || status=$?
+            bash nix/oracle-split-cells.sh --profile ci || status=$?
+            cargo test --profile ci -p sutura-cli --features agent,oracle,rdbms,sql --test served native_oracle_dictionary:: -- --ignored --nocapture || status=$?
+            bash nix/oracle-app-cells.sh --profile ci || status=$?
             exit "$status"
+          '');
+        };
+
+        apps.oracle-native-acceptance = {
+          type = "app";
+          program = builtins.toString (pkgs.writeShellScript "sutura-oracle-native-acceptance" ''
+            set -euo pipefail
+            export PATH="${toolchain}/bin:${pkgs.git}/bin:${pkgs.openssl}/bin:${pkgs.python3}/bin:$PATH"
+            ${cargoLinkEnv}
+            ${cargoWarmStart}
+            export SUTURA_ORACLE_CARGO_PROFILE=ci
+            export SUTURA_ORACLE_RUN_ACCEPTANCE=1
+            if [ -n "''${SUTURA_ORACLE_BASE_SHA:-}" ]; then
+              exec bash nix/oracle-native-base-proof.sh "$SUTURA_ORACLE_BASE_SHA"
+            fi
+            (
+              exec cargo test --profile ci -p sutura-cli --features oracle,rdbms --test served --no-run
+            )
+            if [ "''${SUTURA_ORACLE_CLAIM_PROOF:-0}" = 1 ]; then
+              exec bash nix/oracle-native-probe.sh
+            fi
+            shard="''${SUTURA_ORACLE_ACCEPTANCE_SHARD:-all}"
+            case "$shard" in
+              all|native|legacy) ;;
+              *) printf 'Unknown Oracle acceptance shard: %s\n' "$shard" >&2; exit 2 ;;
+            esac
+            if [ "$shard" != legacy ]; then
+              bash nix/oracle-native-probe.sh
+            fi
+            if [ "$shard" != native ]; then
+              bash nix/oracle-legacy-probe.sh
+            fi
           '');
         };
 
@@ -1327,7 +1611,8 @@
         # metadata API read through `HttpMetaReader` against the recorded answer, a token the tier
         # did not sign refused, `examples/cube` answered through a composed `sutura mcp`,
         # `examples/metrics-layer` served as two callers through its `DataHub` fake, Keycloak and Cube, and
-        # `sutura-app`'s golden and differential cells for the `cube` data system - failing rather
+        # `sutura-app`'s golden and differential cells for the `cube` data system, plus the
+        # executor's planned SQL and HTTP transport cells - failing rather
         # than skipping, under `SUTURA_DEV_REQUIRE_TIER=1`.
         # The `ci-cube-tier` CI job runs it; `just cube-acceptance` is its by-hand twin, and nothing
         # checks that the two agree. An app for `apps.openmetadata-acceptance`'s reason. No teardown:
@@ -1342,6 +1627,7 @@
             ${cargoWarmStart}
             cargo run -q -p xtask -- dev-up --with cube
             export SUTURA_DEV_REQUIRE_TIER=1
+            cargo test --profile ci -p sutura-exec-cube --all-features --lib --test http -- --nocapture
             cargo test --profile ci -p sutura-catalog-cube --features http --test provisioned -- --ignored --nocapture
             cargo test --profile ci -p sutura-cli --features cube --test mcp -- cube:: --ignored --nocapture
             cargo test --profile ci -p sutura-cli --features cube,datahub --test served -- metrics_layer:: --ignored --nocapture
@@ -1418,6 +1704,56 @@
               exec cargo run -q --profile ci -p xtask -- check-claim-mutation-kills "$@"
             )
           '');
+        };
+
+        # `nix run .#tpch-refusal-rate-sf<N> -- --out DIR` - how often a TPC-H-shaped corpus is
+        # refused when its star is split over DuckDB and PostgreSQL, at the shipped defaults and at
+        # one large point. `nix/tpch-refusal-rate.py` carries the design; dispatched by hand from
+        # `.github/workflows/tpch-refusal-rate.yml`, and gates nothing. One app per scale, so a scale
+        # that is not run is not generated (`tpchRefusalRate`).
+        apps.tpch-refusal-rate-sf1 = tpchRefusalRate 1;
+        apps.tpch-refusal-rate-sf10 = tpchRefusalRate 10;
+
+        # `nix run .#tpch-across-nodes -- --out DIR` - SF10 of `tpchAcrossNodes`, which says what it is
+        # and why it is an app. Dispatched, and run on the paths it reads, by
+        # `.github/workflows/tpch-across-nodes.yml`; it gates nothing.
+        apps.tpch-across-nodes = tpchAcrossNodes 10;
+
+        # Advisory seven-VM fixture, outside normal checks. Explicit shard phases do not route
+        # one split leg across different endpoints; the venue records that limit with its results.
+        apps.clickhouse-cluster = {
+          type = "app";
+          program = builtins.toString (
+            if system == "x86_64-linux" then
+              let
+                test = import ./nix/clickhouse-cluster.nix {
+                  inherit pkgs;
+                  clickhouseVersion = clickhouseTier.version;
+                  sutura = shipped.nativeFor {
+                    binary = builtins.head shipped.binaries;
+                    profile = "ci";
+                    features = [ "clickhouse" "tls" "distributed" ];
+                  };
+                  clickhouse = clickhouseTier.package;
+                  clickhouseDriver = clickhouseAdbcHostDriver;
+                  example = ./examples/single-player;
+                };
+              in
+              pkgs.writeShellScript "sutura-clickhouse-cluster" ''
+                set -euo pipefail
+                if [ "$#" -ne 2 ] || [ "$1" != --out ]; then
+                  echo 'usage: nix run .#clickhouse-cluster -- --out DIR' >&2
+                  exit 2
+                fi
+                mkdir -p "$2"
+                cp -LR ${test}/. "$2"/
+              ''
+            else
+              pkgs.writeShellScript "sutura-clickhouse-cluster-not-on-${system}" ''
+                echo 'only x86_64-linux runs the VM test' >&2
+                exit 1
+              ''
+          );
         };
 
         apps.default-features = {
@@ -1588,7 +1924,7 @@
           program = "${cargoWrapper}/bin/sutura-cargo";
         };
         # `nix run .#xtask` - every subcommand this repository already calls this way from
-        # `ci.yml` and `release.yml` (`classify`, `check-attribution`,
+        # `ci.yml` and `release.yml` (`check-attribution`,
         # `attribution`, `crap-delta`), and now `hygiene` from `version-bump.yml`. An EXPLICIT
         # app rather than the one `nix run` synthesises implicitly from `packages.xtask`'s own
         # `meta.mainProgram`, because several of those subcommands shell out to `cargo metadata`
@@ -1606,6 +1942,21 @@
             exec ${self.packages.${system}.xtask}/bin/xtask "$@"
           '');
         };
+        # Classification reads git and the checkout, so it need not realise the general wrapper's
+        # copy detector. The same xtask binary and its shared cargo artifacts still build on a miss.
+        apps.classify = {
+          type = "app";
+          program = builtins.toString (pkgs.writeShellScript "sutura-classify" ''
+            exec ${self.packages.${system}.xtask}/bin/xtask classify "$@"
+          '');
+        };
+        apps.ci-suites = {
+          type = "app";
+          program = builtins.toString (pkgs.writeShellScript "sutura-ci-suites" ''
+            export PATH="${toolchain}/bin:$PATH"
+            exec ${self.packages.${system}.xtask}/bin/xtask ci-suites "$@"
+          '');
+        };
         # `just api`. The writer for what `checks.api-docs` proves generates.
         apps.api-docs = {
           type = "app";
@@ -1617,7 +1968,7 @@
         };
 
         # #149 branch 5: `nix run .#kind-smoke` - a real `kind` cluster, this chart installed,
-        # one wait on the Deployment's own readiness, then teardown. `nix/kind-smoke.nix`
+        # two ready replicas and exact answers through each, then teardown. `nix/kind-smoke.nix`
         # carries what it proves and what it does not.
         apps.kind-smoke = {
           type = "app";
@@ -1657,6 +2008,15 @@
         apps.fuzz = {
           type = "app";
           program = "${fuzzRunner}/bin/sutura-fuzz";
+        };
+
+        # `just fuzz-compile` and `ci.yml`'s `fuzz-compile` job: compile the fuzz targets, no
+        # fuzzing, no cache writes. Named apart from `cargo xtask check-fuzz` (the unrelated
+        # hygiene-sweep gate that verifies the manifest's wiring and compiles nothing).
+        # `nix/fuzz-compile.nix` carries why this is a separate app from `apps.fuzz`.
+        apps.fuzz-compile = {
+          type = "app";
+          program = "${fuzzCompileRunner}/bin/sutura-fuzz-compile";
         };
 
         # The Pulumi CLI, nix-pinned. CI adds `nix build .#pulumi`'s bin to PATH so the test-infra

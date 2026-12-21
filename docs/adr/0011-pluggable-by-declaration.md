@@ -273,10 +273,10 @@ impersonation it has no way to perform.
   rather than reviewed.
 - **What of this record is scheduled, and what is not** - and the data half is now past scheduling:
   `feat/source-registry` landed, so the per-source mode and its boot check exist rather than being
-  queued. `docs/implementation-plan.md` carries
-  `feat/conformance-packs` for the declaration that selects packs, and that row is still open.
-  **Corrected, 2026-09-25:** the declaration itself landed - `docs/implementation-plan.md`'s row 11
-  reads "partly built", naming `crates/sutura-conformance` and `cargo xtask
+  queued. The implementation plan, since deleted, carried
+  `feat/conformance-packs` for the declaration that selects packs, and that row was open then.
+  **Corrected, 2026-09-25:** the declaration itself landed - the implementation plan's row 11
+  read "partly built", naming `crates/sutura-conformance` and `cargo xtask
   check-conformance-bindings` as built; what remains open there is `#116`'s corpus-case-as-file
   question, not the declaration this record is about. The
   metadata half - a second metadata connector, the assembler over several of them, and the contribution
@@ -488,6 +488,13 @@ explicitly, and declaring it shows up in a diff.
 **For metrics there is no precedence at all, declared or otherwise.** Two sources defining one metric is
 refused, always. Two definitions of one number is the failure this whole system exists to prevent, and
 letting configuration pick a winner would put that choice outside review.
+
+**Amended by [Mixed catalog precedence](20261201063930-mixed-catalog-precedence.md):** that holds
+within one catalog `kind`. A deployment mixing kinds (rdbms/datahub/markdown together) now declares
+a per-kind weight, and a collision between two DIFFERENT kinds' definitions of the same metric or
+element resolves to the higher weight rather than refusing - still refused, unchanged, at equal
+weight. The absolute statement above is this record's for a single kind; the new record states the
+narrower rule for a mix and its own limits.
 
 **Declared-and-empty stays distinct from not-declared**, which the capability model already handles: a
 source that declares descriptions and has none for a particular model is fine and says nothing; a source

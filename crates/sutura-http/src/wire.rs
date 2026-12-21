@@ -23,6 +23,7 @@
 use sutura_domain::pinned::{PinnedDefinitions, Provenance};
 use sutura_domain::query::{Query, ToolOutcome};
 use sutura_domain::question::RawFilter;
+use sutura_domain::source::ExecutedAs;
 use sutura_domain::warehouse::RowSet;
 
 /// Why a body is not a question.
@@ -65,7 +66,10 @@ pub use raw::{MalformedStatement as RawMalformedStatement, RawOutcomeBody, RunSq
               doc paragraph is long - the paragraph itself is fine, see wire/catalog.rs"
 )]
 pub mod catalog;
-pub use catalog::{CatalogBody, DimensionBody, MetricBody};
+pub use catalog::{
+    CatalogBody, CatalogNamesBody, CatalogStatusBody, CatalogStatusDetailBody, DimensionBody, MetricBody, OffenderBody,
+    UnknownCatalogNameBody,
+};
 
 /// A question, as it arrives.
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
@@ -233,6 +237,9 @@ fn query_of(body: QuestionBody, clock: &impl sutura_runtime::relative_range::Wal
     )
 }
 
+pub mod execution;
+use execution::ExecutionBody;
+
 // ---------------------------------------------------------------- responses ----
 
 /// What a question produced.
@@ -260,6 +267,8 @@ pub enum OutcomeBody {
         /// so an `executed_as` inside it would be an empty list on every catalog response, which reads
         /// as "no leg ran" rather than as "this is not an answer".
         executed_as: Vec<LegBody>,
+        /// Actual engine submissions recorded with the answer. Requires the original execution context to replay.
+        executions: Vec<ExecutionBody>,
         /// Column labels, in projection order.
         columns: Vec<String>,
         /// Rows, each as many cells as there are columns. Every cell is rendered as text by the
@@ -397,7 +406,8 @@ impl From<&ToolOutcome> for Outcome {
                 status: axum::http::StatusCode::OK,
                 body: OutcomeBody::Answer {
                     provenance: provenance_body(provenance),
-                    executed_as: legs(provenance),
+                    executed_as: legs(provenance.executed_as()),
+                    executions: execution::list(provenance.executions()),
                     columns: rows.columns().to_vec(),
                     rows: render(rows),
                 },
@@ -475,11 +485,10 @@ pub(crate) fn bundle_body(pinned: &PinnedDefinitions) -> ProvenanceBody {
 /// Which identity each leg of one answer ran as.
 ///
 /// One entry per source the answer actually read, in source order, which for a mono-source answer is
-/// one. Read off the `Provenance` the domain built from the adapter that executed - not from
+/// one. Read off the record the domain built from the adapters that executed - not from
 /// configuration.
-fn legs(provenance: &Provenance) -> Vec<LegBody> {
-    provenance
-        .executed_as()
+fn legs(executed_as: &ExecutedAs) -> Vec<LegBody> {
+    executed_as
         .legs()
         .map(|(source, posture)| LegBody {
             source: String::from(source.as_str()),
@@ -847,7 +856,13 @@ mod tests {
     #[test]
     fn the_catalog_view_lists_grains_coarsest_first_and_carries_the_digest() {
         let bundle = crate::testing::bundle();
-        let body = CatalogBody::of(&ScopedView::everything(&bundle), sutura_config::CatalogProse::Quoted);
+        let body = CatalogBody::of(
+            &ScopedView::everything(&bundle),
+            sutura_config::CatalogProse::Quoted,
+            None,
+            None,
+            None,
+        );
         let rendered = serde_json::to_string(&body).expect("the catalog serializes");
         assert!(rendered.contains(r#""definition_version":"test-1""#), "{rendered}");
         // Month before day: the coarsest grain is the one an anchor is checked at, so listing it
@@ -884,6 +899,9 @@ mod tests {
         let omitted = serde_json::to_value(CatalogBody::of(
             &ScopedView::everything(&bundle),
             sutura_config::CatalogProse::Omitted,
+            None,
+            None,
+            None,
         ))
         .expect("the catalog serializes");
         let rendered = omitted.to_string();
@@ -921,6 +939,9 @@ mod tests {
             let quoted = serde_json::to_value(CatalogBody::of(
                 &ScopedView::everything(&bundle),
                 sutura_config::CatalogProse::Quoted,
+                None,
+                None,
+                None,
             ))
             .expect("the catalog serializes");
             let seen = quoted["metrics"][0]["description"]
@@ -930,6 +951,9 @@ mod tests {
             let omitted = serde_json::to_value(CatalogBody::of(
                 &ScopedView::everything(&bundle),
                 sutura_config::CatalogProse::Omitted,
+                None,
+                None,
+                None,
             ))
             .expect("the catalog serializes");
             assert!(

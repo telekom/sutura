@@ -81,6 +81,10 @@ mod shared;
 mod catalogs;
 
 #[cfg(test)]
+#[path = "golden/catalog_search.rs"]
+mod catalog_search;
+
+#[cfg(test)]
 #[path = "golden/dialects.rs"]
 mod dialects;
 
@@ -97,9 +101,26 @@ mod qualified;
 mod data_systems;
 
 #[cfg(test)]
+#[path = "golden/table_alias.rs"]
+mod table_alias;
+
+#[cfg(test)]
+#[path = "golden/answer_label.rs"]
+mod answer_label;
+
+#[cfg(test)]
 #[path = "golden/service.rs"]
 mod service;
 
 #[cfg(test)]
+#[path = "golden/federated_search.rs"]
+mod federated_search;
+
+#[cfg(test)]
 #[path = "golden/job_labels.rs"]
 mod job_labels;
+
+#[cfg(all(test, feature = "sql"))]
+#[cfg(test)]
+#[path = "golden/statements.rs"]
+mod statements;

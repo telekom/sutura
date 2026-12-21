@@ -5,7 +5,7 @@
 //! where*, reading `.github/**`, `flake.nix` and `devenv.nix` instead of the crates.
 
 use crate::registry::{Edit, Falsifier, Kind, Paired, Reads, Task};
-use crate::{action_shell, changes, devenv_linter, devenv_shell, hook_coverage, hooks, pr_title, venues, workflows};
+use crate::{action_shell, changes, devenv_linter, devenv_shell, hook_coverage, hooks, pr_body, pr_title, venues, workflows};
 
 /// `page_problems`' own rule: a verdict cell `verdict` cannot read.
 const CHECK_VENUES_PAIRED: Paired = Paired {
@@ -20,8 +20,8 @@ const CHECK_VENUES_PAIRED: Paired = Paired {
 pub(crate) const TASKS: &[Task] = &[
     Task {
         // The identity venue map, and the one venue whose limit is a workflow property. `Prose`,
-        // because the map is a `docs/*.md` page - so a prose-only pull request DEFERS this verdict
-        // to the `main` push, which the plan's second table has to say.
+        // because the map is a `docs/*.md` page, so a diff of that page alone can change what this
+        // gate reads.
         name: "check-venues",
         description: "every identity claim's venue states its limit, and the acceptance job holds it",
         kind: Kind::Hygiene(Reads::Prose),
@@ -215,11 +215,29 @@ pub(crate) const TASKS: &[Task] = &[
         run: pr_title::run,
     },
     Task {
+        // GitHub's closing-keyword parser ignores a preceding negation (measured: #1609, #1596,
+        // #1484 each closed the issue their body said they did NOT close). `Standalone` for
+        // `check-pr-title`'s own reason: the body is an argument from the triggering event, which
+        // the argument-free `hygiene` sweep has no pull request to ask for.
+        name: "check-pr-body",
+        description: "a negation before a closing keyword still closes the issue on GitHub; <body>",
+        kind: Kind::Standalone,
+        falsifier: Falsifier::declared_in_programme(),
+        run: pr_body::run,
+    },
+    Task {
         name: "classify",
         description: "what a diff requires; --since <ref>, or paths (fails open)",
         kind: Kind::Standalone,
         falsifier: Falsifier::declared_in_programme(),
         run: changes::run_classify,
+    },
+    Task {
+        name: "ci-suites",
+        description: "select integration suites for the QA matrix; --since <ref> or --all",
+        kind: Kind::Standalone,
+        falsifier: Falsifier::declared_in_programme(),
+        run: changes::ci_suites::run,
     },
     Task {
         name: "changed-packages",

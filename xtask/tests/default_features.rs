@@ -171,8 +171,10 @@ if "$last" && [ "$SUTURA_FEATURE_CASE" = nonzero ]; then exit 23; fi
     const fn expensive() -> &'static str {
         "<check><--all-targets><--package><root-one>\n\
          <clippy><--all-targets><--package><root-one><--><-D><warnings>\n\
+         <check><--package><root-one>\n\
          <check><--all-targets><--package><root-two>\n\
-         <clippy><--all-targets><--package><root-two><--><-D><warnings>\n"
+         <clippy><--all-targets><--package><root-two><--><-D><warnings>\n\
+         <check><--package><root-two>\n"
     }
 
     /// The expensive passes when the target directory carries the warm-start stamp, so
@@ -180,8 +182,10 @@ if "$last" && [ "$SUTURA_FEATURE_CASE" = nonzero ]; then exit 23; fi
     const fn profiled_expensive() -> &'static str {
         "<check><--all-targets><--profile><ci><--package><root-one>\n\
          <clippy><--all-targets><--profile><ci><--package><root-one><--><-D><warnings>\n\
+         <check><--profile><ci><--package><root-one>\n\
          <check><--all-targets><--profile><ci><--package><root-two>\n\
-         <clippy><--all-targets><--profile><ci><--package><root-two><--><-D><warnings>\n"
+         <clippy><--all-targets><--profile><ci><--package><root-two><--><-D><warnings>\n\
+         <check><--profile><ci><--package><root-two>\n"
     }
 
     #[test]

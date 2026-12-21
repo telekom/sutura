@@ -31,6 +31,7 @@
 use crate::client::Client;
 use crate::constants;
 use crate::error::Error;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
 use crate::rowid::Rowid;
 
@@ -45,54 +46,55 @@ impl ErrorInfo {
     /// Deserializes the error information from the database response.
     pub fn deserialize(
         resp: &mut Response,
+        buf: &mut ReadBuffer,
         client: &Client,
     ) -> Result<ErrorInfo, Error> {
-        resp.deserialize_status()?;
-        let _current_row_num = resp.read_ub4()?;
-        let _error_num_short = resp.read_ub2()?;
-        let _array_elem_error_1 = resp.read_ub2()?;
-        let _array_elem_error_2 = resp.read_ub2()?;
-        let cursor_id = resp.read_ub2()?;
-        let error_pos = resp.read_ub2()?;
-        let _old_sql_type = resp.read_u8()?;
-        let _fatal = resp.read_u8()?;
-        let _flags_1 = resp.read_u8()?;
-        let _user_cursor_options = resp.read_u8()?;
-        let _upi_parameter = resp.read_u8()?;
-        let flags = resp.read_u8()?;
-        let _rowid = Rowid::deserialize(resp)?;
-        let _os_error = resp.read_ub4()?;
-        let _statement_num = resp.read_u8()?;
-        let _call_num = resp.read_u8()?;
-        let _padding = resp.read_ub2()?;
-        let _success_iters = resp.read_ub4()?;
-        if resp.read_ub4()? > 0 {
-            let _logical_rowid = resp.read_bytes_with_length()?;
+        resp.deserialize_status(buf)?;
+        let _current_row_num = buf.read_ub4()?;
+        let _error_num_short = buf.read_ub2()?;
+        let _array_elem_error_1 = buf.read_ub2()?;
+        let _array_elem_error_2 = buf.read_ub2()?;
+        let cursor_id = buf.read_ub2()?;
+        let error_pos = buf.read_ub2()?;
+        let _old_sql_type = buf.read_u8()?;
+        let _fatal = buf.read_u8()?;
+        let _flags_1 = buf.read_u8()?;
+        let _user_cursor_options = buf.read_u8()?;
+        let _upi_parameter = buf.read_u8()?;
+        let flags = buf.read_u8()?;
+        let _rowid = Rowid::deserialize(buf)?;
+        let _os_error = buf.read_ub4()?;
+        let _statement_num = buf.read_u8()?;
+        let _call_num = buf.read_u8()?;
+        let _padding = buf.read_ub2()?;
+        let _success_iters = buf.read_ub4()?;
+        if buf.read_ub4()? > 0 {
+            let _logical_rowid = buf.read_bytes_with_length()?;
         }
-        if resp.read_ub2()? > 0 {
+        if buf.read_ub2()? > 0 {
             return Err(Error::not_implemented("batch errors".to_string()));
         }
-        if resp.read_ub4()? > 0 {
+        if buf.read_ub4()? > 0 {
             return Err(Error::not_implemented(
                 "batch error offsets".to_string(),
             ));
         }
-        if resp.read_ub2()? > 0 {
+        if buf.read_ub2()? > 0 {
             return Err(Error::not_implemented(
                 "batch error messages".to_string(),
             ));
         }
-        let error_num = resp.read_ub4()?;
-        let rowcount = resp.read_ub8()?;
+        let error_num = buf.read_ub4()?;
+        let rowcount = buf.read_ub8()?;
         if client.supports_ttc_field_version(constants::TTC_FIELD_VERSION_20_1)
         {
-            let _sql_type = resp.read_ub4()?;
-            let _server_checksum = resp.read_ub4()?;
+            let _sql_type = buf.read_ub4()?;
+            let _server_checksum = buf.read_ub4()?;
         }
         let db_error = if error_num == 0 {
             None
         } else {
-            let message = resp.read_utf8_with_length()?;
+            let message = buf.read_bytes_with_length()?.into_string()?;
             Some(DbError {
                 code: error_num as usize,
                 offset: error_pos as usize,
@@ -100,12 +102,7 @@ impl ErrorInfo {
             })
         };
 
-        Ok(ErrorInfo {
-            cursor_id,
-            flags,
-            rowcount,
-            db_error,
-        })
+        Ok(ErrorInfo { cursor_id, flags, rowcount, db_error })
     }
 
     /// Returns the cursor id.
@@ -137,23 +134,82 @@ impl ErrorInfo {
 }
 
 /// Represents errors returned by the database.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct DbError {
     code: usize,
     offset: usize,
     message: String,
 }
 
+impl std::fmt::Debug for DbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let mut s = f.debug_struct("DbDerror");
+        s.field("code", &self.code);
+        s.field("offset", &self.offset);
+        s.field("message", &self.message);
+        if let Some(help_url) = self.help_url() {
+            s.field("help_url", &help_url);
+        }
+        s.finish()
+    }
+}
+
 impl std::fmt::Display for DbError {
     fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(fmt, "{}", self.message)
+        if let Some(help_url) = self.help_url() {
+            write!(fmt, "{}\nHelp: {}", self.message, help_url)
+        } else {
+            write!(fmt, "{}", self.message)
+        }
     }
 }
 
 impl DbError {
+    /// Returns whether the database error returned results in a dead
+    /// connection. This allows the driver to return a dead connection error
+    /// consistently.
+    pub(crate) fn is_dead_connection(&self) -> bool {
+        matches!(
+            self.code,
+            constants::DB_ERR_NUM_EXCEEDED_IDLE_TIME
+                | constants::DB_ERR_NUM_SESSION_KILLED
+                | constants::DB_ERR_NUM_SESSION_TERMINATED
+        )
+    }
+
+    /// Returns whether or not a database error should result in the statement
+    /// that executed it being closed (and therefore reparsed when another
+    /// attempt to execute it takes place). Data integrity errors are known to
+    /// be acceptable. All other errors will result in the cursor being closed.
+    pub(crate) fn should_close_cursor(&self) -> bool {
+        !matches!(
+            self.code,
+            constants::DB_ERR_NUM_CANNOT_INSERT_NULL
+                | constants::DB_ERR_NUM_CHECK_CONSTRAINT_VIOLATED
+                | constants::DB_ERR_NUM_CHILD_RECORD_FOUND
+                | constants::DB_ERR_NUM_DBOBJECT_CONSTRAINT_VIOLATED
+                | constants::DB_ERR_NUM_JSON_SERIALIZER_ERROR
+                | constants::DB_ERR_NUM_PARENT_KEY_NOT_FOUND
+                | constants::DB_ERR_NUM_VALUE_LARGER_THAN_PRECISION
+                | constants::DB_ERR_NUM_UNIQUE_CONSTRAINT_VIOLATED
+        )
+    }
+
     /// Returns the error code associated with the database error.
     pub fn code(&self) -> usize {
         self.code
+    }
+
+    /// Returns the help URL for the database error, if one is available.
+    pub fn help_url(&self) -> Option<String> {
+        if self.code < 20_000 || self.code >= 21_000 {
+            Some(format!(
+                "https://docs.oracle.com/error-help/db/ora-{:05}",
+                self.code
+            ))
+        } else {
+            None
+        }
     }
 
     /// Returns the error message associated with the database error.
@@ -178,9 +234,10 @@ mod tests {
     fn refused(tail: &[u8]) -> Error {
         let mut bytes = vec![0; FIELDS_BEFORE_BATCH_ERRORS];
         bytes.extend_from_slice(tail);
-        let mut resp = Response::from_bytes(&bytes);
+        let mut resp = Response::new();
+        let mut buf = ReadBuffer::new(&bytes);
         let client = Client::with_ttc_field_version(1);
-        ErrorInfo::deserialize(&mut resp, &client)
+        ErrorInfo::deserialize(&mut resp, &mut buf, &client)
             .err()
             .expect("the error information is refused")
     }

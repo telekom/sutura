@@ -6,11 +6,11 @@
 //! [`crate::inbound`], and the refusals it produces are [`crate::settings::SettingsError`] variants.
 
 use crate::inbound::{
-    AddressClaim, ExtraScopeClaims, GrantedScopes, InboundIdentity, IssuerUrl, KeySetFile, KeySetLocation, KeySetMaxStale,
-    KeySetUrl, PinnedAlgorithms, ProofHeader, ProofLifetime, RequiredTokenType, ResourceIdentifier, TokenAudience, TokenType,
-    TransitProof,
+    AddressClaim, ExtraScopeClaims, GatewayPairing, GrantedScopes, InboundIdentity, IssuerUrl, KeySetFile, KeySetLocation,
+    KeySetMaxStale, KeySetUrl, PinnedAlgorithms, ProofHeader, ProofLifetime, RequestPathPrefix, RequiredTokenType,
+    ResourceIdentifier, TokenAudience, TokenType, TransitBinding, TransitProof,
 };
-use crate::raw::RawInbound;
+use crate::raw::{RawInbound, RawInboundDeclarations};
 use crate::settings::SettingsError;
 
 /// Turns an inbound-identity declaration into one of the two modes, or refuses it naming a key.
@@ -42,10 +42,31 @@ pub(super) fn parse_inbound(written: &RawInbound) -> Result<InboundIdentity, Set
     let key_set = key_set(written, mode)?;
     let algorithms = PinnedAlgorithms::parse(&written.algorithms).map_err(|cause| SettingsError::InboundAlgorithms { cause })?;
     let address_claim = address_claim(written)?;
+    let max_token_bytes = written
+        .max_token_bytes
+        .map_or(
+            Ok(crate::inbound::MaxTokenBytes::DEFAULT),
+            crate::inbound::MaxTokenBytes::parse,
+        )
+        .map_err(|cause| SettingsError::InboundValue { cause })?;
     match mode {
         "behind-gateway" => {
+            for (present, key) in [
+                (written.resource.is_some(), ResourceIdentifier::KEY),
+                (written.authorization_server.is_some(), IssuerUrl::KEY),
+                (written.token_type.is_some(), TokenType::KEY),
+                (written.accept_any_token_type, "security.inbound.accept_any_token_type"),
+            ] {
+                read_only_in(present, key, "direct")?;
+            }
             read_only_in(written.audience.is_some(), TokenAudience::KEY, "direct")?;
             read_only_in(written.extra_scope_claims.is_some(), ExtraScopeClaims::KEY, "direct")?;
+            read_only_in(written.token_header.is_some(), ProofHeader::TOKEN_HEADER_KEY, "direct")?;
+            read_only_in(
+                written.requires_gateway.is_some(),
+                ProofHeader::REQUIRES_GATEWAY_KEY,
+                "direct",
+            )?;
             let transit = TransitProof::new(
                 ProofHeader::parse(required(written.transit_header.as_deref(), ProofHeader::KEY, mode)?)
                     .map_err(|cause| SettingsError::InboundValue { cause })?,
@@ -55,12 +76,7 @@ pub(super) fn parse_inbound(written: &RawInbound) -> Result<InboundIdentity, Set
                     mode,
                 )?)
                 .map_err(|cause| SettingsError::InboundValue { cause })?,
-                ResourceIdentifier::parse_transit_audience(required(
-                    written.transit_audience.as_deref(),
-                    "security.inbound.transit_audience",
-                    mode,
-                )?)
-                .map_err(|cause| SettingsError::InboundValue { cause })?,
+                transit_binding(written)?,
                 key_set,
                 algorithms,
                 // REQUIRED here and defaulted in `direct`, and the asymmetry is the point: RFC 9068
@@ -80,6 +96,7 @@ pub(super) fn parse_inbound(written: &RawInbound) -> Result<InboundIdentity, Set
                     Some(seconds) => transit_lifetime(seconds, written.accept_long_transit_lifetime)?,
                 },
             )
+            .limiting_token_bytes(max_token_bytes)
             .admitting_once(written.transit_single_use)
             .reading_address_from(address_claim);
             Ok(InboundIdentity::BehindGateway {
@@ -93,7 +110,7 @@ pub(super) fn parse_inbound(written: &RawInbound) -> Result<InboundIdentity, Set
         // Written as the fallback arm rather than as `"direct" =>` plus an unreachable one, so there
         // is no arm here that a test cannot provoke.
         _ => Ok(InboundIdentity::Direct {
-            resource: direct_resource(written, mode)?,
+            resource: direct_resource(written, mode)?.limiting_token_bytes(max_token_bytes),
             authorization_server: IssuerUrl::parse(required(written.authorization_server.as_deref(), IssuerUrl::KEY, mode)?)
                 .map_err(|cause| SettingsError::InboundValue { cause })?,
             key_set,
@@ -115,6 +132,17 @@ pub(super) fn parse_inbound(written: &RawInbound) -> Result<InboundIdentity, Set
                 },
             },
             address_claim,
+            pairing: match (written.token_header.as_deref(), written.requires_gateway.as_deref()) {
+                (None, None) => None,
+                (Some(_), None) | (None, Some(_)) => return Err(SettingsError::RequiresGatewayPairIncomplete),
+                (Some(header), Some(id)) => {
+                    let header = ProofHeader::parse_named(ProofHeader::TOKEN_HEADER_KEY, header)
+                        .map_err(|cause| SettingsError::InboundValue { cause })?;
+                    let requires_gateway = sutura_domain::identity::VerifierId::parse(id)
+                        .map_err(|cause| SettingsError::RequiresGatewayId { cause })?;
+                    Some(GatewayPairing::new(header, requires_gateway))
+                }
+            },
         }),
     }
 }
@@ -124,6 +152,24 @@ fn direct_resource(written: &RawInbound, mode: &str) -> Result<ResourceIdentifie
     read_only_in(written.granted_scopes.is_some(), GrantedScopes::KEY, "behind-gateway")?;
     // An access token is reused across requests by design, so single use is not offered here.
     read_only_in(written.transit_single_use, TransitProof::SINGLE_USE_KEY, "behind-gateway")?;
+    for (present, key) in [
+        (written.transit_header.is_some(), ProofHeader::KEY),
+        (written.transit_issuer.is_some(), "security.inbound.transit_issuer"),
+        (written.transit_audience.is_some(), "security.inbound.transit_audience"),
+        (written.transit_request_path_prefix.is_some(), RequestPathPrefix::KEY),
+        (
+            written.transit_audience_absent_because.is_some(),
+            TransitBinding::AUDIENCE_ABSENT_BECAUSE_KEY,
+        ),
+        (written.transit_token_type.is_some(), "security.inbound.transit_token_type"),
+        (written.transit_max_lifetime_seconds.is_some(), ProofLifetime::KEY),
+        (
+            written.accept_long_transit_lifetime,
+            "security.inbound.accept_long_transit_lifetime",
+        ),
+    ] {
+        read_only_in(present, key, "behind-gateway")?;
+    }
     let value = |cause| SettingsError::InboundValue { cause };
     let mut resource =
         ResourceIdentifier::parse(required(written.resource.as_deref(), ResourceIdentifier::KEY, mode)?).map_err(value)?;
@@ -176,6 +222,43 @@ fn key_set(written: &RawInbound, mode: &str) -> Result<KeySetLocation, SettingsE
     Ok(location)
 }
 
+/// What binds a `behind-gateway` assertion to this provider: `transit_audience`, or the alternative
+/// for a gateway that binds the provider by request path - mutually exclusive, and the second needs
+/// the written acknowledgement that the first is absent deliberately.
+fn transit_binding(written: &RawInbound) -> Result<TransitBinding, SettingsError> {
+    let audience = written
+        .transit_audience
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let prefix = written
+        .transit_request_path_prefix
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let absent_because = written
+        .transit_audience_absent_because
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match (audience, prefix, absent_because) {
+        (Some(_), Some(_), _) => Err(SettingsError::InboundTransitBindingBothGiven),
+        (None, None, _) => Err(SettingsError::InboundTransitBindingNeitherGiven),
+        (Some(_), None, Some(_)) => Err(SettingsError::InboundAudienceAbsentBecauseWithoutPrefix),
+        (None, Some(_), None) => Err(SettingsError::InboundRequestPathPrefixWithoutReason),
+        (Some(audience), None, None) => ResourceIdentifier::parse_transit_audience(audience)
+            .map(TransitBinding::Audience)
+            .map_err(|cause| SettingsError::InboundValue { cause }),
+        (None, Some(prefix), Some(reason)) => {
+            let prefix = RequestPathPrefix::parse(prefix).map_err(|cause| SettingsError::InboundValue { cause })?;
+            let absent_because =
+                sutura_domain::source::AcknowledgementReason::written_under(TransitBinding::AUDIENCE_ABSENT_BECAUSE_KEY, reason)
+                    .map_err(|cause| SettingsError::InboundTransitAudienceAbsentBecause { cause })?;
+            Ok(TransitBinding::RequestPath { prefix, absent_because })
+        }
+    }
+}
+
 /// Refuses a key written under a mode that does not read it, naming the mode that does.
 const fn read_only_in(written: bool, key: &'static str, mode: &'static str) -> Result<(), SettingsError> {
     if written {
@@ -195,6 +278,76 @@ fn transit_lifetime(seconds: u64, accepted: bool) -> Result<ProofLifetime, Setti
         });
     }
     Ok(lifetime)
+}
+
+/// Normalizes the legacy object or the named list to complete verifier declarations.
+pub(super) fn parse_verifiers(
+    written: Option<&RawInboundDeclarations>,
+    google: &crate::google_endpoints::GoogleEndpoints,
+) -> Result<Vec<crate::inbound::InboundVerifier>, SettingsError> {
+    match written {
+        None => Ok(Vec::new()),
+        Some(RawInboundDeclarations::Legacy(entry)) => Ok(vec![parse_verifier(entry, None, google)?]),
+        Some(RawInboundDeclarations::Named(entries)) if entries.is_empty() => Err(SettingsError::InboundListEmpty),
+        Some(RawInboundDeclarations::Named(entries)) => entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| parse_verifier(entry, Some(index), google))
+            .collect(),
+    }
+}
+
+fn parse_verifier(
+    written: &RawInbound,
+    index: Option<usize>,
+    google: &crate::google_endpoints::GoogleEndpoints,
+) -> Result<crate::inbound::InboundVerifier, SettingsError> {
+    use crate::inbound::{InboundVerifier, McpPath};
+    use sutura_domain::identity::VerifierId;
+
+    let id = match written.id.as_deref() {
+        Some(raw) => VerifierId::parse(raw).map_err(|cause| SettingsError::VerifierId { index, cause })?,
+        None if index.is_none() => VerifierId::primary(),
+        None => return Err(SettingsError::InboundEntryKeyMissing { index, key: "id" }),
+    };
+    let path = match written.path.as_deref() {
+        Some(raw) => McpPath::parse(raw).map_err(|cause| SettingsError::McpPath { index, cause })?,
+        None if index.is_none() => McpPath::conventional(),
+        None => return Err(SettingsError::InboundEntryKeyMissing { index, key: "path" }),
+    };
+    if let Some(kind) = written.verifier.as_deref() {
+        if kind != "google_tokeninfo" {
+            return Err(SettingsError::GoogleVerifier {
+                cause: crate::inbound::google::InvalidGoogleVerifier::Inapplicable { key: "verifier" },
+            });
+        }
+        let policy = crate::inbound::google::GoogleTokenInfo::parse(written, google.tokeninfo())
+            .map_err(|cause| SettingsError::GoogleVerifier { cause })?;
+        return Ok(InboundVerifier::with_google(id, path, policy));
+    }
+    if written.client_id.is_some()
+        || written.hosted_domains.is_some()
+        || written.required_scopes.is_some()
+        || written.tokeninfo_endpoint.is_some()
+    {
+        return Err(SettingsError::GoogleVerifier {
+            cause: crate::inbound::google::InvalidGoogleVerifier::Required {
+                key: "verifier: google_tokeninfo",
+            },
+        });
+    }
+    let identity = parse_inbound(written).map_err(|cause| match index {
+        Some(index) => SettingsError::InboundEntry {
+            index,
+            cause: Box::new(cause),
+        },
+        None => cause,
+    })?;
+    Ok(if index.is_none() {
+        InboundVerifier::legacy(id, path, identity)
+    } else {
+        InboundVerifier::new(id, path, identity)
+    })
 }
 
 /// The key this mode needs and did not get.

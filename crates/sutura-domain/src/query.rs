@@ -147,6 +147,8 @@ pub struct Query {
 /// somebody else's input.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum RefusalReason {
+    /// A visible metric reaches a model available for discovery only, with no executable source.
+    MetadataOnlyModel { metric: MetricName },
     /// No metric of that name is in the pinned bundle.
     MetricUnknown { metric: MetricName },
     /// More metrics than [`MAX_METRICS`] one question may name together.
@@ -174,13 +176,6 @@ pub enum RefusalReason {
     /// a duplicated dimension is: a caller who sent it twice believes something about the result
     /// that is not true.
     DuplicateMetricName { metric: MetricName },
-    /// A question named more than one metric and also asked for `top`.
-    ///
-    /// **`top` names no metric to rank by**, and the two rendering paths disagree about which
-    /// measure column it means once there is more than one: this workspace's own wiring, not a
-    /// caller-narrowable question. Refused by name, naming every metric asked, rather than ranking
-    /// by whichever measure a given adapter happens to read.
-    MultiMetricTopNotExecutable { metrics: Vec<MetricName> },
     /// The metric exists and does not declare that grain. Not a narrower question: a grain the
     /// author did not render is a number nobody certified.
     GrainNotSupported { metric: MetricName, grain: Grain },
@@ -531,15 +526,6 @@ pub enum RefusalReason {
     /// catalog adapter reads the field yet. Not narrowable by the caller: the `shared_calendar` is
     /// part of the metric's definition, not of the question.
     CrossModelRatioWithoutSharedCalendar { metric: MetricName, model: ModelName },
-    /// A cross-model ratio whose second fact model sits on another data system than the metric's
-    /// own (`telekom/sutura#780`); `model` names it.
-    ///
-    /// Each fact leg joins the calendar inside its OWN statement, and a statement reads one source,
-    /// so both facts share the metric's. Each source lists its own calendar (`docs/adr/0002`'s sixth
-    /// amendment), so the calendar never decides this. Not narrowable by the caller: where a model
-    /// lives is the catalog's, not the question's. A second fact leg joining the calendar of its
-    /// own source is the shape that would lift this, and it is not built.
-    CrossModelRatioSpansSources { metric: MetricName, model: ModelName },
     /// A cross-model ratio asked by no dimension both fact models link to (`telekom/sutura#780`).
     ///
     /// The two facts are aggregated in two statements and joined above on ONE link into a remote
@@ -558,13 +544,36 @@ pub enum RefusalReason {
     /// serves which leg is the catalog's to say; a caller can only leave dimensions out, one of two
     /// that reach the same model or all that do.
     CrossModelRatioLinkAmbiguous { metric: MetricName, model: ModelName },
+    /// A remote leg this node received names a metric, table, relationship, column or grain this
+    /// node does not certify the way the sending node described it - `docs/adr/20261017032054-leg-transport-between-sutura-nodes.md`'s closed code
+    /// for every way a leg a sender built can fail to be the leg this node would have built.
+    ///
+    /// A digest mismatch, an uncertified table or relationship, a column this node's catalog does
+    /// not carry, an undeclared grain, and a `source` this node will not run a remote leg through
+    /// at all - shared rather than impersonated, or declared not to execute legs - all collapse
+    /// here. Distinguishing them would hand a hostile sender a map of this node's own definitions
+    /// or its identity posture; naming the `source` is the whole of what crosses back.
+    RemoteLegNotCertified { source: SourceName },
+    /// A question that needed other nodes to combine, when none of them was ready within the wait
+    /// `server.nodes.wait_for_workers_seconds` declares.
+    ///
+    /// May be retried: a pool that is starting has nodes a moment later. Refused only when no other
+    /// node resolved, so a pool already at its largest plans across what it has rather than turning a
+    /// retry into one that never succeeds. Carries counts of other nodes, never their addresses.
+    WorkersNotReady { wanted: usize, ready: usize },
+    /// A question planned across other nodes, when one it was planned onto could not be reached
+    /// while it ran.
+    ///
+    /// May be retried: asked again, the question is planned from nothing across the nodes that are
+    /// there then. Carries nothing about the node, never its address.
+    NodeLost,
 }
 
 /// What a tool call produced.
 ///
 /// A refusal is a *variant of the result*, not an `Err`. A caller cannot mistake it for a transport
 /// hiccup and retry until something works, which is what an error would invite.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ToolOutcome {
     Answer { provenance: Provenance, rows: RowSet },
     Refusal { reason: RefusalReason },
@@ -707,12 +716,6 @@ mod tests {
             RefusalReason::DuplicateMetricName {
                 metric: MetricName::parse("revenue").expect("a test metric"),
             },
-            RefusalReason::MultiMetricTopNotExecutable {
-                metrics: vec![
-                    MetricName::parse("revenue").expect("a test metric"),
-                    MetricName::parse("margin").expect("a test metric"),
-                ],
-            },
             RefusalReason::GrainNotSupported {
                 metric: MetricName::parse("revenue").expect("a test metric"),
                 grain: Grain::Week,
@@ -781,10 +784,6 @@ mod tests {
                 metric: MetricName::parse("revenue_per_customer").expect("a test metric"),
                 model: ModelName::parse("customers").expect("a test model"),
             },
-            RefusalReason::CrossModelRatioSpansSources {
-                metric: MetricName::parse("revenue_per_customer").expect("a test metric"),
-                model: ModelName::parse("customers").expect("a test model"),
-            },
             RefusalReason::CrossModelRatioWithoutSharedDimension {
                 metric: MetricName::parse("revenue_per_customer").expect("a test metric"),
                 model: ModelName::parse("customers").expect("a test model"),
@@ -846,5 +845,15 @@ mod tests {
         use super::ResponseByteLimit;
 
         assert_eq!(ResponseByteLimit::DEFAULT.bytes(), 8 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_metadata_only_model_refusal_uses_its_stable_code() {
+        use crate::model::MetricName;
+
+        let refusal = super::RefusalReason::MetadataOnlyModel {
+            metric: MetricName::parse("revenue").expect("a metric name parses"),
+        };
+        assert_eq!(refusal.code(), "metadata_only_model");
     }
 }

@@ -31,7 +31,7 @@
 //! a word's parts would re-open the substring escape above - so the strict reading is deliberate and
 //! this is where it is written down.
 //!
-//! **The split moved no assertion**, which is what `.agents/skills/sutura/gates` prescribes: the
+//! **The split moved no assertion**, which is what `.agents/skills/sutura/gates/causality-plan.md` prescribes: the
 //! end-to-end reorder test stayed in `venues.rs` and reaches this rule through `page_problems`, so
 //! nothing is orphaned. This file carries implementation and its own tests together, so the plan is
 //! `NotSeparable`, nothing is reverted and no base build is attempted - the verdict is `NOT

@@ -100,12 +100,9 @@ fn test_3301(
     value: &str,
 ) -> Result<(), oracledb::Error> {
     let config = oracledb::Config::default();
-    let err = match method(config, value.to_string()) {
-        Ok(_) => panic!("expected failure"),
-        Err(err) => err,
-    };
+    let error = method(config, value.to_string()).unwrap_err();
     assert!(matches!(
-        err.kind(),
+        error.kind(),
         oracledb::ErrorKind::InvalidNetworkName(_)
     ));
     Ok(())
@@ -229,13 +226,10 @@ fn test_3302(
 #[case("(DESCRIPTION_LIST=(ADRESS_LIST=(KEY=VALUE)))")]
 /// Tests parsing invalid connect strings.
 fn test_3303(#[case] value: &str) -> Result<(), oracledb::Error> {
-    let err = match oracledb::Config::default().set_connect_string(value) {
-        Ok(_) => panic!("expected failure"),
-        Err(err) => err,
-    };
-    println!("error kind is {:?}", err.kind());
+    let error =
+        oracledb::Config::default().set_connect_string(value).unwrap_err();
     assert!(matches!(
-        err.kind(),
+        error.kind(),
         oracledb::ErrorKind::InvalidConnectString(_, _)
             | oracledb::ErrorKind::ParseError(_, _)
     ));
@@ -272,26 +266,33 @@ fn test_3304() {
 }
 
 #[rstest]
-#[case(oracledb::ExternalAuth::AccessToken(String::from("token_3305")))]
-#[case(oracledb::ExternalAuth::IamToken {
-    token: String::from("token_3305"),
-    private_key: String::from("private_key_3305"),
-})]
-/// Tests that external authentication supplies the credentials for a
-/// connection but that it requires the use of the tcps protocol.
+#[case::valid_proxy_user("user[proxy_user]", Some("user"), Some("proxy_user"))]
+#[case::no_opening_bracket("userproxy_user]", Some("userproxy_user]"), None)]
+#[case::no_closing_bracket("user[proxy_user", Some("user[proxy_user"), None)]
+#[case::invalid_proxy_user("user[]", Some("user[]"), None)]
+/// Verifies parsing of proxy user from an encoded string.
 fn test_3305(
-    #[case] external_auth: oracledb::ExternalAuth,
-) -> Result<(), oracledb::Error> {
+    #[case] value: &str,
+    #[case] user: Option<&str>,
+    #[case] proxy_user: Option<&str>,
+) {
+    let config = oracledb::Config::default().set_credentials(value, "pwd");
+    assert_eq!(config.user(), user);
+    assert_eq!(config.proxy_user(), proxy_user);
+}
+
+#[rstest]
+/// Tests that token authentication requires the use of the tcps protocol.
+fn test_3306() -> Result<(), oracledb::Error> {
     let config = oracledb::Config::default()
-        .set_external_auth(external_auth)
-        .set_connect_string("tcp://localhost:1521/service_3305")?;
-    let err = match oracledb::connect(config) {
-        Ok(_) => panic!("expected failure"),
-        Err(err) => err,
-    };
-    assert!(matches!(
-        err.kind(),
-        oracledb::ErrorKind::ExternalAuthRequiresTcps
-    ));
+        .set_token("invalid_token")
+        .set_connect_string("localhost/service_3306")?;
+    let err = oracledb::connect(config).unwrap_err();
+    assert!(matches!(err.kind(), oracledb::ErrorKind::AuthRequiresTcps));
+    let config = oracledb::Config::default()
+        .set_token_and_private_key("invalid_token", "invalid_private_key")
+        .set_connect_string("localhost/service_3306")?;
+    let err = oracledb::connect(config).unwrap_err();
+    assert!(matches!(err.kind(), oracledb::ErrorKind::AuthRequiresTcps));
     Ok(())
 }

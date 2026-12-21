@@ -28,20 +28,26 @@
 // Defines the structure representing Oracle timestamps.
 //-----------------------------------------------------------------------------
 
+#[cfg(feature = "chrono")]
 use chrono::Datelike;
+#[cfg(feature = "chrono")]
 use chrono::Timelike;
 use std::fmt;
 use std::fmt::Write;
 
+#[cfg(feature = "arrow")]
+use arrow_schema::TimeUnit;
+
 use crate::constants;
 use crate::db_type::DbType;
 use crate::error::Error;
+use crate::read_buffer::FromBuf;
 use crate::write_buffer::ToBuf;
 use crate::write_buffer::WriteBuffer;
 
 /// Represents the value of DATE, TIMESTAMP, TIMESTAMP WITH LOCAL TIME ZONE and
 /// TIMESTAMP WITH TIME ZONE columns in the database.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct OracleTimestamp {
     year: i16,
     month: u8,
@@ -50,8 +56,7 @@ pub struct OracleTimestamp {
     minute: u8,
     second: u8,
     nanoseconds: u32,
-    tz_hour_offset: i8,
-    tz_minute_offset: i8,
+    is_utc: bool,
 }
 
 impl Default for OracleTimestamp {
@@ -64,20 +69,70 @@ impl Default for OracleTimestamp {
             minute: 0,
             second: 0,
             nanoseconds: 0,
-            tz_hour_offset: 0,
-            tz_minute_offset: 0,
+            is_utc: true,
         }
     }
 }
 
 impl OracleTimestamp {
+    /// Returns the timestamp adjusted to UTC using the database time zone
+    /// offset.
+    pub(crate) fn adjust_timestamp_ltz_to_utc(
+        mut self,
+        db_timezone_offset: jiff::SignedDuration,
+    ) -> Result<Self, Error> {
+        if !db_timezone_offset.is_zero() {
+            let date = jiff::civil::DateTime::try_from(self)?;
+            let new_date = date
+                .checked_sub(db_timezone_offset)
+                .map_err(|err| Error::out_of_range(err.to_string()))?;
+            self = Self::try_from(new_date)?;
+        }
+        self.is_utc = true;
+        Ok(self)
+    }
+
     #[cfg(feature = "arrow")]
-    /// Returns the timestamp as the number of microseconds since July 1, 1970
-    /// as is required by the Arrow data format.
-    pub(crate) fn to_timestamp_micros(self) -> Result<i64, Error> {
-        Ok(chrono::NaiveDateTime::try_from(self)?
-            .and_utc()
-            .timestamp_micros())
+    /// Creates an `OracleTimestamp` value from an Arrow timestamp. Arrow's
+    /// `value_as_datetime()` returns a chrono datetime, but since chrono is an
+    /// optional crate, use Jiff instead.
+    pub(crate) fn from_arrow_timestamp(
+        value: i64,
+        unit: TimeUnit,
+    ) -> Result<Self, Error> {
+        let timestamp = match unit {
+            TimeUnit::Second => jiff::Timestamp::from_second(value),
+            TimeUnit::Millisecond => jiff::Timestamp::from_millisecond(value),
+            TimeUnit::Microsecond => jiff::Timestamp::from_microsecond(value),
+            TimeUnit::Nanosecond => {
+                jiff::Timestamp::from_nanosecond(value.into())
+            }
+        }
+        .map_err(|err| Error::out_of_range(err.to_string()))?;
+        Self::try_from(jiff::tz::Offset::UTC.to_datetime(timestamp))
+    }
+
+    #[cfg(feature = "arrow")]
+    /// Returns the timestamp in the specified Arrow time unit.
+    /// Fractional units are truncated toward zero, including before the Unix
+    /// epoch.
+    pub(crate) fn to_arrow_timestamp(
+        self,
+        time_unit: TimeUnit,
+    ) -> Result<i64, Error> {
+        let timestamp = jiff::tz::Offset::UTC
+            .to_timestamp(jiff::civil::DateTime::try_from(self)?)
+            .map_err(|err| Error::out_of_range(err.to_string()))?;
+        match time_unit {
+            TimeUnit::Second => Ok(timestamp.as_second()),
+            TimeUnit::Millisecond => Ok(timestamp.as_millisecond()),
+            TimeUnit::Microsecond => Ok(timestamp.as_microsecond()),
+            TimeUnit::Nanosecond => {
+                timestamp.as_nanosecond().try_into().map_err(|_| {
+                    Error::out_of_range("timestamp is outside Arrow range")
+                })
+            }
+        }
     }
 
     /// Returns the day of the timestamp.
@@ -88,6 +143,11 @@ impl OracleTimestamp {
     /// Returns the hour of the timestamp.
     pub fn hour(&self) -> u8 {
         self.hour
+    }
+
+    /// Returns whether the timestamp is a UTC timestamp or not.
+    pub fn is_utc(&self) -> bool {
+        self.is_utc
     }
 
     /// Returns the minute of the timestamp.
@@ -105,25 +165,13 @@ impl OracleTimestamp {
         self.nanoseconds
     }
 
-    /// Creates a new timestamp given only the date. The time portion is set
-    /// to be midnight.
-    pub fn new_date(year: i16, month: u8, day: u8) -> Self {
-        Self {
-            year,
-            month,
-            day,
-            hour: 0,
-            minute: 0,
-            second: 0,
-            nanoseconds: 0,
-            tz_hour_offset: 0,
-            tz_minute_offset: 0,
-        }
+    /// Creates a new timestamp from a date, with the time set to midnight.
+    pub fn new_date(year: i16, month: u8, day: u8) -> Result<Self, Error> {
+        Self::new_timestamp(year, month, day, 0, 0, 0, 0)
     }
 
-    /// Creates a new timestamp given the date and time. The time zone offsets
-    /// are set to zero (assumed UTC when interacting with timestamp with
-    /// time zone columns in the database.
+    /// Creates a new naive timestamp given the date and time. Returns an
+    /// error for invalid components or a year outside Oracle's range.
     pub fn new_timestamp(
         year: i16,
         month: u8,
@@ -132,8 +180,13 @@ impl OracleTimestamp {
         minute: u8,
         second: u8,
         nanoseconds: u32,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, Error> {
+        if !(-4712..=9999).contains(&year) || year == 0 {
+            return Err(Error::out_of_range(
+                "year must be between -4712 and 9999, excluding zero",
+            ));
+        }
+        let timestamp = Self {
             year,
             month,
             day,
@@ -141,15 +194,14 @@ impl OracleTimestamp {
             minute,
             second,
             nanoseconds,
-            tz_hour_offset: 0,
-            tz_minute_offset: 0,
-        }
+            is_utc: false,
+        };
+        jiff::civil::DateTime::try_from(timestamp)?;
+        Ok(timestamp)
     }
 
-    /// Creates a new timestamp given all components, including the time zone
-    /// offsets.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_timestamp_tz(
+    /// Creates a new UTC timestamp given the date and time.
+    pub fn new_utc_timestamp(
         year: i16,
         month: u8,
         day: u8,
@@ -157,10 +209,8 @@ impl OracleTimestamp {
         minute: u8,
         second: u8,
         nanoseconds: u32,
-        tz_hour_offset: i8,
-        tz_minute_offset: i8,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, Error> {
+        let mut timestamp = Self::new_timestamp(
             year,
             month,
             day,
@@ -168,24 +218,14 @@ impl OracleTimestamp {
             minute,
             second,
             nanoseconds,
-            tz_hour_offset,
-            tz_minute_offset,
-        }
+        )?;
+        timestamp.is_utc = true;
+        Ok(timestamp)
     }
 
     /// Returns the second of the timestamp.
     pub fn second(&self) -> u8 {
         self.second
-    }
-
-    /// Returns the time zone hour offset of the timestamp.
-    pub fn tz_hour_offset(&self) -> i8 {
-        self.tz_hour_offset
-    }
-
-    /// Returns the time zone minute offset of the timestamp.
-    pub fn tz_minute_offset(&self) -> i8 {
-        self.tz_minute_offset
     }
 
     /// Returns the year of the timestamp.
@@ -198,56 +238,38 @@ impl fmt::Display for OracleTimestamp {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(
             f,
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}",
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
             self.year,
             self.month,
             self.day,
             self.hour,
             self.minute,
             self.second,
-            self.nanoseconds
         )?;
-        if self.tz_hour_offset == 0 && self.tz_minute_offset == 0 {
-            f.write_char('Z')
-        } else {
-            write!(
-                f,
-                "{:+03}:{:02}",
-                self.tz_hour_offset, self.tz_minute_offset
-            )
+        if self.nanoseconds != 0 {
+            write!(f, ".{:09}", self.nanoseconds)?;
         }
+        if self.is_utc {
+            f.write_char('Z')?;
+        }
+        Ok(())
     }
 }
 
-impl OracleTimestamp {
-    /// Decodes a value the database encoded. A value shorter than a date or
-    /// a time zone given as a region name returns an error.
-    pub(crate) fn try_from_buf(buf: &[u8]) -> Result<Self, Error> {
-        if buf.len() < constants::ORA_TYPE_SIZE_DATE {
-            return Err(Error::out_of_data());
-        }
+impl fmt::Debug for OracleTimestamp {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_tuple("OracleTimestamp").field(&self.to_string()).finish()
+    }
+}
+
+impl FromBuf for OracleTimestamp {
+    fn from_buf(buf: &[u8]) -> Self {
         let mut nanoseconds: u32 = 0;
-        let mut tz_hour_offset: i8 = 0;
-        let mut tz_minute_offset: i8 = 0;
         if buf.len() >= constants::ORA_TYPE_SIZE_TIMESTAMP {
             nanoseconds = u32::from_be_bytes(buf[7..11].try_into().unwrap());
         }
-        if buf.len() == constants::ORA_TYPE_SIZE_TIMESTAMP_TZ
-            && buf[11] != 0
-            && buf[12] != 0
-        {
-            if buf[11] & 0x80 != 0 {
-                return Err(Error::not_implemented(
-                    "time zone region names".to_string(),
-                ));
-            }
-            tz_hour_offset =
-                buf[11].wrapping_sub(constants::TZ_HOUR_OFFSET) as i8;
-
-            tz_minute_offset =
-                buf[12].wrapping_sub(constants::TZ_MINUTE_OFFSET) as i8;
-        }
-        Ok(Self {
+        let is_utc = buf.len() == constants::ORA_TYPE_SIZE_TIMESTAMP_TZ;
+        Self {
             year: ((buf[0] as i16 - 100) * 100 + buf[1] as i16 - 100),
             month: buf[2],
             day: buf[3],
@@ -255,9 +277,19 @@ impl OracleTimestamp {
             minute: buf[5] - 1,
             second: buf[6] - 1,
             nanoseconds,
-            tz_hour_offset,
-            tz_minute_offset,
-        })
+            is_utc,
+        }
+    }
+}
+
+impl OracleTimestamp {
+    /// Decodes a value the database encoded. A value shorter than a date
+    /// returns an error.
+    pub(crate) fn try_from_buf(buf: &[u8]) -> Result<Self, Error> {
+        if buf.len() < constants::ORA_TYPE_SIZE_DATE {
+            return Err(Error::out_of_data());
+        }
+        Ok(Self::from_buf(buf))
     }
 }
 
@@ -267,18 +299,16 @@ impl ToBuf for OracleTimestamp {
         buf: &mut WriteBuffer,
         db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         let mut actual_db_type = db_type;
         if db_type == crate::DB_TYPE_TIMESTAMP && self.nanoseconds() == 0 {
             actual_db_type = crate::DB_TYPE_DATE;
         }
         if write_length {
-            buf.write_u8(
-                actual_db_type.buffer_size_factor.try_into().unwrap(),
-            );
+            buf.write_u8(actual_db_type.buffer_size_factor.try_into()?);
         }
-        buf.write_u8((self.year() / 100 + 100).try_into().unwrap());
-        buf.write_u8((self.year() % 100 + 100).try_into().unwrap());
+        buf.write_u8((self.year() / 100 + 100).try_into()?);
+        buf.write_u8((self.year() % 100 + 100).try_into()?);
         buf.write_u8(self.month());
         buf.write_u8(self.day());
         buf.write_u8(self.hour() + 1);
@@ -286,26 +316,82 @@ impl ToBuf for OracleTimestamp {
         buf.write_u8(self.second() + 1);
         if actual_db_type != crate::DB_TYPE_DATE {
             buf.write_u32be(self.nanoseconds());
+            if actual_db_type == crate::DB_TYPE_TIMESTAMP_TZ {
+                buf.write_u8(constants::TZ_HOUR_OFFSET);
+                buf.write_u8(constants::TZ_MINUTE_OFFSET);
+            }
         }
+        Ok(())
     }
 }
 
-impl From<chrono::NaiveDateTime> for OracleTimestamp {
-    fn from(value: chrono::NaiveDateTime) -> Self {
-        Self {
-            year: value.year() as i16,
-            month: value.month() as u8,
-            day: value.day() as u8,
-            hour: value.hour() as u8,
-            minute: value.minute() as u8,
-            second: value.second() as u8,
-            nanoseconds: value.nanosecond(),
-            tz_hour_offset: 0,
-            tz_minute_offset: 0,
-        }
+impl TryFrom<jiff::civil::DateTime> for OracleTimestamp {
+    type Error = Error;
+
+    /// Converts a Jiff datetime to an Oracle timestamp.
+    /// Jiff uses astronomical year numbering: year 0 is 1 BC, while Oracle
+    /// uses year -1 for 1 BC. This conversion currently copies the numeric
+    /// year without adjustment, so BC dates do not preserve their calendar
+    /// meaning and Jiff year zero is rejected.
+    fn try_from(value: jiff::civil::DateTime) -> Result<Self, Error> {
+        Self::new_timestamp(
+            value.year(),
+            value.month().try_into()?,
+            value.day().try_into()?,
+            value.hour().try_into()?,
+            value.minute().try_into()?,
+            value.second().try_into()?,
+            value.subsec_nanosecond().try_into()?,
+        )
     }
 }
 
+impl TryFrom<OracleTimestamp> for jiff::civil::DateTime {
+    type Error = Error;
+
+    /// Converts an Oracle timestamp to a Jiff datetime. Oracle uses year -1
+    /// for 1 BC, while Jiff uses year zero. This conversion currently copies
+    /// the numeric year without adjustment, so BC dates do not preserve their
+    /// calendar meaning. Calendar validation also uses the unadjusted Jiff
+    /// year.
+    fn try_from(value: OracleTimestamp) -> Result<Self, Error> {
+        let out_of_range =
+            |_| Error::out_of_range("timestamp component is out of range");
+        Self::new(
+            value.year,
+            value.month.try_into().map_err(out_of_range)?,
+            value.day.try_into().map_err(out_of_range)?,
+            value.hour.try_into().map_err(out_of_range)?,
+            value.minute.try_into().map_err(out_of_range)?,
+            value.second.try_into().map_err(out_of_range)?,
+            value.nanoseconds.try_into().map_err(out_of_range)?,
+        )
+        .map_err(|err| Error::out_of_range(err.to_string()))
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl TryFrom<chrono::NaiveDateTime> for OracleTimestamp {
+    type Error = Error;
+
+    /// Converts a Chrono datetime to an Oracle timestamp.
+    fn try_from(value: chrono::NaiveDateTime) -> Result<Self, Error> {
+        let year = value.year().try_into().map_err(|_| {
+            Error::out_of_range("timestamp is outside Oracle range")
+        })?;
+        Self::new_timestamp(
+            year,
+            value.month().try_into()?,
+            value.day().try_into()?,
+            value.hour().try_into()?,
+            value.minute().try_into()?,
+            value.second().try_into()?,
+            value.nanosecond(),
+        )
+    }
+}
+
+#[cfg(feature = "chrono")]
 impl TryFrom<OracleTimestamp> for chrono::NaiveDateTime {
     type Error = Error;
     fn try_from(ts: OracleTimestamp) -> Result<Self, Self::Error> {
@@ -362,18 +448,5 @@ mod tests {
             .err()
             .expect("a short value is refused");
         assert_eq!(*error.kind(), ErrorKind::OutOfData);
-    }
-
-    /// The hour byte's high bit marks a time zone given as a region name.
-    #[test]
-    fn a_time_zone_region_name_returns_an_error() {
-        let buf = [120, 126, 1, 2, 4, 6, 8, 0, 0, 0, 0, 0x80 | 20, 60];
-        let error = OracleTimestamp::try_from_buf(&buf)
-            .err()
-            .expect("a region name is refused");
-        assert_eq!(
-            *error.kind(),
-            ErrorKind::NotImplemented("time zone region names".to_string())
-        );
     }
 }

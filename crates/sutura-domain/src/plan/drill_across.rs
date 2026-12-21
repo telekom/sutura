@@ -8,9 +8,8 @@
 //!
 //! **What this type holds, and what it does not.** It holds the arms and refuses a set of arms that
 //! cannot be joined: two arms whose keys, bucket or time range differ, one metric twice, an arm
-//! carrying a `top`, or more legs than [`MAX_LEGS`]. A `top` cuts its arm before the join, so that arm
-//! answers a null for each group it cut that another arm has, and the answer reads that null as "no
-//! rows"; a `top` for the whole question, for example by period after the join, is not built here.
+//! carrying an arm-local `top`, or more legs than [`MAX_LEGS`]. A whole-question `top` is carried
+//! here and applied by the combiner after all arms are joined.
 //! The plan names no join and no engine; the combine is a port's concern. `sutura_semantic` builds
 //! it for a question over several metrics that cannot share one statement.
 //!
@@ -27,12 +26,14 @@ mod merge;
 pub use merge::{ArmLegs, DrillAcrossCombiner};
 
 use crate::calendar::TimeRange;
+use crate::catalog::Metric;
 use crate::federation::Federation;
-use crate::model::{Grain, MetricName, SourceName};
+use crate::model::{Grain, IdentifierCase, MetricName, SourceName};
 use crate::nonempty::NonEmpty;
 use crate::plan::federated::{FederatedPlan, labels};
 use crate::plan::leg::LegPlan;
 use crate::plan::{AnswerKey, PlanBucket, ResultLabel};
+use crate::query::Top;
 
 /// The most legs any deployment may let one question run, over every arm, and the most a
 /// [`DrillAcrossPlan`] holds.
@@ -56,8 +57,8 @@ pub enum Arm {
 /// A metric answered by one fact leg, which no lookup leg joins.
 ///
 /// Each answer key, and each distinct count's leaf key, is on the leg. The leg can group by more
-/// keys, so the combine aggregates it to the answer's keys and bucket. Its metric, bucket and
-/// measure label are read off the leg and the metric rather than passed beside them, so no argument
+/// keys, so the combine aggregates it to the answer's keys and bucket. Its metric and bucket are read
+/// off the leg, and its measure label off the metric entry the leg is checked against, so no argument
 /// can disagree with the leg.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LocalArm {
@@ -70,16 +71,56 @@ pub struct LocalArm {
 }
 
 impl LocalArm {
-    /// An arm over `fact`, whose leaves `federation` names and whose answer keys are `keys`.
+    /// An arm over `fact` that answers `measure` under its effective label, whose leaves `federation`
+    /// names and whose answer keys are `keys`.
+    ///
+    /// The leg holds the metric's name and digest and no label, so the label is read off the entry
+    /// and the entry is held to be the leg's own metric.
     ///
     /// # Errors
     ///
     /// [`DrillAcrossPlanError::NotFact`] for a leg that is not a fact leg;
+    /// [`DrillAcrossPlanError::MeasureNotOnLeg`] for a metric that is not the one the leg measures;
     /// [`DrillAcrossPlanError::TermsDoNotMatchFederation`] for terms that are not the federation's
     /// labels in order, or a leaf that names another model - a second fact is a [`Arm::Joined`]'s;
     /// [`DrillAcrossPlanError::KeyNotOnLeg`] for an answer key, or a pulled-up leaf's key, that the
     /// leg does not project.
+    pub fn answering(
+        measure: &Metric,
+        fact: LegPlan,
+        federation: Federation,
+        keys: Vec<ResultLabel>,
+    ) -> Result<Self, DrillAcrossPlanError> {
+        Self::assemble(fact, federation, keys, |leg| {
+            if measure.name() == leg {
+                Ok(ResultLabel::measure(measure))
+            } else {
+                Err(DrillAcrossPlanError::MeasureNotOnLeg {
+                    measure: measure.name().clone(),
+                    leg: leg.clone(),
+                })
+            }
+        })
+    }
+
+    /// An arm over `fact` whose measure is labelled by the leg's metric name, as a metric that
+    /// declares no answer label is. Fixtures only: production reads the label off the entry through
+    /// [`Self::answering`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::answering`], less the metric check.
+    #[cfg(any(test, feature = "test-fakes"))]
     pub fn new(fact: LegPlan, federation: Federation, keys: Vec<ResultLabel>) -> Result<Self, DrillAcrossPlanError> {
+        Self::assemble(fact, federation, keys, |leg| Ok(ResultLabel::measure(leg)))
+    }
+
+    fn assemble(
+        fact: LegPlan,
+        federation: Federation,
+        keys: Vec<ResultLabel>,
+        measure_label: impl FnOnce(&MetricName) -> Result<ResultLabel, DrillAcrossPlanError>,
+    ) -> Result<Self, DrillAcrossPlanError> {
         let LegPlan::Fact {
             metric,
             bucket,
@@ -92,6 +133,8 @@ impl LocalArm {
                 source_name: fact.source().clone(),
             });
         };
+        let metric = metric.metric();
+        let measure_label = measure_label(metric)?;
         let leaves = federation.carried();
         let leaf_labels = labels(&federation);
         let mismatch = || DrillAcrossPlanError::TermsDoNotMatchFederation { metric: metric.clone() };
@@ -120,7 +163,7 @@ impl LocalArm {
             }
         }
         Ok(Self {
-            measure_label: ResultLabel::measure(metric),
+            measure_label,
             metric: metric.clone(),
             bucket: bucket.clone(),
             federation,
@@ -209,6 +252,7 @@ impl Arm {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct DrillAcrossPlan {
     arms: NonEmpty<Arm>,
+    top: Option<Top>,
 }
 
 impl DrillAcrossPlan {
@@ -219,8 +263,9 @@ impl DrillAcrossPlan {
     ///
     /// # Errors
     ///
-    /// [`DrillAcrossPlanError`] for one metric in two arms, an arm carrying a `top`, an arm whose
-    /// keys, bucket or time range differ from the first arm's, or more than [`MAX_LEGS`] legs.
+    /// [`DrillAcrossPlanError`] for one metric in two arms (names that differ only in case are one),
+    /// an arm carrying a `top`, an arm whose keys, bucket or time range differ from the first arm's,
+    /// or more than [`MAX_LEGS`] legs.
     pub fn new(first: Arm, second: Arm, rest: Vec<Arm>) -> Result<Self, DrillAcrossPlanError> {
         let every = || [&first, &second].into_iter().chain(&rest);
         let legs: usize = every().map(|arm| arm.legs().len()).sum();
@@ -236,7 +281,10 @@ impl DrillAcrossPlan {
             {
                 return Err(DrillAcrossPlanError::ArmCarriesTop { metric: metric.clone() });
             }
-            if every().take(index).any(|earlier| earlier.metric() == metric) {
+            if every()
+                .take(index)
+                .any(|earlier| IdentifierCase::COARSEST.names_one_thing(earlier.metric().as_str(), metric.as_str()))
+            {
                 return Err(DrillAcrossPlanError::DuplicateMetric { metric: metric.clone() });
             }
             if arm.keys() != keys {
@@ -253,7 +301,22 @@ impl DrillAcrossPlan {
         tail.extend(rest);
         Ok(Self {
             arms: NonEmpty::of(first, tail),
+            top: None,
         })
+    }
+
+    /// Attaches a whole-question `top`, applied after every arm has been joined.
+    #[inline]
+    #[must_use]
+    pub const fn with_top(mut self, top: Top) -> Self {
+        self.top = Some(top);
+        self
+    }
+
+    /// The whole-question `top`, if this plan carries one.
+    #[inline]
+    pub const fn top(&self) -> Option<Top> {
+        self.top
     }
 
     /// The arms, in question order of their metrics.
@@ -305,6 +368,9 @@ pub enum DrillAcrossPlanError {
     /// A local arm's leg does not project a key the arm needs.
     #[error("the leg of `{metric}` projects no key `{label}`")]
     KeyNotOnLeg { metric: MetricName, label: String },
+    /// A local arm is given a metric other than the one its leg measures.
+    #[error("the local arm's leg measures `{leg}`, not `{measure}`")]
+    MeasureNotOnLeg { measure: MetricName, leg: MetricName },
     /// A local arm's terms are not its federation's leaves.
     #[error("the leg of `{metric}` carries terms that do not match its federation")]
     TermsDoNotMatchFederation { metric: MetricName },
@@ -339,7 +405,10 @@ mod tests {
     //! Each refusal has a cell that builds the one shape the refusal names, and the negative control at
     //! the top builds the same arms with that shape removed.
 
+    use std::collections::BTreeSet;
+
     use crate::calendar::{Date, TimeRange};
+    use crate::catalog::{AnswerLabel, Audience, Description, Metric, MetricIdentity};
     use crate::federation::Federation;
     use crate::measure::{AggregatedColumn, Measure, Term};
     use crate::model::{Aggregate, ColumnName, DimensionName, Grain, MetricName, ModelName, SourceName, TableName};
@@ -414,7 +483,7 @@ mod tests {
     fn fact_leg(name: &str, grain: Grain, keys: Vec<PlanKey>, terms: Vec<LegTerm>) -> LegPlan {
         LegPlan::Fact {
             source: source("facts"),
-            metric: metric(name),
+            metric: crate::pinned::stated_digest(metric(name)),
             tables: StatementTables::only(table(FACT)),
             bucket: bucket(grain),
             keys,
@@ -449,6 +518,7 @@ mod tests {
         let federation = sum("amount");
         let lookup = LegPlan::Lookup {
             source: source("geo"),
+            metric: crate::pinned::stated_digest(crate::model::MetricName::parse("revenue").expect("a test metric is a metric")),
             table: table("dim_region").into(),
             keys: vec![link(), key(dimension_label("region"), "region")],
             bindings: PlanBindings::none(),
@@ -510,6 +580,7 @@ mod tests {
         let federation = sum("amount");
         let lookup = LegPlan::Lookup {
             source: source("geo"),
+            metric: crate::pinned::stated_digest(crate::model::MetricName::parse("revenue").expect("a test metric is a metric")),
             table: table("dim_region").into(),
             keys: vec![link(), key(dimension_label("region"), "region")],
             bindings: PlanBindings::none(),
@@ -720,6 +791,7 @@ mod tests {
     fn a_local_arm_over_a_lookup_leg_does_not_construct() {
         let lookup = LegPlan::Lookup {
             source: source("geo"),
+            metric: crate::pinned::stated_digest(crate::model::MetricName::parse("revenue").expect("a test metric is a metric")),
             table: table("dim_region").into(),
             keys: Vec::new(),
             bindings: PlanBindings::none(),
@@ -729,6 +801,49 @@ mod tests {
             arm,
             Err(DrillAcrossPlanError::NotFact {
                 source_name: source("geo")
+            })
+        );
+    }
+
+    /// A metric entry named `name`, answered under `label` when one is given.
+    fn entry(name: &str, label: Option<&str>) -> Metric {
+        let mut identity = MetricIdentity::from(metric(name));
+        if let Some(text) = label {
+            identity = identity.answered_as(AnswerLabel::parse(text).expect("a test label is a label"));
+        }
+        Metric::new(
+            identity,
+            ModelName::parse("usage").expect("a test model is a model"),
+            Measure::Simple(Term::Aggregate(AggregatedColumn::new(Aggregate::Sum, column("amount")))),
+            Vec::new(),
+            column("month"),
+            BTreeSet::from([Grain::Month]),
+            Vec::new(),
+            None,
+            Description::default(),
+            Audience::Open,
+        )
+        .expect("no dimensions to collide")
+    }
+
+    #[test]
+    fn a_local_arm_answers_under_its_metrics_label_and_only_for_the_metric_its_leg_measures() {
+        let leg = || local_leg("usage", Grain::Month, &sum("amount"));
+        let labelled = LocalArm::answering(&entry("usage", Some("usage_total")), leg(), sum("amount"), answer_keys());
+        assert_eq!(
+            labelled.expect("the entry is the leg's own metric").measure_label(),
+            "usage_total"
+        );
+        let unlabelled = LocalArm::answering(&entry("usage", None), leg(), sum("amount"), answer_keys());
+        assert_eq!(
+            unlabelled.expect("the entry is the leg's own metric").measure_label(),
+            "usage"
+        );
+        assert_eq!(
+            LocalArm::answering(&entry("other", Some("usage_total")), leg(), sum("amount"), answer_keys()),
+            Err(DrillAcrossPlanError::MeasureNotOnLeg {
+                measure: metric("other"),
+                leg: metric("usage")
             })
         );
     }
@@ -801,180 +916,7 @@ mod tests {
     }
 
     /// What [`execute_across`](super::DrillAcrossCombiner::execute_across) hands a combiner and the runner.
-    mod execute_across {
-        use std::cell::{Cell, RefCell};
+    mod execute_across;
 
-        use super::{Arm, DrillAcrossPlan, joined, joined_over_two_facts, local};
-        use crate::plan::federated::{ExecuteError, FederationCombiner, LegRunner, Legs};
-        use crate::plan::{ArmLegs, DrillAcrossCombiner, LegPlan, NothingCombined, RefusingCombiner};
-        use crate::warehouse::ResultBatches;
-        use crate::warehouse::arrow::of_rows;
-
-        fn batches() -> ResultBatches {
-            of_rows(&[String::from("x")], &[]).expect("an empty result of one column is well formed")
-        }
-
-        /// Records each leg it runs, and fails `fail_on` when there is one, whatever its place in the run.
-        struct Runner {
-            ran: RefCell<Vec<LegPlan>>,
-            fail_on: Option<LegPlan>,
-        }
-
-        impl Runner {
-            fn answering() -> Self {
-                Self {
-                    ran: RefCell::default(),
-                    fail_on: None,
-                }
-            }
-
-            /// Fails the leg equal to `leg`, so a leg both arms hold, as their lookup, cannot be targeted.
-            fn failing_on(leg: &LegPlan) -> Self {
-                Self {
-                    fail_on: Some(leg.clone()),
-                    ..Self::answering()
-                }
-            }
-        }
-
-        impl LegRunner for Runner {
-            type Error = usize;
-
-            fn run(&self, leg: &LegPlan) -> Result<ResultBatches, Self::Error> {
-                let mut ran = self.ran.borrow_mut();
-                ran.push(leg.clone());
-                if self.fail_on.as_ref() == Some(leg) {
-                    return Err(ran.len());
-                }
-                Ok(batches())
-            }
-        }
-
-        /// Records the shape of every arm it is handed, and the ceiling.
-        #[derive(Default)]
-        struct Recording {
-            shapes: RefCell<Vec<&'static str>>,
-            merges: Cell<usize>,
-            ceiling: Cell<u64>,
-        }
-
-        impl FederationCombiner for Recording {
-            type Error = NothingCombined;
-
-            fn combine(&self, _: &super::FederatedPlan, _: Legs<'_>, _: u64) -> Result<ResultBatches, Self::Error> {
-                Err(NothingCombined)
-            }
-
-            fn working_set_exhausted(&self, _: &Self::Error) -> Option<u64> {
-                None
-            }
-
-            fn answer_not_well_formed(&self, _: &Self::Error) -> Option<crate::plan::FederatedAnswerRefusal> {
-                None
-            }
-        }
-
-        impl DrillAcrossCombiner for Recording {
-            fn merge(
-                &self,
-                _: &DrillAcrossPlan,
-                arms: &[ArmLegs<'_>],
-                working_set_bytes: u64,
-            ) -> Result<ResultBatches, Self::Error> {
-                self.merges.set(self.merges.get() + 1);
-                self.ceiling.set(working_set_bytes);
-                self.shapes.borrow_mut().extend(arms.iter().map(|arm| match arm {
-                    ArmLegs::Joined(legs) if legs.second_fact().is_some() => "joined with a second fact",
-                    ArmLegs::Joined(_) => "joined",
-                    ArmLegs::Local { .. } => "local",
-                }));
-                Ok(batches())
-            }
-        }
-
-        fn joined_arm(plan: &DrillAcrossPlan, at: usize) -> &super::FederatedPlan {
-            match plan.arms().iter().nth(at).expect("the plan has the arm") {
-                Arm::Joined(joined) => joined,
-                Arm::Local(_) => panic!("arm {at} is joined"),
-            }
-        }
-
-        fn two_facts_twice() -> DrillAcrossPlan {
-            DrillAcrossPlan::new(
-                joined_over_two_facts("revenue", "2026-01-01", "2026-02-01"),
-                joined_over_two_facts("usage", "2026-01-01", "2026-02-01"),
-                Vec::new(),
-            )
-            .expect("two arms over one key set")
-        }
-
-        #[test]
-        fn every_leg_runs_once_in_the_plans_order_and_the_merge_gets_each_arm_in_its_own_shape() {
-            let plan = DrillAcrossPlan::new(joined("revenue"), local("usage"), Vec::new()).expect("two arms over one key set");
-            let (runner, combiner) = (Runner::answering(), Recording::default());
-            combiner.execute_across(&plan, &runner, 4096).expect("every leg answers");
-            let expected: Vec<LegPlan> = plan.legs().into_iter().cloned().collect();
-            assert_eq!(*runner.ran.borrow(), expected);
-            assert_eq!(*combiner.shapes.borrow(), ["joined", "local"]);
-            assert_eq!((combiner.merges.get(), combiner.ceiling.get()), (1, 4096));
-        }
-
-        #[test]
-        fn a_second_fact_runs_in_its_arms_legs_order_and_reaches_the_merge() {
-            let plan = two_facts_twice();
-            let (runner, combiner) = (Runner::answering(), Recording::default());
-            combiner.execute_across(&plan, &runner, 1).expect("every leg answers");
-            let expected: Vec<LegPlan> = plan.legs().into_iter().cloned().collect();
-            assert_eq!(expected.len(), 6);
-            assert_eq!(*runner.ran.borrow(), expected);
-            assert_eq!(*combiner.shapes.borrow(), ["joined with a second fact"; 2]);
-        }
-
-        #[test]
-        fn the_first_leg_to_fail_ends_the_run_before_a_later_leg_or_the_merge() {
-            let plan = DrillAcrossPlan::new(joined("revenue"), local("usage"), Vec::new()).expect("two arms over one key set");
-            let runner = Runner::failing_on(joined_arm(&plan, 0).lookups().legs()[0].leg());
-            let combiner = Recording::default();
-            let failure = combiner.execute_across(&plan, &runner, 1).expect_err("the second leg fails");
-            assert!(matches!(failure, ExecuteError::Leg(2)), "{failure:?}");
-            assert_eq!(runner.ran.borrow().len(), 2);
-            assert_eq!(combiner.merges.get(), 0);
-        }
-
-        #[test]
-        fn a_failing_second_fact_ends_the_run_before_a_later_arm_or_the_merge() {
-            let plan = two_facts_twice();
-            let second_fact = joined_arm(&plan, 0).second_fact().expect("the first arm has a second fact");
-            let runner = Runner::failing_on(second_fact);
-            let combiner = Recording::default();
-            let failure = combiner.execute_across(&plan, &runner, 1).expect_err("the second fact fails");
-            assert!(matches!(failure, ExecuteError::Leg(2)), "{failure:?}");
-            assert_eq!(runner.ran.borrow().len(), 2);
-            assert_eq!(combiner.merges.get(), 0);
-        }
-
-        #[test]
-        fn a_failing_fact_of_a_later_arm_ends_the_run_before_its_lookup_and_second_fact_or_the_merge() {
-            let plan = two_facts_twice();
-            let runner = Runner::failing_on(joined_arm(&plan, 1).fact());
-            let combiner = Recording::default();
-            let failure = combiner
-                .execute_across(&plan, &runner, 1)
-                .expect_err("the later arm's fact fails");
-            assert!(matches!(failure, ExecuteError::Leg(4)), "{failure:?}");
-            assert_eq!(runner.ran.borrow().len(), 4);
-            assert_eq!(combiner.merges.get(), 0);
-        }
-
-        #[test]
-        fn a_merge_that_fails_is_the_combine_error_after_every_leg_ran() {
-            let plan = DrillAcrossPlan::new(joined("revenue"), local("usage"), Vec::new()).expect("two arms over one key set");
-            let runner = Runner::answering();
-            let failure = RefusingCombiner
-                .execute_across(&plan, &runner, 1)
-                .expect_err("the refusing combiner merges nothing");
-            assert!(matches!(failure, ExecuteError::Combine(NothingCombined)), "{failure:?}");
-            assert_eq!(runner.ran.borrow().len(), 3);
-        }
-    }
+    mod folded_metrics;
 }

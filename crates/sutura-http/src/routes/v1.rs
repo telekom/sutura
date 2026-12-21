@@ -29,6 +29,8 @@ use crate::state::ServiceState;
 mod catalog;
 mod query;
 mod run_sql;
+mod search;
+mod status;
 
 /// Every route in this version, with paths relative to the version prefix.
 ///
@@ -40,6 +42,9 @@ pub(crate) fn openapi_router() -> OpenApiRouter<ServiceState> {
         // `routes!` is what makes a handler with no `#[utoipa::path]` a compile error rather than a
         // gap in the document.
         .routes(routes!(catalog::catalog))
+        .routes(routes!(search::search))
         .routes(routes!(query::ask))
         .routes(routes!(run_sql::run_sql))
+        .routes(routes!(status::status))
+        .routes(routes!(status::status_detail))
 }

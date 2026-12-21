@@ -29,6 +29,8 @@
 // and should not be visible in memory dumps.
 //-----------------------------------------------------------------------------
 
+use std::fmt;
+
 use rand::RngExt;
 
 #[derive(Clone, Eq, PartialEq)]
@@ -43,14 +45,28 @@ impl SecretValue {
         xor_bytes(&self.obfuscated_value, &self.obfuscator)
     }
 
+    /// Returns the original secret value as a string. If the original value
+    /// was not a string, the function panics.
+    pub(crate) fn get_value_as_string(&self) -> String {
+        String::from_utf8(self.get_value()).unwrap()
+    }
+
+    /// Returns whether the secret value is empty.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.obfuscated_value.is_empty()
+    }
+
     /// Creates a new secret value from the specified value.
     pub(crate) fn new(value: &[u8]) -> Self {
         let mut obfuscator = vec![0u8; value.len()];
         rand::rng().fill(&mut obfuscator[..]);
-        Self {
-            obfuscated_value: xor_bytes(value, &obfuscator),
-            obfuscator,
-        }
+        Self { obfuscated_value: xor_bytes(value, &obfuscator), obfuscator }
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "SecretValue")
     }
 }
 

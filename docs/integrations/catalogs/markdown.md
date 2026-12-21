@@ -48,6 +48,80 @@ has one file of most kinds.
 A metric document names its model with `model:`. A model document names its data system with
 `source:`, and `sutura serve` refuses to start if no `sources.<alias>` entry has that name.
 
+## Answer labels
+
+An answer has a time-bucket column named `period`. A metric or a dimension named `period` would
+make a second column of that name, so the reader refuses it:
+
+```text
+metric period is named period, which is the label the time bucket is projected under; declare an `answer_label:` to keep the name
+```
+
+To keep the name, declare `answer_label:` on the metric or on the dimension. A caller still asks
+for the entry by its name. The answer column uses the label.
+
+```markdown
+---
+kind: metric
+name: period
+answer_label: period_value
+model: subscriptions
+measure:
+  simple: { aggregate: sum, column: mrr_cents }
+time_column: month
+grains: [month]
+dimensions:
+  - name: period
+    column: contract_term
+    answer_label: period_kind
+audience: open
+---
+
+Recurring revenue in the month, in minor units.
+```
+
+The question `metrics: [period]` with `dimensions: [period]` gets this shape. The values are
+examples:
+
+```text
+period_kind	period	period_value
+annual	2026-06-01	51739
+monthly	2026-06-01	32598
+```
+
+`period_kind` is the dimension `period`. `period` is the time bucket. `period_value` is the metric
+`period`. An entry with no `answer_label:` answers under its name, as before.
+
+A label follows the rules of a name: ASCII, at most 63 bytes, no leading digit. It must not be
+`period` in any case. The reader refuses these clashes at load. A label is compared with case
+folded, except where a rule says exact. An entry with no label answers under its name.
+
+- Within one metric, two dimensions whose names fold together, whose labels fold together, or
+  where the label of one spells the name of the other.
+- A dimension whose label spells its metric's name or the label that metric declares, or whose name
+  spells the label that metric declares.
+- Two metrics whose names fold together, whatever their labels. Two metrics whose labels fold
+  together. A metric label that spells another metric's name.
+- One dimension name with two labels in the catalog. This one is exact: `region` labelled `area` in
+  one metric and `Area` in another is refused, and `region` and `Region` labelled `area` and `zone`
+  load.
+- A label of a metric, or of one of its dimensions, that spells the name of a table that metric's
+  declaration names: its model's table, a joined table, a ratio term's table or a shared calendar.
+  A table that no declaration names is not checked, and neither is another metric's table. Whether
+  a table named `period` loads is stated in the answer labels ADR.
+
+The reader never compares two differently named dimensions of different metrics, so two of them
+may share a label.
+
+A cube measure takes no `answer_label:`, because its metric name is `<cube>_<measure>` and never
+`period`. A cube dimension takes one, and every measure of the cube answers under it.
+
+The DataHub and Entropy catalogs have no such field yet.
+
+The text that sutura serves to an agent (the prompt, the HTTP catalog body and the MCP catalog
+text) shows names only, so it does not yet say which column an entry answers under. In a question,
+`top: {by: period}` ranks by the time bucket, also when a metric is named `period`.
+
 ## Identity
 
 The reader reads the files as the operating-system user of the sutura process. It uses no

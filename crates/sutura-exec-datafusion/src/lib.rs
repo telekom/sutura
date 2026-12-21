@@ -42,7 +42,7 @@ use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder};
 use datafusion::prelude::{SessionConfig, SessionContext};
 use sutura_domain::identity::PresentedDisagreesWithPosture;
 use sutura_domain::model::{QualifiedTable, SourceName};
-use sutura_domain::plan::{Executable, LegPlan, QueryPlan};
+use sutura_domain::plan::{Executable, LegPlan, QueryPlan, StackedPlan};
 use sutura_domain::source::SourcePosture;
 use sutura_domain::warehouse::ResultBatches;
 use sutura_domain::warehouse::cardinality::{CountsNotRead, DeclaredKey, KeyUniqueness};
@@ -260,6 +260,9 @@ mod leg;
 /// share it through.
 mod top;
 
+/// Several metrics on one data system, as one logical plan.
+mod stacked;
+
 /// Opt-in peak recording for measurement-only children, excluded from default builds.
 #[cfg(feature = "measurement")]
 pub mod measurement;
@@ -273,6 +276,8 @@ pub mod pool;
 pub use crate::pool::WorkingSet;
 
 /// `DataFusionWarehouse`'s implementation of the `Warehouse` port.
+#[cfg(feature = "sql")]
+mod statement;
 mod warehouse;
 
 use crate::collect::outputs;
@@ -359,6 +364,22 @@ impl Drop for DataFusionWarehouse {
 }
 
 impl DataFusionWarehouse {
+    fn deliverable(&self, presented: &sutura_domain::identity::Presented) -> Result<(), DataFusionError> {
+        use sutura_domain::identity::Presented;
+        match *presented {
+            Presented::SharedServiceUser { .. } => {}
+            Presented::SubjectToken { .. } | Presented::SubjectPrincipal { .. } | Presented::SubjectSignIn { .. } => {
+                return Err(DataFusionError::NoPlaceForASubject {
+                    at: String::from(self.source.as_str()),
+                    presented: presented.as_str(),
+                });
+            }
+        }
+        presented
+            .agrees_with(&self.posture, &self.source)
+            .map_err(|cause| DataFusionError::PresentedDisagreesWithPosture { cause })
+    }
+
     /// Builds an adapter with nothing registered.
     ///
     /// There is no file to open, which is the difference from the `DuckDB` adapter: the engine is
@@ -487,6 +508,20 @@ impl DataFusionWarehouse {
     /// projection, sort, limit. Nothing here is text, so nothing here can be a quoting or a
     /// placeholder bug.
     async fn logical_plan(&self, plan: &QueryPlan) -> Result<LogicalPlan, DataFusionError> {
+        let labels = plan.result_labels();
+        let (builder, tiebreak) = self.grouped(plan, &labels).await?;
+        let group_count = plan.keys().len().saturating_add(1);
+        let (sorts, limit) = top::sort_and_limit(plan.top(), &labels, group_count, tiebreak, plan.max_rows());
+        builder
+            .sort(sorts)
+            .and_then(|sorted| sorted.limit(0, Some(limit)))
+            .and_then(LogicalPlanBuilder::build)
+            .map_err(|cause| DataFusionError::Build { cause })
+    }
+
+    /// The plan up to its projection to its result labels, and the tie-break to order it by: no
+    /// order and no limit, which a stacked plan applies once, after its arms join.
+    async fn grouped(&self, plan: &QueryPlan, labels: &[String]) -> Result<(LogicalPlanBuilder, Vec<Expr>), DataFusionError> {
         let scan = self.scan(plan.table()).await?;
         let mut builder = LogicalPlanBuilder::from(scan);
 
@@ -497,16 +532,13 @@ impl DataFusionWarehouse {
             builder = leg::dimension_join(builder, right, join)?;
         }
 
-        let mut conjuncts = Vec::with_capacity(plan.filters().len());
-        for filter in plan.filters() {
-            conjuncts.push(predicate(plan.params(), filter.predicate())?);
-        }
-        let mut remaining = conjuncts.into_iter();
-        let Some(first) = remaining.next() else {
-            return Err(DataFusionError::NoPredicate);
-        };
+        let mut conjuncts = plan
+            .filters()
+            .iter()
+            .map(|filter| predicate(plan.params(), filter.predicate()));
+        let first = conjuncts.next().ok_or(DataFusionError::NoPredicate)??;
         builder = builder
-            .filter(remaining.fold(first, Expr::and))
+            .filter(conjuncts.try_fold(first, |all, next| next.map(|next| all.and(next)))?)
             .map_err(|cause| DataFusionError::Build { cause })?;
 
         // Keys then the bucket, which is the order `QueryPlan::result_labels` states, so the
@@ -534,15 +566,25 @@ impl DataFusionWarehouse {
             .aggregate(grouping, aggregates)
             .map_err(|cause| DataFusionError::Build { cause })?;
 
-        let labels = plan.result_labels();
-        let (projection, tiebreak) = outputs(builder.schema(), &labels, group_count)?;
-        let (sorts, limit) = top::sort_and_limit(plan.top(), &labels, group_count, tiebreak, plan.max_rows());
-        builder
+        let (projection, tiebreak) = outputs(builder.schema(), labels, group_count)?;
+        let projected = builder
             .project(projection)
-            .and_then(|projected| projected.sort(sorts))
-            .and_then(|sorted| sorted.limit(0, Some(limit)))
-            .and_then(LogicalPlanBuilder::build)
-            .map_err(|cause| DataFusionError::Build { cause })
+            .map_err(|cause| DataFusionError::Build { cause })?;
+        Ok((projected, tiebreak))
+    }
+
+    /// A stacked plan: every arm's grouped plan, joined by [`stacked::logical`].
+    async fn stacked_plan(&self, plan: &StackedPlan) -> Result<LogicalPlan, DataFusionError> {
+        let arm = async |arm| {
+            let (grouped, _) = self.grouped(arm, &arm.result_labels()).await?;
+            grouped.build().map_err(|cause| DataFusionError::Build { cause })
+        };
+        let first = arm(plan.arms().first()).await?;
+        let mut rest = Vec::with_capacity(plan.arms().len().saturating_sub(1));
+        for each in plan.arms().iter().skip(1) {
+            rest.push(arm(each).await?);
+        }
+        stacked::logical(plan, first, rest)
     }
 
     /// One registered table, as a plan to build on.
@@ -554,7 +596,7 @@ impl DataFusionWarehouse {
         // Before the lookup, and it has to be before: `TableReference::bare` of the last part would
         // find the registered file and answer about it, which is a different table from the one the
         // catalog named.
-        if table.qualifier().is_some() {
+        if table.qualification() != sutura_domain::model::Qualification::TableOnly {
             return Err(DataFusionError::QualifiedTableUnreachable {
                 table: table.to_string(),
             });
@@ -594,7 +636,9 @@ impl DataFusionWarehouse {
         let logical = match executable {
             Executable::Query(plan) => self.logical_plan(plan).await?,
             Executable::Leg(leg) => self.leg_plan(leg).await?,
+            Executable::Stacked(plan) => self.stacked_plan(plan).await?,
         };
+        let logical_plan = format!("{}", logical.display_indent());
         let frame = self
             .context
             .execute_logical_plan(logical)
@@ -604,14 +648,15 @@ impl DataFusionWarehouse {
         // The columns come from the frame's own schema rather than from the labels we asked for, and
         // then the two are compared. Building the result set from `result_labels` directly would
         // make a projection that came back a different shape look correct.
-        let expected = executable.result_labels();
-        let actual = collect::labels_of(&frame);
-        if actual != expected {
-            return Err(DataFusionError::SchemaMismatch { expected, actual });
-        }
-
-        drop(actual);
-        collect::collected(frame, self.working_set).await
+        collect::expect_labels(&frame, &executable.result_labels())?;
+        let rows = collect::collected(frame, self.working_set).await?;
+        Ok(
+            rows.with_execution(sutura_domain::warehouse::execution::Execution::DataFusion {
+                source: Some(self.source.clone()),
+                stage: sutura_domain::warehouse::execution::PlanStage::Files,
+                logical_plan,
+            }),
+        )
     }
 
     /// Counts a declared join key's values and its distinct values, in one aggregate.
@@ -650,6 +695,15 @@ impl DataFusionWarehouse {
 mod combine;
 
 pub use crate::combine::{CombineError, DataFusionCombiner, SourceProvider};
+#[cfg(feature = "distributed")]
+pub use crate::combine::{
+    Forwarded, NodeIdentity, Nodes, NotAnIdentity, PartitionReader, RecordingSubmission, SplitScan, StreamBound,
+    SubmissionCapture, SwitchedPrincipal, TaskGrant, TokenUnread, Unread, WorkerRefusal, read_later, refuse_ambiguous_split,
+};
+/// The engine's own types a [`PartitionReader`] names, so an implementor outside this crate needs no
+/// `datafusion` edge of its own.
+#[cfg(feature = "distributed")]
+pub use datafusion::{arrow::datatypes::SchemaRef, execution::SendableRecordBatchStream};
 
 /// How wide the engine runs, in its own file for the same reason.
 #[cfg(test)]

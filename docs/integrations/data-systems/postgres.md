@@ -32,15 +32,24 @@ and these keys:
 | `transport_anchors`  | absolute path | none     | The CA file. Required for `verified` and `mutual`                    |
 | `client_certificate` | absolute path | none     | The client certificate. `mutual` only                                |
 | `client_key`         | absolute path | none     | The client key. `mutual` only                                        |
+| `unbounded_number`   | string        | none     | Set to `utf8` to admit bare `NUMERIC` columns in planned `run_sql`   |
 
 `plaintext` needs a loopback IP address as `host`, such as `127.0.0.1` or `::1`. `localhost` is not
 accepted as loopback. `verified` and `mutual` need `host`, not `unix_socket`.
+
+`unbounded_number: utf8` is an explicit opt-in for PostgreSQL columns declared as bare `NUMERIC`.
+It preserves their exact decimal text in planned `run_sql` results, including scale-zero values;
+`NUMERIC(p,s)` keeps its normal typed mapping. In planned `run_sql`, PostgreSQL `UUID` columns map to canonical lowercase text, decoded only
+from the driver's UUID-tagged binary values. PostgreSQL still evaluates queries
+using its native types. Other unsupported column types continue to exclude their model from planned
+`run_sql`, and startup reports their counts in one warning.
 
 Related settings:
 
 | Setting                       | Default | Meaning                                                                                                                                                               |
 | ----------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tools.run_sql.enabled`       | `false` | Turns on the raw SQL tool. With `security.identity: multi-user`, only over an acknowledged shared source: every caller can then read what the shared account can read |
+| `tools.run_sql.sources`       | `[]`    | The aliases of the sources the raw SQL tool runs over. Required when the tool is on. More than one needs the `sql` feature                                            |
 | `SUTURA_POSTGRES_ADBC_DRIVER` | not set | An absolute path to the driver, for a build that links no driver                                                                                                      |
 
 The musl release binaries link the PostgreSQL driver with libpq. Other builds load the driver that

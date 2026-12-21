@@ -140,10 +140,8 @@ markdown_extensions:
 #
 # `exclude_docs` removes a page from the build entirely - not rendered, not searchable, not a
 # link target - which is the difference between it and `not_in_nav`, where the page is still
-# published and merely unlisted. The implementation plans are the case it exists for: they argue
-# why the steps went in the order they did, which is worth keeping and is not what a reader of
-# this site came for. Two and a half thousand lines of it beside three hundred lines of getting
-# started is why a first-time reader could not tell which page was addressed to them.
+# published and merely unlisted. `crap.md` and `hygiene-sweep.md` are the cases it exists for: they
+# are for whoever builds sutura, not for a reader of this site.
 #
 # They stay under `docs/` rather than moving out of it so that every path citation in the
 # repository - ADRs, doc comments, `xtask`'s own gates, the `docs/**` globs `check-guidance`
@@ -165,8 +163,7 @@ markdown_extensions:
 # first. Measured: with an ADR linking one of these pages, `mkdocs build --strict` printed
 # *"contains a link to 'implementation-plan.md' which is excluded from the built site"* at INFO
 # and exited 0 - `--strict` escalates warnings, not info, so the dead link would have published
-# behind a green docs job. Cite one of these pages as a backticked path, which is what the seven
-# ADRs that used to link them now do.
+# behind a green docs job. Cite one of these pages as a backticked path.
 #
 # `/adr/` keeps the whole decision-record directory off the site, owner-decided. The records stay
 # under `docs/adr/`, so every citation in the repository keeps naming the file it names today, and
@@ -175,14 +172,13 @@ markdown_extensions:
 # number.
 exclude_docs: |
   /adr/
-  implementation-plan.md
-  implementation-plan-bigquery.md
-  implementation-plan-identity-and-services.md
+  hygiene-sweep.md
   crap.md
+  publishing.md
   how-a-join-key-is-compared.md
-  what-a-bpmn-file-actually-carries.md
   what-a-data-contract-can-carry.md
-  what-an-rdf-graph-can-carry.md
+  what-an-openapi-catalog-can-carry.md
+  what-foundry-can-carry.md
   what-okf-can-carry.md
   what-openmetadata-can-carry.md
   where-identity-is-proven.md
@@ -200,7 +196,7 @@ not_in_nav: |
 #
 # Each top-level entry is a tab (`navigation.tabs`). The User Guide is for a person who asks
 # questions or runs a deployment. Integrations has one page for each adapter. Reference is for a
-# person who verifies a release or publishes the docs. Contributing is for a person who opens an
+# person who verifies a release. Contributing is for a person who opens an
 # issue, reports a vulnerability, builds behind a proxy or changes sutura. Each tab title starts
 # with one emoji, written as a literal character that the browser font draws.
 #
@@ -217,6 +213,7 @@ nav:
       - Concepts: concepts.md
       - Architecture: architecture.md
       - Serving over HTTP: serving.md
+      - Raw text search: raw-text-search.md
       - Serving behind a gateway: serving-behind-a-gateway.md
       - The agent prompt: agent-prompt.md
       - Questions and answers: qa.md
@@ -226,7 +223,10 @@ nav:
       - Semantics:
           - Metadata platforms:
               - DataHub: integrations/catalogs/datahub.md
+              - Entropy Data (experimental): integrations/catalogs/entropy.md
               - OpenMetadata: integrations/catalogs/openmetadata.md
+              - OpenAPI (experimental): integrations/catalogs/openapi.md
+              - Foundry: integrations/catalogs/foundry.md
           - Databases:
               - RDBMS dictionary: integrations/catalogs/rdbms.md
           - Files:
@@ -242,12 +242,14 @@ nav:
               - ClickHouse: integrations/data-systems/clickhouse.md
               - Cube: integrations/data-systems/cube.md
               - DuckDB: integrations/data-systems/duckdb.md
+              - Foundry (experimental): integrations/data-systems/foundry.md
               - Oracle: integrations/data-systems/oracle.md
               - PostgreSQL: integrations/data-systems/postgres.md
           - Storage:
               - DataFusion (files): integrations/data-systems/datafusion.md
       - Identity:
           - Inbound identity: integrations/identity.md
+          - Sign in with Google directly: sign-in-with-google-directly.md
   - 💻 Examples:
       - examples/index.md
       - Single player: examples/single-player.md
@@ -259,7 +261,6 @@ nav:
   - 📚 Reference:
       - Configuration: configuration.md
       - Verifying a release: verifying-a-release.md
-      - Publishing the docs: publishing.md
 
   - 🤝 Contributing:
       - Contributing: contributing.md

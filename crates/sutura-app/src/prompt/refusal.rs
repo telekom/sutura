@@ -43,6 +43,12 @@ const METRIC_UNKNOWN: Guide = Guide {
              whole of what exists.",
 };
 
+const METADATA_ONLY_MODEL: Guide = Guide {
+    reason: "metadata_only_model",
+    meaning: "the model is available for discovery but has no executable data source",
+    remedy: "Choose a metric whose models have a declared data source, or bind this model to one.",
+};
+
 const TOO_MANY_METRICS: Guide = Guide {
     reason: "too_many_metrics",
     meaning: "more metrics than one question may carry",
@@ -65,12 +71,6 @@ const DUPLICATE_METRIC_NAME: Guide = Guide {
     reason: "duplicate_metric_name",
     meaning: "the same metric was sent twice in one question",
     remedy: "Send it once - refused rather than de-duplicated.",
-};
-
-const MULTI_METRIC_TOP_NOT_EXECUTABLE: Guide = Guide {
-    reason: "multi_metric_top_not_executable",
-    meaning: "`top` names no metric to rank by, and more than one was asked",
-    remedy: "Ask about one metric with `top`, or ask about several with no `top`.",
 };
 
 const GRAIN_NOT_SUPPORTED: Guide = Guide {
@@ -262,11 +262,12 @@ const DEADLINE_EXCEEDED: Guide = Guide {
              returns the same refusal - the budget is a configured number, not an outage.",
 };
 
-// Usually the one guide that says wait rather than narrow - every other entry either has a change
-// that helps or has none at all, and most of the time this is the one refusal where the SAME
-// question, unmodified, becomes answerable once the window resets (`docs/adr/0030`). The one
-// exception the remedy below states: a question whose OWN estimate already exceeds the ceiling is
-// refused every window, forever, and waiting is the false remedy there - narrowing is the true one.
+// One of the three guides that say wait rather than narrow, `WORKERS_NOT_READY` and `NODE_LOST` the
+// others - every other entry either has a change that helps or has none at all, and most of the
+// time the SAME question, unmodified, becomes answerable once the window resets (`docs/adr/0030`).
+// The one exception the remedy below states: a question whose OWN estimate already exceeds the
+// ceiling is refused every window, forever, and waiting is the false remedy there - narrowing is
+// the true one.
 const BUDGET_EXHAUSTED: Guide = Guide {
     reason: "budget_exhausted",
     meaning: "the person you are acting for has spent this deployment's per-replica byte ceiling \
@@ -277,6 +278,25 @@ const BUDGET_EXHAUSTED: Guide = Guide {
              again immediately after a fresh window starts, its own estimate is over the ceiling \
              by itself - waiting will never help that case, and narrowing the question is the only \
              remedy.",
+};
+
+// A guide that says wait rather than narrow: nothing about the question is wrong, and the nodes it
+// needs were still starting. Refused only when none was, so asking again is not a loop.
+const WORKERS_NOT_READY: Guide = Guide {
+    reason: "workers_not_ready",
+    meaning: "the question needed other nodes of this deployment to answer, and none was ready in time",
+    remedy: "Do not narrow the question: wait a few seconds and ask exactly the same question again. \
+             If it is refused the same way repeatedly, report it to a person - this deployment has no \
+             nodes to answer it with.",
+};
+
+// The last guide that says wait rather than narrow: nothing about the question is wrong, and asked
+// again it is planned across the nodes there then.
+const NODE_LOST: Guide = Guide {
+    reason: "node_lost",
+    meaning: "a node of this deployment the question was planned across could not be reached while it ran",
+    remedy: "Do not narrow the question: ask exactly the same question again. If it is refused the same \
+             way repeatedly, report it to a person - a node of this deployment keeps going away.",
 };
 
 const TOP_OVER_UNCERTIFIED_ROWS: Guide = Guide {
@@ -291,18 +311,12 @@ const TOP_OVER_UNCERTIFIED_ROWS: Guide = Guide {
              this deployment can raise it.",
 };
 
-// The three two-fact guides are one line each on purpose: the rendered prompt sits at the
-// thousand-line cap `cargo xtask max-lines` holds, and three wrapped entries crossed it.
+// The two-fact guides are one line each on purpose: the rendered prompt sits at the
+// thousand-line cap `cargo xtask max-lines` holds, and wrapped entries crossed it.
 const CROSS_MODEL_RATIO_WITHOUT_SHARED_CALENDAR: Guide = Guide {
     reason: "cross_model_ratio_without_shared_calendar",
     meaning: "a two-fact ratio declaring no shared calendar",
     remedy: "Nothing you can change in the question. Report it: the metric needs a shared calendar declared.",
-};
-
-const CROSS_MODEL_RATIO_SPANS_SOURCES: Guide = Guide {
-    reason: "cross_model_ratio_spans_sources",
-    meaning: "a two-fact ratio whose models span data systems",
-    remedy: "Nothing you can change in the question. Report it: it is a fact about where the models live.",
 };
 
 const CROSS_MODEL_RATIO_WITHOUT_SHARED_DIMENSION: Guide = Guide {
@@ -317,6 +331,15 @@ const CROSS_MODEL_RATIO_LINK_AMBIGUOUS: Guide = Guide {
     remedy: "Ask for fewer dimensions from one remote model: leaving out one of two that reach it, or all of them, can plan it. If the question needs them, report it: the catalog has to say which relationship serves which dimension.",
 };
 
+// Never reached by an agent this prompt is written for: running a remote leg is not a tool either
+// transport offers. Kept here anyway so this match stays exhaustive against `RefusalReason`.
+const REMOTE_LEG_NOT_CERTIFIED: Guide = Guide {
+    reason: "remote_leg_not_certified",
+    meaning: "a remote leg named a source this node does not certify or does not run a leg through",
+    remedy: "Nothing you can change: this is a node-to-node refusal, not a question this prompt asks. \
+             Report it to the person you are acting for.",
+};
+
 /// Every refusal a caller can be given, in the order the prompt lists them.
 ///
 /// Ordered so the ones an agent can act on come first and the two it cannot come last, because a
@@ -328,10 +351,10 @@ const CROSS_MODEL_RATIO_LINK_AMBIGUOUS: Guide = Guide {
 /// `prompt::tests` asserts against it is a second net rather than the first.*
 pub(super) const GUIDES: &[&Guide] = &[
     &METRIC_UNKNOWN,
+    &METADATA_ONLY_MODEL,
     &TOO_MANY_METRICS,
     &DIMENSION_NOT_CONFORMED,
     &DUPLICATE_METRIC_NAME,
-    &MULTI_METRIC_TOP_NOT_EXECUTABLE,
     &GRAIN_NOT_SUPPORTED,
     &DIMENSION_NOT_PERMITTED,
     &DIMENSION_NOT_FILTERABLE,
@@ -348,9 +371,11 @@ pub(super) const GUIDES: &[&Guide] = &[
     // this deployment enforces, not a passing outage, and the same narrowing remedy.
     &DEADLINE_EXCEEDED,
     // Grouped with the two configured-bound refusals above it rather than with the two an agent
-    // cannot act on at all: there IS a move, and it is unique among every entry here - wait, do
-    // not narrow.
+    // cannot act on at all: there IS a move, and only it and the two entries after it have this
+    // one - wait, do not narrow.
     &BUDGET_EXHAUSTED,
+    &WORKERS_NOT_READY,
+    &NODE_LOST,
     &PLAN_SPANS_TOO_MANY_SOURCES,
     &QUESTION_NEEDS_TOO_MANY_LEGS,
     &PLAN_NEEDS_TOO_MANY_LOOKUP_LEGS,
@@ -372,7 +397,6 @@ pub(super) const GUIDES: &[&Guide] = &[
     // it is to ask a different metric, and an agent reaching it has already read that a refusal
     // about the plan's shape is not one to retry unchanged.
     &CROSS_MODEL_RATIO_WITHOUT_SHARED_CALENDAR,
-    &CROSS_MODEL_RATIO_SPANS_SOURCES,
     &CROSS_MODEL_RATIO_WITHOUT_SHARED_DIMENSION,
     &CROSS_MODEL_RATIO_LINK_AMBIGUOUS,
     &SOURCE_UNAVAILABLE,
@@ -381,6 +405,8 @@ pub(super) const GUIDES: &[&Guide] = &[
     &NO_BILLING_PROJECT,
     &CREDENTIAL_UNAVAILABLE,
     &ADDRESS_OUTSIDE_DOMAINS,
+    // Never reached by an agent this prompt serves: no tool this surface offers names a remote leg.
+    &REMOTE_LEG_NOT_CERTIFIED,
 ];
 
 /// The guide for one refusal.
@@ -396,10 +422,10 @@ pub(super) const GUIDES: &[&Guide] = &[
 /// surface. Moved rather than copied, so there is still exactly one match.
 pub(super) const fn guide_for(reason: &RefusalReason) -> &'static Guide {
     match *reason {
+        RefusalReason::MetadataOnlyModel { .. } => &METADATA_ONLY_MODEL,
         RefusalReason::MetricUnknown { .. } => &METRIC_UNKNOWN,
         RefusalReason::TooManyMetrics { .. } => &TOO_MANY_METRICS,
         RefusalReason::DuplicateMetricName { .. } => &DUPLICATE_METRIC_NAME,
-        RefusalReason::MultiMetricTopNotExecutable { .. } => &MULTI_METRIC_TOP_NOT_EXECUTABLE,
         RefusalReason::GrainNotSupported { .. } => &GRAIN_NOT_SUPPORTED,
         RefusalReason::DimensionNotPermitted { .. } => &DIMENSION_NOT_PERMITTED,
         RefusalReason::DimensionNotConformed { .. } => &DIMENSION_NOT_CONFORMED,
@@ -428,9 +454,11 @@ pub(super) const fn guide_for(reason: &RefusalReason) -> &'static Guide {
         RefusalReason::BudgetExhausted { .. } => &BUDGET_EXHAUSTED,
         RefusalReason::TopOverUncertifiedRows { .. } => &TOP_OVER_UNCERTIFIED_ROWS,
         RefusalReason::CrossModelRatioWithoutSharedCalendar { .. } => &CROSS_MODEL_RATIO_WITHOUT_SHARED_CALENDAR,
-        RefusalReason::CrossModelRatioSpansSources { .. } => &CROSS_MODEL_RATIO_SPANS_SOURCES,
         RefusalReason::CrossModelRatioWithoutSharedDimension { .. } => &CROSS_MODEL_RATIO_WITHOUT_SHARED_DIMENSION,
         RefusalReason::CrossModelRatioLinkAmbiguous { .. } => &CROSS_MODEL_RATIO_LINK_AMBIGUOUS,
+        RefusalReason::RemoteLegNotCertified { .. } => &REMOTE_LEG_NOT_CERTIFIED,
+        RefusalReason::WorkersNotReady { .. } => &WORKERS_NOT_READY,
+        RefusalReason::NodeLost => &NODE_LOST,
     }
 }
 

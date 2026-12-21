@@ -10,13 +10,54 @@ publish = false
 description = "A Warehouse adapter that executes a plan in process with DataFusion, generating no SQL."
 
 [dependencies]
+serde_json = { workspace = true }
 sutura-domain = { workspace = true }
 # NOT `sutura-semantic`, and that absence is the whole crate. The sibling DuckDB adapter depends on
 # the compiler for its last stage because it speaks SQL; this one executes the plan directly, so
 # there is no dialect to render for, no identifier to quote and no placeholder to position.
 datafusion = { workspace = true }
-# The provider a source and a subject give the federation optimizer. Not yet in a cut.
+# The optimizer rule that cuts a `run_sql` statement into one part per source, and the provider each
+# source gives it. Without its `sql`, whose executor would run a part itself: a part here runs through
+# the application's raw port instead.
 datafusion-federation = { workspace = true }
+# The engine `distributed` plans a combine's stages across nodes with, and the type it names a node by.
+# Without its default `sql`, which would turn on `datafusion/sql`, kept out by the workspace's entry.
+# `parquet` because `datafusion` has it: the engine's error codec matches every `DataFusionError`
+# variant, and without its own `parquet` it misses the one that feature adds and does not compile. It
+# turns on `datafusion/unicode_expressions` wherever it is compiled. VENDORED: the published 4.0.0 plus
+# the call authorization hook the task grant is asked through; `VENDOR.md` says when it goes back.
+datafusion-distributed = { path = "../../vendor/datafusion-distributed", version = "4.0.0", default-features = false, features = [
+  "grpc",
+  "parquet",
+], optional = true }
+url = { workspace = true, optional = true }
+# The links between nodes, each dialled over mutual TLS on the workspace's own rustls over ring, the
+# way `sutura-exec-node` dials, so the gRPC client turns on no TLS feature. Every one is already in the
+# graph through `datafusion-distributed` or the Flight transports; `async-trait` because the engine's
+# channel trait is declared with it, and so is the federation planner trait `sql` implements.
+async-trait = { version = "0.1", optional = true }
+hyper-util = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true }
+tower = { workspace = true, optional = true, features = ["util"] }
+# The connection error a link's status keeps as its cause when a node goes away under a call, which
+# is how a lost node is told from a failed one. Already in the graph through `tonic`.
+h2 = { version = "0.4", optional = true }
+# The task grant every call to a worker carries: a key drawn for each question and an HMAC under it
+# on the ring rustls already runs on. Both are already in the lock.
+getrandom = { version = "0.4", optional = true }
+ring = { version = "0.17", optional = true }
+# Where a `run_sql` statement's planner text goes instead of the caller's answer, which it would leak
+# column names into.
+tracing = { workspace = true, optional = true }
+# The codec a question's final stage carries its federated row ceiling across a link in, and the
+# one a source-reading task's leaf carries its schema in as `datafusion-proto`'s own `Schema`
+# message. Already in the graph through `datafusion-distributed`'s own decode route.
+datafusion-proto = { version = "55.1.0", default-features = false, optional = true }
+# `Message::decode`/`encode_to_vec` for that `Schema` message, and `derive` for the messages a dealt
+# leg's feed and its declaration are (`combine::across::fed`). Already in the graph through
+# `datafusion-proto`.
+prost = { version = "0.14", default-features = false, features = ["derive"], optional = true }
 # One runtime, built once and kept beside the session context. See the struct.
 #
 # `rt-multi-thread` ADDS to the base `rt` the workspace entry asks for, and it is the whole of what
@@ -31,10 +72,20 @@ tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 # and it was already a DEV-dependency here for the deadline test's hand-rolled `PartitionStream`.
 futures-util = { workspace = true }
 thiserror = { workspace = true }
+# The locks `ReadingKeys` and the links' kept channels hold: `std::sync::Mutex` is disallowed
+# crate-wide, and a reading task's admit rule and a channel's lookup are synchronous, never held
+# across an `.await` - a call given up on forgets its channel in a `Drop`, which cannot await -
+# matching the carve-out the root manifest's own `parking_lot` entry already documents. Optional
+# and only under `distributed`, the one feature that reaches `combine::across` at all.
+parking_lot = { workspace = true, optional = true }
 
 # The conformance packs, which `tests/conformance.rs` binds this engine to. A DEV-dependency, for
 # the reason the sibling adapter's manifest gives.
 [dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
+tracing-subscriber = { workspace = true }
+insta = { workspace = true }
 sutura-conformance = { workspace = true }
 # `sutura_dev::tolerance`: the deadline tests' wall-clock margin widens on a shared dev machine and
 # stays CI's own strict number everywhere else. Already in the graph via `sutura-exec-postgres`'s
@@ -45,12 +96,75 @@ sutura-dev = { workspace = true }
 # workspace declaration records that both were already in `Cargo.lock`.
 flate2 = { workspace = true }
 bzip2 = { workspace = true }
+# The localhost nodes `combine::tests::across` serves a worker on, and the layer that counts what
+# each one is sent. `tonic` is already a dependency of the workspace's Flight transports.
+tonic = { workspace = true }
+# The raw-prefilter soundness property test (`combine/statement/tests/prefilter_property.rs`) applies
+# each redaction's own regex, in sequence, to emulate the data system's `regexp_replace`. Already in
+# the graph via `adbc_driver_manager` (`sutura-exec-bigquery`'s own dev-dependencies), so this is a
+# new edge, not a new crate.
+regex = { workspace = true }
+# `test-util` for `combine::across::receipts::tests`, which pauses the clock to run a 36 s wait in no time.
+tokio = { workspace = true, features = ["net", "test-util"] }
+# The node authorities those nodes' certificates are signed by.
+rcgen = { workspace = true }
+# The body a counting layer wraps, to read the length a call's first gRPC message declares
+# (`combine::tests::across`). Already in the graph through `tonic`, and a direct dependency of
+# `sutura-http` too.
+http-body = "1"
+# The generated protobuf shapes `combine::tests::across::physical_nodes` and `::decode` encode a
+# malformed Explain, Unnest, Filter, CsvScan, ParquetScan or Empty stage from. Already in the graph
+# through `datafusion-distributed`'s decode route.
+datafusion-proto = { version = "55.1.0", default-features = false }
+# The `Constraint`, `TableParquetOptions` and `Union` shapes `::decode` needs, which
+# `datafusion-proto`'s own re-export does not carry. Already in the graph through `datafusion-proto`.
+datafusion-proto-common = { version = "55.1.0", default-features = false }
+# `Message::encode_to_vec` for the bytes above. Already in the graph through `datafusion-proto`.
+prost = { version = "0.14", default-features = false }
 
 [features]
 fixtures = ["sutura-domain/fixtures"]
 # Test-harness construction that observes the engine's operator-reservation pool. It is default-off
 # because no shipped binary reads a live reservation; `sutura-app` enables it only as a dev-dependency.
 measurement = []
+# A combine whose stages above a repartition run on several nodes, `combine::across`. Default-off: no
+# binary plans a combine across nodes yet. `tokio/net` for the runtime's I/O driver, which the links
+# to the other nodes need, and `tokio/sync` for the lock their question keys are kept under.
+distributed = [
+  "dep:datafusion-distributed",
+  "dep:tracing",
+  "dep:url",
+  "dep:async-trait",
+  "dep:hyper-util",
+  "dep:tokio-rustls",
+  "dep:tonic",
+  "dep:tower",
+  "dep:h2",
+  "dep:getrandom",
+  "dep:ring",
+  "dep:datafusion-proto",
+  "dep:prost",
+  "dep:parking_lot",
+  "tokio/net",
+  "tokio/sync",
+]
+# DataFusion's SQL frontend and unparser, for `tools.run_sql` over its listed sources.
+# Default-off, and `just check-default-features` refuses `sqlparser` or `datafusion-sql` in a
+# shipped default build's resolved tree. `datafusion-distributed?/sql` for `parquet`'s reason above:
+# its error codec matches every `DataFusionError` variant, and `datafusion/sql` adds one.
+# `recursive_protection` grows the stack where the parser, planner and optimizer recurse over a
+# caller's expression; a `Display`, `Clone` or `Drop` of one is not reached, so `run_sql` also
+# bounds the statement's operators.
+# Local text policies need these even when no distributed adapter enables them transitively.
+sql = [
+  "datafusion/sql",
+  "datafusion/unicode_expressions",
+  "datafusion/regex_expressions",
+  "datafusion/recursive_protection",
+  "datafusion-distributed?/sql",
+  "dep:async-trait",
+  "dep:tracing",
+]
 
 [[test]]
 name = "conformance"

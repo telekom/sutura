@@ -36,6 +36,7 @@ mod fakes;
 mod preflight;
 mod refusals;
 mod results;
+mod statement;
 
 use fakes::{
     Broken, ListingRefused, Paged, Recording, Refusing, TimedOut, a_subject_token, day, group_pays, impersonating_posture,
@@ -85,6 +86,38 @@ fn the_statement_and_its_values_reach_the_transport_in_separate_fields() {
     // exists to close) would read as `execute` still working, since `submit` opens a fresh window
     // from the configured bound either way, and only this assertion would catch it.
     assert_eq!(asked.deadline, JobDeadline::Port(deadline));
+}
+
+#[test]
+fn bigquery_execution_capture_matches_the_submitted_job_request() {
+    use sutura_domain::warehouse::execution::{Binding, BindingIdentity, BindingValue, Execution};
+    use sutura_domain::warehouse::schema::TypeDialect;
+    let warehouse = open(Recording::empty(), shared_posture());
+    let plan = plan();
+    let mut answered = warehouse
+        .execute(Executable::Query(&plan), &leg_of(&shared_posture()), test_deadline())
+        .expect("the job answers");
+    let sent = warehouse.transport.seen.borrow();
+    let [asked] = sent.as_slice() else {
+        panic!("one submitted job");
+    };
+    let records = answered.take_executions();
+    let expected = Execution::Sql {
+        source: source(),
+        dialect: TypeDialect::BigQuery,
+        sql: asked.statement.clone(),
+        parameters: vec![
+            Binding::new(
+                BindingIdentity::Position(0),
+                BindingValue::Date32(day("2026-06-01").days_since_epoch()),
+            ),
+            Binding::new(
+                BindingIdentity::Position(1),
+                BindingValue::Date32(day("2026-07-01").days_since_epoch()),
+            ),
+        ],
+    };
+    assert_eq!(records, [expected]);
 }
 
 #[test]
@@ -517,7 +550,10 @@ fn a_leg() -> sutura_domain::plan::LegPlan {
     let column = |name: &str| PlanColumn::new(table.clone(), ColumnName::parse(name).expect("a test column is a column"));
     sutura_domain::plan::LegPlan::Fact {
         source: source(),
-        metric: MetricName::parse("mrr").expect("a test metric is a metric"),
+        metric: sutura_domain::pinned::MetricDigest::new(
+            MetricName::parse("mrr").expect("a test metric is a metric"),
+            sutura_domain::definitions::DefinitionDigest::parse("a".repeat(64)).expect("a digest"),
+        ),
         tables: sutura_domain::plan::StatementTables::only(
             sutura_domain::model::QualifiedTable::parse("acme-analytics.sales.fct_subscription_monthly")
                 .expect("a test table path parses"),

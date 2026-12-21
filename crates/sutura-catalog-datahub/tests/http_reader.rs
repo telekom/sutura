@@ -18,6 +18,23 @@
 //! `tests/provisioned.rs`'s own header explains.
 #![cfg(all(test, feature = "http", feature = "fake"))]
 
+/// Byte-cap halving-retry cells for `github.com/telekom/sutura#2143`.
+#[cfg(test)]
+#[path = "http_reader/byte_cap_halving.rs"]
+mod byte_cap_halving;
+/// The full `load()` path for `#2138`: empty fields, unmapped platform, and the acceptance scenario.
+#[cfg(test)]
+#[path = "http_reader/full_load_skips.rs"]
+mod full_load_skips;
+/// Non-strict HTTP-reader cells for `github.com/telekom/sutura#2138`: each malformed shape is skipped.
+#[cfg(test)]
+#[path = "http_reader/graceful_skips.rs"]
+mod graceful_skips;
+/// Strict-mode (`strict: true`) counterparts to `graceful_skips`, each refused by name.
+#[cfg(test)]
+#[path = "http_reader/strict_refusals.rs"]
+mod strict_refusals;
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -29,7 +46,7 @@ mod tests {
     use sutura_catalog_datahub::test_support::{
         DEPLOYMENT_PROPERTY, FakeServer, Scripted, dataset_page, happy_path_answers, metric_page, relationship_page,
     };
-    use sutura_catalog_datahub::{AspectReader as _, DataHubCatalog, DataHubError};
+    use sutura_catalog_datahub::{AspectReader as _, DataHubCatalog, DataHubError, Platform, RawUrn};
     use sutura_domain::identity::Secret;
     use sutura_domain::model::SourceName;
     use sutura_domain::pinned::{DefinitionVersion, SemanticCatalog as _};
@@ -73,6 +90,15 @@ mod tests {
         cause
             .downcast_ref::<HttpReaderError>()
             .unwrap_or_else(|| panic!("the boxed cause is this reader's own error type: {cause}"))
+    }
+
+    /// `TooLarge` text names `max_response_bytes`, the floor page size and `deadline_seconds`.
+    fn assert_too_large_text(error: &DataHubError, cap: u64, page_size: usize) {
+        let text = format!("{}", http_cause(error));
+        let needles = [format!("{cap}-byte max_response_bytes"), format!("page size of {page_size}")];
+        for needle in needles.iter().map(String::as_str).chain(["deadline_seconds"]) {
+            assert!(text.contains(needle), "{needle:?} missing from: {text}");
+        }
     }
 
     /// **The bearer is sent on every one of the three requests.**
@@ -155,24 +181,19 @@ mod tests {
         // failed the read outright on this `ureq` version, which is why `fetch` no longer relies on
         // that library's own boundary behaviour for the precise refusal - this test's explicit
         // length-check assertion is what is under test, not `ureq`'s.
-        let oversized = Scripted::raw(
-            200,
-            vec![b'x'; usize::try_from(CAP + 1).expect("a small test constant fits in usize")],
-        );
-        let server = FakeServer::start(vec![oversized]);
-        let error = reader(&server, 10, CAP).read().expect_err("an oversized page is refused");
-        drop(server.finish());
+        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
+        let server = FakeServer::start(vec![oversized(), oversized()]);
+        let error = reader(&server, 10, CAP)
+            .with_page_limits(two_per_page())
+            .read()
+            .expect_err("an oversized page is refused even at the halved floor");
+        assert_eq!(server.finish().len(), 2, "the loop halved once before refusing at the floor");
         assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::TooLarge {
-                    entity: "dataset",
-                    cap: CAP
-                }
-            ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}}}, got: {}",
+            matches!(http_cause(&error), HttpReaderError::TooLarge { entity: "dataset", .. }),
+            "expected a dataset TooLarge refusal, got: {}",
             http_cause(&error)
         );
+        assert_too_large_text(&error, CAP, 1);
     }
 
     /// **A body that is not UTF-8 is refused as unreadable, not as unreached.**
@@ -401,6 +422,7 @@ mod tests {
         let mut sources = std::collections::BTreeMap::new();
         drop(sources.insert(String::from("bigquery"), source_name()));
         let outcome = DataHubCatalog::new(source_name(), version(), sources, reader(&server, 10, GENEROUS_CAP))
+            .with_strict(true)
             .load()
             .err();
         drop(server.finish());
@@ -491,6 +513,7 @@ mod tests {
             .iter()
             .map(|name| {
                 serde_json::json!({
+                    "urn": format!("urn:li:metric:(urn:li:dataPlatform:bigquery,orders,{name})"),
                     "metricInfo": { "value": {
                         "name": name,
                         "expression": { "dialects": [{ "dialect": "ANSI_SQL", "expression": "count(*)" }] },
@@ -538,9 +561,9 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&count=2 HTTP/1.1",
-                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&count=2&scrollId=s-1 HTTP/1.1",
-                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&count=2&scrollId=s-2%26x%3D1 HTTP/1.1",
+                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&aspects=editableDatasetProperties&aspects=editableSchemaMetadata&aspects=glossaryTerms&aspects=ownership&aspects=domains&aspects=incidentsSummary&aspects=upstreamLineage&aspects=siblings&aspects=subTypes&aspects=viewProperties&aspects=container&count=2 HTTP/1.1",
+                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&aspects=editableDatasetProperties&aspects=editableSchemaMetadata&aspects=glossaryTerms&aspects=ownership&aspects=domains&aspects=incidentsSummary&aspects=upstreamLineage&aspects=siblings&aspects=subTypes&aspects=viewProperties&aspects=container&count=2&scrollId=s-1 HTTP/1.1",
+                "GET /openapi/v3/entity/dataset?aspects=schemaMetadata&aspects=datasetProperties&aspects=globalTags&aspects=editableDatasetProperties&aspects=editableSchemaMetadata&aspects=glossaryTerms&aspects=ownership&aspects=domains&aspects=incidentsSummary&aspects=upstreamLineage&aspects=siblings&aspects=subTypes&aspects=viewProperties&aspects=container&count=2&scrollId=s-2%26x%3D1 HTTP/1.1",
                 "GET /openapi/v3/entity/semanticModel?aspects=semanticModelInfo&count=2 HTTP/1.1",
                 "GET /openapi/v3/entity/metric?aspects=metricInfo&aspects=structuredProperties&count=2 HTTP/1.1",
                 "GET /openapi/v3/entity/metric?aspects=metricInfo&aspects=structuredProperties&count=2&scrollId=m-1 HTTP/1.1",
@@ -569,21 +592,62 @@ mod tests {
         assert_eq!(paging_cause(&error), ("dataset", PagingRefusal::RepeatedCursor));
     }
 
-    /// **A page with no entity that still reports more is refused, not followed.**
+    /// **More empty pages in a row than the reader's declared allowance is refused, not followed
+    /// forever.** [`HttpAspectReader::new`] raises the allowance above `PageLimits`' zero default to
+    /// `MAX_CONSECUTIVE_EMPTY`, to ride out `DataHub`'s aspect-filtered scroll - but a raised
+    /// allowance is still a bound, not licence to follow an advancing cursor forever. This test
+    /// configures a small allowance via `with_page_limits` so it does not need a thousand fake
+    /// answers; `sutura-http-client`'s own unit test
+    /// `the_named_datahub_allowance_admits_its_full_count_and_refuses_one_more` covers the real
+    /// 1000-page default this reader actually ships.
     ///
-    /// RED/GREEN mutation: delete `Pager::advance`'s no-progress refusal - the empty page's fresh
-    /// scroll id would be followed and this read would not be refused.
+    /// RED/GREEN mutation: delete `Pager::advance`'s no-progress refusal - all three empty pages
+    /// would be followed and this read would not be refused.
     #[test]
     fn a_page_with_no_progress_is_refused() {
+        const ALLOWANCE: usize = 2;
         let server = FakeServer::start(vec![
-            Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)),
+            Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-0"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-1"), None)),
             Scripted::ok(&datasets_of(&[], Some("s-2"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-3"), None)),
         ]);
-        let error = reader_of(&server, two_per_page())
+        let error = reader_of(&server, two_per_page().with_max_consecutive_empty(ALLOWANCE))
             .read()
-            .expect_err("a page with no progress is refused");
-        drop(server.finish());
+            .expect_err("more empty pages than the declared allowance is refused");
+        assert_eq!(
+            server.finish().len(),
+            4,
+            "the allowance's own pages were read, and one more that triggered the refusal"
+        );
         assert_eq!(paging_cause(&error), ("dataset", PagingRefusal::NoProgress));
+    }
+
+    /// **The reader as shipped rides out a run of empty pages** (`github.com/telekom/sutura#2135`).
+    ///
+    /// `DataHub`'s aspect-filtered scroll skips entities without the aspect, so it answers runs of
+    /// empty pages whose cursor still advances. Built through the plain constructor, with no
+    /// `with_page_limits`, so this pins the allowance [`HttpAspectReader::new`] actually ships.
+    ///
+    /// RED/GREEN mutation: construct the reader with `PageLimits::DEFAULT` instead of opting into
+    /// `MAX_CONSECUTIVE_EMPTY` - the first empty page is refused as `NoProgress`.
+    #[test]
+    fn the_shipped_reader_follows_a_run_of_empty_pages() {
+        let server = FakeServer::start(vec![
+            Scripted::ok(&datasets_of(&["d1"], Some("s-1"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-2"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-3"), None)),
+            Scripted::ok(&datasets_of(&[], Some("s-4"), None)),
+            Scripted::ok(&datasets_of(&["d2"], None, None)),
+            Scripted::ok(&relationship_between("d1", "d2")),
+            Scripted::ok(&metrics_of(&[], None)),
+        ]);
+        let snapshot = reader(&server, 10, GENEROUS_CAP)
+            .read()
+            .expect("empty pages inside the shipped allowance are followed");
+        drop(server.finish());
+        let datasets: Vec<_> = snapshot.datasets().iter().map(|dataset| dataset.table().to_owned()).collect();
+        assert_eq!(datasets, ["d1", "d2"]);
     }
 
     /// **The shared deadline holds on a page after the first, not only between entity kinds.**
@@ -623,27 +687,20 @@ mod tests {
     #[test]
     fn a_page_after_the_first_over_the_cap_is_refused() {
         const CAP: u64 = 512;
-        let second = Scripted::raw(
-            200,
-            vec![b'x'; usize::try_from(CAP + 1).expect("a small test constant fits in usize")],
-        );
-        let server = FakeServer::start(vec![Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None)), second]);
+        let oversized = || Scripted::raw(200, vec![b'x'; usize::try_from(CAP + 1).expect("CAP + 1 fits usize")]);
+        let first = Scripted::ok(&datasets_of(&["d1", "d2"], Some("s-1"), None));
+        let server = FakeServer::start(vec![first, oversized(), oversized()]);
         let error = reader(&server, 10, CAP)
             .with_page_limits(two_per_page())
             .read()
-            .expect_err("an oversized second page is refused");
+            .expect_err("an oversized second page is refused even at the halved floor");
         assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::TooLarge {
-                    entity: "dataset",
-                    cap: CAP
-                }
-            ),
-            "expected TooLarge{{entity: \"dataset\", cap: {CAP}}}, got: {}",
+            matches!(http_cause(&error), HttpReaderError::TooLarge { entity: "dataset", .. }),
+            "expected a dataset TooLarge refusal, got: {}",
             http_cause(&error)
         );
-        assert_eq!(server.finish().len(), 2, "the first page fit the cap and the second was read");
+        assert_too_large_text(&error, CAP, 1);
+        assert_eq!(server.finish().len(), 3, "page 1 fit; page 2 at count 2 then 1, refused");
     }
 
     /// **A list above the entity bound is refused, never cut short.** One more metric than the bound
@@ -713,10 +770,13 @@ mod tests {
                 http_cause(&error),
                 HttpReaderError::UnexpectedShape {
                     entity: "dataset",
-                    field: "scrollId"
+                    field: "scrollId",
+                    urn: None,
+                    platform: None,
+                    endpoint: None,
                 }
             ),
-            "{}",
+            "a page-level refusal names no entity yet, got: {}",
             http_cause(&error)
         );
     }
@@ -741,16 +801,28 @@ mod tests {
             .read()
             .expect_err("a multi-column relationship side is refused");
         drop(server.finish());
-        assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::UnexpectedShape {
-                    entity: "semanticModel",
-                    field: "fromColumns"
-                }
-            ),
-            "expected UnexpectedShape{{entity: \"semanticModel\", field: \"fromColumns\"}}, got: {}",
-            http_cause(&error)
+        let HttpReaderError::UnexpectedShape {
+            entity,
+            field,
+            urn,
+            platform,
+            endpoint,
+        } = http_cause(&error)
+        else {
+            panic!("expected UnexpectedShape, got: {}", http_cause(&error));
+        };
+        assert_eq!(*entity, "semanticModel");
+        assert_eq!(*field, "fromColumns");
+        // `urn` names the owning semanticModel entity, never the dataset the broken `fromColumns`
+        // happens to be about - that dataset is carried separately, as `endpoint`.
+        assert_eq!(
+            urn.as_ref().map(RawUrn::as_str),
+            Some("urn:li:semanticModel:(urn:li:dataPlatform:bigquery,PROD,orders_to_customer)")
+        );
+        assert_eq!(platform.as_ref().map(Platform::as_str), Some("bigquery"));
+        assert_eq!(
+            endpoint.as_ref().map(RawUrn::as_str),
+            Some("urn:li:dataset:(urn:li:dataPlatform:bigquery,orders,PROD)")
         );
     }
 
@@ -779,17 +851,24 @@ mod tests {
             .read()
             .expect_err("a dataset with no schemaMetadata aspect is refused");
         drop(server.finish());
-        assert!(
-            matches!(
-                http_cause(&error),
-                HttpReaderError::UnexpectedShape {
-                    entity: "dataset",
-                    field: "schemaMetadata.value.fields"
-                }
-            ),
-            "expected UnexpectedShape{{entity: \"dataset\", field: \"schemaMetadata.value.fields\"}}, got: {}",
-            http_cause(&error)
+        let HttpReaderError::UnexpectedShape {
+            entity,
+            field,
+            urn,
+            platform,
+            endpoint,
+        } = http_cause(&error)
+        else {
+            panic!("expected UnexpectedShape, got: {}", http_cause(&error));
+        };
+        assert_eq!(*entity, "dataset");
+        assert_eq!(*field, "schemaMetadata.value.fields");
+        assert_eq!(
+            urn.as_ref().map(RawUrn::as_str),
+            Some("urn:li:dataset:(urn:li:dataPlatform:bigquery,orders,PROD)")
         );
+        assert_eq!(platform.as_ref().map(Platform::as_str), Some("bigquery"));
+        assert_eq!(endpoint.as_ref().map(RawUrn::as_str), None);
     }
 
     /// A userinfo endpoint is refused at PARSE - [`Endpoint::parse`] returns

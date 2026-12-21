@@ -10,8 +10,10 @@
 //! whatever a collector is ingesting. It is for an operator, and the lines that matter most are
 //! the ones about what this service does *not* do.
 
+use sutura_config::sources::placement::{OracleChannel, OracleTransport};
 use sutura_config::sources::transport::TrustAnchors;
 use sutura_config::{Environment, InboundIdentity, Settings, SourcePlacement};
+use sutura_domain::model::SourceName;
 
 /// The name, in block letters.
 ///
@@ -268,11 +270,14 @@ fn announce_surface(settings: &Settings) {
             // declared" beside `anchors=none` reads to an operator scanning the log as plaintext,
             // which it is not.
             SourcePlacement::Files { .. } | SourcePlacement::Duckdb { .. } => ("none declared", None),
-            SourcePlacement::BigQuery { .. } | SourcePlacement::Cube { .. } => ("wire-owned tls (not declared)", None),
+            SourcePlacement::BigQuery { .. }
+            | SourcePlacement::Cube { .. }
+            | SourcePlacement::Node { .. }
+            | SourcePlacement::Foundry { .. } => ("wire-owned tls (not declared)", None),
             // Declared, as the one mode its driver is given - see `OracleChannel`.
             SourcePlacement::Oracle {
                 channel: Some(channel), ..
-            } => ("verified", Some(channel.anchors().display().to_string())),
+            } => announce_oracle_channel(source, channel),
             // Declared plaintext, in a build that links no Oracle adapter and refuses the source at open.
             SourcePlacement::Oracle { channel: None, .. } => ("plaintext", None),
         };
@@ -284,6 +289,21 @@ fn announce_surface(settings: &Settings) {
             "source channel"
         );
     }
+}
+
+fn announce_oracle_channel(source: &SourceName, channel: &OracleChannel) -> (&'static str, Option<String>) {
+    let mode = match channel.transport() {
+        OracleTransport::Verified { anchors, .. } => ("verified", Some(anchors.display().to_string())),
+        OracleTransport::NativeEncryption { acknowledged_because } => {
+            tracing::warn!(source = %source, channel = "native-encryption", reason = %acknowledged_because,
+                "Oracle native encryption uses unauthenticated DH; server identity is not verified; queries run as one shared user");
+            ("native-encryption", None)
+        }
+    };
+    if let Some(reason) = channel.legacy_password_verifier() {
+        tracing::warn!(source = %source, reason = %reason, "Oracle legacy password verifiers enabled on the declared encrypted channel");
+    }
+    mode
 }
 
 /// The one line an operator must not be able to miss, and it is now two lines because the answer
@@ -302,7 +322,7 @@ fn announce_surface(settings: &Settings) {
 fn announce_identity(settings: &Settings) {
     let security = settings.security();
     match security.inbound() {
-        None => tracing::warn!(
+        [] => tracing::warn!(
             per_caller_identity = security.describes_identity(),
             inbound_mode = security.inbound_mode(),
             "NO PER-CALLER IDENTITY: an access token authenticates the DEPLOYMENT, not the caller. \
@@ -310,18 +330,26 @@ fn announce_identity(settings: &Settings) {
              the question rather than using the deployment identity. Shared-identity sources execute \
              under their declared credentials. `security.inbound` is the key that changes who is asking"
         ),
-        Some(inbound) => {
-            tracing::warn!(
-                per_caller_identity = security.describes_identity(),
-                inbound_mode = security.inbound_mode(),
-                establishes = inbound.who_authenticated(),
-                token_class = inbound.type_check(),
-                limit = InboundIdentity::what_it_does_not_do(),
-                "PER-CALLER IDENTITY IS ESTABLISHED; SOURCE ACCESS DEPENDS ON ITS DECLARED POSTURE"
-            );
-            announce_token_class(inbound);
-            announce_grant(inbound);
-            announce_address_claim(inbound);
+        declarations => {
+            for declaration in declarations {
+                let Some(inbound) = declaration.identity() else {
+                    tracing::warn!(verifier_id = %declaration.id(), path = %declaration.path(), tokeninfo_endpoint = declaration.google().map(|google| google.endpoint().as_str()), "Google tokeninfo verifies caller access tokens; positive digest-only cache delays revocation until token expiry; no refresh token is stored");
+                    continue;
+                };
+                tracing::warn!(
+                    verifier_id = %declaration.id(),
+                    path = %declaration.path(),
+                    per_caller_identity = security.describes_identity(),
+                    inbound_mode = inbound.mode(),
+                    establishes = inbound.who_authenticated(),
+                    token_class = inbound.type_check(),
+                    limit = InboundIdentity::what_it_does_not_do(),
+                    "PER-CALLER IDENTITY IS ESTABLISHED; SOURCE ACCESS DEPENDS ON ITS DECLARED POSTURE"
+                );
+                announce_token_class(inbound);
+                announce_grant(inbound);
+                announce_address_claim(inbound);
+            }
         }
     }
 }

@@ -45,7 +45,13 @@ pub(crate) const ANCHORED_VALUE: &str = "197122";
 /// `clippy.toml`'s `allow-expect-in-tests` is what permits saying that here rather than threading a
 /// `Result` through a canned answer.
 pub(crate) fn canned(rows: &RowSet) -> ResultBatches {
-    sutura_domain::warehouse::arrow::of_row_set(rows).expect("a row set's width invariant is the only failure this has")
+    sutura_domain::warehouse::arrow::of_row_set(rows)
+        .expect("a row set's width invariant is the only failure this has")
+        .with_execution(sutura_domain::warehouse::execution::Execution::DataFusion {
+            source: Some(SourceName::parse("fixture").expect("fixture source")),
+            stage: sutura_domain::warehouse::execution::PlanStage::Files,
+            logical_plan: String::from("fixture: materialize canned rows"),
+        })
 }
 
 /// The one data system name every fixture here uses.
@@ -247,6 +253,10 @@ impl sutura_domain::audit::AuditSink for RecordingSink {
             RecordedOutcome::Refused { reason } => format!("refused reason={reason:?}"),
             RecordedOutcome::RawAnswered { rows, .. } => format!("raw_answered rows={rows}"),
             RecordedOutcome::RawRefused { reason, .. } => format!("raw_refused reason={reason:?}"),
+            RecordedOutcome::Failed { failure } => format!("failed failure={failure}"),
+            RecordedOutcome::RawFailed { failure, .. } => format!("raw_failed failure={failure}"),
+            RecordedOutcome::RemoteLegAnswered { rows } => format!("remote_leg_answered rows={rows}"),
+            RecordedOutcome::RemoteLegRefused { reason } => format!("remote_leg_refused reason={reason:?}"),
         };
         if let Ok(mut lines) = self.lines.lock() {
             lines.push(format!("{who}{named} {how}"));
@@ -368,7 +378,8 @@ impl Warehouse for FailingWarehouse {
 pub(crate) struct WouldNotReturnAtOnce;
 /// `docs/adr/0029`'s own mapping fake, in its own file for this file's `max-lines` reason.
 mod deadline;
-pub(crate) use deadline::{Probed, RawDeadlineProbe, WarehouseThatOutranItsDeadline};
+pub(crate) use deadline::{ForcesAPolicySearchLeg, HandedBudget, WarehouseThatOutrunsAPolicyLeg, serving_with_combiner};
+pub(crate) use deadline::{Probed, RawDeadlineProbe, WarehouseThatOutranItsDeadline, policy_leg_bundle};
 mod held; // The hold switch, split out: this file is at the `max-lines` cap.
 pub(crate) use held::Held;
 use held::{HELD_AT_MOST, Switch};
@@ -894,6 +905,8 @@ pub(crate) fn declared_inbound(settings: &sutura_config::Settings) -> sutura_con
     settings
         .security()
         .inbound()
+        .first()
+        .and_then(sutura_config::InboundVerifier::identity)
         .expect("this overlay declares an inbound identity")
         .clone()
 }
@@ -909,10 +922,10 @@ pub(crate) const A_QUESTION: &str =
 /// A request with a peer address attached.
 ///
 /// **The peer address is the part that cannot be left out.** The limiter keys on the connection's
-/// address, which `axum::serve` attaches via `into_make_service_with_connect_info`; a `oneshot` has no
-/// connection, so this inserts one. Without it the limiter reports that it cannot extract a key and
-/// limits nothing - which is also the failure mode in production if that call is ever dropped from
-/// [`crate::server::serve`].
+/// address, which `crate::server::run` attaches to each accepted connection's request extensions
+/// (see `crate::server::PeerInfo`); a `oneshot` has no connection, so this inserts one. Without it
+/// the limiter reports that it cannot extract a key and limits nothing - which is also the failure
+/// mode in production if that attachment is ever dropped from [`crate::server::serve`].
 ///
 /// Here rather than in `crate::harness`, which is where it was, because four test modules had grown
 /// four copies of it - and a copy that forgot the peer address would have looked like a passing test
@@ -937,12 +950,11 @@ pub(crate) async fn call(app: &axum::Router, request: axum::extract::Request) ->
     (answered.status, answered.body)
 }
 
-/// Everything a test asks of one response: the status, the challenge and the body.
-///
-/// A named struct rather than a three-tuple, because the three modules that need it each wanted a
-/// different two of the three and a tuple made every call site restate which.
+/// Everything a test asks of one response, a named struct rather than a tuple because each
+/// caller wants a different subset; `headers` is the whole map so a comparison reads it directly.
 pub(crate) struct Answered {
     pub(crate) status: axum::http::StatusCode,
+    pub(crate) headers: axum::http::HeaderMap,
     /// The RFC 6750 challenge, where the response carried one.
     pub(crate) challenge: Option<String>,
     pub(crate) body: String,
@@ -953,8 +965,8 @@ pub(crate) async fn asked(app: &axum::Router, method: &str, path: &str, token: O
     answer(app, request(method, path, token, axum::body::Body::from(A_QUESTION))).await
 }
 
-/// One call through the real router.
-async fn answer(app: &axum::Router, request: axum::extract::Request) -> Answered {
+/// One call through the real router, reading everything the response carries.
+pub(crate) async fn answer(app: &axum::Router, request: axum::extract::Request) -> Answered {
     use tower::ServiceExt as _;
 
     let response = app
@@ -963,8 +975,8 @@ async fn answer(app: &axum::Router, request: axum::extract::Request) -> Answered
         .await
         .expect("the router is infallible as a service");
     let status = response.status();
-    let challenge = response
-        .headers()
+    let headers = response.headers().clone();
+    let challenge = headers
         .get(axum::http::header::WWW_AUTHENTICATE)
         .and_then(|value| value.to_str().ok())
         .map(String::from);
@@ -973,6 +985,7 @@ async fn answer(app: &axum::Router, request: axum::extract::Request) -> Answered
         .expect("the test response body is readable");
     Answered {
         status,
+        headers,
         challenge,
         body: String::from_utf8_lossy(&bytes).into_owned(),
     }
@@ -983,4 +996,4 @@ async fn answer(app: &axum::Router, request: axum::extract::Request) -> Answered
 #[cfg(test)]
 mod identity;
 pub(crate) use identity::{ISSUER, KID, RESOURCE};
-pub(crate) use identity::{accepted_by, an_issuer, direct_overlay, every_scope};
+pub(crate) use identity::{accepted_by, an_issuer, direct_overlay, every_scope, named_direct_entry};

@@ -51,6 +51,7 @@ mod dial {
     }
 
     /// A TLS server configuration presenting `certificate`.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn server_config(certificate: &rcgen::Certificate, key: &rcgen::KeyPair) -> Arc<rustls::ServerConfig> {
         let chain: Vec<CertificateDer<'static>> = vec![certificate.der().clone()];
         let key = PrivateKeyDer::try_from(key.serialize_der()).expect("a generated key is a private key");
@@ -84,7 +85,7 @@ mod dial {
             .expect("a loopback connect string parses")
             .set_trust_anchors_pem(pem)
             .expect("an issued certificate is an anchor")
-            .set_external_auth(oracledb::ExternalAuth::AccessToken(String::from(CANARY)))
+            .set_token(CANARY)
     }
 
     /// How often `needle` occurs in `haystack`.
@@ -197,7 +198,7 @@ mod dial {
         body.extend([0; 12]);
         body.push(0x10);
         let cause = answered_with(2, body);
-        assert!(cause.contains("native network encryption"), "{cause}");
+        assert!(cause.to_lowercase().contains("native network encryption"), "{cause}");
     }
 
     /// A connect to `port` inside `catch_unwind`, so a cell asserts on a connect that does not
@@ -233,24 +234,27 @@ mod dial {
         assert!(cause.contains("shorter than its header"), "{cause}");
     }
 
-    /// The same short marker with a DATA packet after it: the driver still waits for a RESET, so it
-    /// discards that packet rather than answering from it, and the close after it ends the reset.
+    /// A marker's body is always the fixed 3 bytes `[1, 0, marker type]`; one too short to carry
+    /// that type byte is rejected at the same point a too-short header is - regardless of what, if
+    /// anything, the listener sends after it - rather than being read as "not a reset marker" and
+    /// either forwarded as the awaited reply or waited past.
     #[test]
     fn a_marker_too_short_to_name_its_type_is_not_read_as_a_reset() {
         let port = sutura_dev::tns_listener::marking_then_data().expect("the fake listener binds");
         let returned = connect_catching(port).expect("the connect returns rather than unwinding");
         let cause = driver_cause(returned);
-        assert!(cause.contains("unable to recover"), "{cause}");
+        assert!(cause.contains("shorter than its header"), "{cause}");
     }
 
     /// A BREAK marker makes the driver reset the connection and wait for a RESET marker; the next
-    /// marker ends before its type, so it is not one, and the listener then closes.
+    /// marker ends before its type, so parsing it refuses typed rather than treating it as "not a
+    /// reset marker" and forwarding it as the awaited reply.
     #[test]
     fn a_marker_too_short_to_name_its_type_is_refused_typed() {
         let port = sutura_dev::tns_listener::marking().expect("the fake listener binds");
         let returned = connect_catching(port).expect("the connect returns rather than unwinding");
         let cause = driver_cause(returned);
-        assert!(cause.contains("unable to recover"), "{cause}");
+        assert!(cause.contains("shorter than its header"), "{cause}");
     }
 
     /// **A server-sent iteration count above the driver's cap is refused at once.** Deriving a key
@@ -341,10 +345,7 @@ mod dial {
         let refused = oracledb::connect(token_login(listener.port(), &certificate.pem()))
             .map(drop)
             .expect_err("a redirect to a plaintext address is refused");
-        assert!(
-            matches!(refused.kind(), oracledb::ErrorKind::ExternalAuthRequiresTcps),
-            "{refused:?}"
-        );
+        assert!(matches!(refused.kind(), oracledb::ErrorKind::AuthRequiresTcps), "{refused:?}");
         assert!(
             !listener.target_was_dialled(Duration::from_secs(2)),
             "the plaintext address the redirect named was dialled"

@@ -28,6 +28,13 @@
 //! * **`extraEnv`**, beyond the names the chart refuses (one the binary reads under `security`, or as a
 //!   variable the chart sets) and what a golden's values file happens to set: no guard reads another
 //!   `SUTURA__*` variable, a source's posture included.
+//! * **The worker pool's operator.** It reads no `Settings`, so only the pool's serving pod and its
+//!   worker are loaded here. The pool's refusals fire outside the posture guard, so each is declared
+//!   `Binary::NeverReads`.
+//! * **A reading worker group's refusals the serving pod does not raise.** The serving pod's settings
+//!   are what a refusal case loads, so a group whose own pod the binary would refuse (no catalog) is
+//!   declared `Binary::NeverReads`; the group pods of a golden are loaded, and nothing else reads the
+//!   credentials a group's `extraVolumes` name.
 //! * **A binary without `tls`.** Gated on the feature: the chart's `tls.enabled` render assumes a
 //!   binary that can terminate TLS, and every venue that runs this crate's tests enables it.
 
@@ -41,7 +48,8 @@ mod tests {
     use serde::Deserialize as _;
     use serde_norway::Value;
     use sutura_config::{
-        Environment, InvalidAccessToken, InvalidInboundValue, NotFitToServe, Settings, SettingsError, Sources, UnknownEnvironment,
+        Environment, InvalidAccessToken, InvalidDeclaredNode, InvalidInboundValue, NotFitToServe, ServerRole, Settings,
+        SettingsError, Sources, TlsMaterial, UnknownEnvironment,
     };
 
     /// What the pod's process is handed: `SUTURA_ENVIRONMENT`, the settings directory, and every
@@ -122,10 +130,10 @@ mod tests {
 
     /// What `sutura serve` refuses once `Settings::load` accepted: `/v1` with no `security.inbound` block.
     fn serve_refusals(settings: &Settings) -> Vec<NotFitToServe> {
-        if settings.security().inbound().is_some() {
-            Vec::new()
-        } else {
+        if settings.security().inbound().is_empty() {
             settings.query_surface_refusals()
+        } else {
+            Vec::new()
         }
     }
 
@@ -302,6 +310,176 @@ mod tests {
         );
     }
 
+    /// What the worker pool render's Deployment `deployment` hands its process, `$(POD_IP)` resolved
+    /// as the kubelet would and the variable it reads from the pod itself left out.
+    fn pool_inputs(docs: &[Value], deployment: &str) -> Inputs {
+        let env = docs
+            .iter()
+            .find(|doc| doc["kind"].as_str() == Some("Deployment") && doc["metadata"]["name"].as_str() == Some(deployment))
+            .and_then(|doc| doc["spec"]["template"]["spec"]["containers"][0]["env"].as_sequence())
+            .unwrap_or_else(|| panic!("a Deployment {deployment} with an env list"));
+        let mut environment = None;
+        let mut directory = None;
+        let mut variables = BTreeMap::new();
+        for entry in env {
+            let variable = entry["name"].as_str().expect("an env name");
+            let value = match entry["value"].as_str() {
+                Some(value) => value.replace("$(POD_IP)", "10.0.0.5"),
+                None if entry["valueFrom"]["secretKeyRef"].is_mapping() => {
+                    format!("{deployment}-{variable}-placeholder-secret-value")
+                }
+                None if entry["valueFrom"]["fieldRef"].is_mapping() => continue,
+                None => panic!("{deployment}: {variable} has no value, secretKeyRef or fieldRef"),
+            };
+            match variable {
+                "SUTURA_ENVIRONMENT" => environment = Some(value),
+                "SUTURA_CONFIG_DIR" => directory = Some(settings_directory(deployment, of_kind(docs, "ConfigMap"))),
+                _ => {
+                    variables.insert(String::from(variable), value);
+                }
+            }
+        }
+        Inputs {
+            environment: environment.unwrap_or_else(|| panic!("{deployment}: no SUTURA_ENVIRONMENT")),
+            directory,
+            variables,
+        }
+    }
+
+    /// The settings the worker pool render's Deployment `deployment` loads.
+    fn pool_settings(deployment: &str) -> Settings {
+        let golden = testdata().join("golden/pool/worker-pool.yaml");
+        let text = std::fs::read_to_string(&golden).unwrap_or_else(|error| panic!("{} is readable: {error}", golden.display()));
+        let Inputs {
+            environment,
+            directory,
+            variables,
+        } = pool_inputs(&documents(&text), deployment);
+        let environment = Environment::parse(&environment).unwrap_or_else(|error| panic!("{deployment}: {error}"));
+        let sources = Sources::defaults(environment).with_variables(variables);
+        let loaded = match &directory {
+            Some(dir) => Settings::load(&sources.with_directory(dir.clone())),
+            None => Settings::load(&sources),
+        };
+        if let Some(dir) = directory {
+            std::fs::remove_dir_all(dir).expect("the scratch directory is removed");
+        }
+        loaded.unwrap_or_else(|error| panic!("the binary refuses {deployment}: {:?}", error.reason()))
+    }
+
+    #[test]
+    fn the_worker_pools_serving_pod_starts_and_names_the_workers() {
+        let settings = pool_settings("test-release");
+        assert!(serve_refusals(&settings).is_empty(), "{:?}", serve_refusals(&settings));
+        let nodes = settings
+            .server()
+            .tls()
+            .and_then(TlsMaterial::nodes)
+            .expect("the serving pod declares nodes");
+        let peer_urls: Vec<&str> = nodes.others().iter().map(|node| node.url().as_str()).collect();
+        assert_eq!(peer_urls, ["https://test-release-workers.default.svc:8080/"]);
+    }
+
+    #[test]
+    fn the_worker_pools_worker_starts_as_a_worker() {
+        let settings = pool_settings("test-release-workers");
+        assert_eq!(settings.server().role(), ServerRole::Worker);
+    }
+
+    #[cfg(test)]
+    mod reading;
+
+    /// The worker pool render's parsed documents, loaded once per call rather than cached.
+    fn pool_docs() -> Vec<Value> {
+        let golden = testdata().join("golden/pool/worker-pool.yaml");
+        let text = std::fs::read_to_string(&golden).unwrap_or_else(|error| panic!("{} is readable: {error}", golden.display()));
+        documents(&text)
+    }
+
+    fn named<'a>(docs: &'a [Value], kind: &str, name: &str) -> &'a Value {
+        docs.iter()
+            .find(|doc| doc["kind"].as_str() == Some(kind) && doc["metadata"]["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("a {kind} named {name}"))
+    }
+
+    /// `github.com/telekom/sutura#1680` finding 4: the operator's Role may only `get` the serving
+    /// Deployment's scale, and may `get` or `patch` the workers' - never an unnamed Deployment, which
+    /// would let it read or resize whatever a `SuturaWorkerPool` names rather than what the chart
+    /// itself deployed. `pods` cannot be scoped by `resourceNames`, so it stays unnamed on purpose
+    /// (`docs/adr/20261030193029-operator-sizes-the-worker-pool.md`, Limits).
+    #[test]
+    fn the_operator_roles_scale_rules_name_only_its_two_deployments() {
+        let docs = pool_docs();
+        let role = named(&docs, "Role", "test-release-operator");
+        let rules = role["rules"].as_sequence().expect("the Role has rules");
+        let scale_rules: Vec<&Value> = rules
+            .iter()
+            .filter(|rule| {
+                rule["resources"]
+                    .as_sequence()
+                    .is_some_and(|r| r.iter().any(|v| v.as_str() == Some("deployments/scale")))
+            })
+            .collect();
+        for rule in &scale_rules {
+            let names: Vec<&str> = rule["resourceNames"]
+                .as_sequence()
+                .unwrap_or_else(|| panic!("a deployments/scale rule with resourceNames: {rule:?}"))
+                .iter()
+                .map(|v| v.as_str().expect("a resource name"))
+                .collect();
+            let is_patch = rule["verbs"]
+                .as_sequence()
+                .expect("verbs")
+                .iter()
+                .any(|v| v.as_str().expect("a verb") == "patch");
+            if is_patch {
+                assert_eq!(names, vec!["test-release-workers"], "only the workers' scale is ever patched");
+            } else {
+                assert_eq!(
+                    names,
+                    vec!["test-release", "test-release-workers"],
+                    "only the two Deployments the chart named are ever read"
+                );
+            }
+        }
+        assert!(
+            scale_rules.len() >= 2,
+            "a get rule and a patch rule, at least: {scale_rules:?}"
+        );
+    }
+
+    /// `github.com/telekom/sutura#1680` finding 4: the operator pod mounts only the CA bundle from
+    /// its node certificate volume, never the pair cert-manager also issues into it - the operator
+    /// verifies a server certificate and holds no client identity of its own.
+    #[test]
+    fn the_operators_node_mount_is_the_ca_bundle_only() {
+        let docs = pool_docs();
+        let deployment = named(&docs, "Deployment", "test-release-operator");
+        let mounts = deployment["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
+            .as_sequence()
+            .expect("the operator container has volumeMounts");
+        let node_mount = mounts
+            .iter()
+            .find(|mount| mount["name"].as_str() == Some("node"))
+            .expect("a volumeMount named node");
+        assert_eq!(node_mount["subPath"].as_str(), Some("ca.crt"));
+        assert_eq!(node_mount["mountPath"].as_str(), Some("/etc/sutura/node/ca.crt"));
+        let volumes = deployment["spec"]["template"]["spec"]["volumes"]
+            .as_sequence()
+            .expect("the operator pod has volumes");
+        let node_volume = volumes
+            .iter()
+            .find(|volume| volume["name"].as_str() == Some("node"))
+            .expect("a volume named node");
+        let usages = node_volume["csi"]["volumeAttributes"]["csi.cert-manager.io/key-usages"]
+            .as_str()
+            .expect("the node volume declares key usages");
+        assert!(
+            !usages.contains("client auth"),
+            "the operator's own certificate carries no client auth usage: {usages}"
+        );
+    }
+
     /// How the binary stands to one chart refusal case.
     enum Binary {
         /// The binary refuses the same configuration, by a refusal this accepts.
@@ -312,10 +490,12 @@ mod tests {
         Accepts(&'static str),
         /// The chart fails deriving a value from a limit, so no configuration reaches the binary.
         Derivation,
+        /// The chart refuses an object the binary never reads, so no configuration reaches it: what.
+        NeverReads(&'static str),
     }
 
     /// Every `testdata/refusals/` case, by name.
-    const REFUSALS: [(&str, Binary); 33] = [
+    const REFUSALS: [(&str, Binary); 52] = [
         (
             "access-token-missing",
             Binary::Refuses(|refusal| matches!(refusal, NotFitToServe::AccessTokenRequired { .. })),
@@ -342,6 +522,11 @@ mod tests {
                 )
             }),
         ),
+        (
+            "autoscaling-cpu-without-request",
+            Binary::NeverReads("the autoscaler, which measures CPU as a share of a request"),
+        ),
+        ("autoscaling-no-target", Binary::NeverReads("the autoscaler's target")),
         (
             "behind-gateway-authorization-in-base-with-access-token",
             Binary::Refuses(|refusal| matches!(refusal, NotFitToServe::DeploymentTokenSharesTheHeader)),
@@ -420,6 +605,7 @@ mod tests {
             "identity-undeclared-without-inbound",
             Binary::Refuses(|refusal| matches!(refusal, NotFitToServe::QuerySurfaceWithoutInboundIdentity)),
         ),
+        ("image-digest-malformed", Binary::Derivation),
         ("image-variant-capitalised", Binary::Derivation),
         ("image-variant-padded", Binary::Derivation),
         ("image-variant-unknown", Binary::Derivation),
@@ -461,6 +647,74 @@ mod tests {
             "multi-user-without-inbound",
             Binary::Refuses(|refusal| matches!(refusal, NotFitToServe::QuerySurfaceWithoutInboundIdentity)),
         ),
+        (
+            "reading-workers-egress-every-address",
+            Binary::NeverReads("a network policy's address block, which the chart writes and the binary never reads"),
+        ),
+        (
+            "reading-workers-egress-port-fractional",
+            Binary::NeverReads("a network policy's destination port, which the chart writes and the binary never reads"),
+        ),
+        (
+            "reading-workers-egress-without-port",
+            Binary::NeverReads("a network policy's destination port, which the chart writes and the binary never reads"),
+        ),
+        (
+            "reading-workers-egress-zero-prefix-padded",
+            Binary::NeverReads("a network policy's address block, which the chart writes and the binary never reads"),
+        ),
+        (
+            "reading-workers-group-name-invalid",
+            Binary::NeverReads("a group's name, which becomes the group's Service name"),
+        ),
+        (
+            "reading-workers-group-without-catalog",
+            Binary::NeverReads("a reading worker's own catalog, a refusal of the group's pod and not of the serving pod"),
+        ),
+        (
+            "reading-workers-group-without-egress",
+            Binary::NeverReads("a group's network policy, which the chart writes and the binary never reads"),
+        ),
+        (
+            "reading-workers-group-without-sources",
+            Binary::Fails(|error| {
+                matches!(
+                    error,
+                    SettingsError::InvalidDeclaredNode {
+                        cause: InvalidDeclaredNode::ReadingWorkerNamesNoSource { .. }
+                    }
+                )
+            }),
+        ),
+        (
+            "reading-workers-undeclared-source",
+            Binary::Refuses(|refusal| matches!(refusal, NotFitToServe::DeclaredNodeReadsUndeclaredSource { .. })),
+        ),
+        (
+            "reading-workers-without-inbound",
+            Binary::Refuses(|refusal| matches!(refusal, NotFitToServe::ReadingNodeWithoutInboundIdentity { .. })),
+        ),
+        (
+            "reading-workers-without-worker-pool",
+            Binary::NeverReads("the worker pool's issuer, which every reading worker's certificate comes from"),
+        ),
+        ("worker-pool-address-family-unknown", Binary::Derivation),
+        (
+            "worker-pool-issuer-missing",
+            Binary::NeverReads("the cert-manager issuer every node's certificate comes from"),
+        ),
+        (
+            "worker-pool-shared-cluster-issuer",
+            Binary::NeverReads("the issuer's kind, Issuer or ClusterIssuer - the chart refuses this at render time"),
+        ),
+        (
+            "worker-pool-tls-enabled",
+            Binary::NeverReads("a second certificate, which the pool's node certificate would replace"),
+        ),
+        (
+            "worker-pool-tls-terminated-elsewhere",
+            Binary::NeverReads("a TLS termination the pool's own in-process TLS would replace"),
+        ),
     ];
 
     fn testdata() -> PathBuf {
@@ -495,7 +749,7 @@ mod tests {
             environment,
             directory,
             variables,
-        } = inputs(name, &docs);
+        } = reading::release_inputs(name, &docs);
         let sources = Environment::parse(&environment).map(|environment| {
             let sources = Sources::defaults(environment).with_variables(variables);
             match &directory {
@@ -522,6 +776,14 @@ mod tests {
                 if render.is_file() {
                     wrong.push(format!(
                         "{name}: declared a derivation failure, and testdata/golden/unguarded/{name}.yaml renders"
+                    ));
+                }
+                continue;
+            }
+            if let Binary::NeverReads(what) = binary {
+                if render.is_file() {
+                    wrong.push(format!(
+                        "{name}: declared as refusing {what}, and testdata/golden/unguarded/{name}.yaml renders"
                     ));
                 }
                 continue;
@@ -558,7 +820,7 @@ mod tests {
                         serve_refusals(&settings)
                     ));
                 }
-                (Binary::Accepts(_) | Binary::Derivation | Binary::Fails(_), Ok(_)) => {}
+                (Binary::Accepts(_) | Binary::Derivation | Binary::NeverReads(_) | Binary::Fails(_), Ok(_)) => {}
             }
         }
         assert!(
@@ -566,5 +828,41 @@ mod tests {
             "a chart refusal the binary does not make:\n{}",
             wrong.join("\n")
         );
+    }
+
+    /// The family the serving pod of the pool golden `render` loads for the nodes it declares.
+    fn pool_address_family(render: &str) -> String {
+        let golden = testdata().join(format!("golden/pool/{render}.yaml"));
+        let text = std::fs::read_to_string(&golden).unwrap_or_else(|error| panic!("{} is readable: {error}", golden.display()));
+        let Inputs {
+            environment,
+            directory,
+            variables,
+        } = pool_inputs(&documents(&text), "test-release");
+        let environment = Environment::parse(&environment).unwrap_or_else(|error| panic!("{render}: {error}"));
+        let directory = directory.expect("the serving pod reads a settings directory");
+        let loaded = Settings::load(
+            &Sources::defaults(environment)
+                .with_variables(variables)
+                .with_directory(directory.clone()),
+        );
+        std::fs::remove_dir_all(directory).expect("the scratch directory is removed");
+        let settings = loaded.unwrap_or_else(|error| panic!("the binary refuses {render}: {:?}", error.reason()));
+        let nodes = settings
+            .server()
+            .tls()
+            .and_then(TlsMaterial::nodes)
+            .expect("the serving pod declares nodes");
+        nodes.address_family().to_string()
+    }
+
+    #[test]
+    fn the_worker_pools_address_family_reaches_the_serving_pods_nodes() {
+        assert_eq!(
+            pool_address_family("worker-pool"),
+            "auto",
+            "an unset value leaves the binary's default"
+        );
+        assert_eq!(pool_address_family("worker-pool-ipv6"), "ipv6");
     }
 }

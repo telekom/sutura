@@ -15,8 +15,9 @@
 //!
 //! The selection fails OPEN exactly the way [`crate::changes::classify`] does: an empty diff, a git refusal,
 //! an unmapped path or a registry the derive could not read all set `core`, and `core` subsumes
-//! every category. A new adapter arrives by registering it in the registry (or by being a crate);
-//! no workflow line is asked to know its name in advance.
+//! every category. Explicit tooling-only paths and docs-only paths select no category. A new adapter
+//! arrives by registering it in the registry (or by being a crate); no workflow line is asked to
+//! know its name in advance.
 //!
 //! `Cargo.lock` is named by no crate or registry; the `lockfile` submodule attributes its diff to
 //! the adapters the changed packages reach, and fails closed to `core` on anything else, so it only
@@ -51,11 +52,20 @@ mod cube_aggregate;
 #[cfg(test)]
 #[path = "affected/datahub_aggregate.rs"]
 mod datahub_aggregate;
+#[cfg(test)]
+#[path = "affected/k3s_aggregate.rs"]
+mod k3s_aggregate;
 #[path = "affected/lockfile.rs"]
 mod lockfile;
 #[cfg(test)]
 #[path = "affected/moved_jobs_aggregate.rs"]
 mod moved_jobs_aggregate;
+#[cfg(test)]
+#[path = "affected/multi_node_aggregate.rs"]
+mod multi_node_aggregate;
+#[cfg(test)]
+#[path = "affected/multi_node_postgres_aggregate.rs"]
+mod multi_node_postgres_aggregate;
 #[cfg(test)]
 #[path = "affected/mutation_tests.rs"]
 mod mutation_tests;
@@ -70,7 +80,7 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::Path;
 
-use crate::conformance::scan;
+use crate::{conformance::scan, repo};
 
 /// The registry, read as data. **Read-only** - it is the input, never a target of this change.
 const REGISTRY: &str = "crates/sutura-app/tests/adapters/adapters.rs";
@@ -83,6 +93,40 @@ const DATA_SOURCE_PREFIX: &str = "sutura-exec-";
 const CATALOG_PREFIX: &str = "sutura-catalog-";
 const DATA_SOURCE_PATH: &str = "crates/sutura-exec-";
 const CATALOG_PATH: &str = "crates/sutura-catalog-";
+
+const TOOLING_ONLY_PATHS: &[&str] = &[
+    "xtask/**",
+    "nix/actionlint.nix",
+    "nix/patches/actionlint/**",
+    // The slide deck's npm derivation. `areas::DOCS_ONLY`'s comment already covers why this sets
+    // no AREA (it lands in `deps_closure`, which starts the dependency-cache job and nothing
+    // else) - but that reasoning never reached this, the separate CATEGORY classifier, so a
+    // Dependabot npm bump here fell through to "matches no category" and forced `core = true`,
+    // selecting every QA suite including unrelated VM suites (telekom/sutura#2124).
+    "nix/slides.nix",
+    "REUSE.toml",
+    ".github/actionlint.yaml",
+    "clippy.toml",
+    "dprint.json",
+    "rustfmt.toml",
+    // Testing-discipline bookkeeping, two of the three paths in `areas::AREAS`'s
+    // `causality_inputs` entry: a causality exemption and the ignored-test record are plain name
+    // lists `xtask`'s own gates read at test time, not anything a data-system-specific QA suite's
+    // `categories` list should answer `needs(_)` for. Without this, a datahub-only diff's
+    // standard companion edit here matched no category, forced `core = true`, and
+    // `affected_suites`'s veto on `categories.core` ran the full matrix - every Oracle suite
+    // included (github.com/telekom/sutura#2165) - even though the AREA axis
+    // (`causality_inputs`) already keeps the `causality` job itself selected without that.
+    //
+    // `devco/claim-mutations/**` is deliberately NOT here: `claim_mutation::expand` (above, in
+    // `derive_from`) already resolves a well-formed patch to the category of the file it targets,
+    // and the mutation tests in `affected/mutation_tests.rs` prove a malformed, structural,
+    // symlinked or unreadable one must fall open to `core` - a blanket carve-out here would match
+    // the literal, unresolved `devco/claim-mutations/*.patch` path before `select()` ever sees
+    // whether `expand` could read it, silently defeating that fail-open.
+    "devco/causality-no-base-exemptions",
+    "devco/ignored-tests",
+];
 
 /// Paths that are the identity half of the runtime: the inbound transport, the security settings
 /// and the brokers. Named here so a direct edit starts the identity tier; everything else under
@@ -163,7 +207,7 @@ fn print_report(cats: &Categories) {
     }
 }
 
-fn derive(paths: &[String], base: Option<&str>) -> Categories {
+pub(super) fn derive(paths: &[String], base: Option<&str>) -> Categories {
     let root = Path::new(".");
     derive_from(paths, registry_categories(root), root, base)
 }
@@ -226,6 +270,11 @@ fn select(paths: &[String], declared: Option<&BTreeSet<String>>, locks: Option<&
             selected.insert(format!("catalog_{tail}"));
         } else if let Some(category) = declared.and_then(|declared| derived_category(path, declared)) {
             selected.insert(category);
+        } else if crate::changes::is_docs_only(path)
+            || crate::changes::read_by_rust_tests_only(path)
+            || repo::matches_any(TOOLING_ONLY_PATHS, path)
+        {
+            reasons.push(format!("{path} selects no category"));
         } else {
             core = true;
             reasons.push(format!("{path} matches no category - running every category"));
@@ -547,6 +596,23 @@ mod tests {
     }
 
     #[test]
+    fn tooling_only_skips_categories_but_tier_changes_stay_core() {
+        let cats = selected(&["REUSE.toml", "VENDOR.md", "xtask/src/text.rs"]);
+        assert!(!cats.core && cats.selected.is_empty());
+        assert!(selected(&["nix/postgres-tier.nix"]).core);
+    }
+
+    #[test]
+    fn a_slides_npm_bump_selects_no_category() {
+        let cats = selected(&[
+            "nix/slides.nix",
+            "slides/2026-introducing-sutura/package.json",
+            "slides/2026-introducing-sutura/package-lock.json",
+        ]);
+        assert!(!cats.core && cats.selected.is_empty());
+    }
+
+    #[test]
     fn the_registry_join_keys_on_the_crate_not_the_name() {
         let registry = "
 macro_rules! registered {
@@ -660,6 +726,14 @@ macro_rules! registered {
     /// only `select()` can emit. The last is why the expectation includes the crate-directory
     /// floor: an empty diff emits `declared`, but a diff touching an adapter crate no registry
     /// arm names still emits that crate's category.
+    ///
+    /// Also pins `fuzz_compile` (#2095), which is NOT a `Categories` member - it is an AREA flag
+    /// `changes::classify` emits, so the oracle above cannot see it and `is_category` alone would
+    /// let it skip past this test the same way a real category would if this test did not exist.
+    /// Checked by name here rather than in a second test, because `ci_job_outputs` is the one
+    /// reader of `ci.yml`'s real `outputs:` block and the failure mode is identical: the
+    /// `ci-aggregate` job's `require_when_selected fuzz-compile` reads `needs.ci.outputs.fuzz_compile`,
+    /// so a missing or mis-wired entry here is a leg that silently never gates.
     #[test]
     fn every_emitted_category_is_republished_as_a_ci_job_output() {
         let root = crate::repo::root().expect("the repo root");
@@ -707,6 +781,21 @@ macro_rules! registered {
                     )
                 }),
         );
+
+        let fuzz_compile = outputs.iter().find(|(published, _)| published == "fuzz_compile");
+        match fuzz_compile {
+            None => failures.push(String::from(
+                "the `ci` job does not re-publish `fuzz_compile`, so `needs.ci.outputs.fuzz_compile` \
+                 renders '' and `ci-aggregate`'s `require_when_selected fuzz-compile` never gates",
+            )),
+            Some((published, read)) if read.as_deref() != Some("fuzz_compile") => failures.push(format!(
+                "the `ci` job publishes `{published}` from `steps.classify.outputs.{}`, not \
+                 `steps.classify.outputs.fuzz_compile`",
+                read.as_deref().unwrap_or("<not the classify step>")
+            )),
+            Some(_) => {}
+        }
+
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
@@ -798,12 +887,10 @@ macro_rules! registered {
     }
 
     /// Execute the REAL ci-aggregate `run:` shell from `.github/workflows/ci.yml` against canned
-    /// job results. The P1 defect lived in that file and nowhere else - the pure category rule
-    /// above cannot see the release-commit skip (a skipped `ci` implies a skipped `bigquery` leg,
-    /// an event shape the two-axis model has no vocabulary for) - so these tests extract and run
-    /// the script the workflow actually ships.
+    /// job results. The release publication guard lives in that shell, so these tests extract and
+    /// run the script the workflow actually ships.
     pub(super) mod shell_simulation {
-        use super::super::aggregate_shell::run_aggregator;
+        use super::super::aggregate_shell::{run_aggregator, run_matrix_suite};
 
         #[test]
         fn a_release_commit_skip_of_ci_is_green() {
@@ -814,18 +901,29 @@ macro_rules! registered {
             // base) and is the documented, valid release shape now.
             let (ok, text) = run_aggregator(&[
                 ("CI_RESULT", "skipped"),
-                ("KC_RESULT", "skipped"),
-                ("KC_SELECTED", ""),
-                ("BQ_RESULT", "skipped"),
-                ("BQ_SELECTED", ""),
-                ("EVENT", "push"),
-                ("PR_HEAD", ""),
-                ("REPO", "telekom/sutura"),
+                ("QA_RESULT", "skipped"),
+                ("RELEASE_PUSH", "true"),
+                ("RELEASE_RESULT", "success"),
             ]);
             assert!(ok, "release-commit skip must aggregate GREEN, got: {text}");
             assert!(
-                text.contains("ok - every category-gated leg green"),
+                text.contains("ok - all required checks green"),
                 "the aggregator should affirm the belt: {text}"
+            );
+        }
+
+        #[test]
+        fn a_failed_release_workflow_keeps_main_red() {
+            let (ok, text) = run_aggregator(&[
+                ("CI_RESULT", "skipped"),
+                ("QA_RESULT", "skipped"),
+                ("RELEASE_PUSH", "true"),
+                ("RELEASE_RESULT", "failure"),
+            ]);
+            assert!(!ok, "a failed release workflow must keep the aggregate RED: {text}");
+            assert!(
+                text.contains("release workflow did not publish this release"),
+                "the release failure should be named: {text}"
             );
         }
 
@@ -833,19 +931,10 @@ macro_rules! registered {
         fn a_selected_but_skipped_keycloak_leg_is_still_red() {
             // The same #135 rule, over `keycloak-served-test`: it reads no secret, so it carries
             // no event exception at all - every event that selects `identity` must see it succeed.
-            let (ok, text) = run_aggregator(&[
-                ("CI_RESULT", "success"),
-                ("KC_RESULT", "skipped"),
-                ("KC_SELECTED", "true"),
-                ("BQ_RESULT", "skipped"),
-                ("BQ_SELECTED", ""),
-                ("EVENT", "push"),
-                ("PR_HEAD", ""),
-                ("REPO", "telekom/sutura"),
-            ]);
+            let (ok, text) = run_matrix_suite("keycloak-served", "skipped", true);
             assert!(!ok, "selected-but-skipped must stay RED, got: {text}");
             assert!(
-                text.contains("keycloak-served-test must run"),
+                text.contains("integration matrix must run"),
                 "the verdict should name the required-but-skipped leg: {text}"
             );
         }
@@ -858,19 +947,10 @@ macro_rules! registered {
             // `data_source_bigquery` had no leg to be held to. This cell is what makes the new
             // arm of the aggregator mean something: it reads no secret either, so every event
             // that selects the category must see it succeed.
-            let (ok, text) = run_aggregator(&[
-                ("CI_RESULT", "success"),
-                ("KC_RESULT", "success"),
-                ("KC_SELECTED", "true"),
-                ("BQ_RESULT", "skipped"),
-                ("BQ_SELECTED", "true"),
-                ("EVENT", "push"),
-                ("PR_HEAD", ""),
-                ("REPO", "telekom/sutura"),
-            ]);
+            let (ok, text) = run_matrix_suite("bigquery-driver", "skipped", true);
             assert!(!ok, "selected-but-skipped must stay RED, got: {text}");
             assert!(
-                text.contains("bigquery-driver-check must run"),
+                text.contains("integration matrix must run"),
                 "the verdict should name the required-but-skipped leg: {text}"
             );
         }
@@ -882,49 +962,23 @@ macro_rules! registered {
             // asked for, and the aggregator may not wave it through. Without this the `else` arm
             // of the new branch could return green for every value and the cell above would not
             // see it.
-            let (ok, text) = run_aggregator(&[
-                ("CI_RESULT", "success"),
-                ("KC_RESULT", "success"),
-                ("KC_SELECTED", "true"),
-                ("BQ_RESULT", "failure"),
-                ("BQ_SELECTED", ""),
-                ("EVENT", "push"),
-                ("PR_HEAD", ""),
-                ("REPO", "telekom/sutura"),
-            ]);
+            let (ok, text) = run_matrix_suite("bigquery-driver", "failure", false);
             assert!(!ok, "an unselected leg that FAILED must stay RED, got: {text}");
             assert!(
-                text.contains("bigquery-driver-check reported"),
+                text.contains("integration matrix reported"),
                 "the verdict should name the leg and what it reported: {text}"
             );
         }
 
         #[test]
         fn a_clean_run_is_green() {
-            let (ok, text) = run_aggregator(&[
-                ("CI_RESULT", "success"),
-                ("KC_RESULT", "success"),
-                ("KC_SELECTED", "true"),
-                ("BQ_RESULT", "success"),
-                ("BQ_SELECTED", "true"),
-                ("EVENT", "push"),
-                ("PR_HEAD", ""),
-                ("REPO", "telekom/sutura"),
-            ]);
+            let (ok, text) = run_matrix_suite("keycloak-served", "success", true);
             assert!(ok, "a clean run must aggregate GREEN, got: {text}");
         }
 
         #[test]
         fn a_required_but_skipped_datahub_adbc_leg_is_red() {
-            let (ok, text) = run_aggregator(&[
-                ("CI_RESULT", "success"),
-                ("KC_RESULT", "success"),
-                ("KC_SELECTED", "true"),
-                ("BQ_RESULT", "success"),
-                ("BQ_SELECTED", "true"),
-                ("E2E_RESULT", "skipped"),
-                ("E2E_REQUIRED", "true"),
-            ]);
+            let (ok, text) = run_aggregator(&[("DATAHUB_REQUIRED", "true"), ("DATAHUB_RESULT", "skipped")]);
             assert!(!ok, "a required hosted leg cannot skip: {text}");
             assert!(
                 text.contains("e2e-datahub-adbc must run"),
@@ -934,15 +988,7 @@ macro_rules! registered {
 
         #[test]
         fn a_failed_unrequired_datahub_adbc_leg_is_red() {
-            let (ok, text) = run_aggregator(&[
-                ("CI_RESULT", "success"),
-                ("KC_RESULT", "success"),
-                ("KC_SELECTED", "true"),
-                ("BQ_RESULT", "success"),
-                ("BQ_SELECTED", "true"),
-                ("E2E_RESULT", "failure"),
-                ("E2E_REQUIRED", "false"),
-            ]);
+            let (ok, text) = run_aggregator(&[("DATAHUB_REQUIRED", "false"), ("DATAHUB_RESULT", "failure")]);
             assert!(!ok, "a failed hosted leg cannot be waived: {text}");
             assert!(
                 text.contains("e2e-datahub-adbc reported"),

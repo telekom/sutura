@@ -16,8 +16,7 @@
 //! contribute to a chain that names no verified caller. [`of_verified`] takes a
 //! [`VerifiedCaller`], which is a different thing from a value read off a request:
 //!
-//! - its one constructor is `pub(crate)` and is called from exactly one place,
-//!   `crate::inbound::token::TokenValidator::verify`, after a signature check;
+//! - its one constructor is `pub(crate)` and the JWT validator and Google-tokeninfo verifier call it, after its configured policy checks;
 //! - it implements no `Deserialize`, with a `compile_fail` doctest and a compiling twin;
 //! - the only thing that puts one into a request is `crate::inbound::require_verified_caller`, which
 //!   runs the verification, and `crate::capability::establish_asked` is what reads it back out and
@@ -68,6 +67,7 @@ pub(crate) fn of_verified(caller: &VerifiedCaller) -> RequestContext {
         .addressed(caller.address().cloned())
         .grouped(sutura_domain::identity::CallerGroups::of(caller.groups().iter()))
         .naming_client(caller.client().clone())
+        .admitted_by(caller.verifier().clone())
 }
 
 #[cfg(test)]
@@ -113,6 +113,11 @@ mod tests {
             sutura_domain::identity::Secret::new("the-assertion-the-gate-verified"),
             4_102_444_800,
             sutura_domain::identity::ClientClaims::default(),
+            sutura_domain::identity::AdmittingVerifier::of(
+                sutura_domain::identity::VerifierId::primary(),
+                String::from(crate::testing::ISSUER),
+                sutura_domain::identity::VerifierMode::Direct,
+            ),
         );
         let context = of_verified(&caller);
         assert_eq!(context.chain().subject().established(), "verified");

@@ -24,11 +24,8 @@ can. So every venue below carries what it **cannot** answer, next to what it can
     `unrun`**, and **a venue whose `Reached by` task CI does not invoke may not say `wired`**. The
     last two are one rule pointing both ways, so exactly one of the two is available for any tree.
 
-    **A `yes` cell over a venue that runs *a GitHub environment* - on demand - ties the same way,
-    and it did not used to.** `unrun` and `wired` each had to appear in their own venue's section;
-    a cell moving to `yes` had nothing tying it to the section beside it at all, so a row could
-    leave either state in the matrix while its section still read as if it had not. Two rules now
-    hold that cell for an on-demand venue: its section has to **name a run somebody observed** -
+    **A `yes` cell over a venue that runs *a GitHub environment* - on demand - ties the same way.**
+    Two rules hold that cell for an on-demand venue: its section has to **name a run somebody observed** -
     the word `observed` in a sentence that is not a denial (not `No … observed`, `not observed` or
     `never observed`), plus either a GitHub Actions run link (`actions/runs/` followed by digits)
     or an ISO date (`2026-01-01`) - and it may no longer say `unrun` or `wired`, because a section
@@ -38,14 +35,10 @@ can. So every venue below carries what it **cannot** answer, next to what it can
     answers every push, so this does not reach it; only a venue nothing but a job's own run can
     prove is held to it.
 
-    **Why there are two of them rather than one.** The change that wires a leg into a job cannot
-    also produce that leg's first green run - the run happens after the push. So for one commit the
-    only moves were a cell the gate refuses and a `yes` nobody had earned, which is a gate
-    satisfiable only by an overstatement. `wired` is that commit's honest state, and it is still not
-    evidence. **Nothing expires it:** a cell can sit in `wired` for as long as nobody looks, exactly
-    as `can` could before `unrun` existed. What is mechanical is the pair of transitions around it.
+    **`wired` is not evidence, and nothing expires it:** a cell can sit in `wired` for as long as
+    nobody looks. What is mechanical is the pair of transitions around it.
 
-    **Three more rules, each added because review found one of the above reachable by spelling.** A
+    **Three more rules.** A
     venue whose own `Where it runs` cell says it runs **nowhere** may not say `yes`, `can` or
     `wired`: the two columns of a row are read together, because a `Reached by` that merely named a
     task was otherwise enough to earn a citation for a venue that runs nowhere - and that is the row
@@ -71,11 +64,7 @@ can. So every venue below carries what it **cannot** answer, next to what it can
     `yes`, `can` or `wired` only if its `Reached by` names a task that **runs this workspace's
     tests**, because CI invokes lints, builds, docs and release jobs too. Second: a venue that runs
     in **a GitHub environment** - *on demand* - additionally needs a job to invoke that task, since
-    a job is the only thing that can demand a run there. Measured before those rules: pointing the
-    two-keys row at `` `nix run .#actionlint` `` - a real, CI-invoked, entirely unrelated lint - and
-    moving its cell to `wired` passed at exit 0; and setting an on-demand venue's cell to `yes`
-    with no run ever performed passed at exit 0, because only `unrun` and `wired` read the
-    invocation set at all. Both are refused now.
+    a job is the only thing that can demand a run there.
 
     **Why the second rule is not universal, measured rather than assumed.** Requiring an invocation
     everywhere refused every `in process` venue, whose claims are answered on every push: this
@@ -98,38 +87,21 @@ can. So every venue below carries what it **cannot** answer, next to what it can
     verdict, and a `Reached by` pointed at some other venue's test task - and the third is the one
     review can see, because it names a task that visibly belongs to a different row.
 
-    **A narrower anchor - binding `Reached by` to a POSITIVE `binary(<stem>)`/`test(<name>)` atom
-    naming the venue's own standing test file - was measured against the `justfile` and not
-    built, because this tree's cheapest candidate refutes it.** the removed `bigquery-acceptance` leg's own
-    `cargo nextest -E` filter is `not binary(exchanged_identity) and not binary(cross_resource)`
-    - a NEGATION that selects everything else in the package and never positively names its own
-    `acceptance` binary at all. A rule requiring the positive atom would refuse that venue's true
-    citation on today's clean tree, which is worse than the limit above: *that a `Reached by` task
-    is bound to running the workspace's tests, and not to running the venue the row names*, so a
-    `yes` in that column still rests on review, not on the gate.
-
     **Invocation reading has syntax limits too.** Workflow and action sources contribute their
     `run:` bodies, not ordinary YAML names or descriptions; shared shell scripts are read whole.
     The indentation reader is not a YAML parser: a `run:`-shaped line inside a prose block scalar
     can still be collected. Heredoc content beginning with a task can invent an invocation; an
     apostrophe in unquoted prose can instead hide one. Neither is evidence of shell execution.
 
-    **And *the two columns of a row are read together* buys less than it sounds like, measured.**
-    `Where it runs` has no external anchor either - it is prose on this page, editable in the same
-    diff as the cell it guards. Overstating the row-grant claim took three edits before that rule
-    and took **two** after it: change a `Where it runs` cell from *nowhere yet* to *a GitHub
-    environment, on demand*, then change the verdict - `check-venues` exited 0 on the pair with a
-    byte-identical summary. The anchor rule above put the third edit back, because the exchange
-    venue's task is one no job invokes. The rules raise the cost of the overstatement; they do not
-    make it impossible, and only a run named beside a `yes` does that.
+    **`Where it runs` has no external anchor either:** it is prose on this page, editable in the
+    same diff as the cell it guards. The rules raise the cost of an overstatement; they do not make
+    it impossible, and only a run named beside a `yes` does that.
 
 ## The venues
 
-Issue #81 decided **what each venue is allowed to claim**, and `docs/adr/0017`'s fifth amendment
-renders it - four rows, quoted verbatim. `Allowed to claim` below is that decision's short form
-against the CURRENT venues, `-` where a venue is outside it. It is prose, not a verdict: the gated
-per-claim answer is the *Which venue answers which claim* matrix in the next section, and this
-column only points a reader of the venues table at it.
+`Allowed to claim` is the short form of what each venue may claim, as `docs/adr/0017`'s fifth
+amendment renders it, and `-` where a venue is outside it. It is prose, not a verdict: the gated
+per-claim answer is the *Which venue answers which claim* matrix in the next section.
 
 | Venue | Where it runs | What it costs | Reached by | Allowed to claim |
 | --- | --- | --- | --- | --- |
@@ -183,23 +155,28 @@ The two rows are that split and not a duplication.
 | `credential_unavailable` through the request path | - | **yes** | - | - | - | - | - |
 | Two subjects driving two different credentials to the port | - | **yes** | - | - | - | - | - |
 | The RFC 8693 request document a broker sent, while one existed | - the broker and its fake exchange this row was written for were deleted with the old `wire` transport (`docs/adr/0018`, eighth amendment), and that cell stays a record of a withdrawn claim. The tree sends one again since #1208 - the delegation exchange behind the new `wire` feature - and the row below is where that request is pinned | - | - | - | - | - | - |
-| The document leg 1 verified was the `subject_token` the exchanging broker offered | - | **yes** - since #1258 the served root composes the delegation exchange into `DeclaredPrincipalBroker` for a source declaring `workload_identity.delegation`, and `a_served_callers_own_token_is_exchanged_and_the_source_is_handed_what_came_back` sends two callers' mock-issuer tokens through the real gate and router and reads each one as the `subject_token` a loopback IdP received. In process; on the spawned binary over the ADBC driver, `a_spawned_deployment_exchanges_the_declared_callers_own_token_and_no_one_elses` reads one declared caller's token as the only `subject_token` and an undeclared caller's as none, where `just e2e-datahub-adbc` runs, since no nix check carries the driver; what a real IdP and pool do with the token is the token-exchange row below. Without a delegation the verified document goes behind a loopback `url` credential source instead, asserted in `adbc/subject/tests.rs` | - | - | - | - | - |
+| The document leg 1 verified was the `subject_token` the exchanging broker offered | - | **yes** - since #1258 the served root composes the delegation exchange into `DeclaredPrincipalBroker` for a source declaring `workload_identity.delegation`, and `a_served_callers_own_token_is_exchanged_and_the_source_is_handed_what_came_back` sends two callers' mock-issuer tokens through the real gate and router and reads each one as the `subject_token` a loopback IdP received. In process; on the spawned binary over the ADBC driver, `a_spawned_deployment_exchanges_the_declared_callers_own_token_and_no_one_elses` reads one declared caller's token as the only `subject_token` and an undeclared caller's as none, where `just e2e-datahub-adbc` runs, since no nix check carries the driver; what a real IdP and pool do with the token is the token-exchange row below. Without a delegation the verified document is the assertion the adapter itself exchanges at the pool, asserted by `a_subject_at_a_pool_hands_the_driver_the_exchanged_token_and_nothing_else` over a fake exchange | - | - | - | - | - |
+| A leg one node sends reaches the other as the caller's own subject, under a token exchanged for that node's audience, and a token without the leg scope reaches no surface there | - | **unrun** - the standing tests are the three `served::two_node::tests` cells, run under `just test`: a spawned deployment sends the leg over TLS and Flight to an in-process node whose surface is a recording fake, so nothing at that node is certified or executed, and the identity provider is a loopback fake | - | - | - | - | - |
 | A subject the shipped broker holds nothing for reaches no authorization server and no data system | - | **yes** - `DeclaredPrincipalBroker` refuses a caller its source does not name before anything is built or sent; the exchanging broker this row was written for is deleted and the refusal outlived it | - | - | - | - | - |
 | The composition root arms leg 1 over the governed routes, or does not start | - | **yes**, on the spawned binary | - | - | redundant | - | - |
 | The caller a signature established reaches the answer's own record | - | **yes**, on the spawned binary - the only venue that can see it | - | - | redundant | - | - |
+| The address a `domain_delegation` leg was delegated as reaches the call's own record, masked, also when the source fails | **yes** - `a_delegated_answer_is_recorded_with_the_masked_principal`, `a_delegated_call_that_fails_at_the_source_is_recorded_as_failed` and `a_delegated_raw_call_is_recorded_whether_it_ends_or_fails`, over a fake broker and data system | **yes**, through the real router, leg-1 gate and broker over a recording `BigQuery` transport - `a_delegated_call_the_source_failed_is_audited_as_the_masked_address`; not the spawned binary, and nothing here reads what `BigQuery` ran the job as | - | - | - | - | - |
+| **Whether `BigQuery` records a `domain_delegation` job under the delegated address** | no | no | no | - | no | no - `a_delegated_bigquery_job_is_recorded_under_the_delegated_address` is deliberately ignored and listed in `devco/ignored-tests` until owner-provided domain-wide delegation exists. The other cells still run in `bigquery-conformance`; no run of this cell has passed, and Cloud Audit Logs' attribution fields remain unmeasured | - |
 | An unverified caller on the agent surface (`/mcp`) behind leg 1 is refused with the same `401` every forgery gets | - | **unrun** - the standing test is `sutura_http::inbound::tests::router::the_agent_route_refuses_an_unverified_caller_with_the_same_challenge_every_forgery_gets`, run under `just test` | - | - | - | - | - |
 | Two verified callers see two different tool lists on the agent surface | - | **unrun** - the standing test is `served::agent::two_verified_callers_over_the_composed_binary_see_two_different_tool_lists`, run under `just test` | - | - | - | - | - |
 | **A real IdP's own signature and JWKS verify through the composed binary - not #105's third-party-audience question** | - | no - it cannot generate an RSA key, so it is not a real provider for this claim either | - | **yes** | **yes** - the same run and the same tier, because the tier IS a real enterprise provider: this is the OIDC contract, and the five provider-specific deviations this venue's own section lists are what it does NOT reach | - | - |
 | **Whether a real provider will mint an ID token whose `aud` is a third party's client id** | no | **no - and a mock answers _yes_ by construction, which is worse than no test** | no | **yes - a password grant with `scope=openid` mints an ID token whose `aud` carries a third-party audience (`nix/keycloak-tier.nix`'s `id-token-audience` mapper), read off the realm file the tier wrote; password grant, RFC-2606 placeholder audience, not browser-delegated** | **yes** - the same cell, restated here because *only here* was this column's answer while the tier beside it already said `yes`: a contradiction inside one row, corrected rather than left to a reader to spot. What a hosted tenant would add is a browser-delegated grant and a vendor's own `aud`/`azp` shape, not this claim | - | - |
 | Whether a statement we generate is accepted by a real data system | - | - | **yes** | - | - | - | - |
-| Whether a token exchange endpoint accepts what we send it | no - a loopback fake accepts by construction. What it does pin is what we SEND: the RFC 8693 form `delegation::http::OverHttp` posts, captured by `the_request_is_an_rfc_8693_exchange_of_the_callers_token_for_the_requested_audience` | - | - | **wired** - a real IdP's standard token exchange of each subject's own token for the pool audience (#1208); the IdP half only, no pool is reachable from the tier | - | - | - |
-| **Whether a deployment holding ONE workload identity can obtain, per subject, a credential the data system resolves to a DIFFERENT principal** | no | no | no - the adapter is `NoPlaceForASubject`, so there is no per-subject credential to obtain | - | no | **yes** - the adapter run recorded below resolves each subject to its own pool principal; no served human caller is measured | - |
+| Whether a token exchange endpoint accepts what we send it | no - a loopback fake accepts by construction. What it does pin is what we SEND: the RFC 8693 form `delegation::http::OverHttp` posts, captured by `the_request_is_an_rfc_8693_exchange_of_the_callers_token_for_the_requested_audience`, and the form `GoogleSts` posts to Google's token service, captured by `the_exchange_asks_for_an_access_token_at_the_pool_for_the_callers_assertion_and_the_bigquery_scope` | - | - | **wired** - a real IdP's standard token exchange of each subject's own token for the pool audience (#1208); the IdP half only, no pool is reachable from the tier | - | - | - |
+| **Whether a deployment holding ONE workload identity can obtain, per subject, a credential the data system resolves to a DIFFERENT principal** | no | no | no - the adapter is `NoPlaceForASubject`, so there is no per-subject credential to obtain | - | no | **yes** - the adapter run recorded below resolves each subject to its own pool principal through the in-process exchange; no served human caller is measured | - |
 | **Whether two subjects read two different row sets** | no | no | no - one database role is one identity | - | no | no - it reads one identity per question and no rows at all; the row half needs the served surface | - |
 | **Whether a data system applies the row grant of the principal whose bearer a leg presented, so two principals read two different row sets** | no | no | no - the connection presents a password or a certificate, never a subject's bearer | - | no | no - the standing cells read `SESSION_USER()` and no rows. The stack grants each workload-pool principal directly; the manual row-policy probe below is supplementary evidence, not this venue or a served surface | - |
 | **Whether the shipped Postgres source executes as the asking subject** | no - the adapter declares `ImpersonationCapability::NoPlaceForASubject` and `deliverable_by` holds a declared posture against it at boot in both composition roots, so a deployment that asked for impersonation there does not start and no venue has anything to prove | no | no - the same boot refusal applies before this venue is ever reached | - | no | no - a different adapter, refused at boot before any venue | - |
-| **Whether the shipped ClickHouse source executes as the asking subject** | no - a scripted transport records the `EXECUTE AS` statement the adapter sends for a declared user, and nothing about what a server does with it. The cells against the ClickHouse tier are not a venue on this page until a run of them is recorded | no | - | - | no | no - a different adapter | - |
+| **Whether the shipped ClickHouse source executes as the asking subject** | no - a loopback listener records the `EXECUTE AS` statement the adapter sends for a declared user, for a whole question and for a federated leg, and nothing about what a server does with it. The cells against the ClickHouse tier are not a venue on this page until a run of them is recorded | no | - | - | no | no - a different adapter | - |
 | **Whether the shipped Oracle source executes as the asking subject** | no - a fake listener over TLS records the token the adapter sends in each session's login, and nothing about what a database does with it. No venue here provisions an Oracle that accepts a token | no | - | - | no | no - a different adapter | - |
-| **Whether an Oracle source under an end-user context executes as the asking subject** | no - a fake listener over TLS records that each question opens its own session as the declared user and carries the token in its end-user context, and nothing about what a database does with it. The `oracle-tier` job adds one refusal: a database that trusts no issuer refuses an attached question with `ORA-52600`. Unmeasured: no released self-hosted image accepts an OAuth 2.0 issuer yet - the pinned image refuses the OAUTH2 identity provider type with `ORA-00096`, so no venue shows a database applying a data grant to an attached context | no | - | - | no | no - a different adapter | - |
+| **Whether an Oracle source under an end-user context executes as the asking subject** | no - a fake listener over TLS records that each question opens its own session as the declared user and carries the token in its end-user context, and nothing about what a database does with it. The `oracle-tier` job configures no identity provider, so no venue shows a database trusting a token or applying a data grant, for Microsoft Entra ID, OCI IAM or the `OAUTH2` type. The pinned image is 23.26.3, and Oracle lists `OAUTH2` as new in 23.26.4 | no | - | - | no | no - a different adapter | - |
+| **Whether the experimental Foundry source executes as the asking subject** | no - a recording fake of the Foundry transport port records the bearer the adapter sends, which is the token a loopback identity provider was scripted to return for the caller (`serve::tests::foundry_login`), and nothing about what Foundry does with it. Built and not observed: no venue here provisions a Foundry tenant or an identity provider that stores a Foundry login | no | - | - | no | no - a different adapter | - |
+| **Whether the experimental Foundry catalog narrowing shows each caller only what Foundry lists for them** | no - the cells go through the router | **unrun** - the standing tests are `serve::tests::foundry_visibility`'s, run under `just test`: the real leg-1 gate, broker and listing over a loopback identity provider and a loopback fake of Foundry's object-type list. They show which bearer each listing carries and that a failure answers no catalog, and nothing about what a Foundry tenant lists for a user. A narrowed view hides names; it is not a data control | - | - | no | no - a different adapter | - |
 | Whether a real source's chain is VERIFIED, so anchors that do not name its issuer refuse the connection | - | - | **only here** | - | - | - | - |
 | Whether a source accepts the client certificate this DEPLOYMENT presents, and refuses a client that presents none | - | - | **only here** | - | - | - | - |
 | **A served binary executes as a verified human caller through the declared per-source map** | - | - | - | - | - | no - it asks the adapter directly, so nothing here goes through a served binary | - |
@@ -256,22 +233,11 @@ source that ships:
   that the document travelled and not only the name.
 - `an_answer_records_the_posture_the_adapter_declared_and_not_the_one_a_file_says`
 
-The first six live in `crates/sutura-http/src/inbound/tests/published.rs` and the last three in
-`crates/sutura-http/src/identity_e2e.rs`, which is the same split the code has: one file is about
-establishing who is asking and the other about what is minted for them.
-
-**Two exchange-chain tests used to close this list and are deleted** (`docs/adr/0018`, eighth
-amendment). They drove `sutura_exec_bigquery`'s exchanging broker through this router over a fake
-`StsExchange` and compared the `subject_token` it offered, byte for byte, against the compact JWT the
-gate verified. That broker had no implementor a composition root could build - its two HTTP hops went
-away with the BigQuery `wire` transport - and every `StsExchange` in the tree was a fake, so the join
-was between leg 1's real bytes and a fixture. **This removes no claim from this page**: the join was
-never citable for leg 2, and what it did say about leg 1 is said by the Keycloak venue below against
-a real issuer. **What the served root attaches is `DeclaredPrincipalBroker`**, which decides whether
+**The served root attaches `DeclaredPrincipalBroker`**, which decides whether
 a caller may be served at a source the operator declared for them rather than exchanging a credential
-- so a `bigquery` source declared `impersonation-at-source` boots, and the assertion it carries goes
-to the ADBC driver for Google's token service to federate, which is the venue below and not this one.
-**Since #1258 that broker also exchanges**, for a source declaring `workload_identity.delegation`:
+- so a `bigquery` source declared `impersonation-at-source` boots, and the adapter exchanges the
+assertion it carries at Google's token service, which is the venue below and not this one.
+**That broker also exchanges**, for a source declaring `workload_identity.delegation`:
 the verified token is the `subject_token` of an RFC 8693 exchange at the operator's identity
 provider, and the token that comes back is what the source receives.
 `crates/sutura-cli/src/serve/tests/delegation_served.rs` holds that join again, through the real
@@ -300,8 +266,7 @@ is not a signature check - that is the router's job above - but the **compositio
   deployment that **does not start**, rather than one that starts, logs that it establishes a caller
   identity and answers `401` to everybody.
 
-**PR4 adds two agent-surface rows to the matrix, still `unrun`.** The standing tests are written and
-compile - `the_agent_route_refuses_an_unverified_caller_with_the_same_challenge_every_forgery_gets`
+**Two agent-surface rows are `unrun`.** The standing test `the_agent_route_refuses_an_unverified_caller_with_the_same_challenge_every_forgery_gets`
 (`sutura_http::inbound::tests::router`) proves leg 1 stands in front of `/mcp` exactly as it stands in
 front of the versioned surface, and `two_verified_callers_over_the_composed_binary_see_two_different_tool_lists`
 (`crates/sutura-cli/tests/served/agent.rs`) proves `establish_asked` derives each request's `Asked` from the
@@ -337,10 +302,8 @@ delegation exchange is held at the router too, in
 `e2e-datahub-adbc` CI job runs. Those two limits are the honest reason
 `credential_unavailable_is_reachable_end_to_end` and
 `two_subjects_drive_two_different_exchanged_credentials` are router tests rather than binary ones.
-**The sentence this replaced said the root refuses to boot an `impersonation-at-source` source, and
-that stopped being true**: the served root attaches `DeclaredPrincipalBroker` to a declared
-`bigquery` source, so such a deployment boots where the ADBC driver loads, and stops at the driver
-refusal where none does.
+The served root attaches `DeclaredPrincipalBroker` to a declared `bigquery` source, so such a
+deployment boots where the ADBC driver loads, and stops at the driver refusal where none does.
 
 **And the line the transport crate draws, because it decides which fixture a new test should reach
 for:** a test that goes through the **router** mints from this venue, through the shared helpers in
@@ -389,9 +352,7 @@ about the vocabulary rather than to this row.
 2. **That a source accepts the certificate this DEPLOYMENT presents, and refuses a client that
    presents none.** `a_mutual_source_presents_the_identity_the_server_demands` and
    `a_mutual_role_refuses_a_client_that_presents_no_certificate`, against the tier's mutual-only
-   role. A `verified` entry that named a client certificate used to reach neither cell, because it
-   was discarded at parse time and nothing refused it - `github.com/telekom/sutura#659`, now a load
-   refusal in `sutura_config::sources::transport`.
+   role.
 3. **That a statement this workspace generates is accepted by a real data system**, over the
    conformance packs in `crates/sutura-exec-postgres/tests/conformance.rs`. The shared-key BigQuery
    venue answers the same claim for a different dialect, which is why that one row reads **yes** in
@@ -415,9 +376,7 @@ about the vocabulary rather than to this row.
 `nix/keycloak-tier.nix` stands up a real Keycloak - a realm, one confidential client and two
 subjects, every credential generated at `start` and written nowhere else - and
 `just keycloak-served-test` starts it, runs the three cells that need it, and stops it whatever the
-cells do. The wave-one hosted job (`e2e-datahub-bigquery`, removed with the wire) verified the
-SAME realm over HTTP on its own composed deployment - a second, wider `Reached by` for the same
-venue, not a second row: its three asks all ride Keycloak-minted tokens.
+cells do.
 
 Its own job in `.github/workflows/ci.yml`, gated on the `identity` category
 (`xtask/src/affected.rs`'s `IDENTITY_PATHS`, which now names `crates/sutura-cli/src/serve/`,
@@ -437,14 +396,9 @@ only the tier's CA, and wrote to scratch - and no discovery document is read by 
 the cell: a password-grant token for one provisioned subject is accepted with the right rows and a
 `verified` audit record, a token for the OTHER subject names a different subject in that record, and
 the same valid token is refused at a deployment declaring a different audience. So this row says
-**yes**, moved from `wired` on 2026-09-15 by the hosted run of PR #751, whose `keycloak-served-test`
-job concluded `success` (run
-https://github.com/telekom/sutura/actions/runs/34905742355/job/104186453042) on the old
-masked-comparison cell; the narrowed wording below was held by PR #755's own hosted run of the
-unmasked cell, `keycloak-served-test` `success` (run
-https://github.com/telekom/sutura/actions/runs/34928050323/job/104251967900).
+**yes**.
 
-**Observed again on 2026-09-27:** `keycloak-served-test` succeeded on main `c721454e`, using the
+**Observed on 2026-09-27:** `keycloak-served-test` succeeded on main `c721454e`, using the
 `nixpkgs`-pinned Keycloak build (run
 https://github.com/telekom/sutura/actions/runs/36315904920/job/108610582610). The log records both
 `a_real_keycloak_issued_token_is_verified_by_the_composed_binary_and_a_wrong_audience_is_refused`
@@ -455,7 +409,7 @@ It proves neither a browser-delegated flow nor a source executing as the caller.
 **The second cell answers a different row.** `a_real_idp_mints_an_id_token_whose_aud_is_a_third_partys`
 asks the same tier for a token with `scope=openid` and asserts the ID token's `aud` carries the value
 `nix/keycloak-tier.nix`'s `id-token-audience` mapper declares - read off the realm file the tier wrote,
-not a literal the cell restated. That is row 191's `yes` half: a real IdP does mint an ID token with
+not a literal the cell restated. That is the `yes` half of the third-party `aud` row: a real IdP does mint an ID token with
 a third party's audience. The limit beside that `yes`, stated in the row and in item 1 of "What it
 cannot answer" below: it is a password grant against a hardcoded audience mapper, not a
 browser-delegated flow, and the audience is an RFC-2606 placeholder. This cell passed on `main` on
@@ -473,18 +427,9 @@ exchanged token - and a hosted tenant's exchange (Entra) is unmeasured.
 
 **What "a different subject" means, exactly.** The audit record masks every `sub` to its first
 character plus `***`, and Keycloak subjects are UUIDs, so two different `sub`s' masked forms
-collide whenever their UUIDs share a first hex character (1 in 16). The old masked-comparison cell
-therefore held uniqueness on that one hex char alone, and it flaked on the real tier: the hosted
-`keycloak-served-test` history failed **5 of 18** runs - far more often than one-in-16 per pair -
-and why is UNEXPLAINED. Fixed realm ids, the same record returned twice, and a mis-masked asker
-are all ruled out; what could NOT be ruled out is the tier minting one `sub` for two subjects. The
-unmasked cell is built to surface exactly that: `sub_a != sub_b` compares the two tokens' OWN `sub`
-claims (the harness decodes the tokens it created) and PRINTS BOTH on failure, so the next hosted
-failure names the cause instead of one masked character. If the hosted tier ever mints one `sub`
-for two users, this cell fails - the correct outcome. The two `assert_eq!` ties and `subject_field`
-pass through the same one-hex-char mask (each record's masked `subject` is matched to its OWN
-token's `sub` via the same `SubjectId` mask the deployment wrote), so they carry attribution to
-that record, not uniqueness - the uniqueness this venue relies on is `sub_a != sub_b`.
+collide whenever their UUIDs share a first hex character (1 in 16). The cell therefore compares the
+two tokens' own `sub` claims (`sub_a != sub_b`) and prints both on failure. The masked `subject` in
+each record carries attribution to that record, not uniqueness.
 
 ### What it cannot answer - read this before citing a green run, and this is the row that matters
 
@@ -508,24 +453,22 @@ that record, not uniqueness - the uniqueness this venue relies on is `sub_a != s
    carries `typ: JWT`, so the fixture's settings declare `token_type: "any"` rather than the
    `at+jwt` default - what verifies is a real signature and a real key set, not that this
    deployment's own class-check also applies to a provider that does not mint RFC 9068's class by
-   default. That is fixture-only: the diff touches no `sutura-config` code, so no production
-   default moves.
+   default.
 
 ## A declared principal at a real dataset
 
-**yes**: observed on 2026-10-11 in
-[run 38116387739](https://github.com/telekom/sutura/actions/runs/38116387739), at
-`321e65661f3a37b596758dbe90242f2f159ea9dc`. Both cells passed:
-`each_subject_executes_as_its_own_principal_at_the_declared_pool` and
-`the_deployments_own_identity_is_neither_subjects_principal`.
+**yes**: observed on 2026-11-02 in
+[run 41431036477](https://github.com/telekom/sutura/actions/runs/41431036477), at
+`95adb5fcb1ebc6c2b358bc764d27d6ff00ca3a58`, the in-process pool exchange
+(`docs/adr/20261102095553-bigquery-pool-exchange-in-process.md`): the adapter asks Google's token
+service for the subject's token and hands the driver that token. All three cells passed:
+`each_subject_executes_as_its_own_principal_at_the_declared_pool`,
+`the_deployments_own_identity_is_neither_subjects_principal` and
+`an_inbound_token_presented_without_the_hop_is_refused_at_the_pool`.
 `.github/workflows/bigquery-declared-principal.yml` is on demand against `bq-test`; absent
 configuration fails rather than skips.
 
-The [first run](https://github.com/telekom/sutura/actions/runs/38116177572) failed with
-`403 accessDenied`, naming the missing `bigquery.jobs.create` permission. The deployed fixture still
-granted the service accounts rather than their pool principals. Applying the PR's project
-`jobUser` / `readSessionUser` and dataset `dataViewer` grants to both pool principals made the
-same commit pass. The driver reported that real access denial as `Unauthorized`.
+A run on 2026-10-11 used a path that is deleted, so it is no evidence for the path above.
 
 **Supplementary manual probe, not a standing cell:** Google STS accepted both fixture assertions;
 `SESSION_USER()` exactly matched each expected workload-pool principal. Google accepted those
@@ -533,20 +476,18 @@ principals as row access policy grantees. After restoring the empty fixture's tw
 each principal read only its own grouping value. A third accepted pool principal without BigQuery
 grants answered `403 accessDenied`, even though the service account that minted its fixture
 assertion has BigQuery grants. These were direct Google API calls, not the ADBC or served surface.
-Seeding a table with existing row policies was refused with `User does not have full access ... due
-to row access policies`; a temporary full-access policy for the fixture writer allowed the two-row
-insert and was removed afterwards. The probe adds no automated row-isolation coverage.
+The probe adds no automated row-isolation coverage.
 
 **Fixture limit:** service-account keys mint the Google-issued subject assertions and supply the
 shared control credential. No service account is impersonated by the federated query; this run
 proves direct WIF resource access, not a human provider's sign-in or delegation exchange.
 
-**After that run, the cells changed.** Each subject now starts from an inbound token minted for
-another audience, and a fake at the delegation port answers it with that subject's pool-audience
-assertion, as a `direct` deployment requires by default. A third cell,
-`an_inbound_token_presented_without_the_hop_is_refused_at_the_pool`, expects the pool to refuse
-the inbound token with no hop. No run of the changed cells is recorded here. The fake is not an
-identity provider, so no venue observes a real exchange at the pool.
+Each subject now starts from an inbound token minted
+for another audience, and a fake at the delegation port answers it with that subject's
+pool-audience assertion, as a `direct` deployment requires by default. The third cell expects the
+pool to refuse the inbound token with no hop. The
+fake is not an identity provider, so no venue observes a real delegation exchange in front of the
+pool.
 
 **What only this venue can answer.** Whether two distinct verified subjects resolve to two distinct
 `BigQuery` principals at the data system - **and whether Google accepts the assertion at all**,
@@ -609,53 +550,21 @@ is which is the whole reason this row survives as a separate one.
 
 ## A served binary under a verified human caller
 
-**This venue runs nowhere, and there is no standing cell in it - and it is now the SECOND half of
-leg 2 rather than the whole of it.** The `SESSION_USER()` half moved to *A declared principal at a
+**This venue runs nowhere, and there is no standing cell in it.** The `SESSION_USER()` half moved to *A declared principal at a
 real dataset* above, whose adapter run is observed; what is left here is the half that needs a served binary: a
 verified human caller asking through `/v1/*`, and the rows two principals' own grants give them. No
-job invokes it and no green run has been observed. The ignored cell that used to stand here is not
-named, because a citation of a test this workspace no longer contains is a citation of nothing and
-`cargo xtask check-venues` refuses one.
+job invokes it and no green run has been observed.
 
 ### What leg 2 now needs, precisely
 
-The bar is the one the withdrawn venue met and not a weaker one: **one run in which two distinct
-verified subjects resolve to two distinct BigQuery principals, observed at the data system.** What
-changed is only the mechanism under it, so most of the provisioning still applies and one part of it
-does not.
-
-**The pool and its OIDC provider apply; no service-account binding does.** The transport federates
-each subject's own assertion against the pool (`docs/adr/0018`, sixth amendment), so
-`test-infra/pulumi/google/__main__.py`'s pool and its `issuer_uri` are in the picture. The
-credential document names no service-account impersonation URL, so the federated token IS the
-subject's own pool principal, `principal://.../subject/<sub>`, and the stack grants BigQuery roles
-and row access policies to that principal directly. Neither `roles/iam.workloadIdentityUser` nor
-`roles/iam.serviceAccountTokenCreator` is needed. The supplementary probe above observed Google accepting workload-pool principal
-grantees and enforcing their disjoint row filters; the standing adapter cells do not read rows.
-
-The oracle is unchanged - `SELECT SESSION_USER()`, read through
-`sutura_exec_bigquery::SessionUser`. The cells assert that the two answers differ from each other
-and from the deployment's own: the pool decides which principal each subject becomes, so no address
-this venue holds predicts the answer. The settings shape is the declared `workload_identity` block -
-`audience` (the pool) and a `delegation` hop, which a `direct` deployment must declare unless the
-source writes `inbound_token_at_pool: accepted`. There is no subject map: every verified caller
-is federated, and the pool's attribute conditions and BigQuery's grants decide who reaches data.
-There is no `scope` key: the credential document has no `scopes` member, and the library sends
-the API client's own scopes to the STS leg.
-
-**The run, and the first half of it is now built rather than described.**
-`.github/workflows/bigquery-declared-principal.yml` is the job: it places one credential - the
-deployment's own - builds the driver for the runner's triple, and runs the cells named in *A
-declared principal at a real dataset* above. What a dispatcher has to supply is the environment:
-two keys that mint each subject's id_token, the pool's audience, `SUTURA_BQ_DATASET`, and a stack
-whose grants name each subject's pool principal. The observed run above passed both adapter cells;
-this served venue remains `not built`.
+The bar is **one run in which two distinct
+verified subjects resolve to two distinct BigQuery principals, observed at the data system.**
 
 **Why this half is still `not built`, and it is a measurement rather than a backlog entry.** Over
 the served surface a caller's capabilities come from the `scope` claim of the token leg 1 verified,
 and a verified caller whose token names no capability scope may invoke nothing: `sutura_http`'s own
 capability module states it beside the code and a router cell in that crate holds it. The SAME
-token is what the declared-principal broker federates to the identity pool, so the caller credential
+token is what the adapter exchanges at the identity pool, so the caller credential
 has to satisfy the capability gate and the pool's provider at once. Neither token this repository can
 obtain does both. The assertions telekom/sutura#376's mint script asks Google for are ID tokens with
 a target audience and no scope, and nothing in the settings tree supplies a scope on a caller's
@@ -669,30 +578,14 @@ something this repository can mint, and it is why the row is `not built` rather 
 **Adding a settings key that granted capabilities to a scopeless verified caller would close this
 by weakening the fail-closed gate, and is not on the table here.**
 
-The second half - this venue - is still only described, and it is a served deployment that:
+A run there must carry the same control as the adapter venue,
+`the_deployments_own_identity_is_neither_subjects_principal`, because without it a run in which both callers were
+answered as the deployment passes.
 
-1. boots `sutura serve` with the `bigquery` feature and `security.inbound` armed, over the ADBC
-   driver the release artefact for its triple carries (a build from source instead points
-   `SUTURA_BIGQUERY_ADBC_DRIVER` at a `.so`), with one `bigquery` source declared
-   `impersonation-at-source`;
-2. asks one question as each of two verified callers and asserts the two answers differ in the way
-   the two principals' dataset grants make them differ - the ROWS, which is what the adapter-level
-   venue cannot see;
-3. carries the same control the other venue does, because without it a run in which both callers
-   were answered as the deployment passes.
-
-**What that run would still not prove**, and it is the same exclusion the withdrawn venue carried in
-a different place: nothing about a caller's own possession of a credential at the data system. The
+**What that run would still not prove:** nothing about a caller's own possession of a credential at the data system. The
 caller's token is verified by this deployment and by nobody else on the path. A run can show two
 subjects resolving to two principals; it cannot show that a forged subject would have been stopped by
 anything other than leg 1.
-
-**And the observable over the served surface is narrower than the oracle.** `SELECT SESSION_USER()`
-is not reachable over `/v1/sql/run` - `BigQueryWarehouse` keeps `ACCEPTS_RAW_STATEMENTS = false` - so
-a served-binary cell reads the granted answer's `executed_as: impersonation-at-source` and the ROWS,
-never the account. The account is readable only through `SessionUser`, which is an adapter-level call
-with no HTTP route, so the two halves of this claim need two cells: one at the adapter for *which
-account* and one at the served binary for *which rows*.
 
 ## Keeping this page honest
 

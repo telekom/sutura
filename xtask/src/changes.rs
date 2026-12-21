@@ -31,6 +31,15 @@ use crate::repo;
 /// `changes/`: it is a peer of the classification code, not a step of it.
 #[path = "affected.rs"]
 mod affected;
+pub(crate) mod ci_suites;
+
+/// The area table [`classify`] matches against - its own file because this one sits within a
+/// few lines of the 1000-line cap `cargo xtask max-lines` enforces (`xtask/` is unexemptable),
+/// and the table is the single largest thing that was in it. Same `#[path]` shape as `affected`
+/// above.
+#[path = "areas.rs"]
+mod areas;
+use areas::{AREAS, DOCS_ONLY, RUN_ALL_PATTERNS};
 
 /// Every input `nix-store-cache`'s `primary-key` must hash for the dependency generation,
 /// because each one moves `.#deps` (`ciArtifacts`, `flake.nix`) without moving `Cargo.lock`.
@@ -51,159 +60,15 @@ pub(crate) const DEPS_CLOSURE_INPUTS: [&str; 7] = [
     "**/Cargo.toml",
 ];
 
-/// One area of the repo, and what depends on it.
-struct Area {
-    /// Output name. CI gates steps on these.
-    name: &'static str,
-    /// Glob patterns, matched by [`repo::matches`].
-    patterns: &'static [&'static str],
-    /// Areas that must also run when this one matches. A dependency edge, not a category:
-    /// changing the build definition means the build must run even if no Rust changed.
-    consumers: &'static [&'static str],
-}
-
-/// Every area, and the reason each pattern is where it is.
-const AREAS: &[Area] = &[
-    Area {
-        // The code, the manifests, the lint config and the compiler pin: anything that can
-        // change what `cargo` produces or what it rejects.
-        //
-        // `examples/**` is here because THE TESTS READ IT. `checks.nextest` runs against the
-        // unfiltered tree precisely so those fixtures are visible, and
-        // `crates/sutura-cli/tests/example.rs` reads all of `examples/single-player` - its catalog,
-        // its questions AND the numbers its README prints, which is the point of that suite. The
-        // catalog is a directory of markdown documents whose `measure:` decides what SQL we
-        // generate, so without this pattern `DOCS_ONLY` below swallows a changed measure and every
-        // Rust gate is skipped over it. The same reason an area match is tested before `DOCS_ONLY`.
-        //
-        // `ci.yml`'s path filter re-includes the same documents, and BOTH gates have to agree: the
-        // filter decides whether a runner starts, this decides whether the tests run once it has.
-        name: "rust",
-        patterns: &[
-            "crates/**",
-            "examples/**",
-            "xtask/**",
-            "Cargo.toml",
-            "Cargo.lock",
-            "clippy.toml",
-            "rust-toolchain.toml",
-            ".cargo/**",
-        ],
-        consumers: &["build"],
-    },
-    Area {
-        // The build definition itself. A flake edit can break the release without touching
-        // a line of Rust, so it pulls in the full chain.
-        name: "nix",
-        patterns: &["flake.nix", "flake.lock", "devenv.nix", "devenv.yaml", "devenv.lock"],
-        consumers: &["rust", "build"],
-    },
-    Area {
-        // Supply-chain policy and the lock it judges. NOT "the dependency derivation moved" -
-        // that is `deps_closure` below, a different axis with different patterns. Review found
-        // `pr-cache` (`ci.yml`) reading this one for that question: a `crates/*/Cargo.toml`
-        // feature edit, `rust-toolchain.toml`, `.cargo/config.toml` and `flake.{nix,lock}` all
-        // move `.#deps` while classify wrote `deps=false` for every one of them.
-        //
-        // The two locks `cargo deny` reads beside the root one: `fuzz/`'s own and the vendored
-        // ClickHouse driver's (`nix/deny-clickhouse-driver.sh`), each with the manifest it
-        // resolves. `.github/workflows/security-audit.yml` lists the same paths.
-        name: "deps",
-        patterns: &[
-            "deny.toml",
-            "Cargo.lock",
-            "fuzz/Cargo.toml",
-            "fuzz/Cargo.lock",
-            "nix/clickhouse-adbc.Cargo.lock",
-            "vendor/adbc_clickhouse/Cargo.toml",
-        ],
-        consumers: &[],
-    },
-    Area {
-        // #980 review: EXACTLY the inputs `nix-store-cache`'s own `primary-key` hashes for the
-        // dependency generation (`workflows::cache_scope::KEY_INPUTS`, moved here so the two
-        // stay one list rather than two that can drift) - so `pr-cache`'s skip is gated on the
-        // same property the cache key already keys on: did `.#deps` move.
-        name: "deps_closure",
-        patterns: &DEPS_CLOSURE_INPUTS,
-        consumers: &[],
-    },
-    Area {
-        // The release artifacts.
-        name: "build",
-        patterns: &["Dockerfile", "compose*.yaml", "compose*.yml"],
-        consumers: &[],
-    },
-    Area {
-        // The API reference, which is GENERATED from the library crates' doc comments and committed
-        // nowhere. `cargo xtask check-api-docs` generates it into a temporary directory and scans
-        // it; this area is what decides when that runs. It needs its own area rather than riding on `rust`
-        // because it needs the NIGHTLY toolchain, so it is the one gate CI cannot fold into
-        // the others.
-        //
-        // `crates/*/src/**` and not one crate name: the gate DERIVES the library crates from
-        // `cargo metadata`, and naming a crate here would be a second list to keep in step
-        // with it. The pattern is deliberately a SUPERSET - it matches the binary crates too,
-        // whose sources cannot change a page - because the error directions are not
-        // symmetrical. An unnecessary run generates clean pages and passes; a missing
-        // pattern is a doc comment that breaks the publish run after merge.
-        //
-        // `Cargo.toml` is here for FEATURES and DEPENDENCIES: the pages are generated with
-        // `--all-features`, so adding a feature or a dependency can add a public re-export
-        // without touching a doc comment. It is NOT here for the version any more - the page
-        // stopped printing it, precisely because that made a release bump stale every page
-        // (see the note in `docs/.tools/rustdoc_to_markdown.py`).
-        //
-        // The generator is here too: it decides what a generation produces, and `DOCS_ONLY` below
-        // would otherwise read a changed renderer as needing nothing at all. An area match is
-        // tested before `DOCS_ONLY`, which is what makes that work. (`ci.yml` additionally ignores
-        // `docs/**` for the purpose of STARTING a run, so in CI this pattern bites on a change that
-        // also touches something else. It still bites in the hooks and in a local `classify`.)
-        //
-        // The pages are NOT here: none is committed, so a path under `docs/api/` is a local
-        // preview that `.gitignore` keeps out of every diff.
-        //
-        // NOT here: `devco/rust-toolchain-nightly.toml`. It sets rustdoc's `format_version` and so
-        // can change every page - but it matches no area today, which means it fails open to
-        // `run_all`, and `run_all` already subsumes this area. Adding it here would NARROW
-        // that to `api` alone, which is strictly less checking.
-        name: "api",
-        patterns: &[
-            "crates/*/src/**",
-            "Cargo.toml",
-            "docs/.tools/rustdoc_to_markdown.py",
-            // The gate's own source, so a change to it is judged by running it.
-            "xtask/src/api_docs.rs",
-        ],
-        consumers: &[],
-    },
-];
-
-/// Paths that cannot affect a build. Deliberately short: everything else is either an area
-/// or unclassified, and unclassified fails open.
-///
-/// `slides/**` is the meetup deck's sources: `checks.slides` builds them with nix and `docs.yml`
-/// starts on the same paths, so no cargo gate reads them. `nix/slides.nix` needs no line: `nix/**`
-/// already lands it in `deps_closure`, which sets no `rust` and only starts the dependency-cache job
-/// (a limit - that job still runs for a deck-only diff). `docs/.tools/slides.py` sits under `docs/**`.
-const DOCS_ONLY: &[&str] = &[
-    "**/*.md",
-    "docs/**",
-    "slides/**",
-    "LICENSE",
-    "NOTICE",
-    ".gitattributes",
-    ".gitignore",
-];
-
-/// CI configuration changes the pipeline itself, so nothing may be skipped on the strength
-/// of a classification the change may have just altered.
-const RUN_ALL_PATTERNS: &[&str] = &[
-    ".github/**",
-    ".pre-commit-config.yaml",
-    // This file. A commit that narrows `AREAS` would otherwise be the first thing judged by
-    // the narrowed table, which is the same mistake as the two above.
-    "xtask/src/changes.rs",
+/// The supply-chain axis: the policy and every lock or manifest a `cargo deny` run reads. Literal paths,
+/// because `xtask/src/workflows/audit_paths.rs` holds `security-audit.yml`'s `paths:` lists to this one.
+pub(crate) const DEPS_PATTERNS: [&str; 6] = [
+    "deny.toml",
+    "Cargo.lock",
+    "fuzz/Cargo.toml",
+    "fuzz/Cargo.lock",
+    "nix/clickhouse-adbc.Cargo.lock",
+    "vendor/adbc_clickhouse/Cargo.toml",
 ];
 
 /// What a diff requires.
@@ -213,6 +78,10 @@ pub(crate) struct Classification {
     pub(crate) docs_only: Vec<String>,
     pub(crate) unclassified: Vec<String>,
     pub(crate) run_all: bool,
+    /// Does the diff touch the fuzzed tree - the same surface `fuzz.rs::surface_crate_gaps`
+    /// keys off by its `reached_by` label, not a second path list. `write_github_output` ORs
+    /// this with `run_all` on the way out, so this field alone need not be fail-open.
+    pub(crate) fuzz_compile: bool,
     pub(crate) reasons: Vec<String>,
 }
 
@@ -239,6 +108,10 @@ pub(crate) fn classify(paths: &[String]) -> Classification {
     }
 
     for path in paths {
+        if touches_fuzzed_tree(path) {
+            result.fuzz_compile = true;
+        }
+
         if RUN_ALL_PATTERNS.iter().any(|p| repo::matches(p, path)) {
             result.run_all = true;
             result.reasons.push(format!("{path} changes CI itself - running everything"));
@@ -258,7 +131,8 @@ pub(crate) fn classify(paths: &[String]) -> Classification {
             continue;
         }
 
-        if DOCS_ONLY.iter().any(|p| repo::matches(p, path)) {
+        // A vendored crate can compile its `.md` into itself (rust-oracledb's `guide`), so never here.
+        if !is_non_member(path) && DOCS_ONLY.iter().any(|p| repo::matches(p, path)) {
             result.docs_only.push(path.clone());
             continue;
         }
@@ -273,6 +147,56 @@ pub(crate) fn classify(paths: &[String]) -> Classification {
 
     apply_consumers(&mut result);
     result
+}
+
+/// Does `path` fall under the fuzzed tree? The same surface `fuzz.rs::surface_crate_gaps` already
+/// keys off by its `reached_by` label - reused rather than a second path list, per #2095.
+fn touches_fuzzed_tree(path: &str) -> bool {
+    crate::hook_coverage::SURFACES
+        .iter()
+        .find(|surface| surface.reached_by == "fuzz-smoke")
+        .is_some_and(|surface| repo::matches_any(surface.paths, path))
+}
+
+/// Is `path` alone docs-only? [`classify`] answers, so an area row or a non-member prefix keeps a
+/// page out here exactly as it does for a whole diff.
+pub(crate) fn is_docs_only(path: &str) -> bool {
+    let one = classify(&[String::from(path)]);
+    !one.run_all && one.areas.is_empty() && !one.docs_only.is_empty()
+}
+
+/// A page under `docs/` that only a Rust test opens, which is why `areas::AREAS`'s `rust` row lists it.
+///
+/// It is an input of `checks.nextest`, so it selects `rust`, but it is no input of any QA suite: the
+/// suites run their own named cells and nix checks, and `every_qa_entry_point_leaves_a_test_read_page_alone`
+/// reads those for a page. Without this the page fell through to "matches no category" and every QA suite ran.
+/// A suite that does read a page names it in its `paths` in `devco/ci-suites.json` and is selected by that.
+///
+/// The `rust` row must be the ONLY row that matches it. A page that also feeds another area (the `chart`
+/// row, which the k3s suites read) is that area's input too, and a diff of that page alone must keep it.
+pub(crate) fn read_by_rust_tests_only(path: &str) -> bool {
+    only_the_rust_row(path, AREAS, RUN_ALL_PATTERNS)
+}
+
+fn only_the_rust_row(path: &str, areas: &[areas::Area], run_all: &[&str]) -> bool {
+    let mut matched = areas
+        .iter()
+        .filter(|area| area.patterns.iter().any(|pattern| repo::matches(pattern, path)))
+        .map(|area| area.name);
+    path.starts_with("docs/")
+        && !run_all.iter().any(|pattern| repo::matches(pattern, path))
+        && matched.next() == Some("rust")
+        && matched.next().is_none()
+}
+
+/// Every page [`read_by_rust_tests_only`] names: the `docs/` patterns of the `rust` row.
+#[cfg(test)]
+pub(crate) fn test_read_pages() -> Vec<&'static str> {
+    AREAS
+        .iter()
+        .flat_map(|area| area.patterns.iter().copied())
+        .filter(|pattern| read_by_rust_tests_only(pattern))
+        .collect()
 }
 
 /// Pull in every area that depends on one already matched, until it settles. Iterative
@@ -363,6 +287,8 @@ fn write_github_output(result: &Classification) {
     body.push_str(flag(result.run_all));
     body.push_str("\ndocs_only=");
     body.push_str(flag(docs_only));
+    body.push_str("\nfuzz_compile=");
+    body.push_str(flag(result.run_all || result.fuzz_compile));
     body.push('\n');
 
     match std::fs::OpenOptions::new().append(true).create(true).open(&path) {
@@ -694,6 +620,41 @@ mod tests {
         list.iter().map(|s| String::from(*s)).collect()
     }
 
+    /// The page is the `rust` row's alone, so a page another row also lists keeps that row's suites.
+    #[test]
+    fn a_page_is_test_read_only_when_the_rust_row_alone_lists_it() {
+        use super::areas::Area;
+        const PAGE: &str = "docs/page.md";
+        let row = |name, patterns| Area {
+            name,
+            patterns,
+            consumers: &[],
+        };
+        let rust = row("rust", &[PAGE]);
+        let chart = row("chart", &[PAGE]);
+        let other = row("rust", &["crates/**"]);
+        assert!(super::only_the_rust_row(PAGE, &[rust], &[]));
+        assert!(!super::only_the_rust_row(PAGE, &[row("rust", &[PAGE]), chart], &[]));
+        assert!(!super::only_the_rust_row(PAGE, &[other], &[]), "no row lists it");
+        assert!(
+            !super::only_the_rust_row(PAGE, &[row("rust", &[PAGE])], &[PAGE]),
+            "CI itself runs everything"
+        );
+        assert!(
+            !super::only_the_rust_row("crates/a.md", &[row("rust", &["crates/a.md"])], &[]),
+            "only under docs/"
+        );
+        let pages = super::test_read_pages();
+        for page in [
+            "docs/serving.md",
+            "docs/serving-behind-a-gateway.md",
+            "docs/getting-started.md",
+            "docs/examples/single-player.md",
+        ] {
+            assert!(pages.contains(&page), "{page}: {pages:?}");
+        }
+    }
+
     #[test]
     fn a_rust_change_pulls_in_the_build() {
         let r = classify(&paths(&["crates/sutura-domain/src/lib.rs"]));
@@ -796,6 +757,27 @@ mod tests {
         let r = classify(&paths(&["examples/single-player/catalog/metrics/churn_rate.md"]));
         assert!(r.needs("rust"), "a catalog document is not prose: {:?}", r.reasons);
         assert!(r.docs_only.is_empty(), "it must not be classified as docs-only");
+    }
+
+    #[test]
+    fn the_chart_and_what_installs_it_select_the_chart_area() {
+        // `ci.yml`'s `k3s-autoscaling` job runs on exactly this flag, so a path that falls open to
+        // `run_all` would start a VM test for every workflow edit.
+        for path in [
+            "charts/sutura/templates/hpa.yaml",
+            "examples/single-player/catalog/metrics/churn_rate.md",
+            "nix/k3s-autoscaling.nix",
+            "nix/k3s-worker-pool.nix",
+            "nix/oci.nix",
+            "crates/sutura-operator/src/reconcile.rs",
+        ] {
+            let r = classify(&paths(&[path]));
+            assert!(!r.run_all, "{path}: {:?}", r.reasons);
+            assert!(r.needs("chart"), "{path} must select chart: {:?}", r.reasons);
+        }
+        // Two Rust test files read `charts/`.
+        assert!(classify(&paths(&["charts/sutura/values.yaml"])).needs("rust"));
+        assert!(!classify(&paths(&["crates/sutura-domain/src/lib.rs"])).needs("chart"));
     }
 
     #[test]
@@ -938,3 +920,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod exact_tree_tests;

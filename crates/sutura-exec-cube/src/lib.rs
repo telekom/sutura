@@ -16,6 +16,11 @@
 //! Before a query is sent, every member it names is looked up in Cube's `/cubejs-api/v1/meta`
 //! answer, read with the same credential: a member Cube does not serve refuses the question.
 //!
+//! Planned SQL instead uses `/cubejs-api/v1/cubesql`, whose native planner reads metadata with the
+//! request's same bearer. The served planner supplies the query and scanned tables; the port's
+//! `RawStatement` does not itself prove that origin. Unplanned raw SQL stays disabled. The transport
+//! caps response bytes, and this adapter refuses more than `MAX_ROWS` and any trailing stream error.
+//!
 //! # Identity
 //!
 //! A `shared-service-user` source sends the deployment's declared Cube token on every request. An
@@ -31,18 +36,49 @@ pub mod http;
 mod members;
 pub mod query;
 mod rows;
+mod sql;
+
+use std::collections::BTreeSet;
 
 use sutura_domain::identity::{Presented, PresentedDisagreesWithPosture, Secret};
-use sutura_domain::model::SourceName;
-use sutura_domain::plan::{AnchorPlan, Executable, QueryPlan};
+use sutura_domain::model::{QualifiedTable, SourceName};
+use sutura_domain::plan::{AnchorPlan, Executable, MAX_ROWS, QueryPlan};
+use sutura_domain::raw::RawStatement;
 use sutura_domain::source::{ImpersonationCapability, SourcePosture};
 use sutura_domain::warehouse::arrow::of_row_set;
 use sutura_domain::warehouse::deadline::{Budget, Deadline};
-use sutura_domain::warehouse::{AnchorRows, MalformedRowSet, NotFinite, ResultBatches, RowSet, Warehouse};
+use sutura_domain::warehouse::execution::Execution;
+use sutura_domain::warehouse::schema::TypeDialect;
+use sutura_domain::warehouse::{AnchorRows, MalformedRowSet, NotFinite, RawExecution, RawRows, ResultBatches, RowSet, Warehouse};
 
 use crate::query::{CubeQuery, NotExpressible};
 
-/// The two round trips this adapter makes, as a seam: [`http::HttpCube`] for a running Cube, and a
+/// A native load's body and every submitted payload, including continue-wait retries.
+#[derive(Debug)]
+pub struct Loaded {
+    body: Vec<u8>,
+    submissions: Vec<serde_json::Value>,
+}
+
+impl Loaded {
+    #[must_use]
+    pub fn one(query: &serde_json::Value, body: Vec<u8>) -> Self {
+        Self {
+            body,
+            submissions: vec![serde_json::json!({ "query": query })],
+        }
+    }
+    #[must_use]
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+    #[must_use]
+    pub fn submissions(&self) -> &[serde_json::Value] {
+        &self.submissions
+    }
+}
+
+/// The round trips this adapter makes, as a seam: [`http::HttpCube`] for a running Cube, and a
 /// scripted implementor for the unit cells.
 pub trait CubeTransport {
     type Error: core::error::Error + Send + Sync + 'static;
@@ -59,13 +95,23 @@ pub trait CubeTransport {
     /// # Errors
     ///
     /// As [`Self::meta`].
-    fn load(&self, query: &serde_json::Value, token: &Secret, deadline: Deadline) -> Answer<Self::Error>;
+    fn load(&self, query: &serde_json::Value, token: &Secret, deadline: Deadline) -> Result<Loaded, Self::Error>;
+
+    /// One `/cubejs-api/v1/cubesql` query, with the same caller credential as a native load.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::meta`].
+    fn sql(&self, query: &str, token: &Secret, deadline: Deadline) -> Answer<Self::Error>;
 
     /// Whether Cube itself refused the credential.
     fn source_refused(&self, error: &Self::Error) -> bool;
 
     /// Whether the deadline ran out before Cube answered.
     fn deadline_exceeded(&self, error: &Self::Error) -> bool;
+
+    /// Whether the transport stopped reading at its response byte cap.
+    fn result_did_not_fit(&self, error: &Self::Error) -> bool;
 }
 
 /// Why Cube did not answer a plan.
@@ -88,6 +134,10 @@ where
     AbsentMember { member: String },
     #[error("this adapter answers a whole plan, and the leg against {table} needs a combiner above it")]
     LegWithoutCombiner { table: String },
+    #[error(
+        "this adapter answers one metric's whole plan, and the metrics stacked on {table} need one statement Cube does not run"
+    )]
+    Stacked { table: String },
     #[error(
         "source `{at}` was handed {presented}, which this adapter cannot send to Cube. This is a wiring \
          defect between the credential broker and the source declaration"
@@ -116,6 +166,19 @@ where
     InexactInteger { member: String },
     #[error("the Cube answer was not the {expected} this adapter reads")]
     MalformedAnswer { expected: &'static str },
+    #[error("Cube did not complete the SQL query")]
+    StatementFailed,
+    #[error("a planned Cube query must scan a scoped table")]
+    NoPlannedTables,
+    #[error("the deadline ran out before Cube answered")]
+    DeadlineSpent,
+    #[error("the Cube SQL answer exceeded the {limit}-row cap")]
+    TooManyRows { limit: u32 },
+    #[error("a SQL result cell did not carry the integer its schema declared")]
+    NotAnInteger {
+        #[source]
+        cause: core::num::ParseIntError,
+    },
     #[error("the result set was not rectangular")]
     Shape {
         #[source]
@@ -124,6 +187,8 @@ where
 }
 
 pub(crate) type CubeResult<T, E> = Result<T, CubeError<E>>;
+
+type ExecutedRows = (RowSet, Vec<Execution>);
 
 /// One answer's bytes, or why the transport did not get them.
 pub type Answer<E> = Result<Vec<u8>, E>;
@@ -179,7 +244,7 @@ where
         Ok(token)
     }
 
-    fn run(&self, plan: &QueryPlan, limit: u32, token: &Secret, deadline: Deadline) -> CubeResult<RowSet, T::Error> {
+    fn run(&self, plan: &QueryPlan, limit: u32, token: &Secret, deadline: Deadline) -> CubeResult<ExecutedRows, T::Error> {
         let query = CubeQuery::of(plan, limit).map_err(|cause| CubeError::NotExpressible { cause })?;
         let served = self
             .transport
@@ -192,7 +257,38 @@ where
             .map(|one| self.transport.load(one, token, deadline))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|cause| CubeError::Endpoint { cause })?;
-        rows::read(&answers, &query)
+        let mut executions = Vec::new();
+        let mut bodies = Vec::with_capacity(answers.len());
+        for answer in answers {
+            bodies.push(answer.body);
+            executions.extend(answer.submissions.into_iter().map(|query| Execution::Cube {
+                source: self.source.clone(),
+                query,
+            }));
+        }
+        let rows = rows::read(&bodies, &query)?;
+        Ok((rows, executions))
+    }
+
+    fn planned(
+        &self,
+        statement: &RawStatement,
+        tables: &BTreeSet<QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> CubeResult<RawRows, T::Error> {
+        let token = self.deliverable(presented)?;
+        if tables.is_empty() {
+            return Err(CubeError::NoPlannedTables);
+        }
+        check_deadline(deadline)?;
+        let body = self
+            .transport
+            .sql(statement.as_str(), token, deadline)
+            .map_err(|cause| CubeError::Endpoint { cause })?;
+        let rows = sql::read(&body, MAX_ROWS)?;
+        check_deadline(deadline)?;
+        Ok(rows)
     }
 }
 
@@ -214,6 +310,24 @@ where
         &self.posture
     }
 
+    fn type_dialect(&self) -> Option<TypeDialect> {
+        Some(TypeDialect::Cube)
+    }
+
+    fn accepts_planned_statements(&self) -> bool {
+        true
+    }
+
+    fn execute_planned_statement(
+        &self,
+        statement: &RawStatement,
+        tables: &BTreeSet<QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> RawExecution<Self::Error> {
+        Some(self.planned(statement, tables, presented, deadline))
+    }
+
     fn execute(
         &self,
         executable: Executable<'_>,
@@ -228,14 +342,21 @@ where
                     table: leg.table().to_string(),
                 });
             }
+            Executable::Stacked(plan) => {
+                return Err(CubeError::Stacked {
+                    table: plan.arms().first().table().to_string(),
+                });
+            }
         };
-        let rows = self.run(plan, plan.row_limit(), token, deadline)?;
-        of_row_set(&rows).map_err(|cause| CubeError::Shape { cause })
+        let (rows, executions) = self.run(plan, plan.row_limit(), token, deadline)?;
+        of_row_set(&rows)
+            .map(|rows| rows.with_executions(executions))
+            .map_err(|cause| CubeError::Shape { cause })
     }
 
     fn verify_anchor(&self, plan: AnchorPlan<'_>) -> Result<AnchorRows, Self::Error> {
         self.run(plan.plan(), plan.plan().row_limit(), &self.token, boot_deadline())
-            .map(AnchorRows::of)
+            .map(|(rows, _executions)| AnchorRows::of(rows))
     }
 
     fn source_refused(&self, error: &Self::Error) -> bool {
@@ -243,8 +364,30 @@ where
     }
 
     fn deadline_exceeded(&self, error: &Self::Error) -> bool {
-        matches!(*error, CubeError::Endpoint { ref cause } if self.transport.deadline_exceeded(cause))
+        match *error {
+            CubeError::DeadlineSpent => true,
+            CubeError::Endpoint { ref cause } => self.transport.deadline_exceeded(cause),
+            _ => false,
+        }
     }
+
+    fn result_did_not_fit(&self, error: &Self::Error) -> bool {
+        match *error {
+            CubeError::TooManyRows { .. } => true,
+            CubeError::Endpoint { ref cause } => self.transport.result_did_not_fit(cause),
+            _ => false,
+        }
+    }
+}
+
+fn check_deadline<E>(deadline: Deadline) -> CubeResult<(), E>
+where
+    E: core::error::Error + 'static,
+{
+    deadline
+        .remaining_at(std::time::Instant::now())
+        .map(|_| ())
+        .ok_or(CubeError::DeadlineSpent)
 }
 
 #[expect(
@@ -257,5 +400,7 @@ fn boot_deadline() -> Deadline {
     Deadline::opened_at(std::time::Instant::now(), budget)
 }
 
+#[cfg(test)]
+mod sql_tests;
 #[cfg(test)]
 mod tests;

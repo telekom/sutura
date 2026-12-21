@@ -5,8 +5,8 @@
 //! In-process rather than on a spawned binary, and that is forced: a served `bigquery` deployment
 //! opens the ADBC driver at boot and this venue has none, so the transport here is a recording
 //! fake behind the real `BigQueryWarehouse`. What reaches it is the adapter's `JobIdentity` - the
-//! credential the ADBC transport turns into its workload-identity document
-//! (`crates/sutura-exec-bigquery/src/adbc/subject.rs`, held by that module's own cells).
+//! assertion the ADBC transport exchanges at the pool
+//! (`crates/sutura-exec-bigquery/src/adbc/pool_cells.rs` holds that half).
 //!
 //! **What this does not show:** the driver, Google's token service, or any pool accepting the
 //! exchanged token. The identity provider is a loopback fake answering what it is scripted to.
@@ -173,14 +173,23 @@ fn served(case: &str, idp: &FakeServer) -> Served {
         )
         .expect("the test bundle validates"),
     );
-    let gate = sutura_http::InboundGate::from_declaration(settings.security().inbound().expect("a direct deployment"))
-        .expect("a published key set builds a gate");
+    let gate = sutura_http::InboundGate::from_declaration(
+        settings
+            .security()
+            .inbound()
+            .first()
+            .and_then(sutura_config::InboundVerifier::identity)
+            .expect("a direct deployment"),
+    )
+    .expect("a published key set builds a gate");
     let admission = sutura_runtime::Admission::from_settings(settings.runtime());
     let state = sutura_http::ServiceState::new(service, Arc::new(settings), admission);
     #[cfg(feature = "agent")]
     let state = {
-        let mount = super::super::agent_mount(&state)
+        let mount = super::super::agent_mounts(&state)
             .expect("the agent mount builds")
+            .into_iter()
+            .next()
             .expect("the overlay enabled the agent surface");
         state.with_agent_surface(mount)
     };
@@ -308,7 +317,7 @@ const RUN: usize = 12;
 /// cells share one, each reads every other's lines too, which only adds to what an absence is
 /// checked against. The subscriber reads `RUST_LOG` before `trace`, so the cell refuses to read a
 /// capture its probe did not reach.
-fn logged() -> &'static sutura_runtime::testing::Capture {
+pub(in crate::serve) fn logged() -> &'static sutura_runtime::testing::Capture {
     static CAPTURE: std::sync::OnceLock<sutura_runtime::testing::Capture> = std::sync::OnceLock::new();
     CAPTURE.get_or_init(|| {
         let sink = sutura_runtime::testing::Capture::new();

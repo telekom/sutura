@@ -4,8 +4,8 @@
 # offline: `npm ci`, then `slidev build`. Install scripts are off.
 #
 # LIMIT: `npmDepsHash` pins the lock file's tarballs, not their advisories. `security-audit.yml`
-# runs `osv-scanner` over the lock; nothing in the offline nix legs does. Bump the hash with
-# `nix build .#slides` after any change to `package-lock.json`, and copy the hash it prints.
+# runs `osv-scanner` over the lock; nothing in the offline nix legs does. The trusted-base
+# Dependabot maintenance workflow refreshes this hash; ordinary CI still builds the deck.
 { pkgs }:
 let
   deck = "2026-introducing-sutura";
@@ -25,7 +25,7 @@ pkgs.buildNpmPackage {
     ];
   };
 
-  npmDepsHash = "sha256-ldsofC52tTq4Xe/KeoylBKyLCnYzcR96v6eoEn8SYcE=";
+  npmDepsHash = "sha256-m0fF8qH1uK9rD6m1uVAxz8lZz12PmQTyClf3D1T1eP4=";
   npmFlags = [ "--ignore-scripts" ];
 
   # The deck embeds the two diagrams and the mark that the docs site already ships, so there is

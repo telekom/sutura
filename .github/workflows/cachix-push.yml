@@ -100,12 +100,14 @@ jobs:
           persist-credentials: false
 
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
+          # `keep-outputs` is for the store cache's collection before a `main` save, as in `ci.yml`.
           extra_nix_config: |
             fallback = true
             extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
             extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+            keep-outputs = true
 
       # The same scope the `ci` job uses, and on a dependency-generation change THIS job is the one
       # that writes it - measured 2026-09-11, not the other way round as this comment used to say.
@@ -120,7 +122,7 @@ jobs:
         with:
           scope: ci
 
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -186,12 +188,11 @@ jobs:
   #
   # THE MECHANISM, STATED BECAUSE IT IS THE WHOLE GAME: cachix-action (useDaemon) publishes ONLY
   # paths nix BUILDS while its daemon is alive, via the post-build hook - it does NOT push the store
-  # it finds restored, and a substituted/restored path never fires the hook. So every consumer job
-  # ends with a `nix build` realise that genuinely RE-COMPILES its closure into fresh store paths,
-  # exactly like the `push` job does for the shared cache. The cross legs do it per triple; the
-  # connectors job does it via `checks.nextest`. cachix-action pushes every BUILT path matching
-  # `pushFilter`, so a job whose realise pulled another consumer's closure would dump it in too -
-  # the separate jobs are what keeps each cache to its own consumer.
+  # it finds restored, and a substituted/restored path never fires the hook. Each consumer job
+  # realises its own closure: the cross legs per triple, connectors via `deps`. Dependencies
+  # already served by another cache are substituted without a new publish. cachix-action pushes
+  # every BUILT path matching `pushFilter`, so a job whose realise pulled another consumer's
+  # closure would dump it in too - the separate jobs keep each cache to its own consumer.
   #
   # THE TOKENS LIVE IN ENV `cachix-push-mixed`: each job declares it and spends exactly its own
   # secret. The `push` job above keeps the shared closure and its token in env `cachix-push`
@@ -221,10 +222,8 @@ jobs:
         # triple built there and not published here is a leg with no second carrier at all.
         # `cargo xtask check-workflows` refuses either drift.
         #
-        # `release.yml`'s `build` still builds all four and this reduction costs it nothing it was
-        # getting: it names no substituter beyond the installer's default, and it builds the
-        # RELEASE-profile packages, which are different derivations from the `-ci` ones realised
-        # below. Read from that file rather than assumed.
+        # Release-profile packages use distinct derivations from these CI-profile packages.
+        # Their dependency closures are published by `downstream-deps` below.
         target:
           - aarch64-unknown-linux-gnu
           - x86_64-unknown-linux-musl
@@ -234,7 +233,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
@@ -245,7 +244,7 @@ jobs:
       - uses: $/.github/actions/nix-store-cache
         with:
           scope: ${{ matrix.target }}
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura-cross-build
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN_CROSS_BUILD }}
@@ -276,7 +275,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
@@ -286,26 +285,21 @@ jobs:
       # `bigquery-acceptance` job was its only writer and lost its store-cache step for the
       # ceiling arithmetic recorded there; a restore of a scope with no writer is a lookup of an
       # entry that cannot exist, which is exactly what the deleted `fuzz` scope was. The warm start
-      # comes from the stores the installer above names instead - `sutura` holds the same
-      # `checks.nextest` closure this job realises, published by the `push` job on the previous
-      # main push.
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      # comes from the stores the installer above names instead; `push` publishes the same
+      # dependency closure this job realises.
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura-connectors
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN_CONNECTORS }}
           pushFilter: "(-source$|nixpkgs)"
-      # Realise the closure THIS cache is for and publish it. cachix-action's daemon publishes
-      # only what nix builds after it starts, so this step must genuinely RE-COMPILE, not re-derive
-      # a closure that is already present (which realises instantly and still fires the hook
-      # nothing). Building `checks.nextest` does that for the same reason the main `push` job's
-      # publish works: the cache key is lockfile-based but the source is not, so on every push to
-      # `main` the workspace crates - `sutura-exec-bigquery`'s acceptance target included - are
-      # recompiled into fresh store paths, the hook fires, and they land in `sutura-connectors`
-      # for the next `bigquery-acceptance` run to substitute.
-      - name: Realise and publish the acceptance closure
+      # Publish the reusable dependency closure, as `push` does. A nextest check output is keyed
+      # on this source tree, so rebuilding and running the suite here cannot warm a later PR's
+      # check. Ordinary CI owns that verdict. If another cache already serves the dependencies,
+      # this realise substitutes them and the daemon publishes nothing; no rebuild is needed.
+      - name: Realise and publish the connector dependency closure
         run: |
           set -eu
-          nix build --print-build-logs .#checks.x86_64-linux.nextest
+          nix build --print-build-logs .#deps
 
   # THE DEPENDENCY CLOSURES THE JOBS AFTER `ci` COMPILE - `bigquery-driver-check`'s native `-ci`
   # one, `kind-smoke`'s native release one and the demo container's musl release one, which
@@ -337,6 +331,8 @@ jobs:
   # `adbcArchiveFor` in `nix/shipped.nix` (which triple links which driver) and with `CACHE_ONLY` in
   # `xtask/src/workflows/reach/cache_publish.rs`, which refuses a literal package build in this
   # file that it does not name for this job, and a name it lists that this job does not build.
+  # Both ARM release closures are included for the four-target release checks; the cross-build
+  # job above publishes CI-profile artifacts, which cannot substitute these release inputs.
   downstream-deps:
     name: push the downstream dependency closures
     runs-on: rust-mcp-16core
@@ -348,13 +344,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
             extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
             extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: sutura
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -364,6 +360,8 @@ jobs:
           set -eu
           nix build --print-build-logs \
             .#deps-native-ci .#deps-native-release .#deps-musl-release \
+            .#deps-aarch64-gnu-release .#deps-aarch64-musl-release \
+            .#deps-postgres-kerberos-ci \
             .#adbc-driver-bigquery-x86_64-unknown-linux-gnu \
             .#adbc-driver-bigquery-x86_64-unknown-linux-musl \
             .#adbc-driver-postgresql-x86_64-unknown-linux-musl \

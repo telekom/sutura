@@ -1,8 +1,7 @@
 //! The handler's tests, driven by the SDK's own client over an in-memory pipe.
 //!
 //! A file of its own because `server.rs` plus this suite crosses the 1000-line cap `cargo xtask
-//! max-lines` enforces, and because the fixtures stay in `crate::testing` either way. The `mod tests`
-//! line and the `#[cfg(test)]` on it are in the parent.
+//! max-lines` enforces; fixtures stay in `crate::testing`. `mod tests`/`#[cfg(test)]` are in the parent.
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,6 +23,12 @@ use crate::testing;
 /// says which group moved and why the admission pair did not.
 mod deadline;
 
+/// Whether a capability is advertised at all, over the wire - the whole-set listing, the
+/// per-scope difference, and the control that a caller cannot route around the listing.
+///
+/// A file of its own for the same 1000-line reason [`deadline`] is.
+#[cfg(test)]
+mod advertised;
 /// `Asking::PerRequest`: the refusal, and that two calls on one connection are two different askers.
 ///
 /// A file of its own for the same 1000-line reason [`deadline`] is: these cells cannot reuse
@@ -32,13 +37,27 @@ mod deadline;
 /// header says what it builds instead and why.
 #[cfg(test)]
 mod asking;
-/// `run_sql` over a deployment shape the raw tool does not serve, answered as a refusal.
+/// `describe_catalog`'s `model`/`metric` - `github.com/telekom/sutura#2071`'s second ask.
 #[cfg(test)]
-mod raw_refusals;
-/// The catalog tool after a refresh swaps the served bundle.
+mod describe_metric;
+#[cfg(test)]
+mod describe_model;
+/// `describe_catalog`'s `names`/`model_prefix`/`after` - `github.com/telekom/sutura#2083`.
+#[cfg(test)]
+mod describe_names;
+#[cfg(test)]
+mod narrowing_deadline;
 #[cfg(test)]
 mod refresh;
-/// The `run_sql` malformed-input path, and why `crate::NotServed` has no cell here.
+#[cfg(test)]
+mod search_cause;
+#[cfg(test)]
+mod search_log;
+/// `describe_catalog_status` refuses an argument its schema does not declare.
+#[cfg(test)]
+mod status_arguments;
+#[cfg(test)]
+mod status_refusal_text;
 #[cfg(test)]
 mod variants;
 
@@ -50,14 +69,14 @@ fn physical_models_are_listed_only_when_enabled_on_both_tool_halves() {
 
     let bundle = testing::bundle();
     let view = ScopedView::everything(&bundle);
-    let model_label = "model orders (table orders)";
+    let model_label = "model orders (table orders, source local)";
     let model_description = "Orders, one row per order.";
-    let disabled = CatalogContent::of_with_physical_schema(&view, CatalogProse::Quoted, None, false);
+    let disabled = CatalogContent::of_with_physical_schema(&view, CatalogProse::Quoted, None, false, None, None, None);
     let disabled_json = serde_json::to_value(&disabled).expect("the catalog serializes");
     assert!(disabled_json.get("models").is_none(), "{disabled_json}");
     assert!(!disabled.as_text().contains(model_label));
 
-    let enabled = CatalogContent::of_with_physical_schema(&view, CatalogProse::Quoted, None, true);
+    let enabled = CatalogContent::of_with_physical_schema(&view, CatalogProse::Quoted, None, true, None, None, None);
     let enabled_json = serde_json::to_value(&enabled).expect("the catalog serializes");
     assert_eq!(enabled_json["models"][0]["name"], "orders");
     assert_eq!(enabled_json["models"][0]["columns"][0]["name"], "amount_cents");
@@ -65,7 +84,7 @@ fn physical_models_are_listed_only_when_enabled_on_both_tool_halves() {
     assert!(enabled.as_text().contains(model_label));
     assert!(enabled.as_text().contains(&format!("> {model_description}")));
 
-    let omitted = CatalogContent::of_with_physical_schema(&view, CatalogProse::Omitted, None, true);
+    let omitted = CatalogContent::of_with_physical_schema(&view, CatalogProse::Omitted, None, true, None, None, None);
     let omitted_json = serde_json::to_value(&omitted).expect("the catalog serializes");
     assert!(omitted_json["models"][0].get("description").is_none());
     assert!(!omitted.as_text().contains(model_description));
@@ -128,7 +147,7 @@ where
     let client = serve_client((), client_side);
     // Both halves of the handshake have to run at once: the server is waiting for `initialize`
     // and the client is waiting for its result, so awaiting either one first deadlocks.
-    let (server, client) = tokio::join!(server, client);
+    let (server, client) = tokio::join!(Box::pin(server), Box::pin(client));
     let running: RunningService<RoleServer, _> = server.expect("the server initializes");
     // Detached rather than held: the server's loop has to keep running for the duration of the
     // test, and nothing in a test asserts on the server handle itself.
@@ -257,102 +276,6 @@ fn a_query() -> sutura_domain::query::Query {
         super::QuestionAdmission::Query(query) => query,
         super::QuestionAdmission::Refused(reason) => panic!("the fixture was refused: {reason:?}"),
     }
-}
-
-/// Every tool the shared source declares is advertised, with the schema that was generated for it.
-///
-/// **Over the wire and not over the function**, which is the whole reason this test exists beside
-/// `crate::tool`'s own: the list a client receives is framed and parsed by the SDK, so this is the
-/// assertion that the filtering, the naming and the schema survive the transport.
-#[tokio::test]
-async fn the_whole_tool_set_is_advertised_with_its_generated_schemas() {
-    let client = connected(certified_service()).await;
-    let tools = client.list_all_tools().await.expect("tools/list answers");
-    let advertised: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-    let expected: Vec<&str> = Capability::every().map(Capability::id).collect();
-    assert_eq!(advertised, expected, "{advertised:?}");
-    for capability in Capability::every() {
-        let tool = tools
-            .iter()
-            .find(|tool| tool.name.as_ref() == capability.id())
-            .expect("every capability is advertised");
-        // The schema on the wire is the generated one, byte for byte - not a description of it.
-        assert_eq!(*tool.input_schema.as_ref(), crate::tool::input_schema(capability));
-    }
-    drop(client.cancel().await);
-}
-
-/// **THE property of this slice, over the wire.** A caller without a scope does not see the tool it
-/// lacks.
-///
-/// `docs/implementation-plan.md` names this test. It asserts the presentation half; the invocation
-/// half - which is the control - is the test below it.
-#[tokio::test]
-async fn the_advertised_tools_differ_by_scope() {
-    let everything = connected(certified_service()).await;
-    assert_eq!(
-        everything.list_all_tools().await.expect("tools/list answers").len(),
-        Capability::every().count()
-    );
-    drop(everything.cancel().await);
-
-    let catalog_only = permitting(
-        certified_service(),
-        Permitted::granted_by([Capability::DescribeCatalog.scope()]),
-        CatalogProse::Quoted,
-    )
-    .await;
-    let tools = catalog_only.list_all_tools().await.expect("tools/list answers");
-    let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-    assert_eq!(names, [Capability::DescribeCatalog.id()], "{names:?}");
-    drop(catalog_only.cancel().await);
-
-    // Fail closed: a verified caller whose token named no capability scope sees nothing at all.
-    let nobody = permitting(
-        certified_service(),
-        Permitted::granted_by(["openid", "profile"]),
-        CatalogProse::Quoted,
-    )
-    .await;
-    let tools = nobody.list_all_tools().await.expect("tools/list answers");
-    assert!(tools.is_empty(), "{tools:?}");
-    drop(nobody.cancel().await);
-}
-
-/// **The control, as opposed to the presentation above.** A caller that names a tool it was never
-/// shown is refused rather than answered.
-///
-/// This is the test that decides whether the filtering is a control or a courtesy, and it says
-/// courtesy: the tool list can be skipped entirely - `call_tool` is reachable without it - so what
-/// stops an ungranted call is `Permitted::includes` inside the handler and nothing else.
-#[tokio::test]
-async fn a_tool_that_was_not_advertised_is_refused_when_it_is_called_anyway() {
-    let client = permitting(
-        certified_service(),
-        Permitted::granted_by([Capability::DescribeCatalog.scope()]),
-        CatalogProse::Quoted,
-    )
-    .await;
-    // Never advertised to this caller, and asked for by name regardless.
-    let error = client
-        .call_tool(ask(&a_certified_question()))
-        .await
-        .expect_err("a capability this caller was not granted is not answered");
-    let ServiceError::McpError(data) = error else {
-        panic!("expected a protocol error, got {error:?}");
-    };
-    assert_eq!(data.code, ErrorCode::METHOD_NOT_FOUND, "{data:?}");
-    // And the message names the scope that would grant it, so an operator can act on it.
-    assert!(data.message.contains(Capability::AskMetric.scope()), "{}", data.message);
-
-    // The capability it WAS granted still answers, so the refusal above is about the grant rather
-    // than about the transport having stopped working.
-    let result = client
-        .call_tool(describe())
-        .await
-        .expect("the granted capability is answered");
-    assert_ne!(result.is_error, Some(true), "{result:?}");
-    drop(client.cancel().await);
 }
 
 /// The catalog tool answers with what this deployment measures, and with the provenance an answer
@@ -515,24 +438,24 @@ async fn catalog_prose_omitted_omits_it_from_the_tool_answers() {
 
 /// The catalog tool's arguments are PARSED, so a caller cannot believe it narrowed a listing.
 ///
-/// Without the parse this call deserializes cleanly, `metric` is dropped on the floor, and a model
-/// that asked about one metric is handed every one of them while believing it filtered.
+/// `columns` names neither of the tool's two declared fields (`model`, `metric`) - `deny_unknown_fields`
+/// makes sending it a named parse error, not a silently dropped key that answered unfiltered.
 #[tokio::test]
 async fn an_argument_the_catalog_tool_does_not_declare_answers_the_fixed_sentence_without_the_callers_key() {
     let client = connected(certified_service()).await;
     let error = client
         .call_tool(call(
             Capability::DescribeCatalog.id(),
-            &serde_json::json!({ "metric": "revenue" }),
+            &serde_json::json!({ "columns": ["amount_cents"] }),
         ))
         .await
-        .expect_err("the catalog tool declares no arguments");
+        .expect_err("the catalog tool declares no `columns` argument");
     let ServiceError::McpError(data) = error else {
         panic!("expected a protocol error, got {error:?}");
     };
     assert_eq!(data.code, ErrorCode::INVALID_PARAMS, "{data:?}");
     // The fixed sentence, never the serde cause that repeats the caller's own key.
-    assert!(!data.message.contains("metric"), "{}", data.message);
+    assert!(!data.message.contains("columns"), "{}", data.message);
     drop(client.cancel().await);
 }
 
@@ -774,6 +697,20 @@ async fn a_service_that_cannot_answer_is_an_error_and_carries_no_detail_from_the
 }
 
 #[tokio::test]
+async fn unavailable_search_reports_the_shared_failure_code() {
+    let client = connected(testing::FailingSurface::new()).await;
+    let result = client
+        .call_tool(call("search_catalog", &serde_json::json!({"limit": 10})))
+        .await
+        .expect("a failed search is a tool result");
+    assert_eq!(result.is_error, Some(true));
+    let structured = result.structured_content.as_ref().expect("structured failure");
+    assert_eq!(structured["code"], "unavailable");
+    assert_eq!(structured["retry"], "unspecified");
+    drop(client.cancel().await);
+}
+
+#[tokio::test]
 async fn a_tool_this_server_does_not_have_is_not_found_rather_than_answered() {
     // **Corrected**: this used to name `run_sql` here. `docs/adr/0013`'s tool, landing with `#129`,
     // is what made that a real capability - see `crate::tool::tests::a_tool_name_resolves_independently_of_what_the_caller_may_do`
@@ -870,7 +807,9 @@ async fn the_configured_bound_is_what_executes_at_once_and_the_next_question_is_
     assert_eq!(shed.is_error, Some(true), "{shed:?}");
     let text = text_of(&shed);
     assert!(text.contains("ask again shortly"), "{text}");
-    assert!(shed.structured_content.is_none(), "{shed:?}");
+    let structured = shed.structured_content.as_ref().expect("structured failure");
+    assert_eq!(structured["code"], "at_capacity");
+    assert_eq!(structured["retry"], "later");
     // Bounded by the admission window, which is what stops the queue in front of the bound from
     // being a second unbounded thing.
     assert!(waited >= window, "shed before its window elapsed: {waited:?}");

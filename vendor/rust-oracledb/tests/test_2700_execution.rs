@@ -105,19 +105,13 @@ fn test_2702(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let mut result = conn.execute_named(
         "insert into test_2702 (id, value) values (:id, :value) \
          returning value into :out_value",
-        &[
-            ("id", &1),
-            ("value", &"returned value"),
-            ("out_value", &out_value),
-        ],
+        &[("id", &1), ("value", &"returned value"), ("out_value", &out_value)],
     )?;
     conn.commit()?;
     assert_eq!(result.rows_affected(), 1);
     let returned_data = result.returned_data();
-    let values: Vec<String> = returned_data
-        .into_iter()
-        .map(|v| v.get(0).unwrap())
-        .collect();
+    let values: Vec<String> =
+        returned_data.into_iter().map(|v| v.get(0).unwrap()).collect();
     assert_eq!(values, vec!["returned value"]);
     Ok(())
 }
@@ -193,10 +187,7 @@ fn test_2705(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
 /// Tests that a server-side statement error does not poison a later valid
 /// statement on the same connection.
 fn test_2706(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
-    assert!(
-        conn.query("select no_such_column_2706 from dual", &[])
-            .is_err()
-    );
+    assert!(conn.query("select no_such_column_2706 from dual", &[]).is_err());
     let row = conn.query_row("select 2706 from dual", &[])?;
     let value: i32 = row.get(0)?;
     assert_eq!(value, 2706);
@@ -216,14 +207,13 @@ fn test_2707(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let duplicate: &[&dyn oracledb::ToDbValue] = &[&1, &"duplicate"];
     let third: &[&dyn oracledb::ToDbValue] = &[&2, &"third"];
     let params = oracledb::BindParameters::Slice(&[first, duplicate, third]);
-    let error = match conn.execute_batch(
-        "insert into test_2707 (id, value) values (:1, :2)",
-        params,
-    ) {
-        Ok(_) => panic!("duplicate primary key must fail execute_batch"),
-        Err(error) => error,
-    };
-    assert!(matches!(error.kind(), oracledb::ErrorKind::DbError(_)));
+    let error = conn
+        .execute_batch(
+            "insert into test_2707 (id, value) values (:1, :2)",
+            params,
+        )
+        .expect_err("duplicate primary key must fail execute_batch");
+    assert_eq!(error.db_error_code(), Some(1));
     conn.rollback()?;
 
     let row = conn.query_row("select count(*) from test_2707", &[])?;
@@ -280,35 +270,30 @@ fn test_2709(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
 /// Tests named and positional bind validation errors without relying on a
 /// server-side SQL error.
 fn test_2710(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
-    let wrong_count = match conn.query("select :1, :2 from dual", &[&1]) {
-        Ok(_) => panic!("an incorrect positional bind count must fail"),
-        Err(err) => err,
-    };
+    let error = conn
+        .query("select :1, :2 from dual", &[&1])
+        .expect_err("an incorrect positional bind count must fail");
     assert!(matches!(
-        wrong_count.kind(),
+        error.kind(),
         oracledb::ErrorKind::WrongNumPositionalBinds(2, 1)
     ));
 
-    let missing = match conn
+    let error = conn
         .query_named("select :expected from dual", &[("other", &1)])
-    {
-        Ok(_) => panic!("a missing named bind must fail"),
-        Err(err) => err,
-    };
+        .expect_err("a missing named bind must fail");
     assert!(matches!(
-        missing.kind(),
+        error.kind(),
         oracledb::ErrorKind::MissingBindValue(name) if name == "EXPECTED"
     ));
 
-    let invalid = match conn.query_named(
-        "select :expected from dual",
-        &[("expected", &1), ("unexpected", &2)],
-    ) {
-        Ok(_) => panic!("an unknown named bind must fail"),
-        Err(err) => err,
-    };
+    let error = conn
+        .query_named(
+            "select :expected from dual",
+            &[("expected", &1), ("unexpected", &2)],
+        )
+        .expect_err("an unknown named bind must fail");
     assert!(matches!(
-        invalid.kind(),
+        error.kind(),
         oracledb::ErrorKind::InvalidBindName(name) if name == "UNEXPECTED"
     ));
     Ok(())
@@ -322,15 +307,12 @@ fn test_2711(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let first: &[&dyn oracledb::ToDbValue] = &[&"first"];
     let second: &[&dyn oracledb::ToDbValue] = &[&42];
     let params = oracledb::BindParameters::Slice(&[first, second]);
-    let err = match conn
+    let error = conn
         .execute_batch("insert into test_2711 values (:1)", params)
-    {
-        Ok(_) => panic!("mixed bind types in a batch must fail"),
-        Err(err) => err,
-    };
+        .expect_err("mixed bind types in a batch must fail");
     assert!(matches!(
-        err.kind(),
-        oracledb::ErrorKind::DifferentTypes(_, _)
+        error.kind(),
+        oracledb::ErrorKind::UnsupportedConversion(_, _)
     ));
     Ok(())
 }
@@ -338,11 +320,10 @@ fn test_2711(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
 #[rstest]
 /// Tests no-data, invalid-column-index, and multi-fetch cursor paths.
 fn test_2712(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
-    let no_data = match conn.query_row("select 1 from dual where 1 = 0", &[]) {
-        Ok(_) => panic!("query_row without rows must fail"),
-        Err(err) => err,
-    };
-    assert!(matches!(no_data.kind(), oracledb::ErrorKind::NoDataFound));
+    let error = conn
+        .query_row("select 1 from dual where 1 = 0", &[])
+        .expect_err("query_row without rows must fail");
+    assert!(matches!(error.kind(), oracledb::ErrorKind::NoDataFound));
 
     let row = conn.query_row("select 1 from dual", &[])?;
     let invalid_index = row.get::<i32>(1).unwrap_err();
@@ -387,11 +368,8 @@ fn test_2713(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
 fn test_2714(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let sql = "select to_clob(:1) from dual";
     let value = "statement cache LOB option".to_string();
-    let mut row = conn
-        .statement(sql)?
-        .fetch_lobs()
-        .build()?
-        .query_row(&[&value])?;
+    let mut row =
+        conn.statement(sql)?.fetch_lobs().build()?.query_row(&[&value])?;
     let _: oracledb::Lob = row.take(0)?;
     row = conn.query_row(sql, &[&value])?;
     let fetched_value: String = row.get(0)?;
@@ -529,9 +507,8 @@ fn test_2718(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         &[],
     )?;
     let cursor: oracledb::Cursor = row.take("nested_cur")?;
-    let values: Vec<i32> = cursor
-        .map(|row| row?.get("level"))
-        .collect::<Result<Vec<_>, _>>()?;
+    let values: Vec<i32> =
+        cursor.map(|row| row?.get("level")).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(values, vec![1, 2, 3]);
     Ok(())
 }
@@ -643,10 +620,8 @@ fn test_2722(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let mut result = conn.execute_batch("begin :2 := :1 * 2; end;", params)?;
 
     let out_bind_data = result.out_bind_data();
-    let values: Vec<i32> = out_bind_data
-        .iter()
-        .map(|row| row.get(0).unwrap())
-        .collect();
+    let values: Vec<i32> =
+        out_bind_data.iter().map(|row| row.get(0).unwrap()).collect();
     assert_eq!(values, vec![200, 400, 600]);
     Ok(())
 }
@@ -697,20 +672,15 @@ fn test_2724(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         "test_2724",
         "id number primary key, value varchar2(30)",
     )?;
-    let mut statement = conn
-        .statement("insert into test_2724 values (:1, :2)")?
-        .build()?;
+    let mut statement =
+        conn.statement("insert into test_2724 values (:1, :2)")?.build()?;
     statement.execute(&[&1, &"first"])?;
     conn.commit()?;
 
-    let error = match statement.execute(&[&1, &"duplicate"]) {
-        Ok(_) => panic!("a duplicate primary key must be rejected"),
-        Err(error) => error,
-    };
-    assert!(matches!(
-        error.kind(),
-        oracledb::ErrorKind::DbError(db_error) if db_error.code() == 1
-    ));
+    let error = statement
+        .execute(&[&1, &"duplicate"])
+        .expect_err("a duplicate primary key must be rejected");
+    assert_eq!(error.db_error_code(), Some(1));
 
     statement.execute(&[&2, &"after-error"])?;
     let row =
@@ -761,5 +731,183 @@ fn test_2726(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         .map(|row| row?.get::<u16>(0))
         .collect::<Result<Vec<u16>, _>>()?;
     assert_eq!(fetched_values, vec![100, 200, 300, 400, 500]);
+    Ok(())
+}
+
+#[rstest]
+/// Tests re-execution of statements with an error.
+fn test_2727(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let sql = "select * from test_2727";
+    let error = conn.query(sql, &[]).expect_err("expected failure");
+    assert_eq!(error.db_error_code(), Some(942));
+    let _guard =
+        common::create_table(&conn, "test_2727", "data varchar2(30)")?;
+    let _ = conn.query(sql, &[])?;
+    Ok(())
+}
+
+#[rstest]
+/// Tests executing a query that contains more than 8 columns with repeated
+/// values twice (validating handling of the bit vector used to represent
+/// repeated values).
+fn test_2728(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let _guard = common::create_table(
+        &conn,
+        "test_2728",
+        r#"
+        c1 number,
+        c2 number,
+        c3 number,
+        c4 number,
+        c5 number,
+        c6 number,
+        c7 number,
+        c8 number,
+        c9 number
+        "#,
+    )?;
+    for i in 1..5 {
+        conn.execute("insert into test_2728 (c1) values (:1)", &[&i])?;
+    }
+    conn.commit()?;
+    for _ in 0..2 {
+        let statement = conn
+            .statement("select * from test_2728 order by c1")?
+            .prefetch_rows(5)
+            .build()?;
+        let mut expected_value: usize = 1;
+        for row_result in statement.query(&[])? {
+            let row = row_result?;
+            assert_eq!(row.get::<usize>(0)?, expected_value);
+            for column_num in 1..9 {
+                assert_eq!(row.get::<Option<usize>>(column_num)?, None);
+            }
+            expected_value += 1;
+        }
+    }
+    Ok(())
+}
+
+#[rstest]
+/// Tests rows_affected() for PL/SQL statements is zero.
+fn test_2729(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let result = conn.execute("begin null; end;", &[])?;
+    assert_eq!(result.rows_affected(), 0);
+    let result = conn.execute_batch(
+        "begin null; end;",
+        oracledb::BindParameters::default(),
+    )?;
+    assert_eq!(result.rows_affected(), 0);
+    Ok(())
+}
+
+#[rstest]
+/// Tests define requirements are handled correctly.
+#[case::no_rows(0)]
+#[case::one_row(1)]
+#[case::many_rows(200)]
+fn test_2730(
+    conn: oracledb::Connection,
+    #[case] num_rows: usize,
+) -> Result<(), oracledb::Error> {
+    let table_name = format!("test_2730_{num_rows}");
+    let _guard = common::create_table(
+        &conn,
+        &table_name,
+        "id number primary key, text clob",
+    )?;
+
+    // define method for populating the table
+    let populate_table = || -> Result<(), oracledb::Error> {
+        let sql = format!(
+            r#"
+            insert into {table_name}
+            select level, to_clob(level) from dual
+            connect by level <= 200
+            "#
+        );
+        conn.execute(&sql, &[])?;
+        conn.commit()
+    };
+
+    // define method for fetching from the table and confirming the correct
+    // number of rows were fetched
+    let perform_fetch = || -> Result<(), oracledb::Error> {
+        let sql =
+            format!("select * from {table_name} where rownum <= {num_rows}");
+        let mut count = 0;
+        for row in conn.query(&sql, &[])? {
+            row?;
+            count += 1;
+        }
+        assert_eq!(count, num_rows);
+        Ok(())
+    };
+
+    // populate table and perform two fetches to ensure that the statement is
+    // fully cached
+    populate_table()?;
+    perform_fetch()?;
+    perform_fetch()?;
+
+    // use another connection to truncate the table, then populate the table
+    // and perform two more fetches to ensure that the defines are handled
+    // correctly
+    let other_conn = common::conn();
+    other_conn.execute(&format!("truncate table {table_name}"), &[])?;
+    populate_table()?;
+    perform_fetch()?;
+    perform_fetch()?;
+
+    Ok(())
+}
+
+#[rstest]
+/// Tests handling of attempts to execute an empty statement.
+fn test_2731(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let err = conn.execute("", &[]).unwrap_err();
+    assert_eq!(err.kind(), &oracledb::ErrorKind::EmptyStatement);
+    Ok(())
+}
+
+#[rstest]
+#[case::values(false)]
+#[case::locators(true)]
+/// Tests fetching CLOB and BLOB columns from a REF cursor across batches.
+fn test_2732(
+    conn: oracledb::Connection,
+    #[case] fetch_lobs: bool,
+) -> Result<(), oracledb::Error> {
+    let sql = r#"
+        begin
+            open :cursor for
+                select to_clob('Row ' || level),
+                       to_blob(hextoraw(to_char(level, 'FM0X')))
+                from dual connect by level <= 250;
+        end;
+    "#;
+    let mut builder = conn.statement(sql)?;
+    if fetch_lobs {
+        builder = builder.fetch_lobs();
+    }
+    let mut result = builder.build()?.execute(&[&oracledb::DB_TYPE_CURSOR])?;
+    let cursor: oracledb::Cursor = result.out_bind_data().take("cursor")?;
+    let mut count = 0;
+    for row in cursor {
+        let mut row = row?;
+        let (text, bytes) = if fetch_lobs {
+            let mut text = String::new();
+            let mut bytes = Vec::new();
+            row.take::<oracledb::Lob>(0)?.read_to_string(&mut text)?;
+            row.take::<oracledb::Lob>(1)?.read_to_end(&mut bytes)?;
+            (text, bytes)
+        } else {
+            (row.get(0)?, row.get(1)?)
+        };
+        count += 1;
+        assert_eq!(text, format!("Row {count}"));
+        assert_eq!(bytes, [count]);
+    }
+    assert_eq!(count, 250);
     Ok(())
 }

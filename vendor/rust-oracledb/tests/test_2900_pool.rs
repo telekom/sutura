@@ -26,7 +26,9 @@
 // test_2900_pool()
 //-----------------------------------------------------------------------------
 
+use rstest::*;
 use std::time::Duration;
+use std::time::Instant;
 
 mod common;
 
@@ -36,12 +38,12 @@ fn pool_config(
     connection_increment: usize,
 ) -> Result<oracledb::PoolConfig, oracledb::Error> {
     let test_config = oracledb::get_test_config();
-    Ok(oracledb::PoolConfig::default()
-        .set_credentials(&test_config.user, &test_config.password)
-        .set_connect_string(&test_config.connect_string)?
-        .set_min_connections(min_connections)
-        .set_max_connections(max_connections)
-        .set_connection_increment(connection_increment))
+    Ok(oracledb::PoolConfig::from_connection_config(
+        test_config.config.clone(),
+    )
+    .set_min_connections(min_connections)
+    .set_max_connections(max_connections)
+    .set_connection_increment(connection_increment))
 }
 
 #[test]
@@ -88,10 +90,7 @@ fn test_2902() -> Result<(), oracledb::Error> {
     let err = pool
         .close()
         .expect_err("closing a pool with a checked-out connection must fail");
-    assert!(matches!(
-        err.kind(),
-        oracledb::ErrorKind::PoolHasBusyConnections
-    ));
+    assert!(matches!(err.kind(), oracledb::ErrorKind::PoolHasBusyConnections));
     connection.ping()?;
 
     connection.close()?;
@@ -164,5 +163,69 @@ fn test_2905() -> Result<(), oracledb::Error> {
     pool.close()?;
 
     assert_eq!(call_timeout, None);
+    Ok(())
+}
+
+#[test]
+/// Verifies that when creating a connection fails, that the busy count is not
+/// incremented.
+fn test_2906() -> Result<(), oracledb::Error> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    drop(listener);
+    let config = oracledb::PoolConfig::default()
+        .set_credentials("unused", "unused")
+        .set_connect_string(&format!("{address}/unused"))?
+        .set_min_connections(0)
+        .set_max_connections(1);
+    let mut pool = oracledb::create_pool(config)?;
+    let _error = pool.acquire().unwrap_err();
+    assert_eq!(pool.busy_count()?, 0);
+    assert_eq!(pool.open_count()?, 0);
+    pool.close()?;
+    Ok(())
+}
+
+#[test]
+/// Verifies that the number of open connections in the pool increases by the
+/// pool increment, but only when needed.
+fn test_2907() -> Result<(), oracledb::Error> {
+    let mut pool = oracledb::create_pool(pool_config(1, 5, 1)?)?;
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(pool.open_count()?, 1);
+    pool.close()?;
+    Ok(())
+}
+
+#[rstest]
+/// Tests that startup and on-demand growth complete the configured batch.
+#[case::startup(3, 16, 1, 3)]
+#[case::on_demand(0, 16, 4, 4)]
+#[case::fixed_size(2, 2, 0, 2)]
+fn test_2908(
+    #[case] min_connections: usize,
+    #[case] max_connections: usize,
+    #[case] connection_increment: usize,
+    #[case] expected_open_count: usize,
+) -> Result<(), oracledb::Error> {
+    let config =
+        pool_config(min_connections, max_connections, connection_increment)?;
+    let mut pool = oracledb::create_pool(config)?;
+    let connection = pool.acquire()?;
+
+    // Bound the wait so stalled growth fails instead of hanging the test.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let open_count = pool.open_count()?;
+        if open_count == expected_open_count || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(pool.open_count()?, expected_open_count);
+
+    drop(connection);
+    pool.close()?;
+
     Ok(())
 }

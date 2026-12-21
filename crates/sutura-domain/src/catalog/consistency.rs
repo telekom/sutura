@@ -19,7 +19,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Column, Dimension, MAX_DEFINITIONS_BYTES, MAX_VALUES_PER_DIMENSION, Metric, Model, Relationship, TIME_BUCKET_LABEL};
+use super::labels;
+use super::{Column, DefinitionsByteBound, Dimension, MAX_VALUES_PER_DIMENSION, Metric, Model, Relationship, TIME_BUCKET_LABEL};
 use crate::measure::Term;
 use crate::model::{
     Aggregate, ColumnName, DimensionName, IdentifierCase, MetricName, ModelName, RelationshipName, SourceName, TableName,
@@ -47,10 +48,10 @@ pub struct Definitions {
 /// branch on the query path, and the failure surfaces as a data system error rather than as a
 /// refusal.
 ///
-/// **Two variants are raised by [`Metric::new`] and not by [`Definitions::assemble`]** -
-/// [`Self::DuplicateDimension`] and [`Self::TwoDimensionsOneLabel`], both about a pair the
-/// constructor is the last place that can see. They are in this enum anyway, so an adapter maps one
-/// type from both seams.
+/// **Three variants are raised by [`Metric::new`] and not by [`Definitions::assemble`]** -
+/// [`Self::DuplicateDimension`], [`Self::TwoDimensionsOneLabel`] and [`Self::MetricShadowsTimeBucket`],
+/// all about a name the constructor is the last place that can see. They are in this enum anyway, so an
+/// adapter maps one type from both seams.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InconsistentDefinitions {
     #[error("model {model} is declared twice")]
@@ -125,6 +126,16 @@ pub enum InconsistentDefinitions {
         relationship: RelationshipName,
         declared: LinkKind,
     },
+    /// A relationship names a model whose table is a files-source [`crate::model::ObjectKey`], on
+    /// either end.
+    ///
+    /// Files-source object keys are not relationship endpoints. Discovery-only models may have
+    /// descriptive relationships, but cannot supply an executable join path.
+    #[error("relationship {relationship} names model {model}, whose table is a files-source object key and cannot be joined")]
+    RelationshipObjectStoreModel {
+        relationship: RelationshipName,
+        model: ModelName,
+    },
     #[error("dimension {dimension} of metric {metric} names column {column}, which model {model} does not declare")]
     UnknownDimensionColumn {
         metric: MetricName,
@@ -184,27 +195,79 @@ pub enum InconsistentDefinitions {
         "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under"
     )]
     DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
+    /// A dimension whose label spells the metric's name or label, or whose name spells the label of a
+    /// labelled metric. A dimension that declares no label is answered under its name.
     #[error(
-        "dimension {dimension} of metric {metric} has the metric's own name, which is the label the measure is projected under"
+        "dimension {dimension} of metric {metric} clashes with the metric: its label (its name when it declares none) spells the metric's name or label, or its name spells the metric's label"
     )]
     DimensionShadowsMeasure { metric: MetricName, dimension: DimensionName },
-    /// Two dimensions of one metric whose labels fold together.
+    /// Two dimensions of one metric that cannot be told apart in a question and its answer: their
+    /// names fold together, their answer labels do, or the label of one spells the name of the other.
     ///
-    /// **The pair the two variants above could not see**, and the last of the label collisions to be
-    /// closed: a dimension was folded against the time bucket and against the measure, and every
-    /// label was folded against every table, while two dimensions were compared by nothing at all.
+    /// **The pair the two variants above could not see**: a dimension was folded against the time
+    /// bucket and against the measure, and every label was folded against every table, while two
+    /// dimensions were compared by nothing at all.
     ///
     /// Raised by [`Metric::new`], which is where the measured cost of a folded pair and the argument
     /// for asking before the keying both live. `first` and `second` are in the order the document
     /// declared them, which is what makes the message tell an author which of the two to rename.
-    /// Both are the DECLARED spellings and neither is normalised: the folded form is what collided,
-    /// and the unfolded ones are what is written in the file.
-    #[error("metric {metric} declares dimensions {first} and {second}, which are one label once case is folded")]
+    /// Both are the DECLARED names and neither is normalised: the unfolded ones are what is written
+    /// in the file.
+    #[error(
+        "metric {metric} declares dimensions {first} and {second}, which are one name or one answer label once case is folded"
+    )]
     TwoDimensionsOneLabel {
         metric: MetricName,
         first: DimensionName,
         second: DimensionName,
     },
+    #[error("metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under")]
+    MetricShadowsTimeBucket { metric: MetricName },
+    /// One dimension name answered under two labels by two metrics, so a question over both
+    /// projects it as two columns and plans stacked on them refuse at query time for a key the
+    /// caller did not choose.
+    ///
+    /// Raised by [`Definitions::assemble`], because no one metric can see the others. `first` is
+    /// the earlier metric in name order. The labels are not carried: the variant stays within the
+    /// size `Result` error types in this workspace are held to, and the two metrics name where to
+    /// read them.
+    #[error("dimension {dimension} is projected under different labels by metrics {first} and {second}")]
+    DimensionLabelsDisagree {
+        dimension: DimensionName,
+        first: MetricName,
+        second: MetricName,
+    },
+    /// Metrics answered under labels that fold together, so a question that asks for two of them
+    /// projects two measure columns under one label.
+    ///
+    /// Raised by [`Definitions::assemble`], because no one metric can see the others. `metrics` is
+    /// the whole group that shares one ASCII-lowercase effective label - the declared answer label,
+    /// else the name - in name order and at least two long, so a caller that drops the group drops
+    /// every twin. The comparison is the lowercase of each label, which is
+    /// [`IdentifierCase::COARSEST`]'s identity for the identifier text a label parses to.
+    /// **The limit:** the measured wrong number is [`Self::TwoDimensionsOneLabel`]'s, on one `DuckDB`
+    /// projection of two folded dimension labels. What each target does with folded measure labels
+    /// was not run, so a group is refused for every target rather than for one seen to misbehave.
+    /// Spellings are not normalised.
+    #[error(
+        "metrics {} are answered under one label once case is folded",
+        .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
+    )]
+    MetricsOneLabel { metrics: Vec<MetricName> },
+    /// A metric answered under a label that spells another metric's name.
+    #[error("metric {metric} is answered under a label that spells the name of metric {other}")]
+    MetricLabelSpellsName { metric: MetricName, other: MetricName },
+    /// Metrics whose names fold together, although their answer labels do not.
+    ///
+    /// A question that asks for both is refused at query time, because a metric is asked for by its
+    /// name, so the catalog that holds both is refused here. Checked after [`Self::MetricsOneLabel`],
+    /// so a catalog that declares no label reports that variant, as it always did. `metrics` is the
+    /// whole group, in name order and at least two long.
+    #[error(
+        "metrics {} are one name once case is folded, so no question can ask for both",
+        .metrics.iter().map(MetricName::as_str).collect::<Vec<_>>().join(", ")
+    )]
+    MetricsOneName { metrics: Vec<MetricName> },
     /// A label this metric projects is spelled the same as a table its statement reads.
     ///
     /// **This one is a wrong-answer report rather than a hypothetical, and it was found by a live
@@ -240,14 +303,31 @@ pub enum InconsistentDefinitions {
         table: TableName,
     },
     /// The aggregate cap over every column, required filter, dimension value and description this
-    /// bundle carries. What [`MAX_DEFINITIONS_BYTES`] bounds.
+    /// bundle carries. What [`DefinitionsByteBound`] bounds.
     ///
     /// A model's own column count and a metric's own required-filter count are both uncapped, so a
     /// catalog of many small, individually-legal declarations is not a catalog any per-item cap can
     /// see - the same argument [`crate::knowledge::MAX_KNOWLEDGE_BYTES`] makes over a bundle of
     /// notes.
-    #[error("this catalog's definitions carry {bytes} authored bytes, and the limit is {limit}")]
-    DefinitionsTooLarge { bytes: usize, limit: usize },
+    ///
+    /// `columns`, `descriptions` and `metric_prose` split the total three ways - identifiers and
+    /// declared types, model/column description text, and everything from the metric layer
+    /// (required filters, dimension values, metric and dimension descriptions) - so an operator
+    /// whose catalog is over the bound can see what to trim rather than guess
+    /// (`github.com/telekom/sutura#2071`).
+    #[error(
+        "this catalog's definitions carry {bytes} authored bytes, and the limit is {limit} \
+         ({columns} in model, table, column and relationship-key identifiers, {descriptions} in \
+         descriptions, {metric_prose} in metric and dimension prose: required filters, allowed \
+         values and descriptions)"
+    )]
+    DefinitionsTooLarge {
+        bytes: usize,
+        limit: usize,
+        columns: usize,
+        descriptions: usize,
+        metric_prose: usize,
+    },
     /// A cross-model ratio's shared calendar is not reachable from one of its fact models
     /// (`telekom/sutura#780`). The metric lists its shared calendars, and every model a ratio term
     /// names - including the metric's own - must declare a relationship FROM itself TO the calendar
@@ -311,15 +391,40 @@ pub enum InconsistentDefinitions {
 }
 
 impl Definitions {
-    /// Assembles definitions from what an adapter read, checking every cross-reference.
+    /// Convenience over [`Self::assemble_bounded`] at [`DefinitionsByteBound::default`], for a
+    /// single-catalog fixture that has no `max_definitions_bytes` to read - a test, or
+    /// `sutura-conformance`'s golden harness. Every catalog adapter calls
+    /// [`Self::assemble_bounded`] directly with its own declared bound; a composer merging several
+    /// contributors must do the same with [`DefinitionsByteBound::composed`], never default this.
     ///
     /// Takes vectors rather than maps so the duplicate checks are ours: a caller that built a map
     /// first has already silently dropped one of a duplicated pair, and "the second declaration of
     /// revenue won" is not a thing to discover from a number.
+    ///
+    /// Not behind `test-fakes` like [`Self::from_parts`] is: every shipped adapter and composer
+    /// calls [`Self::assemble_bounded`] directly with its own or its composed bound, so nothing
+    /// shipped is meant to reach this convenience - checked against the default bound, never
+    /// unbounded - instead; but that is held by review only, not by a gate, since its callers are
+    /// test code in OTHER crates (`sutura-cli`, `sutura-conformance`), where `cfg(test)` on this
+    /// crate does not hold: that cfg only turns on when `sutura-domain` itself is under test, not
+    /// when a dependent crate's own tests are. Gating it that way left it absent from those crates'
+    /// test builds entirely, so it stays a plain, ungated function instead.
     pub fn assemble(
         models: Vec<Model>,
         relationships: Vec<Relationship>,
         metrics: Vec<Metric>,
+    ) -> Result<Self, InconsistentDefinitions> {
+        Self::assemble_bounded(models, relationships, metrics, DefinitionsByteBound::default())
+    }
+
+    /// Same as [`Self::assemble`], checked against a caller-declared bound rather than
+    /// [`DefinitionsByteBound::default`] - `catalogs[].max_definitions_bytes`, per catalog
+    /// (`github.com/telekom/sutura#2071`).
+    pub fn assemble_bounded(
+        models: Vec<Model>,
+        relationships: Vec<Relationship>,
+        metrics: Vec<Metric>,
+        bound: DefinitionsByteBound,
     ) -> Result<Self, InconsistentDefinitions> {
         let mut model_map: BTreeMap<ModelName, Model> = BTreeMap::new();
         for model in models {
@@ -334,9 +439,9 @@ impl Definitions {
         let mut relationship_map: BTreeMap<RelationshipName, Relationship> = BTreeMap::new();
         for relationship in relationships {
             Self::check_relationship(&model_map, &relationship)?;
-            if let Some(existing) = relationship_map.insert(relationship.name.clone(), relationship) {
+            if let Some(existing) = relationship_map.insert(relationship.name().clone(), relationship) {
                 return Err(InconsistentDefinitions::DuplicateRelationship {
-                    relationship: existing.name,
+                    relationship: existing.name().clone(),
                 });
             }
         }
@@ -349,16 +454,25 @@ impl Definitions {
             }
         }
 
+        labels::check_metrics_fold_apart(&metric_map)?;
+        labels::check_metric_labels_spell_no_name(&metric_map)?;
+        labels::check_dimension_labels_agree(&metric_map)?;
+
         let assembled = Self {
             models: model_map,
             relationships: relationship_map,
             metrics: metric_map,
         };
-        let bytes = assembled.authored_bytes();
-        if bytes > MAX_DEFINITIONS_BYTES {
+        let breakdown = assembled.authored_bytes();
+        let bytes = breakdown.total();
+        let limit = bound.get();
+        if bytes > limit {
             return Err(InconsistentDefinitions::DefinitionsTooLarge {
                 bytes,
-                limit: MAX_DEFINITIONS_BYTES,
+                limit,
+                columns: breakdown.columns,
+                descriptions: breakdown.descriptions,
+                metric_prose: breakdown.metric_prose,
             });
         }
         Ok(assembled)
@@ -384,12 +498,25 @@ impl Definitions {
         }
     }
 
-    /// The authored bytes across the whole bundle. What [`MAX_DEFINITIONS_BYTES`] bounds.
-    fn authored_bytes(&self) -> usize {
-        let models = sum_bytes(self.models.values().map(model_bytes));
+    /// The authored bytes across the whole bundle, split by what an operator over the bound could
+    /// trade off. What [`DefinitionsByteBound`] bounds.
+    fn authored_bytes(&self) -> DefinitionsByteBreakdown {
+        let models = self
+            .models
+            .values()
+            .map(model_breakdown)
+            .fold(DefinitionsByteBreakdown::default(), DefinitionsByteBreakdown::plus);
         let relationships = sum_bytes(self.relationships.values().map(relationship_bytes));
-        let metrics = sum_bytes(self.metrics.values().map(metric_bytes));
-        models.saturating_add(relationships).saturating_add(metrics)
+        let metrics = self
+            .metrics
+            .values()
+            .map(metric_breakdown)
+            .fold(DefinitionsByteBreakdown::default(), DefinitionsByteBreakdown::plus);
+        DefinitionsByteBreakdown {
+            columns: models.columns.saturating_add(relationships).saturating_add(metrics.columns),
+            descriptions: models.descriptions.saturating_add(metrics.descriptions),
+            metric_prose: metrics.metric_prose,
+        }
     }
 
     fn check_relationship(
@@ -398,17 +525,25 @@ impl Definitions {
     ) -> Result<(), InconsistentDefinitions> {
         let from =
             models
-                .get(&relationship.origin_model)
+                .get(relationship.origin_model())
                 .ok_or_else(|| InconsistentDefinitions::RelationshipFromUnknownModel {
-                    relationship: relationship.name.clone(),
-                    model: relationship.origin_model.clone(),
+                    relationship: relationship.name().clone(),
+                    model: relationship.origin_model().clone(),
                 })?;
         let to = models
-            .get(&relationship.target_model)
+            .get(relationship.target_model())
             .ok_or_else(|| InconsistentDefinitions::RelationshipToUnknownModel {
-                relationship: relationship.name.clone(),
-                model: relationship.target_model.clone(),
+                relationship: relationship.name().clone(),
+                model: relationship.target_model().clone(),
             })?;
+        for model in [from, to] {
+            if model.table().as_object_key().is_some() {
+                return Err(InconsistentDefinitions::RelationshipObjectStoreModel {
+                    relationship: relationship.name().clone(),
+                    model: model.name.clone(),
+                });
+            }
+        }
         // Every key's origin must be a column of the origin model and every key's target a column
         // of the target model. A compound key is refused if any one of its columns is undeclared:
         // the join is an `AND` over the whole set, so a missing column is a statement that cannot
@@ -418,7 +553,7 @@ impl Definitions {
             for (model, column) in [(from, from_column), (to, to_column)] {
                 if !model.has_column(column) {
                     return Err(InconsistentDefinitions::RelationshipUnknownColumn {
-                        relationship: relationship.name.clone(),
+                        relationship: relationship.name().clone(),
                         model: model.name.clone(),
                         column: column.clone(),
                     });
@@ -429,7 +564,7 @@ impl Definitions {
             && comparison_contradicted(declared, relationship, from, to)
         {
             return Err(InconsistentDefinitions::RelationshipComparisonContradicted {
-                relationship: relationship.name.clone(),
+                relationship: relationship.name().clone(),
                 declared,
             });
         }
@@ -467,6 +602,9 @@ impl Definitions {
                         model: owning.name.clone(),
                         column: column.clone(),
                     });
+                }
+                if term_model.is_some() {
+                    Self::check_labels_against_table(metric, owning.table_name())?;
                 }
             }
         }
@@ -560,28 +698,7 @@ impl Definitions {
         model: &Model,
         dimension: &Dimension,
     ) -> Result<(), InconsistentDefinitions> {
-        // Two columns with one label is not a modelling opinion, it is a result set a caller cannot
-        // read by name. Caught here, once, at load, rather than as a query-time refusal for
-        // something the caller did not choose.
-        //
-        // **Compared under `IdentifierCase::COARSEST` and not by equality**, because `GoogleSQL`
-        // documents a result column's name as case-insensitive, so `Period` beside `period` is one
-        // column there and two here. That type's own note is where the argument for using the
-        // coarsest rule at load time lives, and `sutura_sql::Dialect::identifier_case` is where each
-        // target declares its own.
-        if IdentifierCase::COARSEST.names_one_thing(dimension.name.as_str(), TIME_BUCKET_LABEL) {
-            return Err(InconsistentDefinitions::DimensionShadowsTimeBucket {
-                metric: metric.name.clone(),
-                dimension: dimension.name.clone(),
-            });
-        }
-        if IdentifierCase::COARSEST.names_one_thing(dimension.name.as_str(), metric.name.as_str()) {
-            return Err(InconsistentDefinitions::DimensionShadowsMeasure {
-                metric: metric.name.clone(),
-                dimension: dimension.name.clone(),
-            });
-        }
-
+        labels::check_dimension(metric, dimension)?;
         if dimension.allowed_values.as_ref().is_some_and(BTreeSet::is_empty) {
             return Err(InconsistentDefinitions::EmptyAllowlist {
                 metric: metric.name.clone(),
@@ -620,7 +737,7 @@ impl Definitions {
                         dimension: dimension.name.clone(),
                         relationship: name.clone(),
                     })?;
-                if relationship.origin_model != owning.name {
+                if relationship.origin_model() != &owning.name {
                     if hop == 0 {
                         return Err(InconsistentDefinitions::RelationshipNotFromMetricModel {
                             metric: metric.name.clone(),
@@ -644,7 +761,7 @@ impl Definitions {
                         relationship: name.clone(),
                     });
                 }
-                if relationship.join_type.may_duplicate_rows() {
+                if relationship.join_type().may_duplicate_rows() {
                     return Err(InconsistentDefinitions::JoinWouldDuplicateRows {
                         metric: metric.name.clone(),
                         dimension: dimension.name.clone(),
@@ -654,12 +771,13 @@ impl Definitions {
                 }
                 // A chain may cross a data system boundary at any hop, and as often as it likes: the
                 // plan counts each crossing as a lookup leg and refuses a question past the cap.
-                let target = models.get(&relationship.target_model).ok_or_else(|| {
+                let target = models.get(relationship.target_model()).ok_or_else(|| {
                     InconsistentDefinitions::RelationshipToUnknownModel {
                         relationship: name.clone(),
-                        model: relationship.target_model.clone(),
+                        model: relationship.target_model().clone(),
                     }
                 })?;
+                Self::check_labels_against_table(metric, target.table_name())?;
                 owning = target;
             }
         }
@@ -672,10 +790,6 @@ impl Definitions {
                 column: dimension.column.clone(),
             });
         }
-        // The joined table, now that the relationship has been resolved. `check_metric` covers the
-        // metric's own model; between them every table a statement about this metric can read is
-        // checked against every label it can project.
-        Self::check_labels_against_table(metric, owning.table_name())?;
         Ok(())
     }
 
@@ -693,10 +807,16 @@ impl Definitions {
     ///
     /// Compared under [`IdentifierCase::COARSEST`] rather than by equality: a table named `Period`
     /// collides too. The variant's own note carries the report and the doc reference.
-    fn check_labels_against_table(metric: &Metric, table: &TableName) -> Result<(), InconsistentDefinitions> {
-        let projected = [metric.name.as_str(), TIME_BUCKET_LABEL]
+    ///
+    /// **Called for the tables a metric's declaration names:** its own model, a ratio term's model,
+    /// every hop target of each dimension's chain, and each shared calendar. **The limit:** the live
+    /// collision was on the metric's own table. For every other table named here, whether a label
+    /// reaches a shadowing position on each target was not run, so it is refused because the cross
+    /// product is. A table a statement reads that no declaration names is not checked.
+    pub(super) fn check_labels_against_table(metric: &Metric, table: &TableName) -> Result<(), InconsistentDefinitions> {
+        let projected = [metric.answer_label(), TIME_BUCKET_LABEL]
             .into_iter()
-            .chain(metric.dimensions.values().map(|dimension| dimension.name.as_str()));
+            .chain(metric.dimensions.values().map(Dimension::answer_label));
         for label in projected {
             if IdentifierCase::COARSEST.names_one_thing(label, table.as_str()) {
                 return Err(InconsistentDefinitions::LabelShadowsTable {
@@ -739,30 +859,68 @@ impl Definitions {
         self.relationships.get(name)
     }
 }
-/// The bytes a physical-schema listing can expose for one model.
-fn model_bytes(model: &Model) -> usize {
-    model
-        .name()
-        .as_str()
-        .len()
-        .saturating_add(model.table().to_string().len())
-        .saturating_add(sum_bytes(model.columns().map(column_bytes)))
-        .saturating_add(model.description().len())
+/// [`InconsistentDefinitions::DefinitionsTooLarge`]'s three-way split of
+/// [`Definitions::authored_bytes`], added up elsewhere the same way `knowledge`'s own `sum_bytes`
+/// is: saturating, so no category can wrap into a small number and pass the cap it exists to fail.
+#[derive(Debug, Clone, Copy, Default)]
+struct DefinitionsByteBreakdown {
+    /// Model and table names, column names and declared types, and relationship key columns -
+    /// physical identifiers a dictionary read supplies whether or not anything is described.
+    columns: usize,
+    /// Model and column description text.
+    descriptions: usize,
+    /// Everything from the metric layer: required filters as they would render, dimension allowed
+    /// values, and metric and dimension descriptions.
+    metric_prose: usize,
 }
 
-/// The authored bytes behind one column: its name, its data type if declared, and its description.
+impl DefinitionsByteBreakdown {
+    const fn plus(self, other: Self) -> Self {
+        Self {
+            columns: self.columns.saturating_add(other.columns),
+            descriptions: self.descriptions.saturating_add(other.descriptions),
+            metric_prose: self.metric_prose.saturating_add(other.metric_prose),
+        }
+    }
+
+    const fn total(&self) -> usize {
+        self.columns
+            .saturating_add(self.descriptions)
+            .saturating_add(self.metric_prose)
+    }
+}
+
+/// The bytes a physical-schema listing can expose for one model, by category.
+fn model_breakdown(model: &Model) -> DefinitionsByteBreakdown {
+    let columns = model.name().as_str().len().saturating_add(model.table().to_string().len());
+    model
+        .columns()
+        .map(column_breakdown)
+        .fold(DefinitionsByteBreakdown::default(), DefinitionsByteBreakdown::plus)
+        .plus(DefinitionsByteBreakdown {
+            columns,
+            descriptions: model.description().len(),
+            metric_prose: 0,
+        })
+}
+
+/// The authored bytes behind one column: its name and declared type as `columns`, its description
+/// as `descriptions`.
 ///
-/// The name counted here too, unchanged from before this type existed - a model with many columns
+/// The name counted here too, unchanged from before this split existed - a model with many columns
 /// still adds up, whether or not any of them carries a type or a description.
-fn column_bytes(column: &Column) -> usize {
+fn column_breakdown(column: &Column) -> DefinitionsByteBreakdown {
     let name = column.name().as_str().len();
     let data_type = column.data_type().map_or(0, |data_type| data_type.as_str().len());
-    let description = column.description().len();
-    name.saturating_add(data_type).saturating_add(description)
+    DefinitionsByteBreakdown {
+        columns: name.saturating_add(data_type),
+        descriptions: column.description().len(),
+        metric_prose: 0,
+    }
 }
 
 /// The authored bytes behind one relationship beyond its own name: every column of every key it
-/// joins on.
+/// joins on - a `columns` identifier, like the model and column names it joins.
 fn relationship_bytes(relationship: &Relationship) -> usize {
     relationship.keys().iter().fold(0, |acc, key| {
         acc.saturating_add(key.origin().as_str().len())
@@ -770,21 +928,33 @@ fn relationship_bytes(relationship: &Relationship) -> usize {
     })
 }
 
-/// The authored bytes behind one metric beyond its own name: every required filter as it would
-/// render, every dimension it declares, and its description.
-fn metric_bytes(metric: &Metric) -> usize {
+/// The authored bytes behind one metric beyond its own name, as `metric_prose`: every required
+/// filter as it would render, every dimension it declares, and its own description.
+fn metric_breakdown(metric: &Metric) -> DefinitionsByteBreakdown {
     let filters = sum_bytes(metric.required_filters().iter().map(|filter| filter.to_string().len()));
-    let dimensions = sum_bytes(metric.dimensions().values().map(dimension_bytes));
-    filters.saturating_add(dimensions).saturating_add(metric.description().len())
+    let dimensions = metric
+        .dimensions()
+        .values()
+        .map(dimension_breakdown)
+        .fold(DefinitionsByteBreakdown::default(), DefinitionsByteBreakdown::plus);
+    dimensions.plus(DefinitionsByteBreakdown {
+        columns: 0,
+        descriptions: 0,
+        metric_prose: filters.saturating_add(metric.description().len()),
+    })
 }
 
-/// The authored bytes behind one dimension beyond its own name: every allowed value, and its
-/// description.
-fn dimension_bytes(dimension: &Dimension) -> usize {
+/// The authored bytes behind one dimension beyond its own name, as `metric_prose`: every allowed
+/// value, and its description.
+fn dimension_breakdown(dimension: &Dimension) -> DefinitionsByteBreakdown {
     let values = dimension
         .allowed_values()
         .map_or(0, |values| sum_bytes(values.iter().map(|value| value.as_str().len())));
-    values.saturating_add(dimension.description().len())
+    DefinitionsByteBreakdown {
+        columns: 0,
+        descriptions: 0,
+        metric_prose: values.saturating_add(dimension.description().len()),
+    }
 }
 
 /// Whether the two key columns' declared types contradict the comparison the relationship declares.
@@ -817,3 +987,12 @@ fn comparison_contradicted(declared: LinkKind, relationship: &Relationship, from
 fn sum_bytes(counts: impl Iterator<Item = usize>) -> usize {
     counts.fold(0, usize::saturating_add)
 }
+
+/// This file's own implementation change (`assemble_bounded`, and `assemble` now calling through
+/// it) makes it `impl_only` under the causality gate's partition - it has no `#[test]` of its own,
+/// so the base run simply reverts it like any other implementation file. The tests
+/// that exercise the bound this function now reads live in `consistency_bound_tests` instead,
+/// declared below: that file is new, calls `assemble_bounded` directly, and has no base
+/// counterpart to be measured against - `devco/causality-no-base-exemptions` names them.
+#[cfg(test)]
+mod consistency_bound_tests;

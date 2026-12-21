@@ -28,22 +28,25 @@
 // Defines the structure containing row data.
 //-----------------------------------------------------------------------------
 
+use std::fmt;
 use std::sync::Arc;
 
 use crate::client::ClientRef;
 use crate::column_index::ColumnIndex;
-use crate::db_value::{DbValue, FromDbValue, PendingDbValue};
+use crate::db_value::DbValue;
+use crate::db_value::FromDbValue;
+use crate::db_value::PendingDbValue;
 use crate::error::Error;
 use crate::metadata::Metadata;
 
+#[derive(Debug)]
 pub struct DbRow {
     column_values: Vec<Option<DbValue>>,
 }
 
 impl DbRow {
-    /// Clones a column in the row. All values except Cursors and Lobs are
-    /// cloned. Cursors and Lobs become null in the cloned row because they may
-    /// not be cloned.
+    /// Clones a column in the row. Objects, collections, cursors and LOBs
+    /// become null in the cloned row because they may not be cloned.
     fn clone_value(value: &Option<DbValue>) -> Option<DbValue> {
         match value {
             Some(DbValue::Array(v)) => Some(DbValue::Array(v.clone())),
@@ -61,13 +64,6 @@ impl DbRow {
             Some(DbValue::Vector(v)) => Some(DbValue::Vector(v.clone())),
             _ => None,
         }
-    }
-
-    /// Returns the element at the given index, or an error.
-    fn get(&self, index: usize) -> Result<&Option<DbValue>, Error> {
-        self.column_values
-            .get(index)
-            .ok_or_else(|| Error::invalid_column_index(index))
     }
 
     /// Returns the element at the given index, or an error. The value is
@@ -92,13 +88,62 @@ impl DbRow {
         index: usize,
         client_ref: &ClientRef,
         value: PendingDbValue,
-    ) {
-        self.column_values[index] = Some(value.into_db_value(client_ref));
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        self.column_values[index] =
+            Some(value.try_into_db_value(client_ref, metadata)?);
+        Ok(())
+    }
+
+    /// Returns the element at the given index, or an error.
+    pub(crate) fn get(&self, index: usize) -> Result<&Option<DbValue>, Error> {
+        self.column_values
+            .get(index)
+            .ok_or_else(|| Error::invalid_column_index(index))
+    }
+
+    /// Inserts a value at a position, shifting subsequent values.
+    pub(crate) fn insert(&mut self, index: usize, value: Option<DbValue>) {
+        self.column_values.insert(index, value);
+    }
+
+    /// Iterates over the stored values in column order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Option<DbValue>> {
+        self.column_values.iter()
+    }
+
+    /// Returns the number of values in the row.
+    pub(crate) fn len(&self) -> usize {
+        self.column_values.len()
     }
 
     /// Creates a new database value row from a set of column values
     pub(crate) fn new(column_values: Vec<Option<DbValue>>) -> Self {
         Self { column_values }
+    }
+
+    /// Appends a value, or NULL, to the end of the row.
+    pub(crate) fn push(&mut self, value: Option<DbValue>) {
+        self.column_values.push(value);
+    }
+
+    /// Removes the value at an existing position.
+    pub(crate) fn remove(&mut self, index: usize) {
+        self.column_values.remove(index);
+    }
+
+    /// Sets the value at the given index.
+    pub(crate) fn set(
+        &mut self,
+        index: usize,
+        value: Option<DbValue>,
+    ) -> Result<(), Error> {
+        let column_value = self
+            .column_values
+            .get_mut(index)
+            .ok_or_else(|| Error::invalid_column_index(index))?;
+        *column_value = value;
+        Ok(())
     }
 
     /// Tranforms all the elements in the row into the requested type using
@@ -126,39 +171,6 @@ impl DbRow {
         }
         Ok(array)
     }
-
-    /// Transpose the row where each column is an array of values into a vector
-    /// of rows. The original row is no longer usable after this process is
-    /// complete.
-    pub(crate) fn transpose_arrays(self) -> Vec<Self> {
-        // extract the column values from the DbValue::Array enum
-        let mut columns_iter =
-            self.column_values.into_iter().map(|val| match val {
-                Some(DbValue::Array(array)) => array.column_values,
-                _ => unreachable!("returned data is always found in arrays"),
-            });
-
-        // create row accumulators based on the first column
-        let first_column = match columns_iter.next() {
-            Some(col) => col,
-            None => return Vec::new(),
-        };
-        let mut row_accumulators: Vec<Vec<Option<DbValue>>> =
-            first_column.into_iter().map(|v| vec![v]).collect();
-        for next_column in columns_iter {
-            row_accumulators = row_accumulators
-                .into_iter()
-                .zip(next_column)
-                .map(|(mut current_row, next_val)| {
-                    current_row.push(next_val);
-                    current_row
-                })
-                .collect();
-        }
-
-        // transform the accumulated values into DbRows
-        row_accumulators.into_iter().map(Self::new).collect()
-    }
 }
 
 impl Clone for DbRow {
@@ -183,10 +195,7 @@ impl Row {
         column_info: &Arc<Vec<Metadata>>,
         column_values: DbRow,
     ) -> Self {
-        Self {
-            column_info: Arc::clone(column_info),
-            column_values,
-        }
+        Self { column_info: Arc::clone(column_info), column_values }
     }
 
     /// Creates a new empty row with no column values or data.
@@ -195,6 +204,20 @@ impl Row {
             column_info: Arc::new(vec![]),
             column_values: DbRow::new(vec![]),
         }
+    }
+
+    /// Sets the value at the given index.
+    pub(crate) fn set(
+        &mut self,
+        index: usize,
+        value: Option<DbValue>,
+    ) -> Result<(), Error> {
+        self.column_values.set(index, value)
+    }
+
+    /// Returns the stored values in column order.
+    pub(crate) fn values(&self) -> &DbRow {
+        &self.column_values
     }
 
     /// Returns column information for the row.
@@ -258,5 +281,70 @@ impl Row {
         let index = col_index.resolve(&self.column_info)?;
         let value_opt = self.column_values.take(index)?;
         <T>::from_db_value_array(ColumnData::Owned(value_opt))
+    }
+
+    /// Transpose the row where each column is an array of values into a vector
+    /// of rows. The original row is no longer usable after this process is
+    /// complete.
+    pub(crate) fn transpose_arrays(self) -> Vec<Self> {
+        // extract the column values from the DbValue::Array enum
+        let mut columns_iter = self
+            .column_values
+            .column_values
+            .into_iter()
+            .map(|val| match val {
+                Some(DbValue::Array(array)) => array.column_values,
+                _ => unreachable!("returned data is always found in arrays"),
+            });
+
+        // create row accumulators based on the first column
+        let first_column = match columns_iter.next() {
+            Some(col) => col,
+            None => return Vec::new(),
+        };
+        let mut row_accumulators: Vec<Vec<Option<DbValue>>> =
+            first_column.into_iter().map(|v| vec![v]).collect();
+        for next_column in columns_iter {
+            row_accumulators = row_accumulators
+                .into_iter()
+                .zip(next_column)
+                .map(|(mut current_row, next_val)| {
+                    current_row.push(next_val);
+                    current_row
+                })
+                .collect();
+        }
+
+        // transform the accumulated values into DbRows
+        row_accumulators
+            .into_iter()
+            .map(|v| Self::new(&self.column_info, DbRow::new(v)))
+            .collect()
+    }
+}
+
+// helper struct used strictly for clean debug formatting
+struct DebugColumn<'a> {
+    metadata: &'a Metadata,
+    value: &'a Option<DbValue>,
+}
+
+impl<'a> fmt::Debug for DebugColumn<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "type: {}, val: {:?}", self.metadata.data_type(), self.value)
+    }
+}
+
+impl fmt::Debug for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Row");
+        for (metadata, value) in self
+            .column_info
+            .iter()
+            .zip(self.column_values.column_values.iter())
+        {
+            s.field(metadata.name(), &DebugColumn { metadata, value });
+        }
+        s.finish()
     }
 }

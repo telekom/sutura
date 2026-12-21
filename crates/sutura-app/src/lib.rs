@@ -53,12 +53,27 @@ pub use crate::warehouses::{SourceAlreadyOpen, Warehouses};
 // same reason `federated` is its own file.
 mod bounds;
 
+// Bounds a catalog LISTING's own size (the prompt's physical schema section, or a transport's
+// describe_catalog/CatalogBody) rather than a query answer's - `pub` because both `sutura-mcp` and
+// `sutura-http` depend on this crate and need the same selector, not a copy each.
+pub mod agent_result;
+pub mod catalog_budget;
+pub mod catalog_lookup;
+pub mod catalog_search;
+pub mod catalog_search_cursor;
+pub mod catalog_search_identity;
+pub mod catalog_search_merge;
+
 // The application-facing interface a transport consumes, with the ports' generics erased: a
 // DRIVING port and its one implementor. The argument for it being here rather than in `sutura-http`
 // is the module's own documentation - a plain comment here rather than a doc comment, because
 // rustdoc resolves the links in a merged module doc against the file the `mod` line is in, and
 // every name in that argument lives in the other file.
 pub mod surface;
+
+// Per-caller catalog visibility: the models a caller's own credential lets them see, asked of each
+// declared source, and the cache over the answers.
+pub mod visibility;
 
 // The agent-facing system prompt, derived from the tool surface and the pinned bundle. Here for the
 // same reason `sources` and `grains_coarsest_first` below are: a shape the application can offer
@@ -119,6 +134,8 @@ pub mod spend;
 // the two transports that cannot see each other. See the module documentation.
 pub mod question;
 
+mod noting;
+
 mod proof;
 
 pub use crate::asked::Asked;
@@ -138,6 +155,9 @@ pub use crate::spend::{SpendBudget, SpendLedger};
 /// boundary gate bans `anyhow` for, arrived at by a different route.
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError<E, M, C> {
+    #[error("the successful result carried no execution submissions")]
+    MissingExecution,
+
     /// The pinned bundle would not compile this question, or the splitter built a two-source plan
     /// this workspace could not then assemble.
     ///
@@ -268,8 +288,8 @@ pub enum ServiceError<E, M, C> {
 /// The federated path's own wiring, in the four shapes it cannot answer for.
 ///
 /// **Every arm is unreachable through `sutura_semantic::plan::federated_plan`, the one production
-/// splitter, and the provided `FederationCombiner::execute`. Each is typed anyway rather than
-/// assumed away.** A previous revision reached for a `DuplicateLabels` combine failure for the
+/// splitter, and the provided `FederationCombiner::execute` over sources that split a lookup leg
+/// into at least one partition. Each is typed anyway rather than assumed away.** A previous revision reached for a `DuplicateLabels` combine failure for the
 /// first of them - a failure about a leg RESULT, minted from a value that has nothing to do with
 /// one - which is the shape this enum replaces.
 #[derive(Debug, thiserror::Error)]
@@ -285,7 +305,8 @@ pub enum FederationMiswired {
     },
     /// The leg results did not stand for the plan's legs.
     ///
-    /// `FederationCombiner::execute` builds one result per `FederatedPlan::legs` entry, in order.
+    /// `FederationCombiner::execute` builds one result per `FederatedPlan::legs` entry, in order -
+    /// reachable only through a source that split a lookup leg into no partitions.
     #[error("the leg results do not stand for the federated plan's legs")]
     LegsMiswired {
         #[source]
@@ -301,14 +322,17 @@ pub enum FederationMiswired {
         /// `at` for the reason [`Self::LegsCollide`] gives.
         at: sutura_domain::model::SourceName,
     },
-    /// Ranking a combined answer produced a row set whose rows contradict its own columns.
+    /// A combined answer could not be ranked: it has no column at all, or Arrow refused to
+    /// concatenate, compare or take its arrays.
     ///
-    /// `FederatedPlan::rank` re-orders and truncates rows it was handed, so it cannot change a
-    /// width.
-    #[error("the ranked answer is not rectangular")]
+    /// The combine states its column order - every key, then the bucket, then the measure - so
+    /// either is a wiring defect between a combiner and `FederatedPlan::rank`. A narrower answer
+    /// that is not empty is ranked rather than refused; `FederatedPlan::rank` says why that is
+    /// unreachable.
+    #[error("the combined answer could not be ranked")]
     RankedAnswer {
         #[source]
-        cause: sutura_domain::warehouse::MalformedRowSet,
+        cause: sutura_domain::warehouse::UnorderedResult,
     },
 }
 
@@ -489,7 +513,8 @@ where
     // The PLAN is what the port takes now, not a rendered statement: an adapter that executes
     // without generating SQL is a first-class implementation of it. A SQL-speaking adapter renders
     // the plan itself, for its own dialect.
-    let plan = match compiled {
+    let (mut planned, mut stacked) = (None, None);
+    let (max_rows, asked_plan) = match compiled {
         Compiled::Refused { reason } => return Ok(Answered::declined_before_minting(ToolOutcome::Refusal { reason })),
         Compiled::Federated { plan } => {
             return answer_federated(
@@ -519,19 +544,20 @@ where
                 ceilings,
             );
         }
-        Compiled::Planned { plan } => plan,
+        Compiled::Planned { plan } => (plan.max_rows(), Executable::Query(planned.insert(plan))),
+        // Several metrics on one data system are one statement on it, so they take this path too.
+        Compiled::Stacked { plan } => (plan.max_rows(), Executable::Stacked(stacked.insert(plan))),
     };
-    let (Some(warehouse), Some(executed_as)) = (warehouses.get(plan.source()), warehouses.executed_on(plan.source())) else {
+    let source = asked_plan.source();
+    let (Some(warehouse), Some(executed_as)) = (warehouses.get(source), warehouses.executed_on(source)) else {
         return Ok(Answered::declined_before_minting(ToolOutcome::Refusal {
-            reason: RefusalReason::SourceUnavailable {
-                source: plan.source().clone(),
-            },
+            reason: RefusalReason::SourceUnavailable { source: source.clone() },
         }));
     };
     // The set is a LOCAL, and that is load-bearing rather than tidy: it is what the broker is asked
     // about AND what its answer is checked against one line later. Written inline in the `mint` call,
     // as it was, the second use had nothing to compare with and the check below could not exist.
-    let requested = SourceSet::of(plan.source().clone());
+    let requested = SourceSet::of(source.clone());
     // The credential, minted once for every source this answer reads. A refusal comes back in the
     // `Ok` and leaves as one: "this subject has no credential at that source" is a governance
     // outcome, and a broker that could not be reached is an `Err` - see `ServiceError::Broker`.
@@ -557,7 +583,7 @@ where
         Err(reason) => return Ok(Answered::declined_before_minting(ToolOutcome::Refusal { reason })),
     };
     let presented = credentials
-        .presented_for(plan.source())
+        .presented_for(source)
         .map_err(|cause| ServiceError::Credentials { cause })?;
     // **The leg against the posture the adapter was OPENED with, here rather than in each adapter.**
     // Both shipped adapters make this comparison themselves, and a review pointed out what that is
@@ -572,7 +598,7 @@ where
     // keep their own copy of the check - it is their last line before a driver, and an adapter may not
     // assume who called it.
     presented
-        .agrees_with(warehouse.posture(), plan.source())
+        .agrees_with(warehouse.posture(), source)
         .map_err(|cause| ServiceError::Posture { cause })?;
     // Prepared before it is run, WHERE THAT IS CHEAPER THAN RUNNING IT. For an adapter across a
     // network it is: a statement that would be rejected is rejected before any data is read, which
@@ -603,7 +629,7 @@ where
     if deadline.remaining_at(Instant::now()).is_none() {
         return Ok(Answered::refused(&credentials, deadline_exceeded(deadline)));
     }
-    let (asked_plan, bill_to) = (Executable::Query(&plan), credentials.bill_to_for(plan.source()));
+    let bill_to = credentials.bill_to_for(source);
     let preflight = match warehouse
         .dry_run_billed(asked_plan, presented, bill_to, &labels, deadline)
         .map_err(Billed::into_source)
@@ -615,12 +641,10 @@ where
                 return Ok(Answered::refused(&credentials, deadline_exceeded(deadline)));
             }
             if warehouse.source_refused(&cause) {
-                return Ok(Answered::under(
+                return Ok(Answered::refused(
                     &credentials,
-                    ToolOutcome::Refusal {
-                        reason: RefusalReason::SourceRefused {
-                            source: warehouse.source().clone(),
-                        },
+                    RefusalReason::SourceRefused {
+                        source: warehouse.source().clone(),
                     },
                 ));
             }
@@ -678,7 +702,7 @@ where
     // refusal a caller sees must not be line order nobody wrote down. Ask the adapters in a real tree
     // whether a single error could genuinely satisfy both; until one does, the order is pinned here by
     // a both-predicate fake and the comment at `sutura_app::tests`.
-    let rows = match warehouse
+    let mut rows = match warehouse
         .execute_billed(asked_plan, presented, bill_to, &labels, deadline)
         .map_err(Billed::into_source)
     {
@@ -693,24 +717,14 @@ where
                     },
                 ));
             }
-            // The SAME defect one bound further out, and the arm sits here rather than beside the row
-            // cap below because there are no rows to count: the data system declined to hand the
-            // result over at all. A networked endpoint caps a reply by size, and a result INSIDE the
-            // row cap can be over that - a wide result rather than a tall one. It used to leave as
-            // `ServiceError::Warehouse` too, so the caller was told `503` and invited to retry
-            // against a bound that returns the same reply.
-            //
-            // One refusal for both bounds, because *too much data* is one answer to a caller and the
-            // remedy is the same narrowing. `ResultBound` is what keeps that from being a lie about
-            // which bound fired - and the volume arm carries no number, because the bound is the data
-            // system's and this deployment was not told it.
-            if warehouse.result_did_not_fit(&cause) {
+            // Preserve the source stream's known row or materialisation threshold, separately
+            // from final-answer caps. An opaque refusal stays numberless; neither a threshold
+            // nor an estimate tells us the complete rejected result size.
+            if let Some(limit) = warehouse.result_limit(&cause) {
                 return Ok(Answered::under(
                     &credentials,
                     ToolOutcome::Refusal {
-                        reason: RefusalReason::ResultTooLarge {
-                            bound: ResultBound::Volume,
-                        },
+                        reason: RefusalReason::ResultTooLarge { bound: limit.into() },
                     },
                 ));
             }
@@ -729,12 +743,10 @@ where
             // authorization decision that refuses again at the same place. `preflight_was_refused`
             // is the same split asked of the boot path; this predicate is it asked of `execute`.
             if warehouse.source_refused(&cause) {
-                return Ok(Answered::under(
+                return Ok(Answered::refused(
                     &credentials,
-                    ToolOutcome::Refusal {
-                        reason: RefusalReason::SourceRefused {
-                            source: warehouse.source().clone(),
-                        },
+                    RefusalReason::SourceRefused {
+                        source: warehouse.source().clone(),
                     },
                 ));
             }
@@ -746,29 +758,33 @@ where
     // this is the one call that turns it into the rows a caller reads, and it is above every adapter
     // rather than inside each one. The two bounds below count rows and bytes, so they read the
     // decoded set - an Arrow row count would not see the width a caller's cells add up to.
+    if !rows.has_executions() {
+        return Err(ServiceError::MissingExecution);
+    }
+    let executions = rows.take_executions();
     let rows = rows.to_rows().map_err(|cause| ServiceError::Unreadable { cause })?;
     // The row cap, enforced rather than merely requested. The plan asked for one row more than
-    // `plan.max_rows()`, so more than that many coming back means the result was cut short - and a
+    // `max_rows`, so more than that many coming back means the result was cut short - and a
     // truncated result is a wrong total under a certified name, with provenance attached and nothing
     // saying it is partial. Refused, because "this question is too wide to certify" is an answer the
     // caller can act on and a silent partial one is not.
-    if exceeds_row_cap(rows.rows().len(), plan.max_rows()) {
+    if exceeds_row_cap(rows.rows().len(), max_rows) {
         return Ok(Answered::under(
             &credentials,
             ToolOutcome::Refusal {
                 reason: RefusalReason::ResultTooLarge {
-                    bound: ResultBound::Rows { limit: plan.max_rows() },
+                    bound: ResultBound::Rows { limit: max_rows },
                 },
             },
         ));
     }
     // One measurement further out than the row cap, and it is why this check cannot replace that
-    // one: a result inside `plan.max_rows()` can still be wide - `MAX_DIMENSIONS` grouped columns
+    // one: a result inside `max_rows` can still be wide - `MAX_DIMENSIONS` grouped columns
     // of text a data system returns, which no type here bounds the length of - which the row cap
     // cannot see because it counts rows and not the bytes a caller's own cells add up to. Checked
     // here, still inside the closure `sutura_runtime::spawn_carrying_span` already moved onto the
     // blocking pool for `warehouse.execute` above, so this costs no second offload.
-    if let Some(limit_bytes) = exceeds_response_bound(&rows) {
+    if let Some(limit_bytes) = exceeds_response_bound(&rows, &executions) {
         return Ok(Answered::under(
             &credentials,
             ToolOutcome::Refusal {
@@ -787,7 +803,8 @@ where
     // measure occupies in the rows, so the Nth digest certifies the Nth measure column.
     let provenance = pinned
         .provenance_for(definitions.schemas().digest(), executed_as, query.metrics())
-        .map_err(|cause| ServiceError::AnswersDoNotCertify { cause })?;
+        .map_err(|cause| ServiceError::AnswersDoNotCertify { cause })?
+        .with_executions(executions);
     Ok(Answered::under(&credentials, ToolOutcome::Answer { provenance, rows }))
 }
 
@@ -812,7 +829,22 @@ pub(crate) const fn deadline_exceeded(deadline: Deadline) -> RefusalReason {
 // cannot see (`#703` review, finding 1: it compiled clean and the gate printed `ok`). Every item
 // this module needs to expose is re-exported here, so nothing outside this crate loses access.
 mod raw;
-pub use raw::{AnsweredRaw, RunSqlError, RunningRaw, run_sql};
+pub use raw::{AnsweredRaw, RunSqlError, RunSqlScope, RunningRaw, run_sql};
+
+// `telekom/sutura#137` step 3's node-to-node leg - carved out for the same reason `raw` is.
+//
+// **Private, not `pub`**, for `run_sql`'s own reason above: the re-export below is `run_remote_leg`'s
+// one spelling, and a `pub mod remote_leg` would give it a second, ungated one.
+mod remote_leg;
+pub use remote_leg::{RanRemoteLeg, RunningRemoteLeg, run_remote_leg};
+
+// `docs/adr/20261102082308-workers-read-sources.md` Decision 5's reading-worker re-certification -
+// carved out for the same reason `remote_leg` is, and sharing its one refusal rather than copying
+// it (see `remote_leg::leg_not_certified`'s own doc comment).
+//
+// **Private, not `pub`**, for `run_sql`'s own reason above.
+mod reading_worker;
+pub use reading_worker::{read_recertified, recertify_leg};
 
 /// Charges `bytes` against `context`'s own subject, and turns a refusal into the domain's own
 /// `RefusalReason`.

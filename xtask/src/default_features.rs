@@ -27,12 +27,14 @@
 //! resolvable registry and a target directory; the nix sandbox `hygiene` runs in has neither. So it
 //! lives in `just gates`, which is where every gate that shells out to cargo lives.
 //!
-//! **CI runs it as `nix run .#default-features`, inside the one required job.** Before that step
+//! **CI runs it as `nix run .#default-features`, in the `shipped-features` job.** Before that step
 //! existed, what CI had for this lane was the four `cross` link builds for the COMPILE half - and
 //! they are `needs: [ci]`, so a `ci` failure skips them, which is exactly how the branch above
 //! reached review - and nothing at all for the LINT half. An app rather than a check for the reason
-//! the paragraph above gives. `tests::both_lanes_still_invoke_this_gate` is what holds the
-//! wiring, in both venues, by reading the step rather than the file.
+//! the paragraph above gives. The step was in the one required job until #1696 gave it its own; it
+//! gates now because the required `ci-aggregate` holds that job run-or-fail wherever `ci` selects
+//! `rust`. `tests::both_lanes_still_invoke_this_gate` is what holds the wiring, in both venues, by
+//! reading the step rather than the file.
 //!
 //! **The profile is DERIVED from the target directory and not passed as a flag** -
 //! [`crate::warm_start::profile_for`], shared with this lane's other half. Cargo keys artifacts per
@@ -59,8 +61,8 @@
 //!
 //! **That cost is SHARED now, so the figure above will not reproduce alone.** It was taken before
 //! `check-default-feature-tests` existed, and that gate compiles the same narrow configuration -
-//! whichever of the two `ci` steps runs first pays the recompile and the second reuses it. They are
-//! adjacent in `ci.yml` for that reason. Cost the pair, never this step by itself.
+//! whichever of the two `shipped-features` steps runs first pays the recompile and the second reuses
+//! it. They are adjacent in `ci.yml` for that reason. Cost the pair, never this step by itself.
 //!
 //! **The package list is DERIVED and not written here**, which is the single-owner rule: it is every
 //! `package = "..."` inside `nix/shipped.nix`'s `binaries` list, the same declaration
@@ -73,10 +75,16 @@
 //! `sutura-domain/test-fakes` and `sutura-http/fixtures` in each shipped root's normal target
 //! dependencies, for every target declared by the cross list and host mapping. The last one is what
 //! lets `ServableSettings` be the guard rather than a convention: with `fixtures` on, a bare
-//! `Arc<Settings>` builds the state. Its limit is the other two's: it resolves the DEFAULT feature
+//! `Arc<Settings>` builds the state. It rejects `sqlparser` and `datafusion-sql` too, so a default
+//! build keeps having no SQL parser: `Cargo.lock` resolves every feature and lists both whether or
+//! not a build links them. Its limit is the other two's: it resolves the DEFAULT feature
 //! set, not the `--features` list a release passes, so a feature turned on only there is not seen.
 //! Build dependencies, proc-macro hosts and dev dependencies are outside that projection. This is
 //! resolved feature selection, not inspection of emitted code or proof of runtime data disclosure.
+//!
+//! **A third pass compiles the library and binary targets alone**, so a dev-dependency's features
+//! are off: the other two enable them through `--all-targets`, which hid a production call of an
+//! item gated on `test-fakes` whenever the shipped package's tests asked for that feature.
 //!
 //! **What it does NOT do**, stated because a green run invites the wider reading: it compiles the
 //! host's default set only. A feature declared and never compiled by anything is still uncovered here - the
@@ -171,12 +179,21 @@ struct Pass {
     tail: &'static [&'static str],
 }
 
-/// The two passes, and they are two because they see different code.
+/// The three passes, and they are three because they see different code.
 ///
 /// `check` answers *does the default-feature configuration compile*; clippy answers *is it clean under this
 /// workspace's lint set*, which includes the whole `restriction` category and `-D warnings`. A
 /// `doc_markdown` on a `#[cfg(not(feature = ...))]` item is invisible to the first and to every
 /// `--all-features` run, which is the measured case that put both here.
+///
+/// **The third, `check-production`, has no `--all-targets`, and that is its whole difference.** Cargo
+/// turns on a dev-dependency's features only for a target that builds the dev-dependencies, so the
+/// two passes above compile a shipped package with, say, `sutura-domain/test-fakes` on whenever that
+/// package's own tests ask for it. Library and binary targets alone are what ships, and they are the
+/// one place `test-fakes`, `agreement` and `fixtures` are off, so an item gated on one of them that
+/// production code calls is refused here and nowhere else. **The limit:** it covers the shipped
+/// packages and what they reach through their default features. A crate that does not ship, and a
+/// crate reached only through a non-default feature, are not compiled by it.
 const PASSES: &[Pass] = &[
     Pass {
         what: "check",
@@ -187,6 +204,11 @@ const PASSES: &[Pass] = &[
         what: "clippy",
         lead: &["clippy", "--all-targets"],
         tail: &["--", "-D", "warnings"],
+    },
+    Pass {
+        what: "check-production",
+        lead: &["check"],
+        tail: &[],
     },
 ];
 
@@ -467,6 +489,9 @@ fn inspect_features(text: &str, root: &str) -> Result<(), &'static str> {
         if row.package == "sutura-http" && row.features.split(',').any(|feature| feature == "fixtures") {
             return Err("sutura-http/fixtures is enabled in normal target dependencies");
         }
+        if matches!(row.package, "sqlparser" | "datafusion-sql") {
+            return Err("an SQL parser (sqlparser or datafusion-sql) is in the default build's normal target dependencies");
+        }
     }
     if !found_root || !found_domain {
         return Err("Cargo output omitted the selected root or enrolled sutura-domain subject");
@@ -598,6 +623,12 @@ pub(crate) fn run(args: &[String]) -> Verdict {
 }
 
 #[cfg(test)]
+mod parser_tests;
+
+#[cfg(test)]
+mod production_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{PASSES, artifact_targets, feature_row, inspect_features, invocation, shipped_packages};
 
@@ -613,11 +644,11 @@ mod tests {
     /// The workflow the CI lane lives in.
     const WORKFLOW: &str = ".github/workflows/ci.yml";
 
-    /// The job it has to be in, which is the one required context.
-    const JOB: &str = "ci";
+    /// The job it has to be in. `ci-aggregate` holds it run-or-fail, which is what makes it gate.
+    const JOB: &str = "shipped-features";
 
-    /// The condition every rust step in that job is gated on.
-    const CLASSIFIED: &str = "steps.classify.outputs.rust == 'true'";
+    /// The selection that job runs under: the `rust` area, as the step in `ci` read it.
+    const CLASSIFIED: &str = "needs.classify.outputs.rust == 'true'";
 
     #[test]
     fn target_declarations_are_complete_literal_inputs_not_a_host_subset() {
@@ -885,8 +916,8 @@ mod tests {
     fn both_lanes_still_invoke_this_gate() {
         // A gate reachable from neither lane is a module, and this lane's whole history is a check
         // that existed while nothing ran it. Two readers, therefore: the developer's `just gates`
-        // and the required CI job. `check-workflows` holds the other direction, that the app this
-        // names is declared in flake.nix.
+        // and the CI job. `check-workflows` holds the other direction, that the app this names is
+        // declared in flake.nix.
         //
         // NEITHER READER IS `contains` OVER RAW TEXT, which is the point of this test rather than
         // a detail of it. `#     cargo run -q -p xtask -- check-default-features` in the recipe and
@@ -906,19 +937,22 @@ mod tests {
             "`just {RECIPE}` no longer runs {TASK} on a line that is not a comment"
         );
         let workflow = std::fs::read_to_string(root.join(WORKFLOW)).expect("ci.yml");
-        let step = crate::workflows::step::app_step(&workflow, JOB, APP)
+        crate::workflows::step::app_step(&workflow, JOB, APP)
             .unwrap_or_else(|| panic!("a live `nix run .#{APP}` step inside {WORKFLOW}'s `{JOB}` job"));
-        let declared = step.join("\n");
-        // The two ways the step stays in the file and stops being a gate. A job under a NEW name
-        // would be the third and is not reachable from here: which contexts are required is a
-        // branch-ruleset setting no file in this tree states, which is why the step is in `{JOB}`.
+        // The two ways the step stays in the file and stops being a gate, read over the whole job
+        // because a job-level `continue-on-error` reports `success` to `ci-aggregate` as well. The
+        // third, `{JOB}` reaching no required context, is `check-workflows`' to refuse:
+        // `ci-aggregate` must `need` it, and its `SHIP_REQUIRED` input is pinned to `ci`'s own `rust`.
+        let job = crate::workflows::step::job(&workflow, JOB).unwrap_or_default();
+        let live = || job.iter().filter(|line| !line.trim_start().starts_with('#'));
         assert!(
-            !declared.contains("continue-on-error"),
-            "the {APP} step tolerates its own failure, so the CI half reports rather than gates:\n{declared}"
+            !live().any(|line| line.contains("continue-on-error")),
+            "`{JOB}` tolerates a failure, so the CI half reports rather than gates:\n{}",
+            job.join("\n")
         );
         assert!(
-            declared.contains(CLASSIFIED),
-            "the {APP} step is not gated on `{CLASSIFIED}`, which is the condition the rust steps around it use:\n{declared}"
+            live().any(|line| line.starts_with("    if:") && line.contains(CLASSIFIED)),
+            "`{JOB}` is not selected by `{CLASSIFIED}`, the condition the step had in `ci`"
         );
     }
 

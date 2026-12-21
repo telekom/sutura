@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-mcp/src/wire/catalog.rs b/crates/sutura-mcp/src/wire/catalog.rs
+index a7e2a295f..a84046165 100644
+--- a/crates/sutura-mcp/src/wire/catalog.rs
++++ b/crates/sutura-mcp/src/wire/catalog.rs
+@@ -431,7 +431,7 @@ impl CatalogContent {
+             + json_string_cost(&provenance.definition_digest);
+         let fixed_cost = text_fixed_cost + structured_fixed_cost;
+ 
+-        let metric_cost = |content: &MetricContent| json_len(content) + metric_text(content).len() + 2;
++        let metric_cost = |content: &MetricContent| json_len(content) + metric_text(content).len() + 4;
+         let selected_metrics: Vec<MetricContent> = view
+             .metrics()
+             .filter(|m| model.is_none_or(|name| m.model() == name))

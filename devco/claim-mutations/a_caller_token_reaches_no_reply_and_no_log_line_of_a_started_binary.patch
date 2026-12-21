@@ -1,9 +1,9 @@
 diff --git a/crates/sutura-http/src/server.rs b/crates/sutura-http/src/server.rs
-index 4775e4afa..1b0d2fae8 100644
+index 68921560e..675355c60 100644
 --- a/crates/sutura-http/src/server.rs
 +++ b/crates/sutura-http/src/server.rs
-@@ -140,6 +140,12 @@ where
-     SocketAddr: for<'a> axum::extract::connect_info::Connected<axum::serve::IncomingStream<'a, L>>,
+@@ -240,6 +240,12 @@ where
+     L: PeerInfo,
  {
      let graceful = shutdown.clone();
 +    let router = router.layer(axum::middleware::from_fn(
@@ -12,6 +12,6 @@ index 4775e4afa..1b0d2fae8 100644
 +            next.run(request).await
 +        },
 +    ));
-     let serving = axum::serve(
-         listener,
-         // See the module documentation: the limiter has no key without this.
+     let outcome = drain(accept(listener, connected(router), graceful), &shutdown).await;
+     report(outcome)
+ }

@@ -142,6 +142,12 @@ pub(crate) fn load_into_tier(case: &str, loader_source: &str) -> Option<LoadedTi
             posture,
             PostgresDriver::from_host().expect("the tier is up, so a driver is named"),
             conninfo,
+            sutura_exec_datafusion::WorkingSet::of_bytes(
+                sutura_config::WorkingSetCeiling::parse(sutura_config::WorkingSetCeiling::DEFAULT_BYTES, None)
+                    .expect("the default ceiling parses")
+                    .bytes(),
+            )
+            .result_budget(),
         )
         .expect("the default ceiling parses");
         for entry in std::fs::read_dir(&data).expect("the single-player data directory is readable") {
@@ -247,5 +253,8 @@ pub(crate) fn settings(case: &str) -> Option<(String, FixtureLoadGuard)> {
 /// about the DEV TIER and not about `docs/adr/0013`'s tool or this deployment's own settings.
 pub(crate) fn raw_sql_settings(case: &str) -> Option<(String, FixtureLoadGuard)> {
     let (base, guard) = settings(case)?;
-    Some((format!("{base}tools:\n  run_sql:\n    enabled: true\n"), guard))
+    Some((
+        format!("{base}tools:\n  run_sql:\n    enabled: true\n    sources: [\"local\"]\n"),
+        guard,
+    ))
 }

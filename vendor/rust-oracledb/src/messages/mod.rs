@@ -44,11 +44,14 @@ mod marker;
 mod ping;
 mod protocol;
 mod rollback;
+mod session_release;
 
 use crate::client::Client;
 use crate::constants;
 use crate::error::Error;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
+use crate::row_sink::RowSink;
 use crate::write_buffer::WriteBuffer;
 
 pub(crate) trait Message {
@@ -58,13 +61,22 @@ pub(crate) trait Message {
         &mut self,
         client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
     ) -> Result<(), Error>
     where
         Self: Message,
     {
         loop {
-            let message_type = resp.read_u8()?;
-            self.deserialize_ttc_message(client, resp, message_type)?;
+            resp.save_buf_pos(buf);
+            let message_type = buf.read_u8()?;
+            self.deserialize_ttc_message(
+                client,
+                resp,
+                buf,
+                row_sink,
+                message_type,
+            )?;
             if self.is_final_ttc_message_type(client, message_type) {
                 break;
             }
@@ -77,9 +89,10 @@ pub(crate) trait Message {
         &mut self,
         _client: &Client,
         _resp: &mut Response,
+        _buf: &mut ReadBuffer,
+        _row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
-        let feature = "deserializing describe info".to_string();
-        Err(Error::not_implemented(feature))
+        Err(Error::not_implemented("deserializing describe info"))
     }
 
     /// Deserializes a TTC I/O vector message.
@@ -87,9 +100,9 @@ pub(crate) trait Message {
         &mut self,
         _client: &Client,
         _resp: &mut Response,
+        _buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let feature = "deserializing IO vector".to_string();
-        Err(Error::not_implemented(feature))
+        Err(Error::not_implemented("deserializing IO vector"))
     }
 
     /// Deserializes a TTC LOB data message.
@@ -97,9 +110,19 @@ pub(crate) trait Message {
         &mut self,
         _client: &Client,
         _resp: &mut Response,
+        _buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let feature = "deserializing LOB data".to_string();
-        Err(Error::not_implemented(feature))
+        Err(Error::not_implemented("deserializing LOB data"))
+    }
+
+    /// Deserializes a TTC return parameters message.
+    fn deserialize_renegotiate(
+        &mut self,
+        _client: &Client,
+        _resp: &mut Response,
+        _buf: &mut ReadBuffer,
+    ) -> Result<(), Error> {
+        Err(Error::not_implemented("deserializing renegotiation"))
     }
 
     /// Deserializes a TTC return parameters message.
@@ -107,9 +130,9 @@ pub(crate) trait Message {
         &mut self,
         _client: &Client,
         _resp: &mut Response,
+        _buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let feature = "deserializing return parameters".to_string();
-        Err(Error::not_implemented(feature))
+        Err(Error::not_implemented("deserializing return parameters"))
     }
 
     /// Deserializes a TTC row data message.
@@ -117,9 +140,10 @@ pub(crate) trait Message {
         &mut self,
         _client: &Client,
         _resp: &mut Response,
+        _buf: &mut ReadBuffer,
+        _row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
-        let feature = "deserializing row data".to_string();
-        Err(Error::not_implemented(feature))
+        Err(Error::not_implemented("deserializing row data"))
     }
 
     /// Deserializes a TTC row header message.
@@ -127,14 +151,15 @@ pub(crate) trait Message {
         &mut self,
         _client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let _flags = resp.read_u8()?;
-        let _num_requests = resp.read_ub2()?;
-        let _iter_num = resp.read_ub4()?;
-        let _num_iters = resp.read_ub4()?;
-        let _buffer_len = resp.read_ub2()?;
-        resp.read_bit_vector()?;
-        let _rxhrid = resp.read_bytes_with_double_length()?;
+        let _flags = buf.read_u8()?;
+        let _num_requests = buf.read_ub2()?;
+        let _iter_num = buf.read_ub4()?;
+        let _num_iters = buf.read_ub4()?;
+        let _buffer_len = buf.read_ub2()?;
+        resp.read_bit_vector(buf)?;
+        let _rxhrid = buf.read_bytes_with_double_length()?;
         Ok(())
     }
 
@@ -143,6 +168,29 @@ pub(crate) trait Message {
         &mut self,
         client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
+        message_type: u8,
+    ) -> Result<(), Error>
+    where
+        Self: Message,
+    {
+        self.deserialize_ttc_message_common(
+            client,
+            resp,
+            buf,
+            row_sink,
+            message_type,
+        )
+    }
+
+    /// Deserializes one TTC message after its type has already been read.
+    fn deserialize_ttc_message_common(
+        &mut self,
+        client: &Client,
+        resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
         message_type: u8,
     ) -> Result<(), Error>
     where
@@ -150,38 +198,41 @@ pub(crate) trait Message {
     {
         match message_type {
             constants::TTC_MSG_TYPE_BIT_VECTOR => {
-                resp.deserialize_bit_vector()
+                resp.deserialize_bit_vector(buf)
             }
             constants::TTC_MSG_TYPE_DESCRIBE_INFO => {
-                self.deserialize_describe_info(client, resp)
+                self.deserialize_describe_info(client, resp, buf, row_sink)
             }
             constants::TTC_MSG_TYPE_END_OF_RESPONSE => Ok(()),
-            constants::TTC_MSG_TYPE_ERROR => resp.read_error_info(client),
+            constants::TTC_MSG_TYPE_ERROR => resp.read_error_info(buf, client),
             constants::TTC_MSG_TYPE_IO_VECTOR => {
-                self.deserialize_io_vector(client, resp)
+                self.deserialize_io_vector(client, resp, buf)
             }
             constants::TTC_MSG_TYPE_LOB_DATA => {
-                self.deserialize_lob_data(client, resp)
+                self.deserialize_lob_data(client, resp, buf)
             }
             constants::TTC_MSG_TYPE_PARAMETER => {
-                self.deserialize_return_parameters(client, resp)
+                self.deserialize_return_parameters(client, resp, buf)
+            }
+            constants::TTC_MSG_TYPE_RENEGOTIATE => {
+                self.deserialize_renegotiate(client, resp, buf)
             }
             constants::TTC_MSG_TYPE_ROW_DATA => {
-                self.deserialize_row_data(client, resp)
+                self.deserialize_row_data(client, resp, buf, row_sink)
             }
             constants::TTC_MSG_TYPE_ROW_HEADER => {
-                self.deserialize_row_header(client, resp)
+                self.deserialize_row_header(client, resp, buf)
             }
             constants::TTC_MSG_TYPE_SERVER_SIDE_PIGGYBACK => {
-                resp.deserialize_server_side_piggyback()
+                resp.deserialize_server_side_piggyback(buf)
             }
             constants::TTC_MSG_TYPE_FLUSH_OUT_BINDS => {
                 resp.set_flush_out_binds();
                 Ok(())
             }
-            constants::TTC_MSG_TYPE_STATUS => resp.deserialize_status(),
-            constants::TTC_MSG_TYPE_WARNING => resp.deserialize_warning(),
-            _ => Err(resp.unknown_ttc_message_type(message_type)),
+            constants::TTC_MSG_TYPE_STATUS => resp.deserialize_status(buf),
+            constants::TTC_MSG_TYPE_WARNING => resp.deserialize_warning(buf),
+            _ => Err(resp.unknown_ttc_message_type(buf, message_type)),
         }
     }
 
@@ -213,7 +264,9 @@ pub(crate) trait Message {
         client: &Client,
         message_type: u8,
     ) -> bool {
-        if message_type == constants::TTC_MSG_TYPE_FLUSH_OUT_BINDS {
+        if message_type == constants::TTC_MSG_TYPE_FLUSH_OUT_BINDS
+            || message_type == constants::TTC_MSG_TYPE_RENEGOTIATE
+        {
             true
         } else if client.supports_end_of_response() {
             message_type == constants::TTC_MSG_TYPE_END_OF_RESPONSE
@@ -227,10 +280,11 @@ pub(crate) trait Message {
     /// default processing is to check the response for an error.
     fn post_deserialize(
         &mut self,
-        _client: &mut Client,
+        client: &mut Client,
         resp: &mut Response,
+        _row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
-        resp.check_for_error()
+        resp.check_for_error(client)
     }
 
     /// Called just before the message is sent to the database for processing.
@@ -249,7 +303,11 @@ pub(crate) trait Message {
 
     /// Serializes the message to the write buffer. All messages must implement
     /// this method.
-    fn serialize(&self, client: &Client, buf: &mut WriteBuffer);
+    fn serialize(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error>;
 
     /// Serializes the message's extended data to the write buffer. Only
     /// messages which require extended data need to implement this.
@@ -257,11 +315,13 @@ pub(crate) trait Message {
         &self,
         _client: &Client,
         _buf: &mut WriteBuffer,
-    ) {
+    ) -> Result<(), Error> {
+        Ok(())
     }
 }
 
 pub(crate) use auth::AuthMessage;
+pub(crate) use auth::LoginKey;
 pub(crate) use commit::CommitMessage;
 pub(crate) use connect::ConnectMessage;
 pub(crate) use data_types::DataTypesMessage;
@@ -270,9 +330,11 @@ pub(crate) use execute::ExecuteMessage;
 pub(crate) use fast_auth::FastAuthMessage;
 pub(crate) use fetch::FetchMessage;
 pub(crate) use flush_out_binds::FlushOutBindsMessage;
-pub(crate) use lob_op::{LobOp, LobOpMessage};
+pub(crate) use lob_op::LobOp;
+pub(crate) use lob_op::LobOpMessage;
 pub(crate) use logoff::LogoffMessage;
 pub(crate) use marker::MarkerMessage;
 pub(crate) use ping::PingMessage;
 pub(crate) use protocol::ProtocolMessage;
 pub(crate) use rollback::RollbackMessage;
+pub(crate) use session_release::SessionReleaseMessage;

@@ -57,11 +57,10 @@
 
 use polyglot_sql::DialectType;
 use polyglot_sql::builder::{self, Expr, SelectBuilder};
-use polyglot_sql::expressions::{Expression, Ordered, Parameter, ParameterStyle, Placeholder, Raw, Tuple};
+use polyglot_sql::expressions::{Expression, Ordered, Parameter, ParameterStyle, Placeholder, Raw};
 use sutura_domain::model::{Aggregate, ColumnName, Grain, JoinType, Qualification, QualifiedTable, TableName};
 use sutura_domain::plan::{KeyValue, LegPlan, PlanBucket, PlanColumn, PlanJoin, PlanJoinKey, PlanKey, PlanPredicate, QueryPlan};
 use sutura_domain::warehouse::ParamValue;
-use sutura_domain::warehouse::cardinality::{DISTINCT_LABEL, DeclaredKey, ROWS_LABEL};
 
 use crate::GeneratedQuery;
 use crate::dialect::{DateTruncShape, Dialect, PlaceholderStyle};
@@ -117,22 +116,21 @@ pub enum GenerateError {
     #[error("a plan must carry the two bounds of its range, and this one carries no predicate")]
     NoPredicate,
     /// A compound declared key's fan-out probe, for a dialect this crate has no null-safe
-    /// multi-column `DISTINCT` rendering for.
+    /// multi-column count for.
     ///
-    /// **An allowlist (`DuckDb`, `Postgres`, `ClickHouse`), not a denylist.** `Tuple` renders as a
-    /// plain argument list, `DISTINCT a, b`, on every dialect this crate does not special-case -
-    /// which is the tuple `DuckDB` and Postgres read (polyglot 0.12.0's generator rewrites it to
-    /// the null-safe `CASE WHEN a IS NULL THEN NULL … ELSE (a, b) END` for both, `multi_arg_distinct:
-    /// false`) and the shape `ClickHouse`'s own multi-argument `DISTINCT` already treats as one,
-    /// null-safely, without any rewrite. Oracle and `BigQuery` both document `DISTINCT` as taking one
-    /// expression, and `Tuple` there is `DISTINCT a, b` - a plain argument list neither grammar
-    /// means by it, not the tuple this crate intends. **Not reproduced against a live instance of
-    /// either** - stated from each dialect's documented `DISTINCT` syntax, not from an observed
-    /// rejection. Refused here, at generation time, rather than handed to the data system as SQL
-    /// that may be rejected: the boot-time probe for a `many_to_one` relationship declaring more
-    /// than one join key is the only caller, so this is reachable only from a compound key on one
-    /// of these dialects, and a caller cannot narrow a catalog document out of it - an operator
-    /// changes the relationship or the dialect.
+    /// **An allowlist (`DuckDb`, `Postgres`, `ClickHouse` by tuple, Oracle by a grouped subquery),
+    /// not a denylist.** `Tuple` renders as a plain argument list, `DISTINCT a, b`, on every dialect
+    /// this crate does not special-case - which is the tuple `DuckDB` and Postgres read (polyglot
+    /// 0.12.0's generator rewrites it to the null-safe `CASE WHEN a IS NULL THEN NULL … ELSE (a, b)
+    /// END` for both, `multi_arg_distinct: false`) and the shape `ClickHouse`'s own multi-argument
+    /// `DISTINCT` already treats as one, null-safely, without any rewrite. `BigQuery` documents
+    /// `DISTINCT` as taking one expression, and `Tuple` there is `DISTINCT a, b` - a plain argument
+    /// list its grammar does not mean by it, not the tuple this crate intends. **Not reproduced
+    /// against a live instance** - stated from its documented `DISTINCT` syntax, not from an
+    /// observed rejection. Refused here, at generation time, rather than handed to the data system
+    /// as SQL that may be rejected. **No adapter reaches it today:** the one dialect it refuses,
+    /// `BigQuery`, takes the port's default `declared_key` and never calls `generate_key_probe`, so
+    /// only a direct call to this generator sees it.
     #[error("a compound declared-key probe cannot be rendered for {dialect}: it accepts one column inside DISTINCT")]
     CompoundKeyProbeUnsupported { dialect: Dialect },
     /// The rendered statement's bind placeholders do not match its bound parameters.
@@ -173,6 +171,7 @@ pub(crate) const fn dialect_type(dialect: Dialect) -> DialectType {
         Dialect::ClickHouse => DialectType::ClickHouse,
         Dialect::BigQuery => DialectType::BigQuery,
         Dialect::Oracle => DialectType::Oracle,
+        Dialect::Foundry => DialectType::Spark,
     }
 }
 
@@ -487,17 +486,27 @@ fn joined(statement: SelectBuilder, joins: &[PlanJoin], dialect: Dialect) -> Res
 /// `.`, so the split reconstructs exactly the parts that went in; `sutura_domain::model::qualified`
 /// is where that is parsed and where it is argued.
 ///
-/// **No explicit alias is emitted, and that is a declaration rather than an oversight.** A column is
-/// qualified by the table's BARE name - `PlanColumn` holds a `TableName` - and `FROM a.b.c` gives the
-/// reference an implicit alias of `c` in all five targets - Oracle's own documented behaviour rather
-/// than something this workspace has an instance to measure, the same limit every other declaration
-/// about it in this PR states. An explicit `AS "c"` would say so in the
-/// statement instead of relying on that, and it is not reachable through the builder: `left_join`
-/// takes a `&str` and `join_with_kind` is private, so aliasing the joined table would mean
-/// hand-building the AST - which this module's header rules out for a reason. So the implicit alias is
-/// what holds, the live acceptance leg is what measures it on the target where a misquoted identifier
-/// is not a syntax error, and this paragraph is here so the next reader knows it was a choice.
+/// **No explicit alias is emitted, except for a table a projected label shadows and a Foundry
+/// object.** A column is qualified by the table's BARE name - `PlanColumn` holds a `TableName` - and
+/// `FROM a.b.c` gives the reference an implicit alias of `c` in the five targets that render a path -
+/// Oracle's own documented behaviour rather than something this workspace has an instance to
+/// measure. The builder cannot take an alias (`left_join` takes a `&str`, `join_with_kind` is
+/// private), so a table that needs one gets it after the statement is built: from the AST pass in
+/// [`qualify`] for a shadowed table, and from [`named_objects`] for a Foundry object. The live
+/// acceptance leg is what measures the implicit alias on the target where a misquoted identifier is
+/// not a syntax error.
+///
+/// **An object named with dots** (`sutura_domain::model::ObjectPath`) is the one shape that is not a
+/// path, and only Foundry resolves it: here it is named by its local name, and [`named_objects`]
+/// puts the dotted name back as ONE quoted identifier once the statement is built. Every other
+/// dialect refuses it at the comparison below, because no declaration reaches
+/// [`Qualification::Object`].
 fn table_path(table: &QualifiedTable, dialect: Dialect) -> Result<String, GenerateError> {
+    // A dotted object or a resource identifier: its local name here, swapped for the object's own
+    // reference by `named_objects_with`.
+    if dialect == Dialect::Foundry && table.object_reference().is_some() {
+        return Ok(table.name().to_string());
+    }
     let carries = table.qualification();
     let resolves = dialect.qualification();
     if carries > resolves {
@@ -544,9 +553,37 @@ fn ordered_nulls_last(expr: Expr) -> Expr {
 /// `top: { n, by, direction }` - `github.com/telekom/sutura#777`.
 mod top;
 
+/// A Foundry object, named by its dotted name or resource identifier.
+mod objects;
+/// A table a projected label shadows, read through an internal alias.
+mod qualify;
+use objects::{named_objects, named_objects_with};
+
 /// One measure, as one expression - the guard/aggregate rendering.
 mod measure;
-use measure::{Guard, measure_expression, predicate_values, term_expression};
+
+/// One leg, restricted to one hash bucket of its integer keys.
+mod buckets;
+/// One leg, read at one Oracle snapshot.
+mod flashback;
+/// One declared join key's uniqueness probe.
+mod key_probe;
+/// One leg, as one statement.
+mod leg;
+/// One table's reference probe, for a parse-only mode.
+mod object_probe;
+/// One leg, restricted to a range of its root table's pages.
+mod pages;
+/// Several metrics on one data system, as one statement.
+mod stacked;
+pub use buckets::{Bucket, BucketsRefused, InvalidBucket, generate_leg_buckets};
+pub use flashback::{AsOfRefused, InvalidKeyBucket, KeyBucket, Scn, generate_leg_as_of, generate_table_as_of};
+pub use key_probe::generate_key_probe;
+use leg::leg_within;
+use measure::{Guard, binds_by_occurrence, measure_expression, predicate_values, term_expression};
+pub use object_probe::{OBJECT_PROBE_LABEL, generate_object_probe};
+pub use pages::generate_leg_pages;
+pub use stacked::{generate_stacked, generate_stacked_with};
 
 /// The statement, as this dialect writes it.
 ///
@@ -645,23 +682,116 @@ fn assert_placeholder_count(ast: &Expression, dialect: Dialect, params: &[ParamV
     Ok(())
 }
 
-/// Renders a plan as one statement, paired with its parameters.
-pub fn generate(plan: &QueryPlan, dialect: Dialect) -> Result<GeneratedQuery, GenerateError> {
-    let bucket = plan.bucket();
-    let bucket_expr = bucket_expression(bucket, dialect);
+/// A plan's keys then its bucket, each aliased by its label, and the same expressions unaliased.
+struct Head {
+    projection: Vec<Expr>,
+    grouping: Vec<Expr>,
+    bucket: Expr,
+}
 
-    // Dimensions, then the time bucket, then one measure column per metric. A stable order,
-    // because it is the result schema a caller reads by position and a golden pins by text - and
-    // `QueryPlan::result_labels` states the same order for the adapter that builds a schema instead
-    // of a projection (keys, bucket, measures).
+/// Dimensions, then the time bucket, ahead of one measure column per metric.
+///
+/// A stable order, because it is the result schema a caller reads by position and a golden pins by
+/// text - and `QueryPlan::result_labels` states the same order for the adapter that builds a schema
+/// instead of a projection (keys, bucket, measures).
+fn head(plan: &QueryPlan, dialect: Dialect) -> Result<Head, GenerateError> {
+    let bucket = bucket_expression(plan.bucket(), dialect);
     let mut projection = Vec::with_capacity(plan.keys().len().saturating_add(plan.measures().len()).saturating_add(1));
     let mut grouping = Vec::with_capacity(plan.keys().len().saturating_add(1));
     for key in plan.keys() {
         projection.push(aliased(key_expr(key, dialect), key.label())?);
         grouping.push(key_expr(key, dialect));
     }
-    projection.push(aliased(bucket_expr.clone(), bucket.label())?);
-    grouping.push(bucket_expr.clone());
+    projection.push(aliased(bucket.clone(), plan.bucket().label())?);
+    grouping.push(bucket.clone());
+    Ok(Head {
+        projection,
+        grouping,
+        bucket,
+    })
+}
+
+/// `projection` over the plan's table and joins, filtered by its predicates, grouped by `grouping`.
+///
+/// Folded in plan order, which is parameter order: the range bounds, then the caller's. A
+/// single-metric plan's metric filters live here too; a multi-metric plan's are each measure's own
+/// guard (folded into the SELECT) and never reach this clause. Each filter here renders exactly
+/// once, so a dialect that binds by occurrence pushes its value to `emitted` once, in the same
+/// order, right after every guard in `projection` - the SELECT-then-WHERE order the text will have.
+fn grouped(
+    plan: &QueryPlan,
+    dialect: Dialect,
+    projection: Vec<Expr>,
+    grouping: Vec<Expr>,
+    emitted: &mut Vec<ParamValue>,
+) -> Result<SelectBuilder, GenerateError> {
+    let statement = joined(
+        builder::select(projection).from(&table_path(plan.table(), dialect)?),
+        plan.joins(),
+        dialect,
+    )?;
+    let mut clauses = plan.filters().iter().map(|f| predicate(dialect, f.predicate()));
+    let Some(first) = clauses.next() else {
+        // Unreachable: a plan always carries its two range bounds, because a `TimeRange` cannot be
+        // unbounded. Written as a branch rather than an `expect` because a panic here would be
+        // reachable from a catalog file.
+        return Err(GenerateError::NoPredicate);
+    };
+    let where_clause = clauses.fold(first, Expr::and);
+    if binds_by_occurrence(dialect) {
+        emitted.extend(
+            plan.filters()
+                .iter()
+                .flat_map(|f| predicate_values(f.predicate(), plan.params())),
+        );
+    }
+    Ok(statement.where_(where_clause).group_by(grouping))
+}
+
+/// The resource identifier each table a statement names by its local name is rendered as.
+///
+/// For a dialect that resolves objects by identifier - Foundry's Ontology SQL, which resolves an
+/// object type by its RID and not by its API name. Keyed by the table's local name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObjectReferences(std::collections::BTreeMap<TableName, sutura_domain::model::ResourceId>);
+
+impl ObjectReferences {
+    /// No table resolved: each renders as its own reference, or by its name.
+    pub const NONE: Self = Self(std::collections::BTreeMap::new());
+
+    /// Renders the table known locally as `local` as `id`.
+    pub fn insert(&mut self, local: TableName, id: sutura_domain::model::ResourceId) {
+        drop(self.0.insert(local, id));
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The resource identifier the table known locally as `local` is rendered as.
+    #[must_use]
+    pub fn get(&self, local: &TableName) -> Option<&sutura_domain::model::ResourceId> {
+        self.0.get(local)
+    }
+}
+
+/// Renders a plan as one statement, paired with its parameters.
+pub fn generate(plan: &QueryPlan, dialect: Dialect) -> Result<GeneratedQuery, GenerateError> {
+    generate_with(plan, dialect, &ObjectReferences::NONE)
+}
+
+/// [`generate`], each table in `references` rendered as its resource identifier.
+///
+/// # Errors
+///
+/// [`GenerateError`], as [`generate`].
+pub fn generate_with(plan: &QueryPlan, dialect: Dialect, references: &ObjectReferences) -> Result<GeneratedQuery, GenerateError> {
+    let Head {
+        mut projection,
+        grouping,
+        bucket: bucket_expr,
+    } = head(plan, dialect)?;
     // The parameters this statement actually binds, in the order their placeholders will render -
     // built up as the SELECT list and then the `WHERE` are constructed, which is text order. Used
     // verbatim below for `PlaceholderStyle::Question` and `Colon` (Oracle binds a plain statement by
@@ -673,49 +803,33 @@ pub fn generate(plan: &QueryPlan, dialect: Dialect) -> Result<GeneratedQuery, Ge
     let primary = plan.measures().first();
     let primary_guard = Guard::build(dialect, primary.guard(), plan.params());
     let measure_expr = measure_expression(primary.measure(), primary_guard.as_ref(), dialect, &mut emitted);
-    projection.push(aliased(measure_expr.clone(), primary.label())?);
+    // Repeating a guard in the `top` ordering would add placeholders without recording their values.
+    let ranked = (plan.top().is_some() && primary.guard().is_empty()).then(|| measure_expr.clone());
+    projection.push(aliased(measure_expr, primary.label())?);
     for measure in plan.measures().iter().skip(1) {
         let guard = Guard::build(dialect, measure.guard(), plan.params());
         let expr = measure_expression(measure.measure(), guard.as_ref(), dialect, &mut emitted);
         projection.push(aliased(expr, measure.label())?);
     }
-    let statement = joined(
-        builder::select(projection).from(&table_path(plan.table(), dialect)?),
-        plan.joins(),
-        dialect,
-    )?;
-
-    // Folded in plan order, which is parameter order: the range bounds, then the caller's. A
-    // single-metric plan's metric filters live here too; a multi-metric plan's are each measure's
-    // own guard (folded into the SELECT) and never reach this clause. Each filter here renders
-    // exactly once, so its value is pushed to `emitted` once, in the same order, right after every
-    // guard above - matching the SELECT-then-WHERE order the rendered text will have.
-    let mut clauses = plan.filters().iter().map(|f| predicate(dialect, f.predicate()));
-    let Some(first) = clauses.next() else {
-        // Unreachable: a plan always carries its two range bounds, because a `TimeRange` cannot be
-        // unbounded. Written as a branch rather than an `expect` because a panic here would be
-        // reachable from a catalog file.
-        return Err(GenerateError::NoPredicate);
-    };
-    let where_clause = clauses.fold(first, Expr::and);
-    for filter in plan.filters() {
-        emitted.extend(predicate_values(filter.predicate(), plan.params()));
-    }
+    let tiebreak: Vec<Expr> = grouping.iter().cloned().map(ordered_nulls_last).collect();
+    let statement = grouped(plan, dialect, projection, grouping, &mut emitted)?;
 
     // `top` replaces both the ordering and the limit - see `top::ordering` for the tie-break
     // argument - with the caller's own count rather than one past the row cap, since a `top`
     // answer is bounded by construction and there is nothing to detect.
-    let tiebreak: Vec<Expr> = grouping.iter().cloned().map(ordered_nulls_last).collect();
     let (ordering, limit) = match plan.top() {
         Some(requested) => (
-            top::ordering(requested, measure_expr, bucket_expr, tiebreak),
+            top::ordering(
+                requested,
+                ranked.unwrap_or_else(|| builder::col(primary.label())),
+                bucket_expr,
+                tiebreak,
+            ),
             usize::try_from(requested.n().get()).unwrap_or(usize::MAX),
         ),
         None => (tiebreak, usize::try_from(plan.row_limit()).unwrap_or(usize::MAX)),
     };
     let ast = statement
-        .where_(where_clause)
-        .group_by(grouping)
         // Ordered by what it groups by, so two runs of one question return rows in one order.
         // Without it row order is unspecified and a golden over results flaps for reasons that have
         // nothing to do with the change under review. Each ascending, nulls last - `ordered_nulls_last`
@@ -725,7 +839,7 @@ pub fn generate(plan: &QueryPlan, dialect: Dialect) -> Result<GeneratedQuery, Ge
         .build();
     // `Question` and `Colon` both bind a plain statement by occurrence - the oracledb driver's
     // `add_bind` pushes one `BindInfo` per placeholder it sees rather than per distinct name
-    // (`oracledb-26.0.0-beta.4/src/statement/mod.rs:72-86`), and `bind_params.rs:99-104` refuses
+    // (`oracledb-26.0.0-beta.5/src/statement/mod.rs:72-86`), and `bind_params.rs:99-104` refuses
     // when the bound row's length does not match that occurrence count - so a guard embedded more
     // than once needs its value repeated that many times for Oracle exactly as it does for the
     // bare-`?` dialects. `emitted` is exactly that, built alongside the tree above, in text order.
@@ -736,6 +850,12 @@ pub fn generate(plan: &QueryPlan, dialect: Dialect) -> Result<GeneratedQuery, Ge
         PlaceholderStyle::Question | PlaceholderStyle::Colon => emitted,
         PlaceholderStyle::Numbered => plan.params().to_vec(),
     };
+    let ast = named_objects_with(
+        ast,
+        std::iter::once(plan.table()).chain(plan.joins().iter().map(PlanJoin::table)),
+        dialect,
+        references,
+    )?;
     let sql = render(&ast, dialect)?;
     assert_placeholder_count(&ast, dialect, &params)?;
     Ok(GeneratedQuery::new(plan.source().clone(), sql, params))
@@ -783,156 +903,20 @@ pub fn generate(plan: &QueryPlan, dialect: Dialect) -> Result<GeneratedQuery, Ge
 /// a parse check is not an execution - the executed evidence is
 /// `crates/sutura-exec-postgres/tests/conformance.rs`'s leg cell against a provisioned tier.
 pub fn generate_leg(leg: &LegPlan, dialect: Dialect) -> Result<GeneratedQuery, GenerateError> {
-    // Keys first, in leg order, and both grouped by and projected. `LegPlan::result_labels` states
-    // the same order for whatever reads the rows back.
-    let mut projection = Vec::with_capacity(leg.keys().len().saturating_add(1));
-    let mut grouping = Vec::with_capacity(leg.keys().len().saturating_add(1));
-    for key in leg.keys() {
-        projection.push(aliased(key_expr(key, dialect), key.label())?);
-        grouping.push(key_expr(key, dialect));
-    }
-
-    // THE rendering arm. A third leg shape does not compile until it says what it projects.
-    let joins: &[PlanJoin] = match *leg {
-        LegPlan::Fact {
-            ref bucket,
-            ref terms,
-            ref tables,
-            ..
-        } => {
-            let bucket_expr = bucket_expression(bucket, dialect);
-            projection.push(aliased(bucket_expr.clone(), bucket.label())?);
-            grouping.push(bucket_expr);
-            // Zero to four of them. Empty is the distinct-key leg, and it is not a special case
-            // here: the projection is then the key list and the bucket, grouped by itself.
-            for term in terms {
-                // A leg projects bare decomposed terms, never a guarded measure - guards belong to
-                // the whole-answer `generate` path, so `None` keeps this byte-identical.
-                // A leg projects bare decomposed terms, never a guarded measure, so `emitted` is
-                // never read - `generate_leg` keeps `leg.params()` unchanged below.
-                projection.push(aliased(
-                    term_expression(term.term(), None, dialect, &mut Vec::new()),
-                    term.label(),
-                )?);
-            }
-            tables.joins()
-        }
-        // No bucket, no terms. It projects its keys and groups by them, which is the distinct set
-        // of dimension rows surviving its own filters, and joins whatever the chain carried on to
-        // after it crossed onto this system.
-        LegPlan::Lookup { ref table, .. } => table.joins(),
-    };
-
-    let mut statement = joined(
-        builder::select(projection).from(&table_path(leg.table(), dialect)?),
-        joins,
-        dialect,
-    )?;
-
-    // Folded in leg order, which is parameter order, exactly as `generate` folds a plan's.
-    let mut clauses = leg.filters().iter().map(|f| predicate(dialect, f.predicate()));
-    if let Some(first) = clauses.next() {
-        statement = statement.where_(clauses.fold(first, Expr::and));
-    }
-
-    let tiebreak: Vec<Expr> = grouping.iter().cloned().map(ordered_nulls_last).collect();
-    // Ordered by what it groups by, for `generate`'s reason: without it a leg's row order is
-    // unspecified and a golden over it flaps. Each ascending, nulls last, like `generate`.
-    let ast = statement.group_by(grouping).order_by(tiebreak).build();
-
-    let params = leg.params().to_vec();
-    let sql = render(&ast, dialect)?;
-    assert_placeholder_count(&ast, dialect, &params)?;
-    Ok(GeneratedQuery::new(leg.source().clone(), sql, params))
+    leg_within(leg, dialect, None, &ObjectReferences::NONE)
 }
 
-/// Renders one declared join key's uniqueness probe as one statement.
+/// [`generate_leg`], each table in `references` rendered as its resource identifier.
 ///
-/// **Two counts over the target side of a whole key set, and nothing else.** A row count beside
-/// `COUNT(DISTINCT key_1, key_2, …)` is the whole question a `many_to_one` declaration can be
-/// contradicted by, and the pair is equal exactly when the declaration holds over the WHOLE set -
-/// the one shape a compound key can be proved by, because no single column of a compound key need
-/// identify a row on its own. There is no `WHERE`, no `GROUP BY`, no `HAVING` and no `LIMIT`: the
-/// declaration is unconditional, so a probe carrying a filter would answer a narrower question than
-/// the one the join path spends.
+/// # Errors
 ///
-/// **No parameter, and nothing from a question.** A [`DeclaredKey`] is built out of a pinned
-/// bundle's own parsed names, so the statement has nowhere for a caller's value to arrive; the
-/// returned [`GeneratedQuery`] carries an empty parameter list rather than one this could fill.
-///
-/// **No key value is projected**, which is the same decision the answer type makes and for the same
-/// reason: what comes back reaches a boot log, and a duplicated dimension key printed there is
-/// source data copied into a sink nobody scoped for it.
-///
-/// The distinct count is over a TUPLE of the target columns for `DuckDb`, `Postgres` and
-/// `ClickHouse` (the allowlist [`GenerateError::CompoundKeyProbeUnsupported`]'s rustdoc argues
-/// for), and Oracle and `BigQuery` refuse a compound probe by name instead. Only
-/// `sutura-domain`'s own parse-check family measures the rendered tuple text, over the three
-/// allowed dialects; this comment does not claim Oracle or `BigQuery`. The row count stays
-/// `COUNT(col)` for one key, unchanged, so an existing single-pair golden keeps its rendered
-/// text, and for a compound key becomes `COUNT(CASE WHEN a IS NOT NULL AND b IS NOT NULL THEN 1
-/// END)`: a row null in ANY column of the set cannot match on either side of a join, the same
-/// reason a single null key is excluded, so `rows` and `distinct` stay comparable under
-/// `COUNT(DISTINCT …)`'s own per-tuple null exclusion.
-///
-/// Shared with [`generate`] and [`generate_leg`]: [`qualified`], [`aliased`], [`table_path`] and
-/// [`render`], so identifier quoting, column qualification and path depth cannot be one thing here
-/// and another there. The two aliases are `sutura-domain`'s constants rather than this crate's
-/// literals, so the label an adapter reads the count back under is the label the statement asked
-/// for.
-pub fn generate_key_probe(key: &DeclaredKey<'_>, dialect: Dialect) -> Result<GeneratedQuery, GenerateError> {
-    // The path goes in the `FROM` and the qualifier is the table's own NAME, so a two-part or
-    // three-part table still renders a two-part column reference - `qualified` is the one place that
-    // is decided.
-    let over: Vec<Expr> = key
-        .target_columns()
-        .map(|column| qualified(key.table().name(), column))
-        .collect();
-    let first = over.first().ok_or(GenerateError::NoPredicate)?;
-    // A row's key is non-null only when every column of the whole set is non-null - the same
-    // "excluded from both counts" decision the module header states, extended to a compound key:
-    // a row where one column of the pair is null cannot match on either side of any join, so it
-    // is not a key row. One column keeps `COUNT(col)`'s existing shape; a compound key folds the
-    // per-column nullness checks into the `CASE` that `COUNT` then counts non-null results of, so
-    // the two counts stay comparable under `COUNT(DISTINCT …)`'s own null-exclusion.
-    let rows = if over.len() == 1 {
-        builder::count(first.clone())
-    } else {
-        let all_not_null = over
-            .iter()
-            .cloned()
-            .map(Expr::is_not_null)
-            .reduce(Expr::and)
-            .ok_or(GenerateError::NoPredicate)?;
-        let marker = builder::case().when(all_not_null, builder::lit(1)).build();
-        builder::count(marker)
-    };
-    let distinct = if over.len() == 1 {
-        builder::count_distinct(first.clone())
-    } else {
-        // An allowlist, not a denylist: DuckDB and Postgres get polyglot's null-safe
-        // `CASE WHEN a IS NULL THEN NULL … ELSE (a, b) END` rewrite (`multi_arg_distinct: false`
-        // in polyglot 0.12.0's generator), and ClickHouse's own multi-argument `DISTINCT` already
-        // skips a row where any argument is null, natively. Every other dialect this crate renders
-        // a `Tuple` for keeps `DISTINCT` a single-expression form - Oracle's grammar accepts one
-        // argument (`ORA-00909` on more, per Oracle's documented syntax; not reproduced against a
-        // live instance here) and BigQuery's `COUNT(DISTINCT …)` is documented as one expression
-        // too - so a `Tuple` there renders a plain argument list neither dialect means by it.
-        // Refused rather than rendered: see `GenerateError::CompoundKeyProbeUnsupported`.
-        if !matches!(dialect, Dialect::DuckDb | Dialect::Postgres | Dialect::ClickHouse) {
-            return Err(GenerateError::CompoundKeyProbeUnsupported { dialect });
-        }
-        let tuple = Expr(Expression::Tuple(Box::new(Tuple {
-            expressions: over.into_iter().map(|e| e.0).collect(),
-        })));
-        builder::count_distinct(tuple)
-    };
-    let projection = vec![aliased(rows, ROWS_LABEL)?, aliased(distinct, DISTINCT_LABEL)?];
-    let ast = builder::select(projection).from(&table_path(key.table(), dialect)?).build();
-    let params = Vec::new();
-    let sql = render(&ast, dialect)?;
-    assert_placeholder_count(&ast, dialect, &params)?;
-    Ok(GeneratedQuery::new(key.source().clone(), sql, params))
+/// [`GenerateError`], as [`generate_leg`].
+pub fn generate_leg_with(
+    leg: &LegPlan,
+    dialect: Dialect,
+    references: &ObjectReferences,
+) -> Result<GeneratedQuery, GenerateError> {
+    leg_within(leg, dialect, None, references)
 }
 
 /// What this module claims about the dialect layer, measured against the layer itself.

@@ -107,6 +107,9 @@ pub(crate) struct CrossModel<'a> {
     pub(crate) calendar: &'a Model,
     /// The metric's own model's hop to the calendar.
     pub(crate) own_to_calendar: &'a Relationship,
+    /// The calendar listed on the second fact's own source: the first's when both facts share a
+    /// source, another model when the second fact reads another data system.
+    pub(crate) second_calendar: &'a Model,
     /// The second fact's hop to the calendar listed on its own source.
     pub(crate) second_to_calendar: &'a Relationship,
     /// Every relationship out of the second fact - the splitter reads its OWN link into the
@@ -166,6 +169,30 @@ pub(crate) fn resolve<'a>(query: &Query, view: &ScopedView<'a>, row_ceiling: Row
         let found = view
             .metric(name)
             .ok_or_else(|| RefusalReason::MetricUnknown { metric: name.clone() })?;
+        let definitions = view.pinned().definitions();
+        let measure_models = found
+            .measure()
+            .into_iter()
+            .flat_map(|measure| measure.models().into_iter().flatten());
+        let calendar_models = found
+            .shared_calendars()
+            .map(sutura_domain::catalog::SharedCalendars::iter)
+            .into_iter()
+            .flatten();
+        for model_name in std::iter::once(found.model()).chain(measure_models).chain(calendar_models) {
+            if definitions.model(model_name).is_some_and(|model| model.source().is_none()) {
+                if view.model(model_name).is_some() {
+                    return Err(RefusalReason::MetadataOnlyModel {
+                        metric: found.name().clone(),
+                    }
+                    .into());
+                }
+                return Err(RefusalReason::MetricUnknown {
+                    metric: found.name().clone(),
+                }
+                .into());
+            }
+        }
         metrics.push(found);
     }
     // A bound on how many certified columns one answer computes, for the same reason the range and
@@ -253,16 +280,6 @@ pub(crate) fn resolve<'a>(query: &Query, view: &ScopedView<'a>, row_ceiling: Row
         }
         .into());
     }
-    // `top` names no metric to rank by, and the two rendering paths (SQL, the in-process engine)
-    // disagree about which measure column it means once there is more than one - refused here
-    // rather than ranking by whichever measure an adapter happens to read.
-    if query.top().is_some() && query.metrics().len() > 1 {
-        return Err(RefusalReason::MultiMetricTopNotExecutable {
-            metrics: query.metrics().iter().cloned().collect(),
-        }
-        .into());
-    }
-
     let mut seen: BTreeSet<&DimensionName> = BTreeSet::new();
     for name in query.dimensions() {
         if !seen.insert(name) {
@@ -480,11 +497,13 @@ fn cross_model<'a>(metric: &'a Metric, definitions: &'a Definitions) -> Result<O
             })
     };
     let calendar = calendar_of(metric.model())?;
+    let second_calendar = calendar_of(named)?;
     Ok(Some(CrossModel {
         second: model(named)?,
         calendar,
         own_to_calendar: to_calendar(metric.model(), calendar)?,
-        second_to_calendar: to_calendar(named, calendar_of(named)?)?,
+        second_calendar,
+        second_to_calendar: to_calendar(named, second_calendar)?,
         second_relationships: out_of(named).collect(),
     }))
 }
@@ -517,6 +536,12 @@ fn resolve_dimension<'a>(
             .ok_or_else(|| BundleInconsistent::JoinTargetMissing {
                 model: relationship.target_model().clone(),
             })?;
+        if joined.source().is_none() {
+            return Err(RefusalReason::MetadataOnlyModel {
+                metric: metric.name().clone(),
+            }
+            .into());
+        }
         hops.push(ResolvedJoin {
             relationship,
             model: joined,

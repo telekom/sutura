@@ -44,6 +44,9 @@ fn quoted(raw: &str) -> QuotedColumnType {
 #[must_use]
 pub fn every_refusal() -> Vec<RefusalReason> {
     let all = vec![
+        RefusalReason::MetadataOnlyModel {
+            metric: metric("revenue"),
+        },
         RefusalReason::MetricUnknown {
             metric: metric("revenue"),
         },
@@ -59,9 +62,6 @@ pub fn every_refusal() -> Vec<RefusalReason> {
         RefusalReason::QuestionNeedsTooManyLegs { legs: 8, limit: 6 },
         RefusalReason::DuplicateMetricName {
             metric: metric("revenue"),
-        },
-        RefusalReason::MultiMetricTopNotExecutable {
-            metrics: vec![metric("revenue"), metric("margin")],
         },
         RefusalReason::GrainNotSupported {
             metric: metric("revenue"),
@@ -141,10 +141,6 @@ pub fn every_refusal() -> Vec<RefusalReason> {
             metric: metric("revenue_per_customer"),
             model: model("customers"),
         },
-        RefusalReason::CrossModelRatioSpansSources {
-            metric: metric("revenue_per_customer"),
-            model: model("customers"),
-        },
         RefusalReason::CrossModelRatioWithoutSharedDimension {
             metric: metric("revenue_per_customer"),
             model: model("customers"),
@@ -153,6 +149,11 @@ pub fn every_refusal() -> Vec<RefusalReason> {
             metric: metric("revenue_per_customer"),
             model: model("customers"),
         },
+        RefusalReason::RemoteLegNotCertified {
+            source: source("warehouse"),
+        },
+        RefusalReason::WorkersNotReady { wanted: 2, ready: 0 },
+        RefusalReason::NodeLost,
     ];
     for reason in &all {
         // No wildcard: a variant added to the enum does not compile until it is named here.
@@ -162,7 +163,6 @@ pub fn every_refusal() -> Vec<RefusalReason> {
             | RefusalReason::DimensionNotConformed { .. }
             | RefusalReason::QuestionNeedsTooManyLegs { .. }
             | RefusalReason::DuplicateMetricName { .. }
-            | RefusalReason::MultiMetricTopNotExecutable { .. }
             | RefusalReason::GrainNotSupported { .. }
             | RefusalReason::DimensionNotPermitted { .. }
             | RefusalReason::DimensionNotFilterable { .. }
@@ -179,6 +179,7 @@ pub fn every_refusal() -> Vec<RefusalReason> {
             | RefusalReason::FederatedAnswerNotWellFormed { .. }
             | RefusalReason::PlanTablesShareAnIdentifier { .. }
             | RefusalReason::SourceUnavailable { .. }
+            | RefusalReason::MetadataOnlyModel { .. }
             | RefusalReason::SourceRefused { .. }
             | RefusalReason::BillToNotAllowed { .. }
             | RefusalReason::NoBillingProject { .. }
@@ -189,9 +190,11 @@ pub fn every_refusal() -> Vec<RefusalReason> {
             | RefusalReason::BudgetExhausted { .. }
             | RefusalReason::TopOverUncertifiedRows { .. }
             | RefusalReason::CrossModelRatioWithoutSharedCalendar { .. }
-            | RefusalReason::CrossModelRatioSpansSources { .. }
             | RefusalReason::CrossModelRatioWithoutSharedDimension { .. }
-            | RefusalReason::CrossModelRatioLinkAmbiguous { .. } => {}
+            | RefusalReason::CrossModelRatioLinkAmbiguous { .. }
+            | RefusalReason::RemoteLegNotCertified { .. }
+            | RefusalReason::WorkersNotReady { .. }
+            | RefusalReason::NodeLost => {}
         }
     }
     all

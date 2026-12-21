@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-http/src/harness/catalog_search_cause.rs
+--- a/crates/sutura-http/src/routes/v1/search.rs
++++ b/crates/sutura-http/src/routes/v1/search.rs
+@@ -78,7 +78,7 @@
+ fn unanswered(cause: &sutura_app::catalog_search::SearchError) -> crate::problem::Failure {
+     use crate::problem::Failure;
+     use sutura_app::catalog_search::SearchErrorClass;
+-    if !cause.is_invalid_request() {
++    if true {
+         tracing::error!(error = %cause, causes = ?crate::surface::cause_chain(cause), "the catalog search could not answer");
+     }
+     match cause.class() {

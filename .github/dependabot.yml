@@ -12,15 +12,23 @@ updates:
     commit-message:
       # The commit-msg gate requires a conventional subject, including on a bot's commits.
       prefix: "ci"
+    # No default ecosystem label: each one is its own `labeled` event, so a PR opened and labeled in
+    # the same second gets simultaneous `pull_request` runs for one head, and `ci`'s concurrency
+    # group cancels the extras - noise, not a block: the rollup keeps the latest run per context.
+    # Nothing reads `dependencies`/`rust`/`github-actions` (no workflow, xtask rule or automation).
+    labels: []
     groups:
       # Every bump moves its pin, and `check-workflows` refuses a pin `devco/action-inputs` does not
-      # name. One PR a week means one `just refresh-moved-action-pins` run, not one per action.
+      # name. dependabot-action-inputs.yml refreshes that record with trusted base code; its
+      # dedicated App credential is a rollout prerequisite. Input changes still get reviewed.
       github-actions:
         patterns: ["*"]
 
   - package-ecosystem: cargo
     # Both locks, so a bump reaches the fuzz workspace too. `cargo xtask check-lock-coverage`
-    # fails on a Cargo.lock in the tree that no entry here covers.
+    # fails on a Cargo.lock in the tree that no entry here covers. Dependabot resolves the
+    # directories independently. The trusted maintenance workflow reconciles signed lock-only
+    # updates before the ordinary checks run again on the resulting head.
     directories: ["/", "/fuzz"]
     schedule:
       interval: weekly
@@ -28,6 +36,15 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "build"
+    labels: []
+    ignore:
+      # Remove when the MCP service teardown is compatible with the new SDK.
+      - dependency-name: rmcp
+        versions: ["3.14.0"]
+      # Remove when a published arrow-ipc requires flatbuffers 26. sutura-flight's peer-IPC test
+      # passes flatbuffers builders to arrow-ipc, which requires 25.x, so a 26 bump is a type mismatch.
+      - dependency-name: flatbuffers
+        update-types: ["version-update:semver-major"]
     groups:
       # One PR for a patch sweep rather than five. A minor or major bump stays separate,
       # because that is the one worth reading. Groups are first-match ("If a dependency matches
@@ -64,9 +81,8 @@ updates:
         patterns: ["*"]
         group-by: dependency-name
 
-  # The meetup deck's one npm dependency graph. A bump changes `package-lock.json` and so the
-  # `npmDepsHash` in `nix/slides.nix`, which Dependabot cannot write: `nix build .#slides` names
-  # the new hash, and the PR takes it from there.
+  # The deck's npm graph. The trusted-base maintenance workflow refreshes npmDepsHash with
+  # the dedicated App; ordinary CI still decides dependency compatibility and advisories.
   - package-ecosystem: npm
     directory: "/slides/2026-introducing-sutura"
     schedule:
@@ -75,6 +91,7 @@ updates:
     open-pull-requests-limit: 2
     commit-message:
       prefix: "build"
+    labels: []
     groups:
       slides:
         patterns: ["*"]

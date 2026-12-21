@@ -30,6 +30,29 @@ use fixtures::*;
 /// through `super`.
 mod catalog_prose;
 
+/// Whether the catalog route's `model` query parameter narrows and refuses correctly.
+///
+/// Its own file for `catalog_prose`'s reason: the helpers it needs are this module's.
+mod catalog_model;
+
+/// Whether the catalog route's `metric` query parameter narrows and refuses correctly, and that
+/// `model` and `metric` together are refused rather than one silently winning.
+///
+/// Its own file for `catalog_prose`'s reason: the helpers it needs are this module's.
+mod catalog_metric;
+
+/// Whether a REAL `Scope::Granted` caller's catalog view narrows and refuses the same way an
+/// unauthenticated `Scope::Everything` one does, over a model and a metric this audience mapping
+/// restricts.
+///
+/// Its own file for `catalog_prose`'s reason: the helpers it needs are this module's.
+mod catalog_identity;
+
+/// `GET /v1/catalog?names=true` - the four refusals it added and a paged walk past the byte cap.
+///
+/// Its own file for `catalog_prose`'s reason: the helpers it needs are this module's.
+mod catalog_names;
+
 /// Whether the catalog route reads the bundle being served after a refresh swaps it.
 ///
 /// Its own file for `catalog_prose`'s reason: the helpers it needs are this module's, and this one is
@@ -41,6 +64,38 @@ mod catalog_refresh;
 /// A host that will not supply randomness: the question is refused before any job runs.
 #[cfg(test)]
 mod entropy;
+
+/// A catalog search that cannot answer is logged with its cause.
+#[cfg(test)]
+mod catalog_search_log;
+
+/// A failed catalog search logs the cause chain behind it, and a correctable request logs nothing.
+#[cfg(test)]
+mod catalog_search_cause;
+
+/// Two `Sutura-Bill-To` lines are refused.
+#[cfg(test)]
+mod bill_to_repeated;
+
+/// The outer request bound answers gRPC with the status alone.
+#[cfg(test)]
+mod grpc_timeout;
+#[cfg(test)]
+mod grpc_timeout_boundaries;
+
+/// `capability_of` reads a static table and agrees with the `governed` rows it replaced.
+#[cfg(test)]
+mod capability_walk;
+
+/// A `400` detail names an unrecognised key or tag value only when it is identifier-shaped.
+#[cfg(test)]
+mod reflected_keys;
+
+/// `GET /v1/catalog` over a source it must dial: no dial for a malformed query, and a dial is in flight.
+#[cfg(test)]
+mod catalog_admission;
+#[cfg(test)]
+mod catalog_admission_early;
 
 // -------------------------------------------------------------------- health ----
 
@@ -359,6 +414,7 @@ async fn a_broker_that_cannot_be_reached_is_a_503_identity_unavailable() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(body.contains(r#""code":"identity_unavailable""#), "{body}");
+    assert!(body.contains(r#""retry":"later""#), "{body}");
 }
 
 #[tokio::test]
@@ -700,6 +756,12 @@ mod logging_tests;
 
 #[cfg(test)]
 mod token_echo;
+
+// ------------------------------------------------------------- a wrong method is a 405 ----
+
+/// Every governed route under every method it is not governed for.
+#[cfg(test)]
+mod method_not_allowed;
 
 // ---------------------------------------------------------------- run_sql (raw SQL tool) ----
 

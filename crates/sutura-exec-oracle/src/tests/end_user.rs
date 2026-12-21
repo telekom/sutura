@@ -1,5 +1,6 @@
 //! A source that runs each question under the asker's end-user security context, against a fake
-//! listener that completes a password login and closes each session at its first message after it.
+//! listener that completes a password login, answers the two time zone pin statements and closes each
+//! session at the message after them.
 
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -32,6 +33,7 @@ fn issue() -> (rcgen::Certificate, rcgen::KeyPair) {
 }
 
 /// The opener that presents `certificate` on every connection a fake listener accepts.
+#[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
 fn tls_for_each(
     certificate: &rcgen::Certificate,
     key: &rcgen::KeyPair,
@@ -217,60 +219,15 @@ fn an_attaching_source_over_plaintext_is_refused_before_it_dials() {
     );
 }
 
-/// The compose-only Oracle venue, run by `just oracle-acceptance` and the `oracle-tier` CI job.
-#[cfg(feature = "fixtures")]
-mod live {
-    use std::path::Path;
-
-    use sutura_conformance::corpus;
-    use sutura_dev::provisioned;
-    use sutura_domain::identity::{Presented, Secret};
-    use sutura_domain::plan::Executable;
-    use sutura_domain::warehouse::{ResultBudget, Warehouse as _};
-
-    use crate::fixture::FixtureCredential;
-    use crate::{Channel, Dial, OracleError, OracleWarehouse};
-
-    /// **A database that trusts no issuer refuses an attached question rather than answering it as
-    /// the declared user.** The tier's image accepts no OAuth 2.0 issuer - its start-up script fails
-    /// the tier when the `OAUTH2` identity provider type stops being refused - so it offers end-user
-    /// security contexts, checks the attached token against no provider, and refuses the statement
-    /// with `ORA-52600`.
-    #[test]
-    #[ignore = "requires just oracle-acceptance"]
-    fn an_attached_question_is_refused_by_a_database_that_trusts_no_issuer() {
-        let endpoint = provisioned::here(Path::new(env!("CARGO_MANIFEST_DIR")), "oracle")
-            .endpoint()
-            .cloned()
-            .expect("the named acceptance task requires an Oracle endpoint");
-        let fixture = FixtureCredential::from_env().expect("the named task sets the fixture credential");
-        let budget = ResultBudget::of_bytes(core::num::NonZeroUsize::new(1024 * 1024).expect("a mebibyte is positive"));
-        let dial = Dial::new(
-            endpoint.host(),
-            endpoint.port(),
-            "FREEPDB1",
-            Channel::Verified {
-                anchors_pem: fixture.anchors_pem(),
-            },
-        );
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the fixture password's destination is the tier's login"
-        )]
-        let password = fixture.password().expose_secret();
-        let warehouse = OracleWarehouse::attaching(corpus::source(), dial, fixture.user(), password, budget)
-            .expect("the tier offers end-user security contexts");
-        let case = corpus::cases()
-            .into_iter()
-            .find(|case| case.name() == "total-by-region-and-day")
-            .expect("the committed corpus has the region-and-day case");
-        let presented = Presented::SubjectToken {
-            material: Secret::new("not-a-token-any-issuer-signed"),
-        };
-        let refused = warehouse.execute(Executable::Query(case.plan()), &presented, corpus::deadline());
-        assert!(
-            matches!(refused, Err(OracleError::Execute { ref cause }) if cause.to_string().contains("ORA-52600")),
-            "a database with no issuer must refuse the attached context: {refused:?}"
-        );
-    }
+/// **An attaching source over native encryption is refused before it dials.** The channel encrypts
+/// but does not verify the server, and the driver sends an end-user security context only over TLS.
+#[test]
+fn an_attaching_source_over_native_encryption_is_refused_before_it_dials() {
+    let (port, served) = logging_in(Some, true).expect("the fake listener binds");
+    let refused = attach_to(port, Channel::NativeEncryption).map(drop);
+    assert!(matches!(refused, Err(OracleError::EndUserContextNeedsTls)), "{refused:?}");
+    assert!(
+        served.recv_timeout(Duration::from_secs(2)).is_err(),
+        "the listener was dialled"
+    );
 }

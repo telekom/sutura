@@ -36,7 +36,9 @@ use crate::config::Description;
 use crate::constants;
 use crate::error::Error;
 use crate::messages::Message;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
+use crate::row_sink::RowSink;
 use crate::write_buffer::WriteBuffer;
 
 // Global Service Options
@@ -60,6 +62,7 @@ pub struct ConnectMessage<'a> {
     pub protocol_version: u16,
     pub protocol_flags: u32,
     pub accepted: bool,
+    pub native_available: bool,
     pub tls_renegotiation_needed: bool,
     pub redirect_data: Option<String>,
     pub redirect_data_len: u16,
@@ -80,6 +83,7 @@ impl ConnectMessage<'_> {
             protocol_version: 0,
             protocol_flags: 0,
             accepted: false,
+            native_available: false,
             tls_renegotiation_needed: false,
             redirect_data: None,
             redirect_data_len: 0,
@@ -88,24 +92,28 @@ impl ConnectMessage<'_> {
 
     fn process_accept_packet(
         &mut self,
-        resp: &mut Response,
+        buf: &mut ReadBuffer,
+        native_requested: bool,
     ) -> Result<(), Error> {
-        self.protocol_version = resp.read_u16be()?;
+        self.protocol_version = buf.read_u16be()?;
         if self.protocol_version < constants::PROTOCOL_VERSION_12 {
             return Err(Error::server_version_not_supported());
         }
-        resp.advance(12)?;
-        let flags1: u8 = resp.read_u8()?;
-        if flags1 & NSI_NA_REQUIRED != 0 {
+        buf.read_bytes(12)?;
+        let flags1: u8 = buf.read_u8()?;
+        if flags1 & NSI_NA_REQUIRED != 0 && !native_requested {
             return Err(Error::not_implemented(
-                "native network encryption and data integrity".to_string(),
+                "Native Network Encryption and Data Integrity",
             ));
         }
-        resp.advance(9)?;
-        self.sdu = resp.read_u32be()?;
+        let flags2 = buf.read_u8()?;
+        self.native_available =
+            flags1 & 1 != 0 && flags1 & NSI_DISABLE_NA == 0 && flags2 & 8 == 0;
+        buf.read_bytes(8)?;
+        self.sdu = buf.read_u32be()?;
         if self.protocol_version >= constants::PROTOCOL_VERSION_18 {
-            resp.advance(5)?;
-            self.protocol_flags = resp.read_u32be()?;
+            buf.read_bytes(5)?;
+            self.protocol_flags = buf.read_u32be()?;
         }
         self.accepted = true;
         Ok(())
@@ -114,13 +122,13 @@ impl ConnectMessage<'_> {
     /// Processes a refuse packet sent by the listener.
     fn process_refuse_packet(
         &mut self,
-        resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        resp.advance(2)?;
+        buf.read_bytes(2)?;
         let mut error_num: usize = 0;
-        let message_len = resp.read_u16be()? as usize;
+        let message_len = buf.read_u16be()? as usize;
         if message_len > 0 {
-            let message = resp.read_utf8(message_len)?;
+            let message = buf.read_bytes(message_len)?.into_string()?;
             if let Some(start_pos) = message.find("(ERR=")
                 && let Some(end_pos) = message[start_pos..].find(")")
             {
@@ -160,17 +168,22 @@ impl ConnectMessage<'_> {
 impl Message for ConnectMessage<'_> {
     fn deserialize(
         &mut self,
-        _client: &Client,
+        client: &Client,
         resp: &mut Response,
+        buf: &mut ReadBuffer,
+        _row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
         self.accepted = false;
         self.tls_renegotiation_needed = false;
         match resp.get_packet_type() {
             constants::PACKET_TYPE_ACCEPT => {
-                self.process_accept_packet(resp)?;
+                self.process_accept_packet(
+                    buf,
+                    client.config().native_encryption(),
+                )?;
             }
             constants::PACKET_TYPE_REFUSE => {
-                self.process_refuse_packet(resp)?;
+                self.process_refuse_packet(buf)?;
             }
             constants::PACKET_TYPE_RESEND => {
                 self.tls_renegotiation_needed = resp.get_packet_flags()
@@ -178,12 +191,12 @@ impl Message for ConnectMessage<'_> {
                     != 0;
             }
             constants::PACKET_TYPE_REDIRECT => {
-                self.redirect_data_len = resp.read_u16be()?;
+                self.redirect_data_len = buf.read_u16be()?;
             }
             constants::PACKET_TYPE_DATA => {
                 self.redirect_data = Some(
-                    resp.read_utf8(self.redirect_data_len as usize)?
-                        .to_string(),
+                    buf.read_bytes(self.redirect_data_len as usize)?
+                        .into_string()?,
                 );
             }
             packet_type => {
@@ -209,7 +222,11 @@ impl Message for ConnectMessage<'_> {
     }
 
     /// Serializes the message.
-    fn serialize(&self, client: &Client, buf: &mut WriteBuffer) {
+    fn serialize(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         let short_sdu: u16 = {
             if self.sdu > u16::MAX as u32 {
                 u16::MAX
@@ -217,7 +234,12 @@ impl Message for ConnectMessage<'_> {
                 self.sdu.try_into().unwrap()
             }
         };
-        let nsi_flags = NSI_SUPPORT_SECURITY_RENEG | NSI_DISABLE_NA;
+        let nsi_flags = NSI_SUPPORT_SECURITY_RENEG
+            | if client.config().native_encryption() {
+                1
+            } else {
+                NSI_DISABLE_NA
+            };
         buf.write_u16be(constants::PROTOCOL_VERSION_23);
         buf.write_u16be(constants::PROTOCOL_VERSION_MIN);
         buf.write_u16be(GSO_DONT_CARE);
@@ -239,8 +261,9 @@ impl Message for ConnectMessage<'_> {
         buf.write_u32be(0); // connect flags 1
         buf.write_u32be(0); // connect flags 1
         if !self.extended_data_needed() {
-            self.serialize_extended_data(client, buf);
+            self.serialize_extended_data(client, buf)?;
         }
+        Ok(())
     }
 
     /// Serializes the message.
@@ -248,7 +271,8 @@ impl Message for ConnectMessage<'_> {
         &self,
         _client: &Client,
         buf: &mut WriteBuffer,
-    ) {
+    ) -> Result<(), Error> {
         buf.write_bytes(self.connect_data.as_bytes());
+        Ok(())
     }
 }

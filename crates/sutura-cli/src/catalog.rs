@@ -10,30 +10,50 @@
 //! can drift from what the other serves. `sutura mcp` used to open only a directory argument and
 //! ignore `catalogs:`.
 //!
-//! **Since issue #202's HTTP reader, a deployment may declare `catalog.kind: datahub` instead of
-//! `markdown` - never both in one deployment, and the reason is a type-system one rather than a
-//! preference.** `sutura_app::Surface::start_composed` takes `&[C]` for one `C: SemanticCatalog`,
-//! and `SemanticCatalog::KIND` and `capabilities()` are per-TYPE associated items with no `&self` -
-//! so unlike `OpenedSources` (a closed enum over data-system adapters, each reached through the
-//! SAME `Warehouse` trait's instance methods), there is no single Rust type that is faithfully "a
-//! markdown catalog OR a datahub catalog": an enum wrapping both could not answer its own `KIND` or
-//! `capabilities()` without an instance to match on, which the trait's shape does not allow. What
-//! this module does instead is decide, from the declared catalogs' SHARED kind, which of several
-//! monomorphic vectors to open - [`crate::catalog::OpenedCatalogs`] carries that choice and refuses a mix by name
-//! rather than picking one silently.
-//!
-//! **State the limit next to the claim: a heterogeneous catalog set - one deployment serving BOTH a
-//! markdown and a datahub catalog at once - is an architecture decision not taken here.** Wave one
-//! is one catalog kind per deployment; `.agents/skills/sutura/crate-map/SKILL.md` and
-//! `docs/adr/0016` both carry this same sentence, so it is read from one place rather than pieced
-//! together from a mixed-kind refusal's wording.
+//! A deployment may declare catalogs of more than one kind. Each entry's `precedence` (defaulting
+//! per `CatalogKind::default_precedence`) resolves a collision between two contributors defining
+//! the same metric or element: the higher weight's definition is kept, silently - equal weight on
+//! an actual collision is a typed startup refusal naming both sources and the entity
+//! (`sutura_app::assemble::CompositionError::MetricCollision`/`ElementCollision`). Each adapter
+//! retains its own type-level KIND and capability declaration; the mixed path opens every entry
+//! through its single-kind opener and composes the loaded bundles with
+//! [`sutura_app::assemble::assemble_weighted_bounded`] - see
+//! `docs/adr/20261201063930-mixed-catalog-precedence.md`.
 
 use std::path::PathBuf;
 
+#[cfg(feature = "datahub")]
+mod datahub;
+#[cfg(feature = "datahub")]
+use datahub::open_one_datahub_catalog;
+#[cfg(feature = "rdbms")]
+mod descriptions;
+#[cfg(feature = "entropy")]
+mod entropy;
+pub(crate) mod mixed;
+mod raw_sql;
+
+#[cfg(test)]
+use raw_sql::raw_capable;
+#[cfg(feature = "rdbms")]
+mod native;
+#[cfg(feature = "rdbms")]
+mod rdbms;
+#[cfg(feature = "rdbms")]
+use rdbms::open_one_rdbms_catalog;
+
+#[cfg(feature = "rdbms")]
+pub(crate) use mixed::MixedCatalog;
+pub(crate) use mixed::MixedEntry;
+
 use sutura_app::assemble;
+use sutura_app::surface::Surface as _;
 use sutura_catalog_local::LocalCatalog;
+use sutura_domain::catalog::DefinitionsByteBound;
 use sutura_domain::pinned::{PinnedDefinitions, SemanticCatalog};
 use sutura_http::LocalService;
+
+pub(crate) mod foundry;
 
 /// The service either composition root builds over one opened catalog kind.
 ///
@@ -47,6 +67,8 @@ pub(crate) type Started<W, B> = LocalService<W, sutura_runtime::TracingAuditSink
 /// not one generic catalog type the way `OpenedSources` is one generic `Warehouse`.
 #[derive(Debug)]
 pub(crate) enum OpenedCatalogs {
+    #[cfg(feature = "entropy")]
+    Entropy(Vec<sutura_catalog_entropy::catalog::EntropyCatalog>),
     Markdown(Vec<LocalCatalog>),
     #[cfg(feature = "datahub")]
     Datahub(Vec<sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>>),
@@ -63,6 +85,12 @@ pub(crate) enum OpenedCatalogs {
     /// arm's reason: it links an outbound TLS stack.
     #[cfg(feature = "cube")]
     Cube(Vec<sutura_catalog_cube::CubeCatalog<sutura_catalog_cube::http::HttpMetaReader>>),
+    /// EXPERIMENTAL: an `OpenAPI`-described metadata API, behind the default-off `openapi` feature.
+    #[cfg(feature = "openapi")]
+    OpenApi(Vec<crate::openapi::OpenApiSource>),
+    /// EXPERIMENTAL: a Foundry ontology, behind this crate's default-off `foundry` feature.
+    #[cfg(feature = "foundry")]
+    Foundry(Vec<sutura_catalog_foundry::FoundryCatalog<sutura_catalog_foundry::http::HttpOntologyReader>>),
     /// A directory of ODCS v3 data-contract documents - `#973`. `sutura-catalog-datacontract` is an
     /// unconditional dependency of this build (pure directory read, no TLS - the same shape
     /// `sutura-catalog-okf` holds), so `catalog.kind: datacontract` is openable by every build of
@@ -73,7 +101,10 @@ pub(crate) enum OpenedCatalogs {
     /// a Postgres documentation schema, or an Oracle one behind `oracle`, by
     /// [`sutura_catalog_rdbms::AnyDictionaryReader`].
     #[cfg(feature = "rdbms")]
-    Rdbms(Vec<sutura_catalog_rdbms::RdbmsCatalog<sutura_catalog_rdbms::AnyDictionaryReader>>),
+    Rdbms(Vec<native::Rdbms>),
+    /// More than one declared `catalog.kind` - see the module header for how precedence resolves a
+    /// collision between contributors.
+    Mixed(Vec<MixedEntry>),
 }
 
 /// Opens every catalog the settings declare.
@@ -91,19 +122,28 @@ pub(crate) fn open_catalog(
     catalogs: &sutura_config::Catalogs,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<OpenedCatalogs, String> {
+    #[cfg(feature = "rdbms")]
+    if catalogs
+        .each()
+        .any(|entry| entry.rdbms().is_some_and(|rdbms| !rdbms.descriptions_from().is_empty()))
+    {
+        return descriptions::open(catalogs, outbound);
+    }
+    open_catalog_without_descriptions(catalogs, outbound)
+}
+
+fn open_catalog_without_descriptions(
+    catalogs: &sutura_config::Catalogs,
+    outbound: Option<&sutura_tls::Declared>,
+) -> Result<OpenedCatalogs, String> {
     let mut kinds = catalogs.each().map(sutura_config::CatalogSettings::kind);
     // `Catalogs::parse` refuses an empty list, so there is always a first kind - the `ok_or_else`
     // below is unreachable in practice and named rather than `unwrap`, which this workspace denies.
     let first = kinds
         .next()
         .ok_or_else(|| String::from("this catalog declares no entries, which Catalogs::parse should already have refused"))?;
-    if let Some(mixed) = kinds.find(|kind| *kind != first) {
-        return Err(format!(
-            "this deployment declares catalogs of more than one kind ({} and {}) - one build serves \
-             catalogs of one kind today",
-            first.as_str(),
-            mixed.as_str()
-        ));
+    if kinds.any(|kind| kind != first) {
+        return mixed::open_mixed_catalogs(catalogs, outbound);
     }
     match first {
         sutura_config::CatalogKind::Markdown => Ok(OpenedCatalogs::Markdown(
@@ -132,6 +172,28 @@ pub(crate) fn open_catalog(
         // the not-linked refusal `open_openmetadata_catalogs` returns.
         sutura_config::CatalogKind::Openmetadata => open_openmetadata_catalogs(catalogs, outbound),
         sutura_config::CatalogKind::Cube => open_cube_catalogs(catalogs, outbound),
+        #[cfg(feature = "openapi")]
+        sutura_config::CatalogKind::OpenApi => catalogs
+            .each()
+            .map(|settings| crate::openapi::open(settings, outbound))
+            .collect::<Result<Vec<_>, String>>()
+            .map(OpenedCatalogs::OpenApi),
+        #[cfg(not(feature = "openapi"))]
+        sutura_config::CatalogKind::OpenApi => Err(String::from(
+            "catalog.kind: openapi names an EXPERIMENTAL metadata adapter this binary was not built to link - \
+             build sutura-cli with --features openapi, or declare markdown catalogs",
+        )),
+        #[cfg(feature = "entropy")]
+        sutura_config::CatalogKind::Entropy => catalogs
+            .each()
+            .map(|entry| entropy::open(entry, outbound))
+            .collect::<Result<Vec<_>, _>>()
+            .map(OpenedCatalogs::Entropy),
+        #[cfg(not(feature = "entropy"))]
+        sutura_config::CatalogKind::Entropy => Err(String::from(
+            "catalog.kind: entropy requires a binary built with the entropy feature",
+        )),
+        sutura_config::CatalogKind::Foundry => foundry::open_foundry_catalogs(catalogs, outbound),
         // `Rdbms` is openable behind the `rdbms` feature; a build without it gets the not-linked
         // refusal `open_rdbms_catalogs` returns, which names the feature.
         sutura_config::CatalogKind::Rdbms => {
@@ -141,13 +203,16 @@ pub(crate) fn open_catalog(
     }
 }
 
-/// Loads every opened catalog and composes them into one pinned bundle.
+/// Loads every opened catalog and composes them into one pinned bundle, without the search parts.
 ///
-/// **The bundle this returns is the bundle `LocalService` validates**, because `main` hands the
-/// same opened catalogs to `LocalService::start_composed`, which loads them itself - the two
-/// bundles are the same values, which is what "validate what you serve" needs.
+/// **A boot that serves does not call this**: [`load_for_serving`] is the one load `sutura serve`
+/// and `sutura mcp` make, and the bundle it returns is the one [`start_composed`] serves. This
+/// bundle-only load is for the callers that read a catalog and never serve it (a reading worker,
+/// the status report, tests).
 pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, String> {
-    match catalogs {
+    let started = std::time::Instant::now();
+    tracing::info!(phase = "catalog_load", "catalog startup phase started");
+    let result = match catalogs {
         OpenedCatalogs::Markdown(catalogs) => load_each(catalogs),
         #[cfg(feature = "datahub")]
         OpenedCatalogs::Datahub(catalogs) => load_each(catalogs),
@@ -156,39 +221,250 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
         OpenedCatalogs::Openmetadata(catalogs) => load_each(catalogs),
         #[cfg(feature = "cube")]
         OpenedCatalogs::Cube(catalogs) => load_each(catalogs),
+        #[cfg(feature = "openapi")]
+        OpenedCatalogs::OpenApi(catalogs) => load_each(catalogs),
+        #[cfg(feature = "foundry")]
+        OpenedCatalogs::Foundry(catalogs) => load_each(catalogs),
         OpenedCatalogs::DataContract(catalogs) => load_each(catalogs),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(catalogs) => load_each(catalogs),
         #[cfg(feature = "rdbms")]
-        OpenedCatalogs::Rdbms(catalogs) => load_each(catalogs),
+        OpenedCatalogs::Rdbms(catalogs) => load_rdbms_only(catalogs),
+        OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries).map(|(bundle, _per_catalog)| bundle),
+    };
+    tracing::info!(
+        phase = "catalog_load",
+        elapsed_ms = started.elapsed().as_millis(),
+        succeeded = result.is_ok(),
+        "catalog startup phase completed"
+    );
+    result
+}
+
+/// Like [`load`], but for an [`OpenedCatalogs::Mixed`] deployment also returns each entry's own
+/// model count and load status - `github.com/telekom/sutura#2142` follow-up: the issue's scenario
+/// (one empty catalog next to a healthy one of a different kind) is only representable as `Mixed`,
+/// so every other variant's Vec is empty, a documented limit rather than an omission.
+pub(crate) fn load_with_per_catalog_status(catalogs: &OpenedCatalogs) -> mixed::MixedLoadWithStatus {
+    match catalogs {
+        OpenedCatalogs::Mixed(entries) => mixed::load_mixed(entries),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(entries) => {
+            let bound = DefinitionsByteBound::composed(entries.iter().map(SemanticCatalog::definitions_bound));
+            let bundles = load_bundles(entries)?;
+            let statuses = entries
+                .iter()
+                .zip(&bundles)
+                .map(|(entry, bundle)| {
+                    let models = bundle.definitions().models().len();
+                    sutura_domain::pinned::PerCatalogStatus::new(
+                        entry.name().to_string(),
+                        entry.load_status().with_model_count(models),
+                    )
+                })
+                .collect();
+            let bundle = assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))?;
+            Ok((bundle, statuses))
+        }
+        other => load(other).map(|bundle| (bundle, Vec::new())),
     }
 }
 
-/// The single place either composition root turns [`OpenedCatalogs`] into a serving
+/// Loads a single-kind RDBMS deployment, still checking every declared native dictionary
+/// authority against every model in the bundle (same check `load_mixed` applies across kinds).
+#[cfg(feature = "rdbms")]
+fn load_rdbms_only(catalogs: &[native::Rdbms]) -> Result<PinnedDefinitions, String> {
+    let (bundles, bound) = load_rdbms_bundles(catalogs)?;
+    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+}
+
+#[cfg(feature = "rdbms")]
+type RdbmsBundles = (Vec<PinnedDefinitions>, sutura_domain::catalog::DefinitionsByteBound);
+
+#[cfg(feature = "rdbms")]
+fn load_rdbms_bundles(catalogs: &[native::Rdbms]) -> Result<RdbmsBundles, String> {
+    let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
+    let mut bundles = Vec::with_capacity(catalogs.len());
+    let mut allowlists = Vec::new();
+    for catalog in catalogs {
+        let (bundle, allowlist) = catalog.load_with_allowlist().map_err(|cause| flatten(&cause))?;
+        if let Some(allowlist) = allowlist {
+            if allowlists
+                .iter()
+                .any(|known: &sutura_catalog_rdbms::NativeAllowlist| known.source() == allowlist.source())
+            {
+                return Err(format!(
+                    "source {} has more than one native dictionary authority",
+                    allowlist.source()
+                ));
+            }
+            allowlists.push(allowlist);
+        }
+        bundles.push(bundle);
+    }
+    for allowlist in &allowlists {
+        for model in bundles.iter().flat_map(|bundle| bundle.definitions().models().values()) {
+            allowlist.check_model(model).map_err(|cause| flatten(&cause))?;
+        }
+    }
+    Ok((bundles, bound))
+}
+
+#[cfg(feature = "rdbms")]
+pub(crate) fn load_rdbms_with_ownership(catalogs: &[native::Rdbms]) -> mixed::MarkdownSearchLoad {
+    let (bundles, bound) = load_rdbms_bundles(catalogs)?;
+    let (ownership, providers) = mixed::snapshot_providers(&bundles)?;
+    let bundle = assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))?;
+    Ok((bundle, ownership, providers))
+}
+
+/// What every opened catalog's last load dropped, merged - `github.com/telekom/sutura#2138` part
+/// d. The one place that reads [`SemanticCatalog::load_status`] off every vector [`OpenedCatalogs`]
+/// may hold, `load`'s own per-variant dispatch for the status a load leaves behind rather than the
+/// bundle it produces. Cheap and reload-free: each catalog's `load_status` reads back a value its
+/// own last [`SemanticCatalog::load`] already recorded, never dialling out again.
+pub(crate) fn load_status(catalogs: &OpenedCatalogs) -> sutura_domain::pinned::CatalogLoadStatus {
+    fn merged<C>(catalogs: &[C]) -> sutura_domain::pinned::CatalogLoadStatus
+    where
+        C: SemanticCatalog,
+    {
+        let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
+        for catalog in catalogs {
+            status.merge(&catalog.load_status());
+        }
+        status
+    }
+    match catalogs {
+        OpenedCatalogs::Markdown(catalogs) => merged(catalogs),
+        #[cfg(feature = "datahub")]
+        OpenedCatalogs::Datahub(catalogs) => merged(catalogs),
+        OpenedCatalogs::Okf(catalogs) => merged(catalogs),
+        #[cfg(feature = "openmetadata")]
+        OpenedCatalogs::Openmetadata(catalogs) => merged(catalogs),
+        #[cfg(feature = "cube")]
+        OpenedCatalogs::Cube(catalogs) => merged(catalogs),
+        #[cfg(feature = "openapi")]
+        OpenedCatalogs::OpenApi(catalogs) => merged(catalogs),
+        #[cfg(feature = "foundry")]
+        OpenedCatalogs::Foundry(catalogs) => merged(catalogs),
+        OpenedCatalogs::DataContract(catalogs) => merged(catalogs),
+        #[cfg(feature = "entropy")]
+        OpenedCatalogs::Entropy(catalogs) => merged(catalogs),
+        #[cfg(feature = "rdbms")]
+        OpenedCatalogs::Rdbms(catalogs) => merged(catalogs),
+        OpenedCatalogs::Mixed(entries) => {
+            let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
+            for entry in entries {
+                status.merge(&entry.catalog.load_status());
+            }
+            status
+        }
+    }
+}
+
+/// The combiner that runs every stage of a combine on this node.
+pub(crate) fn one_node_combiner() -> Result<sutura_exec_datafusion::DataFusionCombiner, String> {
+    sutura_exec_datafusion::DataFusionCombiner::new().map_err(|cause| format!("{cause}\ncould not build the federation combiner"))
+}
+
+/// Everything one load of the declared catalogs yields, held between the load and the start.
+///
+/// **The bundle that is validated is the bundle that is served.** The composition root reads the
+/// catalogs ONCE with [`load_for_serving`], opens the engines and runs every pre-flight over
+/// `bundle`, then hands the whole value to [`start_composed`], which serves that same bundle. There
+/// is no second read for a catalog edited in between to differ in, so nothing needs to compare the
+/// two.
+pub(crate) struct Loaded {
+    pub(crate) bundle: PinnedDefinitions,
+    per_catalog: Vec<sutura_domain::pinned::PerCatalogStatus>,
+    ownership: sutura_app::catalog_search_identity::SearchOwnership,
+    providers: Vec<sutura_app::catalog_search::SearchProvider>,
+    status: sutura_domain::pinned::CatalogLoadStatus,
+}
+
+/// Reads every opened catalog ONCE, composes them, and keeps what the start needs: the ownership
+/// and search providers, each catalog's own status and the merged load status.
+///
+/// # Errors
+///
+/// Whatever each catalog's `load` refuses, the composition refuses, a mixed deployment's checks
+/// refuse (native dictionary authorities, ownership collisions) - the refusals [`load`] and the
+/// start's old second load made, now made once.
+pub(crate) fn load_for_serving(catalogs: &OpenedCatalogs) -> Result<Loaded, String> {
+    let started = std::time::Instant::now();
+    tracing::info!(phase = "catalog_load", "catalog startup phase started");
+    let result = (|| {
+        macro_rules! single {
+            ($load:expr) => {
+                $load.map(|(bundle, ownership, providers)| (bundle, Vec::new(), ownership, providers))
+            };
+        }
+        let (bundle, per_catalog, ownership, providers) = match catalogs {
+            OpenedCatalogs::Markdown(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "datahub")]
+            OpenedCatalogs::Datahub(entries) => single!(mixed::load_datahub_with_ownership(entries)),
+            OpenedCatalogs::Okf(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "openmetadata")]
+            OpenedCatalogs::Openmetadata(entries) => single!(mixed::load_openmetadata_with_ownership(entries)),
+            #[cfg(feature = "cube")]
+            OpenedCatalogs::Cube(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "openapi")]
+            OpenedCatalogs::OpenApi(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "foundry")]
+            OpenedCatalogs::Foundry(entries) => single!(mixed::load_local_with_ownership(entries)),
+            OpenedCatalogs::DataContract(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "entropy")]
+            OpenedCatalogs::Entropy(entries) => single!(mixed::load_local_with_ownership(entries)),
+            #[cfg(feature = "rdbms")]
+            OpenedCatalogs::Rdbms(entries) => single!(load_rdbms_with_ownership(entries)),
+            OpenedCatalogs::Mixed(entries) => mixed::load_mixed_with_ownership(entries),
+        }?;
+        let status = load_status(catalogs).with_model_count(bundle.definitions().models().len());
+        Ok(Loaded {
+            bundle,
+            per_catalog,
+            ownership,
+            providers,
+            status,
+        })
+    })();
+    tracing::info!(
+        phase = "catalog_load",
+        elapsed_ms = started.elapsed().as_millis(),
+        succeeded = result.is_ok(),
+        "catalog startup phase completed"
+    );
+    result
+}
+
+/// The single place either composition root turns a [`Loaded`] catalog into a serving
 /// [`sutura_http::LocalService`].
 ///
 /// **Moved here so `crate::serve` (whose `started` erases the adapter to `Arc<dyn Surface>`)
-/// and `crate::mcp` (whose transport wants the concrete type over one warehouse) dispatch the
-/// SAME `LocalService::start_composed` match rather than two copies that could diverge.**
-/// `sutura-app` genericises over the catalog type parameter; the adapter `W` and the broker `B`
-/// stay this fn's own generics, because the two roots differ on the broker exactly where serve's
-/// `shared_identity_service` does - a `bigquery` build attaches the principal-presenting broker
-/// and every other shape the static one.
+/// and `crate::mcp` (whose transport wants the concrete type over one warehouse) build the SAME
+/// service rather than two copies that could diverge.** `sutura-app` genericises over the catalog
+/// type parameter; the adapter `W` and the broker `B` stay this fn's own generics, because the two
+/// roots differ on the broker exactly where serve's `shared_identity_service` does - a `bigquery`
+/// build attaches the principal-presenting broker and every other shape the static one.
 ///
-/// The working-set bytes, the spend ledger, the row ceiling and the combiner are read from the
-/// settings here, the same values each root read before, so neither caller names a number the
-/// other could pick differently. The combiner is always the datafusion one this binary links, and
+/// It does NOT read a catalog: it serves the bundle [`load_for_serving`] returned, which is the
+/// bundle the caller opened its engines for.
+///
+/// The working-set bytes, the spend ledger and the row ceiling are read from the settings here, the
+/// same values each root read before, so neither caller names a number the other could pick
+/// differently. The combiner is the caller's, because only `serve` can plan one across nodes, and
 /// the sink is always [`sutura_runtime::TracingAuditSink`] - this process installs no subscriber,
 /// so a record is written onto a dispatcher that discards it until a composition installs one,
 /// the same limit `commands::started` states.
 ///
 /// **It returns the CONCRETE service, not an erased object, and each root decides how far to
 /// erase.** `serve` needs `Arc<dyn Surface>` for the transport; `mcp`'s `serve_stdio` is generic
-/// over a sized `S: Surface` and keeps the concrete type. What is shared - and what cannot drift -
-/// is the `start_composed` match that builds the service from whichever catalog kind was opened.
+/// over a sized `S: Surface` and keeps the concrete type.
 ///
 /// # Errors
 ///
-/// Whatever `LocalService::start_composed` refuses while loading the catalogs a second time and
-/// re-running the anchors.
+/// Whatever the raw-SQL deployment check or `LocalService::start_pinned` refuses while validating
+/// the bundle and re-running the anchors.
 #[expect(
     clippy::type_complexity,
     reason = "the lint fires on this function's two-generic SIGNATURE (W and B, each with its own \
@@ -196,9 +472,10 @@ pub(crate) fn load(catalogs: &OpenedCatalogs) -> Result<PinnedDefinitions, Strin
               does not silence it, and the expectation must still be here for -D warnings to pass"
 )]
 pub(crate) fn start_composed<W, B>(
-    catalogs: &OpenedCatalogs,
+    loaded: Loaded,
     engines: sutura_app::Warehouses<W>,
     broker: B,
+    combiner: sutura_exec_datafusion::DataFusionCombiner,
     settings: &sutura_config::Settings,
 ) -> Result<Started<W, B>, String>
 where
@@ -207,78 +484,55 @@ where
     B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
     B::Error: Send + Sync,
 {
+    raw_sql::check_deployment(&engines, settings)?;
     let working_set_bytes = settings.runtime().working_set().bytes().get() as u64;
     let spend_ledger = sutura_app::SpendLedger::new(
         settings
             .spend_budget()
             .map(|budget| sutura_app::SpendBudget::new(budget.ceiling_bytes(), budget.window())),
     );
-    let combiner = sutura_exec_datafusion::DataFusionCombiner::new()
-        .map_err(|cause| format!("{cause}\ncould not build the federation combiner"))?;
-    let service = match catalogs {
-        OpenedCatalogs::Markdown(catalogs) => LocalService::start_composed(
-            catalogs,
+    let started = std::time::Instant::now();
+    tracing::info!(phase = "catalog_validation", "catalog startup phase started");
+    let Loaded {
+        bundle,
+        per_catalog,
+        ownership,
+        providers,
+        status,
+    } = loaded;
+    let service = (|| {
+        let codec = sutura_app::catalog_search_cursor::CursorCodec::generate().map_err(|cause| flatten(&cause))?;
+        let search =
+            sutura_app::catalog_search::SearchRegistry::new(providers, ownership, String::from(bundle.digest().as_str()), codec);
+        let service = LocalService::start_pinned(
+            bundle,
             engines,
             sutura_runtime::TracingAuditSink::new(),
             broker,
             combiner,
             working_set_bytes,
-        ),
-        #[cfg(feature = "datahub")]
-        OpenedCatalogs::Datahub(catalogs) => LocalService::start_composed(
-            catalogs,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
-        OpenedCatalogs::Okf(catalogs) => LocalService::start_composed(
-            catalogs,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
-        #[cfg(feature = "openmetadata")]
-        OpenedCatalogs::Openmetadata(catalogs) => LocalService::start_composed(
-            catalogs,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
-        #[cfg(feature = "cube")]
-        OpenedCatalogs::Cube(catalogs) => LocalService::start_composed(
-            catalogs,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
-        OpenedCatalogs::DataContract(catalogs) => LocalService::start_composed(
-            catalogs,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
-        #[cfg(feature = "rdbms")]
-        OpenedCatalogs::Rdbms(catalogs) => LocalService::start_composed(
-            catalogs,
-            engines,
-            sutura_runtime::TracingAuditSink::new(),
-            broker,
-            combiner,
-            working_set_bytes,
-        ),
-    }
-    .map(|service| service.with_spend_ledger(spend_ledger).with_ceilings(settings.ceilings()));
-    service.map_err(|cause| flatten(&cause))
+        )
+        .map_err(|cause| flatten(&cause))?;
+        service.set_catalog_status(status);
+        if !per_catalog.is_empty() {
+            mixed::warn_degraded_and_attach_status(&service, per_catalog);
+        }
+        let mut service = service
+            .with_spend_ledger(spend_ledger)
+            .with_ceilings(settings.ceilings())
+            .with_catalog_search(search);
+        if let Some(scope) = raw_sql::scope(settings) {
+            service = service.with_run_sql(scope);
+        }
+        Ok(service)
+    })();
+    tracing::info!(
+        phase = "catalog_validation",
+        elapsed_ms = started.elapsed().as_millis(),
+        succeeded = service.is_ok(),
+        "catalog startup phase completed"
+    );
+    service
 }
 
 /// One kind's worth of catalogs, loaded and composed - the body `load` used to be, generic now
@@ -290,11 +544,29 @@ pub(super) fn load_each<C>(catalogs: &[C]) -> Result<PinnedDefinitions, String>
 where
     C: SemanticCatalog,
 {
-    let bundles = catalogs
+    let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
+    let bundles = load_bundles(catalogs)?;
+    assemble::assemble_bounded(&bundles, bound).map_err(|cause| flatten(&cause))
+}
+
+fn load_bundles<C>(catalogs: &[C]) -> Result<Vec<PinnedDefinitions>, String>
+where
+    C: SemanticCatalog,
+{
+    catalogs
         .iter()
         .map(|catalog| catalog.load().map_err(|cause| flatten(&cause)))
-        .collect::<Result<Vec<_>, String>>()?;
-    assemble::assemble(&bundles).map_err(|cause| flatten(&cause))
+        .collect()
+}
+
+/// Logs the resolved `max_definitions_bytes` bound a catalog opens with - `github.com/telekom/sutura#2071`
+/// asks for this in the load log, since the value is otherwise only visible on a refusal.
+pub(crate) fn log_definitions_bound(settings: &sutura_config::CatalogSettings) {
+    tracing::info!(
+        catalog = %settings.name(),
+        max_definitions_bytes = %settings.max_definitions_bytes(),
+        "catalog definitions bound"
+    );
 }
 
 /// Opens one declared markdown catalog.
@@ -305,11 +577,11 @@ fn open_one_markdown_catalog(settings: &sutura_config::CatalogSettings) -> Resul
             settings.name()
         )
     })?;
-    Ok(LocalCatalog::new(
-        settings.name().clone(),
-        PathBuf::from(dir),
-        settings.version().clone(),
-    ))
+    log_definitions_bound(settings);
+    Ok(
+        LocalCatalog::new(settings.name().clone(), PathBuf::from(dir), settings.version().clone())
+            .with_definitions_bound(settings.max_definitions_bytes()),
+    )
 }
 
 /// Opens one declared `okf` catalog: a directory of Table Schema descriptors, wrapped in
@@ -323,11 +595,11 @@ fn open_one_okf_catalog(settings: &sutura_config::CatalogSettings) -> Result<sut
             settings.name()
         )
     })?;
-    Ok(sutura_catalog_okf::OkfCatalog::new(
-        settings.name().clone(),
-        PathBuf::from(dir),
-        settings.version().clone(),
-    ))
+    log_definitions_bound(settings);
+    Ok(
+        sutura_catalog_okf::OkfCatalog::new(settings.name().clone(), PathBuf::from(dir), settings.version().clone())
+            .with_definitions_bound(settings.max_definitions_bytes()),
+    )
 }
 /// Opens every declared `openmetadata` catalog, behind this crate's `openmetadata` feature.
 #[cfg(feature = "openmetadata")]
@@ -413,12 +685,14 @@ fn open_one_cube_catalog(
     let (reader, rotator) = HttpMetaReader::rotating_agent(bounds, outbound.cloned())
         .map_err(|cause| format!("`security.outbound.transport_anchors` could not be loaded: {cause}"))?;
     crate::rotation::drive_rotation("security.outbound.transport_anchors (cube reader)", rotator);
+    log_definitions_bound(settings);
     Ok(sutura_catalog_cube::CubeCatalog::new(
         settings.name().clone(),
         settings.version().clone(),
         settings.name().clone(),
         HttpMetaReader::rotating(endpoint, token, bounds, reader),
-    ))
+    )
+    .with_definitions_bound(settings.max_definitions_bytes()))
 }
 
 /// Opens every declared `rdbms` catalog at once, behind this crate's `rdbms` feature.
@@ -429,193 +703,6 @@ fn open_rdbms_catalogs(catalogs: &sutura_config::Catalogs) -> Result<OpenedCatal
         .map(open_one_rdbms_catalog)
         .collect::<Result<Vec<_>, String>>()
         .map(OpenedCatalogs::Rdbms)
-}
-
-#[cfg(feature = "rdbms")]
-fn open_one_rdbms_catalog(
-    settings: &sutura_config::CatalogSettings,
-) -> Result<sutura_catalog_rdbms::RdbmsCatalog<sutura_catalog_rdbms::AnyDictionaryReader>, String> {
-    use sutura_catalog_rdbms::AnyDictionaryReader;
-    use sutura_catalog_rdbms::postgres_reader::RowPredicate;
-
-    let rdbms = settings.rdbms().ok_or_else(|| {
-        format!(
-            "`catalogs.{}` is `kind: rdbms` yet carries no rdbms settings, which CatalogSettings::parse should have refused",
-            settings.name()
-        )
-    })?;
-    if rdbms.dictionary_source() == sutura_config::DictionarySource::NativeDictionary {
-        return Err(format!(
-            "`catalogs.{}` declares `dictionary_source: native_dictionary`, but the native dictionary reader is not yet wired - \
-             not supported by this build",
-            settings.name()
-        ));
-    }
-
-    // The documentation schema, defaulting to the reader's own documented default.
-    let documentation_schema = rdbms.dictionary_schema().map_or_else(
-        || String::from(sutura_catalog_rdbms::postgres_reader::DEFAULT_DOCUMENTATION_SCHEMA),
-        |schema| String::from(schema.as_str()),
-    );
-    let environment = String::from(rdbms.environment().as_str());
-
-    let predicate = match rdbms.live_row_predicate() {
-        None => RowPredicate::None,
-        Some(p) => match p.operator() {
-            sutura_config::PredicateOperator::IsNull => RowPredicate::IsNull(String::from(p.column().as_str())),
-            sutura_config::PredicateOperator::IsNotNull => RowPredicate::IsNotNull(String::from(p.column().as_str())),
-            sutura_config::PredicateOperator::Equals => RowPredicate::Equals {
-                column: String::from(p.column().as_str()),
-                value: p
-                    .value()
-                    .map(String::from)
-                    .ok_or_else(|| format!("`catalogs.{}.live_row_predicate` is `equals` with no value, which CatalogSettings::parse should have refused", settings.name()))?,
-            },
-        },
-    };
-
-    // A catalog read has no caller to run as, so its connection is the catalog's OWN, never
-    // borrowed from a `sources:` entry.
-    let reader = match rdbms.connection() {
-        sutura_config::CatalogConnection::Postgres(connection) => {
-            postgres_dictionary_reader(settings, connection, documentation_schema, environment, predicate, rdbms)
-                .map(|reader| AnyDictionaryReader::Postgres(Box::new(reader)))
-        }
-        #[cfg(feature = "oracle")]
-        sutura_config::CatalogConnection::Oracle(connection) => {
-            let password = crate::password_file::read_key(
-                &format!("catalogs.{}.connection.password_file", settings.name()),
-                connection.password_file(),
-            )?;
-            let anchors_pem = crate::oracle::read_anchors(
-                &format!("catalogs.{}.connection.transport_anchors", settings.name()),
-                connection.transport_anchors(),
-            )?;
-            let login = sutura_catalog_rdbms::oracle_reader::OracleLogin::new(
-                String::from(connection.server_name().as_str()),
-                connection.port(),
-                String::from(connection.service_name().as_str()),
-                String::from(connection.user()),
-                password,
-            )
-            .verified(anchors_pem);
-            sutura_catalog_rdbms::oracle_reader::OracleReader::new(
-                login,
-                &documentation_schema,
-                environment,
-                predicate,
-                rdbms.max_dictionary_rows(),
-                rdbms.max_dictionary_bytes(),
-            )
-            .map(|reader| AnyDictionaryReader::Oracle(Box::new(reader)))
-            .map_err(|cause| {
-                format!(
-                    "`catalogs.{}` has an invalid dictionary reader setting: {cause}",
-                    settings.name()
-                )
-            })
-        }
-        #[cfg(not(feature = "oracle"))]
-        sutura_config::CatalogConnection::Oracle(_) => Err(oracle_dictionary_not_linked(settings.name())),
-    }?;
-
-    // The contribution manifest stays under the catalog NAME while the semantic models bind to the
-    // declared `source_alias` - see `RdbmsCatalog::with_source_alias`.
-    let bounds = reader.bounds();
-    Ok(
-        sutura_catalog_rdbms::RdbmsCatalog::new(settings.name().clone(), settings.version().clone(), reader)
-            .with_source_alias(rdbms.source_alias().clone())
-            .with_bounds(bounds),
-    )
-}
-
-/// The Postgres reader over the catalog's own read-only connection and declared transport.
-#[cfg(feature = "rdbms")]
-fn postgres_dictionary_reader(
-    settings: &sutura_config::CatalogSettings,
-    connection: &sutura_config::PostgresCatalogConnection,
-    documentation_schema: String,
-    environment: String,
-    predicate: sutura_catalog_rdbms::postgres_reader::RowPredicate,
-    rdbms: &sutura_config::RdbmsSettings,
-) -> Result<sutura_catalog_rdbms::postgres_reader::PostgresReader, String> {
-    use sutura_adbc_postgres::{Channel, ConnectionTarget, Conninfo, PostgresDriver, UnusableChannel};
-    use sutura_catalog_rdbms::postgres_reader::PostgresReader;
-    use sutura_config::sources::placement::PostgresDial;
-    use sutura_config::sources::transport::{SourceTransport, TrustAnchors};
-
-    let name = settings.name();
-    let (target, port) = match *connection.dial() {
-        PostgresDial::Tcp { ref host, port } => (ConnectionTarget::Host(host.as_str()), port),
-        PostgresDial::UnixSocket { ref directory, port } => (ConnectionTarget::UnixSocket(directory.as_path()), port),
-    };
-    let password = crate::password_file::read_key(
-        &format!("catalogs.{name}.connection.password_file"),
-        connection.password_file(),
-    )?;
-    // The shape `crate::postgres::build` resolves a `sources:` entry's channel in: the transport
-    // layer has already refused plaintext to a remote host.
-    let anchors = |declared: &TrustAnchors| match *declared {
-        TrustAnchors::System => sutura_tls::Anchors::System,
-        TrustAnchors::File(ref path) => sutura_tls::Anchors::Bundle(path.clone()),
-    };
-    let (declared, pair) = match *connection.transport() {
-        SourceTransport::Plaintext => (None, None),
-        SourceTransport::Verified { anchors: ref declared } => (Some(anchors(declared)), None),
-        SourceTransport::Mutual {
-            anchors: ref declared,
-            ref identity,
-        } => (
-            Some(anchors(declared)),
-            Some(sutura_tls::Identity::new(
-                identity.certificate().clone(),
-                identity.key().clone(),
-            )),
-        ),
-    };
-    let channel = match (declared.as_ref(), pair.as_ref()) {
-        (None, _) => Channel::Plaintext,
-        (Some(anchors), None) => Channel::Verified(anchors),
-        (Some(anchors), Some(pair)) => Channel::Mutual(anchors, pair),
-    };
-    // The connector's refusal names `sources.<name>`, its own key space; the catalog's key leads.
-    let conninfo = Conninfo::new(
-        name,
-        target,
-        port,
-        connection.database(),
-        connection.user(),
-        &password,
-        channel,
-    )
-    .map_err(|cause| match cause {
-        UnusableChannel::Material { cause, .. } => format!(
-            "`catalogs.{name}.connection` is declared TLS and its material is not usable: {}",
-            crate::commands::render(&cause)
-        ),
-        other => format!(
-            "`catalogs.{name}.connection` cannot be dialled as declared: {}",
-            crate::commands::render(&other)
-        ),
-    })?;
-    let driver = PostgresDriver::from_host()
-        .map_err(|none| format!("`catalogs.{name}` has no driver to open: {}", crate::commands::render(&none)))?;
-
-    PostgresReader::new(
-        driver,
-        conninfo,
-        documentation_schema,
-        environment,
-        predicate,
-        rdbms.max_dictionary_rows(),
-        rdbms.max_dictionary_bytes(),
-    )
-    .map_err(|cause| {
-        format!(
-            "`catalogs.{}` has an invalid dictionary reader setting: {cause}",
-            settings.name()
-        )
-    })
 }
 
 /// Refuses a declared `rdbms` catalog whose dictionary is an Oracle connection, in a build without
@@ -699,12 +786,14 @@ fn open_one_openmetadata_catalog(
     let reader = HttpSnapshotReader::rotating(endpoint, token, bounds, reader);
     let mut sources = std::collections::BTreeMap::new();
     drop(sources.insert(String::from("warehouse"), settings.name().clone()));
+    log_definitions_bound(settings);
     Ok(sutura_catalog_openmetadata::OpenMetadataCatalog::new(
         settings.name().clone(),
         settings.version().clone(),
         sources,
         reader,
-    ))
+    )
+    .with_definitions_bound(settings.max_definitions_bytes()))
 }
 
 /// Opens one declared `datacontract` catalog: a directory of ODCS v3 contract documents, wrapped in
@@ -720,11 +809,13 @@ fn open_one_data_contract_catalog(
             settings.name()
         )
     })?;
+    log_definitions_bound(settings);
     Ok(sutura_catalog_datacontract::DataContractCatalog::new(
         settings.name().clone(),
         PathBuf::from(dir),
         settings.version().clone(),
-    ))
+    )
+    .with_definitions_bound(settings.max_definitions_bytes()))
 }
 
 /// Opens every declared `datahub` catalog, behind this crate's `datahub` feature.
@@ -775,92 +866,73 @@ fn read_token(settings: &sutura_config::CatalogSettings, kind: &'static str) -> 
     Ok(sutura_domain::identity::Secret::new(raw.trim().to_owned()))
 }
 
-/// Opens one declared `datahub` catalog: the reader, bounded and authenticated, wrapped in
-/// `sutura_catalog_datahub::DataHubCatalog`.
-///
-/// **The source mapping is `catalogs.<name>.platforms`**, each `DataHub` platform to the declared
-/// `sources:` alias serving it (`docs/adr/0016` decision 7 leaves that mapping to the deployment;
-/// `sutura-config` refuses an alias nobody declared). An entry that writes none keeps the single
-/// `bigquery` platform served by the catalog's own name.
-///
-/// **The read bounds are `catalogs.<name>.deadline_seconds`/`max_response_bytes`, each defaulting
-/// to the reader's own recommended constant when absent.** `docs/adr/0016`'s 2026-09-14 revision
-/// asks for a deadline and a response-size cap that are settings with defaults, not constants -
-/// `sutura_catalog_datahub::http::{DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES}` stay
-/// constants IN THE READER (PR1's own decision: the adapter owns the range), and this composition
-/// step is where an absent settings key resolves to them - the same single-owner split
-/// `BytesBilledCeiling::parse` holds for `BigQuery`'s ceiling, read here rather than in
-/// `sutura-config`, which does not depend on this adapter crate and so cannot name its constants.
-///
-/// **The endpoint is parsed here too, for the same single-owner reason.** A review on PR1 found
-/// `HttpAspectReader::new` took a raw `String` and dialled a bearer over plaintext to any host;
-/// PR1's fix is `sutura_catalog_datahub::http::Endpoint::parse` - `https://` for any host, `http://`
-/// only for an IP loopback literal - and `HttpAspectReader::new` now REQUIRES one, so this
-/// composition step cannot skip the parse even by accident: there is no other way to reach the
-/// constructor. `sutura-config` still owns only "was the key written" (`CatalogSettings::endpoint`
-/// stays an unparsed `Option<&str>`, since that crate cannot depend on this adapter's `Endpoint`
-/// type); the adapter's own refusal (`InvalidEndpoint`) surfaces here as the settings-layer error a
-/// deployment sees.
-///
-/// **`outbound` closes the loop from `main`'s ONE boot-time resolution of
-/// `security.outbound.transport_anchors` to the reader's own `ureq` agent** - the same value, cloned,
-/// that the `bigquery` wire folds into its `RootCerts::Specific`. `None` (no declared
-/// `security.outbound`) hands the reader `ureq`'s compiled-in roots, the behaviour before #125;
-/// the reader itself never reads the bundle a second time.
+/// The platform names the server-side `query=` (`#2144`/`#2148`, see `build_dataset_query`'s own
+/// doc comment for what it verifies and what stays client-side-only) must allow-list: every
+/// platform named in `sources` (the resolved `platforms:` map, or the `bigquery` default) plus
+/// every platform named only through `platform_instances:`. A platform reached only the second
+/// way must still narrow the query, or its datasets are fetched unfiltered and relied on to be
+/// excluded client-side instead. Pure and sorted, so it is testable without an `AspectReader`.
 #[cfg(feature = "datahub")]
-fn open_one_datahub_catalog(
-    settings: &sutura_config::CatalogSettings,
-    outbound: Option<&sutura_tls::Declared>,
-) -> Result<sutura_catalog_datahub::DataHubCatalog<sutura_catalog_datahub::http::HttpAspectReader>, String> {
-    use sutura_catalog_datahub::http::{
-        DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, Endpoint, HttpAspectReader, ReadBounds,
-    };
+fn query_platform_names<'settings>(
+    sources: &'settings std::collections::BTreeMap<String, sutura_domain::model::SourceName>,
+    platform_instances: &'settings sutura_config::catalog::PlatformInstances,
+) -> Vec<&'settings str> {
+    use sutura_config::catalog::DataHubPlatform;
 
-    let endpoint_raw = settings.endpoint().ok_or_else(|| {
-        format!(
-            "`catalogs.{}.endpoint` is required for catalog.kind: datahub",
-            settings.name()
-        )
-    })?;
-    let endpoint = Endpoint::parse(endpoint_raw)
-        .map_err(|cause| format!("`catalogs.{}.endpoint` is not a usable endpoint: {cause}", settings.name()))?;
-    let property = settings
-        .metric_property()
-        .ok_or_else(|| {
-            format!(
-                "`catalogs.{}.metric_property` is required for catalog.kind: datahub",
-                settings.name()
-            )
-        })?
-        .to_owned();
-    let token = read_token(settings, "datahub")?;
-    let deadline_seconds = settings.deadline_seconds().unwrap_or(DEFAULT_TIMEOUT_SECONDS);
-    let max_response_bytes = settings.max_response_bytes().unwrap_or(DEFAULT_MAX_RESPONSE_BYTES);
-    let bounds = ReadBounds::parse(deadline_seconds, max_response_bytes).map_err(|cause| {
-        format!(
-            "`catalogs.{}.deadline_seconds`/`max_response_bytes` are not usable read bounds: {cause}",
-            settings.name()
-        )
-    })?;
-    let (reader, rotator) = HttpAspectReader::rotating_agent(bounds, outbound.cloned())
-        .map_err(|cause| format!("`security.outbound.transport_anchors` could not be loaded: {cause}"))?;
-    crate::rotation::drive_rotation("security.outbound.transport_anchors (datahub reader)", rotator);
-    let reader = HttpAspectReader::rotating(endpoint, property, token, bounds, reader);
-    let sources = if settings.platforms().is_empty() {
-        std::collections::BTreeMap::from([(String::from("bigquery"), settings.name().clone())])
-    } else {
-        settings
-            .platforms()
-            .iter()
-            .map(|(platform, source)| (String::from(platform.as_str()), source.clone()))
-            .collect()
-    };
-    Ok(sutura_catalog_datahub::DataHubCatalog::new(
-        settings.name().clone(),
-        settings.version().clone(),
-        sources,
-        reader,
-    ))
+    sources
+        .keys()
+        .map(String::as_str)
+        .chain(platform_instances.keys().map(DataHubPlatform::as_str))
+        .collect::<std::collections::BTreeSet<&str>>()
+        .into_iter()
+        .collect()
+}
+
+/// The server-side `query=` this catalog's settings assemble, pulled out of
+/// `open_one_datahub_catalog` so the wiring from a parsed `CatalogSettings` to the exact built
+/// query is testable offline - `#2148` - the same reason [`query_platform_names`] is its own
+/// function rather than inlined.
+#[cfg(feature = "datahub")]
+fn catalog_dataset_query(
+    settings: &sutura_config::CatalogSettings,
+    platforms: &[&str],
+) -> Result<Option<String>, sutura_catalog_datahub::http::DatasetQueryTooLong> {
+    let environments: Vec<&str> = settings
+        .environments()
+        .iter()
+        .map(sutura_config::catalog::EnvironmentToken::as_str)
+        .collect();
+    let exclude_environments: Vec<&str> = settings
+        .exclude_environments()
+        .iter()
+        .map(sutura_config::catalog::EnvironmentToken::as_str)
+        .collect();
+    let domains: Vec<&str> = settings
+        .domains()
+        .iter()
+        .map(sutura_config::catalog::DomainUrn::as_str)
+        .collect();
+    let exclude_domains: Vec<&str> = settings
+        .exclude_domains()
+        .iter()
+        .map(sutura_config::catalog::DomainUrn::as_str)
+        .collect();
+    let tags: Vec<&str> = settings.tags().iter().map(sutura_config::catalog::TagUrn::as_str).collect();
+    let exclude_tags: Vec<&str> = settings
+        .exclude_tags()
+        .iter()
+        .map(sutura_config::catalog::TagUrn::as_str)
+        .collect();
+    let query = sutura_catalog_datahub::http::build_dataset_query(
+        platforms,
+        &environments,
+        &exclude_environments,
+        &domains,
+        &exclude_domains,
+        &tags,
+        &exclude_tags,
+    )?;
+    sutura_catalog_datahub::http::restrict_dataset_query(query, settings.platform_scope())
 }
 
 /// The catalog adapter's own error and every cause beneath it, on one line each.
@@ -876,75 +948,10 @@ fn flatten(error: &dyn core::error::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::load_each;
-    use sutura_catalog_local::LocalCatalog;
-    use sutura_domain::model::SourceName;
-    use sutura_domain::pinned::DefinitionVersion;
+mod tests;
 
-    /// A scratch directory of this test's own, cleared on the way in - same shape
-    /// `sutura_catalog_local::tests::scratch` uses, since `tempfile` is not a dependency here either.
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("sutura-cli-catalog-{name}-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("a scratch directory is creatable");
-        dir
-    }
+#[cfg(test)]
+mod planned_tests;
 
-    /// `LocalCatalog::capabilities` declares `MetadataCapabilities::everything()` regardless of a
-    /// given directory's content, so a directory holding one model and no relationships composes
-    /// to a `CompositionError::Unfaithful` naming `DefinitionKind::Relationships` - the kind
-    /// `UnfaithfulDeclaration::Unprovided` already carries as a field. Before this fix,
-    /// `cause.to_string()` rendered only `CompositionError::Unfaithful`'s own message, which does not
-    /// interpolate that field, and the kind was reachable only by walking the `#[source]` chain.
-    #[test]
-    fn a_composition_refusal_names_the_kind_it_already_carries() {
-        let root = scratch("unfaithful");
-        std::fs::write(
-            root.join("model.md"),
-            "---\nkind: model\nname: orders\nsource: local\ntable: fct_order\ncolumns: [amount_cents]\n---\n\
-             Orders, one row per order.\n",
-        )
-        .expect("a document is writable");
-        let catalog = LocalCatalog::new(
-            SourceName::parse("test").expect("a test name is a name"),
-            root.clone(),
-            DefinitionVersion::parse("test-1").expect("a test version is a version"),
-        );
-        let message = load_each(&[catalog]).expect_err("one model with no relationships is not everything");
-        drop(std::fs::remove_dir_all(&root));
-        assert!(
-            message.contains("relationships"),
-            "the flattened message should name the undersupplied kind: {message}"
-        );
-    }
-
-    /// A tree's own `kind: declaration` document is held to its content at composition, so a
-    /// hand-written one cannot over-claim (`github.com/telekom/sutura#1278`).
-    #[test]
-    fn a_declaration_document_that_over_claims_does_not_compose() {
-        let root = scratch("over-claims");
-        std::fs::write(
-            root.join("model.md"),
-            "---\nkind: model\nname: orders\nsource: local\ntable: fct_order\ncolumns: [amount_cents]\n---\n\
-             Orders, one row per order.\n",
-        )
-        .expect("a document is writable");
-        std::fs::write(
-            root.join("declaration.md"),
-            "---\nkind: declaration\ndefinitions: [structure, descriptions, relationships]\nknowledge: []\n---\n",
-        )
-        .expect("a document is writable");
-        let catalog = LocalCatalog::new(
-            SourceName::parse("test").expect("a test name is a name"),
-            root.clone(),
-            DefinitionVersion::parse("test-1").expect("a test version is a version"),
-        );
-        let message = load_each(&[catalog]).expect_err("a tree declaring relationships it lacks does not compose");
-        drop(std::fs::remove_dir_all(&root));
-        assert!(
-            message.contains("declares relationships, and the bundle carries none"),
-            "the refusal should name the over-claimed kind: {message}"
-        );
-    }
-}
+#[cfg(test)]
+mod bound_tests;

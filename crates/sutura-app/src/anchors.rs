@@ -87,7 +87,7 @@ where
         }
         // An anchor is asked with no dimensions and one metric, so it can only ever be one source and
         // one arm. Reaching this arm is a defect here rather than anything about the data.
-        Compiled::Federated { .. } | Compiled::DrillAcross { .. } => {
+        Compiled::Federated { .. } | Compiled::DrillAcross { .. } | Compiled::Stacked { .. } => {
             return not_executed(NotExecutedReason::ResolvedToTwoSources);
         }
         Compiled::Planned { plan } => plan,
@@ -142,7 +142,7 @@ where
             return not_executed(NotExecutedReason::Failed { message, chain });
         }
     };
-    match measure_of(rows.verified_at_boot(), metric) {
+    match measure_of(rows.verified_at_boot(), definition.answer_label()) {
         Ok(actual) if actual == anchor.value() => AnchorCheck::Matched,
         Ok(actual) => AnchorCheck::Mismatch {
             expected: String::from(anchor.value()),
@@ -152,7 +152,8 @@ where
     }
 }
 
-/// The measure column of a single-row anchor result.
+/// The measure column of a single-row anchor result, read under `label`, the metric's effective
+/// label that the plan projected it as.
 ///
 /// Insists on exactly one row. An anchor range that covers two periods at the metric's coarsest
 /// grain comes back as two rows, and reading the first would compare a certified total against one
@@ -162,11 +163,10 @@ where
 /// declared here. They are all about the shape of a [`RowSet`], which is a domain type, and one
 /// enum whose variants match the branches of the check is what lets the report be read without a
 /// translation step in the middle that could lose one.
-fn measure_of(rows: &RowSet, metric: &MetricName) -> Result<String, NotExecutedReason> {
+fn measure_of(rows: &RowSet, label: &str) -> Result<String, NotExecutedReason> {
     if rows.rows().len() != 1 {
         return Err(NotExecutedReason::NotOneNumber { rows: rows.rows().len() });
     }
-    let label = metric.as_str();
     let index = rows.column_index(label).ok_or_else(|| NotExecutedReason::NoMeasureColumn {
         label: String::from(label),
     })?;
@@ -184,7 +184,7 @@ pub fn sources(pinned: &PinnedDefinitions) -> Vec<&SourceName> {
         .definitions()
         .models()
         .values()
-        .map(sutura_domain::catalog::Model::source)
+        .filter_map(sutura_domain::catalog::Model::source)
         .collect();
     out.sort_unstable();
     out.dedup();
@@ -204,7 +204,7 @@ pub fn sources(pinned: &PinnedDefinitions) -> Vec<&SourceName> {
 pub fn source_of<'bundle>(pinned: &'bundle PinnedDefinitions, metric: &MetricName) -> Option<&'bundle SourceName> {
     let definitions = pinned.definitions();
     let model = definitions.metric(metric)?.model();
-    Some(definitions.model(model)?.source())
+    definitions.model(model)?.source()
 }
 
 /// The grains a metric declares, coarsest first.

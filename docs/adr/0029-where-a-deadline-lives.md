@@ -201,9 +201,8 @@ in the audit record's leg entries and not in the caller's sentence.
 `DataFusion` plan over batches already in memory now - `sutura_domain::plan::FederationCombiner`,
 implemented in `sutura-exec-datafusion` - bounded by the working-set ceiling and not by time. The
 last thing the deadline bounds is the last leg; a combine that outruns the reply margin surfaces as
-the transport's `408`. Stated rather than closed: the port's signature carries no `Deadline`, so
-there is nowhere for a caller to hand one over, and the combiner's own `block_on` has no timeout
-around it. **Closing it is the same change the adapters' own deadlines were** - a
+the transport's `408`. Stated rather than closed: the port's signature carried no `Deadline`, so
+there was nowhere for a caller to hand one over (the eighth amendment gives it one). **Closing it is the same change the adapters' own deadlines were** - a
 `tokio::time::timeout` around the combine, which the engine's `Warehouse::execute` already does for a
 leg - and it is not made here.
 
@@ -381,3 +380,66 @@ and a long statement placed before a raw string's last,
 `a_raw_statement_whose_budget_is_already_spent_is_refused_by_name`. The pinned driver's `execute`
 returns only once a statement has finished, even one whose first rows are ready at once, so the
 stop is always an `execute` or prepare failure and never one of the stream it hands back.
+
+## Seventh amendment, 2026-11-25: a raw policy-search leg gets a second, narrower margin
+
+`docs/raw-text-search.md`'s named refusal (`policy_search_needs_narrowing`) races the same `408`
+backstop this record's Decision 2 already names, and loses it worse than an ordinary leg: a
+policy-column read also pays for local masking and this leg's own classification of the adapter's
+failure AFTER the port call returns, both inside the one-second `REPLY_MARGIN` that margin was
+sized for an adapter's teardown alone. `sutura_app::raw::POLICY_LEG_TEARDOWN_MARGIN` (two seconds,
+`crates/sutura-app/src/raw.rs`) is carved out of such a leg's own `Deadline` on top of the
+`REPLY_MARGIN` already subtracted from the request timeout - narrower than the leg's
+`remaining_at`, never wider, and only for a leg this request classifies as a policy-column read.
+An unread or non-policy leg keeps the budget Decision 1 already describes, unnarrowed.
+
+**Only when the narrowed budget is itself still usable.** Subtracting a fixed margin from a small
+remaining budget can leave a near-zero or negative one; a deployment configuring a low
+`server.request_timeout_seconds` reaches a policy leg with little more than the margin left on
+every such read. Refusing there before the data system is ever asked is worse than the race this
+margin exists to narrow, so the leg narrows only when
+`remaining.saturating_sub(POLICY_LEG_TEARDOWN_MARGIN) >= POLICY_LEG_MIN_BUDGET` - a second,
+SMALLER floor (one second, `crates/sutura-app/src/raw.rs`), not the margin again. The first version
+of this amendment checked the floor against the margin itself; an HTTP-level regression cell at a
+`request_timeout_seconds` of 5s caught that it narrowed too rarely to matter at a realistic low
+timeout, never reaching the `422` ahead of the transport's own `408`. Below `POLICY_LEG_MIN_BUDGET`
+the leg keeps the full, unnarrowed remaining budget instead - the behaviour before this margin
+existed, which still risks losing the race this amendment opens.
+
+**What this does not close.** There is no tokio-level abort tied to this margin, the same limit
+Decision 1's table already states per adapter: an adapter that ignores the deadline it is handed
+can still run past it and lose the race to the transport's generic `408`, exactly as before this
+margin existed, only later. The margin narrows the window; it does not add an interrupt. Held by
+`crates/sutura-app/src/raw/policy_search.rs`'s
+`a_policy_leg_is_narrowed_by_the_full_margin_when_the_remaining_budget_affords_it`,
+`a_policy_leg_keeps_the_full_budget_when_narrowing_would_leave_too_little`,
+`a_policy_leg_in_the_low_timeout_band_narrows_once_the_floor_still_allows_it` and
+`a_policy_leg_below_the_floor_keeps_the_full_budget_rather_than_a_too_thin_one`, which read the
+`Deadline` the port was handed rather than timing anything, plus
+`crates/sutura-http/src/harness/run_sql.rs`'s
+`a_policy_search_leg_past_its_deadline_reaches_the_caller_by_name_ahead_of_the_408`, proving the
+named refusal is what a caller sees ahead of the transport's `408` under a slow adapter over the
+real transport.
+
+## Eighth amendment, 2026-12-16: the combiner port carries the deadline
+
+`FederationCombiner::{combine, execute}` and `DrillAcrossCombiner::{merge, execute_across}` take the
+request's `Deadline` by value, and `sutura_app::federated` hands them the same one every leg ran
+under. The only implementor, `sutura-exec-datafusion`, uses it where the combine waits: physical
+planning and the completion barrier of a combine across nodes run to what is left of it, in place of
+a fixed cap of the operation's own that could refuse a correct answer the caller still had time for
+or outlive the request.
+
+Running out is `RefusalReason::DeadlineExceeded` naming the request budget, through the port
+predicate `FederationCombiner::deadline_exceeded`: a deadline already spent when the combine
+starts (with `distributed` built), one that runs out during planning, and an engine or stream failure seen once it is spent,
+because the barrier's own timeout reaches the stream as an engine error.
+
+**What this does not close.** A combine on one node is still bounded by memory and not by time, and
+a native worker read already running can outlive the deadline. An engine failure is read against the
+clock after it arrives, so one that arrives first for another reason keeps that reason. The barrier
+keeps one cap of its own, `STALLED` (30 s of silence while it waits for a native read that outlived
+its stream), which can refuse a correct answer the caller had time for. The predicate defaults to
+`false`: an implementor that waits and keeps the default answers a spent deadline as an internal
+failure. Held by `receipts/tests.rs`, `combine/tests/refusals.rs`,
+`combine/tests/across/served_split/stalled.rs` and `federated/tests/combine_deadline_test.rs`.

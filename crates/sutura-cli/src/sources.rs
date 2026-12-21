@@ -66,7 +66,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sutura_domain::model::{SourceName, TableName};
+use sutura_domain::model::{ModelTable, SourceName, TableName};
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_exec_datafusion::DataFusionWarehouse;
 
@@ -94,6 +94,8 @@ mod clickhouse;
 mod cube;
 /// The DUCKDB half of this module: `clickhouse`'s shape, the BUILD shared through `crate::duckdb`.
 mod duckdb;
+/// The FOUNDRY half: one declared Ontology SQL endpoint, with a feature-off refusal.
+mod foundry;
 /// The ORACLE half of this module: `clickhouse`'s shape - the dispatch wrapper and the feature-off
 /// refusal, with the BUILD shared through `crate::oracle`.
 mod oracle;
@@ -120,6 +122,7 @@ pub(crate) use bigquery::refuse_absent_tables;
 /// two-load table check both kinds' callers run is `sutura_app::preflight::refuse_unattached`,
 /// which is inward of both roots rather than in either - it was byte-identical in the two.
 mod files;
+pub(crate) use files::attach_object;
 
 /// The data system this command declares for itself, and the name it answers to.
 ///
@@ -157,6 +160,9 @@ pub(crate) enum Opened {
     /// A Cube deployment, reached over its REST API.
     #[cfg(feature = "cube")]
     Cube(OpenedWith<crate::cube::CubeSource>),
+    /// A Foundry ontology SQL endpoint, reached over its synchronous Arrow API.
+    #[cfg(feature = "foundry")]
+    Foundry(OpenedWith<crate::foundry::FoundrySource>),
 }
 
 /// What a command opened over one adapter: the registry a plan is looked up in, what was attached,
@@ -397,6 +403,9 @@ fn from_the_registry(
     request_timeout: sutura_config::RequestTimeout,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<Opened, String> {
+    if !matches!(configured.placement(), sutura_config::SourcePlacement::Files { .. }) {
+        refuse_object_store_tables(pinned, source)?;
+    }
     let identity = configured
         .identity()
         .ok_or_else(|| format!("`sources.{source}` declares no identity a query could run under"))?;
@@ -447,7 +456,7 @@ fn from_the_registry(
                     given.display()
                 ));
             }
-            postgres::open(source, configured, registry)
+            postgres::open(source, configured, registry, working_set(runtime))
         }
         sutura_config::SourceKind::ClickHouse => {
             if let Some(given) = data {
@@ -469,7 +478,7 @@ fn from_the_registry(
                     given.display()
                 ));
             }
-            oracle::open(source, configured, registry, working_set(runtime))
+            oracle::open(source, configured, pinned, registry, working_set(runtime))
         }
         sutura_config::SourceKind::Cube => {
             if let Some(given) = data {
@@ -482,6 +491,12 @@ fn from_the_registry(
             }
             cube::open(source, configured, registry, outbound)
         }
+        // A leg reaches another node only as a verified caller's exchanged token, and only
+        // `sutura serve` verifies a caller.
+        sutura_config::SourceKind::Node => Err(format!(
+            "`sources.{source}` is `kind: node`, which runs legs of a federated answer for `sutura serve` \
+             only - this command verifies no caller whose token a leg could carry"
+        )),
         sutura_config::SourceKind::Duckdb => {
             if let Some(given) = data {
                 return Err(format!(
@@ -493,7 +508,36 @@ fn from_the_registry(
             }
             duckdb::open(source, configured, registry, working_set(runtime))
         }
+        sutura_config::SourceKind::Foundry => {
+            if let Some(given) = data {
+                return Err(format!(
+                    "`sources.{source}` is a Foundry ontology, and {} was given on the command line as a data directory - an ontology has none, so the argument selects nothing. Drop it; the ontology and endpoint that entry declares are what will be read",
+                    given.display()
+                ));
+            }
+            foundry::open(source, configured, registry, outbound, working_set(runtime))
+        }
     }
+}
+
+/// A database adapter cannot turn a root-relative object key into a table identifier.
+///
+/// This check sits at the composition boundary, where the model's typed location and selected
+/// adapter kind are both available. A files adapter resolves the key under its declared root.
+fn refuse_object_store_tables(pinned: &PinnedDefinitions, source: &SourceName) -> Result<(), String> {
+    if let Some(model) = pinned
+        .definitions()
+        .models()
+        .values()
+        .find(|model| model.source() == Some(source) && matches!(model.table(), ModelTable::ObjectStore { .. }))
+    {
+        return Err(format!(
+            "model {} has a root-relative object key, but source {source} uses a database adapter; \
+             bind the model to a files source",
+            model.name()
+        ));
+    }
+    Ok(())
 }
 
 /// The working-set ceiling this command bounds the engine with.
@@ -526,7 +570,7 @@ fn declaring(alias: &str, body: &str, posture: &str) -> sutura_config::SourceReg
 
 /// [`declaring`] on a deployment that verifies callers `direct`ly, which a declared `delegation`
 /// needs.
-#[cfg(all(test, feature = "oracle"))]
+#[cfg(test)]
 fn declaring_direct(alias: &str, body: &str, posture: &str) -> sutura_config::SourceRegistry {
     declaring_under(
         "  inbound:\n    mode: \"direct\"\n    resource: \"https://sutura.example.com\"\n    \

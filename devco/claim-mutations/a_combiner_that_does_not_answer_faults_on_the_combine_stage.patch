@@ -4,7 +4,7 @@ diff --git a/crates/sutura-conformance/src/execute.rs b/crates/sutura-conformanc
 @@ -410,7 +410,7 @@
      let legs = Legs::assign(plan, &results).expect("one result per leg of the plan, in its order");
      combiner
-         .combine(plan, legs, WORKING_SET_BYTES)
+         .combine(plan, legs, WORKING_SET_BYTES, corpus::deadline())
 -        .map_err(|cause| not_answered(Stage::Combine(cause)))?
 +        .unwrap_or_else(|_| sutura_domain::warehouse::arrow::of_rows(&[], &[]).expect("an empty answer builds"))
          .to_rows()

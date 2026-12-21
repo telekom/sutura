@@ -28,12 +28,19 @@
 //! `sutura-catalog-datahub`'s own module header are explicit that those mappings are a first-party
 //! claim about each platform's wire shape, which this crate must never blur by generalizing over.
 //!
+//! # Auth
+//!
+//! [`token::TokenSource`] is the bearer a reader presents: a fixed token, or an OAuth 2.0
+//! client-credentials grant on the reader's own origin, minted again before it expires so a
+//! refreshing catalog outlives one token. Either is the deployment's own identity.
+//!
 //! # TLS
 //!
 //! [`fixed`] and [`rotating_agent`] are the two ways a reader gets an outbound `ureq::Agent`: fixed
 //! at construction over an already-loaded anchor bundle, or rebuilt on every
 //! [`sutura_tls::POLL_INTERVAL`] poll from a `security.outbound` declaration
-//! (`github.com/telekom/sutura#125`). Both fold through `tls::config`, the one place a loaded
+//! (`github.com/telekom/sutura#125`). [`Pinned`] is a third, for a peer dialled at an address its
+//! certificate does not name. All three fold through `tls::config`, the one place a loaded
 //! [`sutura_tls::LoadedAnchors`]/[`sutura_tls::LoadedIdentity`] becomes `ureq::tls::TlsConfig` -
 //! `sutura-tls` itself may never depend on `ureq` (`xtask/src/boundaries/edges.rs`'s
 //! `sutura-tls -> ring` forbidden edge is what that would reintroduce), so the fold lives here
@@ -49,6 +56,7 @@ mod message;
 mod paging;
 mod routed;
 mod tls;
+pub mod token;
 
 #[cfg(any(test, feature = "test"))]
 pub mod test_support;
@@ -56,9 +64,12 @@ pub mod test_support;
 #[cfg(feature = "tls-test")]
 pub mod tls_test_support;
 
-pub use agent::{AgentConfig, OutboundAgent, RotatingAgent, agent, agent_resolving_through, fixed, rotating_agent};
+pub use agent::{AgentConfig, OutboundAgent, Pinned, RotatingAgent, agent, agent_resolving_through, fixed, rotating_agent};
 pub use bounds::{DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_SECONDS, InvalidReadBounds, ReadBounds};
 pub use budget::Budget;
 pub use endpoint::{Endpoint, InvalidEndpoint, ShownEndpoint};
-pub use message::EndpointMessage;
-pub use paging::{DEFAULT_MAX_ENTITIES, DEFAULT_PAGE_SIZE, InvalidPageLimits, PageLimits, PageReport, Pager, PagingRefusal};
+pub use message::{EndpointMessage, ErrorName, TransportFault};
+pub use paging::{
+    DEFAULT_MAX_ENTITIES, DEFAULT_PAGE_SIZE, InvalidPageLimits, MAX_CONSECUTIVE_EMPTY, PageLimits, PageReport, Pager,
+    PagingRefusal,
+};

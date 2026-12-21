@@ -1,7 +1,7 @@
 //! The port that joins a drill-across plan's arms: what runs above every adapter, after every leg.
 //!
 //! A supertrait of [`FederationCombiner`] rather than one more method on it, so the implementor's
-//! error and its two classifying predicates are the ones the two-leg combine already answers with. A
+//! error and its classifying predicates are the ones the two-leg combine already answers with. A
 //! combiner that joins arms is a combiner; one that does not still combines two legs.
 //!
 //! The domain names no engine here either: the batches are Arrow, the join is the implementor's.
@@ -10,6 +10,7 @@ use crate::model::MetricName;
 use crate::plan::federated::{ExecuteError, Executed, FederationCombiner, LegResult, LegRunner, Legs, LegsMiswired};
 use crate::plan::{Arm, DrillAcrossPlan};
 use crate::warehouse::ResultBatches;
+use crate::warehouse::deadline::Deadline;
 
 /// One arm's leg results, in the shape its [`Arm`](crate::plan::Arm) takes.
 ///
@@ -47,8 +48,14 @@ pub trait DrillAcrossCombiner: FederationCombiner {
     ///
     /// # Errors
     ///
-    /// [`FederationCombiner::Error`], which its two predicates classify.
-    fn merge(&self, plan: &DrillAcrossPlan, arms: &[ArmLegs<'_>], working_set_bytes: u64) -> Result<ResultBatches, Self::Error>;
+    /// [`FederationCombiner::Error`], which its predicates classify.
+    fn merge(
+        &self,
+        plan: &DrillAcrossPlan,
+        arms: &[ArmLegs<'_>],
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error>;
 
     /// Runs every leg of `plan` through `runner`, then [`Self::merge`]s their results.
     ///
@@ -62,11 +69,17 @@ pub trait DrillAcrossCombiner: FederationCombiner {
     /// # Errors
     ///
     /// [`ExecuteError`].
-    fn execute_across<R>(&self, plan: &DrillAcrossPlan, runner: &R, working_set_bytes: u64) -> Executed<R, Self>
+    fn execute_across<R>(
+        &self,
+        plan: &DrillAcrossPlan,
+        runner: &R,
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Executed<R, Self>
     where
         R: LegRunner,
     {
-        let held = plan
+        let mut held = plan
             .arms()
             .iter()
             .map(|arm| {
@@ -98,7 +111,18 @@ pub trait DrillAcrossCombiner: FederationCombiner {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(ExecuteError::Miswired)?;
-        self.merge(plan, &arms, working_set_bytes).map_err(ExecuteError::Combine)
+        let mut combined = self
+            .merge(plan, &arms, working_set_bytes, deadline)
+            .map_err(ExecuteError::Combine)?;
+        let local = combined.take_executions();
+        let mut executions = Vec::new();
+        for arm in &mut held {
+            for leg in arm {
+                executions.extend(leg.take_executions());
+            }
+        }
+        executions.extend(local);
+        Ok(combined.with_executions(executions))
     }
 }
 
@@ -109,6 +133,7 @@ impl DrillAcrossCombiner for crate::plan::RefusingCombiner {
         _plan: &DrillAcrossPlan,
         _arms: &[ArmLegs<'_>],
         _working_set_bytes: u64,
+        _deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
         Err(crate::plan::NothingCombined)
     }

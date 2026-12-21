@@ -21,6 +21,14 @@
 //! `-D warnings`. That is the same measurement `served.rs` records for spelling its two `cfg`s as two
 //! attributes rather than one `all(..)`.
 
+// The literal test gate keeps this declaration in the reconstructed causality base.
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[cfg(feature = "postgres")]
+#[cfg(feature = "sql")]
+#[path = "postgres_datahub_run_sql.rs"]
+mod postgres_datahub_run_sql;
+
 // **No `#[cfg(test)]` of its own, and that is deliberate twice over.** This module's declaration in
 // `served.rs` carries a literal one, and clippy walks the whole ancestor chain - so
 // `allow-expect-in-tests` already applies inside the child and a second attribute buys nothing. It
@@ -84,6 +92,12 @@ pub(crate) use two_kind::{PG_SOURCE, settings as two_kind_settings};
 // reader through THIS re-export (`two_source.rs` calls it directly, not through `harness::`), and
 // a default build without that feature never instantiates that module - `-D unused-imports` on a
 // default-features build is what caught the re-export doing nothing there.
+#[cfg(any(
+    all(feature = "node", feature = "flight", feature = "tls"),
+    all(feature = "duckdb", feature = "postgres"),
+    all(feature = "oracle", feature = "distributed")
+))]
+pub(crate) use two_source::catalog_spanning_two_sources;
 #[cfg(feature = "postgres")]
 pub(crate) use two_source::derived_catalog;
 #[cfg(feature = "postgres")]
@@ -264,6 +278,59 @@ pub(crate) fn deployment(example: &Path, server: &str, security: &str) -> String
 /// The one data system every other deployment in this file declares.
 pub(crate) const LOCAL_SOURCE: &str = "local";
 
+/// The example's data directory written into one `duckdb` file, a table per CSV, beside the case's
+/// own configuration directory so `Served`'s `Drop` removes it.
+#[cfg(feature = "duckdb")]
+pub(crate) fn example_database(case: &str) -> PathBuf {
+    let dir = derived_beside(&config_path(case));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).expect("the database directory is created");
+    example_database_in(&dir)
+}
+
+/// [`example_database`] written into `dir`, which already exists and is not cleared.
+#[cfg(feature = "duckdb")]
+pub(crate) fn example_database_in(dir: &Path) -> PathBuf {
+    let tables: Vec<(sutura_domain::model::TableName, PathBuf)> = std::fs::read_dir(example_root().join("data"))
+        .expect("the example data directory is readable")
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "csv"))
+        .map(|path| {
+            let stem = path.file_stem().and_then(|stem| stem.to_str()).expect("a CSV has a name");
+            (
+                sutura_domain::model::TableName::parse(stem).expect("a CSV is named for its table"),
+                path.clone(),
+            )
+        })
+        .collect();
+    let file = dir.join("warehouse.duckdb");
+    sutura_exec_duckdb::write_database(&file, &tables).expect("the example database is written");
+    file
+}
+
+/// [`deployment`] over [`example_database`] as [`LOCAL_SOURCE`], with the raw SQL tool on over it.
+///
+/// `duckdb` rather than the example's `files` source, because `run_sql` refuses to start over a
+/// listed source whose adapter accepts no raw statement, and `files` accepts none.
+#[cfg(feature = "duckdb")]
+pub(crate) fn raw_sql_deployment(case: &str, server: &str, security: &str) -> String {
+    let example = example_root();
+    let source = format!(
+        "  {LOCAL_SOURCE}:\n    kind: \"duckdb\"\n    database_file: \"{}\"\n    posture: \"shared-service-user\"\n",
+        example_database(case).display()
+    );
+    format!(
+        "{}tools:\n  run_sql:\n    enabled: true\n    sources: [\"{LOCAL_SOURCE}\"]\n",
+        settings_over(&example.join("catalog"), &example.join("data"), server, security, &source)
+    )
+}
+
+/// [`raw_sql_deployment`] serving on [`LOOPBACK`] behind [`TOKEN`], as [`settings`] does.
+#[cfg(feature = "duckdb")]
+pub(crate) fn raw_sql_settings(case: &str) -> String {
+    raw_sql_deployment(case, LOOPBACK, &format!("{SINGLE_USER}  access_token: \"{TOKEN}\"\n"))
+}
+
 /// One `sources:` entry, indented for the block.
 ///
 /// A helper rather than a second format string, so a `files` entry's shape is written once and the
@@ -382,9 +449,13 @@ pub(crate) fn command(config_dir: &Path, environment: Environment) -> Command {
             command.env_remove(key);
         }
     }
-    // Restored: which PostgreSQL or DuckDB driver file this host carries is a property of the host,
-    // not a setting any case is about, and every such source needs one where none is linked.
-    for mounted in [sutura_exec_postgres::adbc::MOUNTED_DRIVER, sutura_exec_duckdb::MOUNTED_DRIVER] {
+    // Restored: which data-system driver file this host carries is a property of the host, not a
+    // setting any case is about, and every such source needs one where none is linked.
+    for mounted in [
+        sutura_exec_postgres::adbc::MOUNTED_DRIVER,
+        sutura_exec_duckdb::MOUNTED_DRIVER,
+        sutura_exec_clickhouse::MOUNTED_DRIVER,
+    ] {
         if let Some(driver) = std::env::var_os(mounted) {
             command.env(mounted, driver);
         }
@@ -575,11 +646,17 @@ pub(crate) fn refused_to_start(environment: Environment, config_dir: PathBuf, ex
             spawned.reaped = true;
             break status;
         }
-        assert!(
-            Instant::now() < deadline,
-            "the deployment was still running {}s after being given settings it must refuse",
-            START_BUDGET.as_secs()
-        );
+        if Instant::now() >= deadline {
+            drop(spawned.child.kill());
+            assert!(spawned.child.wait().is_ok(), "the non-refusing deployment is reaped");
+            spawned.reaped = true;
+            let said = reading.finished();
+            panic!(
+                "the deployment was still running {}s after being given settings it must refuse:\n{}\nend refused-deployment output",
+                START_BUDGET.as_secs(),
+                said.join("\n")
+            );
+        }
         std::thread::sleep(Duration::from_millis(25));
     };
     // Joined and then drained, because `finished` is the only thing `Reading` will hand a line to.
@@ -651,6 +728,16 @@ pub(crate) fn start_configured(case: &str, settings: &str) -> Served {
     start_configured_with_driver(case, settings, None)
 }
 
+#[cfg(all(
+    feature = "rdbms",
+    feature = "sql",
+    feature = "agent",
+    any(feature = "postgres", feature = "oracle")
+))]
+pub(crate) fn try_start_configured(case: &str, settings: &str) -> Result<Served, Vec<String>> {
+    try_start_configured_with_environment(case, settings, None, &[], &[])
+}
+
 /// Restore only the explicitly supplied ADBC driver path after the harness scrubs ambient settings.
 pub(crate) fn start_configured_with_driver(case: &str, settings: &str, driver: Option<&str>) -> Served {
     start_configured_with_environment(case, settings, driver, &[], &[])
@@ -658,7 +745,6 @@ pub(crate) fn start_configured_with_driver(case: &str, settings: &str, driver: O
 
 /// The same, with every inherited variable whose name starts with one of `dropped` removed and
 /// each of `extra` set - for a case that decides what the child may reach beyond the loopback.
-#[expect(clippy::zombie_processes, reason = "the returned `Served` waits on it in `Drop`")]
 pub(crate) fn start_configured_with_environment(
     case: &str,
     settings: &str,
@@ -666,6 +752,17 @@ pub(crate) fn start_configured_with_environment(
     extra: &[(&str, &str)],
     dropped: &[&str],
 ) -> Served {
+    try_start_configured_with_environment(case, settings, driver, extra, dropped)
+        .unwrap_or_else(|startup| panic!("the service never reported a listener:\n{}", startup.join("\n")))
+}
+
+fn try_start_configured_with_environment(
+    case: &str,
+    settings: &str,
+    driver: Option<&str>,
+    extra: &[(&str, &str)],
+    dropped: &[&str],
+) -> Result<Served, Vec<String>> {
     let config_dir = written(case, settings);
     let mut command = command(&config_dir, Environment::Development);
     if let Some(driver) = driver {
@@ -677,9 +774,14 @@ pub(crate) fn start_configured_with_environment(
         }
     }
     command.envs(extra.iter().copied());
-    let mut child = command.spawn().expect("the composed binary starts");
-    let stdout = child.stdout.take().expect("standard output was piped");
-    let stderr = child.stderr.take().expect("standard error was piped");
+    let mut child = command
+        .spawn()
+        .map_err(|error| vec![format!("the composed binary did not start: {error}")])?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        drop(child.kill());
+        drop(child.wait());
+        return Err(vec![String::from("the composed binary's output was not piped")]);
+    };
     let (sender, lines) = channel();
     let second = sender.clone();
     // KEPT rather than dropped: `Served::terminate` joins them, which is what makes `Served::log`
@@ -694,13 +796,21 @@ pub(crate) fn start_configured_with_environment(
     let deadline = Instant::now() + START_BUDGET;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        let line = lines
-            .recv_timeout(left)
-            .unwrap_or_else(|cause| panic!("the service never reported a listener ({cause}):\n{}", startup.join("\n")));
+        let line = match lines.recv_timeout(left) {
+            Ok(line) => line,
+            Err(error) => {
+                drop(child.kill());
+                drop(child.wait());
+                joined(readers);
+                startup.extend(lines.try_iter());
+                startup.push(format!("listener startup stopped: {error}"));
+                return Err(startup);
+            }
+        };
         let bound = bound_address(&line);
         startup.push(line);
         if let Some(address) = bound {
-            return Served {
+            return Ok(Served {
                 child,
                 address,
                 startup,
@@ -708,7 +818,7 @@ pub(crate) fn start_configured_with_environment(
                 readers,
                 config_dir,
                 reaped: false,
-            };
+            });
         }
     }
 }

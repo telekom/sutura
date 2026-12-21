@@ -27,10 +27,14 @@
 # `cargo xtask check-warm-start` accepts for a derivation that takes `cargoArtifacts`.
 { craneLib, cargoVendorDir, buildInputs, noArtifacts }:
 let
-  # The patched modules that carry tests. Patch (4)'s `messages/connect.rs` has none:
+  # The patched modules that carry tests. `messages/connect.rs` has none:
   # `crates/sutura-exec-oracle/tests/dial.rs` drives it through a fake listener instead.
-  modules = [ "config::base::" "transport::" "metadata::" "messages::execute::" "response::error_info::" "ora_type::timestamp::" "external_auth::" "arrow::fetch::" ];
-  floor = 17;
+  # `messages::execute::` dropped: the release took the empty-statement guard, so no test is left there.
+  # `metadata::` dropped: upstream now reads annotations itself, so this crate keeps no test there.
+  # `messages/auth.rs` carries the known-answer vectors of each password verifier.
+  # `floor`: `git grep -c '#\[test\]'` summed over `src`, 58 on 2026-12-17; `--list` over `modules` selects the same 58, so no test sits outside them. It counts attribute text.
+  modules = [ "config::base::" "transport::" "messages::auth::" "nne::" "response::error_info::" "ora_type::timestamp::" "arrow::fetch::" "client::" ];
+  floor = 58;
 in
 craneLib.mkCargoDerivation (noArtifacts // {
   pname = "vendored-oracledb-tests";

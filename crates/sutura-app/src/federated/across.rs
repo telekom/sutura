@@ -26,8 +26,7 @@ use crate::{Answering, ServiceError, SpendLedger, Warehouses};
 ///
 /// Reached only from [`Compiled::DrillAcross`](sutura_semantic::Compiled::DrillAcross). A data system
 /// that is not open, or whose adapter runs no leg, refuses the whole answer before anything is minted.
-/// A drill-across plan carries no `top`: a `top` over several metrics is refused when the question
-/// resolves.
+/// A whole-question `top` is applied by the combiner after the arms join.
 pub(crate) fn answer_drill_across<W, B, C>(
     (pinned, schema_digest): (&PinnedDefinitions, &SchemaDigest),
     plan: &DrillAcrossPlan,
@@ -68,17 +67,22 @@ where
         Err(error) => return error.answered_under(&credentials),
     };
     let runner = LegsAtTheirSources::<W, B, C>::new(charged, warehouses, (&credentials, &labels), deadline);
-    let assembled = match settled::<W, B, C>(
+    let mut assembled = match settled::<W, B, C>(
         combiner,
         &credentials,
-        combiner.execute_across(plan, &runner, working_set_bytes),
+        combiner.execute_across(plan, &runner, working_set_bytes, deadline),
+        deadline,
+        ceilings.federated(),
+        // A drill-across splits no leg, so no reading node is asked to certify one.
+        None,
     ) {
         Ok(batches) => batches,
         Err(done) => return *done,
     };
+    let executions = assembled.take_executions();
     let answer = assembled.to_rows().map_err(|cause| ServiceError::Unreadable { cause })?;
     bounded_answer::<W, B, C>(
-        answer,
+        (answer, executions),
         ceilings,
         &credentials,
         (pinned, schema_digest),

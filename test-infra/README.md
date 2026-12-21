@@ -19,10 +19,10 @@ owns the enterprise-IdP half. This project is the (a) Google half.
 - two service accounts, used ONLY to mint each subject's Google id_token (the test IdP). No grant
   names an account;
 - a Google Workload Identity Federation **pool + OIDC provider**, so a subject's own assertion
-  can be federated at Google STS (the (a) token path). **Workload, not workforce** - the
-  `external_account` credential document the BigQuery adapter builds makes the driver send an
-  RFC 8693 `jwt` subject token, which is exactly the shape workload-pool OIDC providers accept
-  (and workforce pools do not). Nothing in sutura performs the exchange itself. The exported
+  can be federated at Google STS (the (a) token path). **Workload, not workforce** - the BigQuery
+  adapter's pool exchange sends an RFC 8693 `jwt` subject token, which is exactly the shape
+  workload-pool OIDC providers accept (and workforce pools do not). The adapter performs that
+  exchange itself and hands the driver the access token. The exported
   `workload_audience` is what a deployment declares as
   `sources.<alias>.workload_identity.audience`;
 - BigQuery grants (`jobUser`, `readSessionUser`, `dataViewer`) on each subject's own **pool
@@ -162,8 +162,8 @@ with `pulumi destroy --preview-only`. Re-create afterwards with `infra-up` then 
   the pool decides the principal and no address predicts it;
 - `workload_audience` (and the pool provider) is the (a) end of a served
   `impersonation-at-source` source: `sutura serve` attaches
-  `sutura_config::DeclaredPrincipalBroker` to one, and the driver federates the asker's own
-  assertion against that pool.
+  `sutura_config::DeclaredPrincipalBroker` and a pool exchange to one, and the adapter exchanges
+  the asker's own assertion at that pool.
 
 ## The `bq-test` GitHub environment
 
@@ -185,8 +185,8 @@ run is still a thing somebody has to know.
 
 | Kind | Names |
 | --- | --- |
-| `secrets` | `SVC_SUTURUA_BQ_CI` (CI service-account key), `SVC_SUTURUA_BQ_PRINCIPAL_A`, `SVC_SUTURUA_BQ_PRINCIPAL_B`, `SUTURA_BQ_WORKLOAD_AUDIENCE`, `SUTURA_BQ_PRINCIPAL_A_EMAIL`, `SUTURA_BQ_PRINCIPAL_B_EMAIL` |
-| `vars` | `SUTURA_BQ_DATASET`, `SUTURA_BQ_REGION`, `SUTURA_BQ_TABLE`, `SUTURA_BQ_RLS_DATASET`, `SUTURA_BQ_CROSS_DATASET` |
+| `secrets` | `SVC_SUTURUA_BQ_CI` (CI service-account key), `SVC_SUTURUA_BQ_PRINCIPAL_A`, `SVC_SUTURUA_BQ_PRINCIPAL_B`, `SUTURA_BQ_WORKLOAD_AUDIENCE`, `SUTURA_BQ_PRINCIPAL_A_EMAIL`, `SUTURA_BQ_PRINCIPAL_B_EMAIL`; mode c only, where the stack declares `domain_delegation_user`: `SUTURA_BQ_DWD_ACCOUNT`, `SUTURA_BQ_DWD_USER` |
+| `vars` | `SUTURA_BQ_DATASET`, `SUTURA_BQ_REGION`, `SUTURA_BQ_TABLE`, `SUTURA_BQ_RLS_DATASET`, `SUTURA_BQ_CROSS_DATASET`, `SUTURA_BQ_SPLIT_TABLE`, `SUTURA_BQ_A_ONLY_TABLE` |
 
 The three `SUTURA_BQ_` **secrets** are the two-principal cell's identity values, and they are
 secrets rather than vars for a reason that is not credential material: each names the acceptance
@@ -262,8 +262,8 @@ is not a Google Cloud resource, so do it by hand:
 
 1. **Google Admin console** (a super administrator of the Workspace or Cloud Identity account):
    Security → Access and data control → API controls → Manage Domain Wide Delegation → Add new.
-   Client ID: the `dwd_client_id` output. OAuth scopes: `https://www.googleapis.com/auth/bigquery`
-   only.
+   Client ID: the `dwd_client_id` output. OAuth scopes:
+   `https://www.googleapis.com/auth/bigquery.readonly` only.
 2. **The identity provider**: users must not be able to edit their own email address, and the
    tokens sutura verifies carry `email` and `email_verified`. In Keycloak: Realm settings → User
    profile → `email` → Permission, and remove `user` from **Who can edit**.

@@ -11,7 +11,7 @@ use crate::federation::Federation;
 /// function twice, so naming by aggregate would give both leaves one label and a combine that
 /// divides a column by itself. Position cannot collide, and it is all a leg needs: a leg carries one
 /// metric, so the metric's name distinguishes nothing inside it. The answer's measure comes back
-/// under the metric's own certified name, which `FederatedPlan`'s `measure_label` holds.
+/// under the metric's effective label, which `FederatedPlan`'s `measure_label` holds.
 pub fn labels(federation: &Federation) -> Vec<InternalLabel> {
     (0..federation.carried().len()).map(InternalLabel::Leaf).collect()
 }
@@ -87,17 +87,23 @@ pub fn labels(federation: &Federation) -> Vec<InternalLabel> {
 /// **The other half of the namespace is held elsewhere, and this is the whole of it in one place.**
 /// The labels a result carries besides these are public: the answer's dimension labels, the time
 /// bucket's [`TIME_BUCKET_LABEL`](crate::catalog::TIME_BUCKET_LABEL) and the measure's metric name.
+/// A dimension or metric may declare an [`AnswerLabel`](crate::catalog::AnswerLabel) to be projected
+/// under instead of its name, and every rule below compares that effective label; the constructors of
+/// [`ResultLabel`](crate::plan::ResultLabel) read it off the catalog entry.
 /// Those are held against each other at load by
 /// [`Definitions::assemble`](crate::catalog::Definitions::assemble) -
-/// `DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `TwoDimensionsOneLabel` and
-/// `LabelShadowsTable`, each case-folded to the coarsest dialect rule. So a public label collides
-/// with another public label at load, and cannot collide with an internal one at all. **The limit:**
-/// nothing compares the two halves, because a leading digit makes the comparison unnecessary - which
-/// is the property the test asserts, and the thing to re-establish if this spelling ever changes.
+/// `DimensionShadowsTimeBucket`, `DimensionShadowsMeasure`, `MetricsOneLabel`, `MetricsOneName`,
+/// `MetricLabelSpellsName`, `DimensionLabelsDisagree` and `LabelShadowsTable` (and `TwoDimensionsOneLabel` and
+/// `MetricShadowsTimeBucket`, raised by [`Metric::new`](crate::catalog::Metric::new)), each
+/// case-folded to the coarsest dialect rule. So a public label collides with another public label at
+/// load, and cannot collide with an internal one at all, and the planner projects the label the load
+/// rules compared. **The limit:** nothing compares the two
+/// halves, because a leading digit makes the comparison unnecessary - which is the property the test
+/// asserts, and the thing to re-establish if this spelling ever changes.
 ///
 /// **Both halves are now held by a type, and that is `telekom/sutura#337`.** This half is
 /// [`InternalLabel`]; the public half is [`ResultLabel`](crate::plan::ResultLabel), whose only
-/// constructors take a `DimensionName`, a `MetricName`, [`InternalLabel`] or nothing at all - so a
+/// constructors take a dimension entry, a metric entry, [`InternalLabel`] or nothing at all - so a
 /// computed string is not a label a plan can carry, and the derivation
 /// `sutura_semantic::plan::federated_plan` used to be trusted to keep is the constructor's shape
 /// instead. What that changes about the paragraph above: the two namespaces are still disjoint
@@ -163,5 +169,27 @@ impl InternalLabel {
             Self::Link { leg, part } => format!("{leg}{LINK}_{part}"),
             Self::Leaf(position) => format!("{LEAF}{position}"),
         }
+    }
+
+    /// The label that spells exactly `text`, if any: the inverse of [`Self::label`].
+    ///
+    /// Canonical spellings only, so `0_leaf_07` and `0_link_0` name nothing and a label read off the
+    /// wire is the one this process would have written.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let parsed = if let Some(position) = text.strip_prefix(LEAF) {
+            Self::Leaf(position.parse().ok()?)
+        } else {
+            let (leg, part) = text.split_once(LINK)?;
+            Self::Link {
+                leg: leg.parse().ok()?,
+                part: if part.is_empty() {
+                    0
+                } else {
+                    part.strip_prefix('_')?.parse().ok()?
+                },
+            }
+        };
+        (parsed.label() == text).then_some(parsed)
     }
 }

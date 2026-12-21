@@ -84,13 +84,20 @@ docs/*.md
 # a skill's length is a function of how many measured findings it carries, and the failure the cap
 # exists to catch is a source file accreting responsibilities nobody notices.
 #
-# MEASURED, and it is the same wrong lesson as the implementation plan's: `sutura/gates/SKILL.md`
+# MEASURED, and it is the same wrong lesson as the implementation plan's: the gates skill, when it was one file,
 # reached 997 of 1000 when two branches added findings to it in the same week, and one of them then
 # spent a pass compressing its own evidence to get back to 989. That is a budget on evidence, paid
 # in the only currency this page has. Splitting a skill is still right when it has a reason of its
 # own - `AGENTS.md` asks for it when a file only ever gets half-read - but that reason has to be
 # *this is two tasks*, decided by a reader, not *the cap said so*, decided by a line count.
 .agents/skills/**/*.md
+
+# The chart's rendered goldens. `helm template` writes each one from a values file, and the chart gate
+# (`nix/helm-chart.nix`) byte-compares it, so nobody edits one by hand and its length is a function of
+# what the chart renders: a release with the worker pool is already 600 lines before a reading worker
+# group adds its settings file, Deployment and Service. Splitting a render would split what the gate
+# compares.
+charts/*/testdata/golden/**
 
 # Vendored third-party source: the allocator's C and the two crates that wrap it. Upstream's
 # file lengths are not ours to budget, and pinning individual paths would mean editing this
@@ -99,7 +106,7 @@ vendor/**
 
 [warn]
 
-# THREE hand-written files are listed here, and the claim this section makes is unchanged by the
+# FOUR hand-written files are listed here, and the claim this section makes is unchanged by the
 # count: an entry here is a promise to split a file, not a way to silence the gate, and it keeps
 # printing until somebody keeps that promise. This paragraph is maintained BY HAND - the
 # inert-exemption rule is literal-scoped for the reason argued three sections up, so it cannot see
@@ -147,3 +154,11 @@ vendor/**
 # file was honest to offset them - the alternative was a decision written nowhere near its site,
 # which is the thing the reason paragraphs here exist to prevent.
 flake.nix
+
+# The causality no-base exemption list, one line per test. The causality gate reads a test by its
+# bare function name, so a new test in a crate that does not exist on the merge base needs exactly
+# one line here, and a line cannot be shared or shortened: the file grows with the test count. A
+# split by crate is not supported by the gate, which reads this one path. `[warn]` rather than
+# `[silent]` because it is hand-written and the debt stays visible; the way out is for the gate to
+# accept a per-crate list, not for this file to be trimmed by merging tests.
+devco/causality-no-base-exemptions

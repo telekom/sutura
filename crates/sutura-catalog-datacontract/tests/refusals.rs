@@ -137,10 +137,10 @@ mod tests {
 
     #[test]
     fn a_column_with_an_invalid_name_is_refused() {
-        let outcome = refused("column-name", "  - name: orders\n    properties:\n      - name: 'a b'\n");
+        let outcome = refused("column-name", "  - name: orders\n    properties:\n      - name: 'a\"b'\n");
         assert!(
             matches!(outcome, Some(DataContractError::InvalidColumn { .. })),
-            "a column name that is not an identifier is refused: {outcome:?}"
+            "a quote-bearing column name is not an identifier and is refused: {outcome:?}"
         );
     }
 

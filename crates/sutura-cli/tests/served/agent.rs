@@ -15,6 +15,14 @@ use crate::harness::{
     settings_declaring_inbound, settings_over, start_configured, v1, written,
 };
 
+#[cfg(all(unix, feature = "agent"))]
+#[expect(
+    dead_code,
+    reason = "this suite only uses the shared stdio client, not its MCP-only fixtures"
+)]
+#[path = "../mcp/harness.rs"]
+mod mcp_harness;
+
 // --------------------------------------------------------------------------- agent surface ---
 // Every cell below needs the `agent` feature COMPILED IN, which is why they are cfg-gated: `just
 // test` runs --all-features so they run there, and a default-features build has no `/mcp` at all.
@@ -112,6 +120,7 @@ fn a_single_user_loopback_agent_surface_behind_a_declared_tls_terminator_stops_t
 ///
 /// The posture `/v1` already has there. Red on a tree that refused every inbound-less mount.
 #[cfg(feature = "agent")]
+#[cfg(feature = "duckdb")]
 #[test]
 fn a_single_user_loopback_agent_surface_with_no_inbound_identity_answers_as_the_deployment() {
     let deployment = crate::harness::deployment(&example_root(), crate::harness::AGENT_LOOPBACK, crate::harness::SINGLE_USER);
@@ -123,10 +132,16 @@ fn a_single_user_loopback_agent_surface_with_no_inbound_identity_answers_as_the_
     assert_eq!(
         listed(
             "agent-single-user",
-            &format!("{deployment}tools:\n  run_sql:\n    enabled: true\n")
+            &crate::harness::raw_sql_deployment(
+                "agent-single-user",
+                crate::harness::AGENT_LOOPBACK,
+                crate::harness::SINGLE_USER
+            )
         ),
         vec![
+            String::from("describe_catalog_status"),
             String::from("describe_catalog"),
+            String::from("search_catalog"),
             String::from("ask_metric"),
             String::from("run_sql")
         ],
@@ -134,7 +149,12 @@ fn a_single_user_loopback_agent_surface_with_no_inbound_identity_answers_as_the_
     );
     assert_eq!(
         listed("agent-single-user-run-sql-off", &deployment),
-        vec![String::from("describe_catalog"), String::from("ask_metric")],
+        vec![
+            String::from("describe_catalog_status"),
+            String::from("describe_catalog"),
+            String::from("search_catalog"),
+            String::from("ask_metric")
+        ],
         "a deployment with no inbound identity offers no run_sql while it is off"
     );
 }
@@ -330,6 +350,149 @@ fn a_caller_reads_the_same_knowledge_over_http_as_over_mcp() {
     assert_eq!(http_knowledge, mcp_knowledge, "the two transports read different knowledge");
 }
 
+// Add enough long, unanchored metrics to the example to get a real continuation cursor.
+#[cfg(all(unix, feature = "agent"))]
+fn catalog_large_enough_to_page(case: &str) -> std::path::PathBuf {
+    fn copy_catalog(source: &std::path::Path, target: &std::path::Path) {
+        std::fs::create_dir_all(target).expect("the fixture directory is writable");
+        for entry in std::fs::read_dir(source).expect("the example directory is readable") {
+            let entry = entry.expect("an example document is readable");
+            let destination = target.join(entry.file_name());
+            if entry.file_type().expect("the entry has a type").is_dir() {
+                copy_catalog(&entry.path(), &destination);
+            } else {
+                std::fs::copy(entry.path(), destination).expect("an example document copies");
+            }
+        }
+    }
+
+    let source = example_root().join("catalog");
+    let catalog = crate::harness::derived_beside(&crate::harness::config_path(case));
+    copy_catalog(&source, &catalog);
+    let metric =
+        std::fs::read_to_string(source.join("metrics/mean_subscription_mrr.md")).expect("the example metric is readable");
+    let template = metric.split("---").nth(1).expect("the example metric has frontmatter");
+    let padding = "x".repeat(55);
+    for index in 0..900 {
+        let name = format!("p{index:04}{padding}");
+        let frontmatter = template.replace("name: mean_subscription_mrr", &format!("name: {name}"));
+        std::fs::write(
+            catalog.join("metrics").join(format!("{name}.md")),
+            format!("---{frontmatter}---\nTest metric.\n"),
+        )
+        .expect("a fixture metric is writable");
+    }
+    catalog
+}
+
+/// Single-user loopback and stdio both see the whole bundle, unlike a scoped bearer caller.
+#[cfg(all(unix, feature = "agent"))]
+#[test]
+fn catalog_names_agree_across_http_served_mcp_and_cli_stdio() {
+    let case = "agent-catalog-parity";
+    let catalog = catalog_large_enough_to_page(case);
+    let data = example_root().join("data");
+    let settings = settings_over(
+        &catalog,
+        &data,
+        AGENT_LOOPBACK,
+        crate::harness::SINGLE_USER,
+        &files_source(LOCAL_SOURCE, &data),
+    );
+    let served = start_configured(case, &settings);
+    let mut stdio = mcp_harness::spawn_configured(&crate::harness::config_path(case));
+    drop(stdio.initialize());
+    drop(served.mcp(None, &initialize(1)));
+
+    let mut compare = |query: &str, args: serde_json::Value| {
+        let over_http = served.get(&format!("/v1/catalog?{query}"), None);
+        assert_eq!(over_http.status, 200, "{}", over_http.body);
+        let http = over_http.json();
+        let over_mcp = served.mcp(
+            None,
+            &serde_json::json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "describe_catalog", "arguments": args}
+            })
+            .to_string(),
+        );
+        let mcp = over_mcp.json();
+        let cli = stdio.call(sutura_app::Capability::DescribeCatalog, &args);
+        assert!(http["model_names"].is_array(), "HTTP omitted model names for {query}: {http}");
+        assert_eq!(http, mcp["result"]["structuredContent"], "served MCP disagrees for {query}");
+        assert_eq!(http, cli["structuredContent"], "CLI stdio disagrees for {query}");
+        http
+    };
+
+    let first = compare("names=true", serde_json::json!({"names": true}));
+    let cursor = first["next"].as_str().expect("the fixture exceeds one page");
+    assert!(
+        first["model_names"].as_array().is_some_and(|models| !models.is_empty()),
+        "the first page includes model names"
+    );
+    let second = compare(
+        &format!("names=true&after={cursor}"),
+        serde_json::json!({"names": true, "after": cursor}),
+    );
+    assert!(second.get("next").is_none(), "the fixture occupies two pages");
+    drop(compare(
+        "names=true&model_prefix=daily&after=model:customers",
+        serde_json::json!({"names": true, "model_prefix": "daily", "after": "model:customers"}),
+    ));
+    assert!(stdio.close().success(), "the CLI stdio process did not exit cleanly");
+}
+
+/// `telekom/sutura#2081`'s own regression, over `GET /v1/catalog`: the up-front omission reserve
+/// in `sutura_app::catalog_budget` must be sized from the catalog's ACTUAL candidates, not a
+/// worst-case guess, or an example-sized catalog - nowhere near the shared bound - loses metrics it
+/// never needed to shed. `CatalogBody` carries no physical schema at all (`docs/agent-prompt.md`),
+/// so there is no model pool to check here the way [`super::settings`]'s MCP twin
+/// `an_example_sized_catalog_omits_nothing_and_stays_under_the_shared_bound` does.
+///
+/// A local `BOUND` rather than `sutura_app::catalog_budget::MAX_CATALOG_LISTING_BYTES` itself: this
+/// file is kept at HEAD by the causality base run, and that constant did not exist before
+/// `telekom/sutura#2081`'s second ask - naming it here would fail the base build of every other
+/// test in this file, not just this one. `BOUND` also makes this a `Claim-Cell`: main's own
+/// omission reserve already leaves this catalog untouched, so this test is green against base too,
+/// and is declared as such (see `devco/claim-mutations/`). The killing mutation inflates
+/// `omission_reserve` to `MAX_CATALOG_LISTING_BYTES` itself, which zeroes the metrics pool's
+/// `remaining` budget (`MAX_CATALOG_LISTING_BYTES.saturating_sub(fixed_cost).saturating_sub(reserve)`
+/// saturates to 0 regardless of `fixed_cost`) - `CatalogBody` has only this one pool, no models pool
+/// to also drain the way `sutura-mcp`'s twin test does, so a mutation sized to starve ONE pool
+/// still had room to spare here under the old (half-sized) reserve; this one leaves none, so 10 of
+/// the example's 11 metrics are omitted and `omitted_metrics` is non-empty.
+#[cfg(feature = "agent")]
+#[test]
+fn an_example_sized_catalog_omits_nothing_over_http_and_stays_under_the_shared_bound() {
+    /// Mirrors `sutura_app::catalog_budget::MAX_CATALOG_LISTING_BYTES`, which this file cannot name
+    /// without breaking the base build (see the doc comment above).
+    const BOUND: usize = 128 * 1024;
+    /// `examples/single-player/catalog/metrics/` holds exactly this many metric definitions.
+    const EXAMPLE_METRIC_COUNT: usize = 11;
+
+    let issuer = an_issuer();
+    let published = PublishedKeySet::of(&issuer, "serve-agent-catalog-budget").expect("the key set publishes");
+    let served = start_configured(
+        "agent-catalog-budget",
+        &crate::harness::settings_with_agent_surface(&example_root(), &issuer, published.path()),
+    );
+    let token = issuer
+        .mint(&accepted_by("reader@example.com"))
+        .expect("the issuer mints a token");
+
+    let over_http = served.get("/v1/catalog", Some(&token));
+    assert_eq!(over_http.status, 200, "{}", over_http.body);
+    let body = over_http.json();
+    assert!(body["omitted_metrics"].as_array().is_none_or(Vec::is_empty), "{body}");
+    let metrics = body["metrics"].as_array().expect("metrics is a list");
+    assert_eq!(metrics.len(), EXAMPLE_METRIC_COUNT, "{body}");
+    assert!(
+        over_http.body.len() <= BOUND,
+        "the example catalog body overshot the shared bound ({} bytes)",
+        over_http.body.len()
+    );
+}
+
 /// `/mcp` reads no more of a body than `server.max_body_bytes`, the bound `/v1` reads under: the
 /// same over-cap body is a `413` on both, and the same message under the cap is answered.
 #[cfg(feature = "agent")]
@@ -386,4 +549,74 @@ fn the_agent_route_answers_the_same_hosts_as_the_versioned_surface() {
     assert_eq!(versioned.status, 403, "{}", versioned.body);
     let agent = served.mcp_as_host("undeclared.example.com", Some(&token), &tools_list(1));
     assert_eq!(agent.status, 403, "{}", agent.body);
+}
+
+#[cfg(feature = "agent")]
+#[test]
+fn a_catalog_search_returns_identical_json_over_http_and_mcp() {
+    let settings = crate::harness::deployment(&example_root(), crate::harness::AGENT_LOOPBACK, crate::harness::SINGLE_USER);
+    let served = start_configured("search-surface-parity", &settings);
+    let args = serde_json::json!({"limit": 10});
+    let over_http = served.post("/v1/catalog/search", None, &args.to_string());
+    assert_eq!(over_http.status, 200, "{}", over_http.body);
+    drop(served.mcp(None, &initialize(1)));
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": args}
+    });
+    let over_mcp = served.mcp(None, &call.to_string());
+    let response = over_mcp.json();
+    let text = response["result"]["content"][0]["text"].as_str().expect("search result text");
+    assert_eq!(over_http.body, text);
+    assert!(over_http.json()["hits"].as_array().is_some_and(|hits| !hits.is_empty()));
+
+    for (query, expected_hit) in [("subscriptions", true), ("ubscription", false)] {
+        let args = serde_json::json!({"query": query, "limit": 10});
+        let http = served.post("/v1/catalog/search", None, &args.to_string());
+        assert_eq!(http.status, 200, "{}", http.body);
+        let call = serde_json::json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": {"name": "search_catalog", "arguments": args}
+        });
+        let mcp = served.mcp(None, &call.to_string()).json();
+        let text = mcp["result"]["content"][0]["text"].as_str().expect("search result text");
+        assert_eq!(http.body, text);
+        let page = http.json();
+        let hits = page["hits"].as_array().expect("hits");
+        if expected_hit {
+            assert!(
+                hits.iter()
+                    .any(|hit| hit["hit"]["name"] == "subscriptions" && hit["hit"]["score"].is_number())
+            );
+        } else {
+            assert_eq!(hits.len(), 0, "{page}");
+        }
+    }
+
+    let first = served
+        .post("/v1/catalog/search", None, &serde_json::json!({"limit": 1}).to_string())
+        .json();
+    let after = first["after"].as_str().expect("continuation");
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": {"limit": 1, "after": after}}
+    });
+    let continued = served.mcp(None, &call.to_string()).json();
+    assert!(continued["result"]["content"][0]["text"].as_str().is_some(), "{continued}");
+    let changed = serde_json::json!({
+        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": {"limit": 1, "after": after, "catalogs": ["unknown"]}}
+    });
+    let rejected = served.mcp(None, &changed.to_string()).json();
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+
+    let invalid = serde_json::json!({"after": "invalid"});
+    let rejected = served.post("/v1/catalog/search", None, &invalid.to_string());
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "search_catalog", "arguments": invalid}
+    });
+    let rejected = served.mcp(None, &call.to_string()).json();
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
 }

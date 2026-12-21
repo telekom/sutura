@@ -40,7 +40,7 @@
 //! | --- | --- |
 //! | A capability with a **typed declaration** on the port (`EXECUTES_LEGS`) | The binding names the declaration, a `const` assertion tears a binding that disagrees with it, and the two directions get DIFFERENT test names - so which one ran is in the report rather than in a skip nobody reads |
 //! | A capability with **no constant to declare** (`Warehouse::dry_run`) | The pack returns [`Outcome::Declined`] carrying a typed [`Declination`], which [`hold`] prints as `DECLINED` and `.config/nextest.toml`'s second override keeps on a green run. Stated limit: it is observed at RUN TIME, so it is weaker than the row above and would become that row the day the port carries the constant |
-//! | A behaviour that loses its test | The `#[test]`s and the list [`census`] compares are ONE repetition inside [`execute_packs`], so a test cannot be deleted without deleting its census element, and the element is compared against [`Behaviour::EVERY`]. **This is the corrected version:** it was two hand-written lists 370 lines apart in this file, and a review deleted the content behaviour's test while leaving the variant in both - every census passed |
+//! | A behaviour that loses its test | The `#[test]`s and the list [`census`] compares are ONE repetition inside [`execute_packs`], so a test cannot be deleted without deleting its census element, and the element is compared against [`Behaviour::EVERY`]. **This is the corrected version:** it was two hand-written lists 370 lines apart in this file, and a review deleted the content behaviour's test while leaving the variant in both - every census passed. **Limit:** a deleted LAST variant escapes the compile-time index walk, and [`census`] sees it only while the emitting list still holds the variant; [`Behaviour`] states both |
 //! | The corpus being empty, which would make every behaviour vacuously green | [`census`] fails on a corpus with no cases, and prints the case count beside the behaviour count. Reachable as a [`Fault::EmptyCorpus`] too, through [`execute::a_leg_is_refused_over`] |
 //! | The **environment** a networked adapter needs not being here, which is not a case above because it is not about the adapter at all | [`Fixture`] is what a binding's `open` returns, so an absence is a VALUE rather than a panic in a fixture; [`not_here`] prints `NOT RUN` under the behaviour's own name, and [`census`] prints no coverage line at all where the fixture did not stand up. The skip-or-fail DIRECTION is deliberately not this crate's - a provisioner that set `SUTURA_DEV_REQUIRE_TIER` gets a failure out of `sutura_dev::provisioned::here` before an absence can reach here at all |
 //!
@@ -183,13 +183,18 @@ impl Behaviour {
     /// `tests/bound.rs`'s fault half calls it. What `execute`'s own header calls *the* conformance
     /// claim left the pack on a green run, in every binding.
     ///
-    /// This is an **exhaustive** match, so both directions are now the compiler's:
+    /// This is an **exhaustive** match, so the first direction is the compiler's and the second is
+    /// the compiler's only up to the last variant:
     ///
     /// * a NEW variant does not compile until it is given a position here, which is the direction
     ///   `matches!` and a wildcard would have handed a default to;
     /// * a variant DELETED from `EVERY` shifts every later one, and the assertion below walks
     ///   `EVERY` requiring `EVERY[i].index() == i` - so the review's mutation is a compile error
-    ///   rather than a smaller green run.
+    ///   rather than a smaller green run. **Limit: not the LAST one.** Nothing follows it to shift,
+    ///   so `EVERY` without [`Self::Leg`] still passes the walk, and so does a new variant left
+    ///   out of `EVERY` at the end; no exhaustive match can count its own arms. **Limit:** [`census`]
+    ///   compares the binding's emitted list with `EVERY`, so it sees those two only while the
+    ///   emitting list still holds the variant; deleting it from both lists is a smaller green run.
     ///
     /// Deleting the arm as well does not escape it: the variant still exists, so this match is
     /// non-exhaustive. Deleting the VARIANT then breaks [`Self::as_str`] and the macro's own entry
@@ -222,7 +227,9 @@ impl Behaviour {
 
 // **[`Behaviour::EVERY`] and [`Behaviour::index`] are torn apart here unless they agree**, at
 // compile time, in a `const` block - so a behaviour cannot leave the pack the way a review measured
-// it leaving: every emitted test passing with every census green at one fewer behaviour.
+// it leaving: every emitted test passing with every census green at one fewer behaviour. The walk
+// cannot see the last element leave, because nothing after it shifts; [`census`] sees it only
+// while the emitting list still holds it.
 //
 // The indexing is deliberate and is not the lint's usual hazard: in a `const` block an
 // out-of-range index is a BUILD failure, not a panic somebody meets at run time.

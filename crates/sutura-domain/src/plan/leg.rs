@@ -39,8 +39,11 @@
 //! `LIMIT` for a leg.
 
 use crate::calendar::TimeRange;
-use crate::model::{MetricName, QualifiedTable, SourceName, TableName};
-use crate::plan::{PlanBindings, PlanBucket, PlanFilter, PlanKey, PlanTerm, QueryPlan, ResultLabel, StatementTables};
+use crate::model::{QualifiedTable, SourceName, TableName};
+use crate::pinned::MetricDigest;
+use crate::plan::{
+    PlanBindings, PlanBucket, PlanFilter, PlanKey, PlanTerm, QueryPlan, ResultLabel, StackedPlan, StatementTables,
+};
 use crate::warehouse::ParamValue;
 
 /// One number a leg computes, and the label it is projected under.
@@ -143,17 +146,19 @@ impl LegTerm {
 /// }
 /// ```
 ///
-/// A lookup leg has no bucket, no terms, no range and no metric, and that is the type rather than a
-/// check somebody runs:
+/// A lookup leg names its metric and has no bucket, no terms and no range, and that is the type
+/// rather than a check somebody runs:
 ///
 /// ```compile_fail
 /// use sutura_domain::calendar::TimeRange;
 /// use sutura_domain::model::{QualifiedTable, SourceName};
+/// use sutura_domain::pinned::MetricDigest;
 /// use sutura_domain::plan::{LegPlan, PlanBindings, StatementTables};
 ///
-/// fn _dated(source: SourceName, table: QualifiedTable, range: TimeRange) -> LegPlan {
+/// fn _dated(source: SourceName, metric: MetricDigest, table: QualifiedTable, range: TimeRange) -> LegPlan {
 ///     LegPlan::Lookup {
 ///         source,
+///         metric,
 ///         table: StatementTables::only(table),
 ///         keys: Vec::new(),
 ///         bindings: PlanBindings::none(),
@@ -164,11 +169,13 @@ impl LegTerm {
 ///
 /// ```
 /// use sutura_domain::model::{QualifiedTable, SourceName};
+/// use sutura_domain::pinned::MetricDigest;
 /// use sutura_domain::plan::{LegPlan, PlanBindings, StatementTables};
 ///
-/// fn _undated(source: SourceName, table: QualifiedTable) -> LegPlan {
+/// fn _undated(source: SourceName, metric: MetricDigest, table: QualifiedTable) -> LegPlan {
 ///     LegPlan::Lookup {
 ///         source,
+///         metric,
 ///         table: StatementTables::only(table),
 ///         keys: Vec::new(),
 ///         bindings: PlanBindings::none(),
@@ -184,12 +191,20 @@ impl LegTerm {
 ///
 /// ```compile_fail,E0559
 /// use sutura_domain::model::{QualifiedTable, SourceName};
+/// use sutura_domain::pinned::MetricDigest;
 /// use sutura_domain::plan::{LegPlan, PlanFilter, StatementTables};
 /// use sutura_domain::warehouse::ParamValue;
 ///
-/// fn _loose(source: SourceName, table: QualifiedTable, filters: Vec<PlanFilter>, params: Vec<ParamValue>) -> LegPlan {
+/// fn _loose(
+///     source: SourceName,
+///     metric: MetricDigest,
+///     table: QualifiedTable,
+///     filters: Vec<PlanFilter>,
+///     params: Vec<ParamValue>,
+/// ) -> LegPlan {
 ///     LegPlan::Lookup {
 ///         source,
+///         metric,
 ///         table: StatementTables::only(table),
 ///         keys: Vec::new(),
 ///         filters,
@@ -200,17 +215,20 @@ impl LegTerm {
 ///
 /// ```
 /// use sutura_domain::model::{QualifiedTable, SourceName};
+/// use sutura_domain::pinned::MetricDigest;
 /// use sutura_domain::plan::{IncoherentBindings, LegPlan, PlanBindings, PlanFilter, StatementTables};
 /// use sutura_domain::warehouse::ParamValue;
 ///
 /// fn _parsed(
 ///     source: SourceName,
+///     metric: MetricDigest,
 ///     table: QualifiedTable,
 ///     filters: Vec<PlanFilter>,
 ///     params: Vec<ParamValue>,
 /// ) -> Result<LegPlan, IncoherentBindings> {
 ///     Ok(LegPlan::Lookup {
 ///         source,
+///         metric,
 ///         table: StatementTables::only(table),
 ///         keys: Vec::new(),
 ///         bindings: PlanBindings::parse(filters, params)?,
@@ -223,12 +241,13 @@ impl LegTerm {
 ///
 /// ```compile_fail
 /// use sutura_domain::calendar::TimeRange;
-/// use sutura_domain::model::{MetricName, QualifiedTable, SourceName};
+/// use sutura_domain::model::{QualifiedTable, SourceName};
+/// use sutura_domain::pinned::MetricDigest;
 /// use sutura_domain::plan::{LegPlan, PlanBindings, PlanBucket, PlanJoin};
 ///
 /// fn _unchecked(
 ///     source: SourceName,
-///     metric: MetricName,
+///     metric: MetricDigest,
 ///     table: QualifiedTable,
 ///     joins: Vec<PlanJoin>,
 ///     bucket: PlanBucket,
@@ -250,12 +269,13 @@ impl LegTerm {
 ///
 /// ```
 /// use sutura_domain::calendar::TimeRange;
-/// use sutura_domain::model::{MetricName, QualifiedTable, SourceName};
+/// use sutura_domain::model::{QualifiedTable, SourceName};
+/// use sutura_domain::pinned::MetricDigest;
 /// use sutura_domain::plan::{LegPlan, PlanBindings, PlanBucket, PlanJoin, StatementTables};
 ///
 /// fn _checked(
 ///     source: SourceName,
-///     metric: MetricName,
+///     metric: MetricDigest,
 ///     table: QualifiedTable,
 ///     joins: Vec<PlanJoin>,
 ///     bucket: PlanBucket,
@@ -308,7 +328,8 @@ pub enum LegPlan {
     /// [`Lookup`](LegPlan::Lookup) leg, not a join.
     Fact {
         source: SourceName,
-        metric: MetricName,
+        /// The metric and the digest of the definition this leg was planned under.
+        metric: MetricDigest,
         #[serde(flatten)]
         tables: StatementTables,
         bucket: PlanBucket,
@@ -328,9 +349,10 @@ pub enum LegPlan {
     /// Read off one remote dimension model: its join key, the columns the answer groups by, and
     /// whatever filters went with it.
     ///
-    /// No bucket, no terms, no range and no metric. A dimension table has no time column, so a range
-    /// would be a predicate on a column that is not there; nothing is aggregated, so there is no
-    /// term and no measure label; and the metric belongs to the fact leg.
+    /// No bucket, no terms and no range. A dimension table has no time column, so a range would be a
+    /// predicate on a column that is not there; and nothing is aggregated, so there is no term and
+    /// no measure label. It names the metric whose dimension it reads, which aggregates nothing here
+    /// and is what a node that receives the leg reads its dimensions against.
     ///
     /// **It may join further, inside the data system it reads.** A chain that crosses onto this
     /// system and carries on - `customers` then the `regions` beside it - is one statement here: the
@@ -344,6 +366,8 @@ pub enum LegPlan {
     /// splitter and is deliberately not a field here.
     Lookup {
         source: SourceName,
+        /// The metric whose dimension this reads, with the digest it was planned under.
+        metric: MetricDigest,
         #[serde(flatten)]
         table: StatementTables,
         keys: Vec<PlanKey>,
@@ -363,6 +387,15 @@ impl LegPlan {
     pub const fn source(&self) -> &SourceName {
         match *self {
             Self::Fact { ref source, .. } | Self::Lookup { ref source, .. } => source,
+        }
+    }
+
+    /// The metric this leg measures or reads a dimension of, with the digest of the definition it
+    /// was planned under - what a node sending the leg writes on the wire.
+    #[inline]
+    pub const fn metric(&self) -> &MetricDigest {
+        match *self {
+            Self::Fact { ref metric, .. } | Self::Lookup { ref metric, .. } => metric,
         }
     }
 
@@ -480,6 +513,7 @@ impl LegPlan {
 ///     match executable {
 ///         Executable::Query(_) => "a whole answer",
 ///         Executable::Leg(_) => "one source's share of one",
+///         Executable::Stacked(_) => "several whole answers from one data system, joined by it",
 ///     }
 /// }
 /// ```
@@ -489,6 +523,8 @@ pub enum Executable<'plan> {
     Query(&'plan QueryPlan),
     /// One data system's share of an answer assembled above it.
     Leg(&'plan LegPlan),
+    /// Several metrics' whole answers from one data system, joined by it.
+    Stacked(&'plan StackedPlan),
 }
 
 impl<'plan> Executable<'plan> {
@@ -498,6 +534,7 @@ impl<'plan> Executable<'plan> {
     pub fn row_limit(self) -> Option<usize> {
         match self {
             Self::Query(plan) => Some(usize::try_from(plan.row_limit()).unwrap_or(usize::MAX)),
+            Self::Stacked(plan) => Some(usize::try_from(plan.row_limit()).unwrap_or(usize::MAX)),
             Self::Leg(_) => None,
         }
     }
@@ -508,6 +545,7 @@ impl<'plan> Executable<'plan> {
         match self {
             Self::Query(plan) => plan.source(),
             Self::Leg(leg) => leg.source(),
+            Self::Stacked(plan) => plan.source(),
         }
     }
 
@@ -517,6 +555,7 @@ impl<'plan> Executable<'plan> {
         match self {
             Self::Query(plan) => plan.params(),
             Self::Leg(leg) => leg.params(),
+            Self::Stacked(plan) => plan.params(),
         }
     }
 
@@ -526,6 +565,7 @@ impl<'plan> Executable<'plan> {
         match self {
             Self::Query(plan) => plan.result_labels(),
             Self::Leg(leg) => leg.result_labels(),
+            Self::Stacked(plan) => plan.result_labels(),
         }
     }
 }

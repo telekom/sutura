@@ -1,6 +1,9 @@
 use super::{Converted, convert};
 use crate::wire::Manifest;
 
+#[cfg(test)]
+mod case_twin;
+
 /// A manifest naming one instance of most refusal kinds alongside two mapped models, one
 /// relationship and one cube of two measures - the unit-level twin of the golden fixture under
 /// `crates/sutura-cli/tests/fixtures/wren-import`, small enough to read in one sitting.

@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use sutura_domain::model::SourceName;
 
 use super::billing::InvalidBilling;
-use super::placement::{InvalidDelegation, SourcePlacement};
+use super::placement::{InvalidDelegation, InvalidSourceEndpoint, SourceEndpoint, SourcePlacement};
 use super::workload_identity::DelegationDeclared;
-use super::{InvalidSourceRegistry, RawSourceEntry, SourceKind, clickhouse, cube, oracle};
+use super::{InvalidSourceRegistry, RawSourceEntry, SourceKind, clickhouse, cube, foundry, node, oracle};
 
 /// Reads the fields that belong to this entry's kind, and refuses the ones that do not.
 ///
@@ -55,10 +55,17 @@ pub(super) fn parse_placement(
     if kind != SourceKind::BigQuery && billing.is_some() {
         return Err(refuse(InvalidBilling::BillingOnOtherKind));
     }
-    if !matches!(kind, SourceKind::Oracle | SourceKind::ClickHouse | SourceKind::Cube) {
+    if !matches!(
+        kind,
+        SourceKind::Oracle | SourceKind::ClickHouse | SourceKind::Cube | SourceKind::Node
+    ) {
         refuse_foreign_keys(alias, kind, [("delegation", entry.delegation.is_some())])?;
     }
+    if kind != SourceKind::Oracle {
+        refuse_foreign_keys(alias, kind, entry.oracle_options.keys())?;
+    }
     cube::refuse_elsewhere(alias, kind, entry, written)?;
+    foundry::refuse_elsewhere(alias, kind, entry, written)?;
     match kind {
         SourceKind::Files => {
             refuse_foreign_keys(
@@ -191,6 +198,8 @@ pub(super) fn parse_placement(
         SourceKind::ClickHouse => clickhouse::parse_placement(alias, kind, entry, written),
         SourceKind::Oracle => oracle::parse_placement(alias, kind, entry, written),
         SourceKind::Cube => cube::parse_placement(alias, kind, entry, written),
+        SourceKind::Node => node::parse_placement(alias, kind, entry, written),
+        SourceKind::Foundry => foundry::parse_placement(alias, kind, entry, written),
         SourceKind::Duckdb => {
             refuse_foreign_keys(
                 alias,
@@ -344,6 +353,21 @@ pub(super) fn required<'raw>(
             kind,
             key,
         })
+}
+
+/// Reads the `endpoint` of a `cube`, `node` or `foundry` entry, refusing one that carries userinfo
+/// before the startup log can print it.
+pub(super) fn source_endpoint(
+    alias: &SourceName,
+    kind: SourceKind,
+    written: Option<&str>,
+) -> Result<SourceEndpoint, InvalidSourceRegistry> {
+    SourceEndpoint::parse(required(alias, kind, "endpoint", written)?).map_err(|InvalidSourceEndpoint::Userinfo| {
+        InvalidSourceRegistry::CredentialsInUrl {
+            alias: alias.clone(),
+            key: "endpoint",
+        }
+    })
 }
 
 /// Reads a kind-specific path that has to be absolute, naming the key it refuses.

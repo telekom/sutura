@@ -19,6 +19,7 @@ use axum::Extension;
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
+use sutura_app::agent_result::{ExecutionFailure, RawResult};
 use sutura_app::question::QuestionMeter as _;
 use sutura_domain::raw::RawStatement;
 use sutura_domain::warehouse::deadline::Deadline;
@@ -30,7 +31,7 @@ use crate::wire::{RawMalformedStatement, RawOutcomeBody, RunSqlBody, RunSqlOutco
 /// The tag this route is grouped under in the generated document.
 const TAG: &str = "run_sql";
 
-/// Runs one literal SQL statement against this deployment's configured source, or says why it will
+/// Runs one SQL statement over the sources `tools.run_sql.sources` lists, or says why it will
 /// not.
 #[utoipa::path(
     post,
@@ -68,11 +69,11 @@ const TAG: &str = "run_sql";
         ),
         (
             status = 409,
-            description = "REFUSED. `code: more_than_one_source_open` - this deployment opened more \
-                           than one data system and a raw statement runs against exactly one. \
-                           `code: no_source_accepts_raw_statements` - the data system it opened does \
-                           not accept a raw statement. Neither changes by retrying: use the \
-                           certified tools, or ask the operator.",
+            description = "REFUSED. `code: plan_spans_more_than_one_source` - the statement reads \
+                           more than one data system, and this deployment runs a statement against \
+                           one. Nothing reached a data system, and retrying does not change it: \
+                           read one source per statement, use the certified tools, or ask the \
+                           operator.",
             body = RawOutcomeBody
         ),
         (
@@ -87,7 +88,20 @@ const TAG: &str = "run_sql";
             description = "REFUSED. `code: statement_failed` - the statement did not complete. \
                            `code: deadline_exceeded` - this deployment stopped the statement after \
                            the asker's own per-request budget; narrow the statement rather than \
-                           retrying it as is.",
+                           retrying it as is. `code: policy_search_needs_narrowing` - a statement \
+                           over a column under a text policy reached its deadline, or its Cube source \
+                           answer exceeded a bound before local masking; add a supported filter on \
+                           a column without a policy. In `detail`, where the push-down check was \
+                           reached at all, the caller learns one of three coarse categories: no \
+                           `raw_prefilter` is declared on this column, the search term's own shape \
+                           is ineligible, or the search term overlaps the column's redaction marker \
+                           - never a rule index or which marker. A single response discloses only \
+                           its category; a sweep of needles against the same column, each read off \
+                           its category, still lets a caller map which characters a redaction \
+                           marker's own shape contains. The category is absent from `detail` for \
+                           many other reasons the push-down check was never reached at all (an \
+                           unsupported statement shape, a projection-only read, a column under no \
+                           policy, and more) - its absence is not itself a disclosure of which.",
             body = RawOutcomeBody
         ),
         (status = 429, description = "Too many requests from this address.", body = crate::problem::ProblemBody),
@@ -142,15 +156,15 @@ pub(crate) async fn run_sql(
     })
     .await;
     let outcome = match joined {
-        Ok(Ok(answered)) => answered,
-        // The same mapping the certified route uses: a raw statement's own failures before
-        // execution are exactly `SurfaceFailure`'s shapes - the broker, a wiring defect, the data
-        // system - so `super::query::failed` is reused rather than re-decided here.
-        Ok(Err(ref failure)) => return Err(super::query::failed(failure)),
+        Ok(Ok(answered)) => RawResult::Produced(answered),
+        Ok(Err(ref failure)) => RawResult::Failed(super::query::classify_and_log(failure)),
         Err(cause) => {
             tracing::error!(error = %cause, "running a raw statement panicked");
-            return Err(Failure::Internal);
+            RawResult::Failed(ExecutionFailure::Internal)
         }
     };
-    Ok(RunSqlOutcome::from(&outcome))
+    match outcome {
+        RawResult::Produced(outcome) => Ok(RunSqlOutcome::from(outcome)),
+        RawResult::Failed(failure) => Err(super::query::http_failure(failure)),
+    }
 }

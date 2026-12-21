@@ -177,6 +177,7 @@ mod tests {
 
     /// A TLS origin for `sutura.invalid` answering one request with a redirect to plaintext
     /// loopback, and the agent that trusts it.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn tls_redirector() -> (TcpListener, ureq::tls::TlsConfig) {
         let key = rcgen::KeyPair::generate().expect("a key pair generates");
         let issued = rcgen::CertificateParams::new([String::from("sutura.invalid")])

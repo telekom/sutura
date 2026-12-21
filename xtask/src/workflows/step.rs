@@ -17,7 +17,8 @@
 #[cfg(test)]
 use super::{Kind, collect};
 
-/// One job's own lines, from its header to the next thing at the same indentation.
+/// One job's own lines, from its header to the next key at the same indentation or shallower. A
+/// comment line never ends the block.
 ///
 /// Two spaces is where a job's name sits and four is where its keys do, so a comment block
 /// introducing the NEXT job - which `ci.yml` writes at two spaces - ends the block rather than
@@ -30,7 +31,8 @@ pub(crate) fn job<'a>(text: &'a str, name: &str) -> Option<Vec<&'a str>> {
     keyed_block(text, "  ", name)
 }
 
-/// The lines under `name:` written at `indent`, up to the next line no deeper than that key.
+/// The lines under `name:` written at `indent`, up to the next key no deeper than that key. A
+/// comment line never ends the block.
 ///
 /// One reader for two scopes, because the second one is what `venues::acceptance`'s
 /// `configures_tracing` was missing: column zero is the WORKFLOW's own mapping, where `defaults:`
@@ -39,14 +41,35 @@ pub(crate) fn job<'a>(text: &'a str, name: &str) -> Option<Vec<&'a str>> {
 /// this one.
 pub(crate) fn keyed_block<'a>(text: &'a str, indent: &str, name: &str) -> Option<Vec<&'a str>> {
     let header = format!("{indent}{name}:");
-    let deeper = format!("{indent}  ");
     let mut lines = text.lines().skip_while(|line| *line != header);
     lines.next()?;
-    Some(
-        lines
-            .take_while(|line| line.trim().is_empty() || line.starts_with(&deeper))
-            .collect(),
-    )
+    Some(under(lines, &format!("{indent}  ")))
+}
+
+/// The leading lines of `lines` that sit under a key, `deeper` being the prefix of its children.
+///
+/// A comment line is not a key, so one written shallower than `deeper` does not end the block: YAML
+/// ignores its indentation, and ending there hid every key after it from the gate reading it. A run
+/// of comments and blanks directly before the NEXT key that sits shallower than `deeper` introduces
+/// that key, so it is cut off the end. A comment written at child depth stays in the block, and so
+/// do the blanks before the first comment of the run.
+pub(crate) fn under<'a>(lines: impl Iterator<Item = &'a str>, deeper: &str) -> Vec<&'a str> {
+    let mut taken = Vec::new();
+    let mut introduction = None;
+    for line in lines {
+        if !line.trim().is_empty() {
+            if line.starts_with(deeper) {
+                introduction = None;
+            } else if line.trim_start().starts_with('#') {
+                introduction.get_or_insert(taken.len());
+            } else {
+                break;
+            }
+        }
+        taken.push(line);
+    }
+    taken.truncate(introduction.unwrap_or(taken.len()));
+    taken
 }
 
 /// One key of a step, whether it is written on the `-` line or below it.
@@ -123,12 +146,10 @@ pub(crate) fn app_step<'a>(text: &'a str, job_name: &str, app: &str) -> Option<V
     lines.get(start..end).map(<[&str]>::to_vec)
 }
 
-/// The step of `job` named `step_name`, as its own lines - [`app_step`]'s own boundary math,
-/// keyed on the step's `name:` value directly rather than on a flake reference it invokes.
+/// The step of `job` named `step_name`, as its own lines.
 ///
 /// For a step whose body is plain shell over `git`/`bash` rather than a `nix run`/`nix build` -
-/// `app_step`'s own `collect` pass finds nothing to key on there, which is the gap this closes.
-#[cfg(test)]
+/// The flake reference scan finds nothing to key on there, which is the gap this closes.
 pub(crate) fn named_step<'a>(text: &'a str, job_name: &str, step_name: &str) -> Option<Vec<&'a str>> {
     let lines = job(text, job_name)?;
     let at = lines
@@ -148,7 +169,6 @@ pub(crate) fn named_step<'a>(text: &'a str, job_name: &str, step_name: &str) -> 
 }
 
 /// How deep a line is indented.
-#[cfg(test)]
 fn indent(line: &str) -> usize {
     line.len().saturating_sub(line.trim_start().len())
 }
@@ -232,12 +252,51 @@ nix() {
   git rev-parse HEAD > seen-head
   printf '%s' "$5" > seen-base
   git diff --name-only "$5" HEAD > seen-paths
+  if [ "$GATE_EXIT" -eq 0 ]; then
+    # `xtask::causality::base::report`'s real Pass verdict is ONE line - never the standalone
+    # `measured:` shape `old-measured` fakes below, which is what the step's old awk matched
+    # while production never printed it. Every other mode here is a coverage shape, or a log a
+    # PR author's own build/test output could smuggle an extra `xtask test-causality:` line into,
+    # that must NOT set `reusable=true`.
+    case "${CAUSALITY_OUTPUT:-full}" in
+      full)
+        printf 'xtask test-causality: ok - red on base, green on head (1 of 1 added tests measured)\n'
+        ;;
+      partial)
+        printf 'xtask test-causality: ok - red on base, green on head (1 of 2 added tests measured)\n'
+        ;;
+      uncounted)
+        printf 'xtask test-causality: ok - red on base, green on head (1 added tests measured, of a total this gate could not establish)\n'
+        ;;
+      zero)
+        printf 'xtask test-causality: ok - red on base, green on head (0 of 0 added tests measured)\n'
+        ;;
+      ok-then-inconclusive)
+        printf 'xtask test-causality: ok - red on base, green on head (1 of 1 added tests measured)\n'
+        printf 'xtask test-causality: INCONCLUSIVE - these tests were not ADDED here.\n'
+        ;;
+      none)
+        printf 'build finished; no verdict line this run\n'
+        ;;
+      old-measured)
+        printf '  measured:  1 of 1 added tests measured\n'
+        ;;
+      injected-then-partial)
+        # A full-coverage line a PR author's own output smuggled in, ahead of this run's ACTUAL
+        # (non-full) verdict - the last line in the log must win, not the first match.
+        printf 'xtask test-causality: ok - red on base, green on head (1 of 1 added tests measured)\n'
+        printf 'xtask test-causality: ok - red on base, green on head (1 of 2 added tests measured)\n'
+        ;;
+    esac
+  fi
   return "$GATE_EXIT"
 }
 export -f nix
-export EVENT PR_HEAD BASE GATE_EXIT
+export EVENT PR_HEAD BASE GATE_EXIT CAUSALITY_OUTPUT
 GITHUB_STEP_SUMMARY="$PWD/summary"
-export GITHUB_STEP_SUMMARY
+GITHUB_OUTPUT="$PWD/output"
+RUNNER_TEMP="$PWD"
+export GITHUB_STEP_SUMMARY GITHUB_OUTPUT RUNNER_TEMP
 
 run_step() {
   local expected_exit=$1 expected_head=$2 expected_base=$3 expected_paths=$4
@@ -247,6 +306,7 @@ run_step() {
   : > seen-base
   : > seen-paths
   : > summary
+  : > output
   # A conditional around the shell would suppress its `set -e`; capture the status afterward.
   set +e
   bash --noprofile --norc -c "$CAUSALITY_STEP"
@@ -299,6 +359,11 @@ for EVENT in pull_request push merge_group; do
     expected_exit=$GATE_EXIT
     [ "$GATE_EXIT" -ne 3 ] || expected_exit=0
     run_step "$expected_exit" "$expected_head" "$expected_base" "$expected_paths"
+    if [ "$EVENT" = pull_request ] && [ "$GATE_EXIT" -eq 0 ]; then
+      grep -qxF 'reusable=true' output || { echo receipt-missing; exit 1; }
+    else
+      [ ! -s output ] || { echo invented-receipt; exit 1; }
+    fi
     if [ "$GATE_EXIT" -eq 3 ]; then
       [ -s summary ] || { echo inconclusive-was-hidden; exit 1; }
     else
@@ -307,6 +372,17 @@ for EVENT in pull_request push merge_group; do
   done
 done
 git checkout --quiet --detach "$merge_head"
+
+# Coverage-shape cases. `GATE_EXIT=0` above already proves the one true full-coverage line
+# (`CAUSALITY_OUTPUT` unset, i.e. `full`) sets `reusable=true`; each mode here must NOT.
+EVENT=pull_request
+BASE=$stale
+GATE_EXIT=0
+for CAUSALITY_OUTPUT in partial uncounted zero ok-then-inconclusive none old-measured injected-then-partial; do
+  run_step 0 "$pr_head" "$fork" topic.txt
+  [ ! -s output ] || { echo "invented-receipt ($CAUSALITY_OUTPUT)"; exit 1; }
+done
+CAUSALITY_OUTPUT=
 
 # PR causality derives its own fork even if ordinary classification had no usable base.
 EVENT=pull_request
@@ -352,8 +428,8 @@ run_step 0 not-called '' ''
 "#;
     }
 
-    mod identity_classify_base {
-        //! Execute the real `identity-classify` base-resolution step - #980 review finding 6.
+    mod classify_base {
+        //! Execute the real `classify` base-resolution step - #980 review finding 6.
         //!
         //! No `origin/main` ref exists in this fixture at all: the OLD push arm's
         //! `git merge-base origin/main HEAD || true` would therefore fail and the `|| true` would
@@ -368,8 +444,7 @@ run_step 0 not-called '' ''
             let root = crate::repo::root().expect("the repository root");
             let workflow = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("the workflow");
             let step =
-                crate::workflows::step::named_step(&workflow, "identity-classify", "Base for this leg's own classification")
-                    .expect("the live step");
+                crate::workflows::step::named_step(&workflow, "classify", "Base for classification").expect("the live step");
             let body = crate::workflows::step::shell(&step)
                 .into_iter()
                 .skip(1)
@@ -377,7 +452,7 @@ run_step 0 not-called '' ''
                 .collect::<Vec<_>>()
                 .join("\n");
 
-            let tree = crate::scratch_tree::Tree::of("identity-classify-base", &[]);
+            let tree = crate::scratch_tree::Tree::of("classify-base", &[]);
             let scratch = tree.root();
             let script = format!(
                 "{}\n{body}\ncat \"$GITHUB_OUTPUT\"",

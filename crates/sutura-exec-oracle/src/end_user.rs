@@ -7,7 +7,9 @@
 //! the next asker to be safe. The boot connection never carries an asker's context.
 //!
 //! **The token is the last delegation hop's, in both of the context's fields**: the end-user token
-//! and the database-access token. No data role and no attribute is sent.
+//! and the database-access token. No data role and no attribute is sent. Oracle's guide does not say
+//! whether one token may fill both fields. The session's time zone is pinned before the context is
+//! attached, so no statement but the asker's own runs under it.
 //!
 //! ## Limits
 //!
@@ -15,12 +17,14 @@
 //!   login before its statement, under the adapter's one lock.
 //! - **The token is copied twice into plain `String`s** for the driver's builder, which keeps the
 //!   encoded context as obfuscated bytes; nothing here zeroes either copy.
-//! - **What the database does with the context is its own**: whether it accepts the token, which data
-//!   grants apply, and that a table without `USE DATA GRANTS ONLY` is read with the declared user's
-//!   own grants.
+//! - **What the database does with the context is its own**: whether it accepts the token, and which
+//!   data grants apply. Oracle's guide says data grants apply on top of ordinary privileges, so a table
+//!   without `USE DATA GRANTS ONLY` can also be read with the declared user's own.
 
 use sutura_domain::identity::Secret;
+use sutura_domain::warehouse::deadline::Deadline;
 
+use crate::datetime::pin_utc;
 use crate::{DriverError, OracleError, connect_err};
 
 /// The declared dial WITH the declared user, where each question's own session is opened.
@@ -48,12 +52,13 @@ impl ContextSessions {
     /// The dial's own errors, as [`crate::TokenSessions::open`] answers them, and
     /// [`OracleError::EndUserContext`] or [`OracleError::EndUserContextUnsupported`] for a context
     /// the driver did not attach. None carries the token.
-    pub(crate) fn open(&self, token: &Secret) -> Result<oracledb::Connection, OracleError> {
+    pub(crate) fn open_before(&self, token: &Secret, deadline: Option<Deadline>) -> Result<oracledb::Connection, OracleError> {
         #[expect(
             clippy::disallowed_methods,
             reason = "`attaching` asked the packet-trace refusal through `dialled`"
         )]
         let session = oracledb::connect(self.0.clone()).map_err(connect_err)?;
+        pin_utc(&session, deadline)?;
         #[expect(
             clippy::disallowed_methods,
             reason = "the asker's token is the context this session carries, so it is handed to the driver \
@@ -85,14 +90,16 @@ pub(crate) fn offered(connection: &oracledb::Connection) -> Result<(), OracleErr
 
 /// The context that carries `token` as both the end-user token and the database-access token.
 fn of(token: String) -> Result<oracledb::EndUserSecurityContext, OracleError> {
-    oracledb::EndUserSecurityContext::new(oracledb::EndUserIdentity::Token(token.clone()), token)
+    oracledb::EndUserSecurityContext::builder(token.clone())
+        .end_user_identity(oracledb::EndUserIdentity::Token(token))
+        .build()
         .map_err(|cause| OracleError::EndUserContext { cause: cause.into() })
 }
 
 /// The driver's refusal to attach a context, with a server that offers none as its own variant.
 fn refused(cause: oracledb::Error) -> OracleError {
     let cause = DriverError::from(cause);
-    if matches!(cause.0.kind(), oracledb::ErrorKind::UnsupportedDeepDataSecurityFeature) {
+    if matches!(cause.kind(), oracledb::ErrorKind::UnsupportedDeepDataSecurityFeature) {
         OracleError::EndUserContextUnsupported { cause }
     } else {
         OracleError::EndUserContext { cause }

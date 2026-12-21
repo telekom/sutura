@@ -20,8 +20,8 @@
 //!
 //! `Deadline::remaining_at` returning `None` when expired is read as *stop now*, never as *wait
 //! forever*: [`refuse_if_spent`] refuses locally before a request is ever sent, and
-//! [`max_execution_time_seconds`] answers `None` (which `crate::transport::request_settings` reads
-//! as *do not send the setting at all*) only after [`refuse_if_spent`] has already refused a spent
+//! [`max_execution_time_seconds`] answers `None` (which the ADBC transport reads as *the deadline is
+//! spent*, never as *send no setting*) only after [`refuse_if_spent`] has already refused a spent
 //! deadline - there is no path where `None` reaches the wire as *no limit*. A `0` is never sent
 //! either: `ClickHouse` reads `max_execution_time = 0` as *no limit*, the same "zero reads as
 //! unbounded" trap `sutura_exec_postgres::deadline` documents for `statement_timeout`. The
@@ -33,19 +33,22 @@
 //! caller that bypassed [`refuse_if_spent`] should still never send a `0`, but unreachable on
 //! every path that goes through the transport.
 //!
-//! **The server's job is bounded; the client's wait is not.** `max_execution_time` bounds what the
-//! SERVER spends executing. `crate::transport::Http`'s `ureq` agent sets no timeout, and `ureq`'s
-//! defaults are `None` for every wait but `await_100`, so a server that accepts the connection and
-//! then stalls holds the calling blocking-pool thread past an expired [`Deadline`] - nothing reads
-//! the deadline on the client side of the wire. *Stop now* above is a statement about what is sent,
-//! not about how long `run` can block.
+//! **The server's job is bounded by the setting, and the client's wait by the driver's
+//! `clickhouse.client.timeout_seconds.query`**, which each statement sets to the exact remainder
+//! of the [`Deadline`] ([`client_timeout_seconds`]). The vendored driver computes one deadline when
+//! the statement executes and bounds the wait for the first response, which includes opening the
+//! connection, and every later batch read with it. A stream that stalls or trickles past the
+//! request's deadline ends with an error and never a partial answer. Limits: closing the client
+//! stream is not proof the server stopped the query, which is what `max_execution_time` is for.
+//! The driver's connection-level metadata calls have no bound, and this adapter makes none. Across
+//! the driver's C interface the stream timeout is only error text, so [`crate::adbc`] reads it by
+//! that text; a typed signal needs upstream support in `adbc_ffi`.
 
 use std::time::Instant;
 
 use sutura_domain::warehouse::deadline::Deadline;
 
-/// The deadline was already spent before a request was ever sent - `crate::transport::HttpError`'s
-/// own `From` impl is what turns this into that crate's error type.
+/// The deadline was already spent before a request was ever sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the deadline was already spent before a request could be sent")]
 pub(crate) struct DeadlineSpent;
@@ -74,6 +77,13 @@ pub(crate) fn max_execution_time_seconds(deadline: Deadline, now: Instant) -> Op
         whole_seconds
     };
     Some(ceiling.max(1))
+}
+
+/// The driver's client-side bound for one statement under `deadline`: what is left of it, to the
+/// nanosecond, as the decimal seconds the driver parses - or `None` when nothing is left.
+pub(crate) fn client_timeout_seconds(deadline: Deadline, now: Instant) -> Option<String> {
+    let remaining = deadline.remaining_at(now)?;
+    Some(format!("{}.{:09}", remaining.as_secs(), remaining.subsec_nanos()))
 }
 
 #[cfg(test)]
@@ -106,6 +116,26 @@ mod tests {
         let opened = Instant::now();
         let deadline = Deadline::opened_at(opened, budget);
         assert_eq!(max_execution_time_seconds(deadline, opened), Some(5));
+    }
+
+    #[test]
+    fn the_client_bound_keeps_the_sub_second_remainder() {
+        let budget = Budget::parse(Duration::from_millis(1_250)).expect("a non-zero budget");
+        let opened = Instant::now();
+        let deadline = Deadline::opened_at(opened, budget);
+        assert_eq!(client_timeout_seconds(deadline, opened).as_deref(), Some("1.250000000"));
+        assert_eq!(
+            client_timeout_seconds(deadline, opened + Duration::from_millis(1_000)).as_deref(),
+            Some("0.250000000")
+        );
+    }
+
+    #[test]
+    fn a_spent_deadline_has_no_client_bound() {
+        let budget = Budget::parse(Duration::from_millis(1)).expect("a non-zero budget");
+        let opened = Instant::now();
+        let deadline = Deadline::opened_at(opened, budget);
+        assert_eq!(client_timeout_seconds(deadline, opened + Duration::from_secs(1)), None);
     }
 
     #[test]

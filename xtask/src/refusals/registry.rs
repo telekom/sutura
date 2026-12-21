@@ -1,9 +1,8 @@
 //! The enrolled subjects themselves, kept apart from the gate that reads them.
 //!
-//! Widening [`ENROLLED`] is a diff here and nowhere else - see `crate::refusals`'s own module doc
-//! for the direction this list does NOT hold: a refusal-shaped enum nobody enrols is subject to
-//! nothing. The `const _` assertion below is the one property enrolling a subject cannot violate
-//! silently: two subjects sharing an allow file would share their exceptions.
+//! [`ENROLLED`] declares the subjects; the falsifier seed and explicit test censuses also track it.
+//! A refusal-shaped enum nobody enrols is subject to nothing: see `crate::refusals`'s module doc.
+//! The `const _` assertion prevents two subjects from sharing an allow file and its exceptions.
 
 use super::declared::{Subject, variants};
 
@@ -71,8 +70,21 @@ const QUERY: Subject = Subject {
     // `FederationLinkCompound` (`telekom/sutura#1490`): a compound crossing key links on every part.
     // `telekom/sutura#1493` then DELETED `CrossModelRatioNeedsOneLookupLeg` and ADDED
     // `CrossModelRatioLinkAmbiguous`: a ratio is served over several lookup legs, and a second fact
-    // whose relationships do not name one per leg is refused.
-    variants: variants(35),
+    // whose relationships do not name one per leg is refused. 34 since `telekom/sutura#1471` DELETED
+    // `CrossModelRatioSpansSources`: a second fact on another data system joins the calendar listed
+    // there, and every leg's source counts against the source ceiling.
+    // 33 remains after the multi-metric planner DELETED `MultiMetricTopNotExecutable`: a whole-question
+    // top is now carried through the drill-across plan and applied after the join.
+    // 34 since `telekom/sutura#137` ADDED `RemoteLegNotCertified`: a remote leg received at the serving
+    // node, uncertified against this node's own pinned bundle for any reason - a digest mismatch, an
+    // undeclared table, relationship, column or grain, or a source this node will not run a remote leg
+    // through at all - collapses to this one closed code, naming the source and nothing else.
+    // 35 since `WorkersNotReady` was ADDED: a question that goes across, waited for other nodes as
+    // `server.nodes.wait_for_workers_seconds` declares, and found none ready - the one besides
+    // `SourceUnavailable` a caller may retry. 36 since `NodeLost` was ADDED: a question that went
+    // across lost a node it was planned onto while it ran, and is retryable as well. 37 since
+    // `MetadataOnlyModel` refuses a visible metric whose model has no executable source.
+    variants: variants(37),
 };
 
 /// One refused deployment: the settings are not fit to serve and the process does not start.
@@ -87,8 +99,40 @@ const STARTUP: Subject = Subject {
     // `/v1` may not run without leg 1. 23: `InboundTokenAtPoolUnacknowledged` and
     // `InboundTokenAtPoolWithoutEffect`, a `direct` workload-identity source with no delegation hop
     // and its acknowledgement. 24: `DelegationToTheDeploymentsOwnAudience`, a last hop asking for
-    // the deployment's own audience.
-    variants: variants(24),
+    // the deployment's own audience. 25: `FlightSurfaceWithoutDirectInbound`, the Flight transport
+    // declared on a deployment that verifies no `direct` caller - it must verify the exchanged
+    // token as its own caller, the same reason `/mcp` and `/v1` carry this refusal. 26:
+    // `NodeDelegationToTheDeploymentsOwnAudience`, the deployment's own audience for a `node`
+    // source's last hop. 27: `InboundAudienceIsTheIssuer`, a `direct` audience that is its own
+    // authorization server's issuer. 32: `WorkerDeclaresSources`, `WorkerDeclaresCatalogs`,
+    // `WorkerWithoutNodeAuthority`, `WorkerWithAgentSurface` and `WorkerWithFlightSurface`, what a
+    // `server.role: worker` configuration may not declare. 33: `WorkersWaitNotBelowDeadline`, a wait
+    // for other nodes that is not below the request timeout it would be spent inside. 34:
+    // `RunSqlFederationNotCompiledIn`, `tools.run_sql.federation_allowed` on a build with no SQL parser.
+    // 35: `RunSqlListsNoSource`, the raw tool on with no source listed for it to run over. 37:
+    // `ReadingWorkerWithoutSources` and `ReadingWorkerWithoutCatalog`, a `server.role:
+    // reading-worker` configuration that declares no source or no catalog. 38:
+    // `DeclaredNodeReadsUndeclaredSource` (#828), a `server.nodes` peer naming a source alias this
+    // deployment's own `sources:` section does not declare. 39: `ReadingNodeWithoutInboundIdentity`
+    // (#828), a `server.nodes` peer reading a declared source on a deployment that verifies no caller.
+    // 40: `ReadingWorkerBigQueryOutsideAPool` (#828), a reading worker declaring a `BigQuery` source
+    // that federates at no pool, so it has no forwarded token to read a partition with.
+    // 42: `HashBucketsOnTheOnlySource` and `HashBucketsReadByNoNode` (#828), a hash-bucket opt-in
+    // with no other source to federate with or no peer to read its buckets. 43:
+    // `ReadingWorkerOracleWithoutFlashback` (#828), a reading worker declaring an Oracle source that
+    // does not declare `split: flashback`, so no partition of it is read at a snapshot. 45:
+    // `FlashbackOnTheOnlySource` and `FlashbackReadByNoNode` (#828), a `split: flashback` opt-in
+    // with no other source to federate with or no peer to read its buckets. 56:
+    // named-verifier identity, path and source-admission combinations (#1890) replace the
+    // five `AlsoAccept` variants; the common audience/header checks cover every verifier.
+    // 57: `CallerGoogleTokenVerifier` refuses token forwarding without Google-tokeninfo admission.
+    // 61 (#2089): `RequiresGatewayUnknown`, `RequiresGatewayNotBehindGateway` and
+    // `RequiresGatewayNotInAuthorization`, a `direct` verifier's `requires_gateway` naming no
+    // verifier, a non-`behind-gateway` one, or one that does not read `Authorization`; and
+    // `RequiresGatewayHeaderCollision`, that same verifier's own `token_header` naming
+    // `Authorization` too. 62 (#2089): `RequiresGatewayTokenHeaderCollidesWithVerifier`, that
+    // `token_header` naming a header another declared verifier already reads.
+    variants: variants(62),
 };
 
 /// One refused deployment again, and from the other side of the boot: the settings were fit and the
@@ -98,26 +142,28 @@ const STARTUP: Subject = Subject {
 /// question; this refuses the whole deployment, and until it was enrolled the only thing holding
 /// its variants was whether an author happened to look. Every variant is named by a test or excused
 /// in the allow file, so a new one cannot arrive unnamed. 8: `FederatedModelUntyped`, the schema
-/// set's one refusal.
+/// set's untyped-model refusal; 9 adds unsupported or conflicting text policies;
+/// 10 names a certified metric reading a protected column; 11 two models over one physical column
+/// pinning different known collations.
 const VALIDATION: Subject = Subject {
     name: "NotValidated",
-    declared_in: "crates/sutura-domain/src/pinned.rs",
+    declared_in: "crates/sutura-domain/src/pinned/not_validated.rs",
     allow_file: "devco/validation-refusals-unprovoked-allow",
-    variants: variants(8),
+    variants: variants(11),
 };
 
 /// One refused raw statement: `docs/adr/0013`'s tool, off by default, with its own narrower
 /// vocabulary - a row cap, a data-system volume bound, a statement that did not complete, the
 /// data system refusing at the identity/authorization level, and (`telekom/sutura#1144`) the
-/// asker's own per-request deadline running out, a statement over more than one source while
-/// federation is not allowed, and a deployment shape the raw tool does not serve (more than one open
-/// source, or one that takes no raw text). Never `RefusalReason`'s: that vocabulary is keyed to a
-/// compiled plan, and a raw statement has none.
+/// asker's own per-request deadline running out, and a statement over more than one source while
+/// federation is not allowed. A deployment the raw tool does not serve is a startup refusal, not
+/// one of these. Never `RefusalReason`'s: that vocabulary is keyed to a compiled plan, and a raw
+/// statement has none.
 const RAW: Subject = Subject {
     name: "RawRefusalReason",
     declared_in: "crates/sutura-domain/src/raw.rs",
     allow_file: "devco/raw-refusals-unprovoked-allow",
-    variants: variants(8),
+    variants: variants(12),
 };
 
 /// One refused TLS configuration: the certificate and key `sutura_config::TlsMaterial` parsed are
@@ -135,12 +181,67 @@ const TLS: Subject = Subject {
     name: "TlsNotUsable",
     declared_in: "crates/sutura-http/src/tls.rs",
     allow_file: "devco/tls-refusals-unprovoked-allow",
-    variants: variants(7),
+    variants: variants(8),
 };
 
-/// Every enum this gate reads. Widening it is a diff here and nowhere else; see `crate::refusals`'s
-/// module doc for the direction this list does NOT hold.
-pub(super) const ENROLLED: [&Subject; 5] = [&QUERY, &STARTUP, &VALIDATION, &RAW, &TLS];
+/// One refused `delegation` on a source entry: missing, on a shared entry, over an endpoint in the
+/// clear, or a `node` source that is not impersonating. Enrolled with its fourth variant (#137).
+const DELEGATION: Subject = Subject {
+    name: "InvalidDelegation",
+    declared_in: "crates/sutura-config/src/sources/placement.rs",
+    allow_file: "devco/delegation-refusals-unprovoked-allow",
+    variants: variants(4),
+};
+
+/// One refused `operator.api_group`: not a lowercase DNS subdomain, or one with no dot, so
+/// `sutura-operator` does not start.
+const API_GROUP: Subject = Subject {
+    name: "InvalidApiGroup",
+    declared_in: "crates/sutura-config/src/operator.rs",
+    allow_file: "devco/api-group-refusals-unprovoked-allow",
+    variants: variants(2),
+};
+
+/// One refused worker pool: its `min` above its `max`, or its `spec` naming a Deployment other than
+/// the two the operator started with (#1680 finding 4).
+const POOL: Subject = Subject {
+    name: "InvalidPool",
+    declared_in: "crates/sutura-operator/src/lib.rs",
+    allow_file: "devco/pool-refusals-unprovoked-allow",
+    variants: variants(3),
+};
+
+/// One refused worker task: its rows passed the federated row ceiling, or its source-reading grant
+/// did not name its leg/source/partition or had passed its expiry (Decisions 4-5).
+const WORKER: Subject = Subject {
+    name: "WorkerRefusal",
+    declared_in: "crates/sutura-exec-datafusion/src/combine/across/ceiling.rs",
+    allow_file: "devco/worker-refusals-unprovoked-allow",
+    variants: variants(3),
+};
+
+/// A catalog provider declines a facet or a filter.
+const CATALOG_SEARCH: Subject = Subject {
+    name: "CatalogSearchRefusal",
+    declared_in: "crates/sutura-domain/src/catalog/search.rs",
+    allow_file: "devco/catalog-search-refusals-unprovoked-allow",
+    variants: variants(2),
+};
+
+/// Every enum this gate reads. The falsifier seed and explicit test censuses must agree with it.
+/// A refusal-shaped enum nobody enrols is outside this check.
+pub(super) const ENROLLED: [&Subject; 10] = [
+    &QUERY,
+    &STARTUP,
+    &VALIDATION,
+    &RAW,
+    &TLS,
+    &DELEGATION,
+    &API_GROUP,
+    &POOL,
+    &WORKER,
+    &CATALOG_SEARCH,
+];
 
 /// Two subjects sharing one allow file would share their exceptions, and
 /// `startup_exceptions_are_validated_and_do_not_cross_enum_boundaries` is the rule that forbids

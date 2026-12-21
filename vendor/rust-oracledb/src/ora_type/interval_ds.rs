@@ -29,15 +29,17 @@
 //-----------------------------------------------------------------------------
 
 use std::fmt;
+use std::fmt::Write;
 
 use crate::constants;
 use crate::db_type::DbType;
+use crate::error::Error;
 use crate::read_buffer::FromBuf;
 use crate::write_buffer::ToBuf;
 use crate::write_buffer::WriteBuffer;
 
 /// Represents the value of INTERVAL DAY TO SECOND columns in the database.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct OracleIntervalDS {
     days: i32,
     hours: i8,
@@ -75,13 +77,7 @@ impl OracleIntervalDS {
         seconds: i8,
         nanoseconds: i32,
     ) -> Self {
-        Self {
-            days,
-            hours,
-            minutes,
-            seconds,
-            nanoseconds,
-        }
+        Self { days, hours, minutes, seconds, nanoseconds }
     }
 
     /// Returns the number of seconds in the interval.
@@ -94,13 +90,19 @@ impl fmt::Display for OracleIntervalDS {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(
             f,
-            "P{}DT{}H{}M{}.{:09}S",
-            self.days,
-            self.hours,
-            self.minutes,
-            self.seconds,
-            self.nanoseconds
-        )
+            "P{}DT{}H{}M{}",
+            self.days, self.hours, self.minutes, self.seconds,
+        )?;
+        if self.nanoseconds != 0 {
+            write!(f, ".{:09}", self.nanoseconds)?;
+        }
+        f.write_char('S')
+    }
+}
+
+impl fmt::Debug for OracleIntervalDS {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_tuple("OracleIntervalDS").field(&self.to_string()).finish()
     }
 }
 
@@ -125,9 +127,9 @@ impl ToBuf for OracleIntervalDS {
         buf: &mut WriteBuffer,
         db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if write_length {
-            buf.write_u8(db_type.buffer_size_factor.try_into().unwrap());
+            buf.write_u8(db_type.buffer_size_factor.try_into()?);
         }
         buf.write_u32be(
             (self.days() as u32).wrapping_add(constants::DURATION_MID),
@@ -144,5 +146,6 @@ impl ToBuf for OracleIntervalDS {
         buf.write_u32be(
             (self.nanoseconds() as u32).wrapping_add(constants::DURATION_MID),
         );
+        Ok(())
     }
 }

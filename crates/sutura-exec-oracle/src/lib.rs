@@ -13,6 +13,11 @@
 //! ([`Warehouse::verify_anchor`], [`Warehouse::declared_key`]); a question never runs on it, and it
 //! carries no asker's context.
 //!
+//! **Only the first posture is supported for now.** No run has shown a database honouring the
+//! token: `crates/sutura-exec-oracle/tests/dial.rs` records it at a fake listener, and no venue
+//! provisions an Oracle that accepts one (`docs/where-identity-is-proven.md`). The settings still
+//! accept the second.
+//!
 //! **Synchronous.** `oracledb::Connection`'s own
 //! methods (`execute`, `query`, `set_call_timeout`) are plain blocking `fn`s over a
 //! `std::net::TcpStream` - measured by reading `oracle/rust-oracledb`'s own source, not assumed -
@@ -24,7 +29,7 @@
 //!
 //! ## The one caveat this crate exists to hold, per the spike behind `#127`
 //!
-//! `Connection::set_call_timeout` is a PER-READ idle timeout (`TcpStream::set_read_timeout`), not a
+//! `Connection::set_call_timeout` applies an idle timeout to socket reads and writes. It is not a
 //! total-call budget, and there is no cancellation API - a slow statement that keeps the socket
 //! busy is not stopped by it. Worse, [`sutura_domain::warehouse::deadline::Deadline::remaining_at`]
 //! returns `None` when the deadline is EXPIRED, and `set_call_timeout(None)` means *wait forever* -
@@ -47,10 +52,10 @@
 //!   [`OracleError::RedirectRefused`]: the driver is told not to follow one, so the connection
 //!   stays on the address the source declared. A clustered listener that redirects every client is
 //!   therefore refused too; declare the address that answers.
-//! - **One [`parking_lot::Mutex`] serializes every call**, and for good reason:
-//!   `Connection`'s own methods
-//!   take `&self`, so the port's shared reference alone does not prove the driver tolerates two
-//!   overlapping calls - and nothing here measured that it does.
+//! - **One [`parking_lot::Mutex`] serializes the boot and token-session paths.** The driver's
+//!   `&self` methods do not prove overlapping calls on one session work; none are measured here.
+//!   Raw calls own separate sessions and do not take that lock: their cleanup cannot block the
+//!   certified session, but this adapter does not cap the number of concurrent raw sessions.
 //! - **The session lifecycle, and the bound on sessions.** A question at an impersonating source
 //!   opens its session under that lock, runs on it, and closes it before the lock is released, so a
 //!   source holds at most one asker's session at a time beside its boot connection, and no session
@@ -60,23 +65,38 @@
 //! - **The token is copied into plain `String`s**: once into the driver's configuration for a login,
 //!   twice into an end-user context (the `end_user` module's limits). Nothing here zeroes a copy.
 
+use arrow_schema::SchemaRef;
 use parking_lot::Mutex;
-use sutura_domain::identity::{Presented, PresentedDisagreesWithPosture, Secret};
-use sutura_domain::plan::Executable;
+use sutura_domain::identity::{Presented, PresentedDisagreesWithPosture};
+use sutura_domain::plan::{Executable, LegPlan};
 use sutura_domain::warehouse::arrow::of_row_set;
 use sutura_domain::warehouse::cardinality::{CountsNotRead, DeclaredKey, KeyUniqueness};
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::schema::TypeDialect;
 use sutura_domain::warehouse::{AnchorRows, MalformedRowSet, ParamValue, ResultBatches, RowSet, Warehouse};
-use sutura_oracle_connect::{DialError, PrepareError};
-use sutura_sql::generate::{generate, generate_key_probe, generate_leg};
+use sutura_sql::generate::{generate, generate_key_probe, generate_leg, generate_stacked};
 use sutura_sql::{Dialect, GenerateError, GeneratedQuery};
 
-use crate::datetime::oracle_date;
+use crate::driver_error::{connect_err, execute_err_mapped};
+#[cfg(feature = "fixtures")]
+use crate::fixture::FixtureError;
+use crate::parameters::OracleParam;
+use crate::session::{Session, session_for};
 
 mod batches;
+mod classify;
 mod datetime;
+mod driver_error;
 mod end_user;
+mod parameters;
+mod raw;
+mod session;
+/// A lookup leg read in partitions, each at one snapshot - `github.com/telekom/sutura#828`.
+mod split;
+
+pub use driver_error::DriverError;
+pub use session::TokenSessions;
+pub use split::{InvalidDescriptor, MOST_PARTITION_ROWS, PartitionDescriptor, Planned, SplitLeg};
 
 /// The fixture tier's credential - a value that cannot exist unconfigured.
 ///
@@ -110,7 +130,9 @@ pub enum OracleError {
         #[source]
         cause: DriverError,
     },
-    /// The server refused a statement as `ORA-01476: divisor is equal to zero`.
+    /// The server refused a statement as `ORA-01476: divisor is equal to zero`. The generated
+    /// ratio divides a `BINARY_DOUBLE`, which Oracle documents as not raising it, so no ratio this
+    /// generator emits is expected to reach this variant.
     #[error("the statement was refused by the server as a division by zero")]
     DivisionByZero {
         #[source]
@@ -123,6 +145,12 @@ pub enum OracleError {
     #[error("column {column} could not be read as the type this adapter expected for it")]
     ValueDecode {
         column: String,
+        #[source]
+        cause: DriverError,
+    },
+    /// The driver refused to encode a bound parameter, so the statement was never sent.
+    #[error("a bound date could not be encoded for Oracle")]
+    BindRefused {
         #[source]
         cause: DriverError,
     },
@@ -139,13 +167,11 @@ pub enum OracleError {
         cause: MalformedRowSet,
     },
     /// The collected result would cost more than this adapter's materialisation budget to hold.
-    ///
-    /// The sibling of [`Self::Shape`] for the byte budget the port's
-    /// [`result_did_not_fit`](sutura_domain::warehouse::Warehouse::result_did_not_fit) reads: a
-    /// result refused for crossing it is *the result did not fit*, never a data-system failure, so
-    /// a caller is refused rather than told to retry.
     #[error("a result would cost more than the {most_bytes}-byte materialisation budget to hold")]
     OverBudget { most_bytes: usize },
+    /// A partition's fetched and decoded rows exceed the limit, before its final typed output.
+    #[error("a partition returned more than the {most_rows}-row limit")]
+    PartitionTooManyRows { most_rows: usize },
     /// The driver's batches did not match the schema it announced - a driver defect.
     #[error("the driver's answer did not match the schema it announced")]
     Unannounced {
@@ -188,8 +214,9 @@ pub enum OracleError {
     )]
     Undeliverable { at: String, presented: &'static str },
     /// A source that runs each question under an end-user security context was declared over a
-    /// channel that is not TLS. Refused before the dial, so the declared user's password is not sent.
-    #[error("an end-user security context is sent only over TLS, and this source's channel is plaintext")]
+    /// channel that is not verified TLS. Refused before the dial, so the declared user's password is
+    /// not sent.
+    #[error("an end-user security context is sent only over verified TLS")]
     EndUserContextNeedsTls,
     /// The database does not offer end-user security contexts - asked at boot, before any question.
     #[error("the database does not offer end-user security contexts")]
@@ -212,6 +239,8 @@ pub enum OracleError {
     /// [`refuse_if_spent`] for why this is checked rather than forwarded.
     #[error("the deadline was already spent before the call reached the connection")]
     DeadlineSpent,
+    #[error("this source accepts one SELECT or WITH query without statement delimiters")]
+    RawNotQuery,
     /// [`Connection::set_call_timeout`](oracledb::Connection::set_call_timeout) itself refused the value.
     #[error("the call timeout could not be set on the connection")]
     CallTimeout {
@@ -221,10 +250,76 @@ pub enum OracleError {
     /// The driver's packet trace is switched on - see [`sutura_oracle_connect::oracle_trace::refuse`].
     #[error(transparent)]
     PacketTraceOn(#[from] sutura_oracle_connect::oracle_trace::PacketTraceOn),
+    /// A partition was asked of a source whose flashback split was not declared and probed.
+    #[error("source `{at}` reads no partition: it did not declare `split: flashback`")]
+    FlashbackNotDeclared { at: String },
+    /// A flashback split was declared on a source that opens each caller's own session.
+    #[error("source `{at}` reads as each caller, and a partition is read as the shared service user")]
+    FlashbackAtImpersonatingSource { at: String },
+    /// The service user holds the system privilege, where each table it reads is granted alone.
+    #[error(
+        "the service user holds `FLASHBACK ANY TABLE`; revoke it and grant `FLASHBACK` on each table \
+         this source reads instead"
+    )]
+    FlashbackAnyTable,
+    /// The service user holds a system privilege that grants it privileges or roles.
+    #[error(
+        "the service user holds `{privilege}`; revoke it, and grant the service user only the \
+         per-table `FLASHBACK` it needs"
+    )]
+    FlashbackPrivilegeHeld { privilege: &'static str },
+    /// A role granted to the service user is not enabled when it signs in.
+    #[error(
+        "a role granted to the service user is not enabled when it signs in; grant the service user \
+         only the per-table `FLASHBACK` it needs, and no role it does not enable at sign-in"
+    )]
+    FlashbackRoleNotEnabled,
+    /// The service user could not read `table` at a snapshot.
+    #[error("the service user could not read {table} at a snapshot; grant it `FLASHBACK` and `READ` on that table")]
+    FlashbackRefused {
+        table: String,
+        #[source]
+        cause: Box<Self>,
+    },
+    /// The database answered something other than one positive system change number, or than the
+    /// one-row answer a dictionary probe projects - a defect in this adapter, never anything about
+    /// the data.
+    #[error("the database's answer to `{asked}` was not the one row of numbers it projects")]
+    Unanswered { asked: &'static str },
+    /// The bytes are not a partition descriptor this build reads.
+    #[error("the partition descriptor is not usable")]
+    MalformedDescriptor {
+        #[source]
+        cause: InvalidDescriptor,
+    },
+    /// A partition could not be rendered at its snapshot.
+    #[error("the partition could not be rendered for Oracle")]
+    PartitionRender {
+        #[source]
+        cause: sutura_sql::AsOfRefused,
+    },
+    /// The database can no longer read the partition's snapshot: `ORA-01555` (snapshot too old),
+    /// `ORA-08181` (not a valid system change number) or `ORA-01466` (the table's definition changed).
+    ///
+    /// Only the top error of the server's stack is read: one of these codes nested under another
+    /// stays [`Self::Execute`], refused but not as this variant.
+    #[error("the partition's snapshot can no longer be read")]
+    SnapshotGone {
+        #[source]
+        cause: DriverError,
+    },
+    /// The partition's snapshot was taken longer ago than the reading request's budget.
+    #[error("the partition's snapshot is older than the {most_seconds}-second request budget")]
+    SnapshotStale { most_seconds: u64 },
+    /// A partition's cell is not of the type its column's declaration fixes, so the partition cannot
+    /// answer the schema its split was described with.
+    #[error("a partition's column `{column}` holds a value its declared type does not")]
+    NotOfItsColumnType { column: String },
 }
 
 /// An Oracle connection, behind the [`Warehouse`] port.
 pub struct OracleWarehouse {
+    unbounded_number: Option<sutura_domain::warehouse::schema::UnboundedNumber>,
     routing: Routing,
     /// The materialisation budget this adapter bounds every collected result with, derived by the
     /// composition root from the same working-set ceiling that sizes the in-process engine. There
@@ -233,8 +328,13 @@ pub struct OracleWarehouse {
     result_budget: sutura_domain::warehouse::ResultBudget,
     /// The boot connection, under the declared user. A question runs on it only at a shared source.
     connection: oracledb::Connection,
-    /// Serializes every call - see the module header for why.
+    /// The shared identity's config; raw calls open and discard their own session.
+    raw_config: Option<oracledb::Config>,
+    /// Serializes the boot and token-session paths - see the module header for why.
     execution_lock: Mutex<()>,
+    /// Whether this source's lookup legs split by flashback query: set only by
+    /// [`Self::with_flashback`], after its probe passed.
+    flashback: bool,
 }
 
 /// The source, how it was declared, and where each question's own session is opened - for an
@@ -270,115 +370,14 @@ impl core::fmt::Debug for OracleWarehouse {
 use sutura_oracle_connect::ezconnect;
 pub use sutura_oracle_connect::{Channel, DIAL_DEADLINE, Dial, oracle_trace};
 
-/// Where each question's own session is opened with the asker's token, at an impersonating source.
-///
-/// The declared dial with no user or password, the token as the session's login; or, for
-/// [`OracleWarehouse::attaching`], the declared dial and user, the token as the session's end-user
-/// security context.
-///
-/// The driver refuses a token over anything but TLS, so a [`Channel::Plaintext`] dial opens no
-/// session; the settings parse refuses that declaration before a dial exists.
-#[derive(Clone)]
-pub struct TokenSessions(Carried);
-
-/// How a [`TokenSessions`] session carries the asker's token.
-#[derive(Clone)]
-enum Carried {
-    /// As its login.
-    Login(oracledb::Config),
-    /// As its end-user security context.
-    EndUserContext(end_user::ContextSessions),
-}
-
-impl core::fmt::Debug for TokenSessions {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("TokenSessions").finish_non_exhaustive()
-    }
-}
-
-impl TokenSessions {
-    /// The driver's configuration for `dial`: its address, its channel and anchors, the dial bound, and a refused redirect.
-    ///
-    /// # Errors
-    ///
-    /// [`OracleError::PacketTraceOn`] while the driver's packet trace is switched on,
-    /// [`OracleError::TrustAnchors`] for anchors that are not usable certificates, and
-    /// [`OracleError::Connect`] for an address the driver cannot parse.
-    pub fn new(dial: Dial<'_>) -> Result<Self, OracleError> {
-        dialled(dial).map(|config| Self(Carried::Login(config)))
-    }
-
-    /// Opens one session that carries `token`. Dropping it closes the session.
-    ///
-    /// # Errors
-    ///
-    /// [`OracleError::RedirectRefused`] for a listener that redirects, [`OracleError::Connect`] for
-    /// every other refused dial or login, and [`OracleError::EndUserContext`] for a context the driver
-    /// did not attach. None carries the token.
-    pub fn open(&self, token: &Secret) -> Result<oracledb::Connection, OracleError> {
-        let config = match self.0 {
-            Carried::Login(ref config) => config,
-            Carried::EndUserContext(ref sessions) => return sessions.open(token),
-        };
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the asker's token is what this session authenticates with, so it is handed to the \
-                      driver once, here; nothing on this path logs or formats it"
-        )]
-        let token = String::from(token.expose_secret());
-        #[expect(clippy::disallowed_methods, reason = "`TokenSessions::new` asked the packet-trace refusal")]
-        let session = oracledb::connect(config.clone().set_external_auth(oracledb::ExternalAuth::AccessToken(token)));
-        session.map_err(connect_err)
-    }
-}
-
-/// The driver's configuration for `dial`: its address, its channel and anchors, the dial bound, and
-/// a refused redirect - the errors [`TokenSessions::new`] states.
-fn dialled(dial: Dial<'_>) -> Result<oracledb::Config, OracleError> {
-    dial.config().map_err(|refused| match refused {
-        DialError::PacketTraceOn(on) => OracleError::PacketTraceOn(on),
-        DialError::Prepare(PrepareError::TrustAnchors(cause)) => OracleError::TrustAnchors { cause: cause.into() },
-        DialError::Prepare(PrepareError::Address(cause)) => connect_err(cause),
-    })
-}
-
-/// Which session a question runs on.
-#[derive(Debug, Clone, Copy)]
-enum Session<'leg> {
-    /// The boot connection, under the declared user.
-    Boot,
-    /// A session of its own, opened with the asker's token.
-    Caller {
-        sessions: &'leg TokenSessions,
-        token: &'leg Secret,
-    },
-}
-
-/// Which session `presented` is answered on: the boot connection for a shared leg, or a session
-/// of its own for the asker's own token - and only where the source opens one.
-///
-/// Whether the leg agrees with the source's declared posture is the next question, and
-/// [`Presented::agrees_with`]'s: a shared leg at an impersonating source passes here and is refused
-/// there.
-fn session_for<'leg>(
-    at: &sutura_domain::model::SourceName,
-    per_caller: Option<&'leg TokenSessions>,
-    presented: &'leg Presented,
-) -> Result<Session<'leg>, OracleError> {
-    match (presented, per_caller) {
-        (&Presented::SharedServiceUser { .. }, _) => Ok(Session::Boot),
-        (Presented::SubjectToken { material }, Some(sessions)) => Ok(Session::Caller {
-            sessions,
-            token: material,
-        }),
-        _ => Err(OracleError::Undeliverable {
-            at: String::from(at.as_str()),
-            presented: presented.as_str(),
-        }),
-    }
-}
-
 impl OracleWarehouse {
+    /// Declares the catalog's representation; the driver always fetches NUMBER without a float conversion.
+    #[must_use]
+    pub const fn with_unbounded_number(mut self, policy: Option<sutura_domain::warehouse::schema::UnboundedNumber>) -> Self {
+        self.unbounded_number = policy;
+        self
+    }
+
     /// Opens one connection to the listener `dial` names, under the declared user.
     ///
     /// A redirect from the listener is refused before authentication as
@@ -393,12 +392,16 @@ impl OracleWarehouse {
         password: &str,
         result_budget: sutura_domain::warehouse::ResultBudget,
     ) -> Result<Self, OracleError> {
-        let dialled = dialled(dial)?;
+        let dialled = datetime::dialled(dial)?;
+        let config = dialled.clone().set_credentials(user, password);
         #[expect(clippy::disallowed_methods, reason = "`dialled` asked the packet-trace refusal")]
-        let connection = oracledb::connect(dialled.clone().set_credentials(user, password)).map_err(connect_err)?;
+        let connection = oracledb::connect(config.clone()).map_err(connect_err)?;
+        datetime::pin_utc(&connection, None)?;
+        let raw_config = matches!(posture, sutura_domain::source::SourcePosture::SharedServiceUser { .. }).then_some(config);
         let per_caller = matches!(posture, sutura_domain::source::SourcePosture::ImpersonationAtSource)
-            .then_some(TokenSessions(Carried::Login(dialled)));
+            .then_some(TokenSessions::logging_in(dialled));
         Ok(Self {
+            unbounded_number: None,
             routing: Routing {
                 source,
                 posture,
@@ -406,7 +409,9 @@ impl OracleWarehouse {
             },
             result_budget,
             connection,
+            raw_config,
             execution_lock: Mutex::new(()),
+            flashback: false,
         })
     }
 
@@ -416,7 +421,7 @@ impl OracleWarehouse {
     /// Each question opens a session of its own as the same user, carrying the asker's token as its
     /// end-user security context.
     ///
-    /// A plaintext `dial` is refused before it is dialled, and a database that does not offer
+    /// A `dial` that is not verified TLS is refused before it is dialled, and a database that does not offer
     /// end-user security contexts is refused here, before any question.
     ///
     /// # Errors
@@ -430,15 +435,17 @@ impl OracleWarehouse {
         password: &str,
         result_budget: sutura_domain::warehouse::ResultBudget,
     ) -> Result<Self, OracleError> {
-        if matches!(dial.channel(), Channel::Plaintext) {
+        if !matches!(dial.channel(), Channel::Verified { .. }) {
             return Err(OracleError::EndUserContextNeedsTls);
         }
-        let declared = dialled(dial)?.set_credentials(user, password);
+        let declared = datetime::dialled(dial)?.set_credentials(user, password);
         #[expect(clippy::disallowed_methods, reason = "`dialled` asked the packet-trace refusal")]
         let connection = oracledb::connect(declared.clone()).map_err(connect_err)?;
         end_user::offered(&connection)?;
-        let sessions = TokenSessions(Carried::EndUserContext(end_user::ContextSessions::new(declared)));
+        datetime::pin_utc(&connection, None)?;
+        let sessions = TokenSessions::attaching(end_user::ContextSessions::new(declared));
         Ok(Self {
+            unbounded_number: None,
             routing: Routing {
                 source,
                 posture: sutura_domain::source::SourcePosture::ImpersonationAtSource,
@@ -446,13 +453,15 @@ impl OracleWarehouse {
             },
             result_budget,
             connection,
+            raw_config: None,
             execution_lock: Mutex::new(()),
+            flashback: false,
         })
     }
 
     /// A connection config's host/port/credential for the fixture tier - the counterpart of
-    /// `sutura_exec_postgres::adbc::Conninfo` - over TLS verified against the credential's anchors,
-    /// the tier's own certificate authority. `service_name` is fixed at
+    /// `sutura_exec_postgres::adbc::Conninfo` - over the credential's channel: verified TLS by
+    /// default, native encryption only for an explicitly native fixture. `service_name` is fixed at
     /// `FREEPDB1`, the community image's own pluggable database, which is not a secret the tier
     /// publishes - it is the image's name for itself.
     #[cfg(feature = "fixtures")]
@@ -472,36 +481,128 @@ impl OracleWarehouse {
         Self::connect(
             source,
             posture,
-            Dial::new(
-                host,
-                port,
-                "FREEPDB1",
-                Channel::Verified {
-                    anchors_pem: credential.anchors_pem(),
-                },
-            ),
+            Dial::new(host, port, fixture::SERVICE_NAME, credential.channel()),
             credential.user(),
             credential.password().expose_secret(),
             result_budget,
         )
     }
 
+    /// A real CLOB/NCLOB past the first SQL window, beside ordinary text and an exact NUMBER.
+    /// Fixed fixture rows keep the policy-expression venue independent of the CSV type inference.
+    #[cfg(feature = "fixtures")]
+    pub fn load_text_policy_fixture(&self) -> Result<(), FixtureError> {
+        let guard = fixture::snapshot::lock(self);
+        fixture::bound_load(&self.connection, "the text-policy fixture")?;
+        for sql in [
+            r#"DROP TABLE IF EXISTS "policy_text" PURGE"#,
+            r#"CREATE TABLE "policy_text" ("id" NUMBER(19,0), "label" VARCHAR2(4000), "script" CLOB, "national" NCLOB, "native_number" NUMBER)"#,
+            r#"INSERT INTO "policy_text" VALUES (1, RPAD('public', 300, 'x'), TO_CLOB(RPAD('x', 4000, 'x')) || TO_CLOB(' secret END tail'), TO_NCLOB(RPAD('x', 4000, 'x')) || TO_NCLOB(' secret END tail'), 123456789012345678901234567890)"#,
+            r#"INSERT INTO "policy_text" VALUES (2, 'short', TO_CLOB('secret END'), TO_NCLOB('secret END'), 2)"#,
+        ] {
+            self.connection.execute(sql, &[]).map_err(|cause| FixtureError::Statement {
+                subject: String::from("creating the text-policy fixture"),
+                cause: DriverError::from(cause),
+            })?;
+        }
+        self.connection.commit().map_err(|cause| FixtureError::Statement {
+            subject: String::from("committing the text-policy fixture"),
+            cause: DriverError::from(cause),
+        })?;
+        // ponytail: use the CSV fixture's DDL settling delay before the read-only probe.
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        fixture::snapshot::await_read_only(&guard, "policy_text")
+    }
+
+    /// This adapter, its lookup legs split by flashback query (`split: flashback`), once its boot
+    /// probe passed over `tables`. The probe reads the privileges granted to the service user when it
+    /// runs: directly, through `PUBLIC`, and through roles granted to the service user. It passes
+    /// where none of them is `FLASHBACK ANY TABLE`, `GRANT ANY PRIVILEGE` or `GRANT ANY ROLE`, every
+    /// role granted to the service user is enabled when it signs in, the database answers a
+    /// snapshot, and each of `tables` reads at it.
+    ///
+    /// That Oracle refuses that zero-row read without a `FLASHBACK` grant on the table is read from
+    /// its documentation, not measured here; the Oracle tier's probe cell measures it.
+    ///
+    /// No deadline: the boot path has no caller's budget to spend, as [`Warehouse::verify_anchor`]
+    /// has none.
+    ///
+    /// # Errors
+    ///
+    /// [`OracleError::FlashbackAtImpersonatingSource`], [`OracleError::FlashbackAnyTable`],
+    /// [`OracleError::FlashbackPrivilegeHeld`], [`OracleError::FlashbackRoleNotEnabled`], and
+    /// [`OracleError::FlashbackRefused`] naming the
+    /// first table that does not read at a snapshot; a probe the database fails otherwise is its own
+    /// error.
+    pub fn with_flashback(
+        self,
+        tables: &std::collections::BTreeSet<sutura_domain::model::QualifiedTable>,
+    ) -> Result<Self, OracleError> {
+        split::with_flashback(self, tables)
+    }
+
+    /// `leg` read whole, split into buckets at one snapshot, or refused -
+    /// [`sutura_domain::plan::decide`] over the dictionary's estimate of its root, against
+    /// `above_bytes`, `per_stream_bound` rows a stream and at most `ready_workers` partitions.
+    ///
+    /// # Errors
+    ///
+    /// What [`Warehouse::execute`] refuses before it sends a statement, a spent deadline, and the
+    /// dictionary's or the database's failure.
+    pub fn split_by_estimate(
+        &self,
+        leg: &sutura_domain::plan::LegPlan,
+        presented: &Presented,
+        deadline: Deadline,
+        above_bytes: core::num::NonZeroU64,
+        per_stream_bound: core::num::NonZeroUsize,
+        ready_workers: core::num::NonZeroUsize,
+    ) -> Result<Planned, OracleError> {
+        split::split_by_estimate(self, leg, presented, deadline, above_bytes, per_stream_bound, ready_workers)
+    }
+
+    /// The columns every partition of `split` answers, off the database's declaration of its first
+    /// partition, or `None` where a column's cells decide its type (`split::columns`).
+    ///
+    /// # Errors
+    ///
+    /// What [`Self::read_partition`] refuses before it reads a row.
+    pub fn describe_split(&self, leg: &LegPlan, split: &SplitLeg, deadline: Deadline) -> Result<Option<SchemaRef>, OracleError> {
+        split::describe(self, leg, split, deadline)
+    }
+
+    /// The rows of the partition `descriptor` names of `leg`, at its snapshot as the service user,
+    /// once the database answered that the snapshot is no older than `deadline`'s budget. Takes no
+    /// presented identity and does not authenticate the descriptor: the task grant does both.
+    /// Collects at most [`MOST_PARTITION_ROWS`] plus one, refusing the extra row after fetch and
+    /// decode, before the final typed output. A fetched batch can be larger; this is no prefetch
+    /// or process-memory bound.
+    ///
+    /// # Errors
+    ///
+    /// [`OracleError::FlashbackNotDeclared`], [`OracleError::MalformedDescriptor`] and
+    /// [`OracleError::PartitionRender`] before any round trip; then [`OracleError::SnapshotStale`],
+    /// [`OracleError::SnapshotGone`], [`OracleError::PartitionTooManyRows`],
+    /// [`OracleError::OverBudget`], [`OracleError::NotOfItsColumnType`], a spent deadline, and the
+    /// database's failure.
+    pub fn read_partition(&self, leg: &LegPlan, descriptor: &[u8], deadline: Deadline) -> Result<ResultBatches, OracleError> {
+        split::read_partition(self, leg, descriptor, deadline)
+    }
+
+    /// Loads a fixture CSV as the table `table`, in the schema this warehouse's user owns, replacing
+    /// a table of the same name. Columns are typed as `fixture::importer`'s header declares; an
+    /// empty cell is `NULL`.
+    #[cfg(feature = "fixtures")]
+    pub fn load_csv(&self, table: &sutura_domain::model::TableName, path: &std::path::Path) -> Result<(), fixture::FixtureError> {
+        fixture::importer::load(self, table, path)
+    }
+
     fn render(executable: Executable<'_>) -> Result<GeneratedQuery, OracleError> {
         match executable {
             Executable::Query(plan) => generate(plan, Dialect::Oracle).map_err(|cause| OracleError::Render { cause }),
             Executable::Leg(leg) => generate_leg(leg, Dialect::Oracle).map_err(|cause| OracleError::Render { cause }),
+            Executable::Stacked(plan) => generate_stacked(plan, Dialect::Oracle).map_err(|cause| OracleError::Render { cause }),
         }
-    }
-
-    /// The parameters, as the driver wants them.
-    fn bind(params: &[ParamValue]) -> Vec<OracleParam> {
-        params
-            .iter()
-            .map(|param| match *param {
-                ParamValue::Text(ref v) => OracleParam::Text(v.clone()),
-                ParamValue::Date(d) => OracleParam::Date(oracle_date(d)),
-            })
-            .collect()
     }
 
     /// One round trip on `session`: set the connection's call timeout to what `deadline` has left
@@ -511,17 +612,30 @@ impl OracleWarehouse {
     fn run_with_deadline(
         &self,
         session: Session<'_>,
-        query: &GeneratedQuery,
+        statement: (&str, &[ParamValue]),
         deadline: Deadline,
         most_rows: Option<usize>,
     ) -> Result<RowSet, OracleError> {
+        self.run_declared(session, statement, deadline, most_rows)
+            .map(|(rows, _)| rows)
+    }
+
+    /// [`Self::run_with_deadline`], with the schema the database declares the answer's columns
+    /// fixed as, where it declares one (`split::columns`).
+    fn run_declared(
+        &self,
+        session: Session<'_>,
+        (sql, params): (&str, &[ParamValue]),
+        deadline: Deadline,
+        most_rows: Option<usize>,
+    ) -> Result<batches::Declared, OracleError> {
         let _guard = self.execution_lock.lock();
         refuse_if_spent(deadline)?;
         let opened;
         let connection = match session {
             Session::Boot => &self.connection,
             Session::Caller { sessions, token } => {
-                opened = sessions.open(token)?;
+                opened = sessions.open_before(token, Some(deadline))?;
                 &opened
             }
         };
@@ -529,13 +643,13 @@ impl OracleWarehouse {
         connection
             .set_call_timeout(Some(remaining))
             .map_err(|cause| OracleError::CallTimeout { cause: cause.into() })?;
-        let bound = Self::bind(query.params());
+        let bound = parameters::bind(params)?;
         let refs: Vec<&dyn oracledb::ToDbValue> = bound.iter().map(OracleParam::as_dyn).collect();
         let stop = batches::Stop {
             budget: self.result_budget,
             most_rows,
         };
-        batches::query(connection, query.sql(), &refs, stop, || {
+        batches::query_declared(connection, sql, &refs, stop, || {
             let remaining = refuse_if_spent(deadline)?;
             connection
                 .set_call_timeout(Some(remaining))
@@ -543,113 +657,21 @@ impl OracleWarehouse {
         })
     }
 
-    /// The boot path's own runner - no deadline, called only from [`Warehouse::verify_anchor`] and
-    /// [`Warehouse::declared_key`], which have no caller's budget to spend (`docs/adr/0008` part 1).
-    fn run(&self, query: &GeneratedQuery) -> Result<RowSet, OracleError> {
+    /// The boot path's own runner - no deadline, called only from [`Warehouse::verify_anchor`],
+    /// [`Warehouse::declared_key`] and [`Self::with_flashback`], which have no caller's budget to
+    /// spend (`docs/adr/0008` part 1).
+    fn run(&self, (sql, params): (&str, &[ParamValue])) -> Result<RowSet, OracleError> {
         let _guard = self.execution_lock.lock();
         self.connection
             .set_call_timeout(None)
             .map_err(|cause| OracleError::CallTimeout { cause: cause.into() })?;
-        let bound = Self::bind(query.params());
+        let bound = parameters::bind(params)?;
         let refs: Vec<&dyn oracledb::ToDbValue> = bound.iter().map(OracleParam::as_dyn).collect();
         let stop = batches::Stop {
             budget: self.result_budget,
             most_rows: None,
         };
-        batches::query(&self.connection, query.sql(), &refs, stop, || Ok(()))
-    }
-}
-
-/// Wraps [`oracledb::Error`] so it can be a `thiserror` `#[source]`.
-///
-/// **Measured, not assumed:** `oracledb::Error` implements `Debug` and `Display` but not
-/// `std::error::Error` - `oracledb::error::ErrorKind` and `DbError` are its own typed detail, and
-/// nothing upstream ties the type into `core::error::Error`'s chain. `#[source]` needs that trait,
-/// and there is no orphan-rule obstacle to implementing it for a LOCAL wrapper around a foreign
-/// type, so this is the newtype rather than a second, string-only error shape.
-#[derive(Debug)]
-pub struct DriverError(oracledb::Error);
-
-impl From<oracledb::Error> for DriverError {
-    fn from(cause: oracledb::Error) -> Self {
-        Self(cause)
-    }
-}
-
-impl core::fmt::Display for DriverError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for DriverError {}
-
-impl DriverError {
-    /// Whether the server refused with Oracle error number `code` (`1476` for `ORA-01476`, say).
-    ///
-    /// The driver's `DbError` carries the number the server sent as its own field, so this is a
-    /// typed comparison rather than a substring match on the message. Limit: it is the TOP error
-    /// of a stack - an `ORA-01476` the server nests under another code no longer matches, where
-    /// the old substring match did. Not measured against a server.
-    fn has_ora_code(&self, code: usize) -> bool {
-        matches!(self.0.kind(), oracledb::ErrorKind::DbError(db_error) if db_error.code() == code)
-    }
-
-    /// Whether this is the driver's own `CallTimeoutExceeded` - the per-read idle timeout firing,
-    /// which the module header's caveat distinguishes from a total budget.
-    fn is_call_timeout(&self) -> bool {
-        matches!(self.0.kind(), oracledb::ErrorKind::CallTimeoutExceeded)
-    }
-}
-
-/// A bound parameter, kept owned so the borrows it turns into can outlive the query call.
-///
-/// `oracledb::ToDbValue`'s supertrait `ToBuf` lives in a private module of that crate, so no type
-/// outside it may IMPLEMENT `ToDbValue` - measured by trying it and reading `E0277`. This enum
-/// borrows the driver's OWN implementations (`String`, `OracleTimestamp`) instead of adding a third.
-enum OracleParam {
-    Text(String),
-    Date(oracledb::OracleTimestamp),
-}
-
-impl OracleParam {
-    fn as_dyn(&self) -> &dyn oracledb::ToDbValue {
-        match *self {
-            Self::Text(ref v) => v,
-            Self::Date(ref d) => d,
-        }
-    }
-}
-
-/// The error from opening the connection, with a refused redirect as its own variant.
-fn connect_err(cause: oracledb::Error) -> OracleError {
-    let cause = DriverError::from(cause);
-    if matches!(cause.0.kind(), oracledb::ErrorKind::RedirectNotAllowed) {
-        OracleError::RedirectRefused { cause }
-    } else {
-        OracleError::Connect { cause }
-    }
-}
-
-/// The error from the RUN of a statement, with the one server refusal this adapter refuses to
-/// re-render as a generic `Execute`: `ORA-01476: divisor is equal to zero` is how Oracle honors
-/// `zero_denominator: fails`, the same split the Postgres adapter's `DivisionByZero` draws for
-/// `22012`.
-///
-/// **Not measured against a live Oracle** - the module header's own limit; `1476` is Oracle's
-/// documented error number for this condition.
-pub(crate) fn execute_err_mapped(cause: oracledb::Error) -> OracleError {
-    if let oracledb::ErrorKind::UnsupportedDbType(db_type) = *cause.kind() {
-        return OracleError::UnsupportedType {
-            column: String::from("<not named by the driver>"),
-            oracle_type: db_type.name(),
-        };
-    }
-    let cause = DriverError::from(cause);
-    if cause.has_ora_code(1476) {
-        OracleError::DivisionByZero { cause }
-    } else {
-        OracleError::Execute { cause }
+        batches::query(&self.connection, sql, &refs, stop, || Ok(()))
     }
 }
 
@@ -670,29 +692,31 @@ pub(crate) fn refuse_if_spent(deadline: Deadline) -> Result<std::time::Duration,
 impl Warehouse for OracleWarehouse {
     type Error = OracleError;
 
-    /// **A subject's own token arrives here**, at an `impersonation-at-source` source: each
-    /// question opens its own session with it, as its login or as its end-user security context
-    /// (`#923`).
+    /// The built token-session path; raw SQL remains restricted to shared-service-user.
     const IMPERSONATION: sutura_domain::source::ImpersonationCapability =
         sutura_domain::source::ImpersonationCapability::PerSubjectCredential;
 
-    /// A [`LegPlan`](sutura_domain::plan::LegPlan) renders through `generate_leg` at
-    /// [`Dialect::Oracle`] and is handed to [`Self::execute`] as any other statement.
-    ///
-    /// **Rendered and gate-checked, never executed, and that asymmetry with
-    /// `sutura-exec-postgres` is the whole of what this constant is worth here.** No venue any
-    /// gate reaches can provision an Oracle (this module's header and
-    /// `xtask/src/conformance/reconcile.rs`'s `UNBOUND` entry say why), so this crate has no
-    /// conformance binding and the golden matrix's `oracle` cells answer
-    /// `DataSystemUnderTest::available() == false` unconditionally. What holds the wiring is
-    /// this module's own `a_leg_renders_through_the_oracle_dialect` cell plus
-    /// `crates/sutura-app/tests/golden/legs.rs`'s Oracle statements - both renderings. **Nothing
-    /// establishes that an Oracle server accepts a leg**, which is exactly the shape
-    /// `crates/sutura-app/tests/golden/dialects.rs` declares as `Evidence::RenderOnly` for this
-    /// dialect and that declaration is unchanged by this constant.
-    ///
-    /// A leg is answered on the session its presented credential selects, as any other statement.
+    /// Legs render at [`Dialect::Oracle`] and execute on the selected session.
+    /// Live evidence belongs to `oracle-tier`'s two-fact differential, never `just validate`;
+    /// the offline golden and this module's leg cell establish rendering only.
     const EXECUTES_LEGS: bool = true;
+
+    const ACCEPTS_RAW_STATEMENTS: bool = true;
+
+    fn accepts_raw_statements(&self) -> bool {
+        self.raw_config.is_some()
+    }
+
+    fn execute_raw(
+        &self,
+        statement: &sutura_domain::raw::RawStatement,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> sutura_domain::warehouse::RawExecution<Self::Error> {
+        self.raw_config
+            .as_ref()
+            .map(|config| raw::run(self, config, statement, presented, deadline))
+    }
 
     fn source(&self) -> &sutura_domain::model::SourceName {
         &self.routing.source
@@ -702,15 +726,8 @@ impl Warehouse for OracleWarehouse {
         &self.routing.posture
     }
 
-    /// **Takes the trait's own default** (`Ok(PreFlight::NotAsked)`) rather than an override.
-    ///
-    /// The pinned `oracledb` does have a parse-only round trip, `Statement::ensure_fully_parsed`,
-    /// and this adapter does not call it: adopting it is a separate change, not made here. Its own
-    /// doc says a DDL statement is executed by it, and whether it reads data for every statement
-    /// this adapter sends is unmeasured. Overriding `dry_run` with `execute`/`query`, which RUN the
-    /// statement, would break the port's contract - "an adapter that overrides it must not read
-    /// data" - so until that is measured the trait's own escape hatch for "checking is not cheaper
-    /// than running here" is the honest answer.
+    /// Certified preflight retains the trait's `NotAsked` default. The raw path's separate
+    /// parse/describe is gated to driver-classified queries: the driver executes DDL on parse.
     fn execute(
         &self,
         executable: Executable<'_>,
@@ -719,46 +736,67 @@ impl Warehouse for OracleWarehouse {
     ) -> Result<ResultBatches, Self::Error> {
         let session = self.routing.deliverable(presented)?;
         let query = Self::render(executable)?;
-        let rows = self.run_with_deadline(session, &query, deadline, executable.row_limit())?;
+        let rows = self.run_with_deadline(session, (query.sql(), query.params()), deadline, executable.row_limit())?;
         // The Arrow port's conversion, in the adapter that owns the row-speaking driver - see
         // `sutura_exec_postgres`'s own `execute` and `sutura_domain::warehouse::arrow`.
-        of_row_set(&rows).map_err(|cause| OracleError::Shape { cause })
+        of_row_set(&rows)
+            .map(|rows| {
+                rows.with_execution(sutura_domain::warehouse::execution::Execution::sql(
+                    self.routing.source.clone(),
+                    TypeDialect::Oracle,
+                    query.sql().to_owned(),
+                    query.params(),
+                ))
+            })
+            .map_err(|cause| OracleError::Shape { cause })
     }
 
     fn type_dialect(&self) -> Option<TypeDialect> {
         Some(TypeDialect::Oracle)
     }
 
+    fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
+        self.unbounded_number
+    }
+
     fn verify_anchor(&self, plan: sutura_domain::plan::AnchorPlan<'_>) -> Result<AnchorRows, Self::Error> {
         let query = generate(plan.plan(), Dialect::Oracle).map_err(|cause| OracleError::Render { cause })?;
-        self.run(&query).map(AnchorRows::of)
+        self.run((query.sql(), query.params())).map(AnchorRows::of)
     }
 
     fn declared_key(&self, key: DeclaredKey<'_>) -> Result<KeyUniqueness, Self::Error> {
         let query = generate_key_probe(&key, Dialect::Oracle).map_err(|cause| OracleError::Render { cause })?;
-        let rows = self.run(&query)?;
+        let rows = self.run((query.sql(), query.params()))?;
         KeyUniqueness::read(&rows).map_err(|cause| OracleError::KeyCounts { cause })
     }
 
     /// A local [`OracleError::DeadlineSpent`] - the caveat this crate exists to hold - or a driver
     /// `CallTimeoutExceeded` re-rendered as [`OracleError::Execute`].
     fn deadline_exceeded(&self, error: &Self::Error) -> bool {
-        matches!(*error, OracleError::DeadlineSpent)
-            || matches!(*error, OracleError::Execute { ref cause } if cause.is_call_timeout())
+        classify::deadline_exceeded(error)
     }
 
-    /// `ORA-01031: insufficient privileges` - the server refusing an identity at the permission
-    /// level, the same class `sutura_exec_postgres::adbc::AdbcPostgres::source_refused` reads off `42501`.
+    /// Insufficient privileges, or an operation refused in a read-only transaction. A text this
+    /// adapter refuses itself is not one: no grant decided it.
     fn source_refused(&self, error: &Self::Error) -> bool {
-        matches!(*error, OracleError::Execute { ref cause } if cause.has_ora_code(1031))
+        classify::source_refused(error)
     }
 
-    /// Answers for the MATERIALISATION BUDGET alone: `batches::read` charges each batch against this
-    /// adapter's own budget, so a result refused for crossing it is exactly *the result did not
-    /// fit* - a governance outcome the caller cannot retry past, reached as a refusal rather than
-    /// the `503` a data-system failure would mean. Every other failure shape stays `false`.
+    /// The materialisation budget and fixed partition row limit are result refusals; other failures retain their own mapping.
     fn result_did_not_fit(&self, error: &Self::Error) -> bool {
-        matches!(*error, OracleError::OverBudget { .. })
+        self.result_limit(error).is_some()
+    }
+
+    fn result_limit(&self, error: &Self::Error) -> Option<sutura_domain::warehouse::ResultLimit> {
+        match *error {
+            OracleError::PartitionTooManyRows { most_rows } => {
+                Some(sutura_domain::warehouse::ResultLimit::StreamRows { limit: most_rows })
+            }
+            OracleError::OverBudget { most_bytes } => {
+                Some(sutura_domain::warehouse::ResultLimit::MaterializationBytes { limit_bytes: most_bytes })
+            }
+            _ => None,
+        }
     }
 }
 
@@ -832,9 +870,10 @@ mod tests {
     /// cell rather than passing it. That is the mutation `dead_code` cannot see and the reason the
     /// assertion is not simply `is_ok`.
     ///
-    /// **What it does NOT establish: that any Oracle server accepts the statement.** No venue a
-    /// gate reaches provisions one - see this module's header - so this crate has no conformance
-    /// binding and there is no executed counterpart to
+    /// **What it does NOT establish: that any Oracle server accepts the statement.** The two-fact
+    /// walk in the `oracle-tier` CI job runs a leg there, but no `just validate` leg provisions an
+    /// Oracle - see this module's header - so this crate has no conformance binding and no
+    /// counterpart to
     /// `conformance::postgres::a_leg_is_executed_because_the_adapter_declares_it_executes_legs`.
     #[test]
     fn a_leg_renders_through_the_oracle_dialect() {

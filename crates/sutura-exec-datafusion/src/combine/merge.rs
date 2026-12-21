@@ -24,11 +24,14 @@ use datafusion::functions::expr_fn::coalesce;
 use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder};
 use datafusion::prelude::SessionContext;
 use sutura_domain::plan::{Arm, ArmLegs, DrillAcrossCombiner, DrillAcrossPlan, LocalArm};
+use sutura_domain::query::{TopBy, TopDirection};
 use sutura_domain::warehouse::ResultBatches;
+use sutura_domain::warehouse::deadline::Deadline;
+use sutura_domain::warehouse::execution::Execution;
 
-use super::arm::{above_expression, leaf_labels, qualified, scan, schema_mismatch};
+use super::arm::{above_expression, answer_labels, leaf_labels, qualified, scan, schema_mismatch};
 use super::schema::{FACT, LegSchema, same_kind};
-use super::{CombineError, DataFusionCombiner, FACT_TABLE, arm_plan, bounded_session, executed, register, working_set_of};
+use super::{CombineError, DataFusionCombiner, FACT_TABLE, arm_plan, executed, held, legs_held, register, several};
 use crate::collect::outputs;
 use crate::pool::WorkingSet;
 
@@ -39,52 +42,98 @@ const MERGED: &str = "merged";
 const NEXT: &str = "next_arm";
 
 impl DrillAcrossCombiner for DataFusionCombiner {
-    fn merge(&self, plan: &DrillAcrossPlan, arms: &[ArmLegs<'_>], working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
-        let working_set = working_set_of(working_set_bytes);
-        self.runtime()?.block_on(merged(plan, arms, working_set, working_set_bytes))
+    fn merge(
+        &self,
+        plan: &DrillAcrossPlan,
+        arms: &[ArmLegs<'_>],
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
+        let legs_bytes = || {
+            several(plan.sources()).then(|| {
+                arms.iter()
+                    .map(|arm| match *arm {
+                        ArmLegs::Joined(ref legs) => legs_held(legs),
+                        ArmLegs::Local { batches, .. } => held(batches),
+                    })
+                    .fold(0, u64::saturating_add)
+            })
+        };
+        self.placed(working_set_bytes, legs_bytes, |context, working_set| {
+            self.runtime()?
+                .block_on(merged(plan, arms, context, working_set, working_set_bytes, deadline))
+        })
     }
 }
 
 async fn merged(
     plan: &DrillAcrossPlan,
     arms: &[ArmLegs<'_>],
+    context: &SessionContext,
     working_set: WorkingSet,
     ceiling_bytes: u64,
+    deadline: Deadline,
 ) -> Result<ResultBatches, CombineError> {
     if arms.len() != plan.arms().len() {
         return Err(CombineError::ArmsMiswired {
             arm: arms.len().min(plan.arms().len()),
         });
     }
-    let context = bounded_session(working_set)?;
     let grouped: Vec<&str> = plan.keys().into_iter().chain([plan.bucket_label()]).collect();
     let first_legs = arms.first().ok_or(CombineError::ArmsMiswired { arm: 0 })?;
-    let first = cut(
+    let (first, mut executions) = cut(
         0,
         plan.arms().first(),
         first_legs,
         &grouped,
-        &context,
-        (ceiling_bytes, working_set),
+        context,
+        (ceiling_bytes, working_set, deadline),
     )
     .await?;
     let first_kinds = kinds_of(&first, &grouped)?;
     let mut running = aliased(first, MERGED)?;
     let mut measures = vec![plan.arms().first().measure_label()];
     for (index, (arm, legs)) in plan.arms().iter().zip(arms).enumerate().skip(1) {
-        let next = cut(index, arm, legs, &grouped, &context, (ceiling_bytes, working_set)).await?;
+        let (next, submitted) = cut(index, arm, legs, &grouped, context, (ceiling_bytes, working_set, deadline)).await?;
+        executions.extend(submitted);
         agreeing_kinds(&grouped, plan.bucket_label(), &first_kinds, &kinds_of(&next, &grouped)?)?;
         running = joined_with(running, next, &grouped, &measures, arm.measure_label())?;
         measures.push(arm.measure_label());
     }
     let labels: Vec<String> = grouped.iter().chain(&measures).map(|label| String::from(*label)).collect();
     let (projection, ordering) = outputs(running.schema(), &labels, grouped.len()).map_err(schema_mismatch)?;
+    let mut sorting = Vec::with_capacity(ordering.len().saturating_add(1));
+    if let Some(top) = plan.top() {
+        let primary = match top.by() {
+            TopBy::Metric => measures.last().copied(),
+            TopBy::Period => Some(plan.bucket_label()),
+        };
+        if let Some(primary) = primary {
+            let ascending = matches!(top.direction(), TopDirection::Asc);
+            sorting.push(Expr::Column(Column::new_unqualified(primary)).sort(ascending, false));
+        }
+    }
+    sorting.extend(ordering.into_iter().map(|expr| expr.sort(true, false)));
     let logical = LogicalPlanBuilder::from(running)
         .project(projection)
-        .and_then(|projected| projected.sort_by(ordering))
+        .and_then(|projected| projected.sort(sorting))
+        .and_then(|sorted| match plan.top() {
+            Some(top) => sorted.limit(0, Some(usize::try_from(top.n().get()).unwrap_or(usize::MAX))),
+            None => Ok(sorted),
+        })
         .and_then(LogicalPlanBuilder::build)
         .map_err(|cause| CombineError::Build { cause })?;
-    executed(&context, logical, labels, measures.len(), ceiling_bytes, working_set).await
+    executed(
+        context,
+        logical,
+        &labels,
+        measures.len(),
+        ceiling_bytes,
+        working_set,
+        deadline,
+    )
+    .await
+    .map(|rows| rows.with_prior_executions(executions))
 }
 
 /// One arm's logical plan.
@@ -94,12 +143,25 @@ async fn cut(
     legs: &ArmLegs<'_>,
     grouped: &[&str],
     context: &SessionContext,
-    (ceiling_bytes, working_set): (u64, WorkingSet),
-) -> Result<LogicalPlan, CombineError> {
+    (ceiling_bytes, working_set, deadline): (u64, WorkingSet, Deadline),
+) -> Result<(LogicalPlan, Vec<Execution>), CombineError> {
     match (arm, legs) {
-        (Arm::Joined(joined), ArmLegs::Joined(legs)) => arm_plan(joined, legs, context, ceiling_bytes, working_set).await,
+        (Arm::Joined(joined), ArmLegs::Joined(legs)) => {
+            arm_plan(
+                joined,
+                legs,
+                context,
+                &answer_labels(joined),
+                ceiling_bytes,
+                working_set,
+                deadline,
+            )
+            .await
+        }
         (Arm::Local(local), ArmLegs::Local { metric, batches }) if *metric == arm.metric() => {
-            local_plan(local, grouped, context, batches).await
+            local_plan(local, grouped, context, batches)
+                .await
+                .map(|logical| (logical, Vec::new()))
         }
         (Arm::Joined(_), ArmLegs::Local { .. }) | (Arm::Local(_), ArmLegs::Joined(_) | ArmLegs::Local { .. }) => {
             Err(CombineError::ArmsMiswired { arm: index })
@@ -243,12 +305,21 @@ mod tests {
         PlanKey, PlanTerm, ResultLabel, StatementTables, labels,
     };
     use sutura_domain::warehouse::arrow::of_row_set;
+    use sutura_domain::warehouse::deadline::{Budget, Deadline};
+    use sutura_domain::warehouse::execution::Execution;
     use sutura_domain::warehouse::{Accumulating, Real, ResultBatches, ResultBudget, RowSet, Value};
 
     use crate::combine::{CombineError, DataFusionCombiner};
 
     const FACT: &str = "fct_usage";
     const UNBOUNDED: u64 = 1 << 30;
+
+    fn deadline() -> Deadline {
+        Deadline::opened_at(
+            std::time::Instant::now(),
+            Budget::parse(std::time::Duration::from_secs(600)).expect("ten minutes is a budget"),
+        )
+    }
 
     fn combiner() -> DataFusionCombiner {
         DataFusionCombiner::new().expect("a combiner builds")
@@ -316,7 +387,10 @@ mod tests {
     fn fact_leg(name: &str, keys: Vec<PlanKey>, federation: &Federation) -> LegPlan {
         LegPlan::Fact {
             source: SourceName::parse("facts").expect("a test source"),
-            metric: metric(name),
+            metric: sutura_domain::pinned::MetricDigest::new(
+                metric(name),
+                sutura_domain::definitions::DefinitionDigest::parse("a".repeat(64)).expect("a digest"),
+            ),
             tables: StatementTables::only(table(FACT)),
             bucket: bucket(),
             keys,
@@ -355,6 +429,10 @@ mod tests {
         let federation = federation();
         let lookup = LegPlan::Lookup {
             source: SourceName::parse("geo").expect("a test source"),
+            metric: sutura_domain::pinned::MetricDigest::new(
+                sutura_domain::model::MetricName::parse("revenue").expect("a test metric is a metric"),
+                sutura_domain::definitions::DefinitionDigest::parse("a".repeat(64)).expect("a digest"),
+            ),
             table: table(FACT).into(),
             keys: vec![link_key(), region_key()],
             bindings: PlanBindings::none(),
@@ -423,7 +501,7 @@ mod tests {
             .zip(results)
             .map(|(metric, batches)| ArmLegs::Local { metric, batches })
             .collect();
-        combiner().merge(plan, &arms, ceiling)
+        combiner().merge(plan, &arms, ceiling, deadline())
     }
 
     fn rows(plan: &DrillAcrossPlan, results: &[&ResultBatches]) -> Vec<Vec<Value>> {
@@ -494,50 +572,93 @@ mod tests {
 
     #[test]
     fn a_joined_arm_and_a_local_arm_merge_under_one_plan() {
-        let (arm, plan) = joined("revenue");
-        let drill = plan_of(vec![arm, local("visits")]);
-        let fact = batches(
-            [InternalLabel::link(0).label(), String::from(TIME_BUCKET_LABEL), leaf()],
-            vec![
-                [text("c1"), text("2026-06"), Value::Integer(100)],
-                [text("c2"), text("2026-06"), Value::Integer(200)],
-            ],
-        );
-        let lookup = of_row_set(
-            &RowSet::new(
-                vec![InternalLabel::link(0).label(), String::from("region")],
-                vec![vec![text("c1"), text("north")], vec![text("c2"), text("north")]],
-            )
-            .expect("a test lookup"),
-        )
-        .expect("a lookup converts");
-        let visits = leg(vec![(text("north"), 7), (text("south"), 3)]);
-        let results = results_of(&plan, [fact, lookup]);
-        let legs = Legs::assign(&plan, &results).expect("one result per leg");
-        let answered = combiner()
-            .merge(
-                &drill,
-                &[
-                    ArmLegs::Joined(legs),
-                    ArmLegs::Local {
-                        metric: &metric("visits"),
-                        batches: &visits,
-                    },
+        for joined_first in [true, false] {
+            let (arm, plan) = joined("revenue");
+            let drill = plan_of(if joined_first {
+                vec![arm, local("visits")]
+            } else {
+                vec![local("visits"), arm]
+            });
+            let fact = batches(
+                [InternalLabel::link(0).label(), String::from(TIME_BUCKET_LABEL), leaf()],
+                vec![
+                    [text("c1"), text("2026-06"), Value::Integer(100)],
+                    [text("c2"), text("2026-06"), Value::Integer(200)],
                 ],
-                UNBOUNDED,
+            );
+            let lookup = of_row_set(
+                &RowSet::new(
+                    vec![InternalLabel::link(0).label(), String::from("region")],
+                    vec![vec![text("c1"), text("north")], vec![text("c2"), text("north")]],
+                )
+                .expect("a test lookup"),
             )
-            .expect("the arms merge")
-            .to_rows()
-            .expect("the answer decodes");
+            .expect("a lookup converts");
+            let visits = leg(vec![(text("north"), 7), (text("south"), 3)]);
+            let results = results_of(&plan, [fact, lookup]);
+            let legs = Legs::assign(&plan, &results).expect("one result per leg");
+            let visits_metric = metric("visits");
+            let local = ArmLegs::Local {
+                metric: &visits_metric,
+                batches: &visits,
+            };
+            let arms = if joined_first {
+                [ArmLegs::Joined(legs), local]
+            } else {
+                [local, ArmLegs::Joined(legs)]
+            };
+            let mut batches = combiner()
+                .merge(&drill, &arms, UNBOUNDED, deadline())
+                .expect("the arms merge");
+            let records = batches.take_executions();
+            let answered = batches.to_rows().expect("the answer decodes");
 
-        assert_eq!(answered.columns(), &["region", "period", "revenue", "visits"]);
-        assert_eq!(
-            answered.rows(),
-            &[
-                vec![text("north"), text("2026-06"), Value::Integer(300), Value::Integer(7)],
-                vec![text("south"), text("2026-06"), Value::Null, Value::Integer(3)],
-            ]
-        );
+            let columns = if joined_first {
+                ["region", "period", "revenue", "visits"]
+            } else {
+                ["region", "period", "visits", "revenue"]
+            };
+            assert_eq!(answered.columns(), &columns);
+            assert_eq!(
+                answered.rows(),
+                &[
+                    if joined_first {
+                        vec![text("north"), text("2026-06"), Value::Integer(300), Value::Integer(7)]
+                    } else {
+                        vec![text("north"), text("2026-06"), Value::Integer(7), Value::Integer(300)]
+                    },
+                    if joined_first {
+                        vec![text("south"), text("2026-06"), Value::Null, Value::Integer(3)]
+                    } else {
+                        vec![text("south"), text("2026-06"), Value::Integer(3), Value::Null]
+                    },
+                ]
+            );
+            assert_eq!(
+                records.len(),
+                2,
+                "the joined arm probe and final merge must both survive either arm order"
+            );
+            assert!(
+                records.iter().all(|record| matches!(
+                    record,
+                    Execution::DataFusion {
+                        source: None,
+                        stage: sutura_domain::warehouse::execution::PlanStage::Combine,
+                        ..
+                    }
+                )),
+                "merge directly submits only its probe and final plan"
+            );
+            let name = if joined_first {
+                "merge-receipts-joined-first"
+            } else {
+                "merge-receipts-local-first"
+            };
+            insta::with_settings!({prepend_module_to_snapshot => false, snapshot_path => "tests/snapshots"}, {
+                insta::assert_debug_snapshot!(name, records);
+            });
+        }
     }
 
     #[test]
@@ -585,7 +706,9 @@ mod tests {
         let results = results_of(&joined_plan, [revenue.clone(), revenue.clone()]);
         let legs = Legs::assign(&joined_plan, &results).expect("one result per leg");
 
-        let none = combiner().merge(&plan, &[], UNBOUNDED).expect_err("no results for two arms");
+        let none = combiner()
+            .merge(&plan, &[], UNBOUNDED, deadline())
+            .expect_err("no results for two arms");
         let one = merged(&plan, &[&revenue], UNBOUNDED).expect_err("one result for two arms");
         let wrong = combiner()
             .merge(
@@ -598,6 +721,7 @@ mod tests {
                     ArmLegs::Joined(legs),
                 ],
                 UNBOUNDED,
+                deadline(),
             )
             .expect_err("a joined arm's legs where a local arm's result belongs");
 
@@ -732,7 +856,7 @@ mod tests {
         ];
 
         let error = combiner()
-            .merge(&plan, &swapped, UNBOUNDED)
+            .merge(&plan, &swapped, UNBOUNDED, deadline())
             .expect_err("each result is under the other arm's metric");
 
         assert!(matches!(error, CombineError::ArmsMiswired { arm: 0 }), "{error:?}");

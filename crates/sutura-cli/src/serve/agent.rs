@@ -38,6 +38,28 @@ struct Serving {
 }
 
 impl Surface for Serving {
+    fn search_catalog(
+        &self,
+        context: &RequestContext,
+        can_run_sql: bool,
+        request: &sutura_domain::catalog::CatalogSearchRequest,
+        order: sutura_app::catalog_search_merge::MergeOrder,
+        catalogs: Option<&[String]>,
+        after: Option<&str>,
+        deadline: Deadline,
+    ) -> Result<sutura_app::catalog_search::FederatedPage, sutura_app::catalog_search::SearchError> {
+        self.surface
+            .search_catalog(context, can_run_sql, request, order, catalogs, after, deadline)
+    }
+
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: sutura_app::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        self.surface.adopt_with_catalog_search(next, search)
+    }
+
     fn definitions(&self) -> Arc<PinnedDefinitions> {
         self.surface.definitions()
     }
@@ -62,12 +84,49 @@ impl Surface for Serving {
         self.push_headroom();
         answered
     }
+    fn run_remote_leg(
+        &self,
+        context: &RequestContext,
+        leg: sutura_domain::plan::remote::LegWire,
+        params: Vec<sutura_domain::warehouse::ParamValue>,
+        deadline: Deadline,
+    ) -> Result<sutura_domain::plan::remote::RemoteLegOutcome, SurfaceFailure> {
+        let ran = self.surface.run_remote_leg(context, leg, params, deadline);
+        self.push_headroom();
+        ran
+    }
+
     fn spend_headroom_bytes(&self) -> Option<u64> {
         self.surface.spend_headroom_bytes()
     }
 
     fn spent_bytes_total(&self) -> Option<u64> {
         self.surface.spent_bytes_total()
+    }
+
+    fn catalog_dials(&self, context: &RequestContext) -> bool {
+        self.surface.catalog_dials(context)
+    }
+
+    fn hidden_models(
+        &self,
+        context: &RequestContext,
+        pinned: &PinnedDefinitions,
+        deadline: Deadline,
+    ) -> Result<sutura_domain::visibility::HiddenModels, SurfaceFailure> {
+        self.surface.hidden_models(context, pinned, deadline)
+    }
+
+    fn worker_slots_wanted(&self) -> Option<&sutura_domain::plan::WorkerSlotsWanted> {
+        self.surface.worker_slots_wanted()
+    }
+
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.surface.catalog_status()
+    }
+
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.surface.per_catalog_status()
     }
 }
 
@@ -100,11 +159,28 @@ impl Serving {
 /// section. The surface renders its `initialize` prompt per request, over the caller's view of the
 /// exact bundle `Surface::answer` computes against - never a second catalog load that could drift
 /// from it.
+#[cfg(test)]
 pub(crate) fn mount(
     service: Arc<dyn Surface>,
     settings: &sutura_config::Settings,
     admission: sutura_runtime::Admission,
     spend_headroom: SpendHeadroomPush,
+) -> Result<sutura_http::AgentMount, String> {
+    mount_at(
+        service,
+        settings,
+        admission,
+        spend_headroom,
+        sutura_config::McpPath::conventional(),
+    )
+}
+
+pub(super) fn mount_at(
+    service: Arc<dyn Surface>,
+    settings: &sutura_config::Settings,
+    admission: sutura_runtime::Admission,
+    spend_headroom: SpendHeadroomPush,
+    path: sutura_config::McpPath,
 ) -> Result<sutura_http::AgentMount, String> {
     // One read, two uses: the surface folds the operator's raw text into the prompt it renders AND
     // carries it through the catalog tool - never a second read of the same path that could disagree.
@@ -114,7 +190,7 @@ pub(crate) fn mount(
         surface: service,
         spend_headroom: spend_headroom.clone(),
     });
-    Ok(sutura_http::AgentMount::new(
+    Ok(sutura_http::AgentMount::at(
         sutura_mcp::http::service(
             serving,
             crate::commands::catalog_prose(settings.prompt().catalog_prose()),
@@ -127,5 +203,6 @@ pub(crate) fn mount(
             operator_instructions,
         ),
         spend_headroom,
+        path,
     ))
 }

@@ -51,7 +51,8 @@ Those three plus secure-by-design are the definition of *correct* in review here
   cell with no killing mutation is refused. A `crates/sutura-app/tests/` matrix cell whose changed
   lines run only for a data system unavailable offline may instead leave the scope under
   `Live-Cell: <test-fn-name> <system> <ci-job>`, refused unless that system's `Unavailable` entry
-  in `adapters::exemptions::EXEMPTIONS` names that job as its `runs_in` and `ci.yml` declares it,
+  in `adapters::exemptions::EXEMPTIONS` names the venue as its `runs_in` and CI declares the job
+  or selects the named QA suite from `devco/ci-suites.json`,
   refused for a name `Claim-Cell:` also declares, and refused unless the cell's own run here prints
   `exempt: <system> from Unavailable`. Its limits: the gate does not check that
   the changed lines run only for that system or that the job selects the cell; a bare name takes
@@ -64,24 +65,32 @@ Those three plus secure-by-design are the definition of *correct* in review here
   lists it with a reason; that key is the bare fn name, and when the per-test lines do not match
   nextest's summary no test can be named, so none is refused.
 - **Cite a `just` task, never a raw command line** - `check-guidance` fails a citation of a task
-  that does not exist, or a cited `cargo` line missing `--all-features`. Limit: a `just` citation
-  is read only where it opens a backtick span.
+  that does not exist, and a fixed list of forbidden phrases (`FORBIDDEN` in
+  `xtask/src/guidance.rs`), each matched as a per-line substring. Two entries concern
+  `--all-features`: one exact spelling of a clippy line and one of a nextest line, so a variant
+  passes - `cargo nextest run -p xtask`, `cargo clippy --workspace -- -D warnings`,
+  `cargo test -p xtask`. Limits: it reads `md`, `nix`, `yml`, `yaml`, `toml` and `sh` files plus
+  `///` and `//!` comments under `crates/` and `dev/`, so for the forbidden phrases the justfile,
+  `xtask` and `//` comments are outside it, while the task-citation half also reads `just` and
+  `cargo xtask` citations in every published `.rs` file, production regions only; a `just` citation
+  is read only where it opens a backtick span; and no rule requires `--all-features` on a cited
+  `cargo` line in general.
 - **Invariants are held by a type, a lint, a hook or a gate - never by recall.** Changing one is an
   architecture decision; a rule that loses its mechanism gets deleted, not demoted to advice. A
   change you cannot tie to a mechanism is unproven - say so rather than asserting it is fine, and
   prefer adding the missing check to adding a sentence.
 - **State the limit next to the claim.** An overstated control is itself the defect. Leg 1 (knowing
-  who is asking) is built. Leg 2 is **observed at the BigQuery adapter, not at a served human caller**: on BigQuery
-  the caller's own verified assertion is federated through the declared pool - in `direct`, by
-  default, only after a declared delegation hop exchanged it for one with the pool's audience, a
-  hop the adapter venue stands in for with a fake - and the federated
-  token is that subject's own pool principal - no service account is impersonated, and BigQuery's
-  grants on that principal decide what it reads. An anonymous caller is refused, never run as the
-  deployment. The adapter venue passed on 2026-10-11 at
-  `github.com/telekom/sutura/actions/runs/38116387739`, which measured its cells before the hop
-  fake was added; the changed cells have no recorded run yet. A served
-  venue is not built, by decision - sutura assumes the operator configures a valid issuer and pool,
-  and the observed adapter run uses fixture assertions, not human sign-in.
+  who is asking) is built. Leg 2 is **observed at the BigQuery adapter, not at a served human
+  caller**: on BigQuery this process exchanges the caller's own
+  verified assertion at Google's token service for the declared pool - in `direct`, by default,
+  only after a declared delegation hop exchanged it for one with the pool's audience, a hop the
+  adapter venue stands in for with a fake - and hands the driver the token that comes back, which
+  is that subject's own pool principal - no service account is impersonated, and BigQuery's grants
+  on that principal decide what it reads. An anonymous caller is refused, never run as the
+  deployment. The adapter venue passed on 2026-11-02 at
+  `github.com/telekom/sutura/actions/runs/41431036477`, over the in-process exchange and the hop
+  fake. A served venue is not built, by decision - sutura assumes the operator configures a valid
+  issuer and pool, and the observed adapter run uses fixture assertions, not human sign-in.
   `docs/where-identity-is-proven.md` decides which venue may be cited, and `check-guidance` refuses
   this claim while that page records no run - in prose files (`md`/`nix`/`yml`/`yaml`/`toml`/`sh`)
   and in `.rs` doc comments (`///`, `//!`) only. A `//` or `/* */` comment or a string literal in

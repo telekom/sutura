@@ -15,8 +15,8 @@
 //! names its one table from the developer's own environment rather than deriving it, so an item
 //! here would be dead in that target.
 //!
-//! **Assertions stay in their target files.** `.agents/skills/sutura/gates` states
-//! the reason as a rule: `just causality` reverts a file that added no test and keeps one that did,
+//! **Assertions stay in their target files.** `.agents/skills/sutura/gates/causality-plan.md`
+//! states the reason as a rule: `just causality` reverts a file that added no test and keeps one that did,
 //! so moving assertions out of a file turns it revertible and orphans the module they moved into.
 //! What moved here is the harness.
 //!
@@ -115,7 +115,7 @@ pub(crate) fn suffixed_bundle(tokened: &PinnedDefinitions, token: &str, leg: &st
                 .expect("this leg's own tokens leave every fixture name inside the ceiling");
             Model::new(
                 model.name().clone(),
-                model.source().clone(),
+                model.source().cloned().expect("fixture model is bound"),
                 QualifiedTable::new(model.table().qualifier().cloned(), table),
                 model.columns().cloned(),
                 Description::parse(model.description()).expect("a loaded description reparses"),

@@ -33,9 +33,13 @@ mod conn_impl;
 pub(crate) use conn_impl::ConnImpl;
 pub(crate) use conn_impl::ConnImplStatus;
 
+use std::fmt;
+use std::sync::Arc;
+
 use crate::bind_params::BindParameters;
 use crate::config::Config;
 use crate::cursor::Cursor;
+use crate::db_object::DbObjectType;
 use crate::db_type::DbType;
 use crate::db_value::ToDbValue;
 use crate::end_user_security_context::EndUserSecurityContext;
@@ -84,10 +88,7 @@ impl Connection {
     /// Establishes a standalone connection to the database and returns it.
     pub(crate) fn connect(config: Config) -> Result<Connection, Error> {
         let conn_impl = ConnImpl::connect(config, String::new())?;
-        Ok(Connection {
-            conn_impl: Some(conn_impl),
-            pool_contents_ref: None,
-        })
+        Ok(Connection { conn_impl: Some(conn_impl), pool_contents_ref: None })
     }
 
     /// Creates a connection from a pooled connection.
@@ -103,8 +104,8 @@ impl Connection {
 
     /// Returns the "call timeout" value currently in effect by the connection
     /// or an error if the connection is closed. A value of None means that
-    /// there is no limit to the amount of time the client will wait for a
-    /// database response and is the initial default value.
+    /// there is no timeout on socket reads or writes and is the initial
+    /// default value.
     pub fn call_timeout(&self) -> Result<Option<std::time::Duration>, Error> {
         self.get_impl()?.get_call_timeout()
     }
@@ -155,10 +156,10 @@ impl Connection {
 
     /// Executes a SQL statement against the database multiple times in one
     /// round trip.
-    pub fn execute_batch<'a>(
+    pub fn execute_batch<'params>(
         &self,
         sql: &str,
-        params: impl Into<BindParameters<'a>>,
+        params: impl Into<BindParameters<'params>>,
     ) -> Result<ExecBatchResult, Error> {
         self.get_impl()?.execute_batch(sql, params.into())
     }
@@ -170,6 +171,19 @@ impl Connection {
         params: &[(&str, &dyn ToDbValue)],
     ) -> Result<ExecResult, Error> {
         self.get_impl()?.execute_named(sql, params)
+    }
+
+    /// Returns metadata for the named object or collection type.
+    /// SQL types and package-qualified PL/SQL types share cached type handles.
+    /// All reachable metadata is discovered before this call returns.
+    /// The returned handle retains this type, but does not retain the cache.
+    pub fn get_type(&self, name: &str) -> Result<Arc<DbObjectType>, Error> {
+        self.get_impl()?.get_type(name)
+    }
+
+    /// Returns the instance ID used to connect to the database.
+    pub fn instance_id(&self) -> Result<usize, Error> {
+        Ok(self.get_impl()?.get_instance_id())
     }
 
     /// Returns the instance name used to connect to the database.
@@ -209,23 +223,25 @@ impl Connection {
     #[cfg(feature = "arrow")]
     /// Executes a query against the database and returns a single Arrow
     /// RecordBatch containing the results of the query.
-    pub fn query_arrow<'a>(
+    pub fn query_arrow<'params>(
         &self,
         sql: &str,
-        params: impl Into<BindParameters<'a>>,
+        params: impl Into<BindParameters<'params>>,
     ) -> Result<arrow_array::RecordBatch, Error> {
         self.get_impl()?.query_arrow(sql, params.into())
     }
 
     #[cfg(feature = "arrow")]
-    /// Executes a query against the database and returns an iterator of Arrow
-    /// RecordBatch structures, one for each round trip to the database. The
-    /// next round trip is made only when the next batch is requested.
-    pub fn query_arrow_batches<'a>(
+    /// Executes a query and returns Arrow's standard record batch reader.
+    ///
+    /// The reader exposes a schema and yields results one record batch at a
+    /// time. Use it to process results incrementally instead of collecting
+    /// them into one batch. See [crate::ArrowBatchReader] for details.
+    pub fn query_arrow_batches<'params>(
         &self,
         sql: &str,
-        params: impl Into<BindParameters<'a>>,
-    ) -> Result<crate::arrow::ArrowBatches<'a>, Error> {
+        params: impl Into<BindParameters<'params>>,
+    ) -> Result<crate::ArrowBatchReader<'params>, Error> {
         self.get_impl()?.query_arrow_batches(sql, params.into())
     }
 
@@ -263,7 +279,7 @@ impl Connection {
 
     /// Returns the serial number of the connection to the database.
     pub fn serial_num(&self) -> Result<usize, Error> {
-        Ok(self.get_impl()?.get_serial_num())
+        self.get_impl()?.get_serial_num()
     }
 
     /// Returns the service name used to connect to the database.
@@ -273,7 +289,7 @@ impl Connection {
 
     /// Returns the session id of the connection to the database.
     pub fn session_id(&self) -> Result<usize, Error> {
-        Ok(self.get_impl()?.get_session_id())
+        self.get_impl()?.get_session_id()
     }
 
     /// Sets the action associated with the connection. This is the same as
@@ -285,9 +301,8 @@ impl Connection {
     }
 
     /// Sets the "call timeout" value which is the length of time that is
-    /// permitted for the database response to be returned to a request sent by
-    /// the client. If None, there is no limit and the client will wait
-    /// indefinitely.
+    /// permitted for socket reads and writes. If None, there is no limit and
+    /// the client will wait indefinitely.
     pub fn set_call_timeout(
         &self,
         duration: Option<std::time::Duration>,
@@ -303,8 +318,7 @@ impl Connection {
         &self,
         client_identifier: &str,
     ) -> Result<(), Error> {
-        self.get_impl()?
-            .set_pending_client_identifier(client_identifier)
+        self.get_impl()?.set_pending_client_identifier(client_identifier)
     }
 
     /// Sets the client info associated with the connection. This is the same
@@ -352,6 +366,23 @@ impl Connection {
     /// Returns the version of the database.
     pub fn version(&self) -> Result<OracleVersion, Error> {
         Ok(self.get_impl()?.get_server_version())
+    }
+}
+
+impl fmt::Debug for Connection {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let mut s = f.debug_struct("Connection");
+        s.field("open", &self.conn_impl.is_some());
+        s.field("pooled", &self.pool_contents_ref.is_some());
+        if let Some(ref conn_impl) = self.conn_impl {
+            s.field("db_name", &conn_impl.get_db_name());
+            s.field("db_domain", &conn_impl.get_db_domain());
+            s.field("service_name", &conn_impl.get_service_name());
+            s.field("instance_name", &conn_impl.get_instance_name());
+            s.field("session_id", &conn_impl.get_session_id());
+            s.field("serial_num", &conn_impl.get_serial_num());
+        }
+        s.finish()
     }
 }
 

@@ -7,7 +7,10 @@ use adbc_core::error::{Error as CoreError, Status};
 /// and the status the driver gave it.
 ///
 /// The pinned driver appends `(Query: <link>)` to the message of any error after the job was
-/// created (`go/job_query.go`'s `readJob`), and the link names the project, location and job.
+/// created (`go/job_query.go`'s `readJob`), and the link names the project, location and job. That
+/// the driver passes that text through verbatim is read from the Go source, not reproduced. The
+/// console link is the only URL cut: no loopback source is served to the driver any more, so no
+/// driver error can quote one.
 ///
 /// **The limit:** this seal is rustc's ordinary privacy, not this repo's `check-newtype-leaks`
 /// gate - private fields in a child module, so a `DriverMessage { .. }` in `super` is `E0451`.
@@ -43,13 +46,16 @@ impl std::fmt::Display for DriverMessage {
     }
 }
 fn unlinked(message: &str) -> String {
-    const LINK: &str = "https://console.cloud.google.com/";
+    cut(message, "https://console.cloud.google.com/", "[a job link]")
+}
+/// `message` with each `link` and the rest of its URL replaced by `label`.
+fn cut(message: &str, link: &str, label: &str) -> String {
     let mut out = String::with_capacity(message.len());
     let mut rest = message;
-    while let Some((before, after)) = rest.split_once(LINK) {
+    while let Some((before, after)) = rest.split_once(link) {
         out.push_str(before);
-        out.push_str("[a job link]");
-        rest = after.trim_start_matches(|c: char| !c.is_whitespace() && c != ')');
+        out.push_str(label);
+        rest = after.trim_start_matches(|c: char| !c.is_whitespace() && c != ')' && c != '"');
     }
     out.push_str(rest);
     out

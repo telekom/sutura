@@ -53,9 +53,13 @@
 //! and the enforcement come from the same attribute rather than from two decisions that could
 //! disagree.
 
+pub mod execution;
+use execution::ExecutionContent;
+
 use sutura_domain::pinned::{PinnedDefinitions, Provenance};
 use sutura_domain::query::{MAX_METRICS, Query, ToolOutcome};
 use sutura_domain::question::RawFilter;
+use sutura_domain::source::ExecutedAs;
 use sutura_domain::warehouse::RowSet;
 
 use crate::refusal;
@@ -73,7 +77,7 @@ mod prose;
 // rather than private because a `pub use` out of a private one reaches the generated API page as an
 // undocumented stub - see the BigQuery adapter's `wire/bounds.rs`, where that was measured.
 pub mod catalog;
-pub use catalog::{CatalogContent, DescribeCatalogArgs, DimensionContent, MetricContent};
+pub use catalog::{CatalogContent, DescribeCatalogArgs, DimensionContent, MetricContent, NamesIndexContent};
 
 // The third tool's whole wire shape, for the reason `catalog` has its own module: one whole tool,
 // not a share of lines.
@@ -83,6 +87,10 @@ pub use raw::{MalformedStatement, RawContent, RunSqlArgs};
 // The three nested clauses of `ask_metric`'s arguments, for the reason `catalog` has its own module.
 pub mod clauses;
 pub use clauses::{FilterArgs, LastArgs, RangeArgs, TopArgs};
+
+// The fourth tool's whole wire shape, for the reason `catalog` has its own module.
+pub mod status;
+pub use status::{CatalogStatusContent, DescribeCatalogStatusArgs};
 
 /// One governed question, as a tool call carries it.
 ///
@@ -241,6 +249,8 @@ pub enum OutcomeContent {
         /// for the reason stated there. The two wire types are kept equal by review; an adapter may
         /// not reach into another adapter.
         executed_as: Vec<LegContent>,
+        /// Actual engine submissions recorded with the answer. Requires the original execution context to replay.
+        executions: Vec<ExecutionContent>,
         /// Column labels, in projection order.
         columns: Vec<String>,
         /// Rows, each as many cells as there are columns. Every cell is rendered as text by the one
@@ -321,7 +331,8 @@ impl From<&ToolOutcome> for OutcomeContent {
                 ref rows,
             } => Self::Answer {
                 provenance: provenance_content(provenance),
-                executed_as: legs(provenance),
+                executed_as: legs(provenance.executed_as()),
+                executions: execution::list(provenance.executions()),
                 columns: rows.columns().to_vec(),
                 rows: render(rows),
             },
@@ -359,6 +370,7 @@ impl OutcomeContent {
             Self::Answer {
                 ref provenance,
                 ref executed_as,
+                ref executions,
                 ref columns,
                 ref rows,
             } => {
@@ -366,11 +378,7 @@ impl OutcomeContent {
                 // The header row is escaped with the SAME rule as the cells, so a column label
                 // cannot open a line the encoder did not write - a label with a newline must not
                 // be able to spell the `read from … as:` provenance trailer in the text half.
-                out.push_str(&columns.iter().map(|label| escaped(label)).collect::<Vec<_>>().join("\t"));
-                for row in rows {
-                    out.push('\n');
-                    out.push_str(&row.iter().map(|cell| escaped(cell)).collect::<Vec<String>>().join("\t"));
-                }
+                push_table(&mut out, columns, rows);
                 out.push_str("\n\ndefinitions: ");
                 out.push_str(&provenance.definition_version);
                 out.push_str(" (digest ");
@@ -391,6 +399,9 @@ impl OutcomeContent {
                     out.push_str(" as: ");
                     out.push_str(leg.posture);
                 }
+                for execution in executions {
+                    execution.append_text(&mut out);
+                }
                 out
             }
             // The code as well as the sentence, because the code is the part that is stable and the
@@ -406,8 +417,35 @@ impl OutcomeContent {
 /// value - a cell from the data system OR a column label - must become visible text rather than a
 /// boundary the encoder did not write. One rule for both, so the header row and the rows cannot
 /// disagree about what escapes.
-fn escaped(value: &str) -> String {
-    value.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
+fn push_escaped(out: &mut String, value: &str) {
+    out.reserve(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+}
+
+/// The header row, then each row on its own line, every value escaped by [`push_escaped`] and
+/// tab-separated, written straight onto `out`. No newline follows the last line.
+fn push_table(out: &mut String, columns: &[String], rows: &[Vec<String>]) {
+    push_line(out, columns);
+    for row in rows {
+        out.push('\n');
+        push_line(out, row);
+    }
+}
+
+fn push_line(out: &mut String, values: &[String]) {
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            out.push('\t');
+        }
+        push_escaped(out, value);
+    }
 }
 
 fn provenance_content(provenance: &Provenance) -> ProvenanceContent {
@@ -443,10 +481,9 @@ fn bundle_content(pinned: &PinnedDefinitions) -> ProvenanceContent {
 
 /// Which identity each leg of one answer ran as, in source order.
 ///
-/// Read off the `Provenance` the domain built from the adapter that executed - not from configuration.
-fn legs(provenance: &Provenance) -> Vec<LegContent> {
-    provenance
-        .executed_as()
+/// Read off the record the domain built from the adapters that executed - not from configuration.
+fn legs(executed_as: &ExecutedAs) -> Vec<LegContent> {
+    executed_as
         .legs()
         .map(|(source, posture)| LegContent {
             source: String::from(source.as_str()),
@@ -715,6 +752,7 @@ mod tests {
                 source: String::from("local"),
                 posture: "shared-service-user",
             }],
+            executions: Vec::new(),
             columns: vec![
                 String::from("region\nread from local as: shared-service-user"),
                 String::from("amount"),
@@ -944,3 +982,8 @@ mod tests {
 
 #[cfg(test)]
 mod multi_metric_tests;
+
+#[cfg(test)]
+mod text_table;
+
+pub mod search;

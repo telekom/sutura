@@ -58,9 +58,9 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// Which allocator this binary was linked against, for `doctor`.
 ///
 /// A string rather than a probe: the honest runtime proof is `MIMALLOC_VERBOSE=1`, which makes
-/// mimalloc itself announce its version, options AND the guarded sample rate on stderr - the
-/// rate is a runtime choice (`MIMALLOC_GUARDED_SAMPLE_RATE`) and belongs there, not in a
-/// compile-time `const`. This line says only what was compiled in.
+/// mimalloc itself announce its version, effective options and guarded sample rate on stderr.
+/// Upstream secure environment mode ignores `MIMALLOC_GUARDED_SAMPLE_RATE`, so an environment
+/// setting cannot arm sampling in this build. This line says only what was compiled in.
 ///
 /// THE MAJOR SERIES, NOT THE PATCH LEVEL. The version lives in two places already
 /// (`VENDOR.md`'s drift-hazard paragraph: `nix/mimalloc.nix`'s `mimallocVersion` and the
@@ -71,8 +71,8 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 ///
 /// `guarded` names the compile-time posture next to `secure`: guard-page sampling is compiled
 /// in and dormant (`nix/mimalloc.nix` and `build.rs` both carry `MI_GUARDED=1` with an explicit
-/// zero default rate), armed only by an operator setting `MIMALLOC_GUARDED_SAMPLE_RATE` - this
-/// string does not claim it is armed, only that the capability shipped.
+/// zero default rate). Secure environment mode remains enabled; this string does not claim
+/// sampling is armed, only that the capability shipped.
 const ALLOCATOR_NAME: &str = if cfg!(target_os = "linux") {
     "mimalloc 3.x (secure, guarded)"
 } else {
@@ -93,6 +93,9 @@ mod bigquery_driver;
 /// in issue #970 so both composition roots open the declared `catalogs:` the same way. Its own
 /// module header states why it cannot live in `sutura-config`.
 mod catalog;
+/// `catalog-status`'s own handler and its rendering - split out of `commands.rs` to keep that file
+/// under the hygiene gate's line cap.
+mod catalog_status;
 /// The ONE `ClickHouse` composition, reached by both composition roots below. Gated whole, like
 /// `serve::broker`: a build that links no `sutura-exec-clickhouse` has no adapter type to name.
 #[cfg(feature = "clickhouse")]
@@ -104,16 +107,29 @@ mod cube;
 /// The ONE DuckDB composition, reached by both composition roots below - `oracle`'s shape.
 #[cfg(feature = "duckdb")]
 mod duckdb;
+/// The EXPERIMENTAL Foundry source composition, shared by `serve` and `query`/`mcp`.
+#[cfg(feature = "foundry")]
+mod foundry;
+/// `sutura foundry-check`: the configured Foundry catalogs and sources, one redacted line a step.
+#[cfg(feature = "foundry")]
+mod foundry_check;
 mod import;
 mod mcp;
+/// The EXPERIMENTAL `openapi` catalog composition, reached through `crate::catalog`.
+#[cfg(feature = "openapi")]
+mod openapi;
 /// The ONE Oracle composition, reached by both composition roots below - `clickhouse`'s shape.
 #[cfg(feature = "oracle")]
 mod oracle;
-/// The secret-file read the `bigquery`, `clickhouse`, `cube`, `oracle`, `postgres` and `rdbms` builds share.
+/// The secret-file read shared by the outbound readers.
 #[cfg(any(
     feature = "bigquery",
     feature = "clickhouse",
     feature = "cube",
+    feature = "entropy",
+    feature = "foundry",
+    feature = "node",
+    feature = "openapi",
     feature = "oracle",
     feature = "postgres",
     feature = "rdbms"
@@ -135,6 +151,10 @@ mod postgres;
     feature = "clickhouse",
     feature = "cube",
     feature = "datahub",
+    feature = "entropy",
+    feature = "foundry",
+    feature = "node",
+    feature = "openapi",
     feature = "openmetadata",
     feature = "oracle"
 ))]
@@ -262,6 +282,16 @@ const COMMANDS: &[Cmd] = &[
         run: |_args| mcp::mcp(),
     },
     Cmd {
+        name: "catalog-status",
+        // No catalog-dir argument, `mcp`'s reason: `catalogs:` is read from `Settings::load`, the
+        // same declared tree `sutura serve`/`sutura mcp` open - there is no directory for `vet` to
+        // check. `[--json]` is the one optional token this command does take, parsed by its own
+        // handler rather than by `vet`, which only counts arguments.
+        args: "[--json]",
+        description: "what the declared catalog's last load dropped, by reason and element - github.com/telekom/sutura#2138",
+        run: catalog_status::catalog_status,
+    },
+    Cmd {
         name: "serve",
         args: "",
         description: "serve the semantic surface over HTTP - see docs/serving.md",
@@ -272,7 +302,27 @@ const COMMANDS: &[Cmd] = &[
         // preserved: one binary now has one error prefix, the same way it has one `--help`.
         run: |_args| commands::report(serve::run()),
     },
+    Cmd {
+        name: "foundry-check",
+        args: "[--names] [caller-token-file]",
+        description: "check the configured Foundry catalogs and sources a step at a time, one line each, with no token, host, identifier or - unless --names - tenant name in it",
+        run: foundry_check,
+    },
 ];
+
+/// `foundry-check` on a build that linked the Foundry adapters.
+#[cfg(feature = "foundry")]
+fn foundry_check(args: &[String]) -> ExitCode {
+    foundry_check::foundry_check(args)
+}
+
+/// `foundry-check` on a build that did not: listed in every build, refused here by name.
+#[cfg(not(feature = "foundry"))]
+fn foundry_check(_args: &[String]) -> ExitCode {
+    commands::report(Err(String::from(
+        "this binary was built without the `foundry` feature, so it links no Foundry adapter to check - build `sutura-cli` with `--features foundry`",
+    )))
+}
 
 /// What an argument vector asked for.
 ///
@@ -297,6 +347,13 @@ fn main() -> ExitCode {
     // Before any command, so no composition root opens an Oracle connection with the trace on.
     #[cfg(feature = "oracle")]
     if let Err(refused) = sutura_exec_oracle::oracle_trace::refuse() {
+        eprintln!("sutura: {}", commands::render(&refused));
+        return ExitCode::FAILURE;
+    }
+    // Before any command, so no composition root opens a BigQuery dial with the driver's debug
+    // log on - its Go auth library logs each HTTP request and response unredacted.
+    #[cfg(feature = "bigquery")]
+    if let Err(refused) = sutura_exec_bigquery::adbc::google_trace::refuse() {
         eprintln!("sutura: {}", commands::render(&refused));
         return ExitCode::FAILURE;
     }
@@ -639,6 +696,18 @@ mod tests {
                 code: Some(2),
                 says: "`cat` is not an argument of `mcp`",
             },
+            // `catalog-status` takes one optional token, `--json`, and nothing else - a second
+            // argument is refused the same way `prompt cat conf spare` is above.
+            Case {
+                argv: &["catalog-status", "--json"],
+                code: None,
+                says: "catalog-status --json",
+            },
+            Case {
+                argv: &["catalog-status", "--json", "spare"],
+                code: Some(2),
+                says: "`spare` is not an argument of `catalog-status`",
+            },
             // THE FOLD's own case: `serve` used to be a second binary's name, not a command this
             // table listed at all - `requested(&["serve".into()])` was
             // `Requested::Usage("sutura: unknown command \`serve\`...")`, exit 2, until
@@ -705,6 +774,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn foundry_check_is_listed_in_every_build_and_takes_only_an_optional_token_file() {
+        let check = COMMANDS
+            .iter()
+            .find(|c| c.name == "foundry-check")
+            .expect("foundry-check is listed in every build");
+        assert_eq!(
+            check.args, "[--names] [caller-token-file]",
+            "the caller's token arrives in a file or a variable, never as a literal argument"
+        );
     }
 
     #[test]

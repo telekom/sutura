@@ -7,7 +7,7 @@
 //! | Rule | Why |
 //! | --- | --- |
 //! | `build` runs `build-artefacts` with `profile: performance` | the tarballs, images and SBOMs of every matrix cell; `cross_link` holds the cells to the full four |
-//! | `publish` runs `push-images` with `profile: performance` | four leaves and both manifest lists, and never `latest` |
+//! | `publish` runs `push-images` with `profile: performance` | every leaf and manifest list, and never `latest` |
 //! | `publish` runs `attest-and-sign` before the step whose `gh release create` attaches `dist/*` | every attached file has a bundle and provenance before the release exists |
 //! | that `gh release create` line carries `--prerelease` and `--latest=false` | without both, the optimised build becomes the repository's Latest release, which `docs/getting-started.md` downloads from |
 //! | no `gh release upload`, anywhere in the file | an upload onto a published release is `HTTP 422` under immutable releases; one `gh release create` carrying every asset is the only path |
@@ -102,7 +102,7 @@ fn judge(text: &str) -> Vec<String> {
     {
         found.push(format!(
             "{WORKFLOW}: job `publish` does not run `push-images` with `profile: \
-             performance`, so the four leaves and both `-performance` manifest lists are not pushed"
+             performance`, so no `-performance` leaf or manifest list is pushed"
         ));
     }
     let signed = publish.iter().position(|step| calls(step, "attest-and-sign"));
@@ -337,7 +337,7 @@ jobs:
         let suffix = if profile == "performance" { "-performance" } else { "" };
         let images: Vec<String> = TRIPLES
             .iter()
-            .map(|triple| format!("images/sutura-oci-{triple}{suffix}.tar.gz"))
+            .flat_map(|triple| ["", "sql-"].map(|variant| format!("images/sutura-oci-{variant}{triple}{suffix}.tar.gz")))
             .collect();
         let fixtures: Vec<_> = images.iter().map(|path| (path.as_str(), &b""[..])).collect();
         let tree = scratch("push-images", &fixtures);
@@ -380,7 +380,14 @@ jobs:
             "{}: {}\n{}",
             release.status, release.printed, release.calls
         );
-        assert!(release.calls.contains("ghcr.io/example/sutura:latest"), "{}", release.calls);
+        assert!(
+            release
+                .calls
+                .split_whitespace()
+                .any(|tag| tag == "ghcr.io/example/sutura:latest"),
+            "{}",
+            release.calls
+        );
         let optimised = pushed("performance", false);
         assert!(
             optimised.succeeded,
@@ -392,7 +399,7 @@ jobs:
             .lines()
             .filter(|call| call.starts_with("buildx imagetools create"))
             .collect();
-        assert_eq!(lists.len(), 2, "{}", optimised.calls);
+        assert_eq!(lists.len(), 4, "{}", optimised.calls);
         assert!(
             lists[0].starts_with("buildx imagetools create -t ghcr.io/example/sutura:0.6.1-performance ghcr.io/"),
             "{lists:?}"
@@ -401,8 +408,29 @@ jobs:
             lists[1].starts_with("buildx imagetools create -t ghcr.io/example/sutura:0.6.1-performance-musl ghcr.io/"),
             "{lists:?}"
         );
+        for (index, suffix) in [(2, "sql"), (3, "sql-musl")] {
+            assert!(
+                lists[index].starts_with(&format!(
+                    "buildx imagetools create -t ghcr.io/example/sutura:0.6.1-performance-{suffix} ghcr.io/"
+                )),
+                "{lists:?}"
+            );
+        }
         assert!(
-            !optimised.calls.contains("ghcr.io/example/sutura:latest"),
+            !release.calls.contains("ghcr.io/example/sutura:latest-sql"),
+            "{}",
+            release.calls
+        );
+        assert!(
+            release.calls.contains("ghcr.io/example/sutura:0.6.1-sql"),
+            "{}",
+            release.calls
+        );
+        assert!(
+            !optimised
+                .calls
+                .split_whitespace()
+                .any(|tag| tag == "ghcr.io/example/sutura:latest"),
             "{}",
             optimised.calls
         );
@@ -534,6 +562,7 @@ git() { [ "$1" = ls-remote ] && printf '%b' "$TAG_REFS"; }
         let run = pushed_from("performance", false, "v0.6.1-performance");
         assert!(!run.succeeded, "{}", run.calls);
         assert!(run.printed.contains("an optimised release's own tag"), "{}", run.printed);
+        assert!(!run.calls.lines().any(|call| call.starts_with("push ")), "{}", run.calls);
         assert!(!run.calls.contains("imagetools create"), "{}", run.calls);
     }
 
@@ -584,12 +613,18 @@ git() { [ "$1" = ls-remote ] && printf '%b' "$TAG_REFS"; }
             .filter_map(|call| call.strip_prefix("buildx imagetools create -t "))
             .filter_map(|rest| rest.split_whitespace().next())
             .collect();
+        assert_eq!(pushed.len(), 4, "{}", optimised.calls);
         let release = released("");
         assert!(release.succeeded, "{}", release.printed);
         let named: Vec<&str> = release
             .notes
             .lines()
-            .filter(|line| line.starts_with("| glibc |") || line.starts_with("| static musl |"))
+            .filter(|line| {
+                line.starts_with("| glibc |")
+                    || line.starts_with("| static musl |")
+                    || line.starts_with("| SQL, glibc |")
+                    || line.starts_with("| SQL, static musl |")
+            })
             .filter_map(|line| line.split('`').nth(1))
             .collect();
         assert_eq!(named, pushed, "{}", release.notes);

@@ -25,9 +25,8 @@
 # answer/refusal smoke test still runs: it is `examples/demo-chatinterface/healthcheck.py`'s `HEALTHCHECK`, asking the
 # `sutura` server directly, and `xtask dev-up --only demo` blocks on it turning healthy.
 #
-# NOT REQUIRED ON A PULL REQUEST, and `devco/required-contexts` records why: the context this job
-# reports through `ci.yml` is prefixed by the caller's job, the same shape `cross-link.yml`'s legs
-# report, which the classification rule there cannot resolve as a required context either.
+# The caller-prefixed context is advisory on pull requests and required through
+# `ci-aggregate` in the merge queue. Release publication requires its own call.
 #
 # THE LIMIT, next to the claim. This proves the image answers and refuses ONCE, on first probe,
 # behind the readiness latch `examples/demo-chatinterface/healthcheck.py` already uses for its external checks - it is a
@@ -46,7 +45,8 @@ permissions:
 jobs:
   smoke-test:
     runs-on: rust-mcp-16core
-    timeout-minutes: 30
+    # A cold Nix build can take 30 minutes before the demo health check starts.
+    timeout-minutes: 60
     # #1013: `docker info` gave no answer inside the 10s default in 3 logged WedgedDaemon failures (cause
     # not established; 60s is unmeasured). Silence past 60s still FAILS - `compose.rs`'s `absent` veto.
     env:
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true

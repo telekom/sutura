@@ -33,10 +33,7 @@ pub(super) fn parse_placement(
 ) -> Result<SourcePlacement, InvalidSourceRegistry> {
     super::refuse_foreign_keys(alias, kind, foreign_keys(entry, &written))?;
     super::refuse_foreign_keys(alias, kind, dialled_source_keys(entry, written))?;
-    let endpoint = super::required(alias, kind, "endpoint", entry.endpoint)?;
-    if endpoint.contains('@') {
-        return Err(InvalidSourceRegistry::CubeEndpointCredentials { alias: alias.clone() });
-    }
+    let endpoint = super::entry::source_endpoint(alias, kind, entry.endpoint)?;
     let token_file: PathBuf = super::parse_absolute(
         alias,
         "token_file",
@@ -46,10 +43,10 @@ pub(super) fn parse_placement(
         alias,
         kind,
         entry,
-        (!endpoint.starts_with("https://")).then_some(InvalidDelegation::PlaintextEndpoint),
+        (!endpoint.as_str().starts_with("https://")).then_some(InvalidDelegation::PlaintextEndpoint),
     )?;
     Ok(SourcePlacement::Cube {
-        endpoint: endpoint.to_owned(),
+        endpoint,
         token_file,
         delegation,
     })
@@ -69,8 +66,13 @@ pub(super) fn refuse_elsewhere(
         alias,
         kind,
         [
-            ("endpoint", written(entry.endpoint)),
-            ("token_file", written(entry.token_file)),
+            // A `node` entry reads `endpoint` too, and a Foundry source reads both keys through
+            // its own placement module; `token_file` stays refused everywhere else.
+            (
+                "endpoint",
+                !matches!(kind, SourceKind::Node | SourceKind::Foundry) && written(entry.endpoint),
+            ),
+            ("token_file", kind != SourceKind::Foundry && written(entry.token_file)),
         ],
     )
 }
@@ -110,6 +112,7 @@ mod tests {
             data_dir: None,
             billing_project: None,
             dataset: None,
+            ontology: None,
             max_bytes_billed: None,
             posture: "shared-service-user",
             acknowledged_because: Some("one deployment token reaching the metrics layer for everybody who asks"),
@@ -126,6 +129,7 @@ mod tests {
             user: None,
             password_file: None,
             transport_mode: None,
+            oracle_options: crate::sources::oracle_transport::RawOracleOptions::default(),
             transport_anchors: None,
             client_certificate: None,
             client_key: None,
@@ -148,7 +152,7 @@ mod tests {
             placement::SourcePlacement::Cube {
                 endpoint, token_file, ..
             } => {
-                assert_eq!(endpoint, "https://cube.example.com");
+                assert_eq!(endpoint.as_str(), "https://cube.example.com");
                 assert_eq!(token_file, std::path::Path::new("/etc/sutura/cube-token"));
             }
             other => panic!("expected a cube placement, got {other:?}"),
@@ -263,7 +267,7 @@ mod tests {
         };
         assert!(matches!(
             refusal(credentials),
-            InvalidSourceRegistry::CubeEndpointCredentials { .. }
+            InvalidSourceRegistry::CredentialsInUrl { key: "endpoint", .. }
         ));
     }
 

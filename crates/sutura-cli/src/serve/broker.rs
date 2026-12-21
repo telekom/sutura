@@ -4,7 +4,8 @@
 //!
 //! The whole file is behind the three impersonating adapters' features in `serve.rs`'s
 //! `mod broker;`, and the `workload_identity` half behind `bigquery` alone. `delegation` composes
-//! the one exchange client, `sutura_http_client::delegation`, for a `bigquery`, `clickhouse` or `oracle` source.
+//! the one exchange client, `sutura_http_client::delegation`, for a `bigquery`, `clickhouse` or `oracle` source,
+//! and `brokered_login` its linked-account request for a `google_login` or `foundry_login` source.
 //!
 //! **This replaces the exchanging broker's builder rather than restoring it.** That one wired
 //! `StsOverHttp` and `IamCredentialsOverHttp`, both deleted with the `wire` transport, so it has no
@@ -42,15 +43,23 @@ use sutura_domain::source::SourcePosture;
 pub(crate) fn build_broker(
     registry: &sutura_config::SourceRegistry,
     #[cfg_attr(
-        not(any(feature = "bigquery", feature = "clickhouse", feature = "cube", feature = "oracle")),
+        not(any(
+            feature = "bigquery",
+            feature = "clickhouse",
+            feature = "cube",
+            feature = "foundry",
+            feature = "node",
+            feature = "oracle"
+        )),
         expect(
             unused_variables,
-            reason = "only a `bigquery`, `clickhouse`, `cube` or `oracle` source composes a delegation over it"
+            reason = "only a `bigquery`, `clickhouse`, `cube`, `foundry` or `oracle` source composes a delegation over it"
         )
     )]
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<DeclaredPrincipalBroker, String> {
-    let mut broker = DeclaredPrincipalBroker::empty();
+    let mut broker =
+        DeclaredPrincipalBroker::empty().admitting(sutura_config::credentials::SourceAdmissions::from_registry(registry));
     for (alias, source) in registry.each() {
         if let Some(SourcePosture::SharedServiceUser { declared }) = source.posture() {
             broker = broker.shared(alias.clone(), declared.clone());
@@ -80,6 +89,23 @@ pub(crate) fn build_broker(
                 delegation(&format!("sources.{alias}.delegation"), first, then, outbound)?,
             );
         }
+        // Each leg's bearer is the caller's token exchanged for the other node's audience.
+        #[cfg(feature = "node")]
+        if let [first, then @ ..] = super::node::declared_delegation(source) {
+            broker = broker.authenticating(
+                alias.clone(),
+                delegation(&format!("sources.{alias}.delegation"), first, then, outbound)?,
+            );
+        }
+        // Each question's bearer is the Foundry token the caller's own linked account stored at
+        // the identity provider; the source resolves it to that Foundry user itself.
+        #[cfg(feature = "foundry")]
+        if let Some(sutura_config::sources::caller_identity::CallerIdentity::FoundryLogin(login)) = source.caller_identity() {
+            broker = broker.authenticating(
+                alias.clone(),
+                brokered_login(&format!("sources.{alias}.foundry_login"), login, outbound)?,
+            );
+        }
         #[cfg(feature = "bigquery")]
         {
             if let sutura_config::SourcePlacement::BigQuery { ref billing, .. } = *source.placement() {
@@ -101,12 +127,18 @@ fn federating(
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<DeclaredPrincipalBroker, String> {
     match source.caller_identity() {
+        Some(sutura_config::sources::caller_identity::CallerIdentity::CallerGoogleToken(reason)) => {
+            tracing::warn!(source=%alias,acknowledged_because=%reason,"OPT-IN GOOGLE TOKEN FORWARDING: only google_tokeninfo admission is accepted; the caller's own token reaches BigQuery without refresh");
+            return Ok(broker.caller_google_token(alias.clone()));
+        }
         Some(sutura_config::sources::caller_identity::CallerIdentity::GoogleLogin(login)) => {
             return Ok(broker.federating(
                 alias.clone(),
-                Some(google_login(&format!("sources.{alias}.google_login"), login, outbound)?),
+                Some(brokered_login(&format!("sources.{alias}.google_login"), login, outbound)?),
             ));
         }
+        // Not a `bigquery` source's block: `build_broker` adds it as an authenticating source.
+        Some(sutura_config::sources::caller_identity::CallerIdentity::FoundryLogin(_)) => return Ok(broker),
         Some(sutura_config::sources::caller_identity::CallerIdentity::DomainDelegation(delegation)) => {
             return Ok(broker.addressing(alias.clone(), delegation.address_domains().cloned()));
         }
@@ -162,7 +194,13 @@ fn federating(
 ///
 /// One agent per source rather than one per deployment: nothing here is shared that would need
 /// to be, and a second declared source pays one more TLS agent.
-#[cfg(any(feature = "bigquery", feature = "clickhouse", feature = "cube", feature = "oracle"))]
+#[cfg(any(
+    feature = "bigquery",
+    feature = "clickhouse",
+    feature = "cube",
+    feature = "node",
+    feature = "oracle"
+))]
 fn delegation(
     key: &str,
     first: &sutura_config::sources::workload_identity::DelegationDeclared,
@@ -201,15 +239,28 @@ fn delegation(
         })
 }
 
-/// A `google_login` block composed into its one request: the identity provider's broker token
-/// endpoint, asked with the caller's own inbound token for the stored token of the caller's
-/// linked Google account. No hop runs before it.
-#[cfg(feature = "bigquery")]
-fn google_login(
+/// A `google_login` or `foundry_login` block composed into its one request: the identity
+/// provider's broker token endpoint, asked with the caller's own inbound token for the stored token
+/// of the caller's linked Google or Foundry account. No hop runs before it.
+#[cfg(any(feature = "bigquery", feature = "foundry"))]
+fn brokered_login(
     key: &str,
-    login: &sutura_config::sources::caller_identity::GoogleLogin,
+    login: &sutura_config::sources::caller_identity::BrokeredLogin,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<sutura_domain::identity::Delegation, String> {
+    Ok(sutura_domain::identity::Delegation::linked(std::sync::Arc::new(
+        linked_login(key, login, outbound)?,
+    )))
+}
+
+/// The broker token endpoint client one `google_login` or `foundry_login` block declares, its
+/// client secret read here - the one composition `serve` and `foundry-check` both open.
+#[cfg(any(feature = "bigquery", feature = "foundry"))]
+pub(crate) fn linked_login(
+    key: &str,
+    login: &sutura_config::sources::caller_identity::BrokeredLogin,
+    outbound: Option<&sutura_tls::Declared>,
+) -> Result<sutura_http_client::delegation::BrokeredLogin, String> {
     use sutura_http_client::delegation::{BrokeredLogin, ExchangeClient, TokenEndpoint};
 
     let (agent, bounds) = exchange_agent(outbound)?;
@@ -218,17 +269,56 @@ fn google_login(
     let secret = crate::password_file::read_key(&format!("{key}.client_secret_file"), login.client_secret_file())?;
     let client =
         ExchangeClient::new(login.client_id(), secret).map_err(|cause| format!("`{key}.client_id` is unusable: {cause}"))?;
-    Ok(sutura_domain::identity::Delegation::linked(std::sync::Arc::new(
-        BrokeredLogin::new(endpoint, client, agent, bounds),
-    )))
+    Ok(BrokeredLogin::new(endpoint, client, agent, bounds))
+}
+
+/// The exchange a `workload_identity` `BigQuery` source's subjects go through: Google's token
+/// service, over the same bounded outbound agent as a delegation exchange.
+#[cfg(feature = "bigquery")]
+pub(super) fn pool_exchange(
+    outbound: Option<&sutura_tls::Declared>,
+    endpoint: &str,
+) -> Result<sutura_http_client::delegation::GoogleSts, String> {
+    configured_pool_exchange(outbound, endpoint, sutura_http_client::delegation::GoogleSts::new)
+}
+
+/// The constructor is a seam for inspecting the destination before any assertion can be sent.
+#[cfg(feature = "bigquery")]
+fn configured_pool_exchange<T>(
+    outbound: Option<&sutura_tls::Declared>,
+    endpoint: &str,
+    build: impl FnOnce(
+        sutura_http_client::delegation::TokenEndpoint,
+        sutura_http_client::RotatingAgent,
+        sutura_http_client::ReadBounds,
+    ) -> T,
+) -> Result<T, String> {
+    let (agent, bounds) = exchange_agent(outbound)?;
+    let endpoint = sutura_http_client::delegation::TokenEndpoint::parse(endpoint)
+        .map_err(|cause| format!("Google's token service is not an endpoint this exchange can dial: {cause}"))?;
+    Ok(build(endpoint, agent, bounds))
 }
 
 /// The agent and the read bounds one source's identity provider requests go over.
-#[cfg(any(feature = "bigquery", feature = "clickhouse", feature = "cube", feature = "oracle"))]
+#[cfg(any(
+    feature = "bigquery",
+    feature = "clickhouse",
+    feature = "cube",
+    feature = "foundry",
+    feature = "node",
+    feature = "oracle"
+))]
 type ExchangeAgent = (sutura_http_client::RotatingAgent, sutura_http_client::ReadBounds);
 
 /// The bounded, rotating outbound agent one source's identity provider requests go over.
-#[cfg(any(feature = "bigquery", feature = "clickhouse", feature = "cube", feature = "oracle"))]
+#[cfg(any(
+    feature = "bigquery",
+    feature = "clickhouse",
+    feature = "cube",
+    feature = "foundry",
+    feature = "node",
+    feature = "oracle"
+))]
 fn exchange_agent(outbound: Option<&sutura_tls::Declared>) -> Result<ExchangeAgent, String> {
     let bounds = sutura_http_client::ReadBounds::parse(EXCHANGE_TIMEOUT_SECONDS, EXCHANGE_MAX_ANSWER_BYTES)
         .map_err(|cause| format!("the delegation exchange's own read bounds are unusable: {cause}"))?;
@@ -238,11 +328,41 @@ fn exchange_agent(outbound: Option<&sutura_tls::Declared>) -> Result<ExchangeAge
     Ok((agent, bounds))
 }
 
-#[cfg(any(feature = "bigquery", feature = "clickhouse", feature = "cube", feature = "oracle"))]
+#[cfg(any(
+    feature = "bigquery",
+    feature = "clickhouse",
+    feature = "cube",
+    feature = "foundry",
+    feature = "node",
+    feature = "oracle"
+))]
 /// How long one exchange may take. Fixed rather than declared: it runs inside a question's own
 /// request timeout, so a key for it would be a second bound on the same wait.
 const EXCHANGE_TIMEOUT_SECONDS: u64 = 10;
 
-#[cfg(any(feature = "bigquery", feature = "clickhouse", feature = "cube", feature = "oracle"))]
+#[cfg(any(
+    feature = "bigquery",
+    feature = "clickhouse",
+    feature = "cube",
+    feature = "foundry",
+    feature = "node",
+    feature = "oracle"
+))]
 /// A token response is a few kilobytes; this bounds a misbehaving endpoint, not a real answer.
 const EXCHANGE_MAX_ANSWER_BYTES: u64 = 64 * 1024;
+
+#[cfg(test)]
+#[cfg(feature = "bigquery")]
+mod endpoint_cells {
+    #[test]
+    fn the_served_pool_exchange_uses_its_configured_google_destination() {
+        let endpoint = "https://sts-example.p.googleapis.com/v1/token";
+        let selected = super::configured_pool_exchange(None, endpoint, |selected, _agent, _bounds| selected)
+            .expect("a configured HTTPS Google endpoint composes");
+        assert_eq!(
+            selected.as_str(),
+            endpoint,
+            "no assertion may be sent to the default service behind a private-endpoint declaration"
+        );
+    }
+}

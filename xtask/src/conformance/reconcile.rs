@@ -58,25 +58,24 @@ pub(super) struct Unbound {
 /// **Adding one back is an architecture decision** - the sentence `BLOCKING` in
 /// `xtask/src/bounded_wait.rs` carries for the same reason. The diff is where the argument happens,
 /// and an entry that stops being true fails the gate rather than quietly widening it. The mechanism
-/// stays with the list empty on purpose: the alternative to a declared exemption is an
+/// stays whatever the list holds, on purpose: the alternative to a declared exemption is an
 /// EXCLUSION, which hides an entry instead of classifying it, and the next adapter that cannot be
 /// bound will need this and not that.
 pub(super) const UNBOUND: &[Unbound] = &[
     Unbound {
         name: "oracle",
         crate_name: "sutura-exec-oracle",
-        what: "a data system, registered in the golden matrix with `available() == false` unconditionally",
+        what: "a data system, registered in the golden matrix and executed against the compose `oracle` profile",
         why: "no `just validate` venue provisions a real Oracle - Oracle Database is proprietary and not \
-              packaged in `nixpkgs`, so there is no `nix/oracle-tier.nix` the way Postgres has one - and \
-              no CSV-fixture importer exists yet to attach the conformance corpus to a live instance even \
-              where a developer's own docker could reach `compose.services.yaml`'s `oracle` profile. \
-              Binding the packs today would either need `sutura_conformance::Fixture::Absent` reached by \
-              a discovery read this crate cannot make safely (`sutura_dev::provisioned::here` applies \
-              `SUTURA_DEV_REQUIRE_TIER` per PROCESS, not per named service, so it would go fatal the \
-              moment the unrelated Postgres tier comes up) or a fixture that never loads a row - which is \
-              the postgres-before-`#348` shape this gate exists to refuse. Converges when both exist: an \
-              importer and a per-service-safe discovery read, at which point this entry is removed rather \
-              than reworded, `crates/sutura-exec-postgres/tests/conformance.rs`'s own precedent.",
+              packaged in `nixpkgs`, so there is no `nix/oracle-tier.nix` the way Postgres has one. The \
+              matrix cells execute only in the `oracle-tier` CI job, where `SUTURA_ORACLE_TIER` opts them \
+              in. Binding the packs would need `sutura_conformance::Fixture::Absent` where no tier is up - \
+              refused wherever `SUTURA_DEV_REQUIRE_TIER` is set, which every gate that provisions Postgres \
+              sets and none of them starts Oracle - or a fixture that never loads a row, which is the \
+              postgres-before-`#348` shape this gate exists to refuse. Converges when the packs load the \
+              conformance corpus through `OracleWarehouse::load_csv` in a job that starts the tier, at \
+              which point this entry is removed rather than reworded, `crates/sutura-exec-postgres/tests/conformance.rs`'s \
+              own precedent.",
     },
     Unbound {
         name: "cube",
@@ -329,7 +328,7 @@ impl Stray {
 /// does, and an entry excusing something that is bound after all.
 ///
 /// **The list is a PARAMETER rather than [`UNBOUND`] read directly**, and that is what keeps this
-/// function provable now that the constant is empty: every caller in the gate passes `UNBOUND`, and
+/// function provable whatever the constant holds: every caller in the gate passes `UNBOUND`, and
 /// the tests pass a list they built - so all three arms stay provoked by a test rather than by
 /// whichever exemption happened to be declared. A check whose only fixture is live data stops being
 /// a check the day that data goes away, which is the shape this repository has already paid for.
@@ -565,7 +564,7 @@ mod tests {
 
     /// One exemption, built here rather than read out of [`UNBOUND`].
     ///
-    /// **Which is what keeps the three arms below provable now that the constant is empty.** The
+    /// **Which is what keeps the three arms below provable whatever the constant holds.** The
     /// earlier version of each of them started `UNBOUND.first().expect("one declared exemption")`,
     /// so deleting the only entry - the thing `telekom/sutura#348` exists to do - would have turned
     /// this gate's own inert-exemption checks into three panicking cells. A check whose only
@@ -684,8 +683,8 @@ mod tests {
         assert!(why.contains("binary(conformance)"), "{why}");
     }
 
-    /// Whatever is declared carries a reason. Vacuous while [`UNBOUND`] is empty, and kept for the
-    /// entry that is added back: the cell above is what says the list is empty on purpose.
+    /// Whatever is declared carries a reason. Held over [`UNBOUND`]'s entries and the built one: the
+    /// cell above is what says the list holds exactly `oracle` and `cube` on purpose.
     #[test]
     fn every_declared_exemption_carries_its_reason() {
         for allowance in UNBOUND.iter().chain(core::iter::once(&DECLARED)) {

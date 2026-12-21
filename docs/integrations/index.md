@@ -47,6 +47,36 @@ The catalog reads from a metadata platform over its API.
 
     [:octicons-arrow-right-24: OpenMetadata](catalogs/openmetadata.md)
 
+-   :material-graph-outline:{ .lg .middle } __Foundry__
+
+    ---
+
+    <span class="sutura-badge">Catalog · experimental</span>
+
+    Read object types, properties and foreign-key links from a Foundry ontology.
+
+    [:octicons-arrow-right-24: Foundry](catalogs/foundry.md)
+-   :material-api:{ .lg .middle } __OpenAPI__
+
+    ---
+
+    <span class="sutura-badge">Experimental</span>
+    <span class="sutura-badge">Catalog · multi-player governance</span>
+
+    Read tables, columns and joins from any metadata API that an OpenAPI document describes.
+
+    [:octicons-arrow-right-24: OpenAPI](catalogs/openapi.md)
+-   :material-storefront-outline:{ .lg .middle } __Entropy Data__
+
+    ---
+
+    <span class="sutura-badge">Experimental</span>
+    <span class="sutura-badge">Catalog · multi-player governance</span>
+
+    Read data products, contracts, semantic concepts and certified metrics from an Entropy Data marketplace.
+
+    [:octicons-arrow-right-24: Entropy Data](catalogs/entropy.md)
+
 </div>
 
 <!-- dprint-ignore-end -->
@@ -154,7 +184,7 @@ security reasons.
 ## Data
 
 A data system runs in one of two identity modes. With `shared-service-user`, every caller's query
-runs as the one identity that the deployment declares. With secure-impersonation, each caller's
+runs as the one identity that the deployment declares. With `impersonation-at-source`, each caller's
 query runs as that caller's own identity at the source.
 
 ### Databases { #data-databases }
@@ -172,7 +202,7 @@ The data system is a database.
     <span class="sutura-badge sutura-badge--recommended">Recommended</span>
     <span class="sutura-badge">Data system</span>
     <span class="sutura-badge">shared-service-user</span>
-    <span class="sutura-badge">secure-impersonation</span>
+    <span class="sutura-badge">impersonation-at-source</span>
 
     Run questions as one service account or as each caller's own account.
 
@@ -185,7 +215,7 @@ The data system is a database.
     <span class="sutura-badge sutura-badge--recommended">Recommended</span>
     <span class="sutura-badge">Data system</span>
     <span class="sutura-badge">shared-service-user</span>
-    <span class="sutura-badge">secure-impersonation</span>
+    <span class="sutura-badge">impersonation-at-source</span>
 
     Run questions over a ClickHouse server through its HTTP interface.
 
@@ -202,15 +232,25 @@ The data system is a database.
 
     [:octicons-arrow-right-24: DuckDB](data-systems/duckdb.md)
 
+-   :material-graph-outline:{ .lg .middle } __Foundry__
+
+    ---
+
+    <span class="sutura-badge">Data system · experimental</span>
+    <span class="sutura-badge">shared-service-user</span>
+
+    Execute semantic plans through preview Ontology SQL. No real-tenant venue yet.
+
+    [:octicons-arrow-right-24: Foundry](data-systems/foundry.md)
+
 -   :material-database-cog:{ .lg .middle } __Oracle__
 
     ---
 
     <span class="sutura-badge">Data system</span>
     <span class="sutura-badge">shared-service-user</span>
-    <span class="sutura-badge">secure-impersonation</span>
 
-    Run questions over an Oracle Database as one declared user, or as each caller with their own token.
+    Run questions over an Oracle Database as one declared user. Running as each caller with their own token is built and not verified.
 
     [:octicons-arrow-right-24: Oracle](data-systems/oracle.md)
 
@@ -254,14 +294,15 @@ The data system reads files.
 
 ### Identity mode of each data system
 
-| Data system                                      | Identity mode                                                    |
-| ------------------------------------------------ | ---------------------------------------------------------------- |
-| [DataFusion (files)](data-systems/datafusion.md) | `shared-service-user` only                                       |
-| [DuckDB](data-systems/duckdb.md)                 | `shared-service-user` only                                       |
-| [BigQuery](data-systems/bigquery.md)             | `shared-service-user` and secure-impersonation                   |
-| [PostgreSQL](data-systems/postgres.md)           | `shared-service-user` only                                       |
-| [ClickHouse](data-systems/clickhouse.md)         | `shared-service-user` and secure-impersonation (EXECUTE AS)      |
-| [Oracle](data-systems/oracle.md)                 | `shared-service-user` and secure-impersonation (OAuth 2.0 token) |
+| Data system                                      | Identity mode                                                                                     |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| [DataFusion (files)](data-systems/datafusion.md) | `shared-service-user` only                                                                        |
+| [DuckDB](data-systems/duckdb.md)                 | `shared-service-user` only                                                                        |
+| [Foundry](data-systems/foundry.md)               | Experimental: `shared-service-user`. `impersonation-at-source` is built and not verified          |
+| [BigQuery](data-systems/bigquery.md)             | `shared-service-user` and `impersonation-at-source`                                               |
+| [PostgreSQL](data-systems/postgres.md)           | `shared-service-user` only                                                                        |
+| [ClickHouse](data-systems/clickhouse.md)         | `shared-service-user` and `impersonation-at-source` (EXECUTE AS)                                  |
+| [Oracle](data-systems/oracle.md)                 | `shared-service-user` only. `impersonation-at-source` (OAuth 2.0 token) is built and not verified |
 
 ## Identity
 

@@ -37,10 +37,12 @@
 //! # Per-caller source access is built and unproven
 //!
 //! sutura has a request context and a credential broker now, and a deployment that declares
-//! `security.inbound` establishes who is asking. A published build links `BigQuery`, whose declared
-//! per-subject map can carry that caller's assertion to the source; no served run has proven the
-//! exchange. Other sources use the identity declared for that source. `AGENTS.md` records which
-//! half is mechanised.
+//! `security.inbound` establishes who is asking. A published build links `BigQuery`, which can carry
+//! that caller's verified assertion to its declared pool; no served run has proven the exchange.
+//! `ClickHouse`, `Cube`, `Node`, `Foundry` and `Oracle` can be declared to run a question as the caller,
+//! but no served run has yet shown any of them execute as the asking subject. Any source declared with
+//! a shared identity uses that identity. `AGENTS.md` records which half is
+//! mechanised.
 //!
 //! That is a property of the runtime, so it is a property of every deployment this crate
 //! configures. An [`AccessToken`] authenticates *the deployment*: a caller
@@ -48,8 +50,8 @@
 //! say which caller, it cannot be scoped to a subset of the catalog, it does not reach the data
 //! system, and every query still runs with whatever access the process already had.
 //! [`SecuritySettings::describes_identity`](security::SecuritySettings::describes_identity) is the
-//! function that answers this, it always answers `false`, and the startup log prints that answer
-//! on every boot so an operator cannot deploy this believing otherwise.
+//! function that answers this, it answers `false` while `security.inbound` is absent, and the startup
+//! log prints that answer on every boot so an operator cannot deploy this believing otherwise.
 //!
 //! Rate limiting is not authentication either - see [`limits`] for what it does and does not buy.
 //!
@@ -104,11 +106,14 @@
 pub mod api;
 pub mod audience;
 pub mod catalog;
+pub mod client_credentials;
 pub mod credentials;
 pub mod environment;
+pub mod google_endpoints;
 pub mod governance;
 pub mod inbound;
 pub mod limits;
+pub mod operator;
 pub mod prompt;
 pub mod proxy;
 pub mod runtime;
@@ -124,21 +129,25 @@ mod settings;
 pub use crate::api::ApiSettings;
 pub use crate::audience::{AudienceMapping, InvalidAudienceMapping};
 pub use crate::catalog::{
-    CatalogConnection, CatalogEnvironment, CatalogKind, CatalogSettings, Catalogs, Dialect, DictionarySource,
-    DocumentationSchema, InvalidCatalogSettings, InvalidConnection, InvalidDocumentationSchema, InvalidRdbmsCatalog,
-    LiveRowPredicate, OracleCatalogConnection, PostgresCatalogConnection, PredicateOperator, RdbmsSettings, UnknownCatalogKind,
+    CatalogConnection, CatalogEnvironment, CatalogKind, CatalogPrecedence, CatalogSettings, Catalogs, ClientCredentialsSettings,
+    Dialect, DictionarySource, DocumentationSchema, FoundryAuth, FoundrySettings, InvalidCatalogSettings, InvalidConnection,
+    InvalidDocumentationSchema, InvalidFoundryCatalog, InvalidRdbmsCatalog, LiveRowPredicate, MissingEndpointPolicy,
+    OracleCatalogConnection, PostgresCatalogConnection, PredicateOperator, RdbmsSettings, UnknownCatalogKind,
 };
 pub use crate::credentials::declared::{DeclaredPrincipalBroker, DeclaredPrincipalsUnusable};
 pub use crate::credentials::{StaticCredentialBroker, StaticCredentialsUnusable};
 pub use crate::environment::{Environment, UnknownEnvironment};
 pub use crate::governance::SpendBudget;
 pub use crate::inbound::{
-    AddressClaim, ClaimName, ClientId, ExtraScopeClaims, GrantedScopes, InboundIdentity, InvalidAlgorithms, InvalidInboundValue,
-    IssuerUrl, KeyFamily, KeySetFile, KeySetLocation, KeySetMaxStale, KeySetUrl, PinnedAlgorithms, ProofHeader, ProofLifetime,
-    RequiredTokenType, ResourceIdentifier, SigningAlgorithm, TokenAudience, TokenLocation, TokenRequirement, TokenType,
-    TransitProof,
+    AddressClaim, ClaimName, ClientId, ExtraScopeClaims, GatewayPairing, GrantedScopes, InboundIdentity, InboundVerifier,
+    InvalidAlgorithms, InvalidInboundValue, InvalidMcpPath, IssuerUrl, KeyFamily, KeySetFile, KeySetLocation, KeySetMaxStale,
+    KeySetUrl, McpPath, PinnedAlgorithms, ProofHeader, ProofLifetime, RequestPathPrefix, RequiredTokenType, ResourceIdentifier,
+    SigningAlgorithm, TokenAudience, TokenLocation, TokenRequirement, TokenType, TransitBinding, TransitProof,
 };
 pub use crate::limits::{InvalidQuota, Quota, RateLimitSettings};
+pub use crate::operator::{
+    ApiGroup, DeploymentName, InvalidApiGroup, InvalidDeploymentName, OperatorSettings, OperatorSettingsError,
+};
 pub use crate::prompt::{
     CatalogProse, InstructionsFile, InstructionsMaxBytes, InvalidPromptSettings, PromptSettings, UnknownCatalogProse,
 };
@@ -151,8 +160,9 @@ pub use crate::security::{
     OutboundIdentity, SecuritySettings, TlsTermination, UnknownDeploymentIdentity, UnknownTlsTermination,
 };
 pub use crate::server::{
-    AllowedHost, BindAddress, BodyLimit, InvalidAllowedHost, InvalidBindAddress, InvalidBound, InvalidTlsMaterial,
-    RequestTimeout, ServerSettings, TlsMaterial,
+    AllowedHost, BindAddress, BodyLimit, DeclaredNode, DeclaredNodeInput, DeclaredNodeRefusal, DeclaredNodes, InvalidAllowedHost,
+    InvalidBindAddress, InvalidBound, InvalidDeclaredNode, InvalidTlsMaterial, RequestTimeout, ServerRole, ServerSettings,
+    TlsMaterial, UnknownServerRole,
 };
 pub use crate::settings::{
     CONFIG_DIR_VARIABLE, ConfigLayers, ENVIRONMENT_VARIABLE, NotFitToServe, Settings, SettingsError, SettingsLoadError, Sources,
@@ -160,8 +170,8 @@ pub use crate::settings::{
     environment_from_process,
 };
 pub use crate::sources::placement::{
-    BillingProject, DatasetId, HostName, InvalidHostName, InvalidOracleServiceName, InvalidResourceName, InvalidSocketDirectory,
-    OracleServiceName, PostgresDial, SocketDirectory, SourcePlacement,
+    BillingProject, HostName, InvalidHostName, InvalidOracleServiceName, InvalidResourceName, InvalidSocketDirectory,
+    InvalidSourceEndpoint, OracleServiceName, PostgresDial, SocketDirectory, SourceEndpoint, SourcePlacement,
 };
 pub use crate::sources::{
     ConfiguredSource, InvalidSourceRegistry, SourceKind, SourceRegistry, UnknownPosture, UnknownSourceKind,

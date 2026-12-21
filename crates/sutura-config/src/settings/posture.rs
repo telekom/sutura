@@ -10,9 +10,12 @@
 //! struct's private fields.
 
 use sutura_domain::model::SourceName;
+use sutura_domain::source::SourcePosture;
 
 use crate::security::DeploymentIdentity;
-use crate::server::BindAddress;
+use crate::server::{BindAddress, ServerSettings};
+use crate::sources::SourceRegistry;
+use crate::tools::ToolsSettings;
 
 /// Which of the two reasons a caller-facing credential, or the limiter, was required.
 ///
@@ -59,6 +62,8 @@ impl core::fmt::Display for TokenRequiredBy {
 /// check on this crate's own construction sites, and publishes nothing to anyone outside it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotFitToServe {
+    #[error("`sources.{alias}.caller_google_token` must admit only google_tokeninfo verifiers")]
+    CallerGoogleTokenVerifier { alias: SourceName },
     /// The bind address is reachable from other hosts and nobody said what protects the path to
     /// it.
     ///
@@ -211,7 +216,8 @@ pub enum NotFitToServe {
     )]
     DelegationWithoutDirectInbound {
         alias: SourceName,
-        /// `workload_identity.delegation` or `google_login` on `bigquery`, `delegation` on `oracle`.
+        /// `workload_identity.delegation` or `google_login` on `bigquery`, `foundry_login` on
+        /// `foundry`, `delegation` on `oracle`, `cube`, `clickhouse` or `node`.
         key: &'static str,
     },
     /// A `direct` deployment's `workload_identity` source declares no delegation hop, and does not
@@ -248,23 +254,67 @@ pub enum NotFitToServe {
          receive a token minted for this deployment. Ask the last hop for the data system's own audience"
     )]
     DelegationToTheDeploymentsOwnAudience { alias: SourceName },
-    /// The raw SQL tool is enabled in `multi-user` mode and no source is an acknowledged
-    /// `shared-service-user`.
-    ///
-    /// Reads configuration only: whether some source is an acknowledged `shared-service-user`
-    /// source, whose `acknowledged_because` says why every caller may read what that one account
-    /// reads. Whether a raw statement runs is decided per call in the composed binary: it runs only
-    /// when exactly one data system is open and that system accepts raw statements, and otherwise
-    /// the call is refused.
+    /// A `direct` deployment's `node` source whose last `delegation` hop asks for this deployment's
+    /// own audience. This is a different exposure from
+    /// [`Self::DelegationToTheDeploymentsOwnAudience`]: the token the other node receives is the
+    /// caller's own token reaching it by another route, not a stranger's - but it is still refused,
+    /// because the hop should ask the other node for its own audience, not sutura's. The comparison
+    /// is of the configured strings only, as above.
     #[error(
-        "tools.run_sql.enabled is true, {key} is `multi-user`, and no source is an acknowledged \
-         `shared-service-user`. The raw SQL tool runs only over a shared source whose \
-         `sources.<alias>.acknowledged_because` is set - every caller can then read what the shared \
-         account can read. Set tools.run_sql.enabled to false, acknowledge a shared source, or \
-         declare {key} as single-user with a written reason",
+        "`sources.{alias}.delegation`'s last hop asks for this deployment's own audience \
+         (`security.inbound.resource` or `security.inbound.audience`), so the other node would \
+         receive a token minted for this deployment instead of for itself. Ask the last hop for the \
+         node's own audience"
+    )]
+    NodeDelegationToTheDeploymentsOwnAudience { alias: SourceName },
+    /// A `direct` deployment whose audience (`security.inbound.resource`, or `audience` when written)
+    /// is its `authorization_server`. A grant the issuer mints for itself - an identity assertion
+    /// addressed to the authorization server, say - then carries this deployment's audience and its
+    /// issuer, and only the token class is left to tell it from an access token. The comparison is
+    /// of the configured strings, byte for byte, as both claims are compared.
+    #[error(
+        "this deployment's audience (`security.inbound.resource` or `security.inbound.audience`) is \
+         its `security.inbound.authorization_server`, so a grant that issuer mints for itself carries \
+         this deployment's audience. Give the deployment an audience of its own"
+    )]
+    InboundAudienceIsTheIssuer,
+    /// The SQL tool is enabled in `multi-user` mode and a listed source has no usable posture.
+    ///
+    /// Reads configuration only: each listed alias must name a source with a posture this build
+    /// can use: an acknowledged shared source, or with SQL planning a
+    /// declared subject source. Composition checks the concrete adapter's execution capability.
+    #[error(
+        "tools.run_sql.enabled is true, {key} is `multi-user`, and a source tools.run_sql.sources \
+         lists has no posture this build can use. A SQL build permits declared subject sources; \
+         otherwise list acknowledged shared sources whose `sources.<alias>.acknowledged_because` \
+         is set. With a shared source every caller can then read what the shared account can read. \
+         Set tools.run_sql.enabled to false or list sources with a usable declared posture",
         key = DeploymentIdentity::KEY
     )]
     RunSqlEnabledInMultiUserMode,
+    /// `tools.run_sql.federation_allowed` is `true`, or `tools.run_sql.sources` lists more than one
+    /// source, and this binary cannot parse SQL.
+    ///
+    /// A build without the `sql` feature links no SQL parser, so it cannot plan the statement it
+    /// would have to cut per source; the alternative to refusing is a switch an operator turned on
+    /// that silently does nothing. Raised whether or not `tools.run_sql.enabled` is set.
+    #[error(
+        "tools.run_sql.federation_allowed is true or tools.run_sql.sources lists more than one \
+         source, and this binary was built without the `sql` feature, so it links no SQL parser. \
+         Rebuild with `--features sql`, or set tools.run_sql.federation_allowed to false and list \
+         one source"
+    )]
+    RunSqlFederationNotCompiledIn,
+    /// `tools.run_sql.enabled` is `true` and `tools.run_sql.sources` is absent.
+    ///
+    /// The tool runs over the sources listed by alias and infers none, so no list would be a tool
+    /// with nothing to run on; an empty one does not parse. Whether each listed alias names an opened source that accepts a
+    /// raw statement is the composition root's check, because it needs the opened adapters.
+    #[error(
+        "tools.run_sql.enabled is true and tools.run_sql.sources lists no source. List the source \
+         aliases the raw SQL tool may run over, or set tools.run_sql.enabled to false"
+    )]
+    RunSqlListsNoSource,
     /// The agent surface is on, no inbound identity is declared, and this is not a deployment where
     /// `/mcp` may answer every caller as the deployment.
     ///
@@ -287,6 +337,18 @@ pub enum NotFitToServe {
         key = DeploymentIdentity::KEY
     )]
     AgentSurfaceWithoutInboundIdentity,
+    /// The Flight surface is on and `security.inbound.mode` is not `direct`.
+    ///
+    /// Unlike the agent surface, the Flight surface has no single-user fallback: leg 2 is
+    /// federated through the declared pool only in `direct` mode, so a `behind-gateway` or absent
+    /// inbound identity leaves every caller served as the deployment with no verified subject to
+    /// federate. Declare `security.inbound` as `direct`, or turn the Flight surface off.
+    #[error(
+        "server.flight_surface.enabled is true and security.inbound.mode is not `direct`, so the \
+         Flight surface would federate no verified caller. Declare security.inbound as `direct`, or \
+         turn the Flight surface off"
+    )]
+    FlightSurfaceWithoutDirectInbound,
     /// The agent surface is on, no inbound identity is declared, and a source runs each question as
     /// the asking subject.
     ///
@@ -353,8 +415,12 @@ pub enum NotFitToServe {
     /// are both dead ends of their own: `ExecuteUpdate` takes the DML-affected-rows branch of the
     /// SAME Go function whenever `executeUpdate = true`, ahead of the dry-run branch
     /// (`go/job_query.go:200-205`), so it can never reach the estimate either; and
-    /// `ExecutePartitions` is unconditionally `NotImplemented` for this driver
-    /// (`go/statement.go:945-950`). No statement option surfaces it as a value to read back either -
+    /// `ExecutePartitions` is a dead end of its own kind now that `nix/bigquery-adbc-partitions.patch`
+    /// implements it: it runs the query and partitions a real destination table, but refuses a
+    /// `bigquery.query.dry_run` statement outright rather than returning a partition list or an
+    /// estimate (`go/partitions.go`'s dry-run check in `ExecutePartitions`), so the one case that
+    /// carries a byte estimate is exactly the case this path does not reach. No statement option
+    /// surfaces it as a value to read back either -
     /// `GetOptionInt` echoes only configuration this crate itself set (`go/statement.go:185-205`),
     /// and the driver's OTHER statistics surface, `ConnectionGetStatistics`
     /// (`go/connection_statistics.go`), reports a TABLE's stored bytes, never a query's estimated
@@ -423,6 +489,212 @@ pub enum NotFitToServe {
          system every ability a holder of the deployment token has. Use a different value for each"
     )]
     MetricsTokenSharesTheApiToken,
+    /// A worker declares sources. A worker holds no source credential, so the serving nodes' grants
+    /// are the only ones a question is read under.
+    #[error(
+        "server.role is `worker` and {count} source(s) are declared. A worker runs combine stages on \
+         rows a serving node already read and opens no source. Remove the `sources` tree"
+    )]
+    WorkerDeclaresSources { count: usize },
+    /// A worker's configuration files or variables write `catalogs`. The embedded defaults' catalog
+    /// is not counted: every configuration carries it, and a worker never opens it.
+    #[error(
+        "server.role is `worker` and `catalogs` is declared. A worker answers no question from a \
+         catalog and opens none. Remove the `catalogs` list"
+    )]
+    WorkerDeclaresCatalogs,
+    /// A worker of either role with no node authority would accept a stage from a caller that
+    /// presented no node certificate.
+    #[error(
+        "server.role is `worker` or `reading-worker` and server.tls_node_authority is not set. A \
+         worker serves only the serving nodes, which it knows by their certificates. Set \
+         server.tls_certificate, server.tls_key and server.tls_node_authority"
+    )]
+    WorkerWithoutNodeAuthority,
+    /// A worker of either role would mount `/mcp`, a caller-facing route no worker serves.
+    #[error(
+        "server.role is `worker` or `reading-worker` and server.agent_surface.enabled is true. A worker \
+         mounts no `/mcp`. Turn it off"
+    )]
+    WorkerWithAgentSurface,
+    /// A worker of either role would mount the Flight surface, which serves a remote leg to another
+    /// deployment's node. No worker serves one.
+    #[error(
+        "server.role is `worker` or `reading-worker` and server.flight_surface.enabled is true. A \
+         worker serves no remote leg. Turn it off"
+    )]
+    WorkerWithFlightSurface,
+    /// A reading worker declares no source, so it has nothing a partition could be read from.
+    #[error(
+        "server.role is `reading-worker` and no source is declared. A reading worker reads a split \
+         leg's partitions from the sources it declares. Declare them, or set server.role to `worker`"
+    )]
+    ReadingWorkerWithoutSources,
+    /// A reading worker's configuration files or variables write no `catalogs`. The embedded
+    /// defaults' catalog is not counted: every configuration carries it, and it is not the
+    /// deployment's.
+    ///
+    /// The catalog is the one a reading worker re-certifies a leg against before it reads. That
+    /// check is not built: this refusal makes the declaration present, and nothing opens it yet.
+    #[error(
+        "server.role is `reading-worker` and `catalogs` is not declared in a file or a variable. A \
+         reading worker certifies a leg against its own catalog before it reads. Declare the catalog"
+    )]
+    ReadingWorkerWithoutCatalog,
+    /// A reading worker declares a `BigQuery` source that does not federate at a workload identity
+    /// pool. A `BigQuery` partition is read only with the caller's token forwarded for the source's
+    /// pool, so a shared, `google_login` or `domain_delegation` source has nothing to read one with.
+    #[error(
+        "server.role is `reading-worker` and `sources.{alias}` is a BigQuery source without \
+         `workload_identity`. A reading worker reads a BigQuery partition only with the caller's \
+         token forwarded for the source's pool. Declare the source's `workload_identity`, or remove it"
+    )]
+    ReadingWorkerBigQueryOutsideAPool { alias: SourceName },
+    /// A reading worker declares an Oracle source without `split: flashback`. An Oracle partition
+    /// is read at its snapshot only at a source whose boot probe passed, and an
+    /// impersonation-at-source source cannot declare the key, so such a source has no partition to
+    /// read.
+    #[error(
+        "server.role is `reading-worker` and `sources.{alias}` is an Oracle source without \
+         `split: flashback`. A reading worker reads an Oracle partition only at a shared source that \
+         declares `split: flashback`. Declare it, or remove the source"
+    )]
+    ReadingWorkerOracleWithoutFlashback { alias: SourceName },
+    /// A question would wait for other nodes as long as the request it serves may take, or longer,
+    /// so the wait would end in the deadline rather than in planning across the nodes that did start.
+    #[error(
+        "server.nodes.wait_for_workers_seconds is {wait_seconds}, which is not below \
+         server.request_timeout_seconds ({timeout_seconds}). Lower the wait"
+    )]
+    WorkersWaitNotBelowDeadline { wait_seconds: u32, timeout_seconds: u64 },
+    /// A declared peer's source alias is not one this deployment's own `sources:` section
+    /// declares. `crate::server::InvalidTlsMaterial::InvalidSourceAlias` already refuses an alias
+    /// that is not a valid identifier at all; this is the cross-field check over the same alias,
+    /// read against `self.sources` - a fact `InvalidTlsMaterial`'s own per-field parse cannot see.
+    #[error("`{alias}` in server.nodes for `{url}` is not a source this deployment declares under `sources`")]
+    DeclaredNodeReadsUndeclaredSource { url: String, alias: String },
+    /// A declared peer reads a source this deployment serves, and `security.inbound` is absent. A
+    /// lookup leg of that source split across its readers is granted for the verified caller who
+    /// asked, so with no verified caller every such leg would be refused at question time.
+    #[error(
+        "server.nodes declares `{url}` as reading `{alias}`, and security.inbound is not declared: a leg \
+         read on a reading node is granted for a verified caller. Declare security.inbound, or remove \
+         `{alias}` from that node's sources"
+    )]
+    ReadingNodeWithoutInboundIdentity { url: String, alias: String },
+    /// A source declares `hash_buckets_acknowledged_because` and is the only source this
+    /// deployment declares, so no federated answer has a lookup leg of it to split.
+    #[error(
+        "`sources.{alias}.hash_buckets_acknowledged_because` is written, and `{alias}` is the only \
+         source: only a lookup leg of a federated answer is read in hash buckets. Remove the key"
+    )]
+    HashBucketsOnTheOnlySource { alias: SourceName },
+    /// A source declares `hash_buckets_acknowledged_because`, and no `server.nodes` peer reads it,
+    /// so no node is there to read a bucket.
+    #[error(
+        "`sources.{alias}.hash_buckets_acknowledged_because` is written, and no server.nodes peer \
+         lists `{alias}` in its sources: a hash bucket is read on a reading node. Declare one, or \
+         remove the key"
+    )]
+    HashBucketsReadByNoNode { alias: SourceName },
+    /// An Oracle source declares `split: flashback` and is the only source this deployment
+    /// declares, so no federated answer has a lookup leg of it to split.
+    #[error(
+        "`sources.{alias}.split` is `flashback`, and `{alias}` is the only source: only a lookup leg \
+         of a federated answer is read in flashback buckets. Remove the key"
+    )]
+    FlashbackOnTheOnlySource { alias: SourceName },
+    /// An Oracle source declares `split: flashback`, and no `server.nodes` peer reads it, so no node
+    /// is there to read a bucket.
+    #[error(
+        "`sources.{alias}.split` is `flashback`, and no server.nodes peer lists `{alias}` in its \
+         sources: a flashback bucket is read on a reading node. Declare one, or remove the key"
+    )]
+    FlashbackReadByNoNode { alias: SourceName },
+    #[error("inbound verifier id `{id}` is declared more than once")]
+    DuplicateVerifierId { id: sutura_domain::identity::VerifierId },
+    #[error("inbound verifiers `{earlier}` and `{later}` share issuer `{issuer}`")]
+    DuplicateVerifierIssuer {
+        earlier: sutura_domain::identity::VerifierId,
+        later: sutura_domain::identity::VerifierId,
+        issuer: String,
+    },
+    #[error("inbound verifiers `{earlier}` and `{later}` share audience `{audience}`")]
+    DuplicateVerifierAudience {
+        earlier: sutura_domain::identity::VerifierId,
+        later: sutura_domain::identity::VerifierId,
+        audience: String,
+    },
+    #[error("direct verifiers `{earlier}` and `{later}` share MCP path `{path}`")]
+    DirectVerifiersSharePath {
+        earlier: sutura_domain::identity::VerifierId,
+        later: sutura_domain::identity::VerifierId,
+        path: crate::inbound::McpPath,
+    },
+    #[error("MCP paths `{earlier}` and `{later}` overlap; use disjoint literal subtrees")]
+    OverlappingMcpPaths {
+        earlier: crate::inbound::McpPath,
+        later: crate::inbound::McpPath,
+    },
+    #[error("verifier `{id}` MCP path `{path}` overlaps a reserved route")]
+    ReservedMcpPath {
+        id: sutura_domain::identity::VerifierId,
+        path: crate::inbound::McpPath,
+    },
+    #[error(
+        "named verifier `{id}` resource URI must have the exact MCP path `{path}`; configure the public resource path to match its mount"
+    )]
+    InboundResourcePathMismatch {
+        id: sutura_domain::identity::VerifierId,
+        path: crate::inbound::McpPath,
+    },
+    #[error("`sources.{alias}.admitted_by` is required with multiple inbound verifiers")]
+    SourceVerifiersUndeclared { alias: SourceName },
+    #[error("`sources.{alias}.admitted_by` names unknown verifier `{verifier}`")]
+    UnknownAdmittedVerifier {
+        alias: SourceName,
+        verifier: sutura_domain::identity::VerifierId,
+    },
+    #[error("caller-run source `{alias}` admits gateway verifier `{verifier}`; admit direct verifiers only")]
+    CallerSourceAdmitsGateway {
+        alias: SourceName,
+        verifier: sutura_domain::identity::VerifierId,
+    },
+    #[error("delegation source `{alias}` must admit exactly one direct verifier, found {found}")]
+    DelegationVerifierCardinality { alias: SourceName, found: usize },
+    /// `github.com/telekom/sutura#2089`: `requires_gateway` on `id` names no declared verifier.
+    #[error("direct verifier `{id}` names `requires_gateway: {target}`, which is not a declared verifier id")]
+    RequiresGatewayUnknown {
+        id: sutura_domain::identity::VerifierId,
+        target: sutura_domain::identity::VerifierId,
+    },
+    /// `requires_gateway` on `id` names a verifier that is not `behind-gateway`.
+    #[error("direct verifier `{id}` names `requires_gateway: {target}`, but `{target}` is not a behind-gateway verifier")]
+    RequiresGatewayNotBehindGateway {
+        id: sutura_domain::identity::VerifierId,
+        target: sutura_domain::identity::VerifierId,
+    },
+    /// The `behind-gateway` target of `requires_gateway` reads a header other than `Authorization` -
+    /// the pairing requires its assertion to arrive where RFC 6750 puts a bearer token, since the
+    /// caller's own token has moved to `token_header` to make room for it.
+    #[error("direct verifier `{id}` requires gateway `{target}`, which does not read `Authorization`")]
+    RequiresGatewayNotInAuthorization {
+        id: sutura_domain::identity::VerifierId,
+        target: sutura_domain::identity::VerifierId,
+    },
+    /// `token_header` names `authorization` - the one header the paired gateway assertion must keep
+    /// to itself.
+    #[error("direct verifier `{id}` names `token_header: authorization`, which is reserved for the required gateway assertion")]
+    RequiresGatewayHeaderCollision { id: sutura_domain::identity::VerifierId },
+    /// `token_header` names the same header another declared verifier already reads, outside the
+    /// pairing itself - two verifiers reading one header is ambiguous the same way two locations on
+    /// one request are, and the pairing is the only exception `github.com/telekom/sutura#1884` carves
+    /// out, not a general license to collide.
+    #[error("direct verifier `{id}`'s `token_header` collides with verifier `{other}`'s own header")]
+    RequiresGatewayTokenHeaderCollidesWithVerifier {
+        id: sutura_domain::identity::VerifierId,
+        other: sutura_domain::identity::VerifierId,
+    },
 }
 
 /// The fixes [`NotFitToServe::InboundTokenAtPoolUnacknowledged`] names, the recommended one first;
@@ -444,3 +716,62 @@ fn hopless_fixes(alias: &SourceName) -> String {
     .collect::<Vec<_>>()
     .join("; ")
 }
+
+/// [`NotFitToServe::WorkersWaitNotBelowDeadline`], when a declared wait is not below the request
+/// timeout.
+pub(super) fn workers_wait_refusal(server: &ServerSettings) -> Option<NotFitToServe> {
+    let wait_seconds = server.tls()?.nodes()?.wait_for_workers()?.get();
+    let timeout_seconds = server.request_timeout().seconds();
+    (u64::from(wait_seconds) >= timeout_seconds).then_some(NotFitToServe::WorkersWaitNotBelowDeadline {
+        wait_seconds,
+        timeout_seconds,
+    })
+}
+
+pub(super) fn flight_surface_refusals(inbound: &[crate::inbound::InboundVerifier]) -> Vec<NotFitToServe> {
+    if inbound.iter().any(crate::InboundVerifier::is_direct) {
+        Vec::new()
+    } else {
+        vec![NotFitToServe::FlightSurfaceWithoutDirectInbound]
+    }
+}
+
+/// [`NotFitToServe::RunSqlEnabledInMultiUserMode`]: in `multi-user` mode, a listed alias that names
+/// no declared posture. Without the SQL planner only a shared source may take raw text; a SQL
+/// build also permits subject credentials, and composition checks each adapter's planned capability.
+pub(super) fn run_sql_multi_user_refusal(
+    tools: &ToolsSettings,
+    identity: Option<&DeploymentIdentity>,
+    sources: &SourceRegistry,
+) -> Option<NotFitToServe> {
+    let unshared = tools.run_sql_sources().iter().any(|alias| {
+        !sources.get(alias).is_some_and(|source| match source.posture() {
+            Some(SourcePosture::SharedServiceUser { .. }) => true,
+            Some(SourcePosture::ImpersonationAtSource) => cfg!(feature = "sql"),
+            None => false,
+        })
+    });
+    (tools.run_sql_enabled() && identity == Some(&DeploymentIdentity::SubjectPerRequest) && unshared)
+        .then_some(NotFitToServe::RunSqlEnabledInMultiUserMode)
+}
+
+/// Reads this crate's own `sql` feature, which `sutura-cli`'s `sql` turns on with the frontend, so
+/// it holds only for a binary composed through that crate.
+pub(super) fn run_sql_source_refusals(tools: &ToolsSettings, refusal_only: bool) -> impl Iterator<Item = NotFitToServe> {
+    let federates = tools.run_sql_federation_allowed() || tools.run_sql_sources().len() > 1;
+    let unlisted = tools.run_sql_enabled() && tools.run_sql_sources().is_empty() && !refusal_only;
+    [
+        (federates && !cfg!(feature = "sql")).then_some(NotFitToServe::RunSqlFederationNotCompiledIn),
+        unlisted.then_some(NotFitToServe::RunSqlListsNoSource),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// `server.nodes.wait_for_workers_seconds` through `Settings::load`, and its refusal.
+#[cfg(test)]
+mod tests;
+
+/// `tools.run_sql.federation_allowed` against this build's `sql` feature.
+#[cfg(test)]
+mod run_sql_federation;

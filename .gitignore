@@ -20,6 +20,12 @@ __pycache__/
 .direnv/
 .devenv/
 .devenv.flake.nix
+# A relative nix store (NIX_STORE_DIR) that a build can drop inside the worktree: the
+# store database and the `-source` copies of this very tree. Build artifacts, not source -
+# left untracked they enter every gate's census (tracked + untracked-not-ignored) and trip
+# `check-boundaries` on the copies' own Cargo.toml.
+/nix/store/
+/nix/var/
 # Personal, uncommitted devenv overrides - the escape hatch that stops people
 # editing devenv.nix to make their own machine work.
 devenv.local.nix

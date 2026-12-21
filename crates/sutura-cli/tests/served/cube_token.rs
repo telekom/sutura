@@ -117,7 +117,7 @@ impl Drop for TokenDir {
 fn a_cube_catalog_token_is_held_out_of_every_reply_and_log_line_accepted_or_refused() {
     let case = "cube-catalog-no-echo";
     let token = TokenDir::holding(case);
-    let leaked = bearer_echoed(case, CANARY, vec![meta(), meta()], |cube| {
+    let leaked = bearer_echoed(case, CANARY, vec![meta()], |cube| {
         let (endpoint, file) = (cube.endpoint(), token.file());
         format!(
             "server:\n{LOOPBACK}security:\n{SINGLE_USER}  access_token: \"{TOKEN}\"\n\
@@ -268,12 +268,22 @@ fn a_cube_warehouse_token_is_held_out_of_every_mcp_reply_and_log_line_when_a_que
             result["isError"].as_bool(),
             result["content"].as_array().map(Vec::len),
             result["content"][0]["text"].as_str(),
-            result.get("structuredContent"),
         ),
-        (Some(true), Some(1), Some("the data system did not answer"), None),
+        (Some(true), Some(1), Some("the data system did not answer")),
         "a failed question was not told as the fixed sentence alone: {}",
         called.body
     );
+    let failure = Scripted::status(500, &format!(r#"{{"error":"{CANARY} was not accepted"}}"#));
+    let (http, _, _) = asked("cube-warehouse-http-parity", failure);
+    let problem = http.json();
+    let structured = &result["structuredContent"];
+    assert_eq!(http.status, 503);
+    assert_eq!(structured["outcome"], "failure");
+    assert_eq!(structured["code"], "unavailable");
+    assert_eq!(structured["code"], problem["code"]);
+    assert_eq!(structured["retry"], "unspecified");
+    assert_eq!(structured["retry"], problem["retry"]);
+    assert!(!http.body.contains(CANARY));
     assert!(
         lines.iter().any(|line| line.contains("the agent surface could not answer")
             && line.contains("Cube refused the request with 500")),

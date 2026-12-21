@@ -21,7 +21,7 @@
 
 use sha2::{Digest as _, Sha256};
 
-use crate::catalog::Definitions;
+use crate::catalog::{Definitions, Metric};
 use crate::knowledge::Knowledge;
 use crate::model::MetricName;
 use crate::pinned::ContributionManifest;
@@ -131,6 +131,11 @@ impl DefinitionDigest {
         let metric = definitions
             .metric(name)
             .ok_or_else(|| NotDigestible::MetricMissing { metric: name.clone() })?;
+        Self::of_one(metric)
+    }
+
+    /// The same digest, of a metric already in hand - the one hash [`Self::of_metric`] takes too.
+    pub(crate) fn of_one(metric: &Metric) -> Result<Self, NotDigestible> {
         let canonical = serde_json::to_vec(metric).map_err(|cause| NotDigestible::Canonicalize { cause })?;
         let hash = Sha256::digest(&canonical);
         let hex: String = hash
@@ -195,11 +200,11 @@ pub(crate) fn nibble(value: u8) -> char {
 /// Why a set of definitions could not be reduced to a digest.
 ///
 /// Two variants, and neither is reachable from any catalog this repository can load - which is why
-/// they are variants rather than a panic. Neither `Definitions` nor `Knowledge` holds a float and
-/// every map key in both is a newtype over a string, so the serializer has nothing to refuse; and
-/// lower-case hex of 32 bytes is
-/// what a digest is. Each variant names which half changed, so a future field of a type that does not
-/// serialize says so instead of surfacing as "the catalog is broken".
+/// they are variants rather than a panic. Nothing in `Definitions` or `Knowledge` is a float the
+/// serializer refuses (`Confidence` admits only finite values, and every map key is a newtype over a
+/// string), and lower-case hex of 32 bytes is what a digest is. Each variant names which half
+/// changed, so a future field of a type that does not serialize says so instead of surfacing as
+/// "the catalog is broken".
 #[derive(Debug, thiserror::Error)]
 pub enum NotDigestible {
     /// The definitions could not be written into their canonical form.

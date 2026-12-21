@@ -143,7 +143,7 @@ jobs:
       # `.github/actions/reclaim-disk` for why this is local and why it cannot
       # affect the Nix cache.
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           # The flag that makes nix honour settings from flake.nix itself is deliberately
           # absent: with it, a pull request could add a substituter and a trusted key and have
@@ -173,7 +173,7 @@ jobs:
       # and by nothing else in this job, so this repeats that one property in seconds rather than
       # relying on `ci`'s copy alone: every `just <task>` and `cargo xtask <task>` a page cites,
       # against `just --summary` and against the one table `xtask`'s `--help` and dispatch are
-      # built from. The script carries the grammar, the authorities and the one exemption;
+      # built from. The script carries the grammar and the authorities;
       # `nix run .#just` is how the list is obtained from the locked nixpkgs rather than from a
       # copy kept in the script.
       #
@@ -294,7 +294,7 @@ jobs:
           # mike commits and pushes, so the token stays in the clone's config.
           persist-credentials: true
 
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           # The flag that makes nix honour settings from flake.nix itself is deliberately
           # absent: with it, a pull request could add a substituter and a trusted key and have

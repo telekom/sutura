@@ -13,19 +13,38 @@
 //!
 //! The `connection:` block selects its dialect through a `dialect` key (default `postgres`):
 //! `postgres` dials a Postgres documentation schema. `oracle` declares an Oracle connection over
-//! verified TLS only, to any host: `plaintext` is refused even on loopback, and a build without
+//! verified TLS or acknowledged native encryption: `plaintext` is refused even on loopback, and a build without
 //! `sutura-cli`'s `oracle` feature refuses the declaration by name.
 
+use crate::sources::oracle_transport::{NoOracleChannel, RawOracleOptions, RawOracleTransport};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
-use sutura_domain::model::{ColumnName, InvalidIdentifier, SourceName};
+use sutura_domain::catalog::{Audience, DictionarySelection};
+use sutura_domain::model::{ColumnName, SourceName};
+
+pub(crate) mod descriptions;
+pub use descriptions::{
+    DescriptionKeySource, DescriptionMapping, DescriptionPredicate, DescriptionSource, DescriptionVia, InvalidDescriptionPolicy,
+    InvalidDescriptionSource, PredicateTable,
+};
+
+mod comment_policy;
+pub use comment_policy::CommentPolicy;
+mod relationships;
+mod selection;
+pub(crate) use relationships::RawRelationship;
+pub use relationships::{
+    DeclaredRelationship, InvalidRelationship, MissingEndpointPolicy, RelationshipEndpoint, UniquenessCheck,
+};
+pub(crate) use selection::RawColumnRule;
+use selection::native_selection;
 
 use crate::raw::{RawCatalog, RawCatalogConnection, RawLiveRowPredicate};
 use crate::sources::SourceRegistry;
 use crate::sources::placement::{
-    HostName, InvalidHostName, InvalidOracleServiceName, InvalidSocketDirectory, InvalidTlsServerName, NoOracleChannel,
-    OracleChannel, OracleServiceName, PostgresDial, SocketDirectory, TlsServerName,
+    HostName, InvalidHostName, InvalidOracleServiceName, InvalidSocketDirectory, InvalidTlsServerName, OracleChannel,
+    OracleServiceName, PostgresDial, SocketDirectory,
 };
 use crate::sources::transport::{InvalidTransport, SourceTransport, UnsafeChannel};
 
@@ -35,14 +54,23 @@ use crate::sources::transport::{InvalidTransport, SourceTransport, UnsafeChannel
 /// as one `Option`, so no state with half of it set is representable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RdbmsSettings {
-    environment: CatalogEnvironment,
+    environment: Option<CatalogEnvironment>,
     live_row_predicate: Option<LiveRowPredicate>,
     source_alias: SourceName,
+    unbounded_number: Option<sutura_domain::warehouse::schema::UnboundedNumber>,
     dictionary_schema: Option<DocumentationSchema>,
     max_dictionary_rows: Option<NonZeroU64>,
     max_dictionary_bytes: Option<NonZeroU64>,
     dictionary_source: DictionarySource,
+    selection: Option<DictionarySelection>,
+    audience: Option<Audience>,
     connection: CatalogConnection,
+    descriptions_from: Vec<DescriptionSource>,
+    relationships: Vec<DeclaredRelationship>,
+    relationships_view: Option<DocumentationSchema>,
+    relationships_on_missing_endpoint: MissingEndpointPolicy,
+    on_invalid_comment: CommentPolicy,
+    sanitize_control_characters: bool,
 }
 
 impl RdbmsSettings {
@@ -50,11 +78,38 @@ impl RdbmsSettings {
     /// refusals; `sources` is the parsed registry, so a `source_alias` naming no declared source is
     /// refused here rather than at the composition root.
     pub(crate) fn parse(name: &SourceName, raw: &RawCatalog, sources: &SourceRegistry) -> Result<Self, InvalidRdbmsCatalog> {
-        let environment = CatalogEnvironment::parse(
-            raw.environment
-                .as_deref()
-                .ok_or(InvalidRdbmsCatalog::Missing { key: "environment" })?,
-        )?;
+        let dictionary_source = DictionarySource::parse(raw.dictionary_source.as_deref())?;
+        let selection = match dictionary_source {
+            DictionarySource::DocumentationSchema => {
+                if raw.include.is_some()
+                    || raw.exclude_tables.is_some()
+                    || raw.exclude_columns.is_some()
+                    || raw.exclude_types.is_some()
+                    || raw.column_rules.is_some()
+                    || raw.on_unsupported_column.is_some()
+                    || raw.on_empty_table.is_some()
+                    || raw.on_invalid_comment.is_some()
+                    || raw.sanitize_control_characters
+                {
+                    return Err(InvalidRdbmsCatalog::NativeKeysOnView);
+                }
+                None
+            }
+            DictionarySource::NativeDictionary => {
+                if raw.environment.is_some() || raw.dictionary_schema.is_some() || raw.live_row_predicate.is_some() {
+                    return Err(InvalidRdbmsCatalog::ViewKeysOnNative);
+                }
+                Some(native_selection(raw)?)
+            }
+        };
+        let environment = match dictionary_source {
+            DictionarySource::DocumentationSchema => Some(CatalogEnvironment::parse(
+                raw.environment
+                    .as_deref()
+                    .ok_or(InvalidRdbmsCatalog::Missing { key: "environment" })?,
+            )?),
+            DictionarySource::NativeDictionary => None,
+        };
         let live_row_predicate = raw.live_row_predicate.as_ref().map(LiveRowPredicate::parse).transpose()?;
         let alias = raw
             .source_alias
@@ -71,29 +126,105 @@ impl RdbmsSettings {
             .as_ref()
             .ok_or(InvalidRdbmsCatalog::Missing { key: "connection" })?;
         let connection = CatalogConnection::parse(name, connection).map_err(|cause| InvalidRdbmsCatalog::Connection { cause })?;
+        let relationships_on_missing_endpoint = raw
+            .on_missing_endpoint
+            .as_deref()
+            .map(|written| MissingEndpointPolicy::parse(written).ok_or(InvalidRdbmsCatalog::DefaultOnMissingEndpoint))
+            .transpose()?
+            .unwrap_or_default();
         let dictionary_schema = raw
             .dictionary_schema
             .as_deref()
             .map(DocumentationSchema::parse)
             .transpose()
             .map_err(|cause| InvalidRdbmsCatalog::DictionarySchema { cause })?;
-        let dictionary_source = DictionarySource::parse(raw.dictionary_source.as_deref())?;
         Ok(Self {
             environment,
             live_row_predicate,
+            unbounded_number: sources
+                .get(&source_alias)
+                .and_then(crate::sources::ConfiguredSource::unbounded_number),
             source_alias,
             dictionary_schema,
             max_dictionary_rows: non_zero("max_dictionary_rows", raw.max_dictionary_rows)?,
             max_dictionary_bytes: non_zero("max_dictionary_bytes", raw.max_dictionary_bytes)?,
             dictionary_source,
+            selection,
+            audience: raw
+                .audience
+                .as_ref()
+                .map(crate::audience::RawAudience::parse)
+                .transpose()
+                .map_err(|cause| InvalidRdbmsCatalog::Audience { cause })?,
             connection,
+            descriptions_from: descriptions::parse(name, &raw.descriptions_from)?,
+            relationships: relationships::parse(&raw.relationships, relationships_on_missing_endpoint)?,
+            relationships_view: match dictionary_source {
+                DictionarySource::NativeDictionary if raw.relationships_view.is_some() => {
+                    return Err(InvalidRdbmsCatalog::ViewKeysOnNative);
+                }
+                _ => raw
+                    .relationships_view
+                    .as_deref()
+                    .map(DocumentationSchema::parse)
+                    .transpose()
+                    .map_err(|cause| InvalidRdbmsCatalog::DictionarySchema { cause })?,
+            },
+            relationships_on_missing_endpoint,
+            on_invalid_comment: raw
+                .on_invalid_comment
+                .as_deref()
+                .map(|written| CommentPolicy::parse(written).ok_or(InvalidRdbmsCatalog::CommentPolicy))
+                .transpose()?
+                .unwrap_or_default(),
+            sanitize_control_characters: raw.sanitize_control_characters,
         })
     }
 
     #[inline]
     #[must_use]
-    pub const fn environment(&self) -> &CatalogEnvironment {
-        &self.environment
+    pub const fn environment(&self) -> Option<&CatalogEnvironment> {
+        self.environment.as_ref()
+    }
+
+    pub const fn relationships_view(&self) -> Option<&DocumentationSchema> {
+        self.relationships_view.as_ref()
+    }
+
+    pub fn relationships(&self) -> &[DeclaredRelationship] {
+        &self.relationships
+    }
+
+    /// The per-catalog default `on_missing_endpoint` policy - what a `relationships_view` row (no
+    /// per-row key of its own) follows, and what a configuration declaration with no explicit
+    /// `on_missing_endpoint` key defaults to. Absent in the written catalog, this itself defaults to
+    /// `Refuse`, so a catalog that names neither key reads exactly as before this setting existed.
+    pub const fn relationships_on_missing_endpoint(&self) -> MissingEndpointPolicy {
+        self.relationships_on_missing_endpoint
+    }
+
+    pub fn descriptions_from(&self) -> &[DescriptionSource] {
+        &self.descriptions_from
+    }
+
+    /// What an unusable native table or column comment does. Absent stays `Refuse`, unchanged.
+    pub const fn on_invalid_comment(&self) -> CommentPolicy {
+        self.on_invalid_comment
+    }
+
+    /// Whether a C1 control character (U+0080-U+009F) in a native comment is replaced with
+    /// U+FFFD before validation, instead of the comment being refused or omitted.
+    pub const fn sanitize_control_characters(&self) -> bool {
+        self.sanitize_control_characters
+    }
+
+    pub const fn native_selection(&self) -> Option<&DictionarySelection> {
+        self.selection.as_ref()
+    }
+
+    /// The declaration for every inferred model; absence remains invisible to verified callers.
+    pub const fn audience(&self) -> Option<&Audience> {
+        self.audience.as_ref()
     }
 
     #[inline]
@@ -106,6 +237,12 @@ impl RdbmsSettings {
     #[must_use]
     pub const fn source_alias(&self) -> &SourceName {
         &self.source_alias
+    }
+
+    /// The source alias's explicit NUMBER representation, also used by native dictionary admission.
+    #[must_use]
+    pub const fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
+        self.unbounded_number
     }
 
     /// The schema holding the dictionary rows, or `None` for the reader's documented default.
@@ -166,11 +303,15 @@ pub struct LiveRowPredicate {
 
 impl LiveRowPredicate {
     fn parse(raw: &RawLiveRowPredicate) -> Result<Self, InvalidRdbmsCatalog> {
-        let column = ColumnName::parse(&raw.column).map_err(|cause| InvalidRdbmsCatalog::PredicateColumn { cause })?;
-        let operator = PredicateOperator::parse(&raw.operator)?;
-        let value = match (operator, &raw.value) {
+        Self::parse_fields(&raw.column, &raw.operator, raw.value.as_deref())
+    }
+
+    pub(crate) fn parse_fields(column: &str, operator: &str, value: Option<&str>) -> Result<Self, InvalidRdbmsCatalog> {
+        let column = ColumnName::parse(column).map_err(|cause| InvalidRdbmsCatalog::PredicateColumn { cause })?;
+        let operator = PredicateOperator::parse(operator)?;
+        let value = match (operator, value) {
             (PredicateOperator::Equals, None) => return Err(InvalidRdbmsCatalog::PredicateValueMissing),
-            (PredicateOperator::Equals, Some(value)) => Some(value.clone()),
+            (PredicateOperator::Equals, Some(value)) => Some(value.to_owned()),
             (PredicateOperator::IsNull | PredicateOperator::IsNotNull, Some(_)) => {
                 return Err(InvalidRdbmsCatalog::PredicateValueUnexpected {
                     operator: operator.as_str(),
@@ -299,16 +440,13 @@ pub enum InvalidDocumentationSchema {
 
 /// Which dictionary an `rdbms` catalog reads.
 ///
-/// `documentation_schema` (the default) is the only one a build reads; the composition root refuses
-/// `native_dictionary` as not supported by this build, so it is checked but never opened. A closed
-/// set: a new one is a visible diff plus a parse arm and a reader arm, which is the review it
+/// A closed set: a new one is a visible diff plus a parse arm and a reader arm, which is the review it
 /// deserves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DictionarySource {
     /// A `columns` documentation-schema view installed in the database (the default).
     DocumentationSchema,
-    /// The database's own dictionary views. No reader for it exists; it is refused at the
-    /// composition root.
+    /// The database's own visible dictionary views, under an explicit selection.
     NativeDictionary,
 }
 
@@ -345,13 +483,13 @@ impl DictionarySource {
 ///
 /// **Default `postgres`**, so a deployment that wrote no `dialect` key reads exactly as it did
 /// before the Oracle variant existed. The variant is the dispatch point: a Postgres connection
-/// dials a documentation schema over a `PostgresDial`, and an Oracle connection over verified TLS
+/// dials a documentation schema over a `PostgresDial`, and an Oracle connection over an encrypted channel
 /// only. The composition root matches on the variant to build the reader.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogConnection {
     /// A Postgres documentation-schema connection, the default dialect.
     Postgres(PostgresCatalogConnection),
-    /// An Oracle dictionary connection over verified TLS.
+    /// An Oracle dictionary connection over verified TLS or acknowledged native encryption.
     Oracle(OracleCatalogConnection),
 }
 
@@ -431,6 +569,20 @@ impl PostgresCatalogConnection {
                 dialect: "postgres",
             });
         }
+        for (key, present) in (RawOracleOptions {
+            native_reason: raw.native_encryption_acknowledged_because.as_deref(),
+            legacy: raw.legacy_password_verifier,
+            legacy_reason: raw.legacy_password_verifier_acknowledged_because.as_deref(),
+        })
+        .keys()
+        {
+            if present {
+                return Err(InvalidConnection::ForeignKey {
+                    key,
+                    dialect: "postgres",
+                });
+            }
+        }
         let port = raw.port.ok_or(InvalidConnection::Missing { key: "port" })?;
         let dial = match (written(raw.host.as_deref()), written(raw.unix_socket.as_deref())) {
             (Some(_), Some(_)) => return Err(InvalidConnection::HostAndUnixSocket),
@@ -501,21 +653,8 @@ impl PostgresCatalogConnection {
     }
 }
 
-/// An Oracle dictionary connection over TLS verified against a declared PEM bundle.
-///
-/// **No plaintext channel is representable**: the type holds the anchors path and the server name
-/// and nothing else, so `plaintext` is refused at parse - to a loopback host as
-/// [`InvalidConnection::OraclePlaintext`], to any other through
-/// [`crate::sources::transport::refuse_remote_plaintext`]. The transport is read through the one
-/// match the `oracle` source kind reads it through, so the pinned driver's limit holds here too:
-/// it builds its own TLS configuration, so `transport_anchors: system` and `mutual` are refused.
-/// The driver names the database by `service_name` rather than `database`, so there is no
-/// `database` field. **No secret is held here:** `password_file` and `transport_anchors` are paths
-/// the composition root reads at boot.
-///
-/// The connection stays on that host: the reader refuses a listener's redirect before
-/// authentication, held by `sutura-catalog-rdbms`'s
-/// `the_oracle_reader_refuses_a_listener_redirect_before_authentication`.
+/// An Oracle dictionary connection over verified TLS or explicitly acknowledged native encryption.
+/// Native encryption does not authenticate the server. No plaintext channel is representable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OracleCatalogConnection {
     host: HostName,
@@ -523,8 +662,7 @@ pub struct OracleCatalogConnection {
     service_name: OracleServiceName,
     user: String,
     password_file: PathBuf,
-    transport_anchors: PathBuf,
-    server_name: TlsServerName,
+    channel: OracleChannel,
 }
 
 impl OracleCatalogConnection {
@@ -549,30 +687,49 @@ impl OracleCatalogConnection {
             .map_err(|cause| InvalidConnection::OracleServiceName { cause })?;
         let user = required("user", &raw.user)?.to_owned();
         let password_file = absolute("password_file", required("password_file", &raw.password_file)?)?;
-        let transport = crate::sources::transport::parse(
+        if raw.transport_mode.as_deref().is_some_and(|mode| mode.trim() == "plaintext")
+            && raw.legacy_password_verifier != Some(true)
+        {
+            let transport = crate::sources::transport::parse(
+                name,
+                "plaintext",
+                raw.transport_anchors.as_deref(),
+                raw.client_certificate.as_deref(),
+                raw.client_key.as_deref(),
+            )
+            .map_err(|cause| InvalidConnection::Transport { cause })?;
+            crate::sources::transport::refuse_remote_plaintext(&host, &transport)
+                .map_err(|cause| InvalidConnection::Channel { cause })?;
+        }
+        let channel = OracleChannel::parse(
             name,
-            required("transport_mode", &raw.transport_mode)?,
-            raw.transport_anchors.as_deref(),
-            raw.client_certificate.as_deref(),
-            raw.client_key.as_deref(),
+            &host,
+            RawOracleTransport {
+                mode: required("transport_mode", &raw.transport_mode)?,
+                anchors: raw.transport_anchors.as_deref(),
+                client_certificate: raw.client_certificate.as_deref(),
+                client_key: raw.client_key.as_deref(),
+                options: RawOracleOptions {
+                    native_reason: raw.native_encryption_acknowledged_because.as_deref(),
+                    legacy: raw.legacy_password_verifier,
+                    legacy_reason: raw.legacy_password_verifier_acknowledged_because.as_deref(),
+                },
+            },
         )
-        .map_err(|cause| InvalidConnection::Transport { cause })?;
-        crate::sources::transport::refuse_remote_plaintext(&host, &transport)
-            .map_err(|cause| InvalidConnection::Channel { cause })?;
-        let channel = OracleChannel::declared(&host, transport).map_err(|refused| match refused {
+        .map_err(|refused| match refused {
             NoOracleChannel::Undeliverable(mode) => InvalidConnection::TlsNotDeliverable { mode },
             NoOracleChannel::ServerName(cause) => InvalidConnection::TlsServerName { cause },
             NoOracleChannel::Plaintext => InvalidConnection::OraclePlaintext,
+            NoOracleChannel::Transport(cause) => InvalidConnection::Transport { cause },
+            cause => InvalidConnection::OracleTransport { cause },
         })?;
-        let (anchors, server_name) = channel.into_parts();
         Ok(Self {
             host,
             port,
             service_name,
             user,
             password_file,
-            transport_anchors: anchors,
-            server_name,
+            channel,
         })
     }
 
@@ -606,18 +763,10 @@ impl OracleCatalogConnection {
         &self.password_file
     }
 
-    /// The PEM bundle the server is verified against, and no other certificate.
-    #[inline]
+    /// The declared encrypted channel and the independent legacy-login acknowledgement.
     #[must_use]
-    pub fn transport_anchors(&self) -> &Path {
-        &self.transport_anchors
-    }
-
-    /// The `host`, as the name the TLS handshake verifies.
-    #[inline]
-    #[must_use]
-    pub const fn server_name(&self) -> &TlsServerName {
-        &self.server_name
+    pub const fn channel(&self) -> &OracleChannel {
+        &self.channel
     }
 }
 
@@ -635,45 +784,8 @@ fn absolute(key: &'static str, written: &str) -> Result<PathBuf, InvalidConnecti
 }
 
 /// Why an rdbms catalog's own keys are not usable.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidRdbmsCatalog {
-    #[error("`{key}` is required for `kind: rdbms` and was not written")]
-    Missing { key: &'static str },
-    #[error("`environment` is empty - write the key that selects this deployment's dictionary rows")]
-    EmptyEnvironment,
-    #[error("`source_alias` is not a source name")]
-    SourceAlias {
-        #[source]
-        cause: InvalidIdentifier,
-    },
-    #[error("`source_alias` is `{alias}`, which names no declared source")]
-    UnknownSourceAlias { alias: SourceName },
-    #[error("`dictionary_schema` is not usable: {cause}")]
-    DictionarySchema {
-        #[source]
-        cause: InvalidDocumentationSchema,
-    },
-    #[error("`live_row_predicate.column` is not a column name")]
-    PredicateColumn {
-        #[source]
-        cause: InvalidIdentifier,
-    },
-    #[error("`live_row_predicate.operator` is `{found}`, not one of: {}", PredicateOperator::known())]
-    UnknownPredicateOperator { found: String },
-    #[error("`live_row_predicate.operator` is `equals` and no `value` was written")]
-    PredicateValueMissing,
-    #[error("`live_row_predicate.operator` is `{operator}`, which reads no `value` - remove it")]
-    PredicateValueUnexpected { operator: &'static str },
-    #[error("`{key}` is 0, which would refuse every read rather than bound one - remove it for the reader's default")]
-    ZeroBound { key: &'static str },
-    #[error("`connection` is not usable")]
-    Connection {
-        #[source]
-        cause: InvalidConnection,
-    },
-    #[error("`dictionary_source` is `{found}`, not one of: {}", DictionarySource::known())]
-    DictionarySourceUnknown { found: String },
-}
+mod error;
+pub use error::InvalidRdbmsCatalog;
 
 /// Why an rdbms catalog's `connection:` block is not usable.
 ///
@@ -681,6 +793,11 @@ pub enum InvalidRdbmsCatalog {
 /// its message names the key under `sources.<catalog name>` rather than under this block.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidConnection {
+    #[error("`connection`: {cause}")]
+    OracleTransport {
+        #[source]
+        cause: NoOracleChannel,
+    },
     #[error("`connection.{key}` is required and was not written")]
     Missing { key: &'static str },
     #[error("`connection.dialect` is `{found}`, not one of: {}", Dialect::known())]
@@ -724,8 +841,8 @@ pub enum InvalidConnection {
     TlsNotDeliverable { mode: &'static str },
     #[error(
         "`connection` is `dialect: oracle` and declares no transport security: `transport_mode` is `plaintext`, and an \
-         Oracle dictionary is read over verified TLS only. Write `transport_mode: verified` with `transport_anchors` \
-         naming a PEM bundle"
+         Oracle dictionary requires verified TLS or acknowledged native encryption. Write `transport_mode: verified` with \
+         `transport_anchors`, or `native-encryption` with `native_encryption_acknowledged_because`"
     )]
     OraclePlaintext,
     #[error("`connection.host` is not a host name `transport_mode: verified` can verify")]
@@ -758,6 +875,9 @@ mod tests {
             user: Some(String::from("reader")),
             password_file: Some(String::from("/run/secrets/dictionary")),
             transport_mode: Some(String::from("plaintext")),
+            native_encryption_acknowledged_because: None,
+            legacy_password_verifier: None,
+            legacy_password_verifier_acknowledged_because: None,
             transport_anchors: None,
             client_certificate: None,
             client_key: None,
@@ -779,7 +899,7 @@ mod tests {
             .expect("a complete rdbms catalog loads");
         let catalog = settings.catalogs().each().next().expect("one catalog");
         let rdbms = catalog.rdbms().expect("an rdbms entry carries its rdbms settings");
-        assert_eq!(rdbms.environment().as_str(), "prod");
+        assert_eq!(rdbms.environment().map(super::CatalogEnvironment::as_str), Some("prod"));
         assert_eq!(rdbms.source_alias().as_str(), "warehouse");
         assert_eq!(rdbms.max_dictionary_rows(), NonZeroU64::new(1000));
         assert_eq!(rdbms.max_dictionary_bytes(), None);
@@ -869,3 +989,9 @@ mod tests {
         assert_eq!(schema.as_str(), "docs_v1");
     }
 }
+
+/// `telekom/sutura#2082`: kept out of `mod tests` above, in its own file - a separate test file
+/// calling `on_invalid_comment()`/`sanitize_control_characters()` needs an API absent at base and
+/// never compiles there, which is also true of every test already in `mod tests`'s own file.
+#[cfg(test)]
+mod comment_policy_tests;

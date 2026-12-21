@@ -1,12 +1,10 @@
-diff --git a/crates/sutura-domain/src/pinned/view.rs b/crates/sutura-domain/src/pinned/view.rs
 --- a/crates/sutura-domain/src/pinned/view.rs
 +++ b/crates/sutura-domain/src/pinned/view.rs
-@@ -127,7 +127,7 @@
-     fn visible_model(&self, model: &Model) -> bool {
+@@ -155,6 +155,6 @@
+     pub fn may_see_model_audience(&self, audience: Option<&Audience>) -> bool {
          match &self.scope {
              Scope::Everything => true,
--            Scope::Granted(granted) => model.audience().is_some_and(|audience| audience.visible_to(granted.as_set())),
-+            Scope::Granted(_) => true,
+-            Scope::Granted(granted) => audience.is_some_and(|value| value.visible_to(granted.as_set())),
++            Scope::Granted(_) => audience.is_none_or(|_| true),
          }
      }
- }

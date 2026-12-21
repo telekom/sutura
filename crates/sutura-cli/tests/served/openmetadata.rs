@@ -125,12 +125,10 @@ mod tests {
     fn an_openmetadata_catalog_boots_and_lists_from_the_served_binary() {
         let case = "openmetadata-boot-and-list";
         let data = DataDir::prepared(case);
-        // The composition root loads the catalog TWICE at boot - once for `catalog::load` (so the
-        // engine can be opened for the sources the catalog names) and once inside
-        // `LocalService::start_composed`, which loads the catalog it serves. Each `read()` fetches
-        // two pages, so the fake must answer FOUR connections: `happy_path_answers()` twice.
-        let mut answers = sutura_catalog_openmetadata::test_support::happy_path_answers();
-        answers.extend(sutura_catalog_openmetadata::test_support::happy_path_answers());
+        // The composition root loads the catalog ONCE at boot (`catalog::load_for_serving`), and the
+        // engine is opened for, and the service serves, that bundle. `read()` fetches two pages, so
+        // the fake must answer TWO connections: `happy_path_answers()`.
+        let answers = sutura_catalog_openmetadata::test_support::happy_path_answers();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data));
 
@@ -157,10 +155,10 @@ mod tests {
             reply.body
         );
 
-        // **`token_file` actually reaches the wire.** All four page requests must carry the bearer -
+        // **`token_file` actually reaches the wire.** Both page requests must carry the bearer -
         // `finish()` returns every request's `authorization` header.
         let authorizations = server.finish();
-        assert_eq!(authorizations.len(), 4, "two reads of two pages each");
+        assert_eq!(authorizations.len(), 2, "one read of two pages");
         assert!(
             authorizations
                 .iter()
@@ -178,8 +176,7 @@ mod tests {
         let case = "openmetadata-no-echo";
         let data = DataDir::prepared(case);
         std::fs::write(data.token_file(), format!("{CANARY}\n")).expect("the token file is writable");
-        let mut answers = sutura_catalog_openmetadata::test_support::happy_path_answers();
-        answers.extend(sutura_catalog_openmetadata::test_support::happy_path_answers());
+        let answers = sutura_catalog_openmetadata::test_support::happy_path_answers();
         let leaked = crate::no_echo::bearer_echoed(case, CANARY, answers, |server| settings(server, &data));
         assert!(leaked.is_empty(), "the catalog token was sent back or logged: {leaked:?}");
     }

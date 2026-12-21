@@ -1,0 +1,11 @@
+diff --git a/crates/sutura-search-wire/src/lib.rs b/crates/sutura-search-wire/src/lib.rs
+--- a/crates/sutura-search-wire/src/lib.rs
++++ b/crates/sutura-search-wire/src/lib.rs
+@@ -5,7 +5,6 @@
+ #[derive(Debug, serde::Deserialize, serde::Serialize)]
+ #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+ #[cfg_attr(feature = "http", derive(utoipa::ToSchema))]
+-#[serde(deny_unknown_fields)]
+ pub struct SearchArgs {
+     query: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]

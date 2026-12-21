@@ -19,7 +19,7 @@
       "repo": "https://github.com/curityio/oauth-developer-skills",
       "ref": "d411f195ab0d03bc68de6b16504036b6f7533244",
       "upstream_path": "skills/oauth-api-developer",
-      "sha256": "a6944f2db1dee06f8aab358a43425232ed693e0efb0c67e48e9b9075d4c83eab"
+      "sha256": "581c7ae7a06fb287c8233756aae46e4b9083fbfb66d58d6fa6bc4ee11596211a"
     },
     {
       "name": "ponytail",
@@ -30,6 +30,16 @@
       "ref": "2ed6c52c9d7e5e56942508591085fd45dea277d3",
       "upstream_path": ".openclaw/skills/ponytail",
       "sha256": "add9d9e876d9ac1625ef9b8a92393a4cbcd0988874863e630b81b9a8c7b10bb0"
+    },
+    {
+      "name": "security-audit",
+      "catalog": "active",
+      "status": "adapted",
+      "local_path": "skills/security/security-audit",
+      "repo": "https://github.com/cloudflare/security-audit-skill",
+      "ref": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "upstream_path": "skills/security-audit",
+      "sha256": "5d62547e2bd05d21ed43d9dc9b01460883b9330c9b84e124c41daf6a1b784244"
     },
     {
       "name": "api-and-interface-design",

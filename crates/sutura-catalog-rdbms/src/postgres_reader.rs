@@ -28,17 +28,19 @@
 //!
 //! The reader selects `is_deleted = false` unconditionally and binds the declared `environment` and
 //! the equals-predicate value as SQL parameters - **never interpolating configuration values into
-//! the statement**. The schema and predicate column are checked at the reader's constructor,
-//! then quoted as identifiers, so neither can be the vehicle for SQL. The predicate
-//! operator comes from a closed set rendered as fixed text.
+//! the statement**. The schema and predicate column are checked as identifiers at the reader's
+//! constructor, then quoted as such, so neither can be the vehicle for SQL. A configured predicate
+//! column names an **extra** column on the view beyond the fixed row shape above (a soft-delete
+//! marker, say), so its existence is checked against the source's own column metadata on first
+//! load, not at the constructor. The predicate operator comes from a closed set rendered as fixed
+//! text.
 //!
-//! # Foreign keys are unsupported in this first slice - and the reader does not pretend otherwise
+//! # Relationships
 //!
-//! The documented schema carries no foreign-key columns, so this reader emits a
-//! [`crate::Dictionary`] with **no [`crate::Relationship`]s**. That is a real, explicit limit,
-//! stated here. It is not an invented uniqueness assertion: single-column primary-key evidence is
-//! read per column (`is_primary_key`) and that alone is ever emitted; nothing in this reader
-//! fabricates a foreign key or a target-uniqueness claim on the reader's behalf.
+//! Native mode reads complete enforced primary/unique-key evidence in the same transaction.
+//! Documentation mode reads authored relationships only from an explicitly selected second view.
+//! Both metadata streams share the column read's row/byte budget; declarations are checked after
+//! selection, with an optional bounded data probe on the reader's first successful load.
 //!
 //! # Read-only, bounded
 //!
@@ -69,6 +71,7 @@
 //!
 //! This module is `#[cfg(feature = "live")]`. A build without the feature links no ADBC stack, and
 //! the composition root refuses the catalog by name.
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use adbc_core::options::{OptionConnection, OptionValue};
@@ -76,9 +79,12 @@ use adbc_core::{Connection, Statement as _};
 use arrow_array::cast::AsArray as _;
 use arrow_array::{Array as _, RecordBatch, StringArray};
 use sutura_adbc_postgres::{AdbcError, Conninfo, PostgresDriver};
+use sutura_domain::catalog::Collation;
 use sutura_domain::warehouse::ParamValue;
 
-use crate::documentation::{Assembly, DOCUMENTATION_VIEW, Row as DocumentationRow, checked_bounds};
+use crate::documentation::{
+    Assembly, ReadQuery, Row as DocumentationRow, checked_bounds, checked_mapping_bounds, default_bounds,
+};
 use crate::{Dictionary, DictionaryBounds, DictionaryReader, RdbmsError};
 
 /// The documented default documentation schema, used when no `dictionary_schema` is configured.
@@ -89,9 +95,6 @@ pub const DEFAULT_MAX_DICTIONARY_ROWS: u64 = 10_000;
 
 /// The documented default byte cap on one dictionary read.
 pub const DEFAULT_MAX_DICTIONARY_BYTES: u64 = 8 * 1024 * 1024;
-
-/// The soft-delete filter: only live rows are ever read.
-const SOFT_DELETE_SQL: &str = "is_deleted = false";
 
 /// The first statement of every read's transaction - a fixed literal, sent through the simple
 /// protocol (`clippy.toml`'s `execute_update` row).
@@ -139,6 +142,15 @@ struct UnexpectedColumn {
     expected: &'static str,
 }
 
+/// The constraint statement named a different number of columns than the reader decodes - a
+/// statement defect, not evidence about any relationship.
+#[derive(Debug, thiserror::Error)]
+#[error("the constraint statement returned {found} columns where {expected} are decoded")]
+struct ConstraintColumnCount {
+    found: usize,
+    expected: usize,
+}
+
 /// A live [`crate::DictionaryReader`] over a Postgres documentation schema.
 ///
 /// Owns the driver and the connection string a composition root built from the declared channel,
@@ -151,10 +163,10 @@ struct UnexpectedColumn {
 pub struct PostgresReader {
     driver: PostgresDriver,
     conninfo: Conninfo,
-    documentation_schema: String,
-    environment: String,
-    predicate: RowPredicate,
+    query: ReadQuery,
     bounds: DictionaryBounds,
+    relationships: Vec<crate::DeclaredRelationship>,
+    relationships_on_missing_endpoint: crate::MissingEndpointPolicy,
 }
 
 impl PostgresReader {
@@ -175,11 +187,66 @@ impl PostgresReader {
         Ok(Self {
             driver,
             conninfo,
-            documentation_schema,
-            environment,
-            predicate,
+            query: ReadQuery::View {
+                schema: documentation_schema,
+                environment,
+                predicate,
+                relationships_view: None,
+            },
             bounds,
+            relationships: Vec::new(),
+            relationships_on_missing_endpoint: crate::MissingEndpointPolicy::Refuse,
         })
+    }
+
+    /// Opens only visible native metadata under the catalog's own login.
+    pub fn native(
+        driver: PostgresDriver,
+        conninfo: Conninfo,
+        selection: &sutura_domain::catalog::DictionarySelection,
+        row_cap: Option<NonZeroU64>,
+        byte_cap: Option<NonZeroU64>,
+    ) -> Result<Self, InvalidReaderConfig> {
+        Ok(Self {
+            driver,
+            conninfo,
+            query: ReadQuery::native(selection),
+            bounds: default_bounds(row_cap, byte_cap)?,
+            relationships: Vec::new(),
+            relationships_on_missing_endpoint: crate::MissingEndpointPolicy::Refuse,
+        })
+    }
+
+    pub fn with_relationships_view(mut self, view: Option<&str>) -> Result<Self, InvalidReaderConfig> {
+        self.query.with_relationships_view(view)?;
+        Ok(self)
+    }
+
+    /// The policy a `relationships_view` row follows when its endpoint is absent or excluded from
+    /// this reading identity's dictionary. Default `Refuse` - the behaviour before the policy
+    /// existed, so a reader built with no call here reads unchanged.
+    #[must_use]
+    pub const fn with_relationships_on_missing_endpoint(mut self, policy: crate::MissingEndpointPolicy) -> Self {
+        self.relationships_on_missing_endpoint = policy;
+        self
+    }
+
+    #[must_use]
+    pub fn with_relationships(mut self, relationships: Vec<crate::DeclaredRelationship>) -> Self {
+        self.relationships = relationships;
+        self
+    }
+
+    /// Selects a fixed prose-only projection on this reader's own read-only connection.
+    pub fn with_description_mapping(
+        mut self,
+        mapping: crate::descriptions::MappedDescriptions,
+        row_cap: Option<NonZeroU64>,
+        byte_cap: Option<NonZeroU64>,
+    ) -> Result<Self, InvalidReaderConfig> {
+        self.bounds = checked_mapping_bounds(mapping.predicate_columns(), row_cap, byte_cap)?;
+        self.query = ReadQuery::Descriptions(mapping);
+        Ok(self)
     }
 
     #[must_use]
@@ -194,46 +261,140 @@ impl PostgresReader {
     where
         C: Connection,
     {
-        let mut params = vec![ParamValue::Text(self.environment.clone())];
-        let predicate_sql = match &self.predicate {
-            RowPredicate::None => String::new(),
-            RowPredicate::IsNull(column) => format!(" AND \"{column}\" IS NULL"),
-            RowPredicate::IsNotNull(column) => format!(" AND \"{column}\" IS NOT NULL"),
-            RowPredicate::Equals { column, value } => {
-                params.push(ParamValue::Text(value.clone()));
-                format!(" AND \"{column}\" = $2")
-            }
-        };
-
-        let statement = format!(
-            "SELECT environment, catalog_name, schema_name, table_name, model_name, table_description, \
-                    column_name, column_type, column_description, is_primary_key \
-             FROM \"{}\".\"{}\" \
-             WHERE {SOFT_DELETE_SQL} AND environment = $1{predicate_sql} \
-             ORDER BY catalog_name, schema_name, table_name, column_ordinal \
-             LIMIT {}",
-            self.documentation_schema,
-            DOCUMENTATION_VIEW,
-            self.bounds.max_rows().get().saturating_add(1),
-        );
+        if let ReadQuery::Descriptions(mapping) = &self.query {
+            check_description_columns(connection, mapping)?;
+        } else if let Some((schema, column)) = self.query.predicate_column() {
+            check_predicate_column(connection, schema, column)?;
+        }
+        let params: Vec<_> = self.query.binds().into_iter().map(ParamValue::Text).collect();
+        let statement = self.query.postgres_statement(self.bounds);
 
         let mut select = connection.new_statement().map_err(adbc)?;
         select.set_sql_query(statement).map_err(adbc)?;
         if let Some(bound) = sutura_adbc::parameter_batch(&params).map_err(|cause| read_err(AdbcError::Parameters(cause)))? {
             select.bind(bound).map_err(adbc)?;
         }
-        let mut assembly = Assembly::new(&self.environment, self.bounds);
+        let mut assembly = Assembly::new(self.query.environment(), self.bounds);
         for batch in select.execute().map_err(adbc)? {
             admit(&mut assembly, &batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?)?;
         }
-        Ok(assembly.finish())
+        let mut constraints = crate::relationships::constraints::Constraints::default();
+        let documented = self.query.documented_relationships();
+        if let Some(sql) = self.query.relationships_statement(false, self.bounds) {
+            let mut select = connection.new_statement().map_err(adbc)?;
+            select.set_sql_query(sql).map_err(adbc)?;
+            if let Some(bound) = sutura_adbc::parameter_batch(if documented {
+                params.first().map_or(params.as_slice(), std::slice::from_ref)
+            } else {
+                &params
+            })
+            .map_err(|cause| read_err(AdbcError::Parameters(cause)))?
+            {
+                select.bind(bound).map_err(adbc)?;
+            }
+            for batch in select.execute().map_err(adbc)? {
+                let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+                assembly.bill(u64::try_from(batch.get_array_memory_size()).unwrap_or(u64::MAX))?;
+                let arrays = crate::relationships::constraints::FIELDS.map(|column| {
+                    batch
+                        .column_by_name(column)
+                        .and_then(|array| array.as_string_opt::<i32>())
+                        .ok_or_else(|| {
+                            read_err(UnexpectedColumn {
+                                column,
+                                expected: "text",
+                            })
+                        })
+                });
+                let arrays = arrays.into_iter().collect::<Result<Vec<_>, _>>()?;
+                for row in 0..batch.num_rows() {
+                    assembly.count_row()?;
+                    let values: [Option<String>; 13] = arrays
+                        .iter()
+                        .map(|array| array.is_valid(row).then(|| array.value(row).to_owned()))
+                        .collect::<Vec<_>>()
+                        .try_into()
+                        .map_err(|values: Vec<_>| {
+                            read_err(ConstraintColumnCount {
+                                found: values.len(),
+                                expected: crate::relationships::constraints::FIELDS.len(),
+                            })
+                        })?;
+                    let catalog = |name| -> Result<Option<String>, RdbmsError> {
+                        if !documented {
+                            return Ok(None);
+                        }
+                        let array = batch
+                            .column_by_name(name)
+                            .and_then(|array| array.as_string_opt::<i32>())
+                            .ok_or_else(|| {
+                                read_err(UnexpectedColumn {
+                                    column: name,
+                                    expected: "text",
+                                })
+                            })?;
+                        Ok(array.is_valid(row).then(|| array.value(row).to_owned()))
+                    };
+                    constraints.push_with_catalogs(values, catalog("origin_catalog")?, catalog("target_catalog")?)?;
+                }
+            }
+        }
+        let mut dictionary = assembly.finish();
+        let documented_declarations = constraints.apply(&mut dictionary, self.relationships_on_missing_endpoint)?;
+        let (dictionary, resolved_relationships) = self
+            .query
+            .finish(dictionary, sutura_domain::warehouse::schema::TypeDialect::Postgres)?
+            .apply_relationship_declarations(
+                &self.relationships,
+                sutura_domain::warehouse::schema::TypeDialect::Postgres,
+                self.query.unbounded_number(),
+            )?;
+        let (dictionary, _) = dictionary.apply_relationship_declarations(
+            &documented_declarations,
+            sutura_domain::warehouse::schema::TypeDialect::Postgres,
+            self.query.unbounded_number(),
+        )?;
+        for declaration in &resolved_relationships {
+            if let Some((sql, bounds)) = declaration.probe_statement(false).zip(declaration.check()) {
+                let mut probe = crate::relationships::declared::Probe::new(bounds);
+                let mut select = connection.new_statement().map_err(adbc)?;
+                select.set_sql_query(sql).map_err(adbc)?;
+                for batch in select.execute().map_err(adbc)? {
+                    let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+                    let text = |column| {
+                        batch
+                            .column_by_name(column)
+                            .and_then(|array| array.as_string_opt::<i32>())
+                            .ok_or_else(|| {
+                                read_err(UnexpectedColumn {
+                                    column,
+                                    expected: "text",
+                                })
+                            })
+                    };
+                    let multiplicity = text("multiplicity")?;
+                    let bytes = text("key_bytes")?;
+                    for row in 0..batch.num_rows() {
+                        if multiplicity.is_null(row) || bytes.is_null(row) {
+                            return Err(crate::DeclarationError::ProbeEvidence.into());
+                        }
+                        probe.admit(multiplicity.value(row), bytes.value(row))?;
+                    }
+                }
+            }
+        }
+        Ok(dictionary)
     }
 }
 
 impl DictionaryReader for PostgresReader {
     fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
         let mut connection = self.driver.connect(&self.conninfo).map_err(read_err)?;
-        read_only(&mut connection, |connection| self.select(connection))
+        let dictionary = read_only(&mut connection, |connection| self.select(connection))?;
+        for declaration in &self.relationships {
+            declaration.mark_checked();
+        }
+        Ok(dictionary)
     }
 }
 
@@ -291,6 +452,15 @@ fn admit(assembly: &mut Assembly<'_>, batch: &RecordBatch) -> Result<(), RdbmsEr
         .column_by_name("is_primary_key")
         .and_then(|array| array.as_boolean_opt())
         .ok_or_else(|| unexpected("is_primary_key", "boolean"))?;
+    // Only the native read selects it; a documentation view carries no collation evidence.
+    let column_collation = batch
+        .column_by_name("column_collation")
+        .map(|array| {
+            array
+                .as_string_opt::<i32>()
+                .ok_or_else(|| unexpected("column_collation", "text"))
+        })
+        .transpose()?;
     for row in 0..batch.num_rows() {
         assembly.count_row()?;
         let cell = |array: &StringArray| array.is_valid(row).then(|| array.value(row).to_owned());
@@ -305,9 +475,182 @@ fn admit(assembly: &mut Assembly<'_>, batch: &RecordBatch) -> Result<(), RdbmsEr
             column_type: cell(column_type),
             column_description: cell(column_description),
             is_primary_key: is_primary_key.is_valid(row).then(|| is_primary_key.value(row)),
+            column_collation: collation(
+                column_collation
+                    .filter(|array| array.is_valid(row))
+                    .map(|array| array.value(row)),
+            ),
         })?;
     }
     Ok(())
+}
+
+/// The collation of one native `column_collation` cell: `NULL` for a type that has none,
+/// `default` for the database default, else the schema-qualified collation name.
+///
+/// The database default is always deterministic, so `LIKE` on it compares the stored text
+/// character for character, and the built-in `pg_catalog.C` and `pg_catalog.POSIX` order by byte:
+/// all three are [`Collation::Binary`]. Any other collation is named and never treated as binary,
+/// including a deterministic one and a user schema's own `C`, and a name this crate cannot hold
+/// is [`Collation::Unknown`].
+/// Limit: this is the column's collation as of the read; a statement's own `COLLATE` is outside it.
+fn collation(raw: Option<&str>) -> Collation {
+    match raw {
+        None => Collation::Unknown,
+        Some("default" | "pg_catalog.C" | "pg_catalog.POSIX") => Collation::Binary,
+        Some(name) => Collation::named(name),
+    }
+}
+
+/// Checks a configured `live_row_predicate.column` against the documentation view's actual
+/// columns in `information_schema.columns`, bound as parameters so neither the already-validated
+/// identifier nor this query itself is a vehicle for SQL (`telekom/sutura#2161`).
+fn check_predicate_column<C>(connection: &mut C, schema: &str, column: &str) -> Result<(), RdbmsError>
+where
+    C: Connection,
+{
+    let mut select = connection.new_statement().map_err(adbc)?;
+    select
+        .set_sql_query(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = $3",
+        )
+        .map_err(adbc)?;
+    let params = [
+        ParamValue::Text(schema.to_owned()),
+        ParamValue::Text(crate::documentation::DOCUMENTATION_VIEW.to_owned()),
+        ParamValue::Text(column.to_owned()),
+    ];
+    if let Some(bound) = sutura_adbc::parameter_batch(&params).map_err(|cause| read_err(AdbcError::Parameters(cause)))? {
+        select.bind(bound).map_err(adbc)?;
+    }
+    let mut found = false;
+    for batch in select.execute().map_err(adbc)? {
+        if batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?.num_rows() > 0 {
+            found = true;
+        }
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(RdbmsError::UnknownPredicateColumn {
+            schema: schema.to_owned(),
+            view: crate::documentation::DOCUMENTATION_VIEW.to_owned(),
+            column: column.to_owned(),
+        })
+    }
+}
+
+fn check_description_columns<C>(connection: &mut C, mapping: &crate::descriptions::MappedDescriptions) -> Result<(), RdbmsError>
+where
+    C: Connection,
+{
+    for (table, required) in mapping.required_columns() {
+        let parts = postgres_table_parts(&table)?;
+        if let Some(catalog) = parts.catalog {
+            let database = current_database(connection)?;
+            if catalog != database {
+                return Err(RdbmsError::DescriptionDatabaseMismatch {
+                    table: table.to_string(),
+                    catalog: catalog.to_owned(),
+                    database,
+                });
+            }
+        }
+        let mut select = connection.new_statement().map_err(adbc)?;
+        // `information_schema` filters columns by the current role's access. Check relation shape
+        // independently so the mapped query below remains the authority for read privileges.
+        select
+            .set_sql_query(
+                "SELECT a.attname::text AS column_name \
+                 FROM pg_catalog.pg_attribute a \
+                 JOIN pg_catalog.pg_class t ON t.oid = a.attrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
+                 WHERE n.nspname = $1 AND t.relname = $2 \
+                   AND a.attnum > 0 AND NOT a.attisdropped",
+            )
+            .map_err(adbc)?;
+        let params = [
+            ParamValue::Text(parts.schema.to_owned()),
+            ParamValue::Text(parts.name.to_owned()),
+        ];
+        if let Some(bound) = sutura_adbc::parameter_batch(&params).map_err(|cause| read_err(AdbcError::Parameters(cause)))? {
+            select.bind(bound).map_err(adbc)?;
+        }
+        let mut found = BTreeSet::new();
+        for batch in select.execute().map_err(adbc)? {
+            let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+            let names = batch
+                .column_by_name("column_name")
+                .and_then(|array| array.as_string_opt::<i32>())
+                .ok_or_else(|| {
+                    read_err(UnexpectedColumn {
+                        column: "column_name",
+                        expected: "text",
+                    })
+                })?;
+            for row in 0..batch.num_rows() {
+                if names.is_valid(row) {
+                    found.insert(names.value(row).to_owned());
+                }
+            }
+        }
+        if let Some(column) = required.iter().find(|column| !found.contains(column.as_str())) {
+            return Err(RdbmsError::DescriptionColumnMissing {
+                table: table.to_string(),
+                column: (*column).clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+struct PostgresTableParts<'a> {
+    catalog: Option<&'a str>,
+    schema: &'a str,
+    name: &'a str,
+}
+
+fn postgres_table_parts(table: &sutura_domain::model::QualifiedTable) -> Result<PostgresTableParts<'_>, RdbmsError> {
+    let Some(qualifier) = table.qualifier() else {
+        return Err(RdbmsError::DescriptionTablePath {
+            table: table.to_string(),
+        });
+    };
+    let catalog = qualifier.project().map(sutura_domain::model::ProjectName::as_str);
+    Ok(PostgresTableParts {
+        catalog,
+        schema: qualifier.dataset().as_str(),
+        name: table.name().as_str(),
+    })
+}
+
+fn current_database<C>(connection: &mut C) -> Result<String, RdbmsError>
+where
+    C: Connection,
+{
+    let mut select = connection.new_statement().map_err(adbc)?;
+    select
+        .set_sql_query("SELECT current_database() AS database_name")
+        .map_err(adbc)?;
+    for batch in select.execute().map_err(adbc)? {
+        let batch = batch.map_err(|cause| read_err(AdbcError::Batch(cause)))?;
+        let names = batch
+            .column_by_name("database_name")
+            .and_then(|array| array.as_string_opt::<i32>())
+            .ok_or_else(|| {
+                read_err(UnexpectedColumn {
+                    column: "database_name",
+                    expected: "text",
+                })
+            })?;
+        if batch.num_rows() > 0 && names.is_valid(0) {
+            return Ok(names.value(0).to_owned());
+        }
+    }
+    Err(read_err(UnexpectedColumn {
+        column: "database_name",
+        expected: "one non-null text value",
+    }))
 }
 
 fn adbc(cause: adbc_core::error::Error) -> RdbmsError {
@@ -325,13 +668,23 @@ mod tests {
 
     use arrow_array::{ArrayRef, BooleanArray, RecordBatch, StringArray};
 
+    use sutura_domain::catalog::Collation;
+
     use crate::DictionaryBounds;
     use crate::documentation::Assembly;
 
     /// Two documentation rows of one table as the driver delivers them, one with NULL prose.
     fn batch() -> RecordBatch {
-        let text = |values: [Option<&str>; 2]| -> ArrayRef { Arc::new(StringArray::from(values.to_vec())) };
-        RecordBatch::try_from_iter([
+        batch_with(None)
+    }
+
+    fn text(values: [Option<&str>; 2]) -> ArrayRef {
+        Arc::new(StringArray::from(values.to_vec()))
+    }
+
+    /// [`batch`], with the native read's `column_collation` column when given.
+    fn batch_with(collation: Option<ArrayRef>) -> RecordBatch {
+        let mut columns = vec![
             ("environment", text([Some("test"), Some("test")])),
             ("catalog_name", text([None, None])),
             ("schema_name", text([Some("public"), Some("public")])),
@@ -345,14 +698,62 @@ mod tests {
             ("column_type", text([Some("bigint"), None])),
             ("column_description", text([None, None])),
             ("is_primary_key", Arc::new(BooleanArray::from(vec![true, false])) as ArrayRef),
-        ])
-        .expect("a documentation batch builds")
+        ];
+        columns.extend(collation.map(|array| ("column_collation", array)));
+        RecordBatch::try_from_iter(columns).expect("a documentation batch builds")
     }
 
     fn admitted(bytes: NonZeroU64) -> Result<crate::Dictionary, crate::RdbmsError> {
         let mut assembly = Assembly::new("test", DictionaryBounds::new(NonZeroU64::MAX, bytes));
         super::admit(&mut assembly, &batch())?;
         Ok(assembly.finish())
+    }
+
+    fn read_collations(batch: &RecordBatch) -> [Option<Collation>; 2] {
+        let mut assembly = Assembly::new("test", DictionaryBounds::new(NonZeroU64::MAX, NonZeroU64::MAX));
+        super::admit(&mut assembly, batch).expect("the batch is admitted");
+        let dictionary = assembly.finish();
+        let [orders] = dictionary.tables() else {
+            panic!("one table: {dictionary:?}")
+        };
+        ["order_id", "amount"].map(|column| orders.column_metadata(column).map(|metadata| metadata.collation().clone()))
+    }
+
+    #[test]
+    fn the_native_collation_cell_maps_default_to_binary_a_name_to_a_name_and_the_rest_to_unknown() {
+        assert_eq!(
+            read_collations(&batch_with(Some(text([Some("default"), Some("pg_catalog.C")])))),
+            [Some(Collation::Binary), Some(Collation::Binary)]
+        );
+        assert_eq!(
+            read_collations(&batch_with(Some(text([Some("pg_catalog.POSIX"), Some("public.C")])))),
+            [Some(Collation::Binary), Some(Collation::named("public.C"))],
+            "only the built-in C and POSIX are binary; a user schema's collation named C is not"
+        );
+        assert_eq!(
+            read_collations(&batch_with(Some(text([
+                Some("pg_catalog.und-x-icu"),
+                Some("pg_catalog.\"x\"")
+            ])))),
+            [Some(Collation::named("pg_catalog.und-x-icu")), None]
+        );
+        assert_eq!(
+            read_collations(&batch_with(Some(text([Some("public.\"x y\""), None])))),
+            [Some(Collation::Unknown), None],
+            "a name this crate cannot hold, and a NULL, are Unknown"
+        );
+        assert_eq!(
+            read_collations(&batch()),
+            [Some(Collation::Unknown), None],
+            "a documentation view has no collation column"
+        );
+    }
+
+    #[test]
+    fn a_collation_column_that_is_not_text_is_refused_rather_than_read_as_unknown() {
+        let wrong = batch_with(Some(Arc::new(BooleanArray::from(vec![true, false]))));
+        let mut assembly = Assembly::new("test", DictionaryBounds::new(NonZeroU64::MAX, NonZeroU64::MAX));
+        assert!(super::admit(&mut assembly, &wrong).is_err());
     }
 
     #[test]

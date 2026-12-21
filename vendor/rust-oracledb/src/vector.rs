@@ -50,7 +50,7 @@ const VECTOR_FLAG_NORM_RESERVED: u16 = 0x0010;
 const VECTOR_FLAG_SPARSE: u16 = 0x0020;
 
 /// Storage formats possible for vectors.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub enum VectorStorageFormat {
     Float32 = 0x02,
     Float64 = 0x03,
@@ -83,7 +83,7 @@ impl TryFrom<u8> for VectorStorageFormat {
 }
 
 /// Types of data supported by vectors.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum VectorData {
     Float32(Vec<f32>),
     Float64(Vec<f64>),
@@ -102,14 +102,14 @@ impl VectorData {
             VectorStorageFormat::Float32 => {
                 let mut values = Vec::with_capacity(num_elements);
                 for _ in 0..num_elements {
-                    values.push(f32::from_buf(buf.read_bytes(4)?));
+                    values.push(f32::from_buf(&buf.read_bytes(4)?));
                 }
                 Ok(Self::Float32(values))
             }
             VectorStorageFormat::Float64 => {
                 let mut values = Vec::with_capacity(num_elements);
                 for _ in 0..num_elements {
-                    values.push(f64::from_buf(buf.read_bytes(8)?));
+                    values.push(f64::from_buf(&buf.read_bytes(8)?));
                 }
                 Ok(Self::Float64(values))
             }
@@ -133,7 +133,7 @@ impl VectorData {
 
     /// Encodes the values in a VectorData structure into the format required
     /// by the database.
-    fn encode(&self, buf: &mut WriteBuffer) {
+    fn encode(&self, buf: &mut WriteBuffer) -> Result<(), Error> {
         match self {
             Self::Int8(values) => {
                 for value in values {
@@ -147,15 +147,16 @@ impl VectorData {
             }
             Self::Float32(values) => {
                 for value in values {
-                    value.to_buf(buf, crate::DB_TYPE_BINARY_FLOAT, false);
+                    value.to_buf(buf, crate::DB_TYPE_BINARY_FLOAT, false)?;
                 }
             }
             Self::Float64(values) => {
                 for value in values {
-                    value.to_buf(buf, crate::DB_TYPE_BINARY_DOUBLE, false);
+                    value.to_buf(buf, crate::DB_TYPE_BINARY_DOUBLE, false)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// Returns the format of the elements in the vector.
@@ -180,7 +181,7 @@ impl VectorData {
 }
 
 /// Represents a sparse vector.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SparseVector {
     num_dimensions: usize,
     indices: Vec<usize>,
@@ -201,20 +202,16 @@ impl SparseVector {
         }
         let values =
             VectorData::decode(buf, num_sparse_elements, vector_format)?;
-        Ok(Self {
-            num_dimensions,
-            indices,
-            values,
-        })
+        Ok(Self { num_dimensions, indices, values })
     }
 
     /// Encodes the sparse vector in the format required by the database.
-    fn encode(&self, buf: &mut WriteBuffer) {
-        buf.write_u16be(self.indices.len().try_into().unwrap());
+    fn encode(&self, buf: &mut WriteBuffer) -> Result<(), Error> {
+        buf.write_u16be(self.indices.len().try_into()?);
         for ix in &self.indices {
-            buf.write_u32be((*ix).try_into().unwrap());
+            buf.write_u32be((*ix).try_into()?);
         }
-        self.values.encode(buf);
+        self.values.encode(buf)
     }
 
     /// Creates a new sparse vector and returns it.
@@ -223,11 +220,7 @@ impl SparseVector {
         indices: Vec<usize>,
         values: VectorData,
     ) -> Self {
-        Self {
-            num_dimensions,
-            indices,
-            values,
-        }
+        Self { num_dimensions, indices, values }
     }
 
     /// Returns the number of dimensions in the sparse vector.
@@ -247,7 +240,7 @@ impl SparseVector {
 }
 
 /// Tyeps of vectors supported by the library.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Vector {
     Dense(VectorData),
     Sparse(SparseVector),
@@ -324,23 +317,19 @@ impl Vector {
     }
 
     /// Encode the vector in the format required by the database.
-    pub(crate) fn encode(&self, buf: &mut WriteBuffer) {
+    pub(crate) fn encode(&self, buf: &mut WriteBuffer) -> Result<(), Error> {
         // write header
         buf.write_u8(VECTOR_MAGIC_BYTE);
         buf.write_u8(self.version());
         buf.write_u16be(self.flags());
         buf.write_u8(self.format() as u8);
-        buf.write_u32be(self.num_dimensions().try_into().unwrap());
+        buf.write_u32be(self.num_dimensions().try_into()?);
         buf.write_bytes(&[0u8; 8]); // norm (unused)
 
         // write data
         match self {
-            Vector::Dense(data) => {
-                data.encode(buf);
-            }
-            Vector::Sparse(sparse) => {
-                sparse.encode(buf);
-            }
+            Vector::Dense(data) => data.encode(buf),
+            Vector::Sparse(sparse) => sparse.encode(buf),
         }
     }
 }
@@ -357,9 +346,10 @@ impl ToBuf for Vector {
         buf: &mut WriteBuffer,
         _db_type: &'static DbType,
         _write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         let mut encode_buf = WriteBuffer::new();
-        self.encode(&mut encode_buf);
+        self.encode(&mut encode_buf)?;
         buf.write_qlocator(&encode_buf);
+        Ok(())
     }
 }

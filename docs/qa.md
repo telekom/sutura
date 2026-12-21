@@ -12,8 +12,10 @@ the finance definition. Second, the rows come back as the service account can re
 so row-level security has no effect.
 
 sutura prevents both. The agent can ask only for certified definitions, and every value binds as a parameter. With
-secure-impersonation (BigQuery, ClickHouse, Oracle), the data system runs the query as the caller. A
-`shared-service-user` source runs it as the one identity that the operator declares.
+`impersonation-at-source` (BigQuery, ClickHouse), the data system runs the query as the caller. A
+`shared-service-user` source runs it as the one identity that the operator declares. Oracle is
+supported as `shared-service-user` only, for now: its `impersonation-at-source` path is built and not
+verified.
 
 ## Why is a refusal not an error?
 
@@ -44,7 +46,7 @@ number it certifies. Fix a wrong definition at its source.
 ## What happens if someone manipulates the agent?
 
 sutura expects it. The agent can ask only certified questions over the same pinned definitions, so a manipulated agent can
-ask only what its caller can already ask. With secure-impersonation, the data system also applies the caller's own grants.
+ask only what its caller can already ask. With `impersonation-at-source`, the data system also applies the caller's own grants.
 With `security.inbound`, the caller's scopes decide which operations the caller can use.
 
 ## Why do the musl builds use a different allocator?

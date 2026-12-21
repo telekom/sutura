@@ -102,6 +102,7 @@ impl AuditSink for TracingAuditSink {
         let [(_, sutura_client), (_, sutura_actor), (_, sutura_correlation)] = record
             .labels()
             .map_or([("", ""); 3], sutura_domain::warehouse::labels::JobLabels::pairs);
+        let delegated_as = delegated_as(record);
         match *record.outcome() {
             // `executed_as` is the field that answers the incident question this line exists for, and
             // it was missing until a review asked it: a verified subject's question can be ANSWERED
@@ -112,6 +113,9 @@ impl AuditSink for TracingAuditSink {
             // `CallRecord::executed_as`, which derives it from the provenance the outcome carried, so
             // there is one place the value lives.
             RecordedOutcome::Answered { rows, provenance } => tracing::info!(
+                verifier_id = verifier_id(record),
+                verifier_issuer = verifier_issuer(record),
+                verifier_mode = verifier_mode(record),
                 subject_established = who.established,
                 subject = who.subject,
                 actors = who.actors,
@@ -122,6 +126,7 @@ impl AuditSink for TracingAuditSink {
                 sutura_client,
                 sutura_actor,
                 sutura_correlation,
+                delegated_as,
                 rows,
                 definition_version = %provenance.version(),
                 executed_as = executed_as(record),
@@ -131,6 +136,9 @@ impl AuditSink for TracingAuditSink {
             // `Debug` of a refusal reason is safe to log: the domain has a test asserting that a
             // rejected filter value is not in it.
             RecordedOutcome::Refused { reason } => tracing::info!(
+                verifier_id = verifier_id(record),
+                verifier_issuer = verifier_issuer(record),
+                verifier_mode = verifier_mode(record),
                 subject_established = who.established,
                 subject = who.subject,
                 actors = who.actors,
@@ -141,6 +149,7 @@ impl AuditSink for TracingAuditSink {
                 sutura_client,
                 sutura_actor,
                 sutura_correlation,
+                delegated_as,
                 reason = ?reason,
                 "refused"
             ),
@@ -149,7 +158,10 @@ impl AuditSink for TracingAuditSink {
             // sink, never into a reply. This is the one line in the workspace that does, and the
             // reason it is safe here and nowhere else is that this is a SINK, not a channel back to
             // any caller or any agent's context.
-            RecordedOutcome::RawAnswered { rows, statement } => tracing::info!(
+            RecordedOutcome::RawAnswered { rows, statement, .. } => tracing::info!(
+                verifier_id = verifier_id(record),
+                verifier_issuer = verifier_issuer(record),
+                verifier_mode = verifier_mode(record),
                 subject_established = who.established,
                 subject = who.subject,
                 actors = who.actors,
@@ -160,12 +172,17 @@ impl AuditSink for TracingAuditSink {
                 sutura_client,
                 sutura_actor,
                 sutura_correlation,
+                delegated_as,
                 rows,
                 statement = statement.as_str(),
+                executed_as = executed_as(record),
                 credential_until = executed_until(record),
                 "raw_answered"
             ),
             RecordedOutcome::RawRefused { reason, statement } => tracing::info!(
+                verifier_id = verifier_id(record),
+                verifier_issuer = verifier_issuer(record),
+                verifier_mode = verifier_mode(record),
                 subject_established = who.established,
                 subject = who.subject,
                 actors = who.actors,
@@ -176,11 +193,136 @@ impl AuditSink for TracingAuditSink {
                 sutura_client,
                 sutura_actor,
                 sutura_correlation,
+                delegated_as,
                 reason = reason.code(),
                 statement = statement.as_str(),
                 "raw_refused"
             ),
+            // A call that failed rather than ended. Written so a delegated call the source did not
+            // answer still names the principal it was delegated as; the cause chain stays on the
+            // transport's own line.
+            RecordedOutcome::Failed { failure } => tracing::info!(
+                verifier_id = verifier_id(record),
+                verifier_issuer = verifier_issuer(record),
+                verifier_mode = verifier_mode(record),
+                subject_established = who.established,
+                subject = who.subject,
+                actors = who.actors,
+                acting = who.acting,
+                task = who.task,
+                azp,
+                client_id,
+                sutura_client,
+                sutura_actor,
+                sutura_correlation,
+                delegated_as,
+                failure,
+                "failed"
+            ),
+            RecordedOutcome::RawFailed { failure, statement } => tracing::info!(
+                verifier_id = verifier_id(record),
+                verifier_issuer = verifier_issuer(record),
+                verifier_mode = verifier_mode(record),
+                subject_established = who.established,
+                subject = who.subject,
+                actors = who.actors,
+                acting = who.acting,
+                task = who.task,
+                azp,
+                client_id,
+                sutura_client,
+                sutura_actor,
+                sutura_correlation,
+                delegated_as,
+                failure,
+                statement = statement.as_str(),
+                "raw_failed"
+            ),
+            // A remote leg's own two arms (`telekom/sutura#137` step 3), split into their own
+            // function: these two arms are what pushed `record` past `cognitive_complexity`'s cap,
+            // and splitting them out is what the lint itself suggests rather than an `#[allow]`.
+            RecordedOutcome::RemoteLegAnswered { .. } | RecordedOutcome::RemoteLegRefused { .. } => {
+                record_remote_leg(
+                    &who,
+                    &azp,
+                    &client_id,
+                    sutura_client,
+                    sutura_actor,
+                    sutura_correlation,
+                    &delegated_as,
+                    record,
+                );
+            }
         }
+    }
+}
+
+fn verifier_id<'record>(record: &'record CallRecord<'_>) -> &'record str {
+    record.verifier().map_or("", |verifier| verifier.id().as_str())
+}
+
+fn verifier_issuer<'record>(record: &'record CallRecord<'_>) -> &'record str {
+    record
+        .verifier()
+        .map_or("", sutura_domain::identity::AdmittingVerifier::issuer)
+}
+
+fn verifier_mode(record: &CallRecord<'_>) -> &'static str {
+    record.verifier().map_or("", |verifier| verifier.mode().as_str())
+}
+
+/// `RecordedOutcome::RemoteLegAnswered`/`RemoteLegRefused`, split out of [`TracingAuditSink::record`]
+/// for the reason stated there. No `provenance` field: `RemoteLegOutcome` carries none, for the
+/// reason `sutura_app::remote_leg`'s module documentation gives.
+fn record_remote_leg(
+    who: &Attributed,
+    azp: &str,
+    client_id: &str,
+    sutura_client: &str,
+    sutura_actor: &str,
+    sutura_correlation: &str,
+    delegated_as: &str,
+    record: &CallRecord<'_>,
+) {
+    match *record.outcome() {
+        RecordedOutcome::RemoteLegAnswered { rows } => tracing::info!(
+            verifier_id = verifier_id(record),
+            verifier_issuer = verifier_issuer(record),
+            verifier_mode = verifier_mode(record),
+            subject_established = who.established,
+            subject = who.subject,
+            actors = who.actors,
+            acting = who.acting,
+            task = who.task,
+            azp,
+            client_id,
+            sutura_client,
+            sutura_actor,
+            sutura_correlation,
+            delegated_as,
+            rows,
+            credential_until = executed_until(record),
+            "remote_leg_answered"
+        ),
+        RecordedOutcome::RemoteLegRefused { reason } => tracing::info!(
+            verifier_id = verifier_id(record),
+                verifier_issuer = verifier_issuer(record),
+            verifier_mode = verifier_mode(record),
+            subject_established = who.established,
+            subject = who.subject,
+            actors = who.actors,
+            acting = who.acting,
+            task = who.task,
+            azp,
+            client_id,
+            sutura_client,
+            sutura_actor,
+            sutura_correlation,
+            delegated_as,
+            reason = ?reason,
+            "remote_leg_refused"
+        ),
+        _ => {}
     }
 }
 
@@ -210,6 +352,21 @@ fn executed_until(record: &CallRecord<'_>) -> String {
         Some(Expiry::NothingExpires) => String::from("never"),
         Some(Expiry::At { unix_seconds }) => unix_seconds.to_string(),
     }
+}
+
+/// The principal each delegated leg was minted as, `source=principal` in source order, masked.
+///
+/// Empty when no leg was delegated or the call site named none - read beside `executed_as`, never on
+/// its own. Masked by [`sutura_domain::identity::DelegatedPrincipal`]'s own construction, so this
+/// cannot render a raw name.
+fn delegated_as(record: &CallRecord<'_>) -> String {
+    record.delegated_as().map_or_else(String::new, |delegated| {
+        delegated
+            .legs()
+            .map(|(source, principal)| format!("{source}={principal}"))
+            .collect::<Vec<String>>()
+            .join(",")
+    })
 }
 
 fn executed_as(record: &CallRecord<'_>) -> String {
@@ -437,5 +594,128 @@ mod tests {
         let rendered = written(&PrincipalChain::of(Subject::TheDeploymentItself));
         assert!(rendered.contains("\"subject_established\":\"deployment\""), "{rendered}");
         assert!(rendered.contains("\"subject\":\"\""), "{rendered}");
+    }
+
+    /// A grant whose one leg the deployment vouched for as `Analyst.One@Example.com`.
+    fn delegated() -> sutura_domain::identity::DelegatedAs {
+        use sutura_domain::identity::{DelegatedAs, LegCredentials, Minted, Presented, PrincipalName, SourceSet};
+        use sutura_domain::model::SourceName;
+
+        let ledger = SourceName::parse("ledger").expect("a test source is a source");
+        let name = PrincipalName::parse("Analyst.One@Example.com").expect("a test principal is a principal");
+        let credentials = LegCredentials::minted(
+            Subject::verified("analyst-one").expect("a test subject is a subject"),
+            Expiry::NothingExpires,
+            &SourceSet::of(ledger.clone()),
+            std::collections::BTreeMap::from([(ledger, Presented::SubjectPrincipal { name })]),
+        )
+        .expect("the leg covers the source");
+        DelegatedAs::minted(&Minted::Granted { credentials })
+    }
+
+    fn line(rendered: &str) -> serde_json::Value {
+        serde_json::from_str(rendered.trim()).expect("one record is one JSON object")
+    }
+
+    #[test]
+    fn audit_events_name_the_configured_admitting_verifier() {
+        use sutura_domain::identity::{AdmittingVerifier, VerifierMode};
+        use sutura_domain::model::SourceName;
+        use sutura_domain::plan::remote::RemoteLegOutcome;
+        use sutura_domain::raw::{RawOutcome, RawRefusalReason};
+        use sutura_domain::warehouse::RowSet;
+
+        let chain = PrincipalChain::of(Subject::verified("same-subject").expect("a fixture subject"));
+        let statement = sutura_domain::raw::RawStatement::parse("select 1").expect("a fixture statement");
+        let (answer, refusal) = (an_answer_on_a_shared_source(), a_refusal());
+        let raw_answer = RawOutcome::Rows {
+            columns: vec![String::from("value")],
+            rows: vec![vec![String::from("1")]],
+            executed_as: None,
+        };
+        let raw_refusal = RawOutcome::Refusal {
+            reason: RawRefusalReason::TooManyRows { limit: 1 },
+        };
+        let rows = RowSet::new(vec![String::from("value")], Vec::new()).expect("an empty fixture result");
+        let remote_answer = RemoteLegOutcome::Answer {
+            batches: sutura_domain::warehouse::arrow::of_row_set(&rows).expect("a fixture batch"),
+        };
+        let remote_refusal = RemoteLegOutcome::Refusal {
+            reason: RefusalReason::RemoteLegNotCertified {
+                source: SourceName::parse("warehouse").expect("a fixture source"),
+            },
+        };
+        for (issuer, mode) in [
+            ("https://issuer.example.com", VerifierMode::Direct),
+            ("https://gateway.example.com", VerifierMode::Gateway),
+        ] {
+            let id = sutura_domain::identity::VerifierId::parse(mode.as_str()).expect("a fixture verifier id");
+            let verifier = AdmittingVerifier::of(id.clone(), String::from(issuer), mode);
+            for record in [
+                CallRecord::of(&chain, &answer, None),
+                CallRecord::of(&chain, &refusal, None),
+                CallRecord::of_raw(&chain, &statement, &raw_answer, None, None),
+                CallRecord::of_raw(&chain, &statement, &raw_refusal, None, None),
+                CallRecord::of_remote_leg(&chain, &remote_answer, None),
+                CallRecord::of_remote_leg(&chain, &remote_refusal, None),
+                CallRecord::failed(&chain, "warehouse"),
+                CallRecord::failed_raw(&chain, &statement, "warehouse"),
+            ] {
+                let rendered = crate::testing::capture(|| {
+                    TracingAuditSink::new().record(&record.admitted_by(Some(&verifier)));
+                });
+                let written = line(&rendered);
+                assert_eq!(written["verifier_id"], id.as_str(), "{rendered}");
+                assert_eq!(written["verifier_issuer"], issuer, "{rendered}");
+                assert_eq!(written["verifier_mode"], mode.as_str(), "{rendered}");
+                assert_eq!(written["subject"], "s***", "{rendered}");
+            }
+        }
+        let written = line(&written(&chain));
+        assert_eq!(written["verifier_id"], "");
+        assert_eq!(written["verifier_issuer"], "");
+        assert_eq!(written["verifier_mode"], "");
+    }
+
+    #[test]
+    fn a_delegated_leg_is_on_the_audit_line_masked_and_never_raw() {
+        let chain = PrincipalChain::of(Subject::verified("analyst-one").expect("a test subject is a subject"));
+        let delegated = delegated();
+        let (answer, refusal) = (an_answer_on_a_shared_source(), a_refusal());
+        for (outcome, message) in [(&answer, "answered"), (&refusal, "refused")] {
+            let rendered = crate::testing::capture(|| {
+                TracingAuditSink::new().record(&CallRecord::of(&chain, outcome, None).delegating(&delegated));
+            });
+            let record = line(&rendered);
+            assert_eq!(record["msg"], message, "{rendered}");
+            assert_eq!(record["delegated_as"], "ledger=A***.O***@E***.c***", "{rendered}");
+            assert!(
+                !rendered.contains("Analyst.One"),
+                "the raw principal reached the line: {rendered}"
+            );
+        }
+        assert_eq!(
+            line(&written(&chain))["delegated_as"],
+            "",
+            "nothing delegated is an empty field"
+        );
+    }
+
+    #[test]
+    fn a_failed_call_is_recorded_with_the_principal_it_was_delegated_as() {
+        let chain = PrincipalChain::of(Subject::verified("analyst-one").expect("a test subject is a subject"));
+        let delegated = delegated();
+        let statement = sutura_domain::raw::RawStatement::parse("select 1").expect("a test statement is a statement");
+        for (record, message) in [
+            (CallRecord::failed(&chain, "warehouse"), "failed"),
+            (CallRecord::failed_raw(&chain, &statement, "warehouse"), "raw_failed"),
+        ] {
+            let rendered = crate::testing::capture(|| TracingAuditSink::new().record(&record.delegating(&delegated)));
+            let written = line(&rendered);
+            assert_eq!(written["msg"], message, "{rendered}");
+            assert_eq!(written["failure"], "warehouse", "{rendered}");
+            assert_eq!(written["delegated_as"], "ledger=A***.O***@E***.c***", "{rendered}");
+            assert_eq!(written["subject"], "a***", "{rendered}");
+        }
     }
 }

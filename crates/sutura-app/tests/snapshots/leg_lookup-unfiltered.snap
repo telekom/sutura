@@ -4,6 +4,9 @@ expression: leg
 ---
 lookup:
   source: crm
+  metric:
+    metric: revenue
+    digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   table: dim_customer
   joins: []
   keys:

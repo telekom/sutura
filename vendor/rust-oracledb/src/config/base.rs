@@ -31,13 +31,13 @@
 
 use std::time::Duration;
 
+use super::auth_type::AuthType;
 use super::connect_options::DescriptionList;
 use super::connect_options::DescriptionOption;
 use super::connect_string_parser;
 use super::defaults;
 
 use crate::error::Error;
-use crate::external_auth::ExternalAuth;
 use crate::secret_value::SecretValue;
 use crate::transport;
 
@@ -45,14 +45,12 @@ use rustls::pki_types::TrustAnchor;
 
 /// Represents configuration used to establish a standalone connection to the
 /// database using [connect()](`crate::connect`).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    user: Option<String>,
-    password: Option<SecretValue>,
-    new_password: Option<SecretValue>,
-    external_auth: bool,
-    token: Option<SecretValue>,
-    private_key: Option<SecretValue>,
+    allow_legacy_verifiers: Option<bool>,
+    native_encryption: bool,
+    auth_type: AuthType,
+    proxy_user: Option<String>,
     config_dir: Option<String>,
     description_list: Option<DescriptionList>,
     stmtcachesize: Option<usize>,
@@ -80,34 +78,16 @@ impl Config {
         }
     }
 
-    /// Returns the new password to use, if one was configured.
-    pub(crate) fn get_new_password_bytes(&self) -> Option<Vec<u8>> {
-        self.new_password.as_ref().map(|s| s.get_value())
+    /// Returns the authentication type to use for authenticating with the
+    /// database.
+    pub(crate) fn get_auth_type(&self) -> &AuthType {
+        &self.auth_type
     }
 
     /// Returns the list of options to use when attempting to connect to the
     /// database.
     pub(crate) fn get_options(&self) -> Result<Vec<DescriptionOption>, Error> {
         self.description_list.as_ref().unwrap().get_options(self)
-    }
-
-    /// Returns the password bytes associated with the configuration.
-    pub(crate) fn get_password_bytes(&self) -> Vec<u8> {
-        self.password.as_ref().unwrap().get_value()
-    }
-
-    /// Returns the private key to use for OCI IAM token based
-    /// authentication, if one was configured.
-    pub(crate) fn get_private_key_bytes(&self) -> Option<Vec<u8>> {
-        self.private_key.as_ref().map(|s| s.get_value())
-    }
-
-    /// Returns the token to use for token based authentication, if one was
-    /// configured.
-    pub(crate) fn get_token(&self) -> Option<String> {
-        self.token
-            .as_ref()
-            .map(|s| String::from_utf8_lossy(&s.get_value()).into_owned())
     }
 
     /// Returns the wallet password associated with the configuration.
@@ -124,23 +104,26 @@ impl Config {
         self.trust_anchors.as_deref()
     }
 
-    /// Returns whether external authentication is in use, in which case a
-    /// user name and password are not required.
-    pub(crate) fn uses_external_auth(&self) -> bool {
-        self.external_auth
-    }
-
     /// Validates the configuration.
     pub(crate) fn validate(&self) -> Result<(), Error> {
-        if !self.uses_external_auth()
-            && (self.user.is_none() || self.password.is_none())
-        {
-            Err(Error::no_credentials())
-        } else if self.description_list.is_none() {
+        self.auth_type.validate()?;
+        if self.description_list.is_none() {
             Err(Error::no_connect_string())
         } else {
             Ok(())
         }
+    }
+
+    /// Returns whether a login may use a 10G or 11G password verifier when
+    /// the database asks for one. The default value is false.
+    pub fn allow_legacy_verifiers(&self) -> bool {
+        self.allow_legacy_verifiers.unwrap_or(false)
+    }
+
+    /// Requires native encryption and integrity when true; defaults to false.
+    /// This does not authenticate the server.
+    pub fn native_encryption(&self) -> bool {
+        self.native_encryption
     }
 
     /// Returns the authorization mode associated with the configuration.
@@ -155,9 +138,7 @@ impl Config {
 
     /// Returns the driver name in use by the configuration.
     pub fn driver_name(&self) -> &str {
-        self.driver_name
-            .as_deref()
-            .unwrap_or(defaults::default_driver_name())
+        self.driver_name.as_deref().unwrap_or(defaults::default_driver_name())
     }
 
     /// Returns whether a redirect sent by the listener is followed when
@@ -177,9 +158,7 @@ impl Config {
     /// Returns the machine in use by the configuration. The default value is
     /// the name of the machine on which the program is running.
     pub fn machine(&self) -> &str {
-        self.machine
-            .as_deref()
-            .unwrap_or(defaults::default_machine())
+        self.machine.as_deref().unwrap_or(defaults::default_machine())
     }
 
     /// Returns the name of the OS user in use by the configuration. The
@@ -191,9 +170,32 @@ impl Config {
     /// Returns the program in use by the configuration. The default value is
     /// the name of the program that is running.
     pub fn program(&self) -> &str {
-        self.program
-            .as_deref()
-            .unwrap_or(defaults::default_program())
+        self.program.as_deref().unwrap_or(defaults::default_program())
+    }
+
+    /// Sets whether a login may use a 10G or 11G password verifier when the
+    /// database asks for one. When false, the connection attempt fails with
+    /// [ErrorKind::PasswordVerifierRefused](crate::ErrorKind::PasswordVerifierRefused)
+    /// before any value derived from the password is sent. These verifiers
+    /// are older and weaker than the 12C verifier: whoever sees the login
+    /// exchange can use it to guess the password offline, so they belong on
+    /// an encrypted connection only.
+    pub fn set_allow_legacy_verifiers(mut self, value: bool) -> Self {
+        self.allow_legacy_verifiers = Some(value);
+        self
+    }
+
+    /// Requires AES encryption and SHA-2 integrity over TCP. The unauthenticated
+    /// key exchange does not verify the server identity. Cannot be used with TCPS.
+    /// A server refusing either service fails the connection before authentication.
+    pub fn set_native_encryption(mut self, value: bool) -> Self {
+        self.native_encryption = value;
+        self
+    }
+
+    /// Returns the proxy user associated with the configuration.
+    pub fn proxy_user(&self) -> Option<&str> {
+        self.proxy_user.as_deref()
     }
 
     /// Sets the authorization mode that should be used to establish a
@@ -232,24 +234,23 @@ impl Config {
     }
 
     /// Sets the user name and password to use for connecting to the database.
-    pub fn set_credentials(self, user: &str, password: &str) -> Self {
-        self.set_user(user).set_password(password)
-    }
-
-    /// Sets the method to use to authenticate to the database instead of a
-    /// user name and a password. Note that external authentication requires
-    /// the use of the tcps protocol.
-    pub fn set_external_auth(mut self, value: ExternalAuth) -> Self {
-        let (token, private_key) = match value {
-            ExternalAuth::AccessToken(token) => (token, None),
-            ExternalAuth::IamToken { token, private_key } => {
-                (token, Some(private_key))
-            }
-        };
-        self.external_auth = true;
-        self.token = Some(SecretValue::new(token.as_bytes()));
-        self.private_key =
-            private_key.map(|value| SecretValue::new(value.as_bytes()));
+    /// If a proxy user is specified in square brackets, it will be saved
+    /// separately. If one is not specified, any existing proxy user will be
+    /// left untouched.
+    pub fn set_credentials(mut self, user: &str, password: &str) -> Self {
+        let mut actual_user = user;
+        let mut proxy_user: &str = "";
+        if let Some(start_pos) = user.find('[')
+            && user.ends_with(']')
+            && user.len() > start_pos + 2
+        {
+            proxy_user = &user[start_pos + 1..user.len() - 1];
+            actual_user = &user[..start_pos];
+        }
+        if !proxy_user.is_empty() {
+            self.proxy_user = Some(proxy_user.into());
+        }
+        self.auth_type = AuthType::password(actual_user, password);
         self
     }
 
@@ -278,13 +279,18 @@ impl Config {
         Ok(self)
     }
 
-    /// Sets the new password to use when connecting to the database.
-    pub fn set_new_password(mut self, value: &str) -> Self {
-        if value.is_empty() {
-            self.new_password = None;
-        } else {
-            self.new_password = Some(SecretValue::new(value.as_bytes()));
-        }
+    /// Sets the user name and old password to use for connecting to the
+    /// database and also the new password to use. Upon successful
+    /// authentication, the password of the user will be changed to the
+    /// specified value.
+    pub fn set_new_credentials(
+        mut self,
+        user: &str,
+        old_password: &str,
+        new_password: &str,
+    ) -> Self {
+        self.auth_type =
+            AuthType::new_password(user, old_password, new_password);
         self
     }
 
@@ -299,16 +305,6 @@ impl Config {
         Ok(self)
     }
 
-    /// Sets the password to use when connecting to the database.
-    pub fn set_password(mut self, value: &str) -> Self {
-        if value.is_empty() {
-            self.password = None;
-        } else {
-            self.password = Some(SecretValue::new(value.as_bytes()));
-        }
-        self
-    }
-
     /// Sets the program name to use when connecting to the database.
     pub fn set_program(
         mut self,
@@ -318,6 +314,16 @@ impl Config {
         connect_string_parser::validate_network_name(&program)?;
         self.program = Some(program);
         Ok(self)
+    }
+
+    /// Sets the proxy user to use when connecting to the database.
+    pub fn set_proxy_user(mut self, value: &str) -> Self {
+        if value.is_empty() {
+            self.proxy_user = None;
+        } else {
+            self.proxy_user = Some(value.into());
+        }
+        self
     }
 
     /// Sets the size to use for the statement cache associated with the
@@ -330,6 +336,23 @@ impl Config {
     /// Sets the terminal to use when connecting to the database.
     pub fn set_terminal(mut self, value: impl Into<String>) -> Self {
         self.terminal = Some(value.into());
+        self
+    }
+
+    /// Sets the OAUTH token to use when connecting to the database.
+    pub fn set_token(mut self, token: &str) -> Self {
+        self.auth_type = AuthType::token(token);
+        self
+    }
+
+    /// Sets the IAM token and private key to use when connecting to the
+    /// database.
+    pub fn set_token_and_private_key(
+        mut self,
+        token: &str,
+        private_key: &str,
+    ) -> Self {
+        self.auth_type = AuthType::token_and_private_key(token, private_key);
         self
     }
 
@@ -347,26 +370,15 @@ impl Config {
     /// Sets the certificates, in PEM format, that the certificate presented
     /// by the database server is verified against when a TCPS connection is
     /// established. They replace the public certificate roots, which are then
-    /// not trusted. A wallet without a private key still adds its
-    /// certificates to the ones set here. An error is returned if the value
-    /// contains no certificates or contains one that cannot be used as a
-    /// trust anchor.
+    /// not trusted. The certificates of a wallet are still added to the ones
+    /// set here. An error is returned if the value contains no certificates or
+    /// contains one that cannot be used as a trust anchor.
     pub fn set_trust_anchors_pem(
         mut self,
         value: &str,
     ) -> Result<Self, Error> {
         self.trust_anchors = Some(transport::parse_trust_anchors(value)?);
         Ok(self)
-    }
-
-    /// Sets the user to use when connecting to the database.
-    pub fn set_user(mut self, value: &str) -> Self {
-        if value.is_empty() {
-            self.user = None;
-        } else {
-            self.user = Some(value.into());
-        }
-        self
     }
 
     /// Sets the location to use for loading a wallet (ewallet.pem).
@@ -415,7 +427,7 @@ impl Config {
 
     /// Returns the user associated with the configuration.
     pub fn user(&self) -> Option<&str> {
-        self.user.as_deref()
+        self.auth_type.user()
     }
 
     /// Returns the wallet location associated with the configuration.
@@ -427,12 +439,10 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            user: None,
-            password: None,
-            new_password: None,
-            external_auth: false,
-            token: None,
-            private_key: None,
+            allow_legacy_verifiers: None,
+            native_encryption: false,
+            auth_type: AuthType::Unspecified,
+            proxy_user: None,
             config_dir: defaults::default_config_dir().clone(),
             description_list: None,
             stmtcachesize: None,
@@ -460,6 +470,13 @@ mod tests {
     #[test]
     fn redirects_are_followed_by_default() {
         assert!(Config::default().check_redirect_allowed().is_ok());
+    }
+
+    #[test]
+    fn legacy_verifiers_are_refused_by_default() {
+        assert!(!Config::default().allow_legacy_verifiers());
+        let config = Config::default().set_allow_legacy_verifiers(true);
+        assert!(config.allow_legacy_verifiers());
     }
 
     #[test]

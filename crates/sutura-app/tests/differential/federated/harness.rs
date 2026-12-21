@@ -261,7 +261,7 @@ pub(super) fn tables_on(
         .definitions()
         .models()
         .values()
-        .filter(|model| model.source() == name)
+        .filter(|model| model.source() == Some(name))
         .map(|model| {
             let table = model.table_name().clone();
             let csv = data.join(format!("{table}.csv"));

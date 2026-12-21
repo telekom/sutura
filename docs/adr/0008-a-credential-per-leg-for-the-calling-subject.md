@@ -52,7 +52,7 @@ still checked the withdrawn field was the worse half of a half-done revision.
 postures were spelled `SourceIdentity::{Impersonated, Shared}` in an earlier version of this section,
 against `SharedServiceUser` and `ImpersonationAtSource` in
 [pluggable by declaration](0011-pluggable-by-declaration.md), in
-[the plan](0009-the-plan-from-one-source-to-many.md) and in `docs/implementation-plan.md` - three
+[the plan](0009-the-plan-from-one-source-to-many.md) and in the implementation plan, since deleted - three
 files against one. They are renamed throughout, in prose and in every code block, rather than
 reconciled with a note: a compatibility sentence between two spellings of one enum is a thing the
 first implementer has to adjudicate, and the point of writing a record is that they do not have to.
@@ -1511,8 +1511,8 @@ explicit about what to do with that: a `RefusalReason` variant no test can provo
 refuses to carry. It is deleted rather than left as defence in depth, for the same reason 5d deletes
 `SubjectOnlyDataOnSharedSource` - an arm that reads as a mechanism and resolves to nothing spends a
 reviewer's trust on nothing. The credential-port step in
-`docs/implementation-plan-identity-and-services.md` listed it when this was written and no
-longer does; the variant exists in no record and in no branch.
+the implementation plan, since deleted, listed it when this was written and no
+longer did; the variant exists in no record and in no branch.
 
 **An expired token mid-query is deliberately not on that list**, and the reason is worth more than a
 variant. Once a leg is running there is nothing for sutura to refuse: the data system decides what
@@ -1685,7 +1685,7 @@ and no tenant, and the enforcement has to be the data system's rather than ours.
 **The mechanism it is written for is `oauth`, not `SET ROLE`, and an earlier version of this section had
 it the other way round.** That version tested two roles a pooled service switched into, with a fourth
 assertion on `SET ROLE NONE` versus `RESET ALL`. [The plan](0009-the-plan-from-one-source-to-many.md)'s
-Decision 1 and `docs/implementation-plan.md`'s Postgres-over-OAuth step both **reject** that mechanism -
+Decision 1 and the Postgres-over-OAuth step of the implementation plan, since deleted, both **reject** that mechanism -
 per-subject connections authenticated as the subject, not role switching on a shared pool - so a test
 written for it describes a fixture nobody is building. It is rewritten below for what the plan builds.
 The `SET ROLE` findings earlier in this record keep their place, as the evidence for why the mechanism
@@ -2348,7 +2348,7 @@ with the `oracle` feature (#1446, `crates/sutura-config/src/sources/oracle.rs:17
 **The vendored driver exposes an end-user security context, and what a server does with its roles is
 unmeasured.** `EndUserSecurityContext`, its builder and `EndUserIdentity` are public
 (`vendor/rust-oracledb/src/lib.rs:80-81`, `97`), with `Connection::set_end_user_security_context` at
-`vendor/rust-oracledb/src/connection/mod.rs:320` and its clear twin at `:122`.
+`vendor/rust-oracledb/src/connection/mod.rs:329` and its clear twin at `:122`.
 `EndUserIdentity::Token(String)` exists (`vendor/rust-oracledb/src/end_user_security_context.rs:46-48`),
 and the builder takes `attributes()` (`:130-136`) and `data_roles()` (`:222-225`). Two readings of
 who defines the roles are in the tree, and neither is asserted. The path (c) paragraph of this record
@@ -2372,7 +2372,52 @@ source), and no cell presents a token or an end-user security context to a datab
 reaches a live Oracle with a password login only. So whether a database accepts the shipped token
 path, and whether a 26ai context would apply any grant, are both unmeasured.
 
-## Eighth amendment, 2026-10-23: an Oracle source may run each question under the caller's end-user security context
+## Eighth amendment, 2026-12-20: what the deleted implementation plan held about an `oauth` server and is kept here
+
+The implementation plan, since deleted, held operator facts about a PostgreSQL 18 server, and about three
+third-party validator modules, that no record carried. They are kept as it recorded them, except the closing fact about the upstream pull
+request, which is not from the plan and was checked against the upstream repository. **The limit:** the
+server facts were checked against `REL_18_STABLE` source and the PostgreSQL 18 documentation when the plan was
+written; the module facts came from reading those projects' source and documentation at the same time. None is
+re-measured here, and none was tried on a live server. No Postgres source in this tree authenticates over OAuth:
+`crates/sutura-exec-postgres/src/adbc.rs` documents that `Conninfo` refuses it.
+
+- **`pg_hba.conf` `oauth` options.** `issuer` and `scope` are required. An `issuer` with no `/.well-known/`
+  segment gets `/.well-known/openid-configuration` appended in the discovery response. `scope=""` is accepted by
+  the server, because its required-argument check tests for null rather than empty - a separate trap from the one
+  in `pg_oidc_validator` recorded above. `validator=` is required only when `oauth_validator_libraries` lists more
+  than one library. Without `map=`, the validator's identity must equal the requested role by exact,
+  case-sensitive comparison.
+- **`delegate_ident_mapping` is compared as the string `1`.** `=true`, `=on` and `=yes` silently mean off. `map=`
+  together with `delegate_ident_mapping=1` is refused at load. Under delegation a validator that returns no
+  identity leaves `SYSTEM_USER` null and no `connection authenticated` line is logged, so a source declaring
+  impersonation needs at least a pseudonymous identifier from it.
+- **`oauth_validator_libraries` can also be set with `ALTER SYSTEM`.** It is `PGC_SIGHUP`, and "only in
+  `postgresql.conf`" is the documentation's phrase for that context, which also admits `ALTER SYSTEM` and the
+  server command line and excludes only a session-level `SET`. The paragraph above that says "nowhere else" is
+  wrong on this point.
+- **`hostssl` on that line is this project's policy, not PostgreSQL's.** The server rejects `cert` on anything
+  but `hostssl` and says nothing of `oauth`, and `libpq` has no transport check on this path and sends a bearer
+  token over cleartext. PostgreSQL's own tests authenticate OAuth over a `local` socket. The HTTPS enforcement
+  that exists is on the client's calls to its identity provider, which is another leg.
+- **The validator callback is given the token, the requested role and its own state, and no issuer.** Whether a
+  module learns the matched line's `issuer=` therefore depends on the module reading it, as the check of `iss`
+  against the `pg_hba.conf` `issuer=` recorded above does. A module that does not leaves a two-provider
+  deployment needing one that finds the issuer in the token.
+- **"Reachable only from C" above is wrong.** `PQsetAuthDataHook` takes a C function pointer, and `extern "C"` is
+  how Rust supplies one, so supplying a held token needs no C source. What `libpq` costs is a linked native
+  library on every target. There is still no connection parameter for a token.
+- **CloudNativePG's `kc_validator` checks no `aud` claim.** Its `audience` setting is the request parameter of a
+  Keycloak decision call, not a claim check.
+- **Percona's verifier also accepts a JWKS entry of key type `oct`**, a symmetric key used to verify a
+  signature, which is a weakness apart from the missing audience check recorded above.
+- **The plan's validator choice was audience validation over packaging, and none of it was built.** It would
+  compile `proddata/pg_oauth_validator` into an image we control, pinned by commit because no tag exists, with a
+  `VENDOR.md` entry that states its MPL-2.0 static-link obligation. It also proposed `.with_audience(...)` to
+  Percona's verifier so that a package could replace the build. That upstream pull request,
+  `percona/pg_oidc_validator#50`, closed unmerged on 2026-11-18. No validator is vendored or built in this tree.
+
+## Ninth amendment, 2026-12-21: an Oracle source may run each question under the caller's end-user security context
 
 Three statements of the seventh amendment are false on this tree: the end-user security context
 "is **not built**", "no file under `crates/` names `EndUserSecurityContext`", and "no decision to
@@ -2383,26 +2428,51 @@ build it is made here". The seventh stays as written.
 context instead of a login with the caller's token (`caller_session: own-login`, the default).
 `crates/sutura-config/src/sources/caller_session.rs` refuses the key at load on a source that is not
 `impersonation-at-source` and on every other kind; the kind's own parse refuses every channel but
-`verified`. `crates/sutura-cli/src/oracle.rs` opens such a source with `OracleWarehouse::attaching`.
+`verified` for an impersonating source. `crates/sutura-cli/src/oracle.rs` opens such a source with
+`OracleWarehouse::attaching`.
 
 **The shape.** The broker is unchanged and presents `Presented::SubjectToken`, the token the
 declared `delegation` returns. Each question opens a session of its own, logged in as the declared
-`user`, attaches that token as both the end-user token and the database access token, runs, and
+`user`, attaches that token as both the end-user token and the database-access token, runs, and
 closes the session (`crates/sutura-exec-oracle/src/end_user.rs`). No session carries two callers,
 so a context that is not cleared cannot reach a second caller; the boot connection carries none.
-`attaching` refuses a plaintext dial before it dials, and a database that does not offer end-user
-security contexts at boot. The cost is one login per question, the token login's cost.
+`attaching` refuses a dial that is not verified TLS before it dials, and a database that does not
+offer end-user security contexts at boot. The cost is one login per question, the token login's cost.
+
+**What Oracle's Deep Data Security guide says the client sends, and what the database needs.** The
+payload holds a database-access token, an end-user token that the guide describes as omittable, and
+optional data roles and attributes. The database-access token is an on-behalf-of or client-credentials
+token. The database checks the signature and expiry of both tokens and the `aud` claim of the
+database-access token. The payload is the same for every identity provider; the database settings
+and the claim that names the user differ:
+
+| Identity provider                               | `IDENTITY_PROVIDER_TYPE` | Database settings                                                                                                                        | User name claim  |
+| ----------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Microsoft Entra ID                              | `AZURE_AD`               | `IDENTITY_PROVIDER_CONFIG`: `application_id_uri`, `tenant_id`, `app_id`                                                                  | `upn`            |
+| OCI IAM                                         | `OCI_IAM`                | `IDENTITY_PROVIDER_OAUTH_CONFIG`: `app_id`, `domain_url`, and the credential `OCI_IAM_DOMAIN_DB_CRED$`                                   | `sub`            |
+| Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG`: `issuer`, `jwks_uri`, `audience`, `username_claim`, `application_id_claim`, `roles_claim`, `unique_id_claim` | `username_claim` |
+
+The guide lists the `OAUTH2` type as new in Oracle AI Database 23.26.4. The pinned image is 23.26.3
+(`gvenzl/oracle-free:23.26.3-faststart`), and the `oracle-tier` venue saw it answer `ORA-00096`
+for that type. So on the pinned image a Keycloak-issued token cannot be trusted by the database; on
+23.26.4 or later the guide says it can. sutura holds no cell for either case. sutura has no key that
+names the issuer, so it cannot refuse an issuer at load: a token from an issuer the database does
+not trust is the database's refusal.
 
 **The roles question this record left open.** sutura sends no data roles and no attributes. The
-reading recorded here, and not asserted: Oracle's guide for the feature says an application can
-enable only data roles granted to its own application identity, beside those the identity provider
-maps. What a server resolves is unmeasured, so neither the path (c) text nor the driver's is
-settled by this amendment.
+guide says the database reads the end user's IAM roles from the role claims of the end-user token
+(`roles` for Entra ID, a configured group claim for OCI IAM, `roles_claim` for `OAUTH2`) and
+matches them to data roles by `MAPPED TO`; the data roles an application requests are enabled only
+if they are granted to its application identity, and a request for an ungranted role is ignored.
+This is what the guide says. No cell here has asked a server.
 
-**The limit.** A fake listener shows what the driver sends (`crates/sutura-exec-oracle/tests/dial.rs`),
-and the `oracle-tier` job shows one database refusing an attached question when it trusts no
-issuer. No released self-hosted image accepts an OAuth 2.0 issuer yet: the pinned image refuses the
-`OAUTH2` identity provider type with `ORA-00096`, and `nix/oracle-tier-tcps.sh` fails
-the tier the day an image answers otherwise. So whether a database accepts one token in both
-fields and applies a data grant to the context is unmeasured, and the `AGENTS.md` leg-2 sentence is
-unchanged.
+**What the guide does not say.** It does not say whether one token may fill both fields of a
+two-token payload, which is what sutura sends. It states no error numbers for a refused token. It
+does not say that the database checks the `iss` claim for Entra ID or OCI IAM.
+
+**The limit.** A fake listener shows what the driver sends (`crates/sutura-exec-oracle/src/tests/end_user.rs`).
+The `oracle-tier` job configures no identity provider, so no venue shows a database trusting a token
+or applying a data grant to an attached context, for any of the three. An earlier draft of this
+change carried a live cell that expected `ORA-52600` from a database with no identity provider; the
+venue saw the connection close after about 30 seconds instead, and the cell is removed. The
+`AGENTS.md` leg-2 sentence is unchanged.

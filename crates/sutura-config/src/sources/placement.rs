@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use super::SourceKind;
-use super::transport::{SourceTransport, TrustAnchors};
+use super::transport::SourceTransport;
 
 /// The project a `BigQuery` query job is billed to.
 ///
@@ -52,27 +52,10 @@ use super::transport::{SourceTransport, TrustAnchors};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BillingProject(String);
 
-/// A `BigQuery` dataset id: the middle part of the `project.dataset.table` path a model names.
-///
-/// **No `sources:` key reads it.** A source declares no default dataset - a `dataset` key is refused
-/// at load - and every model names its table in full, so the dataset travels inside the table path
-/// that `sutura-domain` parses and not beside the SQL. Nothing but this module's tests constructs a
-/// `DatasetId` today; the type the adapter writes into a request is
-/// `sutura_exec_bigquery::transport::DatasetId`.
-///
-/// `parse` accepts `[A-Za-z0-9_]`, 1 to 1024 characters. Unlike [`BillingProject`] this one does not
-/// reach a URL path, so the constraint is not an escaping argument: it is that a dataset id which is
-/// not an identifier is worth refusing when it is parsed rather than on the first question. Case is
-/// PRESERVED, because a dataset id is case-sensitive and folding it here would turn a name that
-/// works into a dataset that does not exist.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DatasetId(String);
-
 /// Why a declared name for a cloud resource was not usable.
 ///
-/// One type for both newtypes above, with the offending key named by the caller rather than by the
-/// variant: the shapes differ and the *reasons* do not, so two near-identical enums would be two
-/// places to keep one set of sentences.
+/// The offending key is named by the caller rather than by the variant, so one set of sentences
+/// serves every declared cloud resource name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidResourceName {
     /// Nothing was written, or only whitespace was.
@@ -96,9 +79,6 @@ pub enum InvalidResourceName {
 /// What a project id may be built from, quoted in a refusal so the message is actionable.
 const PROJECT_ACCEPTED: &str = "a project id is 6 to 30 characters of lowercase letters, digits and \
                                 hyphens, starting with a letter and not ending with a hyphen";
-
-/// What a dataset id may be built from.
-const DATASET_ACCEPTED: &str = "a dataset id is 1 to 1024 characters of letters, digits and underscores";
 
 impl BillingProject {
     /// The shortest and longest a project id may be.
@@ -145,42 +125,6 @@ impl BillingProject {
                 position: "the last",
                 accepted: PROJECT_ACCEPTED,
             });
-        }
-        Ok(Self(String::from(trimmed)))
-    }
-
-    /// The id, for building a request.
-    #[inline]
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl DatasetId {
-    const MOST: usize = 1024;
-
-    /// Parses a declared dataset id.
-    pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidResourceName> {
-        let trimmed = raw.as_ref().trim();
-        if trimmed.is_empty() {
-            return Err(InvalidResourceName::Empty);
-        }
-        let length = trimmed.chars().count();
-        if length > Self::MOST {
-            return Err(InvalidResourceName::Length {
-                found: length,
-                least: 1,
-                most: Self::MOST,
-            });
-        }
-        for (at, character) in trimmed.chars().enumerate() {
-            if !matches!(character, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_') {
-                return Err(InvalidResourceName::Character {
-                    at,
-                    accepted: DATASET_ACCEPTED,
-                });
-            }
         }
         Ok(Self(String::from(trimmed)))
     }
@@ -322,63 +266,7 @@ impl SocketDirectory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OracleServiceName(String);
 
-/// How an Oracle listener is reached: TLS, verified against the bundle at `anchors` only.
-///
-/// Those certificates replace the driver's bundled public certificate authorities. The host is
-/// dialled as `server_name`, the name the handshake verifies. No plaintext channel is representable.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OracleChannel {
-    anchors: PathBuf,
-    server_name: TlsServerName,
-}
-
-/// Why a declared transport has no [`OracleChannel`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NoOracleChannel {
-    /// A TLS mode the driver cannot honour, as the refusal names it.
-    Undeliverable(&'static str),
-    /// A `verified` host that is not a name TLS can verify.
-    ServerName(InvalidTlsServerName),
-    /// `plaintext`, which no Oracle channel carries.
-    Plaintext,
-}
-
-impl OracleChannel {
-    /// The channel `transport` declares for `host` - the one match both Oracle kinds, a source and
-    /// an rdbms catalog, read their transport through.
-    pub(crate) fn declared(host: &HostName, transport: SourceTransport) -> Result<Self, NoOracleChannel> {
-        match transport {
-            SourceTransport::Plaintext => Err(NoOracleChannel::Plaintext),
-            SourceTransport::Verified {
-                anchors: TrustAnchors::File(anchors),
-            } => Ok(Self {
-                anchors,
-                server_name: TlsServerName::parse(host).map_err(NoOracleChannel::ServerName)?,
-            }),
-            SourceTransport::Verified {
-                anchors: TrustAnchors::System,
-            } => Err(NoOracleChannel::Undeliverable("verified with `transport_anchors: system`")),
-            SourceTransport::Mutual { .. } => Err(NoOracleChannel::Undeliverable("mutual")),
-        }
-    }
-
-    /// The PEM bundle whose certificates are the only ones the listener is verified against.
-    #[must_use]
-    pub fn anchors(&self) -> &Path {
-        &self.anchors
-    }
-
-    /// The name the host is dialled as and the handshake verifies.
-    #[must_use]
-    pub const fn server_name(&self) -> &TlsServerName {
-        &self.server_name
-    }
-
-    /// The anchors path and the server name, for a connection that keeps them as its own fields.
-    pub(crate) fn into_parts(self) -> (PathBuf, TlsServerName) {
-        (self.anchors, self.server_name)
-    }
-}
+pub use super::oracle_transport::{OracleChannel, OracleTransport};
 
 /// The host of a `verified` Oracle source, parsed as the name TLS verifies.
 ///
@@ -475,6 +363,40 @@ pub enum PostgresDial {
     },
 }
 
+/// The base URL of a `cube`, `node` or `foundry` source, trimmed and without userinfo.
+///
+/// `parse` refuses a value containing `@`, which carries credentials however a URL parser splits it,
+/// and checks nothing else: it does not refuse an empty value (the entry parser's `required` does,
+/// before `parse` runs), and scheme, host and path are parsed where each adapter builds its client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEndpoint(String);
+
+/// Why a declared source endpoint is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidSourceEndpoint {
+    /// The value contains an `@`.
+    #[error("it contains `@`, and an endpoint carries no credentials")]
+    Userinfo,
+}
+
+impl SourceEndpoint {
+    /// Parses a declared source endpoint.
+    pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidSourceEndpoint> {
+        let trimmed = raw.as_ref().trim();
+        if trimmed.contains('@') {
+            return Err(InvalidSourceEndpoint::Userinfo);
+        }
+        Ok(Self(String::from(trimmed)))
+    }
+
+    /// The endpoint as written, trimmed.
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Where one declared source's data is.
 ///
 /// The module header carries why this is an enum. What is worth repeating at the type is that
@@ -557,9 +479,9 @@ pub enum SourcePlacement {
     /// under the identity the deployment declared, the password read from a FILE at boot and never
     /// written in the settings tree. There is no `unix_socket` and no `database` key, and both
     /// absences are deliberate rather than pending: `ClickHouse`'s HTTP interface is dialled over
-    /// TCP only, and `sutura_exec_clickhouse::transport::Http` sends no `database` parameter - so a
-    /// `database:` here would be a key an operator wrote and the deployment reads past, which is
-    /// exactly what `parse_placement`'s foreign-key rule refuses on every other kind.
+    /// TCP only, and the adapter's endpoint names no `database` - so a `database:` here would be a
+    /// key an operator wrote and the deployment reads past, which is exactly what
+    /// `parse_placement`'s foreign-key rule refuses on every other kind.
     ClickHouse {
         /// The host its HTTP interface is served on. A non-loopback host with no TLS declared is
         /// refused at parse, the same fail-closed rule [`Self::Postgres`] is held to.
@@ -581,13 +503,11 @@ pub enum SourcePlacement {
     },
     /// An Oracle Database, reached over its TCP listener.
     ///
-    /// **The static-credential half, in [`Self::ClickHouse`]'s shape - with an [`OracleChannel`]
-    /// rather than a [`SourceTransport`]**, because the driver verifies against a PEM bundle and
-    /// presents no client certificate: `mutual` and `transport_anchors: system` are refused at parse
-    /// rather than carried here. A listener's redirect is refused, so the connection stays on the
-    /// declared host (`crate::sources`' `oracle` parse names the cell that holds it).
+    /// [`OracleChannel`] declares verified TLS or acknowledged native encryption. Native encryption
+    /// does not authenticate the server. Mutual TLS and the host's trust store remain refused.
+    /// A listener redirect is refused, keeping the connection on the declared host.
     Oracle {
-        /// The listener's host, the name [`OracleChannel::server_name`] verifies.
+        /// The listener's host; verified TLS authenticates this name, native encryption does not.
         host: HostName,
         /// The listener's port. `1521` by convention, declared rather than defaulted.
         port: u16,
@@ -621,13 +541,50 @@ pub enum SourcePlacement {
     /// `security.outbound.transport_anchors`, and no per-source channel is declared.
     Cube {
         /// The API's base URL, `scheme://host[:port]`. Parsed where the HTTP client is built.
-        endpoint: String,
+        endpoint: SourceEndpoint,
         /// The file the deployment's one token is read from at boot, absolute.
         token_file: PathBuf,
         /// The hops each caller's token is exchanged through, in order, on an
         /// `impersonation-at-source` entry; empty on any other. The last hop's token is the
         /// request's bearer.
         delegation: Vec<crate::sources::workload_identity::DelegationDeclared>,
+    },
+    /// Another sutura node, reached over one Arrow Flight call per leg.
+    Node {
+        /// The node's `https` origin. Parsed where the node client is built.
+        endpoint: SourceEndpoint,
+        /// The hops each caller's token is exchanged through, in order. Never empty: the last
+        /// hop's token, for the node's audience, is the bearer of every leg.
+        delegation: Vec<crate::sources::workload_identity::DelegationDeclared>,
+    },
+    /// A Foundry ontology SQL endpoint, reached over its synchronous Arrow API.
+    ///
+    /// The source carries an ontology identifier and, when shared, a deployment token. The endpoint
+    /// is parsed by the HTTP adapter at the composition root, where the shared outbound TLS
+    /// declaration is available; keeping the raw endpoint here preserves the config crate's adapter
+    /// boundary.
+    Foundry {
+        /// The Foundry origin, without an API path.
+        endpoint: SourceEndpoint,
+        /// The ontology API name or resource identifier sent in the request body.
+        ontology: String,
+        /// The deployment token read once at boot. A `shared-service-user` source declares exactly
+        /// one of this and `client_credentials`; an `impersonation-at-source` one declares neither,
+        /// because each question sends the caller's own token from `foundry_login`.
+        token_file: Option<PathBuf>,
+        /// The deployment's client-credentials grant, minted and refreshed - the shared
+        /// alternative to `token_file`.
+        client_credentials: Option<crate::client_credentials::ClientCredentialsSettings>,
+        /// An impersonating source's startup-only identity: what its anchors run as, declared
+        /// beside `verification_identity`. Never presented for a caller's question.
+        verification_client_credentials: Option<crate::client_credentials::ClientCredentialsSettings>,
+        /// The object types the source's API-name directory and each caller's listing leave out:
+        /// the one list the source and the `foundry` catalog of the same alias share - whichever of
+        /// the two wrote one (the catalog adopts the source's when only the source wrote it), else
+        /// the default. Both written with different sets of patterns is refused at load.
+        exclude_object_types: sutura_domain::model::ObjectTypeExclusions,
+        /// Whether the source wrote `exclude_object_types` itself.
+        exclusions_written: bool,
     },
 }
 
@@ -648,6 +605,8 @@ impl SourcePlacement {
             Self::Oracle { .. } => SourceKind::Oracle,
             Self::Cube { .. } => SourceKind::Cube,
             Self::Duckdb { .. } => SourceKind::Duckdb,
+            Self::Node { .. } => SourceKind::Node,
+            Self::Foundry { .. } => SourceKind::Foundry,
         }
     }
 }
@@ -673,6 +632,13 @@ pub enum InvalidDelegation {
          an `https://` endpoint"
     )]
     PlaintextEndpoint,
+    /// A `node` source that is not `impersonation-at-source`: a leg reaches the other node only as
+    /// a caller's exchanged token, never as this deployment.
+    #[error(
+        "a `node` source runs each leg as its caller - declare `impersonation-at-source` and the \
+         `delegation` each caller's token is exchanged through for the node's audience"
+    )]
+    NodeNotImpersonating,
 }
 
 #[cfg(test)]
@@ -680,8 +646,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        BillingProject, DatasetId, HostName, InvalidHostName, InvalidResourceName, InvalidSocketDirectory, SocketDirectory,
-        SourcePlacement,
+        BillingProject, HostName, InvalidHostName, InvalidResourceName, InvalidSocketDirectory, SocketDirectory, SourcePlacement,
     };
     use crate::sources::SourceKind;
 
@@ -807,30 +772,6 @@ mod tests {
             BillingProject::parse("abcde").expect_err("five is too short"),
             InvalidResourceName::Length { found: 5, .. }
         ));
-    }
-
-    #[test]
-    fn a_dataset_id_keeps_its_case_because_a_dataset_id_is_case_sensitive() {
-        // Folding here would turn a working declaration into a dataset that does not exist, which is
-        // the one normalisation this workspace's "sanitize then validate" habit must NOT do.
-        assert_eq!(
-            DatasetId::parse("Analytics_Prod")
-                .expect("mixed case is a dataset id")
-                .as_str(),
-            "Analytics_Prod"
-        );
-        // A hyphen is legal in a project id and not in a dataset id, which is why the two newtypes
-        // are not one.
-        assert!(matches!(
-            DatasetId::parse("analytics-prod"),
-            Err(InvalidResourceName::Character { .. })
-        ));
-        assert_eq!(
-            BillingProject::parse("analytics-prod")
-                .expect("a hyphen IS in a project id")
-                .as_str(),
-            "analytics-prod"
-        );
     }
 
     #[test]

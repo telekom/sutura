@@ -32,12 +32,13 @@ use std::fmt;
 
 use crate::constants;
 use crate::db_type::DbType;
+use crate::error::Error;
 use crate::read_buffer::FromBuf;
 use crate::write_buffer::ToBuf;
 use crate::write_buffer::WriteBuffer;
 
 /// Represents the value of INTERVAL YEAR TO MONTH columns in the database.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct OracleIntervalYM {
     years: i32,
     months: i8,
@@ -66,6 +67,12 @@ impl fmt::Display for OracleIntervalYM {
     }
 }
 
+impl fmt::Debug for OracleIntervalYM {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_tuple("OracleIntervalYM").field(&self.to_string()).finish()
+    }
+}
+
 impl FromBuf for OracleIntervalYM {
     fn from_buf(buf: &[u8]) -> Self {
         let years = u32::from_be_bytes(buf[0..4].try_into().unwrap());
@@ -82,9 +89,9 @@ impl ToBuf for OracleIntervalYM {
         buf: &mut WriteBuffer,
         db_type: &'static DbType,
         write_length: bool,
-    ) {
+    ) -> Result<(), Error> {
         if write_length {
-            buf.write_u8(db_type.buffer_size_factor.try_into().unwrap());
+            buf.write_u8(db_type.buffer_size_factor.try_into()?);
         }
         buf.write_u32be(
             (self.years() as u32).wrapping_add(constants::DURATION_MID),
@@ -92,5 +99,6 @@ impl ToBuf for OracleIntervalYM {
         buf.write_u8(
             (self.months() as u8).wrapping_add(constants::DURATION_OFFSET),
         );
+        Ok(())
     }
 }

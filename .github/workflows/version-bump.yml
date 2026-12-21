@@ -18,8 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: release
-    permissions:
-      contents: write
     steps:
       - name: Refuse to run outside main
         env:
@@ -36,10 +34,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
 
       - name: Refuse a stale dispatch
         # Checkout persists no credential. This command-scoped helper answers Git's one HTTPS
@@ -59,7 +59,9 @@ jobs:
         id: next
         run: |
           set -eu
-          next_raw="$(nix run .#git-cliff -- --bumped-version 2>/dev/null || true)"
+          # git-cliff prints the current version and exits 0 when there is nothing to bump, so a
+          # failure here is a tool or config error and must fail the step, not read as no release.
+          next_raw="$(nix run .#git-cliff -- --bumped-version)"
           # `--exclude`: `release-performance.yml` tags `v<version>-performance` on a released
           # commit, and `v[0-9]*` matches it too. Measured on a scratch repository: an annotated
           # one wins an unmatched describe over the release's own tag, and loses with the exclude.
@@ -70,7 +72,11 @@ jobs:
           prev="v${prev_raw#v}"
           echo "previous: ${prev_raw:-none}"
           echo "next:     ${next_raw:-none}"
-          if [ -z "$next_raw" ] || [ "$next" = "$prev" ]; then
+          if [ -z "$next_raw" ]; then
+            echo "::error::git-cliff printed no next version"
+            exit 1
+          fi
+          if [ "$next" = "$prev" ]; then
             echo "no version change: nothing to release"
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
@@ -92,7 +98,7 @@ jobs:
       - name: Mint the release App's token
         id: app-token
         if: steps.next.outputs.release == 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -115,7 +121,7 @@ jobs:
           # `fuzz/` is its own cargo workspace (see `fuzz/Cargo.toml`'s header) that depends on
           # the sutura crates by path - `--workspace` above only ever touches the ROOT lock, so
           # without this line `fuzz/Cargo.lock` keeps pinning the PREVIOUS version and the very
-          # next `check-boundaries` run (`release.yml`'s own `gates` job at line 97, or any later
+          # next `check-boundaries` run (`release.yml`'s own `gates` job, or any later
           # PR) fails `cargo metadata --locked` against `fuzz/Cargo.toml` on a commit already
           # tagged and pushed to main - github.com/telekom/sutura, the v0.6.0 release (`3ab86ad77`).
           nix run .#cargo -- update --workspace --manifest-path fuzz/Cargo.toml
@@ -135,7 +141,9 @@ jobs:
           #
           # `dprint` is NOT a hygiene member - it is `just lint-text`'s own tool - so it is
           # checked on its own line rather than assumed covered by the line above.
-          nix run .#xtask -- hygiene
+          # Build the unchanged guard from this dispatch's commit; check the bumped working tree.
+          BASE_FLAKE="git+file://$PWD?rev=$GITHUB_SHA"
+          nix run "$BASE_FLAKE"#xtask -- hygiene
           nix run .#dprint -- check CHANGELOG.md
 
       - name: Commit and tag

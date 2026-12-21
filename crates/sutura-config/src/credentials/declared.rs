@@ -2,9 +2,9 @@
 //! in, that subject's own credential (or the declared principal a switching source becomes) out.
 //!
 //! **A federating source is presented the asker's own verified assertion and nothing beside it**
-//! ([`DeclaredPrincipalBroker::federating`]). The `BigQuery` adapter puts it behind a
-//! workload-identity credential document, Google's token service exchanges it for a federated token
-//! of the pool's `principal://.../subject/<sub>`, and the data system's own grants and row policies
+//! ([`DeclaredPrincipalBroker::federating`]). The `BigQuery` adapter exchanges it at Google's token
+//! service for a federated token of the pool's `principal://.../subject/<sub>`, which verifies the
+//! assertion, and the data system's own grants and row policies
 //! on that principal decide what the caller reads (`docs/adr/0032`'s option 3). There is no
 //! subject map and no account to become: a caller with no grant is
 //! refused by the data system, never answered as anybody else.
@@ -16,8 +16,8 @@
 //! **Why this is the only declared broker.** It used to sit beside an EXCHANGING one, whose two HTTP
 //! hops went away with the `wire` transport (`docs/adr/0018`'s eighth amendment). What the ADBC
 //! transport needs is narrower: not a token to exchange, but the asking subject's OWN assertion for
-//! the driver to federate against the pool this source declares. No socket and no cache - Google's
-//! token service performs the exchange - but an EXPIRY, because credential material ages out.
+//! the adapter to exchange at the pool this source declares. No cache - the adapter asks Google's
+//! token service per question - but an EXPIRY, because credential material ages out.
 //!
 //! **A switching source is the second thing it presents** ([`DeclaredPrincipalBroker::switching`]):
 //! no map - the leg carries the caller's own verified subject as [`Presented::SubjectPrincipal`],
@@ -48,8 +48,12 @@
 //! lint, hook or gate here reads a live policy, and the driver's token fetch is lazy, so a pool that
 //! refuses the assertion or a principal with no grant surfaces on the FIRST QUESTION by that
 //! subject, never at boot.
+//!
+//! An authenticating source is built and unobserved: no run has shown an Oracle database resolving
+//! the returned token to the asker (`docs/where-identity-is-proven.md`), so Oracle is supported as
+//! `shared-service-user` only, for now.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sutura_domain::identity::{
     BillTo, CredentialBroker, CredentialsDoNotCoverThePlan, Delegation, DelegationFailed, Expiry, LegCredentials, Minted,
@@ -97,7 +101,9 @@ pub enum DeclaredPrincipalsUnusable {
 #[derive(Debug, Clone, Default)]
 pub struct DeclaredPrincipalBroker {
     shared: BTreeMap<SourceName, SharedIdentityDeclared>,
+    admissions: super::SourceAdmissions,
     federating: BTreeMap<SourceName, Option<Delegation>>,
+    google_tokens: BTreeSet<SourceName>,
     /// Each source that runs a caller as their verified name, the deployment's own user there - a
     /// name no caller is run as - and, for a source each caller signs in at, the exchange for the
     /// token they sign in with.
@@ -120,6 +126,13 @@ impl DeclaredPrincipalBroker {
         Self::default()
     }
 
+    /// Installs resolved source policy before any source's credentials are constructed.
+    #[must_use]
+    pub fn admitting(mut self, admissions: super::SourceAdmissions) -> Self {
+        self.admissions = admissions;
+        self
+    }
+
     /// Declares one shared source and the operator's acknowledgement for it.
     #[must_use]
     pub fn shared(mut self, at: SourceName, declared: SharedIdentityDeclared) -> Self {
@@ -135,6 +148,14 @@ impl DeclaredPrincipalBroker {
     #[must_use]
     pub fn federating(mut self, at: SourceName, delegation: Option<Delegation>) -> Self {
         drop(self.federating.insert(at, delegation));
+        self
+    }
+
+    /// Accepts only Google-tokeninfo admission and forwards that request's token without refresh.
+    #[must_use]
+    pub fn caller_google_token(mut self, at: SourceName) -> Self {
+        drop(self.federating.insert(at.clone(), None));
+        let _new = self.google_tokens.insert(at);
         self
     }
 
@@ -221,11 +242,24 @@ impl CredentialBroker for DeclaredPrincipalBroker {
     type Error = DeclaredPrincipalsUnusable;
 
     fn mint(&self, context: &RequestContext, sources: &SourceSet) -> Result<Minted, Self::Error> {
+        if let Some(source) = self.admissions.refused(context, sources) {
+            return Ok(Minted::Refused { source });
+        }
         // **Two passes, and the order is the property** - `sutura_config::StaticCredentialBroker`
         // carries the argument: a plan whose SECOND source is unmintable must be refused before the
         // first one's credential is built, so "refused before anything was minted" is true of what
         // happened rather than only of what escaped.
         for source in sources.iter() {
+            if self.google_tokens.contains(source)
+                && !context
+                    .verifier()
+                    .is_some_and(sutura_domain::identity::AdmittingVerifier::is_google_tokeninfo)
+            {
+                return Ok(Minted::Refused { source: source.clone() });
+            }
+            if context.is_gateway_admitted() && !self.shared.contains_key(source) {
+                return Ok(Minted::Refused { source: source.clone() });
+            }
             if !self.shared.contains_key(source)
                 && !self.federating.contains_key(source)
                 && !self.switching.contains_key(source)
@@ -235,9 +269,9 @@ impl CredentialBroker for DeclaredPrincipalBroker {
                 return Ok(Minted::Refused { source: source.clone() });
             }
         }
-        // The FULL verified subject, which is the only key on which two distinct callers stay
-        // distinct. `None` for a request with no verified subject at all - an impersonating source
-        // then has nobody to be, and the refusal below is what it gets.
+        // Backend principal spelling stays raw; the subject and admission policy retain the verifier.
+        // `None` for a request with no verified subject - an impersonating source then has nobody to
+        // be, and the refusal below is what it gets.
         let asked_by = context.chain().subject();
         let key = asked_by.key();
         // The document leg 1 verified. A broker that federates REQUIRES one - a subject with no
@@ -282,6 +316,11 @@ impl CredentialBroker for DeclaredPrincipalBroker {
             // principal beside it**: the source opens this request's session with it and resolves
             // who it is. A caller with no assertion has nothing to exchange and is refused. The
             // exchange runs below, after every refusal.
+            //
+            // **A gateway-admitted caller is also refused here (`github.com/telekom/sutura#1884`).**
+            // A gateway proof is a credential the gateway minted - not the caller's own direct
+            // assertion. The gateway has already performed any credential exchange; re-exchanging its
+            // intermediate assertion would bypass the caller's own identity boundary.
             if let Some(delegation) = self.authenticating.get(source) {
                 let (Some(_), Some(assertion), Some(expires)) = (key, assertion, assertion_expires) else {
                     return Ok(Minted::Refused { source: source.clone() });
@@ -300,7 +339,8 @@ impl CredentialBroker for DeclaredPrincipalBroker {
                     return Ok(Minted::Refused { source: source.clone() });
                 }
                 // A caller who signs in presents the EXCHANGED token beside their name; the exchange
-                // runs below, after every refusal.
+                // runs below, after every refusal. Gateway-admitted callers are refused before the
+                // exchange path for the same reason as the authenticating case above.
                 if let Some(delegation) = delegation.as_ref() {
                     let (Some(assertion), Some(expires)) = (assertion, assertion_expires) else {
                         return Ok(Minted::Refused { source: source.clone() });
@@ -323,6 +363,7 @@ impl CredentialBroker for DeclaredPrincipalBroker {
             // nothing for Google's token service to verify - and the only alternative to refusing is
             // answering as the deployment. Every other caller is presented its own assertion: which
             // rows that caller reads is the data system's grants on its federated principal.
+            // Gateway-admitted callers are also refused: same boundary, same reason.
             let (Some(_), Some(assertion), Some(expires)) = (key, assertion, assertion_expires) else {
                 return Ok(Minted::Refused { source: source.clone() });
             };
@@ -407,10 +448,20 @@ mod addressing {
             Secret::new(format!("assertion.for.{raw}")),
             4_102_444_800,
         )
+        .admitted_by(sutura_domain::identity::AdmittingVerifier::of(
+            sutura_domain::identity::VerifierId::primary(),
+            String::from("https://issuer.example.com"),
+            sutura_domain::identity::VerifierMode::Direct,
+        ))
     }
 
     fn addressing() -> DeclaredPrincipalBroker {
-        DeclaredPrincipalBroker::empty().addressing(warehouse(), None)
+        DeclaredPrincipalBroker::empty()
+            .admitting(crate::credentials::SourceAdmissions::default().and(
+                warehouse(),
+                Some(std::iter::once(sutura_domain::identity::VerifierId::primary()).collect()),
+            ))
+            .addressing(warehouse(), None)
     }
 
     #[test]

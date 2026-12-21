@@ -22,9 +22,12 @@ fn identifier(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// The checks both readers' constructors make before any SQL exists: the schema and the predicate
-/// column are identifiers, so quoting them cannot be a vehicle for SQL, and an absent cap selects
-/// its documented default.
+/// The checks both readers' constructors make before any SQL exists: the schema is an identifier,
+/// so quoting it cannot be a vehicle for SQL, the predicate column is syntax-checked the same way,
+/// and an absent cap selects its documented default. The predicate column names an **extra**
+/// column on [`DOCUMENTATION_VIEW`] beyond its fixed row shape (a soft-delete marker, say) - there
+/// is no fixed set to check it against here, so whether it actually exists on the view is checked
+/// against the source's own column metadata at first load (`telekom/sutura#2161`).
 pub(crate) fn checked_bounds(
     documentation_schema: &str,
     predicate: &RowPredicate,
@@ -40,9 +43,35 @@ pub(crate) fn checked_bounds(
             Some(column.as_str())
         }
     };
-    if predicate_column.is_some_and(|column| !identifier(column)) {
+    if let Some(column) = predicate_column
+        && !identifier(column)
+    {
         return Err(InvalidReaderConfig::PredicateColumn);
     }
+    default_bounds(row_cap, byte_cap)
+}
+
+/// The check [`checked_bounds`] makes for a dictionary's single predicate, generalised to a mapped
+/// description source's predicate list: every predicate's column must be a safe identifier before
+/// any SQL text exists. Membership, like every other mapped source column, is checked against the
+/// separately configured source table's metadata at first load.
+pub(crate) fn checked_mapping_bounds<'a>(
+    columns: impl Iterator<Item = &'a str>,
+    row_cap: Option<NonZeroU64>,
+    byte_cap: Option<NonZeroU64>,
+) -> Result<DictionaryBounds, InvalidReaderConfig> {
+    for column in columns {
+        if !identifier(column) {
+            return Err(InvalidReaderConfig::PredicateColumn);
+        }
+    }
+    default_bounds(row_cap, byte_cap)
+}
+
+pub(crate) fn default_bounds(
+    row_cap: Option<NonZeroU64>,
+    byte_cap: Option<NonZeroU64>,
+) -> Result<DictionaryBounds, InvalidReaderConfig> {
     Ok(DictionaryBounds::new(
         row_cap
             .or_else(|| NonZeroU64::new(DEFAULT_MAX_DICTIONARY_ROWS))
@@ -51,6 +80,180 @@ pub(crate) fn checked_bounds(
             .or_else(|| NonZeroU64::new(DEFAULT_MAX_DICTIONARY_BYTES))
             .ok_or(InvalidReaderConfig::DefaultBound)?,
     ))
+}
+
+/// Fixed read shapes. Native mode carries no documentation-view selectors.
+#[derive(Debug, Clone)]
+pub(crate) enum ReadQuery {
+    Descriptions(crate::descriptions::MappedDescriptions),
+    View {
+        schema: String,
+        environment: String,
+        predicate: RowPredicate,
+        relationships_view: Option<String>,
+    },
+    Native {
+        selection: sutura_domain::catalog::DictionarySelection,
+        unbounded_number: Option<sutura_domain::warehouse::schema::UnboundedNumber>,
+    },
+}
+
+impl ReadQuery {
+    pub(crate) fn native(selection: &sutura_domain::catalog::DictionarySelection) -> Self {
+        Self::Native {
+            selection: selection.clone(),
+            unbounded_number: None,
+        }
+    }
+
+    pub(crate) fn finish(
+        &self,
+        dictionary: Dictionary,
+        dialect: sutura_domain::warehouse::schema::TypeDialect,
+    ) -> Result<Dictionary, RdbmsError> {
+        match self {
+            Self::View { .. } | Self::Descriptions(_) => Ok(dictionary),
+            Self::Native {
+                selection,
+                unbounded_number,
+            } => dictionary.native_with_unbounded_number(selection, dialect, *unbounded_number),
+        }
+    }
+
+    pub(crate) fn with_relationships_view(&mut self, view: Option<&str>) -> Result<(), InvalidReaderConfig> {
+        if let Some(view) = view
+            && !identifier(view)
+        {
+            return Err(InvalidReaderConfig::Schema);
+        }
+        if let Self::View { relationships_view, .. } = self {
+            *relationships_view = view.map(str::to_owned);
+        }
+        Ok(())
+    }
+
+    pub(crate) const fn documented_relationships(&self) -> bool {
+        matches!(
+            self,
+            Self::View {
+                relationships_view: Some(_),
+                ..
+            }
+        )
+    }
+
+    pub(crate) fn relationships_statement(&self, oracle: bool, bounds: DictionaryBounds) -> Option<String> {
+        let Self::View {
+            schema,
+            relationships_view: Some(view),
+            ..
+        } = self
+        else {
+            return self.native_constraint_statement(oracle, bounds);
+        };
+        Some(crate::relationships::constraints::documentation_statement(
+            schema,
+            view,
+            oracle,
+            bounds.max_rows().get().saturating_add(1),
+        ))
+    }
+
+    pub(crate) const fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
+        match self {
+            Self::Native { unbounded_number, .. } => *unbounded_number,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn native_constraint_statement(&self, oracle: bool, bounds: DictionaryBounds) -> Option<String> {
+        let Self::Native { selection, .. } = self else { return None };
+        let count = selection.include().len();
+        let limit = bounds.max_rows().get().saturating_add(1);
+        if oracle {
+            #[cfg(feature = "live-oracle")]
+            return Some(crate::native::sql::oracle_constraints(count, limit));
+            #[cfg(not(feature = "live-oracle"))]
+            return None;
+        }
+        Some(crate::native::sql::postgres_constraints(count, limit))
+    }
+
+    /// The schema and live-row predicate column a view read names, if any - what
+    /// [`crate::postgres_reader::PostgresReader::select`] and its Oracle equivalent check against
+    /// the documentation view's actual source columns at first load.
+    pub(crate) const fn predicate_column(&self) -> Option<(&str, &str)> {
+        let Self::View { schema, predicate, .. } = self else {
+            return None;
+        };
+        match predicate {
+            RowPredicate::None => None,
+            RowPredicate::IsNull(column) | RowPredicate::IsNotNull(column) | RowPredicate::Equals { column, .. } => {
+                Some((schema.as_str(), column.as_str()))
+            }
+        }
+    }
+
+    pub(crate) fn environment(&self) -> &str {
+        match self {
+            Self::View { environment, .. } => environment,
+            Self::Descriptions(_) => "descriptions",
+            Self::Native { .. } => "native",
+        }
+    }
+
+    pub(crate) fn binds(&self) -> Vec<String> {
+        match self {
+            Self::Descriptions(mapping) => mapping.binds(),
+            Self::Native { selection, .. } => selection
+                .include()
+                .iter()
+                .map(|include| include.schema().sql_like())
+                .collect(),
+            Self::View {
+                environment, predicate, ..
+            } => {
+                let mut values = vec![environment.clone()];
+                if let RowPredicate::Equals { value, .. } = predicate {
+                    values.push(value.clone());
+                }
+                values
+            }
+        }
+    }
+
+    pub(crate) fn postgres_statement(&self, bounds: DictionaryBounds) -> String {
+        let limit = bounds.max_rows().get().saturating_add(1);
+        match self {
+            Self::Descriptions(mapping) => mapping.statement(false, limit),
+            Self::Native { selection, .. } => crate::native::sql::postgres(selection.include().len(), limit),
+            Self::View { schema, predicate, .. } => {
+                let predicate = match predicate {
+                    RowPredicate::None => String::new(),
+                    RowPredicate::IsNull(column) => format!(" AND \"{column}\" IS NULL"),
+                    RowPredicate::IsNotNull(column) => format!(" AND \"{column}\" IS NOT NULL"),
+                    RowPredicate::Equals { column, .. } => format!(" AND \"{column}\" = $2"),
+                };
+                format!(
+                    "SELECT environment, catalog_name, schema_name, table_name, model_name, table_description, \
+                         column_name, column_type, column_description, is_primary_key \
+                         FROM \"{schema}\".\"{DOCUMENTATION_VIEW}\" WHERE is_deleted = false AND environment = $1{predicate} \
+                         ORDER BY catalog_name, schema_name, table_name, column_ordinal LIMIT {limit}"
+                )
+            }
+        }
+    }
+
+    #[cfg(feature = "live-oracle")]
+    pub(crate) fn oracle_statement(&self, bounds: DictionaryBounds) -> String {
+        match self {
+            Self::Descriptions(mapping) => mapping.statement(true, bounds.max_rows().get().saturating_add(1)),
+            Self::Native { selection, .. } => {
+                crate::native::sql::oracle(selection.include().len(), bounds.max_rows().get().saturating_add(1))
+            }
+            Self::View { schema, predicate, .. } => crate::oracle_reader::statement(schema, predicate),
+        }
+    }
 }
 
 /// One documentation row as the driver decoded it, before the contract is checked.
@@ -66,6 +269,7 @@ pub(crate) struct Row {
     pub(crate) column_type: Option<String>,
     pub(crate) column_description: Option<String>,
     pub(crate) is_primary_key: Option<bool>,
+    pub(crate) column_collation: sutura_domain::catalog::Collation,
 }
 
 impl Row {
@@ -165,8 +369,8 @@ impl<'env> Assembly<'env> {
         }
     }
 
-    /// No foreign keys in this first slice: the documentation schema carries none, and neither
-    /// reader invents a relationship or a target-uniqueness claim.
+    /// Column records alone carry no relationship; an explicitly selected second view or native
+    /// constraint read is assembled separately under this same stream budget.
     pub(crate) fn finish(self) -> Dictionary {
         Dictionary::new(
             self.tables.into_values().map(TableAccumulator::into_table).collect(),
@@ -191,7 +395,7 @@ impl<'env> Assembly<'env> {
             model,
             description: row.table_description,
             column: row.column_name.unwrap_or_default(),
-            metadata: ColumnMetadata::new(row.column_type, row.column_description),
+            metadata: ColumnMetadata::new(row.column_type, row.column_description).with_collation(row.column_collation),
             is_primary_key: row
                 .is_primary_key
                 .ok_or_else(|| RdbmsError::Read(Box::new(ContractViolation::MissingPrimaryKeyEvidence)))?,
@@ -245,7 +449,7 @@ impl TableAccumulator {
     }
 
     fn add(&mut self, column: String, metadata: ColumnMetadata, is_primary_key: bool) {
-        if metadata.data_type().is_some() || metadata.description().is_some() {
+        if metadata.data_type().is_some() || metadata.description().is_some() || !metadata.collation().is_unknown() {
             self.column_metadata.insert(column.clone(), metadata);
         }
         if is_primary_key && !self.primary_key.contains(&column) {
@@ -286,6 +490,9 @@ enum ContractViolation {
     #[error("a documentation table repeated column {column}")]
     DuplicateColumn { column: String },
 }
+
+#[cfg(test)]
+mod collation_tests;
 
 #[cfg(test)]
 mod tests;

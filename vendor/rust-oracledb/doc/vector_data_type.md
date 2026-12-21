@@ -1,4 +1,4 @@
-# <a name="vectors"></a> 12. Using VECTOR Data
+# <a name="vectors"></a> 13. Using VECTOR Data
 
 Oracle AI Database 26ai introduced a new data type [VECTOR] for artificial
 intelligence and machine learning search operations. For more information about
@@ -26,6 +26,13 @@ The supported Rust variants are:
 - `VectorData::Float32(Vec<f32>)` for `float32`
 - `VectorData::Float64(Vec<f64>)` for `float64`
 
+Metadata for VECTOR columns can be retrieved with
+[Metadata::vector_dimensions()](crate::Metadata::vector_dimensions()) and
+[Metadata::vector_storage_format()](crate::Metadata::vector_storage_format()).
+For sparse VECTOR columns,
+[Metadata::is_sparse_vector()](crate::Metadata::is_sparse_vector()) returns
+`true`.
+
 Vectors can also be defined with an arbitrary number of dimensions and
 formats. This allows you to specify vectors of different dimensions with
 the various storage formats mentioned above. For example:
@@ -36,7 +43,7 @@ CREATE TABLE vector_table (
 )
 ```
 
-## <a name="intfloatformat"></a> 12.1 Using FLOAT32, FLOAT64, and INT8 Vectors
+## <a name="intfloatformat"></a> 13.1 Using FLOAT32, FLOAT64, and INT8 Vectors
 
 To create a table with three columns for vector data:
 
@@ -51,7 +58,7 @@ CREATE TABLE vector_table (
 In this example, each column can store vector data of three dimensions
 where each dimension value is of the specified format.
 
-### <a name="insertintfloatformat"></a> 12.1.1 Inserting FLOAT32, FLOAT64, and INT8 Vectors
+### <a name="insertintfloatformat"></a> 13.1.1 Inserting FLOAT32, FLOAT64, and INT8 Vectors
 
 With rust-oracledb, vector data can be inserted using
 [`Vector`](crate::Vector) values. Dense vector data is created with
@@ -73,7 +80,7 @@ connection.execute(
 )?;
 ```
 
-### <a name="fetchintfloatformat"></a> 12.1.2 Fetching FLOAT32, FLOAT64, and INT8 Vectors
+### <a name="fetchintfloatformat"></a> 13.1.2 Fetching FLOAT32, FLOAT64, and INT8 Vectors
 
 With rust-oracledb, vector columns of int8, float32, and float64
 format are fetched as `oracledb::Vector` with their `VectorData` variant. For
@@ -102,7 +109,7 @@ v64 = Dense(Float64([11.25, 11.75, 11.5]))
 v8 = Dense(Int8([1, 2, 3]))
 ```
 
-## <a name="binaryformat"></a> 12.2 Using BINARY Vectors
+## <a name="binaryformat"></a> 13.2 Using BINARY Vectors
 
 A Binary vector format represents each dimension value as a binary value (0 or
 1). Binary vectors require less memory storage. For example, a 16 dimensional
@@ -127,7 +134,7 @@ dimensions 24 is a multiple of 8.
 If you specify a vector dimension that is not a multiple of 8, then you
 will get `ORA-51813`.
 
-### <a name="insertbinaryvector"></a> 12.2.1 Inserting BINARY Vectors
+### <a name="insertbinaryvector"></a> 13.2.1 Inserting BINARY Vectors
 
 For binary vectors, rust-oracledb uses `VectorData::Binary(Vec<u8>)`. The
 `Vec<u8>` contains packed binary vector data. Its length must be equal to the
@@ -146,7 +153,7 @@ connection.execute(
 )?;
 ```
 
-### <a name="fetchbinaryvector"></a> 12.2.2 Fetching BINARY Vectors
+### <a name="fetchbinaryvector"></a> 13.2.2 Fetching BINARY Vectors
 
 With rust-oracledb, vector columns of binary format are fetched as
 `oracledb::Vector`. For example:
@@ -171,7 +178,7 @@ This prints an output such as:
 Dense(Binary([180, 150, 100]))
 ```
 
-## <a name="sparsevectors"></a> 12.3 Using SPARSE Vectors
+## <a name="sparsevectors"></a> 13.3 Using SPARSE Vectors
 
 A sparse vector is a vector in which most of its dimensions have a value of
 zero. This vector only physically stores the non-zero values. For more
@@ -221,7 +228,7 @@ In this example:
 - The int8sparsecol column can store sparse vector data of 35 dimensions where
   each dimension value is a 8-bit signed integer.
 
-### <a name="insertsparsevectors"></a> 12.3.1 Inserting SPARSE Vectors
+### <a name="insertsparsevectors"></a> 13.3.1 Inserting SPARSE Vectors
 
 With rust-oracledb, sparse vector data can be inserted using
 [`SparseVector`](crate::SparseVector) values wrapped in
@@ -266,7 +273,7 @@ connection.execute(
 )?;
 ```
 
-### <a name="fetchsparsevectors"></a> 12.3.2 Fetching Sparse Vectors
+### <a name="fetchsparsevectors"></a> 13.3.2 Fetching Sparse Vectors
 
 With rust-oracledb, sparse VECTOR columns are fetched as
 [`Vector`](crate::Vector) values. For sparse VECTOR columns, the fetched value

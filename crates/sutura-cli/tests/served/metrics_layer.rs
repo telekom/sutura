@@ -274,10 +274,9 @@ mod tests {
         (format!("{settings}telemetry:\n  format: \"bunyan\"\n"), files)
     }
 
-    /// A `DataHub` fake for one deployment's start, which loads the catalog twice.
+    /// A `DataHub` fake for one deployment's start, which loads the catalog once.
     fn catalog() -> FakeServer {
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         FakeServer::start(answers)
     }
 

@@ -111,6 +111,8 @@ pub(crate) struct Scoped {
     ignored: Vec<Ident>,
 }
 
+type BaseSelection = Result<(Scoped, Vec<String>), String>;
+
 impl Scoped {
     /// The keys, for comparing a failure against the set under test.
     pub(crate) fn tests(&self) -> &[AddedTest] {
@@ -130,6 +132,46 @@ impl Scoped {
     /// The nextest filter expression that runs exactly these tests.
     pub(crate) fn filterset(&self) -> String {
         self.tests.iter().map(AddedTest::term).collect::<Vec<String>>().join(" + ")
+    }
+
+    /// Keep a retry selector only when its package is present in the reconstructed workspace.
+    pub(super) fn for_base(&self, members: &BTreeSet<String>, exemptions: &super::no_base::Exemptions) -> BaseSelection {
+        self.partition(|test| members.contains(test.package()), exemptions, "missing base package")
+    }
+
+    fn partition(
+        &self,
+        keep: impl Fn(&AddedTest) -> bool,
+        exemptions: &super::no_base::Exemptions,
+        reason: &str,
+    ) -> BaseSelection {
+        let mut kept = Vec::new();
+        let mut omitted = Vec::new();
+        let mut refused = Vec::new();
+        for test in &self.tests {
+            if keep(test) {
+                kept.push(test.clone());
+            } else if exemptions.exempts(test.name()) {
+                omitted.push(String::from(test.name()));
+                println!("  {reason}: {} in {} (exempt, not measured)", test.name(), test.file());
+            } else {
+                refused.push(format!("{} in {}", test.name(), test.file()));
+            }
+        }
+        if !refused.is_empty() {
+            return Err(format!("{reason} without a named exemption: {}", refused.join(", ")));
+        }
+        if kept.is_empty() {
+            return Err(String::from("no measured base selector remains"));
+        }
+        Ok((
+            Self {
+                tests: kept,
+                silent: self.silent.clone(),
+                ignored: self.ignored.clone(),
+            },
+            omitted,
+        ))
     }
 
     /// Every one of `tests` as its own claim, with no diff behind it at all.

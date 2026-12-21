@@ -82,19 +82,27 @@
 use std::sync::{Arc, PoisonError};
 
 use sutura_domain::audit::{AuditSink, CallRecord};
-use sutura_domain::definitions::DefinitionDigest;
+use sutura_domain::catalog::DefinitionsByteBound;
 use sutura_domain::identity::{CredentialBroker, RequestContext};
-use sutura_domain::pinned::{NotValidated, PinnedDefinitions, SemanticCatalog};
-use sutura_domain::plan::{Ceilings, DrillAcrossCombiner};
+use sutura_domain::pinned::{PinnedDefinitions, SemanticCatalog};
+use sutura_domain::plan::{Ceilings, DrillAcrossCombiner, WorkerSlotsWanted};
 use sutura_domain::query::{Query, ToolOutcome};
+use sutura_domain::visibility::HiddenModels;
 use sutura_domain::warehouse::Warehouse;
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_domain::warehouse::labels::JobLabels;
 
+pub use adoption::{Adopted, NotAdopted};
+pub(crate) use failure::broker_failure;
+pub use failure::{AdoptionGate, ErasedCause, ServiceNotStarted, SurfaceFailure, cause_chain};
+
+mod failure;
+
+use crate::noting::NotingBroker;
 use crate::proof::{pin_schemas, validate_with};
 use crate::spend::SpendLedger;
 use crate::warehouses::Warehouses;
-use crate::{ServiceError, Validated, verify_and_validate};
+use crate::{RunSqlScope, ServiceError, Validated, verify_and_validate};
 
 /// The service, as a transport sees it.
 ///
@@ -112,6 +120,30 @@ pub trait Surface: Send + Sync + 'static {
     /// It is the *validated* bundle: there is no accessor here for an unvalidated one, because a
     /// [`Surface`] cannot be built from one and [`Self::adopt`] stores only a validated one.
     fn definitions(&self) -> Arc<PinnedDefinitions>;
+
+    /// Searches catalog providers over the caller's scoped snapshot.
+    fn search_catalog(
+        &self,
+        _context: &RequestContext,
+        _can_run_sql: bool,
+        _request: &sutura_domain::catalog::CatalogSearchRequest,
+        _order: crate::catalog_search_merge::MergeOrder,
+        _catalogs: Option<&[String]>,
+        _after: Option<&str>,
+        _deadline: Deadline,
+    ) -> Result<crate::catalog_search::FederatedPage, crate::catalog_search::SearchError> {
+        Err(crate::catalog_search::SearchError::Unavailable)
+    }
+
+    /// Adopts definitions and their search registry together.
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: crate::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        drop(search);
+        self.adopt(next)
+    }
 
     /// Replaces the served bundle with a freshly loaded one, or says why it did not.
     ///
@@ -163,7 +195,7 @@ pub trait Surface: Send + Sync + 'static {
     /// nothing yet stops a data system mid-call with it.
     fn answer(&self, context: &RequestContext, query: &Query, deadline: Deadline) -> Result<ToolOutcome, SurfaceFailure>;
 
-    /// Runs one literal statement against this deployment's configured source, or says why it will
+    /// Runs one statement over the sources `tools.run_sql.sources` lists, or says why it will
     /// not - the raw SQL tool, `docs/adr/0013`.
     ///
     /// Same shape as [`Self::answer`] in every way that matters: a refusal comes back inside the
@@ -181,6 +213,27 @@ pub trait Surface: Send + Sync + 'static {
         statement: &sutura_domain::raw::RawStatement,
         deadline: Deadline,
     ) -> Result<sutura_domain::raw::RawOutcome, SurfaceFailure>;
+
+    /// Runs one remote leg this node certifies, under the caller already established at this node,
+    /// or says why it will not - the serving side of `docs/adr/20261017032054-leg-transport-between-sutura-nodes.md`'s node-to-node channel,
+    /// `telekom/sutura#137` step 3.
+    ///
+    /// Same shape as [`Self::answer`] and [`Self::run_sql`] in every way that matters: a refusal
+    /// comes back inside the `Ok` as [`sutura_domain::plan::remote::RemoteLegOutcome::Refusal`],
+    /// never as an `Err`, and the implementation writes one record per outcome before this returns.
+    /// `leg` arrives already typed rather than compiled from a [`Query`] - see
+    /// [`crate::remote_leg`]'s own module documentation for why, and for what this slice does not
+    /// yet certify (`kind: node`, `telekom/sutura#137` step 3's slice 4).
+    ///
+    /// `deadline` is opened by the transport the same instant [`Self::answer`]'s is, before
+    /// admission (`docs/adr/0029`).
+    fn run_remote_leg(
+        &self,
+        context: &RequestContext,
+        leg: sutura_domain::plan::remote::LegWire,
+        params: Vec<sutura_domain::warehouse::ParamValue>,
+        deadline: Deadline,
+    ) -> Result<sutura_domain::plan::remote::RemoteLegOutcome, SurfaceFailure>;
 
     /// This replica's current spend headroom, or `None` where no per-replica ceiling is
     /// configured.
@@ -229,203 +282,77 @@ pub trait Surface: Send + Sync + 'static {
     /// ADR-0015 Decision 5 types a metric label as `&'static str`, so a `Subject`'s own
     /// identifier cannot become one here either.
     fn spent_bytes_total(&self) -> Option<u64>;
-}
 
-/// A typed error, owned, with its type erased and its `#[source]` chain intact.
-///
-/// `Send + Sync` because a transport may answer on a blocking pool, so a failure crosses a thread
-/// boundary on the way back.
-pub type ErasedCause = Box<dyn core::error::Error + Send + Sync + 'static>;
-
-/// A broker failure, as [`SurfaceFailure::NotLinked`] when a cause in its chain is
-/// [`sutura_domain::identity::DelegationFailed::NotLinked`] at any hop, and
-/// [`SurfaceFailure::Broker`] otherwise.
-fn broker_failure(cause: ErasedCause) -> SurfaceFailure {
-    let not_linked =
-        core::iter::successors(Some(&*cause as &(dyn core::error::Error + 'static)), |error| error.source()).any(|error| {
-            error
-                .downcast_ref::<sutura_domain::identity::DelegationFailed>()
-                .is_some_and(sutura_domain::identity::DelegationFailed::is_not_linked)
-        });
-    if not_linked {
-        SurfaceFailure::NotLinked { cause }
-    } else {
-        SurfaceFailure::Broker { cause }
+    /// The other nodes this service's questions that go across hold or wait for, if its combiner
+    /// goes across. See [`sutura_domain::plan::FederationCombiner::worker_slots_wanted`].
+    fn worker_slots_wanted(&self) -> Option<&WorkerSlotsWanted> {
+        None
     }
-}
 
-/// Something went wrong that is not a refusal.
-///
-/// Neither variant is something a caller can fix by asking differently, which is why neither is a
-/// refusal: one is our own bundle or generator being wrong, and the other is the data system not
-/// answering.
-///
-/// The variants are exhaustive and stay exhaustive - a transport chooses its status code from the
-/// split - and each one carries the cause it was built from rather than a rendering of it.
-///
-/// **No audit record is written for either, and that is the limit on "every call is recorded".**
-/// `sutura_domain::audit` records an *outcome* - an answer or a refusal - and neither of these is
-/// one: a bundle that will not compile and a data system that did not answer are our own faults
-/// rather than answers to a question. A transport logs them, with the cause chain, which is what
-/// [`cause_chain`] is for. Widening the record to cover a failure means giving
-/// `sutura_domain::audit::RecordedOutcome` a third variant, and that is a change to what a record
-/// means rather than a field added to one.
-#[derive(Debug, thiserror::Error)]
-pub enum SurfaceFailure {
-    /// The pinned bundle would not compile this question, or the splitter built a two-source plan
-    /// this workspace could not then assemble.
-    ///
-    /// **The message names neither, and that is deliberate since `telekom/sutura#338`.** The three
-    /// sentences on this variant's path - this `Display`, the HTTP sink's log line and the MCP tool
-    /// result a model reads - each blamed the bundle, which was true of the only cause this could
-    /// carry and stopped being true when `sutura_semantic::CompileFailure` gained its second arm: an
-    /// assembly failure is a defect in this workspace's own wiring, not a bundle that fails to hold
-    /// what it names. The cause is kept as a `#[source]` and says which, so the sentence does not
-    /// have to guess. **No sentence on this variant's path blames the pinned bundle**, and that is
-    /// registered in `xtask`'s `ABSENCES` table rather than left to review - all three wordings are
-    /// scanned for across every crate's library source.
-    ///
-    /// **The limit, next to the claim:** nothing drives this variant through either transport. No
-    /// test builds a bundle that will not compile, or a plan that will not assemble, and asks for it
-    /// over HTTP or MCP - so the `500` an assembly failure now gets and the sentence a caller reads
-    /// with it are held by the code and by no cell. What IS measured is one layer in:
-    /// `crates/sutura-app/tests/differential/federated.rs` sees an assembly failure as a failure
-    /// rather than as a refusal.
-    #[error("the question could not be compiled")]
-    Compile {
-        #[source]
-        cause: ErasedCause,
-    },
-    #[error("the data system did not answer")]
-    Warehouse {
-        #[source]
-        cause: ErasedCause,
-    },
-    /// The credential broker did not answer, so nothing could be executed as the asking subject.
-    ///
-    /// **Its own variant because the two outages are retried differently**, which `docs/adr/0014`
-    /// states as a requirement rather than a preference: an authorization server that is down comes
-    /// back, and a caller told the same sentence for both will retry a data-system outage the same
-    /// way and learn nothing. A transport chooses a different code for it.
-    #[error("the credential broker did not answer")]
-    Broker {
-        #[source]
-        cause: ErasedCause,
-    },
-    /// The broker answered that the caller has no account linked at the identity provider a
-    /// source runs them through ([`sutura_domain::identity::DelegationFailed::NotLinked`]).
-    ///
-    /// Apart from [`Self::Broker`] because retrying does not help and the caller can act on it.
-    #[error("the caller has no linked account at the identity provider")]
-    NotLinked {
-        #[source]
-        cause: ErasedCause,
-    },
-    /// Credentials came back that do not fit the request: a wiring defect on this side.
-    ///
-    /// Not a refusal - the question was fine - and not [`Self::Broker`] either, because a broker that
-    /// answered and a broker that could not be reached are different things to whoever is paged. A
-    /// caller can do nothing about it, so what it becomes on the wire is an internal failure.
-    ///
-    /// **What it covers grew, and the variant did not**, deliberately: the grant naming another
-    /// subject, covering another source set, carrying a deadline that had passed, or a refusal naming
-    /// a source nobody asked about are one thing to a transport - this deployment is wrong about its
-    /// own identity wiring - and four things to whoever reads the log line, which is where the typed
-    /// cause is. Splitting them here would ask each transport to pick a status code for a distinction
-    /// that changes nothing a caller can do.
-    #[error("the credentials that came back do not fit this request")]
-    Miswired {
-        #[source]
-        cause: ErasedCause,
-    },
-}
-
-/// What a refresh did to the served bundle.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Adopted {
-    /// The bundle read and its schema set have the digests already served; nothing changed.
-    Unchanged,
-    /// A different bundle, or the same one over a different schema set, passed every check and is
-    /// what the next question reads. The two digests are equal where only the schema set changed.
-    Rotated {
-        /// The digest that was served until now.
-        previous: DefinitionDigest,
-        /// The digest served from now on.
-        digest: DefinitionDigest,
-    },
-}
-
-/// Why a refreshed bundle was not stored. The bundle already served is still the one served.
-#[derive(Debug, thiserror::Error)]
-pub enum NotAdopted {
-    /// The deployment's own pre-flight refused it: a model names a table this process does not hold.
-    #[error("the refreshed bundle names tables this deployment cannot serve")]
-    Preflight {
-        /// The deployment's own refusal, whatever type it is.
-        #[source]
-        cause: ErasedCause,
-    },
-    /// A declared key or an anchor did not hold, or could not be run.
-    #[error("the refreshed bundle is not fit to serve")]
-    NotValidated {
-        #[source]
-        cause: NotValidated,
-    },
-}
-
-/// The deployment's pre-flight over a refreshed bundle: what boot ran over the first one, run again
-/// over the next, with the same refusal.
-///
-/// Held by the service because it is handed the data systems the check asks, and a composition
-/// root has already given those up by the time a refresh runs.
-pub type AdoptionGate<W> = Box<dyn Fn(&PinnedDefinitions, &Warehouses<W>) -> Result<(), ErasedCause> + Send + Sync>;
-
-/// Every cause beneath `error`, outermost first.
-///
-/// **A logging concern, and it lives here because this is where the erasure happens.** `Display` on
-/// a `thiserror` enum prints the outermost message only, so a line that formatted the error would
-/// say "the data system did not answer" and drop the driver's own complaint - which is the half that
-/// names the table, the column or the file. This is called by whoever writes the line, not by
-/// whoever builds the error, which is the difference between an error that can be inspected and one
-/// that has already been turned into prose.
-#[must_use]
-pub fn cause_chain(error: &(dyn core::error::Error + 'static)) -> Vec<String> {
-    let mut chain = Vec::new();
-    let mut cursor = error.source();
-    while let Some(cause) = cursor {
-        chain.push(cause.to_string());
-        cursor = cause.source();
+    /// What the last catalog load dropped, by reason - `github.com/telekom/sutura#2138` part d.
+    /// **Default: empty.** A `Surface` with nothing to report (no catalog read yet, or an adapter
+    /// that never drops) answers [`sutura_domain::pinned::CatalogLoadStatus::default`]; [`LocalService`] is the one
+    /// implementor that overrides this with a value set at boot and refreshed on every reload.
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        sutura_domain::pinned::CatalogLoadStatus::default()
     }
-    chain
+
+    /// Records what a catalog load just dropped, replacing whatever this `Surface` reported before.
+    /// **Default: no-op** - the counterpart of [`Self::catalog_status`]'s empty default, for a
+    /// `Surface` with no backing store for it.
+    fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+        let _: sutura_domain::pinned::CatalogLoadStatus = status;
+    }
+
+    /// Each catalog's own model count and load status for a `Mixed` deployment - `#2142` follow-up.
+    /// **Default: empty.**
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        Vec::new()
+    }
+
+    /// Records what [`Self::per_catalog_status`] now returns. **Default: no-op.**
+    fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+        let _: Vec<sutura_domain::pinned::PerCatalogStatus> = status;
+    }
+
+    /// The models in `pinned` this caller is not shown, for a catalog or listing door to pass to
+    /// [`sutura_domain::pinned::view::ScopedView::hiding`] -
+    /// `docs/adr/20261125083027-catalog-visibility-per-caller.md`.
+    ///
+    /// **Required, with no default, on purpose**: a wrapper that forwards every other method and
+    /// forgot this one would show every caller the whole catalog. A service that declared no
+    /// per-caller visibility answers [`HiddenModels::none`] without dialling anything.
+    ///
+    /// **It narrows what is SEEN.** [`Self::answer`] does not read it; a question on a hidden model is
+    /// refused, if at all, by the source under the caller's own credential.
+    ///
+    /// May dial a broker and a source, so a transport calls it on its blocking pool.
+    ///
+    /// # Errors
+    ///
+    /// A [`SurfaceFailure`] for every way the caller's listing could not be read - never the
+    /// unfiltered set.
+    fn hidden_models(
+        &self,
+        context: &RequestContext,
+        pinned: &PinnedDefinitions,
+        deadline: Deadline,
+    ) -> Result<HiddenModels, SurfaceFailure>;
+
+    /// Whether [`Self::hidden_models`] would dial a broker or a source for `context`'s caller now -
+    /// a narrowing declared and no fresh listing held for that caller - so a transport takes an
+    /// admission slot before calling it, as it does before a question, and takes none on a hit.
+    ///
+    /// Required, with no default, for [`Self::hidden_models`]'s reason: a forwarding wrapper that
+    /// forgot it would let every miss dial with no bound. **The limit:** it is asked before the
+    /// call, so a listing that expires between the two dials without a slot.
+    fn catalog_dials(&self, context: &RequestContext) -> bool;
 }
 
-/// Why a service could not be started.
-#[derive(Debug, thiserror::Error)]
-pub enum ServiceNotStarted {
-    /// A catalog adapter could not produce a bundle.
-    #[error("the catalog could not be loaded")]
-    Catalog {
-        #[source]
-        cause: ErasedCause,
-    },
-    /// The catalog contributions do not compose: two sources define one element, certify different
-    /// versions, or one of them supplies a kind its declaration does not.
-    #[error("the catalog contributions do not compose")]
-    Composition {
-        #[source]
-        cause: crate::assemble::CompositionError,
-    },
-    /// The bundle loaded and an anchor did not reproduce the number its author certified, or could
-    /// not be run at all.
-    ///
-    /// **This is the readiness gate, and it is a startup failure rather than a degraded mode.** A
-    /// bundle whose anchors do not hold is a set of definitions that no longer computes the numbers
-    /// somebody signed off on; serving it would answer questions with figures nobody certified.
-    #[error("the pinned bundle is not fit to serve")]
-    NotValidated {
-        #[source]
-        cause: NotValidated,
-    },
+#[derive(Clone)]
+struct ServingSnapshot {
+    definitions: Validated<PinnedDefinitions>,
+    search: Option<Arc<crate::catalog_search::SearchRegistry>>,
 }
 
 /// The one implementation: a validated bundle, the data systems this process opened, and one audit
@@ -463,7 +390,19 @@ pub struct LocalService<W, S, B, C> {
         clippy::disallowed_types,
         reason = "the read lock only clones one `Arc` and the write lock only stores one, and neither is held across an await point, so it cannot deadlock an executor - the argument `SpendLedger`'s std Mutex makes"
     )]
-    definitions: std::sync::RwLock<Validated<PinnedDefinitions>>,
+    definitions: std::sync::RwLock<ServingSnapshot>,
+    /// What the catalog load that built or last refreshed [`Self::definitions`] dropped -
+    /// `github.com/telekom/sutura#2138` part d. Same lock shape as `definitions` and the same
+    /// argument: a read only clones the small [`sutura_domain::pinned::CatalogLoadStatus`] value, a
+    /// write only replaces it, neither is held across an await point.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the read lock only clones one small value and the write lock only stores one, and neither is held across an await point - `definitions`'s own reason"
+    )]
+    catalog_status: std::sync::RwLock<sutura_domain::pinned::CatalogLoadStatus>,
+    /// Per-entry detail for a mixed-kind deployment - see [`Surface::per_catalog_status`].
+    #[expect(clippy::disallowed_types, reason = "mirrors `catalog_status` above")]
+    per_catalog_status: std::sync::RwLock<Vec<sutura_domain::pinned::PerCatalogStatus>>,
     warehouses: Warehouses<W>,
     /// Run over a refreshed bundle before its anchors; `None` where boot ran no pre-flight.
     adoption_gate: Option<AdoptionGate<W>>,
@@ -482,6 +421,9 @@ pub struct LocalService<W, S, B, C> {
     working_set_bytes: u64,
     spend_ledger: SpendLedger,
     ceilings: Ceilings,
+    run_sql: RunSqlScope,
+    /// The sources a caller's catalog view is narrowed by; `None`, the default, narrows nothing.
+    visibility: Option<crate::visibility::CatalogVisibility>,
 }
 
 impl<W, S, B, C> LocalService<W, S, B, C>
@@ -548,23 +490,55 @@ where
         K: SemanticCatalog,
         K::Error: Send + Sync,
     {
+        let bound = DefinitionsByteBound::composed(catalogs.iter().map(SemanticCatalog::definitions_bound));
         let mut bundles = Vec::with_capacity(catalogs.len());
+        let mut status = sutura_domain::pinned::CatalogLoadStatus::default();
         for catalog in catalogs {
             let pinned = catalog
                 .load()
                 .map_err(|cause| ServiceNotStarted::Catalog { cause: Box::new(cause) })?;
+            status.merge(&catalog.load_status());
             bundles.push(pinned);
         }
-        let pinned = crate::assemble::assemble(&bundles).map_err(|cause| ServiceNotStarted::Composition { cause })?;
+        let pinned =
+            crate::assemble::assemble_bounded(&bundles, bound).map_err(|cause| ServiceNotStarted::Composition { cause })?;
+        // `github.com/telekom/sutura#2142`: attached only here, after assembly held, rather than per
+        // catalog - the model count a dropped-everything load actually kept is a property of the
+        // composed bundle, not of any one contributor's own drop bookkeeping.
+        let status = status.with_model_count(pinned.definitions().models().len());
+        let service = Self::start_pinned(pinned, warehouses, sink, broker, combiner, working_set_bytes)?;
+        *service.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+        Ok(service)
+    }
+
+    /// Starts from a composition already linked by the application's catalog assembler.
+    /// Warehouse checks and anchors are identical to the homogeneous catalog path.
+    pub fn start_pinned(
+        pinned: PinnedDefinitions,
+        warehouses: Warehouses<W>,
+        sink: S,
+        broker: B,
+        combiner: C,
+        working_set_bytes: u64,
+    ) -> Result<Self, ServiceNotStarted> {
         // The broker is NOT consulted here, and that is the boot path's whole shape: an anchor runs
         // through `Warehouse::verify_anchor`, which takes no credential because there is no caller to
         // mint one for. `docs/adr/0008` part 1 decides it, and `sutura_domain::warehouse` records
         // where this is narrower than that record asked for.
         let definitions = verify_and_validate(pinned, &warehouses).map_err(|cause| ServiceNotStarted::NotValidated { cause })?;
         #[expect(clippy::disallowed_types, reason = "see the field's own note")]
-        let definitions = std::sync::RwLock::new(definitions);
+        let definitions = std::sync::RwLock::new(ServingSnapshot {
+            definitions,
+            search: None,
+        });
+        #[expect(clippy::disallowed_types, reason = "see the field's own note")]
+        let catalog_status = std::sync::RwLock::new(sutura_domain::pinned::CatalogLoadStatus::default());
+        #[expect(clippy::disallowed_types, reason = "see the field's own note")]
+        let per_catalog_status = std::sync::RwLock::new(Vec::new());
         Ok(Self {
             definitions,
+            catalog_status,
+            per_catalog_status,
             warehouses,
             adoption_gate: None,
             sink,
@@ -573,30 +547,17 @@ where
             working_set_bytes,
             spend_ledger: SpendLedger::no_budget(),
             ceilings: Ceilings::DEFAULT,
+            run_sql: RunSqlScope::EVERY_OPEN_SOURCE,
+            visibility: None,
         })
     }
 
-    /// Replaces the spend ledger, for a composition root that read a configured per-replica
-    /// ceiling out of its settings.
-    ///
-    /// A setter rather than a constructor argument, so every existing caller of [`Self::start`] and
-    /// [`Self::start_composed`] - most of which configure no ceiling at all - keeps its original
-    /// argument list. `docs/adr/0030` is the record; `governance.per_replica_spend_ceiling` absent
-    /// is the state every one of those callers is already in.
+    /// Narrows each caller's catalog view by what the declared sources list under that caller's own
+    /// credential - `docs/adr/20261125083027-catalog-visibility-per-caller.md`. Without it,
+    /// [`Surface::hidden_models`] hides nothing.
     #[must_use]
-    pub fn with_spend_ledger(mut self, spend_ledger: SpendLedger) -> Self {
-        self.spend_ledger = spend_ledger;
-        self
-    }
-
-    /// Replaces the ceilings, for a composition root that read them out of its settings - the `top`
-    /// one is `github.com/telekom/sutura#777`, the federated one `github.com/telekom/sutura#828`, the
-    /// source one `github.com/telekom/sutura#1532`. [`Self::with_spend_ledger`]'s reason applies
-    /// unchanged: every existing caller of [`Self::start`] and [`Self::start_composed`] keeps
-    /// [`Ceilings::DEFAULT`], the behaviour every deployment already had.
-    #[must_use]
-    pub const fn with_ceilings(mut self, ceilings: Ceilings) -> Self {
-        self.ceilings = ceilings;
+    pub fn with_catalog_visibility(mut self, visibility: crate::visibility::CatalogVisibility) -> Self {
+        self.visibility = Some(visibility);
         self
     }
 
@@ -620,42 +581,45 @@ where
     C: DrillAcrossCombiner + Send + Sync + 'static,
     C::Error: Send + Sync,
 {
+    fn search_catalog(
+        &self,
+        context: &RequestContext,
+        can_run_sql: bool,
+        request: &sutura_domain::catalog::CatalogSearchRequest,
+        order: crate::catalog_search_merge::MergeOrder,
+        catalogs: Option<&[String]>,
+        after: Option<&str>,
+        deadline: Deadline,
+    ) -> Result<crate::catalog_search::FederatedPage, crate::catalog_search::SearchError> {
+        self.search_catalog_impl(context, can_run_sql, request, order, catalogs, after, deadline)
+    }
+
     fn definitions(&self) -> Arc<PinnedDefinitions> {
         self.snapshot().share()
     }
 
     fn adopt(&self, next: PinnedDefinitions) -> Result<Adopted, NotAdopted> {
-        let current = self.snapshot();
-        let bundle_changed = next.digest() != current.get().digest();
-        if bundle_changed && let Some(gate) = &self.adoption_gate {
-            gate(&next, &self.warehouses).map_err(|cause| NotAdopted::Preflight { cause })?;
-        }
-        // The snapshot key is both digests; the schema set derives from the bundle's own column
-        // types, so a bundle that changes only a type still rotates it.
-        let schemas = pin_schemas(&next, &self.warehouses).map_err(|cause| NotAdopted::NotValidated { cause })?;
-        if !bundle_changed && schemas.digest() == current.schemas().digest() {
-            return Ok(Adopted::Unchanged);
-        }
-        let validated = validate_with(next, schemas, &self.warehouses).map_err(|cause| NotAdopted::NotValidated { cause })?;
-        let digest = validated.get().digest().clone();
-        // One poller calls this; a second concurrent caller would at worst store a bundle that is
-        // itself fully validated, last writer winning - never a partial one.
-        *self.definitions.write().unwrap_or_else(PoisonError::into_inner) = validated;
-        Ok(Adopted::Rotated {
-            previous: current.get().digest().clone(),
-            digest,
-        })
+        self.adopt_snapshot(next, None)
+    }
+
+    fn adopt_with_catalog_search(
+        &self,
+        next: PinnedDefinitions,
+        search: crate::catalog_search::SearchRegistry,
+    ) -> Result<Adopted, NotAdopted> {
+        self.adopt_snapshot(next, Some(search))
     }
 
     fn answer(&self, context: &RequestContext, query: &Query, deadline: Deadline) -> Result<ToolOutcome, SurfaceFailure> {
         // ONE snapshot for the whole question: taken here, passed down, never read again, so a
         // refresh that lands mid-question cannot give it a second bundle.
         let snapshot = self.snapshot();
+        let noting = NotingBroker::over(&self.broker);
         let answered = crate::answer(
             &snapshot,
             query,
             context,
-            &self.broker,
+            &noting,
             &self.warehouses,
             &self.combiner,
             self.working_set_bytes,
@@ -666,6 +630,9 @@ where
         .map_err(|error| match error {
             // The generic parameter is what cannot survive; the VALUE does, boxed, with its own
             // `#[source]` chain under it.
+            ServiceError::MissingExecution => SurfaceFailure::Miswired {
+                cause: Box::new(sutura_domain::warehouse::execution::MissingExecution),
+            },
             ServiceError::Compile { cause } => SurfaceFailure::Compile { cause: Box::new(cause) },
             ServiceError::Warehouse { cause } => SurfaceFailure::Warehouse { cause: Box::new(cause) },
             // Two brokers' worth of failure, kept apart on the way out for the reason the variants
@@ -701,24 +668,30 @@ where
             // compiled it - a splitter or registry invariant, not something a caller can provoke.
             // Same class as `Combine`/`Unreadable` above: this workspace's own wiring, not a refusal.
             ServiceError::AnswersDoNotCertify { cause } => SurfaceFailure::Warehouse { cause: Box::new(cause) },
-        })?;
-        // Here, and before the `Ok`. Not in the transport: a record the transport writes is a record
-        // that exists only for the transports that remember to write one, and this is the one line
-        // in the workspace where "before the outcome returns" is a property somebody can point at.
+        });
+        // Here, and before the result returns. Not in the transport: a record the transport writes is
+        // a record that exists only for the transports that remember to write one, and this is the
+        // one line in the workspace where "before the outcome returns" is a property somebody can
+        // point at. An answer, a refusal and a failure all reach it - a failure so that a call the
+        // source did not answer still names who it was delegated as.
         //
-        // Both outcomes reach it, because the `?` above is the only path that skips it - see the
-        // limit stated on `SurfaceFailure` below.
         // The deadline the credentials this call ran under carried travels with the outcome for
         // exactly this line - `docs/adr/0008` fixes it as part of the record's content, and
         // `sutura_app::Answered` is what carries it here without putting it on the caller-facing
         // provenance. `None` is a question declined before the broker was asked.
-        let labels = JobLabels::of(context);
+        let (labels, delegated) = (JobLabels::of(context), noting.delegated());
+        let record = match answered {
+            Ok(ref answered) => CallRecord::of(context.chain(), answered.outcome(), answered.executed_until()),
+            Err(ref failure) => CallRecord::failed(context.chain(), failure.as_str()),
+        };
         self.sink.record(
-            &CallRecord::of(context.chain(), answered.outcome(), answered.executed_until())
+            &record
                 .naming_client(context.client())
-                .labelled(&labels),
+                .admitted_by(context.verifier())
+                .labelled(&labels)
+                .delegating(&delegated),
         );
-        Ok(answered.into_outcome())
+        answered.map(crate::Answered::into_outcome)
     }
 
     fn run_sql(
@@ -727,29 +700,113 @@ where
         statement: &sutura_domain::raw::RawStatement,
         deadline: Deadline,
     ) -> Result<sutura_domain::raw::RawOutcome, SurfaceFailure> {
-        let answered =
-            crate::run_sql(context, statement, &self.broker, &self.warehouses, deadline).map_err(|error| match error {
-                crate::RunSqlError::Broker { cause } => broker_failure(Box::new(cause)),
-                crate::RunSqlError::Credentials { cause } => SurfaceFailure::Miswired { cause: Box::new(cause) },
-                crate::RunSqlError::Posture { cause } => SurfaceFailure::Miswired { cause: Box::new(cause) },
-                // Only an adapter that declares `Warehouse::ACCEPTS_RAW_STATEMENTS` and then answers no
-                // raw statement reaches this: `run_sql` has already refused the deployments that are
-                // not one raw-capable source, as a refusal the caller reads. Reported as a wiring defect
-                // rather than panicking, because a port that CAN return this is a port whose contract
-                // says it might.
-                crate::RunSqlError::NoAcceptingSource => SurfaceFailure::Miswired {
-                    cause: Box::new(crate::RunSqlError::<B::Error>::NoAcceptingSource),
-                },
-            })?;
-        // Same ordering as `answer`: written before the `Ok`, both outcomes reaching it, so a raw
-        // call is recorded exactly as reliably as a certified one.
-        let labels = JobLabels::of(context);
+        let snapshot = self.snapshot();
+        let noting = NotingBroker::over(&self.broker);
+        let answered = crate::raw::answer_sql(
+            &snapshot,
+            context,
+            statement,
+            &noting,
+            &self.warehouses,
+            &self.combiner,
+            &self.run_sql,
+            self.working_set_bytes,
+            deadline,
+        )
+        .map_err(|error| match error {
+            crate::RunSqlError::Broker { cause } => broker_failure(Box::new(cause)),
+            crate::RunSqlError::Credentials { cause } => SurfaceFailure::Miswired { cause: Box::new(cause) },
+            crate::RunSqlError::Posture { cause } => SurfaceFailure::Miswired { cause: Box::new(cause) },
+            // The composition root refuses at startup a listed source that takes no raw statement,
+            // so only an adapter contradicting its own declaration, or a library caller that skipped
+            // that refusal, reaches these. Reported as a wiring defect rather than panicking,
+            // because a port that CAN return them is a port whose contract says it might.
+            crate::RunSqlError::NoAcceptingSource => SurfaceFailure::Miswired {
+                cause: Box::new(crate::RunSqlError::<B::Error>::NoAcceptingSource),
+            },
+            crate::RunSqlError::Unplanned => SurfaceFailure::Miswired {
+                cause: Box::new(crate::RunSqlError::<B::Error>::Unplanned),
+            },
+            crate::RunSqlError::Unlisted => SurfaceFailure::Miswired {
+                cause: Box::new(crate::RunSqlError::<B::Error>::Unlisted),
+            },
+        });
+        // Same ordering as `answer`, every outcome and failure reaching it, so a raw call is recorded
+        // exactly as reliably as a certified one.
+        let (labels, delegated) = (JobLabels::of(context), noting.delegated());
+        let record = match answered {
+            Ok(ref answered) => CallRecord::of_raw(
+                context.chain(),
+                statement,
+                answered.outcome(),
+                answered.executed_until(),
+                answered.executed_as(),
+            ),
+            Err(ref failure) => CallRecord::failed_raw(context.chain(), statement, failure.as_str()),
+        };
         self.sink.record(
-            &CallRecord::of_raw(context.chain(), statement, answered.outcome(), answered.executed_until())
+            &record
                 .naming_client(context.client())
-                .labelled(&labels),
+                .admitted_by(context.verifier())
+                .labelled(&labels)
+                .delegating(&delegated),
         );
-        Ok(answered.into_outcome())
+        answered.map(crate::AnsweredRaw::into_outcome)
+    }
+
+    fn run_remote_leg(
+        &self,
+        context: &RequestContext,
+        leg: sutura_domain::plan::remote::LegWire,
+        params: Vec<sutura_domain::warehouse::ParamValue>,
+        deadline: Deadline,
+    ) -> Result<sutura_domain::plan::remote::RemoteLegOutcome, SurfaceFailure> {
+        // ONE snapshot for the whole call, `answer`'s own reason: a refresh landing mid-call must
+        // not hand this leg a second pin to certify against.
+        let snapshot = self.snapshot();
+        let noting = NotingBroker::over(&self.broker);
+        let ran = crate::run_remote_leg::<W, _, C>(
+            snapshot.get(),
+            leg,
+            params,
+            context,
+            &noting,
+            &self.warehouses,
+            deadline,
+            &self.spend_ledger,
+        )
+        .map_err(|error| match error {
+            // Identical to `answer`'s own match, variant for variant: the error type is the same
+            // `ServiceError<W::Error, B::Error, C::Error>`, and a transport tells the two call kinds
+            // apart by which method it called, not by a different failure vocabulary.
+            ServiceError::MissingExecution => SurfaceFailure::Miswired {
+                cause: Box::new(sutura_domain::warehouse::execution::MissingExecution),
+            },
+            ServiceError::Compile { cause } => SurfaceFailure::Compile { cause: Box::new(cause) },
+            ServiceError::Warehouse { cause } => SurfaceFailure::Warehouse { cause: Box::new(cause) },
+            ServiceError::Broker { cause } => broker_failure(Box::new(cause)),
+            ServiceError::Credentials { cause } => SurfaceFailure::Miswired { cause: Box::new(cause) },
+            ServiceError::Posture { cause } => SurfaceFailure::Miswired { cause: Box::new(cause) },
+            ServiceError::Combine { cause } => SurfaceFailure::Warehouse { cause: Box::new(cause) },
+            ServiceError::Miswired { cause } => SurfaceFailure::Miswired { cause: Box::new(cause) },
+            ServiceError::Unreadable { cause } => SurfaceFailure::Warehouse { cause: Box::new(cause) },
+            ServiceError::AnswersDoNotCertify { cause } => SurfaceFailure::Warehouse { cause: Box::new(cause) },
+        });
+        // Same ordering as `answer` and `run_sql`: every outcome and failure reaches this line
+        // before the result returns.
+        let (labels, delegated) = (JobLabels::of(context), noting.delegated());
+        let record = match ran {
+            Ok(ref ran) => CallRecord::of_remote_leg(context.chain(), ran.outcome(), ran.executed_until()),
+            Err(ref failure) => CallRecord::failed(context.chain(), failure.as_str()),
+        };
+        self.sink.record(
+            &record
+                .naming_client(context.client())
+                .admitted_by(context.verifier())
+                .labelled(&labels)
+                .delegating(&delegated),
+        );
+        ran.map(crate::RanRemoteLeg::into_outcome)
     }
 
     fn spend_headroom_bytes(&self) -> Option<u64> {
@@ -759,227 +816,51 @@ where
     fn spent_bytes_total(&self) -> Option<u64> {
         self.spend_ledger.spent_bytes_total()
     }
-}
 
-impl<W, S, B, C> LocalService<W, S, B, C> {
-    /// The bundle being served at this instant, as the proof that it was validated.
-    ///
-    /// The read lock covers one `Arc` clone and is released before this returns, so no caller holds
-    /// it across a question or an `.await`. A poisoned lock is still read: the only code that runs
-    /// under the write lock is one assignment of an already-built value, so what it guards is always
-    /// a whole bundle whether or not a writer panicked.
-    fn snapshot(&self) -> Validated<PinnedDefinitions> {
-        self.definitions.read().unwrap_or_else(PoisonError::into_inner).clone()
+    fn hidden_models(
+        &self,
+        context: &RequestContext,
+        pinned: &PinnedDefinitions,
+        deadline: Deadline,
+    ) -> Result<HiddenModels, SurfaceFailure> {
+        self.visibility.as_ref().map_or_else(
+            || Ok(HiddenModels::none()),
+            |visibility| visibility.hidden_from(&self.broker, &self.warehouses, context, pinned, deadline),
+        )
+    }
+
+    fn catalog_dials(&self, context: &RequestContext) -> bool {
+        self.visibility
+            .as_ref()
+            .is_some_and(|visibility| visibility.dials_for(context.chain()))
+    }
+
+    fn worker_slots_wanted(&self) -> Option<&WorkerSlotsWanted> {
+        self.combiner.worker_slots_wanted()
+    }
+
+    fn catalog_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn set_catalog_status(&self, status: sutura_domain::pinned::CatalogLoadStatus) {
+        *self.catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
+    }
+
+    fn per_catalog_status(&self) -> Vec<sutura_domain::pinned::PerCatalogStatus> {
+        self.per_catalog_status.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn set_per_catalog_status(&self, status: Vec<sutura_domain::pinned::PerCatalogStatus>) {
+        *self.per_catalog_status.write().unwrap_or_else(PoisonError::into_inner) = status;
     }
 }
 
-impl<W, S, B, C> core::fmt::Debug for LocalService<W, S, B, C> {
-    /// Hand-written because a warehouse adapter need not be `Debug`, and because printing a bundle
-    /// into a log is a page of definitions for no benefit. The digest identifies it.
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let snapshot = self.snapshot();
-        f.debug_struct("LocalService")
-            .field("definition_version", &snapshot.get().version())
-            .field("definition_digest", &snapshot.get().digest())
-            .finish_non_exhaustive()
-    }
-}
+mod search;
+
+mod debug;
+
+mod adoption;
 
 #[cfg(test)]
-mod tests {
-    use sutura_domain::model::Grain;
-    use sutura_domain::pinned::NotValidated;
-    use sutura_domain::pinned::view::ScopedView;
-    use sutura_domain::query::Query;
-
-    use super::{LocalService, ServiceNotStarted, Surface as _};
-    use crate::tests::{asked_by_a_person, june, metric, shared, source, test_deadline};
-    use crate::tests_support::{
-        AuthoredWarehouse, DiscardingAuditSink, FixedBroker, FixedCatalog, RawCapableWarehouse, authored_bundle, bundle_over,
-    };
-    use crate::{Warehouses, verify_and_validate};
-
-    #[test]
-    fn an_authored_metric_does_not_boot_against_the_in_process_engine() {
-        // The mechanism under test is `Warehouse::EXECUTES_AUTHORED_SQL` read inside
-        // `verify_and_validate`, through the real composition path and the one adapter every shipped
-        // binary links. Red on base by construction (`authored_bundle` cannot be built there); the
-        // compiled mutation is `const EXECUTES_AUTHORED_SQL: bool = true;` on `DataFusionWarehouse`,
-        // under which this test alone goes red.
-        let catalog = FixedCatalog::of(authored_bundle(metric(), source()));
-        let ceiling = core::num::NonZeroUsize::new(1 << 30).expect("a gibibyte is positive");
-        let engine = sutura_exec_datafusion::DataFusionWarehouse::new(
-            source(),
-            shared(),
-            sutura_exec_datafusion::WorkingSet::of_bytes(ceiling),
-        )
-        .expect("the in-process engine starts");
-        let error = LocalService::start(
-            &catalog,
-            Warehouses::of(engine),
-            DiscardingAuditSink,
-            FixedBroker::GrantsShared,
-            sutura_domain::plan::RefusingCombiner,
-            1 << 30,
-        )
-        .expect_err("the in-process engine cannot execute authored SQL");
-        let ServiceNotStarted::NotValidated { cause } = error else {
-            panic!("the authored computation must be the startup refusal: {error:?}");
-        };
-        assert_eq!(cause, NotValidated::AuthoredSqlNotExecutable { metric: metric() });
-    }
-
-    #[test]
-    fn the_authored_sql_example_does_not_boot_against_the_in_process_engine() {
-        // The other half of the fixture above, over the directory `examples/authored-sql` and the
-        // README under it actually claim about: not a hand-built bundle, but
-        // `LocalCatalog::load` through the real composition path `sutura query`, `sutura mcp` and
-        // `sutura serve` all take. `LocalCatalog::capabilities()` is `everything()`
-        // (`crates/sutura-catalog-local/src/lib.rs`), so composing this directory first requires the
-        // example to carry every kind that declares: a second model, a relationship, a dimension
-        // reached through it, a required filter, an anchor, and the four knowledge documents. Red
-        // before those existed, at `CompositionError::Unfaithful` - a one-model, one-metric catalog
-        // does not compose, which a review of this checkpoint found before the example carried
-        // enough to reach the authored check at all. The compiled mutation is the same as the test
-        // above.
-        use std::path::Path;
-
-        use sutura_catalog_local::LocalCatalog;
-        use sutura_domain::pinned::DefinitionVersion;
-
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/authored-sql/catalog");
-        let version = DefinitionVersion::parse("authored-sql-example").expect("a fixed version is a version");
-        let catalog = LocalCatalog::new(source(), root, version);
-        let ceiling = core::num::NonZeroUsize::new(1 << 30).expect("a gibibyte is positive");
-        let engine = sutura_exec_datafusion::DataFusionWarehouse::new(
-            source(),
-            shared(),
-            sutura_exec_datafusion::WorkingSet::of_bytes(ceiling),
-        )
-        .expect("the in-process engine starts");
-        let error = LocalService::start(
-            &catalog,
-            Warehouses::of(engine),
-            DiscardingAuditSink,
-            FixedBroker::GrantsShared,
-            sutura_domain::plan::RefusingCombiner,
-            1 << 30,
-        )
-        .expect_err("the example carries an authored metric the in-process engine cannot execute");
-        let ServiceNotStarted::NotValidated { cause } = error else {
-            panic!("the example must compose and then hit the authored-SQL refusal: {error:?}");
-        };
-        let metric = sutura_domain::model::MetricName::parse("order_value_spread").expect("the example metric name is a name");
-        assert_eq!(cause, NotValidated::AuthoredSqlNotExecutable { metric });
-    }
-
-    #[test]
-    fn an_adapter_declaring_authored_sql_support_passes_only_the_capability_gate() {
-        // The other direction, so the gate above is a capability read and not an unconditional
-        // refusal of the key. What the declaring fake does NOT get is an answer: the plan carries no
-        // SQL, so the compiler names the metric rather than substituting a measure. No adapter this
-        // workspace ships makes the declaration; the fake exists to hold the gate's shape.
-        let pinned = authored_bundle(metric(), source());
-        verify_and_validate(pinned.clone(), &Warehouses::of(AuthoredWarehouse::new(source(), shared())))
-            .expect("the declaring fake passes startup because this bundle has no anchors");
-        let question = Query::single(metric(), Grain::Month, june(), Vec::new(), Vec::new());
-        let error = sutura_semantic::compile(
-            &question,
-            &ScopedView::everything(&pinned),
-            sutura_domain::plan::Ceilings::DEFAULT,
-        )
-        .expect_err("an authored computation has no representation in the semantic plan");
-        match error {
-            sutura_semantic::CompileFailure::AuthoredSqlNotPlanned { metric: failed } => assert_eq!(failed, metric()),
-            other => panic!("the compiler must name the authored metric rather than substitute a measure: {other:?}"),
-        }
-    }
-
-    /// `#666`'s review, finding 3: the constructor `CallRecord::of_raw` was tested directly, but
-    /// nothing reached `LocalService::run_sql`'s own `self.sink.record(...)` call - a mutation that
-    /// builds the record and never sinks it (`crates/sutura-app/src/surface.rs:449-454`) left the
-    /// whole suite green. This calls `run_sql` through the real `Surface` implementation, over a
-    /// sink that only a genuine `record` call can reach.
-    #[test]
-    fn run_sql_writes_one_record_per_outcome_carrying_the_statement_text() {
-        use sutura_domain::audit::{AuditSink, CallRecord, RecordedOutcome};
-        use sutura_domain::raw::RawStatement;
-
-        /// `Send + Sync + 'static`, without `std::sync::Mutex` (`clippy.toml` disallows it) or a
-        /// `tokio` dependency this crate does not have: a channel is `Sync` for a `Send` item and
-        /// needs neither.
-        struct RecordingSink {
-            sender: std::sync::mpsc::Sender<String>,
-        }
-
-        impl AuditSink for RecordingSink {
-            fn record(&self, record: &CallRecord<'_>) {
-                let statement = record.statement().map(|text| text.as_str().to_owned());
-                let line = match *record.outcome() {
-                    RecordedOutcome::RawAnswered { rows, .. } => format!("raw_answered rows={rows} statement={statement:?}"),
-                    RecordedOutcome::RawRefused { reason, .. } => {
-                        format!("raw_refused reason={reason:?} statement={statement:?}")
-                    }
-                    RecordedOutcome::Answered { .. } | RecordedOutcome::Refused { .. } => String::from("certified"),
-                };
-                drop(self.sender.send(line));
-            }
-        }
-
-        let (sender, receiver) = std::sync::mpsc::channel();
-        // An empty catalog: no metric, so no anchor `LocalService::start` would re-run against
-        // this fake - `RawCapableWarehouse` answers only the raw path, deliberately, and boot must
-        // not touch the certified one to reach it.
-        let catalog = FixedCatalog::of(bundle_over(&[]));
-        let warehouse = RawCapableWarehouse::answering_rows(source(), shared(), 1);
-        let service = LocalService::start(
-            &catalog,
-            Warehouses::of(warehouse),
-            RecordingSink { sender },
-            FixedBroker::GrantsShared,
-            sutura_domain::plan::RefusingCombiner,
-            1 << 30,
-        )
-        .expect("an empty catalog with no anchors boots against any warehouse");
-
-        let context = asked_by_a_person();
-        let answered_statement = RawStatement::parse("select 1").expect("a test statement is a statement");
-        drop(
-            service
-                .run_sql(&context, &answered_statement, test_deadline())
-                .expect("the fake warehouse answers `select 1`"),
-        );
-        let refused_statement = RawStatement::parse("refuse me").expect("a test statement is a statement");
-        drop(
-            service
-                .run_sql(&context, &refused_statement, test_deadline())
-                .expect("a refusal is a result, not an `Err`"),
-        );
-
-        let lines: Vec<String> = receiver.try_iter().collect();
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].starts_with("raw_answered"), "{lines:?}");
-        assert!(lines[0].contains("select 1"), "{lines:?}");
-        assert!(lines[1].starts_with("raw_refused"), "{lines:?}");
-        assert!(lines[1].contains("refuse me"), "{lines:?}");
-    }
-
-    #[test]
-    fn a_caller_with_no_linked_account_is_not_an_identity_provider_outage() {
-        use sutura_domain::identity::DelegationFailed;
-        let at_hop = |cause| DelegationFailed::AtHop {
-            hop: 1,
-            cause: Box::new(cause),
-        };
-        let not_linked = super::broker_failure(Box::new(at_hop(DelegationFailed::NotLinked)));
-        assert!(
-            matches!(not_linked, super::SurfaceFailure::NotLinked { .. }),
-            "{not_linked:?}"
-        );
-        let refused = super::broker_failure(Box::new(at_hop(DelegationFailed::Refused {
-            status: 400,
-            error: Some(String::from("invalid_request")),
-        })));
-        assert!(matches!(refused, super::SurfaceFailure::Broker { .. }), "{refused:?}");
-    }
-}
+mod tests;

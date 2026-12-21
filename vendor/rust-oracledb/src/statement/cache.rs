@@ -47,13 +47,6 @@ pub(crate) struct StatementCache {
 }
 
 impl StatementCache {
-    /// Close any cursor associated with the statement.
-    fn close_cursor(&mut self, info: &CachedStatement) {
-        if info.has_cursor() && !info.is_nested() {
-            self.cursors_to_close.push(info.cursor_id());
-        }
-    }
-
     /// Returns a slot that is available in the cache. This method should only
     /// be called if there is space available in the cache. Preference is given
     /// to empty slots, but if there are no empty slots, a free used slot is
@@ -78,13 +71,14 @@ impl StatementCache {
         &mut self,
         slot_num: usize,
         cache_statement: bool,
-        options: &StatementOptions,
+        options: StatementOptions,
     ) -> CachedStatement {
         let cached_info =
             self.cached_statements[slot_num - 1].as_ref().unwrap();
+        let fetch_lobs = options.fetch_lobs();
         let mut info = cached_info.clone_with_options(options);
         let fetch_lobs_changed =
-            cached_info.options().fetch_lobs() != options.fetch_lobs();
+            cached_info.options().fetch_lobs() != fetch_lobs;
         if let Some(index) =
             self.free_used_slots.iter().position(|x| *x == slot_num)
         {
@@ -114,7 +108,7 @@ impl StatementCache {
         &mut self,
         sql: &str,
         cache_statement: bool,
-        options: &StatementOptions,
+        options: StatementOptions,
     ) -> Result<CachedStatement, Error> {
         let mut statement = CachedStatement::new(sql, options)?;
         if cache_statement && !statement.is_ddl() && self.has_space() {
@@ -124,6 +118,23 @@ impl StatementCache {
             self.slots_by_name.insert(sql.to_string(), slot_num);
         }
         Ok(statement)
+    }
+
+    /// Clears any open cursors and removes the list of cursors that need to be
+    /// closed on the next round trip. This is required when a DRCP session
+    /// change has been detected as the cursor ID values are invalidated.
+    pub(crate) fn clear_open_cursors(&mut self) {
+        self.cursors_to_close.clear();
+        for statement in self.cached_statements.iter_mut().flatten() {
+            statement.clear_state();
+        }
+    }
+
+    /// Close any cursor associated with the statement.
+    pub(crate) fn close_cursor(&mut self, info: &CachedStatement) {
+        if info.has_cursor() && !info.is_nested() {
+            self.cursors_to_close.push(info.cursor_id());
+        }
     }
 
     /// Returns whether the cache is able to accept more entries.
@@ -143,7 +154,7 @@ impl StatementCache {
         &mut self,
         sql: &str,
         cache_statement: bool,
-        options: &StatementOptions,
+        options: StatementOptions,
     ) -> Result<CachedStatement, Error> {
         match self.slots_by_name.get(sql) {
             Some(slot_num) => Ok(self.get_statement_from_entry(

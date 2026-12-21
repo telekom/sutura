@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-datahub/src/http/harvest.rs b/crates/sutura-catalog-datahub/src/http/harvest.rs
+index 739531986..841bd8961 100644
+--- a/crates/sutura-catalog-datahub/src/http/harvest.rs
++++ b/crates/sutura-catalog-datahub/src/http/harvest.rs
+@@ -99,7 +99,7 @@ pub(super) fn harvest_dataset(
+             "schemaMetadata.value.fields",
+             SkipReason::MalformedEntity {
+                 entity: ENTITY,
+-                field: "schemaMetadata.value.fields",
++                field: "schemaMetadata.value.fields.mutated",
+             }
+         );
+     };

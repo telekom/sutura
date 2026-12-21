@@ -8,9 +8,10 @@ description: How sutura verifies who asks - a token from your identity provider,
 Inbound identity tells sutura who asks. sutura checks a signed token from your identity provider
 and gets a verified subject, its scopes and its groups. sutura uses the subject for the audit
 record and for the scope check. A source with `posture: impersonation-at-source` also runs the
-query as the caller: on BigQuery as the caller's own principal in a workload identity pool, on
-ClickHouse as the user that the caller's verified subject names, and on Oracle in a session
-opened with the caller's own token. No other data system supports this posture.
+query as the caller: on BigQuery as the caller's own principal in a workload identity pool, and on
+ClickHouse as the user that the caller's verified subject names. On Oracle, sutura accepts this
+posture and opens a session with the caller's own token, but no run has shown an Oracle database
+executing a query as the caller, so Oracle is supported as `shared-service-user` only, for now.
 
 The settings are under `security.inbound`. There are two modes, and there is no default:
 
@@ -34,6 +35,7 @@ authenticates the deployment, and every question runs with the access of the dep
 | `key_set_file`              | path        | required unless `key_set_url` is set | A JWK set, or one PEM public key or certificate, of the identity provider. Set this or `key_set_url`                          |
 | `key_set_url`               | `https` URL | none                                 | The `jwks_uri` of the identity provider, instead of `key_set_file`                                                            |
 | `key_set_max_stale_seconds` | integer     | `3600`                               | How long the keys verify after the last look that read a usable key set, 300 to 86400                                         |
+| `max_token_bytes`           | integer     | `8192`                               | Maximum token bytes, excluding the header name and scheme; 1 to 12288                                                         |
 | `algorithms`                | list        | required                             | The accepted algorithms, of one key family: `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384` or `EdDSA` |
 | `token_type`                | string      | `at+jwt`                             | The required `typ` header. `any` turns the check off                                                                          |
 | `accept_any_token_type`     | boolean     | `false`                              | Must be `true` beside `token_type: any`                                                                                       |
@@ -44,23 +46,26 @@ authenticates the deployment, and every question runs with the access of the dep
 
 ## Settings for `behind-gateway`
 
-| Key                            | Type        | Default                              | Meaning                                                                       |
-| ------------------------------ | ----------- | ------------------------------------ | ----------------------------------------------------------------------------- |
-| `mode`                         | string      | required                             | `behind-gateway`                                                              |
-| `transit_header`               | string      | required                             | The header that holds the assertion                                           |
-| `transit_issuer`               | `https` URI | required                             | The issuer that must sign the assertion                                       |
-| `transit_audience`             | string      | required                             | The `aud` of the assertion: an `https` URI or a path that starts with one `/` |
-| `granted_scopes`               | list        | none                                 | The scopes of an assertion that has no `scope` claim                          |
-| `key_set_file`                 | path        | required unless `key_set_url` is set | A JWK set, or one PEM public key or certificate, of the gateway               |
-| `key_set_url`                  | `https` URL | none                                 | The JWK set URL of the gateway, instead of `key_set_file`                     |
-| `key_set_max_stale_seconds`    | integer     | `3600`                               | As for `direct`                                                               |
-| `algorithms`                   | list        | required                             | The accepted algorithms, as for `direct`                                      |
-| `transit_token_type`           | string      | required                             | The `typ` that the gateway sets, or `any`                                     |
-| `transit_max_lifetime_seconds` | integer     | `120`                                | The longest accepted `exp - iat`, 1 to 3600                                   |
-| `accept_long_transit_lifetime` | boolean     | `false`                              | Must be `true` for a lifetime above 300                                       |
-| `transit_single_use`           | boolean     | `false`                              | Admit each assertion once, by its `jti`                                       |
-| `address_claim`                | string      | `email`                              | As for `direct`                                                               |
-| `accept_address_claim`         | boolean     | `false`                              | As for `direct`                                                               |
+| Key                               | Type        | Default                                     | Meaning                                                                                                                             |
+| --------------------------------- | ----------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`                            | string      | required                                    | `behind-gateway`                                                                                                                    |
+| `transit_header`                  | string      | required                                    | The header that holds the assertion                                                                                                 |
+| `transit_issuer`                  | `https` URI | required                                    | The issuer that must sign the assertion                                                                                             |
+| `transit_audience`                | string      | see below                                   | The `aud` of the assertion: an `https` URI or a path that starts with one `/`                                                       |
+| `transit_request_path_prefix`     | string      | see below                                   | The alternative to `transit_audience`: the `requestPath` of the assertion must start with this or equal it without the trailing `/` |
+| `transit_audience_absent_because` | string      | required with `transit_request_path_prefix` | The written reason `transit_audience` is absent                                                                                     |
+| `granted_scopes`                  | list        | none                                        | The scopes of an assertion that has no `scope` claim                                                                                |
+| `key_set_file`                    | path        | required unless `key_set_url` is set        | A JWK set, or one PEM public key or certificate, of the gateway                                                                     |
+| `key_set_url`                     | `https` URL | none                                        | The JWK set URL of the gateway, instead of `key_set_file`                                                                           |
+| `key_set_max_stale_seconds`       | integer     | `3600`                                      | As for `direct`                                                                                                                     |
+| `max_token_bytes`                 | integer     | `8192`                                      | Maximum token bytes, excluding the header name and scheme; 1 to 12288                                                               |
+| `algorithms`                      | list        | required                                    | The accepted algorithms, as for `direct`                                                                                            |
+| `transit_token_type`              | string      | required                                    | The `typ` that the gateway sets, or `any`                                                                                           |
+| `transit_max_lifetime_seconds`    | integer     | `120`                                       | The longest accepted `exp - iat`, 1 to 3600                                                                                         |
+| `accept_long_transit_lifetime`    | boolean     | `false`                                     | Must be `true` for a lifetime above 300                                                                                             |
+| `transit_single_use`              | boolean     | `false`                                     | Admit each assertion once, by its `jti`                                                                                             |
+| `address_claim`                   | string      | `email`                                     | As for `direct`                                                                                                                     |
+| `accept_address_claim`            | boolean     | `false`                                     | As for `direct`                                                                                                                     |
 
 Some gateways authenticate the calling application, for example with its OAuth 2.0 client
 credentials, and replace its token with their own assertion in `Authorization: Bearer`. For such a
@@ -73,6 +78,41 @@ request, so keep its lifetime short. With `transit_single_use: false`, sutura ac
 again and again until its `exp` plus 30 seconds: at most `transit_max_lifetime_seconds` plus 30
 seconds after its `iat`, 150 seconds at the default. See
 [Single use](../serving-behind-a-gateway.md#single-use).
+
+Exactly one of `transit_audience` or `transit_request_path_prefix` must be set; sutura refuses to
+start with both or with neither. A gateway that signs no `aud` claim and instead binds the
+assertion to the provider through a `requestPath` claim uses `transit_request_path_prefix` (a
+path that starts and ends with exactly one `/`) and must also give
+`transit_audience_absent_because`, the written reason `transit_audience` is absent. sutura then
+refuses an assertion whose `requestPath` is missing, or neither starts with the configured
+prefix nor equals it without its trailing `/` (the bare base path), and refuses one that carries an `aud` claim at all - this mode never compares one, so admitting it
+would be an unchecked second binding.
+
+This binding is only as strong as the gateway's own path routing: sutura never sees the request the
+caller made to the gateway, only the `requestPath` the gateway wrote into the assertion. Every
+provider sharing the issuer can mint an assertion naming any prefix, so [the key set](#the-key-set)
+still has to hold only this gateway's own keys. `transit_audience` is also what the host allowlist
+derives a host entry from (see [`server.allowed_hosts`](../serving-behind-a-gateway.md)); a
+deployment using `transit_request_path_prefix` instead must set that allowlist explicitly.
+
+## Token size
+
+`security.inbound.max_token_bytes` applies to both modes, to `/v1` and to the HTTP
+`/mcp` mount. The default is 8192 bytes and the fixed ceiling is 12288. Zero and
+values above the ceiling refuse startup. The check runs before JWT decoding or key lookup.
+An oversized token receives `401`, an `invalid_token` challenge, and a detail naming the
+configured limit and actual token byte count. The log records the same counts, never the token.
+This size failure is the exception to the gateway mode's usual absence of a Bearer challenge.
+
+The ceiling is below the current HTTP/2 header-list limit of 16384 bytes; other headers consume
+that same allowance. HTTP/1 uses the implementation's 417792-byte buffer bound. Neither bound
+guarantees a request reaches the token check. Ingress routers and proxies have their own limits,
+which may reject a request earlier; raising this setting does not raise those limits.
+
+Prefer a smaller token: remove unnecessary group lists and other unused claims at the issuer.
+Operations use `scope`, plus `scp` or `roles` when `extra_scope_claims` declares them.
+Groups serve configured `security.audience_mapping` and source billing group selection; keep
+the memberships those mappings need.
 
 ## The key set
 
@@ -135,6 +175,21 @@ Behind a gateway, `granted_scopes` gives scopes to an assertion that has no `sco
 subjects that the gateway signs an assertion for without `scope` get these scopes, so sutura writes
 them to the start-up log at `WARN`. An assertion with a `scope` claim, also an empty one, gets only
 the scopes of that claim. `granted_scopes` cannot hold `sutura:sql.run`.
+
+## Workload Authorization Grant for MCP clients
+
+An agent can use the experimental Workload Authorization Grant (WAG) with a WAG-capable OAuth
+authorization server. Register the workload identity provider with that server. Enable MCP over
+HTTP and configure `security.inbound` in `direct` mode with the server's issuer and keys and
+the canonical MCP URI as the resource.
+
+The agent exchanges its grant at the authorization server. It sends the resulting `at+jwt` access
+token to sutura as a bearer token. Grant `sutura:catalog.read` for catalog access. The source posture
+determines whose data permissions apply to queries. If queries run as the agent, grant the agent
+permissions in the data source's IAM.
+
+- [MCP Workload Identity Federation extension](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/experimental/workload-identity-federation.mdx)
+- [Workload Authorization Grant draft](https://pcarleton.github.io/draft-carleton-workload-authz-grant/draft-carleton-workload-authz-grant.html#security-considerations)
 
 ## The caller's address
 
@@ -208,3 +263,54 @@ identity provider:
 ```
 
 [Serving over HTTP](../serving.md) has the complete serving settings: tokens, TLS and rate limits.
+
+## Several identity providers
+
+`security.inbound` also accepts a list. Every entry requires a stable `id` and a literal MCP
+`path`, beside its mode's existing token and key settings. For example:
+
+```yaml
+security:
+  inbound:
+    - id: warehouse
+      path: /warehouse/mcp
+      mode: direct
+      resource: https://sutura.example.com/warehouse/mcp
+      authorization_server: https://first.example.com
+      key_set_file: /etc/sutura/first-jwks.json
+      algorithms: [ES256]
+    - id: inventory
+      path: /inventory/mcp
+      mode: direct
+      resource: https://sutura.example.com/inventory/mcp
+      authorization_server: https://second.example.com
+      key_set_file: /etc/sutura/second-jwks.json
+      algorithms: [ES256]
+```
+
+A gateway entry uses its existing `behind-gateway` settings. Ids, issuers and audiences must
+be distinct. Two direct verifiers cannot share a path; a direct and a gateway verifier can.
+MCP first restricts verification to that path. The unverified issuer only selects one verifier,
+which still checks signature, audience, token type and lifetime. A request presenting credentials
+in two configured locations is refused. The versioned API and Flight select across all entries;
+when several direct verifiers are possible, their generic challenge chooses no authorization server.
+
+Each direct path publishes `/.well-known/oauth-protected-resource` followed by its MCP path.
+Its resource URL must have that exact path. A challenge advertises that document only when the
+request reproduces the configured resource URL. A gateway-only path publishes no document.
+The legacy single object keeps its existing discovery URL and defaults to id `primary`, path `/mcp`.
+
+With several verifiers, every source must declare `admitted_by: [warehouse]`, or another explicit
+list of configured ids. An empty list admits nobody. With one verifier, omission admits that
+verifier. Both shipped credential brokers check the whole requested source set before constructing
+or exchanging credentials; a denied source refuses the operation. Caller-run sources admit direct
+verifiers only; a delegation source admits exactly one. Custom in-process broker implementations
+remain a trust boundary.
+
+Caller state uses `(verifier id, exact signed sub)`, including spend windows, compute contexts and
+the authenticated rate quota shared by API, MCP and Flight. The outer network abuse quota remains:
+callers behind one address still share it. Catalog knowledge and scopes are computed from each
+request's verified grants. Backend principals and addresses keep their original spelling; internal
+caller isolation does not imply different database accounts. A reading grant authenticates verifier
+provenance and caller digest; workers trust the granting node's attestation and check their own
+source admission declaration. This does not establish a served human impersonation venue.

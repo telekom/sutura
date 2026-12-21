@@ -38,7 +38,7 @@ use sutura_domain::nonempty::NonEmpty;
 use sutura_domain::plan::{
     DrillAcrossPlan, DrillAcrossPlanError, FederatedPlan, FederatedPlanError, IncoherentBindings, LegCeiling, PlanBindings,
     PlanBucket, PlanCeilings, PlanColumn, PlanFilter, PlanKey, PlanPredicate, PlannedMeasure, PredicateOrigin, QueryPlan,
-    ResultLabel, SourceCeiling, StatementTables, plan_measure, plan_required_filter,
+    ResultLabel, SourceCeiling, StackedPlanError, StatementTables, plan_measure, plan_required_filter, range_filters,
 };
 use sutura_domain::query::RefusalReason;
 use sutura_domain::warehouse::ParamValue;
@@ -48,6 +48,7 @@ use crate::resolve::{Resolution, Resolved, ResolvedFilter, ResolvedFilterValue};
 mod chain;
 mod drill_across;
 mod federated;
+pub(crate) mod stacked;
 
 use chain::{Lookups, chain_joins, column_of, every_dimension};
 use federated::federated_plan;
@@ -112,15 +113,25 @@ pub(crate) enum PlanError {
     NotAssembled(#[from] FederatedPlanError),
     #[error(transparent)]
     NotBound(#[from] IncoherentBindings),
+    /// A resolved metric that could not be put in canonical form for the digest its legs carry.
+    #[error(transparent)]
+    NotDigestible(#[from] sutura_domain::definitions::NotDigestible),
     /// The planner built arms that [`DrillAcrossPlan::new`] then rejected.
     ///
     /// [`NotAssembled`](Self::NotAssembled)'s argument again: every arm is built from the same
-    /// question, so its keys, bucket and range agree, no metric is named twice, and a `top` is refused
-    /// when the question resolves. The one variant a caller could cause, a question over more legs than
+    /// question, so its keys, bucket and range agree and no metric is named twice. A whole-question
+    /// `top` is carried by the drill-across plan and applied after the arms join. The one variant a caller could cause, a question over more legs than
     /// [`MAX_LEGS`](sutura_domain::plan::MAX_LEGS), is refused against the deployment's
     /// [`LegCeiling`](sutura_domain::plan::LegCeiling) - at most `MAX_LEGS` - before the plan is built.
     #[error(transparent)]
     NotAssembledAcross(#[from] DrillAcrossPlanError),
+    /// The planner built arms on one data system that [`StackedPlan::new`](sutura_domain::plan::StackedPlan::new) then
+    /// rejected.
+    ///
+    /// [`NotAssembledAcross`](Self::NotAssembledAcross)'s argument again, and here no variant is one a
+    /// caller can cause: the arms carry no `top`, and the planner stacks them only on one source.
+    #[error(transparent)]
+    NotStacked(#[from] StackedPlanError),
     /// `federated_plan` ran with no lookup leg it could join through.
     ///
     /// **A2: the same argument [`NotAssembled`](Self::NotAssembled) and [`NotBound`](Self::NotBound)
@@ -141,6 +152,27 @@ pub(crate) enum PlanError {
     /// a caller cannot narrow their way out of our own wiring.
     #[error("the federated splitter carries a second fact's leaves with no second fact model or calendar model")]
     NoSecondFactModel,
+}
+
+pub(super) fn executable_source(
+    model: &sutura_domain::catalog::Model,
+    metric: &MetricName,
+) -> Result<sutura_domain::model::SourceName, PlanError> {
+    model
+        .source()
+        .cloned()
+        .ok_or_else(|| PlanError::Refused(RefusalReason::MetadataOnlyModel { metric: metric.clone() }))
+}
+
+/// A metadata-only location cannot enter a `FROM` or `JOIN` clause.
+pub(super) fn executable_table(
+    model: &sutura_domain::catalog::Model,
+    metric: &MetricName,
+) -> Result<sutura_domain::model::QualifiedTable, PlanError> {
+    model
+        .table()
+        .plan_table()
+        .map_err(|_cause| PlanError::Refused(RefusalReason::MetadataOnlyModel { metric: metric.clone() }))
 }
 
 impl From<RefusalReason> for PlanError {
@@ -175,10 +207,16 @@ pub(crate) fn plan(resolution: &Resolution<'_>, ceilings: PlanCeilings) -> Resul
     }
     let (measure, lookups) = prechecked(resolution)?;
     match lookups.len() {
-        0 => Ok(Plan::Mono(Box::new(mono_plan(resolution, measure)?))),
+        0 => {
+            let plan = mono_plan(resolution, measure)?;
+            Ok(Plan::Mono(Box::new(match resolution.top {
+                Some(top) => plan.with_top(top),
+                None => plan,
+            })))
+        }
         legs if legs > ceilings.lookup_legs().get() => Err(too_many_lookup_legs(legs, ceilings)),
         _ => {
-            let planned = federated_plan(resolution, measure, &lookups)?;
+            let planned = federated_plan(resolution, measure, &lookups, true)?;
             bounded_legs(planned.legs().len(), ceilings.legs())?;
             bounded_sources(planned.sources(), ceilings.sources())?;
             Ok(Plan::Federated(Box::new(planned)))
@@ -226,6 +264,8 @@ pub(super) fn bounded_sources<'a>(
 
 /// Turns a resolved question into a plan: the one statement when every metric reads the same
 /// dimensions the same way, an arm per metric otherwise.
+///
+/// [`stacked::plan_resolved`] answers first, so an arm per metric here reaches another data system.
 pub(crate) fn plan_resolved(resolved: &Resolved<'_>, ceilings: PlanCeilings) -> Result<Plan, PlanError> {
     match resolved.per_metric.as_slice() {
         [first, second, rest @ ..] if !one_statement(resolved) => drill_across::plan(first, second, rest, ceilings),
@@ -239,7 +279,7 @@ pub(crate) fn plan_resolved(resolved: &Resolved<'_>, ceilings: PlanCeilings) -> 
 fn one_statement(resolved: &Resolved<'_>) -> bool {
     let whole = &resolved.whole;
     let first = paths(whole);
-    Lookups::of(whole).is_empty()
+    Lookups::of(whole).is_ok_and(|lookups| lookups.is_empty())
         && cross_model_term(whole).is_none()
         && resolved.per_metric.iter().all(|each| {
             each.model.name() == whole.model.name()
@@ -269,7 +309,9 @@ fn prechecked<'r, 'a>(resolution: &'r Resolution<'a>) -> Prechecked<'r, 'a> {
             metric: resolution.metric.name().clone(),
         });
     };
-    let lookups = Lookups::of(resolution);
+    let lookups = Lookups::of(resolution).map_err(|_cause| RefusalReason::MetadataOnlyModel {
+        metric: resolution.metric.name().clone(),
+    })?;
     // `telekom/sutura#780`: a cross-model ratio plans as two fact statements joined above, both
     // bucketed through the metric's shared calendar - a conformed time dimension each fact joins
     // inside its own statement. Every shape that cannot be built that way is refused here by name,
@@ -284,16 +326,6 @@ fn prechecked<'r, 'a>(resolution: &'r Resolution<'a>) -> Prechecked<'r, 'a> {
         let Some(cross) = resolution.cross.as_ref() else {
             return Err(PlanError::NoSecondFactModel);
         };
-        // Each fact leg joins the calendar inside its own statement, and a statement reads one
-        // source - so the second fact sits on the metric's. The calendar is the one listed on the
-        // metric's own source, so it does by construction.
-        let own = resolution.model.source();
-        if cross.second.source() != own {
-            return Err(PlanError::Refused(RefusalReason::CrossModelRatioSpansSources {
-                metric: cross_metric.name().clone(),
-                model: cross.second.name().clone(),
-            }));
-        }
         // The two facts are combined above on the link into a remote dimension, so the question
         // groups and filters by that dimension's model and nothing else: a same-source dimension
         // would group the first fact alone, and with no remote dimension there is no link.
@@ -341,12 +373,14 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
     // dataset and project included, where the model declares them. `own_table` is the bare name, which
     // is what every column is qualified by: `FROM a.b.c` gives the reference an implicit alias of `c`
     // in all five dialects rendered for, so a `PlanColumn` holds `c` and never the path.
-    let own_path = model.table();
+    let own_path = executable_table(model, resolution.metric.name())?;
     let own_table = model.table_name();
 
     // Every hop of every chain the question reaches - see `chain_joins`. `mono_plan` is dispatched
     // only for a question with no remote dimension at all, so no chain stops short here.
-    let joins = chain_joins(resolution, own_table);
+    let joins = chain_joins(resolution, own_table).map_err(|_cause| RefusalReason::MetadataOnlyModel {
+        metric: resolution.metric.name().clone(),
+    })?;
 
     let time_column = PlanColumn::new(own_table.clone(), resolution.metric.time_column().clone());
 
@@ -355,7 +389,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
     let keys: Vec<PlanKey> = resolution
         .keys
         .iter()
-        .map(|key| PlanKey::new(ResultLabel::dimension(key.dimension.name()), column_of(key, own_table)))
+        .map(|key| PlanKey::new(ResultLabel::dimension(key.dimension), column_of(key, own_table)))
         .collect();
 
     // **Where the statement's tables stop being a list and become a checked set.** Two tables whose
@@ -365,10 +399,9 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
     // aliasing. The refusal is here rather than at load because a physical table name is not
     // something a catalog author can rename, so the metric stays authorable and only the question
     // that actually puts both in one statement is declined.
-    let tables =
-        StatementTables::parse(own_path.clone(), joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
-            table: ambiguous.alias().clone(),
-        })?;
+    let tables = StatementTables::parse(own_path, joins).map_err(|ambiguous| RefusalReason::PlanTablesShareAnIdentifier {
+        table: ambiguous.alias().clone(),
+    })?;
 
     let bucket = PlanBucket::new(ResultLabel::bucket(), resolution.grain, time_column.clone());
 
@@ -379,13 +412,13 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
         let metric = resolution.metric;
         let measure = plan_measure(closed, |column| PlanColumn::new(own_table.clone(), column.clone()));
         QueryPlan::new(
-            model.source().clone(),
+            executable_source(model, resolution.metric.name())?,
             metric.name().clone(),
             tables,
             bucket,
             keys,
             measure,
-            ResultLabel::measure(metric.name()),
+            ResultLabel::measure(metric),
             bindings,
             resolution.range,
         )
@@ -395,7 +428,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
         // range and the question's own filters.
         let (measures, bindings) = guards_and_shared(resolution, &requested, own_table, &time_column)?;
         QueryPlan::with_measures(
-            model.source().clone(),
+            executable_source(model, resolution.metric.name())?,
             measures,
             tables,
             bucket,
@@ -405,10 +438,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
         )
     };
 
-    Ok(match resolution.top {
-        Some(top) => plan.with_top(top),
-        None => plan,
-    })
+    Ok(plan)
 }
 
 /// Every predicate a fact leg will carry, and the parameters they bind, built together.
@@ -503,7 +533,7 @@ fn guards_and_shared(
         }
         measures.push(PlannedMeasure::new(
             metric.name().clone(),
-            ResultLabel::measure(metric.name()),
+            ResultLabel::measure(*metric),
             measure,
             guard,
         ));
@@ -526,30 +556,6 @@ fn guards_and_shared(
     let head = measures.remove(0);
     Ok((NonEmpty::of(head, measures), PlanBindings::parse(all_filters, params)?))
 }
-/// The range's two bounds on `time_column`, each binding the next parameter - the head of every
-/// fact leg's predicates, and the whole of a second fact leg's (`telekom/sutura#780`).
-fn range_filters(range: TimeRange, time_column: &PlanColumn, params: &mut Vec<ParamValue>) -> [PlanFilter; 2] {
-    let start = params.len();
-    params.push(ParamValue::Date(range.start()));
-    params.push(ParamValue::Date(range.end()));
-    [
-        PlanFilter::new(
-            PredicateOrigin::Definition,
-            PlanPredicate::AtOrAfter {
-                column: time_column.clone(),
-                param: start,
-            },
-        ),
-        PlanFilter::new(
-            PredicateOrigin::Definition,
-            PlanPredicate::Before {
-                column: time_column.clone(),
-                param: start.saturating_add(1),
-            },
-        ),
-    ]
-}
-
 /// A second fact leg's bindings: the range on the shared calendar and nothing else - the metric's
 /// required filters constrain its own model's columns, which the second fact's statement does not read.
 fn range_only(range: TimeRange, time_column: &PlanColumn) -> Result<PlanBindings, IncoherentBindings> {

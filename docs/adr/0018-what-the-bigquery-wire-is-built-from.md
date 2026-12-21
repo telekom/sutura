@@ -188,7 +188,7 @@ than asserted.
 
 **Corrected: that overstates the manifest side.** `sutura-cli`'s own manifest declares the edge -
 `Cargo.toml:55`'s `bigquery` feature and `:87`'s `sutura-exec-bigquery = { workspace = true, optional = true }` - and `nix/shipped.nix:161-164` packages `sutura-serve` as a release artifact, published as
-the tarball `.github/workflows/release.yml:447` uploads. What holds is narrower than "none of them
+the tarball `.github/workflows/release.yml:452` uploads. What holds is narrower than "none of them
 link either half":
 no artifact in the table below LINKS `sutura-exec-bigquery` or `ureq` in its DEFAULT build, because
 every one of them builds with the `bigquery` feature off.
@@ -204,7 +204,7 @@ every one of them builds with the `bigquery` feature off.
 
 **Corrected: `sutura-serve` IS built by a release package.** `nix/shipped.nix:161-164` names it as a
 shipped binary (`bin = "sutura-serve"`, `package = "sutura-serve"`), and
-`.github/workflows/release.yml:447` uploads the published `sutura-serve-<target>.tar.gz`. The flake's
+`.github/workflows/release.yml:452` uploads the published `sutura-serve-<target>.tar.gz`. The flake's
 release derivations are not `sutura-cli`-only; the table's own "no" columns for this row still hold,
 because that package builds with the `bigquery` feature off.
 
@@ -1827,3 +1827,7 @@ archive on x86_64 musl and nothing more.
 ## Twenty-second amendment, 2026-10-09: `workload_identity.scope` is gone
 
 `sources.<alias>.workload_identity.scope` no longer exists: `github.com/telekom/sutura#1328` refuses the key by name instead of parsing a value that reaches nothing, so the eleventh amendment's "`scope` still reaches nothing" and the sixth amendment's addendum describe a setting that is gone.
+
+## Twenty-third amendment, 2026-11-02: the pool exchange runs in this process
+
+The eighth amendment's "Google's token service - not this process - performs the exchange" is reversed by [20261102095553](20261102095553-bigquery-pool-exchange-in-process.md): sutura performs it and hands the driver the access token, and the sixth amendment's loopback source is deleted.

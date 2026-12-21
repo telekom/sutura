@@ -3,12 +3,16 @@
 //! Split out of `lib.rs` for the reason [`crate::tests_support`] is - the file reached the 1000-line
 //! gate, and the fakes it uses live there.
 
+#[cfg(test)]
+mod answer_label;
+
 /// The port's deadline, at this call site: `docs/adr/0029`'s two RED cells.
 ///
 /// Its own module for the reason this file's own header gives - `tests.rs` was at the `max-lines`
 /// cap this record needed to add two cells past - and not `#[cfg(test)]`, because this whole file
 /// is already only ever compiled under `cfg(test)`.
 mod deadline;
+mod execution;
 
 /// The counting fake for the two `docs/adr/0008` cells below. `#[cfg(test)]` for the reason
 /// `tests_support.rs`'s `mod priced` carries it (`telekom/sutura#657`).
@@ -101,6 +105,14 @@ pub(crate) fn asked_by_a_person() -> RequestContext {
 
 pub(crate) fn metric() -> MetricName {
     MetricName::parse("revenue").expect("a test metric name is a name")
+}
+
+/// [`metric`] with a stated digest, for a hand-built leg no node certifies.
+pub(crate) fn planned_metric() -> sutura_domain::pinned::MetricDigest {
+    sutura_domain::pinned::MetricDigest::new(
+        metric(),
+        sutura_domain::definitions::DefinitionDigest::parse("a".repeat(64)).expect("a digest"),
+    )
 }
 
 pub(crate) fn source() -> SourceName {
@@ -258,8 +270,8 @@ fn a_posture_is_recorded_in_provenance_per_leg() {
     // asker's own access. That pairing is refused now, and the test below is what asserts it.
     //
     // So what is left here is the honest claim: the posture that CAN execute on this build is
-    // recorded. The other one is untestable rather than untested - no adapter in this workspace can
-    // carry a per-subject credential, so an `impersonation-at-source` leg cannot execute here at all.
+    // recorded. The other one is untestable rather than untested - the adapter this test links
+    // cannot carry a per-subject credential, so an `impersonation-at-source` leg cannot execute here.
     let question = Query::single(metric(), Grain::Month, june(), Vec::new(), Vec::new());
     let registry = Warehouses::of(FixedWarehouse::answering(source(), shared(), certified()));
     let validated = verify_and_validate(bundle(), &registry).expect("the anchor reproduces its number");
@@ -530,6 +542,15 @@ mod mapped_refusals;
 #[cfg(test)]
 mod adopt;
 
+/// The audit record of a delegated call. `#[cfg(test)]` for `not_validated`'s reason above.
+#[cfg(test)]
+mod delegated_record;
+
+/// `run_sql` with nothing planning a statement across its sources. `#[cfg(test)]` for
+/// `not_validated`'s reason above.
+#[cfg(test)]
+mod run_sql_scope;
+
 #[test]
 fn the_row_cap_refuses_at_one_row_over_and_cannot_be_lifted_by_a_failed_conversion() {
     // The plan asks a data system for one row MORE than it will certify, so a result carrying
@@ -681,9 +702,8 @@ fn the_same_metric_named_twice_is_refused_rather_than_deduplicated() {
     );
 }
 
-/// `top` names no metric to rank by, and this build's two rendering paths (SQL, the in-process
-/// engine) disagree about which measure it would mean once more than one is named - refused at
-/// compile time rather than ranking by whichever measure an adapter happens to read.
+/// A multi-metric `top` is retained in the compiled plan so the executor can rank the combined
+/// measures instead of refusing the question before planning.
 #[test]
 fn top_with_more_than_one_metric_is_refused_before_a_plan_exists() {
     let column = |raw: &str| ColumnName::parse(raw).expect("a test column is a column");
@@ -759,12 +779,6 @@ fn top_with_more_than_one_metric_is_refused_before_a_plan_exists() {
         &sutura_domain::pinned::view::ScopedView::everything(&pinned),
         sutura_domain::plan::Ceilings::DEFAULT,
     )
-    .expect("a refusal is not a compile error");
-    let sutura_semantic::Compiled::Refused { reason } = compiled else {
-        panic!("expected a refusal, got {compiled:?}");
-    };
-    assert!(
-        matches!(reason, RefusalReason::MultiMetricTopNotExecutable { ref metrics } if metrics.len() == 2),
-        "{reason:?}"
-    );
+    .expect("a planned question is not a compile error");
+    assert!(matches!(compiled, sutura_semantic::Compiled::Planned { .. }), "{compiled:?}");
 }

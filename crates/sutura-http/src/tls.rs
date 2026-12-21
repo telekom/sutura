@@ -20,12 +20,12 @@
 //!
 //! **Graceful shutdown.** This is the heavier reason. `crate::server` has a *bounded* drain - the
 //! deadline arms only after shutdown is asked for, and the serve future is dropped when it expires -
-//! and it is built on `axum::serve(..).with_graceful_shutdown(..)`. `axum-server` does not compose
-//! with that; it replaces it, with its own `Handle::graceful_shutdown(Some(duration))`. Taking it
-//! would have given the TLS path a second, separately-implemented drain, so a change to the shutdown
-//! semantics would have to be made twice and could be made once. Wrapping the listener instead
-//! leaves `axum::serve`, `drain` and `report` exactly as they are: **one serve path and one drain,
-//! for plaintext and for TLS.**
+//! built around a graceful-shutdown signal shared with every accepted connection (see
+//! `crate::server::run`). `axum-server` does not compose with that; it replaces it, with its own
+//! `Handle::graceful_shutdown(Some(duration))`. Taking it would have given the TLS path a second,
+//! separately-implemented drain, so a change to the shutdown semantics would have to be made twice
+//! and could be made once. Wrapping the listener instead leaves `run`, `drain` and `report` exactly
+//! as they are: **one serve path and one drain, for plaintext and for TLS.**
 //!
 //! What `axum-server` would have brought for free is its `RustlsConfig::reload_from_pem_file`. That
 //! is replaced here by something narrower - see the rotation section - and the narrower version
@@ -33,8 +33,8 @@
 //!
 //! Two more decisions live in [`listener`] rather than here, because they are about accepting a
 //! connection rather than about what certificate is presented on it: the handshake is done off the
-//! accept path, and the peer address is carried through with `tap_io` so the rate limiter keys the
-//! same way over TLS as it does over plaintext.
+//! accept path, and the peer address is carried through so the rate limiter keys the same way over
+//! TLS as it does over plaintext.
 //!
 //! # Rotation without dropping a connection
 //!
@@ -77,6 +77,7 @@
 //! The cost is bounded staleness: up to [`RENEWAL_INTERVAL`] between the write and the swap. For a
 //! certificate rotation, which is planned days ahead by whatever issues them, that is nothing.
 
+mod authority;
 pub mod listener;
 
 use std::io::Read as _;
@@ -116,10 +117,15 @@ const MAX_MATERIAL_BYTES: usize = 64 * 1024;
 
 /// The one protocol this surface speaks, advertised.
 ///
-/// Set explicitly rather than left empty. `axum` is compiled here with `http1` and no `http2`, so a
-/// client that offered `h2` over ALPN and had it accepted would get a connection this process cannot
-/// speak. Naming `http/1.1` is what makes the negotiation say so.
+/// Set explicitly rather than left empty. Without `flight` or `worker` `axum` is compiled here
+/// with `http1` and no `http2`, so a client that offered `h2` over ALPN and had it accepted would
+/// get a connection this process cannot speak. Naming `http/1.1` is what makes the negotiation say
+/// so.
 const ALPN_HTTP11: &[u8] = b"http/1.1";
+
+/// Offered alongside [`ALPN_HTTP11`] only when `flight` or `worker` is compiled in - each mounts a
+/// gRPC service, and gRPC runs over HTTP/2.
+const ALPN_H2: &[u8] = b"h2";
 
 /// Why the configured certificate and key are not usable TLS material.
 ///
@@ -188,6 +194,13 @@ pub enum TlsNotUsable {
     KeyDoesNotMatch {
         certificate: PathBuf,
         key: PathBuf,
+        #[source]
+        cause: rustls::Error,
+    },
+    /// The node authority file holds a certificate no trust anchor can be read from.
+    #[error("{path} holds a certificate that cannot be the node authority")]
+    NotAnAuthority {
+        path: PathBuf,
         #[source]
         cause: rustls::Error,
     },
@@ -374,6 +387,7 @@ impl Termination {
     ///
     /// Called before the socket is bound, so a configuration mistake is a process that does not
     /// start rather than a port that accepts connections and fails every handshake.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     pub fn prepare(material: &TlsMaterial) -> Result<Self, TlsNotUsable> {
         // An explicit provider rather than `CryptoProvider::install_default`, which is process
         // global and would make this library's behaviour depend on whether something else got there
@@ -386,11 +400,17 @@ impl Termination {
         let mut config = ServerConfig::builder_with_provider(Arc::clone(&provider))
             .with_safe_default_protocol_versions()
             .map_err(|cause| TlsNotUsable::NotConfigurable { cause })?
-            .with_no_client_auth()
+            .with_client_cert_verifier(authority::verifier(material, &provider)?)
             .with_cert_resolver(Arc::new(Rotating { current: receiver }));
-        // See `ALPN_HTTP11`: this surface is compiled with `http1` alone, so `h2` must not be
-        // negotiable.
-        config.alpn_protocols = vec![ALPN_HTTP11.to_vec()];
+        // See `ALPN_HTTP11`/`ALPN_H2`: without `flight` or `worker` this surface is compiled with
+        // `http1` alone, so `h2` must not be negotiable; with either, its gRPC mount needs HTTP/2 on
+        // the same listener. A runtime `cfg!` rather than two `#[cfg]` bodies, so both arms stay
+        // compiled and neither can rot unnoticed.
+        config.alpn_protocols = if cfg!(any(feature = "flight", feature = "worker")) {
+            vec![ALPN_H2.to_vec(), ALPN_HTTP11.to_vec()]
+        } else {
+            vec![ALPN_HTTP11.to_vec()]
+        };
         tracing::info!(
             certificate = %material.certificate().display(),
             key = %material.key().display(),
@@ -609,11 +629,7 @@ mod tests {
 
         let router = axum::Router::new().route("/health", axum::routing::get(|| async { r#"{"status":"ok"}"# }));
         let serving = tokio::spawn(async move {
-            let _outcome = axum::serve(
-                axum::serve::ListenerExt::tap_io(listener, |_io| ()),
-                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await;
+            let _outcome = crate::server::run(listener, router, sutura_runtime::Shutdown::new()).await;
         });
 
         let answer = get_over_tls(port, "/health", &pair.certificate).await;
@@ -624,11 +640,11 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_peer_address_survives_the_tls_path_so_the_limiter_still_has_a_key() {
-        // The property `client_address` depends on and `tap_io` exists for. Without a `Connected`
-        // implementation reaching this listener there is no `ConnectInfo`, the limiter reports that
-        // it cannot extract a key, and it bounds nothing - a limiter that looks configured and is
-        // not. Asserted through a handler that reads the extractor, because the type checking alone
-        // would not catch a listener whose address never arrives.
+        // The property `client_address` depends on and `crate::server::Peer` exists for. Without it
+        // there is no `ConnectInfo`, the limiter reports that it cannot extract a key, and it bounds
+        // nothing - a limiter that looks configured and is not. Asserted through a handler that
+        // reads the extractor, because the type checking alone would not catch a listener whose
+        // address never arrives.
         let scratch = Scratch::new("connectinfo");
         let pair = generate();
         let material = write(scratch.path(), &pair);
@@ -648,11 +664,7 @@ mod tests {
             ),
         );
         let serving = tokio::spawn(async move {
-            let _outcome = axum::serve(
-                axum::serve::ListenerExt::tap_io(listener, |_io| ()),
-                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await;
+            let _outcome = crate::server::run(listener, router, sutura_runtime::Shutdown::new()).await;
         });
 
         let answer = get_over_tls(port, "/peer", &pair.certificate).await;
@@ -699,6 +711,20 @@ mod tests {
         assert!(rendered.contains("chain.pem"), "{rendered}");
     }
 
+    #[cfg(feature = "flight")]
+    #[test]
+    fn with_the_flight_surface_compiled_in_h2_is_offered_beside_http11() {
+        // gRPC needs HTTP/2, and the Flight mount shares this listener, so a client offering `h2`
+        // must have it accepted. `http/1.1` stays offered for `/v1` and `/mcp`.
+        let scratch = Scratch::new("alpn");
+        let material = write(scratch.path(), &generate());
+        let termination = Termination::prepare(&material).expect("a generated pair is usable material");
+        assert_eq!(
+            termination.config().alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
+    }
+
     // `NoKey`, `Malformed` and `NotConfigurable` are excused in
     // `devco/tls-refusals-unprovoked-allow` rather than named by a test here: each is real and
     // provokable (verified by hand during review - see the PR this variant was enrolled in), but a
@@ -717,6 +743,7 @@ mod tests {
         let material = TlsMaterial::parse(
             scratch.path().join("nothing.pem").to_str(),
             scratch.path().join("nokey.pem").to_str(),
+            None,
         )
         .expect("two paths are a pair")
         .expect("two paths are material");
@@ -798,11 +825,7 @@ mod tests {
         let listener = TlsListener::wrap(tcp, config).expect("the listener wraps");
         let router = axum::Router::new().route("/health", axum::routing::get(|| async { r#"{"status":"ok"}"# }));
         let serving = tokio::spawn(async move {
-            let _outcome = axum::serve(
-                axum::serve::ListenerExt::tap_io(listener, |_io| ()),
-                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await;
+            let _outcome = crate::server::run(listener, router, sutura_runtime::Shutdown::new()).await;
         });
 
         assert!(

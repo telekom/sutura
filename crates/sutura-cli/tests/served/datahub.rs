@@ -70,9 +70,11 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use sutura_app::Capability;
     use sutura_catalog_datahub::test_support::{DEPLOYMENT_PROPERTY, FakeServer, happy_path_answers};
+    use sutura_dev::issuer::{PublishedKeySet, Token};
 
-    use crate::harness::{LOOPBACK, SINGLE_USER, TOKEN, VERSION, config_path, derived_beside, start_configured, v1};
+    use crate::harness::{LOOPBACK, SINGLE_USER, TOKEN, VERSION, an_issuer, config_path, derived_beside, start_configured, v1};
 
     /// The catalog's declared name, reused verbatim as the `sources:` entry's own name - see the
     /// module header on why that identity is what the fixed `"bigquery"` alias mapping needs.
@@ -171,6 +173,181 @@ mod tests {
         )
     }
 
+    fn multi_user_settings(base: &str, issuer: &sutura_dev::issuer::MockIssuer, key_set: &Path) -> String {
+        base.replace(
+            &format!("{SINGLE_USER}  access_token: \"{TOKEN}\"\n"),
+            &format!(
+                concat!(
+                    "  identity: \"multi-user\"\n",
+                    "  inbound:\n",
+                    "    mode: \"direct\"\n",
+                    "    resource: \"{}\"\n",
+                    "    authorization_server: \"{}\"\n",
+                    "    key_set_file: \"{}\"\n",
+                    "    algorithms: [\"ES256\"]\n",
+                ),
+                issuer.audience(),
+                issuer.issuer(),
+                key_set.display()
+            ),
+        )
+    }
+
+    fn pages_with_finance_tag() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = happy_path_answers();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["globalTags"] = serde_json::json!({"value":{"tags":[{"tag":"urn:li:tag:finance:approved"}]}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
+    fn pages_with_ownership(owners: &serde_json::Value) -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = pages_with_finance_tag();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["ownership"] = serde_json::json!({"value":{"owners":owners}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
+    #[cfg(feature = "agent")]
+    fn pages_with_discovery_metadata() -> Vec<sutura_catalog_datahub::test_support::Scripted> {
+        let mut pages = pages_with_finance_tag();
+        let dataset = pages
+            .iter_mut()
+            .find(|answer| {
+                answer
+                    .body()
+                    .windows(b"datasetProperties".len())
+                    .any(|window| window == b"datasetProperties")
+            })
+            .expect("the fixture has a dataset page");
+        let mut body: serde_json::Value = serde_json::from_slice(dataset.body()).expect("dataset page is JSON");
+        body["entities"][0]["schemaMetadata"]["value"]["fields"][0] = serde_json::json!({
+            "fieldPath":"order_id", "nativeDataType":"INT64", "description":"Ingested identifier.",
+            "globalTags":{"tags":[{"tag":"urn:li:tag:pii"},{"tag":"urn:li:tag:Data Class 1C"}]},
+            "glossaryTerms":{"terms":[{"urn":"urn:li:glossaryTerm:OrderNumber"}]}
+        });
+        body["entities"][0]["editableDatasetProperties"] = serde_json::json!({"value":{"description":"Curated orders."}});
+        body["entities"][0]["glossaryTerms"] = serde_json::json!({"value":{"terms":[{"urn":"urn:li:glossaryTerm:Revenue"}]}});
+        body["entities"][0]["globalTags"]["value"]["tags"]
+            .as_array_mut()
+            .expect("dataset tags are an array")
+            .push(serde_json::json!({"tag":"urn:li:tag:Class 1C"}));
+        body["entities"][0]["editableSchemaMetadata"] = serde_json::json!({"value":{"editableSchemaFieldInfo":[{
+            "fieldPath":"order_id", "description":"Curated identifier.",
+            "globalTags":{"tags":[{"tag":"urn:li:tag:event-time"}]},
+            "glossaryTerms":{"terms":[{"urn":"urn:li:glossaryTerm:CuratedKey"}]}
+        }]}});
+        *dataset = sutura_catalog_datahub::test_support::Scripted::ok(&body);
+        pages
+    }
+
+    #[cfg(feature = "agent")]
+    struct DiscoveryServer {
+        addr: std::net::SocketAddr,
+        finished: std::sync::mpsc::Receiver<()>,
+    }
+
+    #[cfg(feature = "agent")]
+    impl DiscoveryServer {
+        fn start_discovery() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port is free");
+            let addr = listener.local_addr().expect("the listener has an address");
+            let (done, finished) = std::sync::mpsc::channel();
+            let pages = pages_with_discovery_metadata();
+            let (page_tx, page_rx) = std::sync::mpsc::channel();
+            for page in pages {
+                drop(page_tx.send(page));
+            }
+            drop(page_tx);
+            drop(thread::spawn(move || {
+                for _ in 0..4 {
+                    let Ok((mut stream, _)) = listener.accept() else { break };
+                    let mut request = Vec::new();
+                    let mut chunk = [0_u8; 4096];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        let Ok(read) = stream.read(&mut chunk) else { break };
+                        if read == 0 {
+                            break;
+                        }
+                        request.extend_from_slice(&chunk[..read]);
+                    }
+                    let line = String::from_utf8_lossy(&request);
+                    let body = if line.starts_with("POST /openapi/v3/entity/glossaryterm/batchGet ") {
+                        serde_json::json!([
+                            {"urn":"urn:li:glossaryTerm:OrderNumber","glossaryTermInfo":{"value":{"name":"Order Number"}}},
+                            {"urn":"urn:li:glossaryTerm:Revenue","glossaryTermInfo":{"value":{"name":"Revenue"}}},
+                            {"urn":"urn:li:glossaryTerm:CuratedKey","glossaryTermInfo":{"value":{"name":"Curated key"}}}
+                        ])
+                        .to_string()
+                    } else {
+                        let entity = line
+                            .split("/openapi/v3/entity/")
+                            .nth(1)
+                            .and_then(|path| path.split(['?', ' ']).next())
+                            .unwrap_or_default();
+                        let selected = page_rx.try_iter().find(|answer| {
+                            let body = answer.body();
+                            let expected = match entity {
+                                "dataset" => b"datasetProperties".as_slice(),
+                                "semanticModel" => b"semanticModelInfo".as_slice(),
+                                "metric" => b"metricInfo".as_slice(),
+                                _ => return false,
+                            };
+                            body.windows(expected.len()).any(|window| window == expected)
+                        });
+                        selected.map_or_else(
+                            || "{}".to_owned(),
+                            |answer| String::from_utf8_lossy(answer.body()).into_owned(),
+                        )
+                    };
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    drop(stream.write_all(response.as_bytes()));
+                }
+                done.send(()).expect("the test is waiting for completion");
+            }));
+            Self { addr, finished }
+        }
+
+        fn discovery_endpoint(&self) -> String {
+            format!("http://{}", self.addr)
+        }
+
+        fn finish_discovery(self) {
+            self.finished
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the bounded discovery server finishes");
+        }
+    }
+
+    fn owner_profile(kind: &str, urn: &str, name: &str) -> sutura_catalog_datahub::test_support::Scripted {
+        let aspect = if kind == "corpuser" { "corpUserInfo" } else { "corpGroupInfo" };
+        let mut profile = serde_json::json!({"urn":urn});
+        profile[aspect] = serde_json::json!({"value":{"displayName":name}});
+        sutura_catalog_datahub::test_support::Scripted::ok(&serde_json::json!([profile]))
+    }
+
     /// The one question this file asks: `revenue`, over exactly the certified anchor's own range -
     /// see the module header for why that range is not incidental.
     const QUESTION: &str = r#"{"metrics":["revenue"],"grain":"month","range":{"start":"2026-06-01","end":"2026-07-01"}}"#;
@@ -179,17 +356,14 @@ mod tests {
     fn a_datahub_catalog_answers_a_certified_question_from_the_served_binary() {
         let case = "datahub-answer";
         let data = DataDir::prepared(case);
-        // The composition root loads `DataHubCatalog` TWICE at boot - once here for `catalog::load`
-        // (so the engine can be opened for the sources the catalog names) and once inside
-        // `LocalService::start_composed`, which loads the catalog it serves rather than trusting the
-        // bundle it was handed (`crates/sutura-cli/src/serve.rs` says so). Each `load()` reads the
-        // three pages, so the fake must answer SIX connections: `happy_path_answers()` twice. Because
+        // The composition root loads `DataHubCatalog` ONCE at boot (`catalog::load_for_serving`), and
+        // the engine is opened for, and the service serves, that one bundle. The load reads the
+        // three pages, so the fake must answer THREE connections: `happy_path_answers()`. Because
         // every response carries `Connection: close`, the reader opens a fresh connection per page,
-        // so after boot the fake has served exactly those six and `finish()` (below) returns what
-        // the server already sent - no waiting on a seventh. Once boot is done no question reads the
+        // so after boot the fake has served exactly those three and `finish()` (below) returns what
+        // the server already sent - no waiting on a fourth. Once boot is done no question reads the
         // fake again (`DataHubCatalog` read its snapshot at load).
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data));
 
@@ -244,8 +418,7 @@ mod tests {
     fn a_declared_platform_routes_its_models_to_the_named_source() {
         let case = "datahub-platform-routed";
         let data = DataDir::prepared(case);
-        let mut answers = pages_on("snowflake");
-        answers.extend(pages_on("snowflake"));
+        let answers = pages_on("snowflake");
         let server = FakeServer::start(answers);
         let routed = settings(&server, &data)
             .replace(
@@ -287,9 +460,8 @@ mod tests {
     /// answer the plaintext sibling asserts.
     ///
     /// **The fake and the corpus.** A loopback TLS server presenting an `rcgen`-issued IP-SAN leaf
-    /// and answering the SAME `happy_path_answers()` (twice - `catalog::load` plus
-    /// `LocalService::start_composed` read the three pages each, exactly as the plaintext sibling
-    /// reasons), so a deployment declaring that leaf's own certificate as its anchor stores
+    /// and answering the SAME `happy_path_answers()` (once - `catalog::load_for_serving`
+    /// reads the three pages, exactly as the plaintext sibling reasons), so a deployment declaring that leaf's own certificate as its anchor stores
     /// verifies it. `security.outbound` is anchors only, so no client identity is involved.
     #[test]
     fn a_declared_anchor_bundle_lets_the_served_datahub_catalog_boot_and_answer() {
@@ -297,8 +469,7 @@ mod tests {
         let data = DataDir::prepared(case);
         let issued = issue();
         let bundle = data.bundle_file("declared-root.pem", &issued.certificate);
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let tls = TlsDataHub::start(&issued, answers);
         let deployment = start_configured(case, &settings_with_anchors(&tls, &data, &bundle));
 
@@ -326,6 +497,7 @@ mod tests {
         Issued { certificate, key }
     }
 
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn server_config(issued: &Issued) -> Arc<rustls::ServerConfig> {
         let chain: Vec<CertificateDer<'static>> = vec![issued.certificate.der().clone()];
         let key = PrivateKeyDer::try_from(issued.key.serialize_der()).expect("a generated key is a usable private key");
@@ -341,7 +513,7 @@ mod tests {
     }
 
     /// A loopback TLS `DataHub` fake answering the given scripted pages, presenting one leaf. The
-    /// deployment's catalog is read twice (load plus serve), so the corpus below carries six pages.
+    /// deployment's catalog is read once, so the corpus below carries three pages.
     struct TlsDataHub {
         addr: std::net::SocketAddr,
         handle: Option<thread::JoinHandle<()>>,
@@ -489,8 +661,7 @@ mod tests {
     /// Boots a datahub deployment and returns its `/catalog` listing.
     fn served_listing(case: &str) -> serde_json::Value {
         let data = DataDir::prepared(case);
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let server = FakeServer::start(answers);
         let deployment = start_configured(case, &settings(&server, &data));
         let reply = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(TOKEN));
@@ -537,6 +708,240 @@ mod tests {
         );
     }
 
+    /// Metadata-only `DataHub` discovery serves the descriptive model inventory without opening a
+    /// warehouse. The metric remains visible and refuses by metric name; raw SQL has no admitted
+    /// table for the source-less models and refuses without starting a driver.
+    #[test]
+    fn a_metadata_only_datahub_catalog_discovers_models_and_refuses_queries_without_a_source() {
+        let case = "datahub-metadata-only";
+        let data = DataDir::prepared(case);
+        let answers = pages_with_finance_tag();
+        let server = FakeServer::start(answers);
+        let yaml = settings(&server, &data).replace("    metric_property:", "    metadata_only: true\n    metric_property:");
+        let mut yaml = yaml
+            .split("sources:\n")
+            .next()
+            .expect("settings include source section")
+            .to_owned();
+        yaml.push_str("tools:\n  run_sql:\n    enabled: true\n");
+        let deployment = start_configured(case, &yaml);
+
+        let listing = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(TOKEN));
+        assert_eq!(listing.status, 200, "{}", listing.body);
+        let catalog = listing.json();
+        assert_eq!(catalog["metrics"][0]["name"], "revenue", "{catalog}");
+
+        let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
+        assert_eq!(metric.status, 422, "{}", metric.body);
+        assert_eq!(metric.json()["reason"]["code"], "metadata_only_model", "{}", metric.body);
+        assert!(
+            metric.body.contains("revenue"),
+            "the refusal names the visible metric: {}",
+            metric.body
+        );
+
+        let raw = deployment.post(
+            &v1(sutura_http::constants::base_paths::RUN_SQL),
+            Some(TOKEN),
+            &serde_json::json!({"statement":"select * from orders"}).to_string(),
+        );
+        assert_eq!(raw.status, 422, "{}", raw.body);
+        assert_eq!(raw.json()["code"], "metadata_only_model", "{}", raw.body);
+        assert!(raw.body.contains("bigquery__orders"), "{}", raw.body);
+        drop(server.finish());
+        drop(deployment);
+
+        let case = "datahub-bound-after-discovery";
+        let data = DataDir::prepared(case);
+        let answers = pages_with_finance_tag();
+        let server = FakeServer::start(answers);
+        let yaml = settings(&server, &data).replace(
+            "    metric_property:",
+            &format!("    platforms: {{bigquery: {CATALOG}}}\n    metric_property:"),
+        );
+        let deployment = start_configured(case, &yaml);
+        let metric = deployment.post(&v1(sutura_http::constants::base_paths::QUERY), Some(TOKEN), QUESTION);
+        assert_eq!(metric.status, 200, "{}", metric.body);
+        drop(server.finish());
+    }
+
+    #[test]
+    fn a_multi_user_caller_sees_an_open_metadata_only_datahub_catalog() {
+        let case = "datahub-metadata-only-multi-user";
+        let data = DataDir::prepared(case);
+        let issuer = an_issuer();
+        let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
+        let answers = pages_with_finance_tag();
+        let server = FakeServer::start(answers);
+        let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path()).replace(
+            "    metric_property:",
+            "    metadata_only: true\n    audience: open\n    metric_property:",
+        );
+        let yaml = yaml.split("sources:\n").next().expect("source section exists");
+        let deployment = start_configured(case, yaml);
+        let token = issuer
+            .mint(&Token::for_subject("reader@example.com").granting(Capability::DescribeCatalog.scope()))
+            .expect("the issuer mints a caller token");
+
+        let listing = deployment.get(&v1(sutura_http::constants::base_paths::CATALOG), Some(&token));
+        assert_eq!(listing.status, 200, "{}", listing.body);
+        assert_eq!(
+            listing.json()["metrics"][0]["name"],
+            "revenue",
+            "signed caller sees the open catalog metric: {}",
+            listing.body
+        );
+        let model = deployment.get(
+            &format!(
+                "{}?model=bigquery__customers",
+                v1(sutura_http::constants::base_paths::CATALOG)
+            ),
+            Some(&token),
+        );
+        assert_eq!(model.status, 200, "signed caller sees the open model: {}", model.body);
+        assert!(model.body.contains("bigquery__customers"), "{}", model.body);
+
+        drop(server.finish());
+    }
+
+    #[test]
+    fn a_restricted_datahub_audience_filters_models_and_metrics_for_signed_callers() {
+        let case = "datahub-restricted-audience-callers";
+        let data = DataDir::prepared(case);
+        let issuer = an_issuer();
+        let published = PublishedKeySet::of(&issuer, case).expect("the key set publishes");
+        let answers = pages_with_finance_tag();
+        let server = FakeServer::start(answers);
+        let yaml = multi_user_settings(&settings(&server, &data), &issuer, published.path())
+            .replace(
+                "    algorithms: [\"ES256\"]\n",
+                "    algorithms: [\"ES256\"]\n  audience_mapping:\n    finance-team: [finance]\n",
+            )
+            .replace(
+                "    metric_property:",
+                "    metadata_only: true\n    audience: {restricted: [finance]}\n    metric_property:",
+            );
+        let yaml = yaml.split("sources:\n").next().expect("source section exists");
+        let deployment = start_configured(case, yaml);
+        let no_grant = issuer
+            .mint(&Token::for_subject("reader@example.com").granting(Capability::DescribeCatalog.scope()))
+            .expect("the issuer mints an unmapped caller token");
+        let with_grant = issuer
+            .mint(
+                &Token::for_subject("finance@example.com")
+                    .granting(Capability::DescribeCatalog.scope())
+                    .claiming("groups", serde_json::json!(["finance-team"])),
+            )
+            .expect("the issuer mints a finance caller token");
+        let catalog = v1(sutura_http::constants::base_paths::CATALOG);
+
+        for token in [&no_grant, &with_grant] {
+            let models = deployment.get(&format!("{catalog}?model=bigquery__customers"), Some(token));
+            let revenue = deployment.get(&format!("{catalog}?metric=revenue"), Some(token));
+            if token == &no_grant {
+                assert_eq!(models.status, 404, "unmapped model is hidden: {}", models.body);
+                assert_eq!(revenue.status, 404, "unmapped metric is hidden: {}", revenue.body);
+            } else {
+                assert_eq!(models.status, 200, "granted model is visible: {}", models.body);
+                assert!(models.body.contains("bigquery__customers"), "{}", models.body);
+                assert_eq!(revenue.status, 200, "granted metric is visible: {}", revenue.body);
+                assert!(revenue.body.contains("revenue"), "{}", revenue.body);
+            }
+        }
+
+        drop(server.finish());
+    }
+
+    #[cfg(feature = "agent")]
+    #[test]
+    fn a_metadata_only_datahub_catalog_lists_its_tags_without_opening_a_source() {
+        let case = "datahub-metadata-only-discovery";
+        let data = DataDir::prepared(case);
+        let server = DiscoveryServer::start_discovery();
+        let endpoint = server.discovery_endpoint();
+        let empty = FakeServer::start(Vec::new());
+        let yaml = settings(&empty, &data)
+            .replace(&empty.endpoint(), &endpoint)
+            .replace(LOOPBACK, crate::harness::AGENT_LOOPBACK)
+            .replace("    metric_property:", "    metadata_only: true\n    metric_property:");
+        let mut yaml = yaml.split("sources:\n").next().expect("source section exists").to_owned();
+        yaml.push_str("prompt:\n  list_physical_schema: true\n");
+        let deployment = start_configured(case, &yaml);
+
+        let _initialized = deployment.mcp(
+            Some(TOKEN),
+            &serde_json::json!({
+                "jsonrpc":"2.0", "id":1, "method":"initialize",
+                "params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"served-test","version":"0"}}
+            })
+            .to_string(),
+        );
+        let listing = deployment.mcp(
+            Some(TOKEN),
+            &serde_json::json!({
+                "jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":"describe_catalog","arguments":{}}
+            })
+            .to_string(),
+        );
+        assert_eq!(listing.status, 200, "{}", listing.body);
+        let models = &listing.json()["result"]["structuredContent"]["models"];
+        assert!(models.as_array().is_some_and(|models| models.len() == 2), "{}", listing.body);
+        let orders = models
+            .as_array()
+            .expect("model list is an array")
+            .iter()
+            .find(|model| model["name"] == "bigquery__orders")
+            .expect("orders model is listed");
+        assert!(
+            orders.get("source").is_none(),
+            "discovery model acquired a fake source: {orders}"
+        );
+        assert!(
+            orders["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "finance:approved") && tags.iter().any(|tag| tag == "Class 1C")),
+            "{orders}"
+        );
+        assert_eq!(orders["columns"].as_array().map(Vec::len), Some(5), "{orders}");
+        assert_eq!(orders["description"], "Curated orders.", "{orders}");
+        assert_eq!(orders["terms"][0], "Revenue (Revenue)", "{orders}");
+        let order_id = orders["columns"]
+            .as_array()
+            .and_then(|columns| columns.iter().find(|column| column["name"] == "order_id"))
+            .expect("the discovery column is serialized");
+        assert_eq!(order_id["data_type"], "INT64", "{order_id}");
+        assert_eq!(order_id["description"], "Curated identifier.", "{order_id}");
+        assert_eq!(
+            order_id["tags"],
+            serde_json::json!(["pii", "Data Class 1C", "event-time"]),
+            "{order_id}"
+        );
+        assert_eq!(
+            order_id["terms"],
+            serde_json::json!(["Order Number (OrderNumber)", "Curated key (CuratedKey)"]),
+            "{order_id}"
+        );
+        let response = listing.json();
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("catalog text is returned");
+        for expected in [
+            "(INT64)",
+            "Curated orders.",
+            "Curated identifier.",
+            "Class 1C",
+            "OrderNumber",
+            "Revenue",
+        ] {
+            assert!(
+                text.contains(expected),
+                "missing {expected:?} from served catalog text: {text}"
+            );
+        }
+        server.finish_discovery();
+    }
+
     /// The catalog token is sent to a `DataHub` that accepts it and to one that refuses it, and is
     /// found in no reply and no line either process wrote at `trace` (#1398).
     #[cfg(feature = "agent")]
@@ -546,9 +951,10 @@ mod tests {
         let case = "datahub-no-echo";
         let data = DataDir::prepared(case);
         std::fs::write(data.token_file(), format!("{CANARY}\n")).expect("the token file is writable");
-        let mut answers = happy_path_answers();
-        answers.extend(happy_path_answers());
+        let answers = happy_path_answers();
         let leaked = crate::no_echo::bearer_echoed(case, CANARY, answers, |server| settings(server, &data));
         assert!(leaked.is_empty(), "the catalog token was sent back or logged: {leaked:?}");
     }
+    #[path = "datahub_owners.rs"]
+    mod owner_policy;
 }

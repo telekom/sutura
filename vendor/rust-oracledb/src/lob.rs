@@ -30,8 +30,9 @@ use crate::client::ClientRef;
 use crate::constants;
 use crate::db_type::DbType;
 use crate::error::Error;
-use crate::messages::{LobOp, LobOpMessage};
-use crate::response::Response;
+use crate::messages::LobOp;
+use crate::messages::LobOpMessage;
+use crate::read_buffer::ReadBuffer;
 use crate::utils;
 use std::borrow::Cow;
 use std::fmt;
@@ -41,8 +42,9 @@ use std::io;
 ///
 /// This object is returned when BLOB, CLOB, NCLOB, and BFILE data is fetched
 /// as a LOB locator. Use the methods on this type to read, write, open, close,
-/// trim, and inspect the LOB. This type implements [`std::io::Read`] and
-/// [`std::io::Write`] for streaming access.
+/// trim, and inspect the LOB. BFILEs support reading but not writing or
+/// trimming. This type implements [`std::io::Read`] and [`std::io::Write`] for
+/// streaming access.
 ///
 /// Character LOB offsets and amounts use Oracle UCS-2 units, not UTF-8 bytes
 /// or Rust `char` counts. Supplemental characters use two Oracle units.
@@ -58,32 +60,36 @@ pub struct Lob {
 }
 
 pub(crate) struct PendingLobData {
-    chunk_size: usize,
-    db_type: &'static DbType,
+    chunk_size: Option<usize>,
     locator: Vec<u8>,
-    size: usize,
+    size: Option<usize>,
 }
 
 impl PendingLobData {
+    /// Creates pending LOB data from an object attribute's locator.
+    pub(crate) fn from_locator(locator: Vec<u8>) -> Self {
+        Self { chunk_size: None, locator, size: None }
+    }
+
     /// Deserializes LOB data from a database response.
-    pub(crate) fn from_resp(
-        resp: &mut Response,
+    pub(crate) fn from_buf(
+        buf: &mut ReadBuffer,
         db_type: &'static DbType,
     ) -> Result<Option<Self>, Error> {
-        let non_null_indicator = resp.read_ub4()?;
+        let non_null_indicator = buf.read_ub4()?;
         if non_null_indicator == 0 {
             Ok(None)
         } else {
-            let size: usize = resp.read_ub8()?.try_into().unwrap();
-            let chunk_size: usize = resp.read_ub4()?.try_into().unwrap();
-            // LOB locators are returned as a length-encoded byte sequence.
-            let locator = resp.read_bytes_with_length()?.into_owned();
-            Ok(Some(Self {
-                chunk_size,
-                db_type,
-                locator,
-                size,
-            }))
+            let (size, chunk_size) = if db_type == crate::DB_TYPE_BFILE {
+                (None, None)
+            } else {
+                (
+                    Some(buf.read_ub8()?.try_into().unwrap()),
+                    Some(buf.read_ub4()?.try_into().unwrap()),
+                )
+            };
+            let locator = buf.read_bytes_with_length()?.into_vec();
+            Ok(Some(Self { chunk_size, locator, size }))
         }
     }
 
@@ -124,21 +130,17 @@ impl Lob {
 
     /// Converts a driver error into an I/O error for trait implementations.
     fn io_error(error: Error) -> io::Error {
-        io::Error::other(error.to_string())
+        io::Error::other(error)
+    }
+
+    /// Returns whether this LOB is a BFILE.
+    fn is_bfile(&self) -> bool {
+        self.db_type == crate::DB_TYPE_BFILE
     }
 
     /// Returns whether the LOB contains character data.
     fn is_character_lob(&self) -> bool {
         self.db_type.ora_type_num == constants::ORA_TYPE_NUM_CLOB
-    }
-
-    /// Returns the TTC open mode to use for this LOB type.
-    fn open_mode(&self) -> u64 {
-        if self.db_type == crate::DB_TYPE_BFILE {
-            constants::TTC_LOB_OPEN_READ_ONLY
-        } else {
-            constants::TTC_LOB_OPEN_READ_WRITE
-        }
     }
 
     /// Processes a LOB operation and updates the locator returned by the
@@ -148,7 +150,7 @@ impl Lob {
         op: LobOp<'a>,
     ) -> Result<LobOpMessage<'a>, Error> {
         let mut message = LobOpMessage::new(&self.locator, op);
-        self.client_ref.lock()?.process_message(&mut message)?;
+        self.client_ref.lock()?.process_lob_op(&mut message)?;
         if let Some(locator) = message.take_returned_locator() {
             self.locator = locator;
         }
@@ -215,7 +217,7 @@ impl Lob {
                     csfrm: db_type.csfrm,
                 },
             );
-            client_ref.lock()?.process_message(&mut message)?;
+            client_ref.lock()?.process_lob_op(&mut message)?;
             message
         };
 
@@ -230,27 +232,46 @@ impl Lob {
         })
     }
 
+    /// Returns the locator for encoding an object attribute.
+    pub(crate) fn locator(&self) -> &[u8] {
+        &self.locator
+    }
+
     /// Creates a LOB from its internal data.
-    pub(crate) fn new(client_ref: ClientRef, data: PendingLobData) -> Self {
+    pub(crate) fn new(
+        client_ref: ClientRef,
+        db_type: &'static DbType,
+        data: PendingLobData,
+    ) -> Self {
         Self {
             client_ref,
             locator: data.locator,
-            db_type: data.db_type,
-            size: Some(data.size),
-            chunk_size: Some(data.chunk_size),
+            db_type,
+            size: data.size,
+            chunk_size: data.chunk_size,
             offset: 1,
         }
     }
 
     /// Closes the LOB.
     pub fn close(&mut self) -> Result<(), Error> {
-        self.process_lob_op(LobOp::Close)?;
+        let op = if self.is_bfile() { LobOp::FileClose } else { LobOp::Close };
+        self.process_lob_op(op)?;
         Ok(())
     }
 
     /// Returns the database type of the LOB.
     pub fn db_type(&self) -> &'static DbType {
         self.db_type
+    }
+
+    /// Returns whether the file referenced by this BFILE exists.
+    pub fn file_exists(&mut self) -> Result<bool, Error> {
+        if !self.is_bfile() {
+            return Err(Error::operation_only_supported_on_bfile());
+        }
+        let message = self.process_lob_op(LobOp::FileExists)?;
+        Ok(message.returned_bool())
     }
 
     /// Returns the chunk size for the LOB.
@@ -276,18 +297,24 @@ impl Lob {
 
     /// Returns whether the LOB has been opened using [`open`](Self::open).
     pub fn is_open(&mut self) -> Result<bool, Error> {
-        let message = self.process_lob_op(LobOp::IsOpen)?;
+        let op =
+            if self.is_bfile() { LobOp::FileIsOpen } else { LobOp::IsOpen };
+        let message = self.process_lob_op(op)?;
         Ok(message.returned_bool())
     }
 
     /// Opens the LOB.
     pub fn open(&mut self) -> Result<(), Error> {
-        self.process_lob_op(LobOp::Open(self.open_mode()))?;
+        let op = if self.is_bfile() { LobOp::FileOpen } else { LobOp::Open };
+        self.process_lob_op(op)?;
         Ok(())
     }
 
     /// Trims the LOB to the new size.
     pub fn trim(&mut self, new_size: usize) -> Result<(), Error> {
+        if self.is_bfile() {
+            return Err(Error::operation_not_supported_on_bfile());
+        }
         self.process_lob_op(LobOp::Trim(new_size.try_into().unwrap()))?;
         self.size = Some(new_size);
         if self.offset > new_size + 1 {
@@ -299,6 +326,9 @@ impl Lob {
 
 impl Drop for Lob {
     fn drop(&mut self) {
+        if self.is_bfile() {
+            return;
+        }
         let locator = std::mem::take(&mut self.locator);
         if let Ok(mut client) = self.client_ref.lock() {
             client.add_lob_to_close(locator);
@@ -332,8 +362,17 @@ impl io::Read for Lob {
         } else {
             remaining.min(buf.len())
         };
+
+        let explicitly_opened =
+            self.is_bfile() && !self.is_open().map_err(Self::io_error)?;
+        if explicitly_opened {
+            self.open().map_err(Self::io_error)?;
+        }
         let bytes =
             self.read_at(self.offset, amount).map_err(Self::io_error)?;
+        if explicitly_opened {
+            self.close().map_err(Self::io_error)?;
+        }
 
         let (data, offset_increment) = if is_character_lob {
             // Character LOBs are returned to callers as UTF-8, regardless of
@@ -341,10 +380,7 @@ impl io::Read for Lob {
             let encoding = self.string_encoding();
             let value =
                 Self::decode_string(&bytes, encoding).map_err(|error| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        error.to_string(),
-                    )
+                    io::Error::new(io::ErrorKind::InvalidData, error)
                 })?;
             let amount = value.encode_utf16().count();
             (value.into_bytes(), amount)
@@ -365,6 +401,43 @@ impl io::Read for Lob {
     }
 }
 
+/// Helper for performing safe math on offsets.
+fn seek_offset_helper(initial_value: u64, offset: i64) -> io::Result<u64> {
+    if offset >= 0 {
+        initial_value.checked_add(offset as u64).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek overflows u64 bounds",
+            )
+        })
+    } else {
+        let abs_offset = offset.unsigned_abs();
+        initial_value.checked_sub(abs_offset).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "seek drops below 0")
+        })
+    }
+}
+
+/// Adjusts the offset at which to read or write data. Note that LOBs require a
+/// one-based offset so zero is invalid and will be adjusted to one if
+/// requested.
+impl io::Seek for Lob {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        let new_offset: u64 = match pos {
+            io::SeekFrom::Start(offset) => offset,
+            io::SeekFrom::Current(offset) => {
+                seek_offset_helper(self.offset as u64, offset)?
+            }
+            io::SeekFrom::End(offset) => {
+                let size = self.get_size().map_err(Self::io_error)?;
+                seek_offset_helper(size as u64, offset)?
+            }
+        };
+        self.offset = if new_offset == 0 { 1 } else { new_offset as usize };
+        Ok(self.offset as u64)
+    }
+}
+
 /// Writes LOB data as a forward-only byte stream.
 impl io::Write for Lob {
     /// Flushes this output stream.
@@ -377,7 +450,7 @@ impl io::Write for Lob {
         if buf.is_empty() {
             return Ok(0);
         }
-        if self.db_type == crate::DB_TYPE_BFILE {
+        if self.is_bfile() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "writing to BFILE is not supported",
@@ -386,7 +459,7 @@ impl io::Write for Lob {
 
         let (data, amount) = if self.is_character_lob() {
             let value = std::str::from_utf8(buf).map_err(|error| {
-                io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                io::Error::new(io::ErrorKind::InvalidData, error)
             })?;
             let amount = value.encode_utf16().count();
             let data = match self.string_encoding() {

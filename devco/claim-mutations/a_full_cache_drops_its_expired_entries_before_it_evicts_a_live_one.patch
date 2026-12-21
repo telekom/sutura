@@ -1,0 +1,10 @@
+--- a/crates/sutura-http/src/inbound/google.rs
++++ b/crates/sutura-http/src/inbound/google.rs
+@@ -190,7 +190,6 @@ impl GoogleVerifier {
+                 })?;
+             let checked = self.check(&response, wall, now, started.elapsed())?;
+             let mut positive = self.positive.lock();
+-            positive.retain(|_, value| value.until > now && value.expires > wall);
+             if positive.len() >= CACHE_CAPACITY
+                 && let Some(key) = positive.keys().next().cloned()
+             {

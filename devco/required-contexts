@@ -3,19 +3,22 @@
 #
 # WHY THIS FILE EXISTS. Which contexts gate a merge lived only in GitHub's API, so *the four cross
 # link legs block a merge* was believed by readers, written down nowhere, and checked by nothing.
-# Read on 2026-09-24 from `repos/telekom/sutura/rulesets/21290172` ("main", target `branch`,
-# enforcement `active`):
+# Read on 2026-12-18 from `repos/telekom/sutura/rules/branches/main` (ruleset 21290172, "main",
+# target `branch`, enforcement `active`; the first read, 2026-09-24, found `ci` and `ci-aggregate`,
+# and `pr-title` first appears in ruleset version 51835237, updated 2026-10-04):
 #
-#     required_status_checks: [ { context: "ci" }, { context: "ci-aggregate" } ]
-#     strict_required_status_checks_policy: false
+#     required_status_checks: [ { context: "ci" }, { context: "ci-aggregate" },
+#                               { context: "pr-title" } ]
 #
-# Exactly two contexts. Classic branch protection is absent as well - `branches/main/protection`
+# Exactly three contexts. Classic branch protection is absent as well - `branches/main/protection`
 # answers `404 Branch not protected` - and the second repository ruleset ("main: human review", id
-# 22184737) is `disabled` and declares no rule at all. The ruleset's other rules are `deletion`,
+# 22184737) is `disabled`; it declares two rules, `pull_request` and `merge_queue`, which gate
+# nothing while it is. The "main" ruleset's other rules are `deletion`,
 # `non_fast_forward`, `required_linear_history`, `merge_queue` and `pull_request`.
 #
 # READ ON A DATE, AND ONLY THAT DATE. A red link leg blocked nothing as read on 2026-09-24, and now blocks
-# a merge through `ci-aggregate`'s `needs: [cross]`, not through a context of its own.
+# a merge through `ci-aggregate`'s `needs: [qa]` - `qa.yml`'s `integration-verdict` needs `cross` -
+# not through a context of its own.
 # Whether one ever did is not in any response above: a ruleset's history is not in its
 # representation, and the legs reported different context strings before they were renamed, so
 # whether some earlier ruleset required one of those earlier names is exactly what this record
@@ -38,8 +41,8 @@
 # it is unreachable from the sandbox the gate runs in. **What is no longer a limit is the
 # organisation level.** `repos/telekom/sutura/rules/branches/main` returns the EFFECTIVE rules for
 # the branch - every ruleset that applies, whatever its level - and needs only repository read.
-# Measured 2026-09-24: six rules, every one of them `ruleset_source_type: Repository` from ruleset
-# 21290172, required status checks exactly two contexts, and no organisation-sourced rule
+# Measured 2026-12-18: six rules, every one of them `ruleset_source_type: Repository` from ruleset
+# 21290172, required status checks exactly three contexts, and no organisation-sourced rule
 # contributing anything. So for THIS branch an organisation ruleset cannot be invisible. What
 # remains unknown is narrower and is not about `main`: an organisation ruleset that does not apply
 # to this branch today - one targeting other branch patterns, or set to a different enforcement -
@@ -79,29 +82,41 @@
 # The validation context the ruleset requires. Everything routed through this job IS gated: the structural
 # gates, the lints, the tests, the doctests, the API pages. A STEP inside it is gated for the same
 # reason, which is how a gate that only runs there is genuinely gating. The causality gate and the
-# linked PostgreSQL driver build used to be steps here and are jobs now (#1280): they are gated
-# through `ci-aggregate` below instead, which is one hop further from the ruleset.
+# linked PostgreSQL driver build used to be steps here and are jobs now (#1280), as is the shipped
+# feature set (#1696): they are gated through `ci-aggregate` below instead, which is one hop further
+# from the ruleset.
 ci
 
 # The category aggregator: a plain job, so its context resolves like any other - the reason the file
 # header prefers one over a matrix-expanded or called-workflow context. It holds that a category-
 # gated leg may be skipped green only when the diff did not select its category, so a filter that
 # silently skips an affected adapter fails here rather than publishing a green-but-red merge. This
-# entry and the `ci` entry beside it are the two contexts the live ruleset's
-# `required_status_checks` holds (verified 2026-09-24).
+# entry, the `ci` entry above it and `pr-title` below are the three contexts the live ruleset's
+# `required_status_checks` holds (verified 2026-12-18).
 ci-aggregate
 
 # The pull-request title check, now in its own workflow. REQUIRED - it is the gate on the subject
-# GitHub's squash will land, the one commit a local hook never sees. READ ON 2026-10-03 (owner
-# decision #1257): the workflow's job carries `name: pr-title`, so the context the ruleset must
-# require is `pr-title`. It triggers on `pull_request` INCLUDING `edited`, so a title rename alone
-# fires a fresh verdict instead of waiting for the last push. It triggers on `merge_group` as
-# well, because a required context that does not report on a queue entry leaves that entry pending
-# until the queue's timeout drops it; `obligations::pr_title_check` refuses a `pr-title.yml`
-# without that trigger.
+# GitHub's squash will land, the one commit a local hook never sees. DECIDED ON 2026-10-03 (owner
+# decision #1257) and first required by ruleset version 51835237 on 2026-10-04: the workflow's job
+# carries `name: pr-title`, so the context the ruleset must require is `pr-title`. It triggers on
+# `pull_request` INCLUDING `edited`, so a title rename alone fires a fresh verdict instead of
+# waiting for the last push. It triggers on `merge_group` as well, because a required context that
+# does not report on a queue entry leaves that entry pending until the queue's timeout drops it;
+# `obligations::pr_title_check` refuses a `pr-title.yml` without that trigger.
 pr-title
 
 [advisory]
+
+# Hosted Entropy Community Edition compatibility is reported independently of ci-aggregate.
+entropy-live.yml:public-api
+
+# Feasibility only: records whether public XE 18.4 exposes a real 10G-only account.
+oracle-legacy-probe.yml:oracle-legacy-probe
+oracle-legacy-probe.yml:oracle-native-probe
+oracle-legacy-probe.yml:prepare
+
+# A release commit's tag workflow must publish before ci-aggregate can be green. Skipped on PRs.
+ci.yml:release-status
 
 # A red leg in this section does not block a merge, read on 2026-09-24, in the queue or out of it,
 # with no override and no bypass - nobody has to click anything. Present tense on purpose: see the
@@ -112,165 +127,40 @@ pr-title
 # context and cannot spell `cross / link (<triple>)` - or one aggregating job to add, whose plain
 # context it can check like any other.
 
-# The cross link matrix. It calls `cross-link.yml`, so its legs report `cross / link (<triple>)`
-# and the required set contains none of them - a context nobody can require, because `cargo xtask
-# check-workflows` cannot spell a matrix-expanded one. GATED INSTEAD through `ci-aggregate`, which
-# `needs: [cross]` and fails when a leg that ran is not green (skipped stays fine: the merge queue
-# never runs it). A pull request that breaks the cross link for a published triple therefore cannot
-# merge. Which cells run is `cross-link.yml`'s matrix and `cargo xtask check-workflows` holds it; the
-# full four survive only in `release.yml`.
-ci.yml:cross
-
-# The called workflow's own job - the one that reports those legs. NOT A REQUIRED CONTEXT
-# DELIBERATELY, and this is the entry where that decision is written down rather than left to the reader:
-#
-#   * REQUIRING THE LEGS DIRECTLY was weighed and refused. One context string per cell,
-#     maintained by hand, each carrying a matrix value and the caller's job name, and `cargo xtask
-#     check-workflows` cannot derive any of them - so the gate would be blind exactly where the
-#     cost is. Note what does NOT discriminate here, because the first draft of this bullet leaned
-#     on it: *a required context that stops reporting is a permanently pending merge* is equally
-#     true of `ci`, which is required. What decides it is only that these contexts are
-#     matrix-expanded.
-#   * MOVING THE CHECK INSIDE `ci` would make it required, since `ci` is the required context and a
-#     STEP inside it is gated. It is refused on what the matrix buys: four runners build four
-#     dependency closures in parallel, so a branch waits for one target instead of four. Inside
-#     `ci` the same work is sequential, on the job every pull request waits for, and `needs: [ci]`
-#     exists so a tree that fails clippy does not spend four runners proving it also links.
-#   * MAKING `ci` DEPEND ON THE LEGS is not available: `cross` has `needs: [ci]`, so that edge
-#     cannot be inverted without a cycle.
-#   * AN AGGREGATING JOB WAS THE REMEDY, AND `ci-aggregate` IS IT: it `needs: [cross]` and reports one
-#     plain context the ruleset already requires, so a red leg fails it and a rename of the legs
-#     behind it fails `aggregate_inputs`' needs rule instead of the merge box. That rule refuses a
-#     `ci.yml` job that is neither in the aggregate's `needs` nor on its reasoned exemption list.
-#
-# So the legs stay uncontextualised and the coverage is gated through the aggregate. What
-# `cargo xtask check-workflows` still needs from this entry is that the classification is complete:
-# it is what fails when a job is added to the called workflow.
+# The reusable integration workflow and its called jobs are gated by ci-aggregate.
+ci.yml:qa
+qa.yml:plan
+qa.yml:core-graph
+qa.yml:integration
+qa.yml:demo
+qa.yml:cross
+ci.yml:e2e-datahub-adbc
+ci.yml:bigquery-conformance
+qa.yml:integration-verdict
 cross-link.yml:link
+demo-container.yml:smoke-test
 
-# Posts the CRAP delta as a pull-request comment. Advisory by design: it reports, and `check-crap`
-# inside `ci` is what gates the policy.
+# A queue receipt records reuse evidence before the required aggregate.
+ci.yml:queue-suite-receipt
+
+# These report advisory metadata after the associated required gate.
+ci.yml:qa-receipt
+ci.yml:causality-receipt
 ci.yml:crap-comment
-
-# Publishes this pull request's own realised store paths to the additive PR cache. Advisory by
-# design: it warms the next push of the same PR, so a red or missing publish costs a rebuild and
-# never blocks a merge - a fork's pull request cannot see its environment either, which alone
-# would leave it permanently pending.
 ci.yml:pr-cache
 
-# `keycloak-served-test`'s and `bigquery-driver-check`'s own classification (#983), so neither
-# leg's START waits for the full `ci` job to finish. It carries no `if:` at all - it reports on every pull request, push and
-# merge-group entry - and it reads no secret, so there is nothing here for a fork's pull request
-# to be denied. Advisory for the same reason `pr-cache` above is: nothing downstream needs its
-# result to be `[required]` for the leg it gates to stay covered - `ci-aggregate` (unchanged)
-# still decides what it demands of `keycloak-served-test` from `needs.ci.outputs.identity`, its
-# OWN read, never from this job's. This job's own `identity` output only ever WIDENS which pull
-# requests boot the JVM (`keycloak-served-test` reads it directly, see that entry below), never
-# narrows what `ci-aggregate` requires. Its `data_source_bigquery` output is the same shape: read
-# by `bigquery-driver-check`, never by `ci-aggregate`.
+# Stops a pull request run once a required fast gate failed; the verdict stays with ci-aggregate.
+ci.yml:cancel-on-fast-gate-failure
+
+# Classification precedes core CI and publishes routing metadata only.
+ci.yml:classify
+
+# Fast checks run alongside core CI, reusable QA and the independently gated Rust checks.
 ci.yml:identity-classify
-
-# The provisioned-Keycloak leg-1 venue: `if: needs.identity-classify.outputs.identity == 'true'`
-# (#983 moved it off `needs.ci.outputs.identity`, see `ci.yml:identity-classify` above), so it
-# reports nothing at all on a pull request whose diff does not touch the `identity` category - the
-# same reason `format.yml:format` below is advisory rather than the reason the since-removed
-# `bigquery-acceptance` leg was - that entry is gone from this file with the job. Unlike it this one
-# reads no secret and needs no environment, so a fork's pull request can run
-# it when the paths select it; what still rules out `[required]` is that most pull requests do not
-# touch those paths at all, and a required context that does not report on most runs is exactly the
-# permanently-pending merge this file's header warns about.
-ci.yml:keycloak-served-test
-
-# The ADBC driver, executed rather than built: `if:` on
-# `needs.identity-classify.outputs.data_source_bigquery` (moved off `ci`'s copy of the flag the
-# way #983 moved `keycloak-served-test`; `ci-aggregate` still reads `ci`'s), so it reports nothing
-# on a pull request whose diff does not touch that category - the
-# same reason `keycloak-served-test` above is advisory rather than required, and the same reason it
-# is nonetheless GATED: `ci-aggregate` holds run-or-fail for it, and `ci-aggregate` is a required
-# context. It reads no secret and needs no environment, so a fork's pull request can run it when
-# the paths select it.
-#
-# What it buys over the `ADBC driver` step inside `ci`: that step builds the four `.so` files, this
-# one LOADS one into both release binaries and runs the driver's Go runtime beside tokio and the
-# allocator. The owner asked for a run rather than a link, and a link-success check would have
-# passed over a driver that cannot initialise.
-ci.yml:bigquery-driver-check
-
-# The red-before-green gate for changed tests, out of `ci` (#1280) so it runs beside it. Advisory for
-# `bigquery-driver-check`'s reason, and the one that matters more here: it was a step of the
-# required `ci` context, so its gating now rests on `ci-aggregate` holding run-or-fail for it -
-# `needs.ci.outputs.rust` selected and this job not `success` is a red aggregate, off a push. It
-# reports nothing on a push, where it never ran.
 ci.yml:causality
-
-# The adapter's tier-backed cells through the LINKED static musl PostgreSQL driver, out of `ci`
-# (#1280) on `ci.yml:causality`'s terms. Selected by `run_all`, `nix` or `data_source_postgres`; held
-# run-or-fail by `ci-aggregate` against `ci`'s own copy of those three flags.
 ci.yml:postgres-linked-driver
-
-# The hosted DataHub/ADBC acceptance runs when a BigQuery, DataHub or identity change selects it
-# and the event can receive the bq-test credential. The required ci-aggregate job refuses a skip
-# on a selected same-repository pull request or push.
-ci.yml:e2e-datahub-adbc
-
-# The golden matrix's `bigquery` row against a real dataset. Advisory here, and run-or-fail through
-# `ci-aggregate` on a selected same-repository pull request or merge group. One run's corpus cell
-# timed out undiagnosed (37152629712), so how it behaves under load is unproven.
-ci.yml:bigquery-conformance
-
-# The Oracle docker tier, advisory for `bigquery-driver-check`'s reason: category-gated on
-# `data_source_oracle` or `catalog_rdbms`, so it reports nothing on most pull requests, and a required context that
-# does not report is a permanently pending merge. `ci-aggregate` holds run-or-fail for it.
-ci.yml:oracle-tier
-
-# The DataHub docker tier, advisory for `oracle-tier`'s reason above: category-gated on
-# `catalog_datahub` (derived from `crates/sutura-catalog-datahub`; a docker-tier
-# `compose.services.yaml` change falls open to `core`, which runs it), so it reports nothing on
-# a diff confined to other adapters (e.g. one limited to `crates/sutura-exec-oracle/`), and a
-# required context that does not report is a permanently pending merge.
-# `ci-aggregate` holds run-or-fail for it.
-ci.yml:ci-datahub-tier
-
-# The OpenMetadata docker tier, advisory for `ci-datahub-tier`'s reason above: category-gated on
-# `catalog_openmetadata` (derived from `crates/sutura-catalog-openmetadata`; a docker-tier
-# `compose.services.yaml` change falls open to `core`, which runs it), so it reports nothing on a
-# diff confined to other adapters, and a required context that does not report is a permanently
-# pending merge. `ci-aggregate` holds run-or-fail for it.
-ci.yml:ci-openmetadata-tier
-
-# The Cube docker tier, advisory for `ci-openmetadata-tier`'s reason above: category-gated on
-# `catalog_cube` (derived from `crates/sutura-catalog-cube`). `ci-aggregate` holds run-or-fail for it.
-ci.yml:ci-cube-tier
-
-# #149 branch 5's smoke test, advisory on `ci.yml:demo-container`'s own reasoning one entry
-# down: it needs a container runtime and a real network namespace, which is what makes it
-# unsuited to a nix check, and a red kind cluster must not block unrelated work on a pull
-# request the way a red demo must not. Unlike `demo-container` this is a plain job in `ci.yml`
-# itself rather than a caller into a reusable workflow, so its context IS spellable and this
-# could become `[required]` later without a platform question attached - it stays advisory
-# because nothing yet has run it enough times to know its own flake rate.
-ci.yml:kind-smoke
-
-# The demo's container tier, the caller's job. It calls `demo-container.yml`, so its one job
-# reports `demo-container / smoke-test`, the same caller-prefixed shape `cross-link.yml:link`
-# carries and for the same reason: `cargo xtask check-workflows` derives a plain job's context
-# and cannot spell a caller-prefixed one, so this record cannot name it as a `[required]` entry.
-# Whether GitHub itself can hold a caller-prefixed context as a required check is a platform
-# claim nobody here has reproduced. ADVISORY ALSO BY
-# DECISION, not only by that mechanical limit - the owner call recorded in `demo-container.yml`'s
-# own header (2026-09-19, `github.com/telekom/sutura#639`) is that a red demo must never block
-# unrelated work on a pull request. It becomes required at the release boundary instead:
-# `release.yml`'s own call into the same file sits in `publish`'s `needs:`, and `release.yml` is
-# not `on:` a gating event, so nothing here classifies that job at all.
-ci.yml:demo-container
-
-# The called workflow's own job - the one that reports the context above. Advisory for the same
-# reason as `ci.yml:demo-container` above: `cargo xtask check-workflows` derives a plain job's
-# context and cannot spell a caller-prefixed one, so this record cannot name it as a `[required]`
-# entry. Whether GitHub itself can hold a caller-prefixed context as a required check is a
-# platform claim nobody here has reproduced. Advisory also by decision, not only by that
-# mechanical limit.
-demo-container.yml:smoke-test
+ci.yml:shipped-features
+ci.yml:fuzz-compile
 
 # The documentation site. `verify` proves the site builds under `--strict` on a pull request;
 # `publish` runs on everything else and reports no context on one. Neither is required, and
@@ -290,23 +180,18 @@ docs.yml:publish
 examples.yml:examples
 
 # The supply-chain audit. It runs on a pull request that touches a manifest or a lock, on a push to
-# `main`, and weekly regardless - and the weekly run is the point of the file, since most
-# advisories arrive against a dependency already in the lock. The pull-request leg is a path-scoped
-# duplicate of the `nix run .#deny` step inside `ci`, which IS required, so nothing here is the only
-# reader of an advisory. Found by this gate on its first run, which is what the gate is for: nobody
-# had classified it, and `ci.yml`'s own trigger comment already says that making this required
-# would need a `merge_group` trigger added here.
+# `main`, and weekly regardless. Pull requests keep the npm OSV scan here, while the required `ci`
+# job owns the Rust cargo-deny verdict. Main pushes and the weekly run keep the full audit.
 security-audit.yml:audit
 
-# The text formatters: markdown, YAML and TOML through dprint, Python through ruff. Path-scoped, so
-# it reports nothing at all on a pull request that changes no text - which is on its own a reason it
-# cannot be required: a required context that does not report is a permanently pending merge, and
-# this one deliberately does not report on most pull requests. The same script runs in the
-# `format-text` commit hook and inside `just validate`, so a developer sees it before pushing and
-# this leg is the backstop rather than the only reader. Making it required would mean either
-# dropping the paths filter - a formatter run on every Rust-only pull request - or adding a job that
-# reports green when the filter excludes it, which is a context that says nothing.
-format.yml:format
+# TPC-H across nodes against one node: four NixOS VMs over SF10, whose lookup legs are read in
+# partitions by two reading workers. Path-scoped to what reads a split leg across nodes, so it
+# reports nothing on most pull requests, which alone rules out requiring it: a required context
+# that does not report is a permanently pending merge. `merge_group` is absent for `examples.yml`'s
+# reason. Advisory by design and not for want of a measurement: a run took about 13 minutes (runs
+# 42342552818 and 42343995219). `.github/workflows/tpch-across-nodes.yml` carries the design and what
+# a run does not show.
+tpch-across-nodes.yml:measure
 
 # The runner probe is DISPATCH-ONLY and reports no pull-request context, so it is deliberately
 # absent here - a measurement tool, run by hand when a runner needs checking, never a reportable on
@@ -318,4 +203,10 @@ format.yml:format
 # on `workflow_dispatch` - neither of them a gating event - so it reports no status-check context
 # and there is nothing for this record to classify. It argues at length why a time-budgeted search
 # over random input must gate neither a merge nor a release. What IS gated on every pull request is
-# `check-fuzz` inside the hygiene sweep, which reads the harness and costs milliseconds.
+# `check-fuzz` inside the hygiene sweep, which reads the harness and costs milliseconds. Since
+# #2095, `ci.yml:fuzz-compile` above adds a second leg, gated through `ci-aggregate` like the other
+# advisory entries in that block - but only WHEN SELECTED, on a diff that touches the same fuzzed-
+# tree surface `xtask/src/hook_coverage/surfaces.rs` already names; it does not run on every pull
+# request the way `check-fuzz` does. It compiles the eight targets (no fuzzing, no cache writes).
+# Neither one runs a single generated input; that is still only `fuzz.yml`, still only on a
+# release tag or `workflow_dispatch`.

@@ -1,0 +1,11 @@
+--- a/crates/sutura-app/src/spend.rs
++++ b/crates/sutura-app/src/spend.rs
+@@ -91,7 +91,7 @@
+     /// size would let subject churn lock out everyone after it.
+     fn sweep(&mut self, now: Instant, window: Duration) {
+         self.by_subject
+-            .retain(|_, open| now.saturating_duration_since(open.started_at) < window);
++            .retain(|_, open| now.saturating_duration_since(open.started_at) < window / 2);
+         self.sweep_at = SWEEP_FLOOR.max(self.len().saturating_mul(2));
+         self.by_subject.shrink_to(self.sweep_at);
+     }

@@ -13,7 +13,8 @@
 //!
 //! Two claims, and they answer different questions.
 //!
-//! **Written.** One record per call, refusals included, before the outcome goes back to the caller.
+//! **Written.** One record per call, refusals and failures included, before the outcome goes back
+//! to the caller.
 //! Before rather than after, because a record written after the response is the record a crash
 //! loses, and the call worth having a record of is the one that went wrong. It is a different
 //! channel from [`crate::pinned::Provenance`]: provenance rides on the result and a client is free
@@ -67,8 +68,9 @@
 //! [`crate::query::RefusalReason::PlanSpansTooManySources`]), so the source set is a name a reader
 //! already has from the bundle.
 
-use crate::identity::{ClientClaims, Expiry, PrincipalChain};
+use crate::identity::{ClientClaims, DelegatedAs, Expiry, PrincipalChain};
 use crate::pinned::Provenance;
+use crate::plan::remote::RemoteLegOutcome;
 use crate::query::{RefusalReason, ToolOutcome};
 use crate::raw::{RawOutcome, RawRefusalReason, RawStatement};
 use crate::source::ExecutedAs;
@@ -124,6 +126,8 @@ pub struct CallRecord<'a> {
     executed_until: Option<Expiry>,
     client: Option<&'a ClientClaims>,
     labels: Option<&'a JobLabels>,
+    delegated: Option<&'a DelegatedAs>,
+    verifier: Option<&'a crate::identity::AdmittingVerifier>,
 }
 
 /// How the call ended, as the two outcomes a question has.
@@ -142,13 +146,36 @@ pub enum RecordedOutcome<'a> {
     /// A raw statement executed. `docs/adr/0013`'s ramp section is explicit that this record is what
     /// makes an ungoverned answer a written demand signal rather than a hole - so unlike
     /// [`Self::Answered`], the statement text rides on the record. It is never returned to the
-    /// caller: [`CallRecord::statement`] is this module's only accessor for it.
-    RawAnswered { rows: usize, statement: &'a RawStatement },
+    /// caller: [`CallRecord::statement`] is this module's only accessor for it. `executed_as` is the
+    /// outcome's own, present only where the statement was federated.
+    RawAnswered {
+        rows: usize,
+        statement: &'a RawStatement,
+        executed_as: Option<&'a ExecutedAs>,
+    },
     /// A raw statement was refused, before or after it reached the data system. The statement rides
     /// here too, for the same reason: a refused raw call is exactly the demand signal the ramp
     /// section wants recorded, and the SQL that would have answered it is the point.
     RawRefused {
         reason: &'a RawRefusalReason,
+        statement: &'a RawStatement,
+    },
+    /// A remote leg ran at this node under a caller established at the node that served it -
+    /// `telekom/sutura#137` step 3's own outcome, recorded the same way a raw answer is: no
+    /// provenance, because [`RemoteLegOutcome`] carries none.
+    RemoteLegAnswered { rows: usize },
+    /// A remote leg was refused: `telekom/sutura#137` step 3's own reuse of
+    /// [`Self::Refused`]'s shape, over the same [`RefusalReason`] - a remote leg refuses into the
+    /// same closed vocabulary a compiled question does, so the two share one variant rather than
+    /// two identical ones.
+    RemoteLegRefused { reason: &'a RefusalReason },
+    /// The call failed rather than ended: the data system did not answer, the broker could not be
+    /// reached, or this deployment's own wiring was wrong. `failure` names which, as the surface
+    /// spells it; the cause chain is the transport's log line, never this record's.
+    Failed { failure: &'static str },
+    /// A raw statement failed rather than ended, with the statement for [`Self::RawRefused`]'s reason.
+    RawFailed {
+        failure: &'static str,
         statement: &'a RawStatement,
     },
 }
@@ -183,6 +210,8 @@ impl<'a> CallRecord<'a> {
             executed_until,
             client: None,
             labels: None,
+            delegated: None,
+            verifier: None,
         }
     }
 
@@ -194,17 +223,21 @@ impl<'a> CallRecord<'a> {
     /// because [`RawOutcome`] itself carries no statement text at all: the
     /// caller's own text is not something the OUTCOME needed to hold, and giving it a field there
     /// would be a second place a wire type could reach for it.
+    /// `executed_as` comes from completed raw legs, independently of the wire's optional field;
+    /// a refusal records none even when some work preceded the refusal.
     #[must_use]
     pub const fn of_raw(
         chain: &'a PrincipalChain,
         statement: &'a RawStatement,
         outcome: &'a RawOutcome,
         executed_until: Option<Expiry>,
+        executed_as: Option<&'a ExecutedAs>,
     ) -> Self {
         let recorded = match *outcome {
             RawOutcome::Rows { ref rows, .. } => RecordedOutcome::RawAnswered {
                 rows: rows.len(),
                 statement,
+                executed_as,
             },
             RawOutcome::Refusal { ref reason } => RecordedOutcome::RawRefused { reason, statement },
         };
@@ -214,7 +247,69 @@ impl<'a> CallRecord<'a> {
             executed_until,
             client: None,
             labels: None,
+            delegated: None,
+            verifier: None,
         }
+    }
+
+    /// The remote-leg path's constructor, matching [`Self::of`] and [`Self::of_raw`]'s shape: the
+    /// outcome half is derived from the outcome, once, here - `telekom/sutura#137` step 3.
+    #[must_use]
+    pub const fn of_remote_leg(chain: &'a PrincipalChain, outcome: &'a RemoteLegOutcome, executed_until: Option<Expiry>) -> Self {
+        let recorded = match *outcome {
+            RemoteLegOutcome::Answer { ref batches } => RecordedOutcome::RemoteLegAnswered { rows: batches.rows() },
+            RemoteLegOutcome::Refusal { ref reason } => RecordedOutcome::RemoteLegRefused { reason },
+        };
+        Self {
+            chain,
+            outcome: recorded,
+            executed_until,
+            client: None,
+            labels: None,
+            delegated: None,
+            verifier: None,
+        }
+    }
+
+    /// A call that failed rather than ended. Nothing executed that an outcome could describe, so
+    /// there is no deadline to record either.
+    #[must_use]
+    pub const fn failed(chain: &'a PrincipalChain, failure: &'static str) -> Self {
+        Self {
+            chain,
+            outcome: RecordedOutcome::Failed { failure },
+            executed_until: None,
+            client: None,
+            labels: None,
+            delegated: None,
+            verifier: None,
+        }
+    }
+
+    /// A raw statement that failed rather than ended.
+    #[must_use]
+    pub const fn failed_raw(chain: &'a PrincipalChain, statement: &'a RawStatement, failure: &'static str) -> Self {
+        Self {
+            chain,
+            outcome: RecordedOutcome::RawFailed { failure, statement },
+            executed_until: None,
+            client: None,
+            labels: None,
+            delegated: None,
+            verifier: None,
+        }
+    }
+
+    /// The configured verifier that admitted the caller; absent for deployment-local calls.
+    #[must_use]
+    pub const fn admitted_by(mut self, verifier: Option<&'a crate::identity::AdmittingVerifier>) -> Self {
+        self.verifier = verifier;
+        self
+    }
+
+    #[must_use]
+    pub const fn verifier(&self) -> Option<&crate::identity::AdmittingVerifier> {
+        self.verifier
     }
 
     /// The statement text, where this record is a raw call. `None` for a certified answer or
@@ -226,8 +321,14 @@ impl<'a> CallRecord<'a> {
     #[must_use]
     pub const fn statement(&self) -> Option<&RawStatement> {
         match self.outcome {
-            RecordedOutcome::RawAnswered { statement, .. } | RecordedOutcome::RawRefused { statement, .. } => Some(statement),
-            RecordedOutcome::Answered { .. } | RecordedOutcome::Refused { .. } => None,
+            RecordedOutcome::RawAnswered { statement, .. }
+            | RecordedOutcome::RawRefused { statement, .. }
+            | RecordedOutcome::RawFailed { statement, .. } => Some(statement),
+            RecordedOutcome::Answered { .. }
+            | RecordedOutcome::Refused { .. }
+            | RecordedOutcome::RemoteLegAnswered { .. }
+            | RecordedOutcome::RemoteLegRefused { .. }
+            | RecordedOutcome::Failed { .. } => None,
         }
     }
 
@@ -268,10 +369,18 @@ impl<'a> CallRecord<'a> {
     pub const fn executed_as(&self) -> Option<&ExecutedAs> {
         match self.outcome {
             RecordedOutcome::Answered { provenance, .. } => Some(provenance.executed_as()),
-            // Neither raw arm carries a `Provenance` - that is `docs/adr/0013`'s whole load-bearing
-            // property read from the other side: there is no identity label to report here because
-            // there is no field to have carried one.
-            RecordedOutcome::Refused { .. } | RecordedOutcome::RawAnswered { .. } | RecordedOutcome::RawRefused { .. } => None,
+            // A federated raw statement's own record, outside any `Provenance`: neither raw arm
+            // carries one - that is `docs/adr/0013`'s whole load-bearing property read from the other
+            // side.
+            RecordedOutcome::RawAnswered { executed_as, .. } => executed_as,
+            // Nor does `RemoteLegOutcome` - it is this module's third no-`Provenance` type, for
+            // `RemoteLegOutcome`'s own reason: the serving node's pin is not this record's own.
+            RecordedOutcome::Refused { .. }
+            | RecordedOutcome::RawRefused { .. }
+            | RecordedOutcome::RemoteLegAnswered { .. }
+            | RecordedOutcome::RemoteLegRefused { .. }
+            | RecordedOutcome::Failed { .. }
+            | RecordedOutcome::RawFailed { .. } => None,
         }
     }
 
@@ -302,6 +411,20 @@ impl<'a> CallRecord<'a> {
     #[inline]
     pub const fn labels(&self) -> Option<&JobLabels> {
         self.labels
+    }
+
+    /// The same record, naming the principal each delegated leg was minted as.
+    #[inline]
+    #[must_use]
+    pub const fn delegating(mut self, delegated: &'a DelegatedAs) -> Self {
+        self.delegated = Some(delegated);
+        self
+    }
+
+    /// The delegated legs, where the call site named them. Recorded, never authorized on.
+    #[inline]
+    pub const fn delegated_as(&self) -> Option<&DelegatedAs> {
+        self.delegated
     }
 
     /// Who the call is attributable to.
@@ -366,6 +489,10 @@ mod tests {
                 RecordedOutcome::Refused { reason } => format!("refused reason={reason:?}"),
                 RecordedOutcome::RawAnswered { rows, .. } => format!("raw_answered rows={rows}"),
                 RecordedOutcome::RawRefused { reason, .. } => format!("raw_refused reason={reason:?}"),
+                RecordedOutcome::RemoteLegAnswered { rows } => format!("remote_leg_answered rows={rows}"),
+                RecordedOutcome::RemoteLegRefused { reason } => format!("remote_leg_refused reason={reason:?}"),
+                RecordedOutcome::Failed { failure } => format!("failed failure={failure}"),
+                RecordedOutcome::RawFailed { failure, .. } => format!("raw_failed failure={failure}"),
             };
             self.lines.borrow_mut().push(format!("{who} {how}"));
         }
@@ -414,18 +541,19 @@ mod tests {
         let rows = RawOutcome::Rows {
             columns: vec![String::from("n")],
             rows: vec![vec![String::from("1")]],
+            executed_as: None,
         };
         let refused = RawOutcome::Refusal {
             reason: RawRefusalReason::StatementFailed,
         };
 
-        let answered = CallRecord::of_raw(&chain, &statement, &rows, None);
+        let answered = CallRecord::of_raw(&chain, &statement, &rows, None, None);
         assert_eq!(answered.statement().map(RawStatement::as_str), Some("select 1"));
         assert!(matches!(*answered.outcome(), RecordedOutcome::RawAnswered { rows: 1, .. }));
         // Neither raw arm has an identity to report: `RawOutcome` carries no `Provenance`.
         assert_eq!(answered.executed_as(), None);
 
-        let refusal = CallRecord::of_raw(&chain, &statement, &refused, None);
+        let refusal = CallRecord::of_raw(&chain, &statement, &refused, None, None);
         assert_eq!(refusal.statement().map(RawStatement::as_str), Some("select 1"));
         assert!(matches!(
             *refusal.outcome(),

@@ -19,7 +19,7 @@
 //! Rust value first and renders THAT: an integer through `i64`, a double through `f64` with
 //! non-finite refused, a boolean matched to one of two keywords, a date through the same shape check
 //! the type inference used. **The one arm with no parse to hide behind is text, and it refuses
-//! instead:** a cell outside `[A-Za-z0-9 _.-]` is [`FixtureNotUsable::Cell`] rather than a quoted
+//! instead:** a cell outside Unicode alphanumerics and ` _.-` is [`FixtureNotUsable::Cell`] rather than a quoted
 //! string, so a value carrying `'`, `` ` ``, `\` or a newline is unrepresentable in a rendered
 //! statement rather than escaped into one. The whole example corpus is inside that set; the day a
 //! fixture is not, somebody decides what to do about it in a diff rather than discovering it at the
@@ -37,6 +37,10 @@
 //! it is idempotent against the last run. One job per table, and the DDL costs nothing: the
 //! bytes billed for a `CREATE TABLE AS SELECT` over a literal array are the bytes it scans, which is
 //! none.
+//!
+//! Consecutive identical parsed tuples may instead carry a repeat count and expand inside that
+//! same CTAS through `GENERATE_ARRAY`. Each run is capped at 100000 elements. This keeps large
+//! repetitive fixtures below statement-size limits; only a native COUNT proves the expanded load.
 //!
 //! **Since #119 every created table carries an EXPIRATION, because `panic = "abort"` means a
 //! cancelled runner's cleanup never runs.** The crate's acceptance leg used to run under
@@ -181,11 +185,9 @@ fn is_iso_date(value: &str) -> bool {
 
 /// Whether a character may appear inside a rendered string literal.
 ///
-/// Deliberately narrow: no quote of any kind, no backslash, no control character, nothing outside
-/// ASCII. The example corpus's text columns are region and segment names, product names, customer
-/// ids and contract terms, all of which are inside this.
-const fn is_plain(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '.' | '-')
+/// No quote, backslash, control or formatting character; Unicode letters retain native case probes.
+fn is_plain(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, ' ' | '_' | '.' | '-')
 }
 
 /// Where in the fixture a refusal happened.
@@ -232,6 +234,9 @@ pub enum FixtureNotUsable {
     /// nothing.
     #[error("a fixture has a header and no rows")]
     NoRows,
+    /// The column asked to carry a collation is absent, or is not text.
+    #[error("the fixture has no text column to collate")]
+    NotCollatable,
     /// A cell cannot be rendered as the type its column was inferred to be.
     #[error("row {row}, column {column} of a fixture is not a {expected}")]
     Cell {
@@ -247,12 +252,34 @@ pub(crate) struct Fixture {
     columns: Vec<(String, ColumnType)>,
     /// One entry per data row, each already a parenthesised tuple of literals.
     tuples: Vec<String>,
+    /// The text column stored with case-insensitive collation, the shape a binary search must refuse.
+    collated: Option<String>,
 }
 
 impl Fixture {
     /// How many data rows this fixture carries, which is what a caller asserts a load moved.
     pub(crate) const fn rows(&self) -> usize {
         self.tuples.len()
+    }
+
+    /// Stores `column` as `STRING COLLATE 'und:ci'`, the only collation a fixture may declare.
+    pub(crate) fn collate(mut self, column: &ColumnName) -> Result<Self, FixtureNotUsable> {
+        let text = self
+            .columns
+            .iter()
+            .any(|&(ref name, kind)| name == column.as_str() && kind == ColumnType::String);
+        if !text {
+            return Err(FixtureNotUsable::NotCollatable);
+        }
+        self.collated = Some(column.as_str().to_owned());
+        Ok(self)
+    }
+
+    /// The `SELECT` clause that gives the collated column its collation, empty when none is declared.
+    fn collation(&self, qualifier: &str) -> String {
+        self.collated.as_ref().map_or_else(String::new, |name| {
+            format!(" REPLACE (COLLATE({qualifier}.`{name}`, 'und:ci') AS `{name}`)")
+        })
     }
 
     /// The single statement that replaces the table with this fixture's rows.
@@ -273,17 +300,30 @@ impl Fixture {
             .iter()
             .map(|&(ref name, kind)| format!("`{name}` {}", kind.sql()))
             .collect();
+        if self
+            .tuples
+            .windows(2)
+            .any(|pair| matches!(pair, [left, right] if left == right))
+        {
+            return self.repeated_statement(table, &declared.join(", "));
+        }
         // Built by concatenation rather than by `write!`, because `write!` into a `String` returns a
         // `Result` that cannot fail and that the workspace's lint table gives no clean way to discard.
         // The `OPTIONS` block sits between the table name and the `AS`, which is the shape the
         // endpoint accepts for a `CREATE ... AS SELECT`. The interval comes from a constant rather
         // than a caller, so no path can create a table that never expires.
+        let (projection, alias) = if self.collated.is_some() {
+            ("fixture.*", " AS fixture")
+        } else {
+            ("*", "")
+        };
         let mut out = format!(
             "CREATE OR REPLACE TABLE `{}` \
              OPTIONS (expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL {} HOUR)) \
-             AS SELECT * FROM UNNEST([STRUCT<{}>",
+             AS SELECT {projection}{} FROM UNNEST([STRUCT<{}>",
             table,
             EXPIRATION_HOURS,
+            self.collation("fixture"),
             declared.join(", ")
         );
         // `STRUCT` before every later element, because a one-column bare tuple `(x)` is a parenthesised
@@ -296,6 +336,38 @@ impl Fixture {
             out.push_str(tuple);
         }
         out.push_str("])");
+        out.push_str(alias);
+        out
+    }
+
+    /// Expand consecutive identical parsed tuples in the same atomic CTAS, without a second job.
+    fn repeated_statement(&self, table: &QualifiedTable, declared: &str) -> String {
+        let mut runs: Vec<(&str, usize)> = Vec::new();
+        for tuple in &self.tuples {
+            if let Some((prior, count)) = runs.last_mut()
+                && *prior == tuple
+                && *count < 100_000
+            {
+                *count += 1;
+            } else {
+                runs.push((tuple, 1));
+            }
+        }
+        let mut out = format!(
+            "CREATE OR REPLACE TABLE `{table}` OPTIONS (expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL {EXPIRATION_HOURS} HOUR)) AS SELECT run.fixture_row.*{} FROM UNNEST([STRUCT<fixture_row STRUCT<{declared}>, fixture_count INT64>",
+            self.collation("run.fixture_row")
+        );
+        for (index, (tuple, count)) in runs.into_iter().enumerate() {
+            if index > 0 {
+                out.push_str(", STRUCT");
+            }
+            out.push_str("(STRUCT");
+            out.push_str(tuple);
+            out.push_str(", ");
+            out.push_str(&count.to_string());
+            out.push(')');
+        }
+        out.push_str("]) AS run CROSS JOIN UNNEST(GENERATE_ARRAY(1, run.fixture_count)) AS occurrence");
         out
     }
 
@@ -391,7 +463,23 @@ pub(crate) fn read_fixture(text: &str) -> Result<Fixture, FixtureNotUsable> {
         tuples.push(format!("({})", rendered.join(", ")));
     }
 
-    Ok(Fixture { columns, tuples })
+    Ok(Fixture {
+        columns,
+        tuples,
+        collated: None,
+    })
+}
+
+/// The fixture at `csv` with its text column `collated` stored case-insensitively.
+pub(crate) fn read_collated_fixture<E>(csv: &std::path::Path, collated: &ColumnName) -> Result<Fixture, FixtureNotLoaded<E>>
+where
+    E: core::error::Error + 'static,
+{
+    let path = || csv.display().to_string();
+    let text = std::fs::read_to_string(csv).map_err(|cause| FixtureNotLoaded::Unreadable { path: path(), cause })?;
+    read_fixture(&text)
+        .and_then(|fixture| fixture.collate(collated))
+        .map_err(|cause| FixtureNotLoaded::NotUsable { path: path(), cause })
 }
 
 /// Why a fixture did not reach the dataset.
@@ -448,7 +536,7 @@ pub type Dropped<E> = Result<(), FixtureNotLoaded<E>>;
 
 #[cfg(test)]
 mod tests {
-    use sutura_domain::model::QualifiedTable;
+    use sutura_domain::model::{ColumnName, QualifiedTable};
 
     use super::{ColumnType, FixtureNotUsable, read_fixture};
 
@@ -552,7 +640,8 @@ mod tests {
             "k\n'); DROP TABLE x --\n",
             "k\nback`tick\n",
             "k\nback\\slash\n",
-            "k\nnon-ascii-\u{00e9}\n",
+            "k\nformat-\u{202e}\n",
+            "k\ncon\trol\n",
         ] {
             let refused = read_fixture(hostile).expect_err("a hostile cell is refused");
             assert_eq!(
@@ -568,6 +657,32 @@ mod tests {
             assert!(!printed.contains("DROP"), "{printed}");
             assert!(!printed.contains('\''), "{printed}");
         }
+        let accepted =
+            read_fixture("k\ncaf\u{e9}\nstra\u{df}e\n\u{130}STANBUL\n").expect("Unicode letters cannot terminate a literal");
+        assert_eq!(accepted.tuples, ["('caf\u{e9}')", "('stra\u{df}e')", "('\u{130}STANBUL')"]);
+    }
+
+    #[test]
+    fn repeated_rows_expand_in_bounded_arrays_inside_one_expiring_atomic_statement() {
+        let fixture = read_fixture("k,v\n1,cafe\n1,cafe\n2,\n1,cafe\n").expect("a fixture with duplicates and NULL");
+        assert_eq!(fixture.rows(), 4);
+        let table = QualifiedTable::parse("acme-data.fixtures.repeated").expect("a qualified table");
+        assert_eq!(
+            fixture.create_statement(&table),
+            "CREATE OR REPLACE TABLE `acme-data.fixtures.repeated` OPTIONS (expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)) AS SELECT run.fixture_row.* FROM UNNEST([STRUCT<fixture_row STRUCT<`k` INT64, `v` STRING>, fixture_count INT64>(STRUCT(1, 'cafe'), 2), STRUCT(STRUCT(2, NULL), 1), STRUCT(STRUCT(1, 'cafe'), 1)]) AS run CROSS JOIN UNNEST(GENERATE_ARRAY(1, run.fixture_count)) AS occurrence"
+        );
+    }
+
+    #[test]
+    fn a_repeat_past_the_array_bound_splits_without_losing_the_last_row() {
+        let text = format!("v\n{}", "same\n".repeat(100_001));
+        let fixture = read_fixture(&text).expect("a repetitive fixture");
+        assert_eq!(fixture.rows(), 100_001);
+        let table = QualifiedTable::parse("acme-data.fixtures.repeated").expect("a qualified table");
+        assert_eq!(
+            fixture.create_statement(&table),
+            "CREATE OR REPLACE TABLE `acme-data.fixtures.repeated` OPTIONS (expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)) AS SELECT run.fixture_row.* FROM UNNEST([STRUCT<fixture_row STRUCT<`v` STRING>, fixture_count INT64>(STRUCT('same'), 100000), STRUCT(STRUCT('same'), 1)]) AS run CROSS JOIN UNNEST(GENERATE_ARRAY(1, run.fixture_count)) AS occurrence"
+        );
     }
 
     #[test]
@@ -586,6 +701,38 @@ mod tests {
         // fail, so an empty fixture is a refusal at the loader rather than four empty tables.
         assert!(matches!(read_fixture("k,v\n"), Err(FixtureNotUsable::NoRows)));
         assert!(matches!(read_fixture(""), Err(FixtureNotUsable::NoHeader)));
+    }
+
+    #[test]
+    fn a_collated_column_is_re_selected_through_collate_in_both_statement_shapes() {
+        let table = QualifiedTable::parse("acme-data.fixtures.ci").expect("a qualified table");
+        let column = ColumnName::parse("v").expect("a column name");
+        let plain = read_fixture("k,v\n1,Term\n2,term\n").expect("a fixture");
+        let sql = plain.collate(&column).expect("a text column").create_statement(&table);
+        assert!(
+            sql.contains(
+                "AS SELECT fixture.* REPLACE (COLLATE(fixture.`v`, 'und:ci') AS `v`) FROM UNNEST([STRUCT<`k` INT64, `v` STRING>"
+            ),
+            "{sql}"
+        );
+        let repeated = read_fixture("k,v\n1,Term\n1,Term\n").expect("a fixture");
+        let sql = repeated.collate(&column).expect("a text column").create_statement(&table);
+        assert!(
+            sql.contains("AS SELECT run.fixture_row.* REPLACE (COLLATE(run.fixture_row.`v`, 'und:ci') AS `v`) FROM UNNEST("),
+            "{sql}"
+        );
+    }
+
+    #[test]
+    fn only_a_present_text_column_can_be_collated() {
+        let fixture = || read_fixture("k,v\n1,Term\n").expect("a fixture");
+        for name in ["k", "absent"] {
+            let column = ColumnName::parse(name).expect("a column name");
+            assert_eq!(
+                fixture().collate(&column).expect_err("not text"),
+                FixtureNotUsable::NotCollatable
+            );
+        }
     }
 
     #[test]

@@ -88,7 +88,7 @@ fn a_dictionary_catalog_binds_models_to_its_declared_data_source() {
     let orders = ModelName::parse("orders").expect("model name parses");
     assert_eq!(
         pinned.definitions().model(&orders).expect("the fixture has orders").source(),
-        &source_alias,
+        Some(&source_alias),
     );
     assert!(pinned.manifest().get(&catalog_name).is_some());
     assert!(pinned.manifest().get(&source_alias).is_none());
@@ -162,7 +162,9 @@ fn a_bundle_from_a_dictionary_loads_validates_and_answers_no_certified_question(
             assert!(matches!(reason, RefusalReason::MetricUnknown { .. }), "{reason:?}");
         }
         sutura_semantic::Compiled::Planned { .. } => panic!("a dictionary defines no metric, so a plan is impossible"),
-        sutura_semantic::Compiled::Federated { .. } | sutura_semantic::Compiled::DrillAcross { .. } => {
+        sutura_semantic::Compiled::Federated { .. }
+        | sutura_semantic::Compiled::DrillAcross { .. }
+        | sutura_semantic::Compiled::Stacked { .. } => {
             panic!("a dictionary bundle is one source; nothing federates")
         }
     }

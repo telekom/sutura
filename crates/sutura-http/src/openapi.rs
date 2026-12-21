@@ -57,8 +57,9 @@ unrepresentable rather than refused.
 A refusal is a RESULT, not an error - and it comes back with an explicit status rather than a 200. \
 `POST /v1/query` answers 403, 404, 409, 413, 422 or 503 with `outcome: refusal` when a question is \
 one the caller may not have. Every one of those carries a stable `code` and a sentence saying what \
-to change. Repeating an unchanged question will not change the answer; the one refusal worth \
-retrying is 503 `source_unavailable`. 200 means the question was ANSWERED and nothing else does.
+to change. Repeating an unchanged question will not change the answer; the refusals worth \
+retrying are 503 `source_unavailable`, 503 `workers_not_ready` and 503 `node_lost`. 200 means the \
+question was ANSWERED and nothing else does.
 
 WHO IS ASKING, and what it does not buy. A deployment may be configured to verify your own token - \
 signature, issuer, expiry, and an audience matching its own resource identifier - in which case a \
@@ -69,11 +70,13 @@ one is, is a deployment decision and this document does not say.\n\
 \n\
 CALLER IDENTITY DOES NOT BY ITSELF PROVE SOURCE ACCESS. A credential is obtained per question for \
 the source it reads. A BigQuery source can federate your verified assertion through its declared \
-per-subject account map; an undeclared subject is refused, not run as the service. No served run has \
-yet shown the source accepting that identity. Other sources execute under their declared shared \
-identity, so their rows are governed by that identity's access. A credential_unavailable 403 means \
-the source credential could not be obtained. No request field carries an identity: a body naming a \
-subject is a 400 that says so.";
+workload identity pool; an anonymous caller is refused, not run as the service. No served run has \
+yet shown the source accepting that identity. ClickHouse, Cube, Node, Foundry and Oracle sources can \
+be declared to run a question as you at the source, but no served run has yet shown any of them \
+execute as the asking subject. A source declared with a shared identity executes under that \
+identity, so its rows are governed by that identity's access. A \
+credential_unavailable 403 means the source credential could not be obtained. No request field \
+carries an identity: a body naming a subject is a 400 that says so.";
 
 /// The document, before the route fragments are merged into it.
 ///
@@ -89,6 +92,7 @@ subject is a 400 that says so.";
     components(schemas(
         crate::problem::ProblemBody,
         crate::wire::CatalogBody,
+        crate::wire::CatalogNamesBody,
         crate::wire::DimensionBody,
         crate::wire::FilterBody,
         crate::wire::MetricBody,
@@ -135,6 +139,26 @@ pub fn document(run_sql_enabled: bool) -> utoipa::openapi::OpenApi {
             .nest(API_V1_PREFIX, routes::v1::openapi_router())
             .into_openapi(),
     );
+    // The catalog's successful response has two concrete shapes. Keep the generated operation
+    // schema honest about the `names=true` branch instead of documenting every response as the
+    // ordinary catalog body.
+    let catalog_path = format!("{API_V1_PREFIX}{}", crate::constants::base_paths::CATALOG);
+    if let Some(operation) = document.paths.paths.get_mut(&catalog_path).and_then(|item| item.get.as_mut()) {
+        use utoipa::openapi::{
+            RefOr,
+            schema::{OneOf, Ref, Schema},
+        };
+        if let Some(RefOr::T(response)) = operation.responses.responses.get_mut("200")
+            && let Some(RefOr::T(content)) = response.content.get_mut("application/json")
+        {
+            let mut one_of = OneOf::new();
+            one_of.items = vec![
+                RefOr::Ref(Ref::from_schema_name("CatalogBody")),
+                RefOr::Ref(Ref::from_schema_name("CatalogNamesBody")),
+            ];
+            content.schema = Some(RefOr::T(Schema::OneOf(one_of)));
+        }
+    }
     if !run_sql_enabled {
         let route = format!("{API_V1_PREFIX}{}", crate::constants::base_paths::RUN_SQL);
         drop(document.paths.paths.remove(&route));

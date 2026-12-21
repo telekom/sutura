@@ -7,7 +7,8 @@
 //! the plan's deadline bounds each request's time.
 //!
 //! Cube answers a query it is still computing with `{"error":"Continue wait"}`, and the client asks
-//! again. This transport asks again until the deadline runs out.
+//! again. This transport asks again until the deadline runs out or the bytes it has sent reach the
+//! response byte limit ([`HttpCubeError::StillComputing`]).
 
 use std::time::Instant;
 
@@ -15,12 +16,14 @@ use sutura_domain::identity::Secret;
 use sutura_domain::warehouse::deadline::Deadline;
 pub use sutura_http_client::{Endpoint, InvalidEndpoint, InvalidReadBounds, ReadBounds};
 
-use crate::{Answer, CubeTransport};
+use crate::{Answer, CubeTransport, Loaded};
 
 /// The metadata API's path under a Cube server's root.
 pub const META_PATH: &str = "/cubejs-api/v1/meta";
 /// The query API's path under a Cube server's root.
 pub const LOAD_PATH: &str = "/cubejs-api/v1/load";
+/// Cube's PostgreSQL-shaped SQL API, authenticated by the REST request's bearer.
+pub const SQL_PATH: &str = "/cubejs-api/v1/cubesql";
 
 /// What Cube answers while a query is still running.
 const CONTINUE_WAIT: &str = "Continue wait";
@@ -39,6 +42,10 @@ pub enum HttpCubeError {
     Refused { status: u16 },
     #[error("the Cube answer was larger than the {cap}-byte cap this transport reads")]
     TooLarge { cap: u64 },
+    /// The query bodies sent so far reached the default response byte limit while Cube still
+    /// answered "Continue wait". No result was read, so it is not [`Self::TooLarge`].
+    #[error("Cube was still computing after the resubmitted queries reached {cap} bytes")]
+    StillComputing { cap: u64 },
     #[error("the deadline ran out before Cube answered")]
     DeadlineSpent,
     #[error("the query could not be encoded as JSON")]
@@ -130,10 +137,18 @@ impl CubeTransport for HttpCube {
         self.answer(response)
     }
 
-    fn load(&self, query: &serde_json::Value, token: &Secret, deadline: Deadline) -> Answer<Self::Error> {
+    fn load(&self, query: &serde_json::Value, token: &Secret, deadline: Deadline) -> Result<Loaded, Self::Error> {
         let url = format!("{}{LOAD_PATH}", self.endpoint.as_str());
-        let body = serde_json::to_vec(&serde_json::json!({ "query": query })).map_err(HttpCubeError::Unencodable)?;
+        let payload = serde_json::json!({ "query": query });
+        let body = serde_json::to_vec(&payload).map_err(HttpCubeError::Unencodable)?;
+        let mut submissions = Vec::new();
+        let mut submitted_bytes = 0_u64;
+        let cap = sutura_domain::query::ResponseByteLimit::DEFAULT.bytes();
         loop {
+            submitted_bytes = submitted_bytes.saturating_add(body.len() as u64);
+            if submitted_bytes > cap {
+                return Err(HttpCubeError::StillComputing { cap });
+            }
             let response = self
                 .agent
                 .current()
@@ -145,11 +160,33 @@ impl CubeTransport for HttpCube {
                 .header("content-type", "application/json")
                 .send(&body)
                 .map_err(|cause| HttpCubeError::Unreachable(Box::new(cause)))?;
+            submissions.push(payload.clone());
             let answer = self.answer(response)?;
             if !still_computing(&answer) {
-                return Ok(answer);
+                return Ok(Loaded {
+                    body: answer,
+                    submissions,
+                });
             }
         }
+    }
+
+    fn sql(&self, query: &str, token: &Secret, deadline: Deadline) -> Answer<Self::Error> {
+        let url = format!("{}{SQL_PATH}", self.endpoint.as_str());
+        let body =
+            serde_json::to_vec(&serde_json::json!({ "query": query, "timezone": "UTC" })).map_err(HttpCubeError::Unencodable)?;
+        let response = self
+            .agent
+            .current()
+            .post(&url)
+            .config()
+            .timeout_global(Some(Self::remaining(deadline)?))
+            .build()
+            .header("authorization", Self::bearer(token))
+            .header("content-type", "application/json")
+            .send(&body)
+            .map_err(|cause| HttpCubeError::Unreachable(Box::new(cause)))?;
+        self.answer(response)
     }
 
     fn source_refused(&self, error: &Self::Error) -> bool {
@@ -162,7 +199,14 @@ impl CubeTransport for HttpCube {
             HttpCubeError::Unreachable(ref cause) | HttpCubeError::Unreadable(ref cause) => {
                 matches!(**cause, ureq::Error::Timeout(_))
             }
-            HttpCubeError::Refused { .. } | HttpCubeError::TooLarge { .. } | HttpCubeError::Unencodable(_) => false,
+            HttpCubeError::Refused { .. }
+            | HttpCubeError::TooLarge { .. }
+            | HttpCubeError::StillComputing { .. }
+            | HttpCubeError::Unencodable(_) => false,
         }
+    }
+
+    fn result_did_not_fit(&self, error: &Self::Error) -> bool {
+        matches!(*error, HttpCubeError::TooLarge { .. })
     }
 }

@@ -6,10 +6,10 @@
 //!
 //! # Why this lexes rather than greps
 //!
-//! `sutura/gates` records three gates that counted where they should have lexed. Rust here is read
-//! through [`crate::serde_parse::scan`], which is this workspace's one answer to *what is code in
-//! a Rust file*: comments go, and so does the interior of any string that SPANS LINES. Both halves
-//! are load-bearing.
+//! `sutura/gates` records `check-workflows` counting braces where it should have lexed. Rust here
+//! is read through [`crate::serde_parse::scan`], which is this workspace's one answer to *what is
+//! code in a Rust file*: comments go, and so does the interior of any string that SPANS LINES.
+//! Both halves are load-bearing.
 //!
 //! * A doc comment is not a taking. `dev/src/discovery.rs` and `dev/src/provisioned.rs` each carry
 //!   a doctest that hands the shared root to `Scope::from_root` **to prove nothing is provisioned
@@ -18,8 +18,8 @@
 //! * A multi-line string is not code, which is what makes this module's own fixtures invisible to
 //!   it. Every fixture below is therefore written as a MULTI-LINE literal on purpose, and the two
 //!   root spellings are assembled with `concat!` for the same reason: a single-line literal IS a
-//!   live anchor - `sutura/gates` states that limit for all three of this workspace's lexers - so a
-//!   gate naming its own needle in one would report itself.
+//!   live anchor - `sutura/gates` states that limit for the comment-stripped line readers here,
+//!   `code_lines` included - so a gate naming its own needle in one would report itself.
 //!
 //! # The two classes, and why only one of them can be judged from a line
 //!
@@ -236,8 +236,8 @@ fn shell_roots() -> Vec<String> {
 
 /// A call that changes the filesystem. Used only to decide [`Keyed::Unwritten`].
 ///
-/// Receivers are not resolvable from a line - `sutura/gates` records that for
-/// `check-bounded-wait`'s `.status()` - so this list is deliberately the SPELLINGS that name a
+/// Receivers are not resolvable from a line - `crate::bounded_wait` states that for its
+/// `.status()` - so this list is deliberately the SPELLINGS that name a
 /// filesystem operation and nothing that could plausibly be something else. A writer whose spelling
 /// is not here reads as [`Keyed::Unwritten`] - the fail-open direction, so a `std` writer missing
 /// from the list is a defect of this list, not a limit of the gate.
@@ -265,8 +265,8 @@ const MUTATIONS: &[&str] = &[
 /// How many times a shared root is taken in `text`, counted by a predicate the loop does not use.
 ///
 /// **The other side of the conservation law**, and it is a different expression on purpose:
-/// `sutura/gates` records a gate whose only floor was computed off the same filter its loop used,
-/// where `.take(1)` satisfied both. This counts OCCURRENCES of a root spelling in the code half of
+/// `sutura/gates` records a gate whose only floor was a repo-wide total that a `.take(1)` on its
+/// page loop satisfied. This counts OCCURRENCES of a root spelling in the code half of
 /// the file and knows nothing about narrowing, adjudication or statements.
 pub(super) fn offered(language: Language, text: &str) -> usize {
     let code = code_of(language, text);
@@ -538,8 +538,8 @@ mod tests {
     /// lines, so a fixture written this way is invisible to the gate scanning its own source -
     /// which is what lets this module hold its own needle without reporting itself. Measured on the
     /// way in: with these fixtures written as arrays of single-line literals, the gate reported 8
-    /// violations in this file, because `sutura/gates` states for all three of this workspace's
-    /// lexers that a needle inside a SINGLE-line string on a live line IS a live anchor.
+    /// violations in this file, because `sutura/gates` states for its comment-stripped line
+    /// readers that a needle inside a SINGLE-line string on a live line IS a live anchor.
     #[test]
     fn a_purpose_with_no_key_is_the_defect_this_gate_was_written_for() {
         // `telekom/sutura#405`'s instance 1, verbatim in shape: a directory named for what it holds
@@ -728,8 +728,7 @@ fn new() -> Self {
 
     #[test]
     fn a_cyclic_binding_answers_rather_than_looping() {
-        // A text scan can be handed `a = b; b = a`. A gate that loops on it hangs, which
-        // `sutura/gates` records as the most expensive failure mode a check has - so the resolver
+        // A text scan can be handed `a = b; b = a`. A gate that loops on it hangs, so the resolver
         // carries a visited set as well as a bound, and this is the cell that would hang without it.
         // A plain string rather than a raw one, because it holds no quote - and still MULTI-LINE,
         // which is the property that keeps it invisible to the gate scanning this file.

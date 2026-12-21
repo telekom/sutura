@@ -54,11 +54,10 @@
 //! construction rather than by this paragraph: what the data system authenticates is the asking
 //! subject's own credential, in the form the source's caller-identity block declares.
 //!
-//! - `workload_identity`: [`adbc`] hands the driver a workload-identity credential document naming
-//!   a loopback source for the subject's **own verified assertion**, so Google's token service
-//!   verifies it against the pool the source declares and the question executes as whatever
-//!   principal that pool resolves the subject to. `adbc`'s own `subject` module carries the
-//!   mechanism and its exposure.
+//! - `workload_identity`: [`adbc`] exchanges the subject's **own verified assertion** at Google's
+//!   token service (an injected [`sutura_domain::identity::PoolExchange`]), which verifies it, and
+//!   hands the driver the access token, so the question executes as the pool's principal for the
+//!   subject. The answer is shape-checked only and never refreshed: a job outliving it fails.
 //! - `google_login`: the driver gets the Google access token the identity provider stored when the
 //!   caller linked a Google account. The data system authenticates that token, so the question
 //!   executes as the Google account the caller linked.
@@ -100,12 +99,10 @@
 //!
 //! # Two things this adapter deliberately does not offer
 //!
-//! **No arbitrary SQL entry point.** [`BigQueryWarehouse::execute`] takes an [`Executable`] and
-//! renders the statement itself; `transport::JobRequest::new` is `pub(crate)`, so there is no way to
-//! hand a statement to a transport from outside this crate. **The `fixtures` feature does not open
-//! one:** `load_fixture` takes a table name and a path, and `crate::importer` renders the statement
-//! from names that parsed and cells that parsed - refusing, rather than escaping, a cell that could
-//! close a literal.
+//! **No unplanned SQL passthrough.** Metrics take an [`Executable`]; the SQL tool uses
+//! [`Warehouse::execute_planned_statement`] only after query-only planning over scoped pinned
+//! tables and columns. That method's library caller must uphold this trust contract; this adapter
+//! does not parse its SQL. [`Warehouse::execute_raw`] remains unavailable.
 //!
 //! **No result caching.** Under row-level security a query-keyed cache is a cross-user leak, and this
 //! is the first adapter where there would be row-level security to leak through.
@@ -123,15 +120,18 @@ use sutura_domain::warehouse::labels::JobLabels;
 use sutura_domain::warehouse::preflight::TablesPresent;
 use sutura_domain::warehouse::schema::TypeDialect;
 use sutura_domain::warehouse::{AnchorRows, PreFlight, ResultBatches, RowSet, Warehouse};
-use sutura_sql::generate::{generate, generate_leg};
+use sutura_sql::generate::{generate, generate_leg, generate_stacked};
 use sutura_sql::{Dialect, GenerateError, GeneratedQuery};
 
 mod preflight;
 
 #[cfg(feature = "adbc")]
 pub mod adbc;
+#[cfg(feature = "adbc")]
+mod over_adbc;
 
 mod billing;
+mod statement;
 pub use billing::{JobBilling, TableNamesNoProject};
 
 pub mod transport;
@@ -321,13 +321,13 @@ where
             .map_err(|cause| BigQueryError::PresentedDisagreesWithPosture { cause })
     }
 
-    /// The plan, rendered as one `GoogleSQL` statement. The dialect is not a parameter: a `BigQuery`
-    /// adapter renders `BigQuery`. Every table already names its project - [`Self::payer_of`] and
-    /// [`Self::unstated_payer`]'s callers refuse one that does not before anything renders.
+    /// The plan, rendered as one `GoogleSQL` statement. Every table already names its project -
+    /// [`Self::payer_of`] and [`Self::unstated_payer`]'s callers refuse one that does not before anything renders.
     fn render(executable: Executable<'_>) -> Mapped<GeneratedQuery, T::Error> {
         match executable {
             Executable::Query(plan) => generate(plan, Dialect::BigQuery),
             Executable::Leg(leg) => generate_leg(leg, Dialect::BigQuery),
+            Executable::Stacked(plan) => generate_stacked(plan, Dialect::BigQuery),
         }
         .map_err(|cause| BigQueryError::Render { cause })
     }
@@ -391,6 +391,14 @@ where
         let identity = self.job_identity(presented)?;
         self.transport
             .run(&Self::request(&query, payer, identity, JobDeadline::Port(deadline)).labelled(labels))
+            .map(|rows| {
+                rows.with_execution(sutura_domain::warehouse::execution::Execution::sql(
+                    self.source.clone(),
+                    sutura_domain::warehouse::schema::TypeDialect::BigQuery,
+                    query.sql().to_owned(),
+                    query.params(),
+                ))
+            })
             .map_err(|cause| BigQueryError::Endpoint { cause })
     }
 
@@ -452,9 +460,7 @@ where
     /// argument. What it buys over a `#[cfg(test)]` helper is that the acceptance leg is an
     /// INTEGRATION target - a separate crate - which cannot reach a test-gated item here.
     ///
-    /// It takes a table name and a path and never a statement, which is what keeps *no arbitrary SQL
-    /// entry point* true of this crate: the statement is rendered from names that parsed and cells
-    /// that parsed.
+    /// It takes a table name and a path; the statement is rendered from parsed names and cells.
     ///
     /// **In THIS impl block rather than in the module that renders the statement**, because
     /// `clippy::multiple_inherent_impl` is denied here and it is right to be: a type whose inherent
@@ -477,6 +483,21 @@ where
         Ok(fixture.rows())
     }
 
+    /// [`Self::load_fixture`], with the text column `collated` stored as `STRING COLLATE 'und:ci'`.
+    ///
+    /// The table a binary text search must refuse; no other collation can be declared.
+    #[cfg(feature = "fixtures")]
+    pub fn load_collated_fixture(
+        &self,
+        table: &QualifiedTable,
+        csv: &std::path::Path,
+        collated: &sutura_domain::model::ColumnName,
+    ) -> Loaded<T::Error> {
+        let fixture = crate::importer::read_collated_fixture(csv, collated)?;
+        self.fixture_job(&fixture.create_statement(table), table)?;
+        Ok(fixture.rows())
+    }
+
     /// Removes one table from the connection's dataset.
     ///
     /// **The tidy half of per-run fixture cleanup.** A run names its tables with a per-run suffix
@@ -485,8 +506,7 @@ where
     /// expiration, because `panic = "abort"` means a cancelled runner never reaches this method and
     /// the expiration is what still cleans up after it.
     ///
-    /// It takes a table name and never a statement, for the same reason `load_fixture` does: the
-    /// statement is rendered from a name that parsed, and *no arbitrary SQL entry point* stays true.
+    /// It takes a table name; the statement is rendered from that parsed name.
     ///
     /// Behind the same `fixtures` feature and in the same impl block, for `load_fixture`'s reasons.
     #[cfg(feature = "fixtures")]
@@ -565,6 +585,19 @@ where
     pub fn job_labels(&self, region: &JobsRegion, correlation: &str) -> Mapped<RowSet, T::Error> {
         jobs::labels(self, region, correlation)
     }
+
+    /// The principal `BigQuery` recorded each of those jobs under: one row of one nullable
+    /// `user_email` text cell per job. The same reader identity and the same limits as
+    /// [`Self::job_labels`].
+    ///
+    /// # Errors
+    ///
+    /// [`BigQueryError::NoPayer`], [`BigQueryError::Endpoint`] or [`BigQueryError::Unreadable`].
+    #[cfg(feature = "fixtures")]
+    pub fn job_principals(&self, region: &JobsRegion, correlation: &str) -> Mapped<RowSet, T::Error> {
+        jobs::principals(self, region, correlation)
+    }
+
     /// A job's result, as a domain result set.
     ///
     /// **One line, and `docs/adr/0039` is why it is one line.** This used to call a `rowset` module
@@ -595,49 +628,6 @@ where
     }
 }
 
-/// A warehouse whose transport is the ADBC driver (telekom/sutura#913).
-///
-/// Reaching this constructor is what makes the `adbc` module first-party:
-/// `BigQueryWarehouse<adbc::AdbcBigQuery>` is a concrete, constructible transport
-/// the composition root can pick. Default-off (`adbc` feature), for the reason
-/// any out-of-process transport is: the native driver is a per-triple addition.
-#[cfg(feature = "adbc")]
-impl BigQueryWarehouse<adbc::AdbcBigQuery> {
-    /// Opens a dataset over the ADBC transport.
-    ///
-    /// `driver` is where this process reaches the self-built driver: linked into a release
-    /// artefact's own binary, or a `.so` a deployment mounted. [`adbc::DriverLocation`] carries why
-    /// that is a parsed value and not a path, and `nix/bigquery-adbc.nix` builds both shapes from
-    /// one pinned source.
-    ///
-    /// `impersonation` is whether this source impersonates and how - through the pool of the
-    /// source's declared `workload_identity.audience`, with the subject's own Google access token
-    /// for `google_login`, or [`adbc::Impersonation::Disabled`] for a shared one. Taken here rather than read per request because it is a property of the source, and a
-    /// pool the driver would refuse then fails before a listener is bound.
-    ///
-    /// `max_bytes_billed` is the source's own `sources.<alias>.max_bytes_billed`, already parsed:
-    /// every job this transport submits carries it as `BigQuery`'s `maximumBytesBilled`, so the bound
-    /// on bytes scanned is enforced by the service. [`adbc::BytesBilledCeiling`] states what it does
-    /// NOT bound - it is per JOB, and `governance.per_replica_spend_ceiling` is a different key that
-    /// this adapter still does not reach.
-    #[must_use]
-    pub const fn over_adbc(
-        source: SourceName,
-        posture: SourcePosture,
-        billing: JobBilling,
-        driver: adbc::DriverLocation,
-        impersonation: adbc::Impersonation,
-        max_bytes_billed: adbc::BytesBilledCeiling,
-    ) -> Self {
-        Self::new(
-            source,
-            posture,
-            billing,
-            adbc::AdbcBigQuery::new(driver, impersonation, max_bytes_billed),
-        )
-    }
-}
-
 impl<T> Warehouse for BigQueryWarehouse<T>
 where
     T: JobTransport,
@@ -647,9 +637,9 @@ where
     /// **The variant's own name is what this mechanism is, which it was not for two rounds.** The
     /// asking subject's own credential is what reaches the data system: [`Self::job_identity`]
     /// maps [`Presented::SubjectToken`] onto [`JobIdentity::AsSubject`], and [`adbc`] either
-    /// federates the verified assertion through an `external_account` credential document so
-    /// Google's token service verifies it, or, for a `google_login` source, sends the Google access
-    /// token the identity provider stored for the subject's linked account. A per-subject
+    /// exchanges the verified assertion at Google's token service, which verifies it, and sends the
+    /// access token, or, for a `google_login` source, sends the Google access token the identity
+    /// provider stored for the subject's linked account. A per-subject
     /// credential, presented per subject - so `PerSubjectCredential` is the accurate value and not
     /// merely the only workable one.
     ///
@@ -697,8 +687,13 @@ where
     /// correctly for the dialect (`crates/sutura-app/tests/golden/legs.rs` at
     /// [`Dialect::BigQuery`]) and the transport submits it with the subject's own credential and
     /// this source's configured `maximumBytesBilled`. **No federated answer has been produced
-    /// against a real `BigQuery` dataset** - the dialect axis declares this dialect
-    /// `Evidence::RenderOnly` and nothing here changes that. And ADBC prices no dry run, so
+    /// against a real `BigQuery` dataset as the asking subject.** One has been produced under a
+    /// shared identity: the `bigquery-conformance` CI job, the only venue and never
+    /// `just validate`, answers the two-fact ratio over two `BigQuery` sources on one dataset
+    /// (`crates/sutura-app/tests/differential/federated/two_fact.rs`), and the dialect axis
+    /// declares this dialect `Evidence::Executed` for that job. It opens every source under its one
+    /// CI identity with impersonation off, so it says nothing about a leg run as the asker. And
+    /// ADBC prices no dry run, so
     /// `docs/adr/0030`'s all-or-nothing charge sums two `PreFlight::NotAsked` legs and charges
     /// nothing at all: `governance.per_replica_spend_ceiling` bounds a federated `BigQuery` answer
     /// exactly as little as it bounds a mono one. [`Self::PRICES_DRY_RUN`] carries that argument.
@@ -716,7 +711,7 @@ where
     /// `sutura_app`'s spend ledger charges a `NotAsked` pre-flight nothing - *not counted*, never
     /// *free* - so `governance.per_replica_spend_ceiling` does not bound a `BigQuery` source over
     /// ADBC at all. The prose that said *every adapter but `BigQuery`* answers `None` is corrected in
-    /// `.agents/skills/sutura/invariants/SKILL.md` rather than left to be inferred from here.
+    /// `.agents/skills/sutura/invariants/resources-and-spend.md` rather than left to be inferred from here.
     ///
     /// **Why it stays `true` rather than flipping with the transport.** It is a `Warehouse`
     /// associated constant, so it cannot vary with `T`, and `false` would declare that `BigQuery`
@@ -735,8 +730,8 @@ where
 
     /// Validates the statement without reading data, as the identity this leg presents.
     ///
-    /// **Answers [`PreFlight::Accepted`] because it really asked**, which is the one thing the port's
-    /// default cannot honestly return. A dry run at this endpoint validates the query and returns a
+    /// **Answers [`PreFlight::Accepted`] when its transport really asked** - the one thing the port's default cannot
+    /// honestly return; the shipped ADBC one declines, so there it is [`PreFlight::NotAsked`]. A dry run here validates the query and returns a
     /// result schema without using slots and without being charged, so the round trip is worth making
     /// here in a way it is not for an in-process engine - the port's own documentation draws exactly
     /// that line. `estimated_bytes` carries whatever `totalBytesProcessed` the endpoint reported for
@@ -795,6 +790,20 @@ where
         let payer = self.payer_of(executable, bill_to)?;
         self.execute_as(executable, presented, (&payer, Some(labels)), deadline)
             .map_err(Billed::Source)
+    }
+
+    fn accepts_planned_statements(&self) -> bool {
+        true
+    }
+
+    fn execute_planned_statement(
+        &self,
+        statement: &sutura_domain::raw::RawStatement,
+        tables: &BTreeSet<QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> sutura_domain::warehouse::RawExecution<Self::Error> {
+        Some(statement::run(self, statement, tables, presented, deadline))
     }
 
     fn type_dialect(&self) -> Option<TypeDialect> {
@@ -905,8 +914,12 @@ where
     /// Exhaustive with no wildcard arm, so a variant added to `BigQueryError` has to be decided here
     /// rather than inheriting `false`.
     fn result_did_not_fit(&self, error: &Self::Error) -> bool {
+        self.result_limit(error).is_some()
+    }
+
+    fn result_limit(&self, error: &Self::Error) -> Option<sutura_domain::warehouse::ResultLimit> {
         match *error {
-            BigQueryError::Endpoint { ref cause } => self.transport.result_did_not_fit(cause),
+            BigQueryError::Endpoint { ref cause } => self.transport.result_limit(cause),
             // `NoIdentityInTheAnswer` joins the `false` group rather than getting an arm of its
             // own: the identity read projects ONE cell, so there is no narrower page to ask for and
             // a retry returns the same shape. `clippy::match_same_arms` is denied here and is right
@@ -919,7 +932,7 @@ where
             | BigQueryError::TableNamesNoProject { .. }
             | BigQueryError::NoPayer { .. }
             | BigQueryError::PresentedDisagreesWithPosture { .. }
-            | BigQueryError::Unreadable { .. } => false,
+            | BigQueryError::Unreadable { .. } => None,
         }
     }
 }

@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-flight/src/receive.rs b/crates/sutura-flight/src/receive.rs
+index d8d185ca9..c509444b2 100644
+--- a/crates/sutura-flight/src/receive.rs
++++ b/crates/sutura-flight/src/receive.rs
+@@ -70,7 +70,7 @@ where
+         .get()
+         .checked_sub(descriptor.cmd.len())
+         .ok_or(ReceiveError::FrameLimit)?;
+-    let leg = serde_json::from_slice(&descriptor.cmd).map_err(|_| ReceiveError::Leg)?;
++    let leg = serde_json::from_slice(&descriptor.cmd).map_err(|_| ReceiveError::Parameters)?;
+     let mut frames = Vec::new();
+     charge(&first, &mut remaining)?;
+     frames.push(first);

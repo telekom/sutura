@@ -21,9 +21,9 @@
 //!
 //! Two declared postures, XOR, decided at composition and never per request: a `shared-service-user`
 //! source runs on the deployment's own application default credentials and impersonates nothing, and
-//! an `impersonation-at-source` source federates the asking subject's own assertion against the pool
-//! it declares. `identity` is where that decision lives and is asserted, and `subject` is where the
-//! federation's mechanism and its exposure are written down.
+//! an `impersonation-at-source` source exchanges the asking subject's own assertion at the pool it
+//! declares, through an injected [`PoolExchange`], for the access token the driver is handed.
+//! `identity` is where that decision lives and is asserted.
 //!
 //! **A subject at a source with no pool is REFUSED** rather than answered as the deployment - the
 //! one thing this transport must never do. The one exception is opt-in per source: a
@@ -44,11 +44,18 @@
 
 mod ceiling;
 mod driver_message;
+mod endpoints;
+pub mod google_trace;
 mod identity;
+mod partitions;
 mod subject;
 pub use ceiling::{BytesBilledCeiling, UnusableCeiling};
 pub use driver_message::DriverMessage;
+pub use endpoints::GoogleEndpoints;
 pub use identity::{DelegatingAccount, Impersonation, UnusableDelegatingAccount};
+#[cfg(test)]
+pub(crate) use partitions::{PartitionDescriptor, execute_leg_partitions, read_partition_to_deadline};
+pub use partitions::{SplitLeg, Streams};
 pub use subject::{UnusablePool, WorkloadPool};
 pub use sutura_adbc::{DriverLocation, UnusableDriverPath};
 
@@ -59,14 +66,16 @@ use adbc_core::error::Error as CoreError;
 use adbc_core::options::{AdbcVersion, OptionDatabase, OptionStatement, OptionValue};
 use adbc_core::{Connection as _, Database as _, Driver as _, Statement};
 use adbc_driver_manager::{ManagedDriver, ManagedStatement};
-use arrow_array::RecordBatchReader as _;
+use arrow_array::RecordBatchReader;
 
+use sutura_domain::identity::{PoolExchange, PoolExchangeFailed, Secret};
 use sutura_domain::warehouse::{Accumulating, ResultBatches, ResultBudget, UnannouncedBatch};
 
-use crate::transport::{DatasetAddress, DryRunEstimate, HeldTables, JobDeadline, JobRequest, JobTransport};
+use crate::transport::{DatasetAddress, DryRunEstimate, HeldTables, JobDeadline, JobRequest, JobTransport, ProjectId};
+use core::num::NonZeroUsize;
 use core::time::Duration;
 use std::sync::mpsc::RecvTimeoutError;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 #[cfg(doc)]
 use sutura_domain::warehouse::deadline::Deadline;
 
@@ -188,28 +197,14 @@ pub enum AdbcError {
         #[source]
         cause: arrow_schema::ArrowError,
     },
-    /// The loopback source a subject's assertion is served over could not be opened.
+    /// Google's token service issued no usable access token for the asking subject at its pool.
     ///
-    /// Its own variant rather than an [`Self::Adbc`], because nothing has been sent and the failure
-    /// is this process's own: a host with no usable loopback interface cannot serve an impersonated
-    /// question, and saying that is better than a driver failing to fetch a token for reasons of
-    /// its own.
-    #[error("the loopback source for the asking subject's assertion could not be opened")]
-    SubjectSource {
+    /// Its own variant rather than an [`Self::Adbc`], because nothing has reached the driver: the
+    /// exchange runs before the `.so` is loaded, so a failed one opens no connection.
+    #[error("the pool exchange for the asking subject failed")]
+    PoolExchange {
         #[source]
-        cause: std::io::Error,
-    },
-    /// The operating system would not supply the randomness this request's two secrets need.
-    ///
-    /// **A refusal and not a fallback**, and `subject::unguessable`'s own doc carries why: every
-    /// constant available here would be written into the same document the driver reads, so the
-    /// fetch would authenticate against a value any local process could guess.
-    #[error("this host would not supply the randomness a subject's loopback source needs: {cause}")]
-    NoRandomness {
-        /// Carried by value rather than as a `#[source]`: `getrandom::Error` is an opaque code with
-        /// a `Display` and no `Error` impl, so there is no chain to walk - and inventing a wrapper
-        /// for it would add a name that tells a reader nothing the message does not.
-        cause: getrandom::Error,
+        cause: PoolExchangeFailed,
     },
 }
 
@@ -312,13 +307,8 @@ fn load(at: &DriverLocation) -> Result<ManagedDriver, AdbcError> {
     sutura_adbc::linked_driver().map_err(|e| AdbcError::Load(DriverMessage::of(&e)))
 }
 
-/// A driver handle, a prepared statement, and the loopback source they may still fetch from.
-///
-/// **The third element is the lifetime fix rather than a convenience.** `externalaccount`'s token
-/// provider is CACHED, so the driver fetches the subject token lazily - after `connect` returns -
-/// and may fetch again if the credential expires mid-query. Returning the source makes `run` its
-/// owner, so the endpoint closes when the job ends and not before.
-type Connected = (ManagedDriver, ManagedStatement, Option<subject::SubjectSource>);
+/// A driver handle and the statement prepared on it.
+type Connected = (ManagedDriver, ManagedStatement);
 
 /// The project id [`AdbcBigQuery::probe`] hands the driver, which reaches no request.
 ///
@@ -380,9 +370,9 @@ const JOB_TIMEOUT_OPTION: &str = "bigquery.query.job_timeout";
 
 /// A `BigQuery` endpoint over ADBC.
 ///
-/// **Three owned values and nothing else, which is load-bearing rather than tidy.** There is no
-/// connection here, no database handle and no token: [`Self::connect`] builds all three per job from
-/// that job's own request and drops them with it. That is what keeps one subject's principal off
+/// **Owned declarations and an injected exchange, which is load-bearing rather than tidy.** There is
+/// no connection here, no database handle and no token: [`Self::connect`] builds all three per job
+/// from that job's own request and drops them with it. That is what keeps one subject's principal off
 /// another subject's query - not a check, but the absence of anything two jobs could share.
 ///
 /// **The limit beside it:** nothing in the type system forbids a future field from holding a
@@ -402,6 +392,10 @@ pub struct AdbcBigQuery {
     /// of the SOURCE the deployment declared, so no request decides it and no request can omit it.
     /// Parsed at composition, so a value that is not a ceiling fails before a listener is bound.
     max_bytes_billed: BytesBilledCeiling,
+    /// What a [`Impersonation::ThroughPool`] source exchanges a subject's assertion through. `None`
+    /// refuses every subject at such a source, never runs one as the deployment.
+    exchange: Option<Box<dyn PoolExchange>>,
+    endpoints: Option<GoogleEndpoints>,
 }
 
 impl AdbcBigQuery {
@@ -423,6 +417,34 @@ impl AdbcBigQuery {
             driver,
             impersonation,
             max_bytes_billed,
+            exchange: None,
+            endpoints: None,
+        }
+    }
+
+    /// This transport, with explicit destinations on both query jobs and partition reads.
+    #[must_use]
+    pub fn at_endpoints(mut self, endpoints: GoogleEndpoints) -> Self {
+        self.endpoints = Some(endpoints);
+        self
+    }
+
+    /// This transport, exchanging a subject's assertion at its declared pool through `exchange`.
+    #[must_use]
+    pub fn exchanging_through(mut self, exchange: Box<dyn PoolExchange>) -> Self {
+        self.exchange = Some(exchange);
+        self
+    }
+
+    /// The pool a [`Impersonation::ThroughPool`] source federates at, `None` for every other mode.
+    #[must_use]
+    pub const fn federates_at(&self) -> Option<&WorkloadPool> {
+        match self.impersonation {
+            Impersonation::ThroughPool(ref pool) => Some(pool),
+            Impersonation::Disabled
+            | Impersonation::GoogleLogin
+            | Impersonation::CallerGoogleToken
+            | Impersonation::DomainDelegation(_) => None,
         }
     }
 
@@ -476,25 +498,100 @@ impl AdbcBigQuery {
         // WHO first. `identity_options` is empty for a shared leg and refuses a bearer; a refused
         // identity must not reach `load`, because a loaded driver with no
         // impersonation option is a connection as the deployment itself.
-        let authentication = identity::authenticate(request.identity(), &self.impersonation)?;
+        let authentication = identity::authenticate(request.identity(), &self.impersonation, self.exchange.as_deref())?;
+        self.connect_as(request, authentication.options)
+    }
+
+    /// [`Self::connect`] after the identity decision, with the database options it made.
+    fn connect_as(&self, request: &JobRequest<'_>, runs_as: identity::DatabaseOptions) -> Result<Connected, AdbcError> {
         // The values, as the one batch this driver binds from - assembled before the `.so` is
         // loaded for the identity's reason: a request this transport cannot assemble must not open a
         // connection. `None` where a call carries no values, which is every boot-path call and a
         // different code path inside the driver - see `sutura_adbc::parameter_batch`.
         let bound = sutura_adbc::parameter_batch(request.params()).map_err(|cause| AdbcError::Parameters { cause })?;
         let mut driver = load(&self.driver)?;
-        let opts = [(
-            OptionDatabase::Other("bigquery.project_id".into()),
-            OptionValue::String(request.billing_project().as_str().to_owned()),
-        )];
         let db = driver
-            .new_database_with_opts(opts.into_iter().chain(authentication.options))
+            .new_database_with_opts(database_options_at(
+                request.billing_project(),
+                runs_as,
+                self.endpoints.as_ref(),
+            ))
             .map_err(|e| AdbcError::Adbc(DriverMessage::of(&e)))?;
         let mut conn = db.new_connection().map_err(|e| AdbcError::Adbc(DriverMessage::of(&e)))?;
         let mut stmt = conn.new_statement().map_err(|e| AdbcError::Adbc(DriverMessage::of(&e)))?;
         prepared(&mut stmt, request, bound, self.max_bytes_billed, Instant::now())?;
-        Ok((driver, stmt, authentication.source))
+        Ok((driver, stmt))
     }
+
+    /// Runs `request`'s leg once as the asking subject and splits its result into at most
+    /// `readers` streams, for other nodes to read with the forwarded token until no later than
+    /// `ends`.
+    ///
+    /// Both exchanges come first ([`identity::split`]), so a subject this transport cannot split
+    /// for opens no connection. The job runs on the first exchange's token, prepared as
+    /// [`Self::connect`] prepares every statement.
+    pub(crate) fn split(&self, request: &JobRequest<'_>, readers: NonZeroUsize, ends: SystemTime) -> Result<SplitLeg, AdbcError> {
+        let split = identity::split(request.identity(), &self.impersonation, self.exchange.as_deref(), ends)?;
+        let (driver, mut stmt) = self.connect_as(request, split.options)?;
+        partitions::bounded(&mut stmt, readers)?;
+        let partitioned = partitions::execute_leg_partitions(stmt, driver, request.deadline(), Instant::now())?;
+        Ok(SplitLeg::new(partitioned, split.forwarded, split.until))
+    }
+
+    /// Reads the one stream `descriptor` names with `token` - the forwarded token and nothing else,
+    /// so never this process's own credentials - on a connection of its own, refusing to outlive
+    /// `deadline`.
+    pub(crate) fn read_partition(
+        &self,
+        billing_project: &ProjectId,
+        token: &Secret,
+        descriptor: &[u8],
+        deadline: JobDeadline,
+    ) -> Result<ResultBatches, AdbcError> {
+        let authentication = identity::forwarded(token, &self.impersonation)?;
+        let mut driver = load(&self.driver)?;
+        let db = driver
+            .new_database_with_opts(database_options_at(
+                billing_project,
+                authentication.options,
+                self.endpoints.as_ref(),
+            ))
+            .map_err(|e| AdbcError::Adbc(DriverMessage::of(&e)))?;
+        let conn = db.new_connection().map_err(|e| AdbcError::Adbc(DriverMessage::of(&e)))?;
+        partitions::read_partition_to_deadline(
+            conn,
+            partitions::PartitionDescriptor::granted(descriptor),
+            driver,
+            deadline,
+            Instant::now(),
+        )
+    }
+}
+
+/// Every option one job's database is opened with: the billing project, then who the job runs as.
+///
+/// **No location**, by `docs/adr/20261014100540-bigquery-caller-identity-modes.md`'s decision:
+/// `BigQuery` runs a query job where the tables it reads are, and an explicit `bigquery.location`
+/// would replace that for every statement.
+fn database_options(billing_project: &ProjectId, runs_as: identity::DatabaseOptions) -> identity::DatabaseOptions {
+    let mut options = vec![(
+        OptionDatabase::Other("bigquery.project_id".into()),
+        OptionValue::String(billing_project.as_str().to_owned()),
+    )];
+    options.extend(runs_as);
+    options
+}
+
+fn database_options_at(
+    billing_project: &ProjectId,
+    runs_as: identity::DatabaseOptions,
+    endpoints: Option<&GoogleEndpoints>,
+) -> identity::DatabaseOptions {
+    let mut options = database_options(billing_project, runs_as);
+    if let Some(endpoints) = endpoints {
+        options.extend(endpoints.options());
+    }
+    options
 }
 
 /// Executes `stmt` and drains its result to completion. No bound of its own in TIME - that is
@@ -534,6 +631,13 @@ where
     S: Statement,
 {
     let reader = stmt.execute().map_err(|e| AdbcError::Adbc(DriverMessage::of(&e)))?;
+    accumulate_bounded(reader)
+}
+
+/// Drains `reader` to completion under the same two ceilings as [`execute_to_completion`] - the
+/// shared tail of every ADBC result this transport reads, whichever call produced the reader,
+/// including a partition's own stream in [`partitions`].
+fn accumulate_bounded(reader: Box<dyn RecordBatchReader + Send + 'static>) -> Result<ResultBatches, AdbcError> {
     let announced = reader.schema();
     let mut accumulating = Accumulating::announcing(
         announced,
@@ -596,11 +700,10 @@ fn worker_vanished() -> AdbcError {
 /// **`keep_alive` exists for a reason that has nothing to do with cancellation.** The worker thread
 /// this function spawns may still be running after this function itself has returned
 /// [`AdbcError::DeadlineElapsed`] to ITS OWN caller - that is the whole point of not waiting for it.
-/// `AdbcBigQuery::run`'s driver handle and its subject-token loopback source have to stay alive for
-/// as long as the clone of `stmt` the worker holds might still call into them, which can outlast
-/// this function's own return; moving them into the SAME closure, held until it ends, is what
-/// stops a driver being unloaded - or a loopback source being closed - out from under a call still
-/// in flight against it.
+/// `AdbcBigQuery::run`'s driver handle has to stay alive for as long as the clone of `stmt` the
+/// worker holds might still call into it, which can outlast this function's own return; moving it
+/// into the SAME closure, held until it ends, is what stops a driver being unloaded out from under
+/// a call still in flight against it.
 fn run_to_deadline<S>(
     mut stmt: S,
     keep_alive: impl Send + 'static,
@@ -610,16 +713,39 @@ fn run_to_deadline<S>(
 where
     S: Statement + Clone + Send + 'static,
 {
+    let mut canceller = stmt.clone();
+    race_to_deadline(
+        move || execute_to_completion(&mut stmt),
+        move || canceller.cancel(),
+        keep_alive,
+        deadline,
+        now,
+    )
+}
+
+/// The race [`run_to_deadline`] documents, with `work` and `cancel` as closures instead of a
+/// `Statement` - so [`partitions::read_partition_to_deadline`] can race a `Connection`'s
+/// `read_partition` the same way without a second copy of the channel, the timeout and the
+/// worker-vanished arm. What a cancel can pre-empt differs per caller: `run_to_deadline`'s doc covers
+/// a `ManagedStatement`, [`partitions::read_partition_to_deadline`]'s a `Connection`.
+fn race_to_deadline<T>(
+    work: impl FnOnce() -> Result<T, AdbcError> + Send + 'static,
+    cancel: impl FnOnce() -> adbc_core::error::Result<()> + Send + 'static,
+    keep_alive: impl Send + 'static,
+    deadline: JobDeadline,
+    now: Instant,
+) -> Result<T, AdbcError>
+where
+    T: Send + 'static,
+{
     let remaining = match deadline {
         JobDeadline::Port(deadline) => Some(deadline.remaining_at(now).ok_or(AdbcError::DeadlineSpent)?),
         JobDeadline::Boot => None,
     };
-    let mut canceller = stmt.clone();
     let (answered, awaited) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _kept_alive = keep_alive;
-        let outcome = execute_to_completion(&mut stmt);
-        drop(answered.send(outcome));
+        drop(answered.send(work()));
     });
     let Some(budget) = remaining else {
         return awaited.recv().unwrap_or_else(|_| Err(worker_vanished()));
@@ -627,11 +753,11 @@ where
     match awaited.recv_timeout(budget) {
         Ok(outcome) => outcome,
         Err(RecvTimeoutError::Timeout) => {
-            // Best-effort and ASYNCHRONOUS: this must not itself wait on the same lock `execute`
+            // Best-effort and ASYNCHRONOUS: this must not itself wait on the same lock `work`
             // may still be holding, or the deadline this function exists to enforce would be
             // spent waiting on the cancel meant to protect it.
             std::thread::spawn(move || {
-                drop(canceller.cancel());
+                drop(cancel());
             });
             Err(AdbcError::DeadlineElapsed)
         }
@@ -643,8 +769,8 @@ impl JobTransport for AdbcBigQuery {
     type Error = AdbcError;
 
     fn run(&self, request: &JobRequest<'_>) -> Result<ResultBatches, Self::Error> {
-        let (driver, stmt, source) = self.connect(request)?;
-        run_to_deadline(stmt, (driver, source), request.deadline(), Instant::now())
+        let (driver, stmt) = self.connect(request)?;
+        run_to_deadline(stmt, driver, request.deadline(), Instant::now())
     }
 
     fn validate(&self, _request: &JobRequest<'_>) -> Result<DryRunEstimate, Self::Error> {
@@ -679,10 +805,21 @@ impl JobTransport for AdbcBigQuery {
     }
 
     /// `true` for a driver call `BigQuery` refused for the identity it ran as - a caller whose own
-    /// principal holds no grant on what the question reads. It reaches that caller as
-    /// `source_refused` and never as a `503` that invites a retry.
+    /// principal holds no grant on what the question reads - and for a pool exchange Google's token
+    /// service refused the caller's assertion at. Either reaches that caller as `source_refused` and
+    /// never as a `503` that invites a retry.
+    ///
+    /// **The exchange's refusal is read off RFC 6749 section 5.2 and RFC 8693, not measured**: a
+    /// `401` or `403`, or an `invalid_grant` code. Any other refusal - an unreachable service, a
+    /// malformed answer - stays an outage.
     fn job_was_refused(&self, error: &Self::Error) -> bool {
-        matches!(*error, AdbcError::Adbc(ref message) if message.refused_the_identity())
+        match *error {
+            AdbcError::Adbc(ref message) => message.refused_the_identity(),
+            AdbcError::PoolExchange {
+                cause: PoolExchangeFailed::Refused { status, ref error },
+            } => matches!(status, 401 | 403) || error.as_deref() == Some("invalid_grant"),
+            _ => false,
+        }
     }
 
     /// `true` for the TWO CEILINGS alone, which are the failures here that are a result not fitting.
@@ -705,11 +842,12 @@ impl JobTransport for AdbcBigQuery {
     /// mis-width batch is a driver disagreeing with its own announced schema, which no narrower
     /// request fixes and which a retry may not repeat.
     fn result_did_not_fit(&self, error: &Self::Error) -> bool {
+        self.result_limit(error).is_some()
+    }
+
+    fn result_limit(&self, error: &Self::Error) -> Option<sutura_domain::warehouse::ResultLimit> {
         match *error {
-            AdbcError::Unannounced(ref cause) => match *cause {
-                UnannouncedBatch::OverBound { .. } | UnannouncedBatch::OverBudget { .. } => true,
-                UnannouncedBatch::Width { .. } | UnannouncedBatch::Mislabelled { .. } => false,
-            },
+            AdbcError::Unannounced(ref cause) => cause.result_limit(),
             AdbcError::Load(_)
             | AdbcError::Adbc(_)
             | AdbcError::Batch(_)
@@ -718,8 +856,7 @@ impl JobTransport for AdbcBigQuery {
             | AdbcError::DeadlineSpent
             | AdbcError::DeadlineElapsed
             | AdbcError::Parameters { .. }
-            | AdbcError::SubjectSource { .. }
-            | AdbcError::NoRandomness { .. } => false,
+            | AdbcError::PoolExchange { .. } => None,
         }
     }
 
@@ -775,7 +912,7 @@ impl JobTransport for AdbcBigQuery {
 
     #[cfg(feature = "fixtures")]
     fn apply(&self, request: &JobRequest<'_>) -> Result<(), Self::Error> {
-        let (_driver, mut statement, _source) = self.connect(request)?;
+        let (_driver, mut statement) = self.connect(request)?;
         #[expect(
             clippy::disallowed_methods,
             reason = "the default-off `fixtures` loader's two statements: `CREATE OR REPLACE TABLE`, rendered from a committed CSV's cells, and `drop_table`'s `DROP TABLE IF EXISTS`, rendered from a parsed `TableName`"
@@ -789,5 +926,11 @@ impl JobTransport for AdbcBigQuery {
 
 #[cfg(test)]
 mod batch_cells;
+#[cfg(test)]
+mod endpoint_cells;
+#[cfg(test)]
+mod partition_cells;
+#[cfg(test)]
+mod pool_cells;
 #[cfg(test)]
 mod tests;

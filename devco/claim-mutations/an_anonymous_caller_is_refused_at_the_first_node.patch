@@ -1,0 +1,9 @@
+diff --git a/crates/sutura-http/src/inbound/gate.rs b/crates/sutura-http/src/inbound/gate.rs
+--- a/crates/sutura-http/src/inbound/gate.rs
++++ b/crates/sutura-http/src/inbound/gate.rs
+@@ -531,4 +531,5 @@
+             next.run(request).await
+         }
++        Err(TokenRejected::Absent { .. }) => next.run(request).await,
+         Err(rejected) => refused(gate, path, &rejected, request.uri(), &headers),
+     }

@@ -60,7 +60,7 @@ fn no_inbound_block_at_all_is_a_single_player_deployment_and_still_starts() {
     // says nothing here becomes required for the shape that ships today. So the defaults still load
     // and they still say they establish no identity.
     let settings = Settings::load(&Sources::defaults(Environment::Development)).expect("the defaults load");
-    assert!(settings.security().inbound().is_none());
+    assert_eq!(settings.security().inbound(), []);
     assert!(!settings.security().describes_identity());
     assert_eq!(settings.security().inbound_mode(), "none");
     // Production included, which needs the deployment token and nothing more.
@@ -151,7 +151,11 @@ fn a_key_set_url_is_read_as_the_url_location() {
     let key_set = settings.map(|settings| {
         format!(
             "{:?}",
-            settings.security().inbound().map(|inbound| inbound.requirement().key_set())
+            settings
+                .security()
+                .inbound()
+                .first()
+                .map(|inbound| inbound.requirement().expect("a JWT verifier").key_set())
         )
     });
     assert_eq!(
@@ -193,11 +197,20 @@ fn a_complete_declaration_loads_and_derives_the_requirement_the_validator_reads(
     let settings =
         Settings::load(&Sources::defaults(Environment::Development).with_overlay(format!("security:\n{DIRECT_INBOUND}")))
             .expect("a complete direct declaration loads");
-    let inbound = settings.security().inbound().expect("the declaration is there");
+    let inbound = settings
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
     assert_eq!(inbound.mode(), "direct");
     assert!(settings.security().describes_identity());
     let requirement = inbound.requirement();
-    assert_eq!(requirement.audience().as_str(), "https://sutura.example.com");
+    assert_eq!(
+        requirement.audience().expect("direct mode always has an audience").as_str(),
+        "https://sutura.example.com"
+    );
     assert_eq!(requirement.issuer().as_str(), "https://issuer.example.com");
     assert!(
         matches!(requirement.key_set(), KeySetLocation::File(file) if file.path() == Path::new("/etc/sutura/jwks.json")),
@@ -210,7 +223,13 @@ fn a_complete_declaration_loads_and_derives_the_requirement_the_validator_reads(
     let gateway =
         Settings::load(&Sources::defaults(Environment::Development).with_overlay(format!("security:\n{GATEWAY_INBOUND}")))
             .expect("a complete gateway declaration loads");
-    let inbound = gateway.security().inbound().expect("the declaration is there");
+    let inbound = gateway
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
     assert_eq!(inbound.mode(), "behind-gateway");
     assert!(
         !inbound.reads_the_authorization_header(),
@@ -294,7 +313,13 @@ fn a_gateway_assertion_in_authorization_is_refused_only_beside_a_deployment_toke
     let inbound = GATEWAY_INBOUND.replacen("X-Transit-Proof", "Authorization", 1);
     let settings = Settings::load(&Sources::defaults(Environment::Development).with_overlay(format!("security:\n{inbound}")))
         .expect("a gateway assertion in Authorization loads without a deployment token");
-    let declared = settings.security().inbound().expect("the declaration is there");
+    let declared = settings
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
     assert!(declared.reads_the_authorization_header());
     assert_eq!(declared.requirement().location().to_string(), "authorization: Bearer");
 
@@ -389,8 +414,21 @@ fn an_inbound_key_can_be_set_by_a_variable_and_a_misspelled_one_is_an_error() {
             "https://other.example.com",
         )]));
     let settings = Settings::load(&sources).expect("a variable overrides the file layer");
-    let inbound = settings.security().inbound().expect("the declaration is there");
-    assert_eq!(inbound.requirement().audience().as_str(), "https://other.example.com");
+    let inbound = settings
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
+    assert_eq!(
+        inbound
+            .requirement()
+            .audience()
+            .expect("direct mode always has an audience")
+            .as_str(),
+        "https://other.example.com"
+    );
 
     let sources = Sources::defaults(Environment::Development)
         .with_overlay(format!("security:\n{DIRECT_INBOUND}"))
@@ -455,9 +493,28 @@ fn direct_token_type_any_does_not_start_without_its_opt_in() {
         settings
             .security()
             .inbound()
+            .first()
             .expect("the declaration is there")
+            .identity()
+            .expect("a JWT verifier")
             .accepts_any_token_class()
     );
+}
+
+#[test]
+fn a_direct_audience_that_is_its_own_issuer_does_not_start() {
+    // Written either way the audience is read: as the resource, and as `audience` over it.
+    for written in [
+        DIRECT_INBOUND.replacen("https://sutura.example.com", "https://issuer.example.com", 1),
+        format!("{DIRECT_INBOUND}    audience: \"https://issuer.example.com\"\n"),
+    ] {
+        let sources = Sources::defaults(Environment::Development).with_overlay(format!("security:\n{written}"));
+        let error = Settings::load(&sources).expect_err("an audience that is its issuer is refused");
+        let SettingsError::NotFitToServe { ref refusals } = *error.reason() else {
+            panic!("expected a posture refusal, got {error:?}");
+        };
+        assert_eq!(*refusals, [NotFitToServe::InboundAudienceIsTheIssuer]);
+    }
 }
 
 #[test]
@@ -469,7 +526,10 @@ fn direct_token_type_any_starts_with_its_opt_in() {
         settings
             .security()
             .inbound()
+            .first()
             .expect("the declaration is there")
+            .identity()
+            .expect("a JWT verifier")
             .accepts_any_token_class()
     );
 }
@@ -499,12 +559,26 @@ fn a_declared_address_claim_does_not_start_without_its_acceptance_in_either_mode
         let accepted = loads(format!(
             "security:\n{inbound}    address_claim: \"upn\"\n    accept_address_claim: true\n"
         ));
-        let declared = accepted.security().inbound().expect("the declaration is there").requirement();
+        let declared = accepted
+            .security()
+            .inbound()
+            .first()
+            .expect("the declaration is there")
+            .identity()
+            .expect("a JWT verifier")
+            .requirement();
         assert_eq!(declared.address_claim().declared().map(crate::ClaimName::as_str), Some("upn"));
     }
     // `email` is the default and reads `email_verified`, so it needs no acceptance.
     let default = loads(format!("security:\n{DIRECT_INBOUND}    address_claim: \"email\"\n"));
-    let requirement = default.security().inbound().expect("the declaration is there").requirement();
+    let requirement = default
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier")
+        .requirement();
     assert_eq!(*requirement.address_claim(), crate::AddressClaim::VerifiedEmail);
 }
 
@@ -537,7 +611,13 @@ fn a_transit_lifetime_at_the_ceiling_loads_with_its_opt_in() {
         "security:\n{GATEWAY_INBOUND}    transit_max_lifetime_seconds: {}\n    accept_long_transit_lifetime: true\n",
         ProofLifetime::MAX_SECONDS
     ));
-    let inbound = settings.security().inbound().expect("the declaration is there");
+    let inbound = settings
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
     assert_eq!(
         inbound
             .requirement()
@@ -598,9 +678,19 @@ fn a_transit_audience_may_be_a_path_and_is_never_cleartext() {
         )
     };
     let settings = load_inbound_overlay(gateway("/hub/My-MCP/v1")).expect("a path audience starts");
-    let inbound = settings.security().inbound().expect("the declaration is there");
+    let inbound = settings
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
     assert_eq!(
-        inbound.requirement().audience().as_str(),
+        inbound
+            .requirement()
+            .audience()
+            .expect("direct mode always has an audience")
+            .as_str(),
         "/hub/My-MCP/v1",
         "stored as written"
     );
@@ -671,8 +761,21 @@ fn a_direct_audience_is_its_own_key_and_never_cleartext() {
     const CLIENT: &str = "6f1c2c84-3b1e-4c8a-9d2e-5a0b7e9f1d23";
     let settings = load_inbound_overlay(format!("security:\n{DIRECT_INBOUND}    audience: \"{CLIENT}\"\n"))
         .expect("a client-id audience starts");
-    let inbound = settings.security().inbound().expect("the declaration is there");
-    assert_eq!(inbound.requirement().audience().as_str(), CLIENT);
+    let inbound = settings
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
+    assert_eq!(
+        inbound
+            .requirement()
+            .audience()
+            .expect("direct mode always has an audience")
+            .as_str(),
+        CLIENT
+    );
     let refused = load_inbound_overlay(format!(
         "security:\n{DIRECT_INBOUND}    audience: \"http://sutura.example.com\"\n"
     ))
@@ -741,4 +844,75 @@ fn a_key_set_max_stale_outside_its_range_does_not_start() {
     for (declared, seconds) in [(DIRECT_INBOUND, 300), (GATEWAY_INBOUND, 86_400)] {
         drop(loads(overlay(declared, seconds)));
     }
+}
+
+/// `GATEWAY_INBOUND` with `transit_audience` replaced by the request-path alternative, both of its
+/// settings together.
+fn gateway_bound_by_path() -> String {
+    GATEWAY_INBOUND.replace(
+        "transit_audience: \"https://sutura.example.com\"",
+        "transit_request_path_prefix: \"/hub/app/v1/\"\n    transit_audience_absent_because: \"the gateway signs no aud claim\"",
+    )
+}
+
+#[test]
+fn a_request_path_prefix_with_its_reason_starts() {
+    let settings = loads(format!("security:\n{}", gateway_bound_by_path()));
+    let inbound = settings
+        .security()
+        .inbound()
+        .first()
+        .expect("the declaration is there")
+        .identity()
+        .expect("a JWT verifier");
+    assert!(inbound.requirement().audience().is_none());
+}
+
+#[test]
+fn transit_audience_and_transit_request_path_prefix_together_do_not_start() {
+    let both = format!(
+        "security:\n{GATEWAY_INBOUND}    transit_request_path_prefix: \"/hub/app/v1/\"\n    transit_audience_absent_because: \"why\"\n"
+    );
+    let error = Settings::load(&Sources::defaults(Environment::Development).with_overlay(both))
+        .expect_err("both bindings together are refused");
+    assert!(
+        matches!(error.reason(), SettingsError::InboundTransitBindingBothGiven),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn neither_transit_audience_nor_transit_request_path_prefix_does_not_start() {
+    let neither = GATEWAY_INBOUND.replace("transit_audience: \"https://sutura.example.com\"\n    ", "");
+    let error = Settings::load(&Sources::defaults(Environment::Development).with_overlay(format!("security:\n{neither}")))
+        .expect_err("no binding at all is refused");
+    assert!(
+        matches!(error.reason(), SettingsError::InboundTransitBindingNeitherGiven),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_request_path_prefix_without_its_reason_does_not_start() {
+    let without_reason = gateway_bound_by_path().replace(
+        "    transit_audience_absent_because: \"the gateway signs no aud claim\"\n",
+        "",
+    );
+    let error = Settings::load(&Sources::defaults(Environment::Development).with_overlay(format!("security:\n{without_reason}")))
+        .expect_err("the prefix with no acknowledgement is refused");
+    assert!(
+        matches!(error.reason(), SettingsError::InboundRequestPathPrefixWithoutReason),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_absent_because_reason_without_a_request_path_prefix_does_not_start() {
+    let orphaned_reason = format!("security:\n{GATEWAY_INBOUND}    transit_audience_absent_because: \"why\"\n");
+    let error = Settings::load(&Sources::defaults(Environment::Development).with_overlay(orphaned_reason))
+        .expect_err("a reason with no prefix to acknowledge is refused");
+    assert!(
+        matches!(error.reason(), SettingsError::InboundAudienceAbsentBecauseWithoutPrefix),
+        "{error:?}"
+    );
 }

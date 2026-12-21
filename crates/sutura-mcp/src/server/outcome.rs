@@ -5,6 +5,7 @@
 //! admission or dispatch code around them beyond the types below.
 
 use rmcp::model::{CallToolResult, ContentBlock};
+use sutura_app::agent_result::{AgentFailure, CertifiedResult, RawResult};
 use sutura_app::surface::{SurfaceFailure, cause_chain};
 use sutura_config::RequestTimeout;
 use sutura_runtime::AtCapacity;
@@ -12,11 +13,13 @@ use sutura_runtime::AtCapacity;
 use crate::wire::{OutcomeContent, RawContent};
 
 /// A raw answer or refusal, as one result shape - [`produced`]'s shape, over [`RawContent`].
-pub(super) fn raw_produced(outcome: &sutura_domain::raw::RawOutcome) -> CallToolResult {
+pub(super) fn raw_produced(outcome: RawResult) -> CallToolResult {
+    let outcome = match outcome {
+        RawResult::Produced(outcome) => outcome,
+        RawResult::Failed(failure) => return failed(failure.into()),
+    };
     let content = RawContent::from(outcome);
-    let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
-    result.structured_content = serde_json::to_value(&content).ok();
-    result
+    success(&content, content.as_text())
 }
 
 /// The peer waited out `server.request_timeout_seconds` and the question is still running.
@@ -39,9 +42,7 @@ pub(super) fn outran_its_deadline(reply: RequestTimeout) -> CallToolResult {
         request_timeout_seconds = reply.seconds(),
         "gave up waiting for a tool call's answer: the question is still running and keeps its slot"
     );
-    failed(
-        "this deployment gave up waiting for the answer to this question. It may still be running, so asking the same question again will not be faster and will take a second execution slot; ask for a narrower time range or fewer dimensions",
-    )
+    failed(AgentFailure::Timeout)
 }
 
 /// Every execution slot was taken for the whole admission window, so the question was shed.
@@ -61,20 +62,31 @@ pub(super) fn at_capacity(shed: &AtCapacity) -> CallToolResult {
         admission_timeout_seconds = shed.waited().as_secs(),
         "shed a tool call: every execution slot was taken for the whole admission window"
     );
-    failed(
-        "this deployment is already answering as many questions at once as it admits, and no slot came free while this call waited; ask again shortly",
-    )
+    failed(AgentFailure::AtCapacity)
 }
 
 /// An answer or a refusal, as one result shape.
-pub(super) fn produced(outcome: &sutura_domain::query::ToolOutcome) -> CallToolResult {
-    let content = OutcomeContent::from(outcome);
-    let mut result = CallToolResult::success(vec![ContentBlock::text(content.as_text())]);
-    // `ok()` rather than a propagated error: `OutcomeContent` is strings, numbers and vectors, so
-    // serializing it cannot fail, and there is no `unwrap` in this workspace to say so. A client
-    // that got no structured content still has the text block.
-    result.structured_content = serde_json::to_value(&content).ok();
-    result
+pub(super) fn produced(outcome: CertifiedResult) -> CallToolResult {
+    let outcome = match outcome {
+        CertifiedResult::Produced(outcome) => outcome,
+        CertifiedResult::Failed(failure) => return failed(failure.into()),
+    };
+    let content = OutcomeContent::from(&outcome);
+    success(&content, content.as_text())
+}
+
+pub(super) fn success(content: &impl serde::Serialize, text: String) -> CallToolResult {
+    match serde_json::to_value(content) {
+        Ok(value) => {
+            let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
+            result.structured_content = Some(value);
+            result
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not serialize tool outcome");
+            failed(AgentFailure::Internal)
+        }
+    }
 }
 
 /// Something went wrong, said with no detail taken from the cause.
@@ -84,27 +96,46 @@ pub(super) fn produced(outcome: &sutura_domain::query::ToolOutcome) -> CallToolR
 /// the same judgement `sutura_http::problem`'s internal failure already makes.
 pub(super) fn could_not_answer(failure: &SurfaceFailure) -> CallToolResult {
     tracing::error!(error = %failure, causes = ?cause_chain(failure), "the agent surface could not answer");
-    failed(match *failure {
-        SurfaceFailure::Compile { .. } => "this deployment could not compile the question",
-        SurfaceFailure::Warehouse { .. } => "the data system did not answer",
-        // Written for an agent: what it needs is whether waiting helps. It does here, and it does
-        // not for the arm below - which is why the two are separate sentences rather than one about
-        // credentials.
-        SurfaceFailure::Broker { .. } => {
-            "the identity provider this deployment depends on did not answer; this may work if you try again shortly"
-        }
-        SurfaceFailure::NotLinked { .. } => {
-            "your account is not linked at the identity provider this source runs you through; retrying will not help until it is linked"
-        }
-        SurfaceFailure::Miswired { .. } => {
-            "this deployment is misconfigured: what it holds for the data system does not match the question's. Nothing you can change - report it"
-        }
-    })
+    failed(AgentFailure::from(failure))
 }
 
-/// A tool result that says the call failed, with a fixed sentence and nothing derived from a cause.
-pub(super) fn failed(detail: &str) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(String::from(detail))])
+#[derive(serde::Serialize)]
+struct FailureContent {
+    outcome: &'static str,
+    code: &'static str,
+    retry: &'static str,
+}
+
+/// A cause-free tool failure, with the same code and retry guidance as the app.
+#[expect(clippy::disallowed_methods, reason = "the typed renderer is the one SDK error constructor")]
+pub(super) fn failed(failure: AgentFailure) -> CallToolResult {
+    let detail = match failure {
+        AgentFailure::AtCapacity => {
+            "this deployment is already answering as many questions at once as it admits, and no slot came free while this call waited; ask again shortly"
+        }
+        AgentFailure::Timeout => {
+            "this deployment gave up waiting for the answer to this question. It may still be running, so asking the same question again will not be faster and will take a second execution slot; ask for a narrower time range or fewer dimensions"
+        }
+        AgentFailure::Unavailable => "the data system did not answer",
+        AgentFailure::IdentityUnavailable => {
+            "the identity provider this deployment depends on did not answer; this may work if you try again shortly"
+        }
+        AgentFailure::IdentityNotLinked => {
+            "your account is not linked at the identity provider this source runs you through; retrying will not help until it is linked"
+        }
+        AgentFailure::Internal => "this deployment could not answer",
+    };
+    let mut result = CallToolResult::error(vec![ContentBlock::text(detail)]);
+    let content = FailureContent {
+        outcome: "failure",
+        code: failure.code(),
+        retry: failure.retry().code(),
+    };
+    match serde_json::to_value(content) {
+        Ok(value) => result.structured_content = Some(value),
+        Err(error) => tracing::error!(%error, "could not serialize tool failure"),
+    }
+    result
 }
 
 #[cfg(test)]
@@ -125,5 +156,28 @@ mod tests {
             .map(|block| block.text.clone())
             .expect("a failure carries a text block");
         assert!(text.contains("not linked") && !text.contains("try again"), "{text}");
+    }
+
+    #[test]
+    fn a_success_payload_that_cannot_serialize_returns_a_redacted_failure() {
+        struct Broken;
+
+        impl serde::Serialize for Broken {
+            fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                Err(serde::ser::Error::custom("private serialization detail"))
+            }
+        }
+
+        let result = super::success(&Broken, String::from("private result text"));
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            result.structured_content.as_ref().and_then(|value| value["code"].as_str()),
+            Some("internal")
+        );
+        let wire = serde_json::to_string(&result).expect("a failure can be serialized");
+        assert!(!wire.contains("private"), "{wire}");
     }
 }

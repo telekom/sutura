@@ -1,6 +1,4 @@
-# <a name="releasenotes"></a> rust-oracledb Release Notes
-
-## rust-oracledb 26.0.0-beta.5 (TBD)
+## Local adaptations
 
 1.  Added methods
     [Config::set_trust_anchors_pem()](crate::Config::set_trust_anchors_pem) and
@@ -15,46 +13,255 @@
     methods on [PoolConfig](crate::PoolConfig)) to control whether a redirect
     sent by the listener is followed, and the error
     [ErrorKind::RedirectNotAllowed](crate::ErrorKind::RedirectNotAllowed).
-1.  The connect phase returns an error when the listener sends a packet type
-    it does not know, a refuse packet whose error number is not a number, or
-    an accept packet that requires native network encryption and data
-    integrity, and added the error
-    [ErrorKind::UnknownPacketType](crate::ErrorKind::UnknownPacketType).
+1.  The connect phase accepts an accept packet that requires native network
+    encryption and integrity only when
+    [Config::set_native_encryption()](crate::Config::set_native_encryption)
+    asked for it.
 1.  The driver returns an error for answers it does not support: batch
-    errors, column annotations, a time zone given as a region name, a
-    timestamp value shorter than a date, and a statement with no SQL and no
-    cursor; and added the error
-    [ErrorKind::EmptyStatement](crate::ErrorKind::EmptyStatement).
+    errors, batch error offsets, batch error messages and array DML row
+    counts.
 1.  The driver returns errors for malformed authentication responses, and
     added the error
     [ErrorKind::InvalidAuthResponse](crate::ErrorKind::InvalidAuthResponse).
-1.  Added method
-    [Connection::query_arrow_batches()](crate::Connection::query_arrow_batches),
-    which returns one Arrow RecordBatch for each round trip, and a `NUMBER`
-    with no fixed precision is fetched as its exact decimal text (`Utf8`)
-    instead of `Float64`.
-1.  A `TIMESTAMP WITH TIME ZONE` value is fetched in the Arrow format as a
-    `Struct` of the instant in UTC and the offset of the value in minutes,
-    instead of a `Timestamp` without its offset.
+1.  Added the local statement option
+    [StatementBuilder::arrow_batch_per_round_trip()](crate::StatementBuilder::arrow_batch_per_round_trip)
+    for one Arrow RecordBatch per round trip, and
+    [StatementBuilder::exact_number_text()](crate::StatementBuilder::exact_number_text)
+    to fetch a `NUMBER` with no fixed precision as its exact decimal text
+    (`Utf8`) instead of `Float64`.
 1.  The driver validates server-sent lengths and iteration counts, and added
     the errors [ErrorKind::PacketTooShort](crate::ErrorKind::PacketTooShort)
     and
     [ErrorKind::IterationCountTooLarge](crate::ErrorKind::IterationCountTooLarge).
-1.  Added support for token based authentication using an OAuth 2.0 token or
-    an Oracle Cloud Infrastructure IAM token via the new enumeration
-    [ExternalAuth](crate::ExternalAuth) and the methods
-    [Config::set_external_auth()](crate::Config::set_external_auth()) and
-    [PoolConfig::set_external_auth()](crate::PoolConfig::set_external_auth())
+
+# <a name="releasenotes"></a> 20. rust-oracledb Release Notes
+
+## rust-oracledb 26.0.0-beta.7 (December 17, 2026)
+
+1.  Added support for [token authentication](#tokenauth)
     ([issue 3](https://github.com/oracle/rust-oracledb/issues/3)).
+1.  Added support for end-user security contexts without an end-user identity
+    and for sending context hashes on subsequent round trips when supported by
+    the database
+    ([issue 60](https://github.com/oracle/rust-oracledb/issues/60)).
+1.  Improved performance by reducing the number of copies made and by keeping
+    track of successfully decoded TTC messages
+    ([issue 73](https://github.com/oracle/rust-oracledb/issues/73) and
+    [issue 89](https://github.com/oracle/rust-oracledb/issues/89)).
+1.  Improved performance of fetching data into Arrow arrays
+    ([issue 85](https://github.com/oracle/rust-oracledb/issues/85)).
+1.  Added [PoolConfig::set_proxy_user()](crate::PoolConfig::set_proxy_user())
+    and improved documentation for
+    [Config::set_credentials()](crate::Config::set_credentials()) as
+    recommended
+    ([issue 92](https://github.com/oracle/rust-oracledb/issues/92)).
+1.  [ExecResult::rows_affected()](crate::ExecResult::rows_affected())
+    and
+    [ExecBatchResult::rows_affected()](crate::ExecBatchResult::rows_affected())
+    now return 0 when executing PL/SQL
+    ([issue 93](https://github.com/oracle/rust-oracledb/issues/93)).
+1.  Adjusted [Statement::execute_batch()](crate::Statement::execute_batch()),
+    [Statement::query_arrow()](crate::Statement::query_arrow()) and
+    [Statement::query_arrow_batches()](crate::Statement::query_arrow_batches())
+    to accept `impl Into<BindParameters>>` like their equivalents on
+    [Connection](crate::Connection)
+    ([issue 94](https://github.com/oracle/rust-oracledb/issues/94)).
+1.  Timestamp constructors now validate inputs and return `Result`
+    ([issue 99](https://github.com/oracle/rust-oracledb/issues/99)).
+1.  Replaced internal Chrono usage with Jiff.  Chrono conversions require the
+    optional `chrono` feature and use `TryFrom`
+    ([issue 102](https://github.com/oracle/rust-oracledb/issues/102)).
+1.  Added [Connection::instance_id()](crate::Connection::instance_id()) since
+    that is necessary when killing sessions on RAC database instances.
+1.  Added internal authentication type and removed ``Config::set_user()``,
+    ``Config::set_password()`` and ``Config::set_new_password()`` in favor of
+    [Config::set_credentials()](crate::Config::set_credentials()) and
+    [Config::set_new_credentials()](crate::Config::set_new_credentials()).
+1.  Added Arrow fetch support for Oracle `INTERVAL YEAR TO MONTH` and
+    `INTERVAL DAY TO SECOND` as `MonthDayNano` intervals by default.
+1.  Added new variants for [BindParameters](crate::BindParameters) for use with
+    a single row of parameters (named or positional).
+1.  Added
+    [PoolConfig::from_connection_config()](crate::PoolConfig::from_connection_config())
+    as a convenience when a connection configuration is already available.
+1.  Split ``DbCollection`` into [AssociativeArray](crate::AssociativeArray),
+    [Varray](crate::Varray) and [NestedTable](crate::NestedTable), with signed
+    keys for associative arrays and unsigned positions for other collections.
+1.  [DbObject](crate::DbObject), the collection types and
+    [Metadata](crate::Metadata) now use method ``db_object_type()``
+    instead of ``object_type()`` as before for consistency. The return type is
+    now always a reference and the method on the ``Metadata`` struct no longer
+    returns an error.
+1.  Database errors that result in a dead connection are now consistently
+    returned as
+    [ErrorKind::DeadConnection](crate::ErrorKind::DeadConnection) and the
+    transport is closed so that subsequent attempts to use the connection will
+    fail consistently.
+1.  Database errors now include the help url when displayed or debugged and can
+    be accessed via [DbError::help_url()](crate::DbError::help_url()).
+1.  Reduced the number of panics by returning errors instead.
+1.  A wallet containing a private key now also uses the certificates as trust
+    anchors
+    ([issue 25](https://github.com/oracle/rust-oracledb/issues/25)).
+1.  Errors are now returned instead of panicking for unknown packet types,
+    non-numeric error codes in refuse packets and requests for Native Network
+    Encryption and Data Integrity (NNE)
+    ([issue 40](https://github.com/oracle/rust-oracledb/issues/40)).
+1.  Correct writing null boolean and DbObject values to the database.
+1.  Ensure that REF cursors use the full execute (and fetch) RPC instead of the
+    simple fetch RPC as some older databases require this.
+1.  An error ([ErrorKind::EmptyStatement](crate::ErrorKind::EmptyStatement)) is
+    now returned when executing a statement that has no SQL text and no
+    associated cursor instead of panicking
+    ([issue 43](https://github.com/oracle/rust-oracledb/issues/43)).
+1.  Use `debug_struct()` for `Error` so that the cause is not lost when
+    debugging errors
+    ([issue 76](https://github.com/oracle/rust-oracledb/issues/76)).
+1.  Fixed bug which prevented connection pools from growing beyond one
+    connection when `min_connections` or `connection_increment` was greater
+    than one
+    ([issue 97](https://github.com/oracle/rust-oracledb/issues/97)).
+1.  Fixed bug which kept DRCP servers busy after connections were returned to
+    a client pool
+    ([issue 98](https://github.com/oracle/rust-oracledb/issues/98)).
+1.  Fixed bug that prevented correct fetching of rows containing LOBs when the
+    table is truncated, dropped and recreated or otherwise invalidated
+    ([issue 106](https://github.com/oracle/rust-oracledb/issues/106)).
+1.  Fixed bug that caused a pool to return a dead connection
+    ([issue 111](https://github.com/oracle/rust-oracledb/issues/111)).
+1.  Fixed bugs that prevented fetching CLOB and BLOB columns from REF cursors
+    as values or LOB locators
+    ([issue 113](https://github.com/oracle/rust-oracledb/issues/113)).
+1.  Updated dependencies to latest released versions.
+
+
+## rust-oracledb 26.0.0-beta.6 (November 12, 2026)
+
+1.  Compilation is now deliberately restricted to 64-bit architectures in order
+    to simplify handling of usize and u64.
+1.  Added support for binding Arrow Decimal256 arrays to NUMBER and fetching
+    NUMBER values as Decimal256 using a requested Arrow schema.
+1.  Added support for binding Arrow timestamp arrays with non-empty timezone
+    metadata as `TIMESTAMP WITH TIME ZONE`. Values are normalized to UTC; the
+    input timezone name is not retained.
+1.  Added methods
+    [Connection::query_arrow_batches()](crate::Connection::query_arrow_batches),
+    [Statement::query_arrow_batches()](crate::Statement::query_arrow_batches),
+    and [StatementBuilder::arrow_batch_size()](crate::StatementBuilder::arrow_batch_size)
+    for processing query results incrementally with Arrow
+    ([issue 52](https://github.com/oracle/rust-oracledb/issues/52)).
+1.  Added support for proxy user authentication
+    ([issue 56](https://github.com/oracle/rust-oracledb/issues/56)).
+1.  Added support for authentication with the Oracle Database 11g password
+    verifier. An error is returned for any unknown password verifiers
+    ([issue 63](https://github.com/oracle/rust-oracledb/issues/63)).
+1.  Added support for processing `ALTER SESSION SET CONTAINER` statements which
+    cause a renegotiation to take place, avoiding the ORA-24964 error
+    ([issue 82](https://github.com/oracle/rust-oracledb/issues/82)).
+1.  Added support for FLOAT(p) columns in
+    [Metadata::data_type()](crate::Metadata::data_type()).
+1.  Added [Error::db_error_code()](crate::Error::db_error_code()) as a
+    convenience when processing database errors.
+1.  Added support for seeking within LOBs.
+1.  Added debug formatting to public structures and enumerations in order to
+    ease testing and debugging.
+1.  IO errors that wrap module Error instances are now preserved instead of
+    converted to string
+    ([issue 70](https://github.com/oracle/rust-oracledb/issues/70)).
+1.  The trait `ToDbValue` used for sending parameters to the database is now
+    marked with the `Send` and `Sync` marker traits in order to facilitate use
+    across thread boundaries.
+1.  Fixed bug when the database initiates the reset instead of rust-oracledb
+    ([issue 23](https://github.com/oracle/rust-oracledb/issues/23)).
+1.  Fixed panic when establishing TCPS connections with multiple rustls crypto
+    providers enabled and no process-wide provider installed. The driver now
+    uses AWS-LC as a fallback while respecting an application-installed provider
+    ([issue 34](https://github.com/oracle/rust-oracledb/issues/34)).
+1.  Fixed bug which caused a pool to grow up to the capacity of the pool
+    without any pending requests
+    ([issue 66](https://github.com/oracle/rust-oracledb/issues/66)).
+1.  Fixed bug causing failed acquisition of a connection from a pool to consume
+    the capacity of the pool and prevent pool closure
+    ([issue 67](https://github.com/oracle/rust-oracledb/issues/67)).
+1.  Fixed bug when fetching TIMESTAMP WITH LOCAL TIME ZONE data. The database
+    time zone is now taken into account and timestamps are fetched as UTC
+    timestamps
+    ([issue 69](https://github.com/oracle/rust-oracledb/issues/69)).
+1.  Eliminated rendering of the cause in the `Error::Display` trait since it is
+    already returned by `Error::source()`
+    ([issue 76](https://github.com/oracle/rust-oracledb/issues/76)).
+1.  Fixed bug which caused
+    [Connection::set_call_timeout()](crate::Connection::set_call_timeout)
+    to apply only to socket reads. The timeout now also applies to socket
+    writes, preventing stalled sends from blocking indefinitely
+    ([issue 77](https://github.com/oracle/rust-oracledb/issues/77)).
+1.  Fixed bug in
+    [Metadata::vector_dimensions()](crate::Metadata::vector_dimensions)
+    ([issue 78](https://github.com/oracle/rust-oracledb/issues/78)).
+1.  Fixed bug when binding JSON and VECTOR data before scalar data
+    ([issue 79](https://github.com/oracle/rust-oracledb/issues/79)).
+1.  Fixed bug when a query fetching more than 8 columns and containing repeated
+    data is re-executed
+    ([issue 80](https://github.com/oracle/rust-oracledb/issues/80)).
+1.  Fixed bug when a comment precedes an alias in a tnsnames.ora file
+    ([issue 83](https://github.com/oracle/rust-oracledb/issues/83)).
+1.  Fixed bug which caused all queries to be closed when completely fetched.
+1.  Fixed bug when binding UTC timestamps.
+1.  Upgraded `arrow-array` and `arrow-schema` dependencies to version 60.1.0.
+1.  Arrow fetch schemas now include UTC timezone metadata for `TIMESTAMP WITH
+    TIME ZONE` and `TIMESTAMP WITH LOCAL TIME ZONE` columns.
+
+
+## rust-oracledb 26.0.0-beta.5 (October 28, 2026)
+
+1.  Added support for fetching BFILE LOBs.
+1.  Added support for fetching database objects and collections.
 1.  Added support for specifying the transport connect timeout and ensure it is
     actually used when establishing a connection to the database
     ([issue 35](https://github.com/oracle/rust-oracledb/issues/35)).
+1.  Added support for getting the domain and any annotations from columns that
+    support them
+    ([issue 48](https://github.com/oracle/rust-oracledb/issues/48)).
+1.  Added support for fetching CLOB, NCLOB, and LONG columns as Arrow
+    `LargeUtf8` instead of `Utf8`, and BLOB and LONG RAW as `LargeBinary`
+    instead of `Binary`.
+1.  Added `oracle.type-name` metadata to generated Arrow fields.
+1.  Added support for fetching Arrow timestamps in seconds, milliseconds,
+    microseconds, and nanoseconds as determined by Oracle column precision.
+1.  Added Arrow batch binding support for `Float16`, `FixedSizeBinary`, and
+    `Null` arrays.
+1.  Added support for [requesting the Arrow schema](#arrowrequestedschema) used
+    for query results with
+    [StatementBuilder::with_requested_schema()](crate::StatementBuilder::with_requested_schema)
+    ([issue 53](https://github.com/oracle/rust-oracledb/issues/53)).
+1.  Timestamp with time zone columns are now fetched and bound as UTC
+    timestamps
+    ([issue 8](https://github.com/oracle/rust-oracledb/issues/8)).
+1.  Fixed bug with request boundary handling
+    ([issue 32](https://github.com/oracle/rust-oracledb/issues/32)).
 1.  Fixed bug causing bind variables to be detected within DDL statements
     ([issue 33](https://github.com/oracle/rust-oracledb/issues/33)).
 1.  Fixed issue with encoding integers with trailing zeros
     ([issue 37](https://github.com/oracle/rust-oracledb/issues/37)).
+1.  Fixed bug preventing statement from being re-parsed on a second attempt
+    when errors take place on the first attempt
+    ([issue 51](https://github.com/oracle/rust-oracledb/issues/51)).
+1.  Fixed bug connecting to Oracle Database 12c
+    ([issue 55](https://github.com/oracle/rust-oracledb/issues/55)).
+1.  Fixed bug causing the type of SQL statements to be unrecognized if the SQL
+    statement starts with a single-line comment
+    ([issue 57](https://github.com/oracle/rust-oracledb/issues/57)).
+1.  Fixed bug causing piggybacks to be sent on non-data packets
+    ([issue 59](https://github.com/oracle/rust-oracledb/issues/59)).
 1.  Fixed bug that would cause the maximum SDU specified in all descriptions to
     be used instead of the one specified for each individual description.
+1.  Fixed the error `NUMBER has scale 0 but requested scale is -38`
+    when fetching zero into an Arrow Decimal128 array with a negative scale.
+1.  Fixed panics when binding out-of-range Arrow timestamps. Invalid values
+    now return the error `timestamp is outside Oracle range`.
+1.  Fixed connection failures with `unknown TTC message type` errors when the
+    database returns Application Continuity replay context or logical
+    transaction ID (LTXID) data.
 
 
 ## rust-oracledb 26.0.0-beta.4 (September 23, 2026)

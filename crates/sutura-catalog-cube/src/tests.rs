@@ -49,7 +49,10 @@ fn every_recorded_cube_is_a_model_on_the_cube_source_with_its_dimensions_as_colu
         ]
     );
     let subscriptions = &models[&ModelName::parse("fct_subscription_monthly").expect("a name")];
-    assert_eq!(subscriptions.source().as_str(), "metrics");
+    assert_eq!(
+        subscriptions.source().map(sutura_domain::model::SourceName::as_str),
+        Some("metrics")
+    );
     assert_eq!(subscriptions.table_name().as_str(), "fct_subscription_monthly");
     let columns: Vec<&str> = subscriptions.columns().map(|column| column.name().as_str()).collect();
     assert_eq!(

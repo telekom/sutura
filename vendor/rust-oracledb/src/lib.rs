@@ -32,6 +32,11 @@
 #![crate_name = "oracledb"]
 #![forbid(unsafe_code)]
 
+// deliberately restrict compilation to 64-bit architectures so that usize and
+// u64 can be freely interchanged without the need for conversion
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("This crate only supports 64-bit architectures.");
+
 #[cfg(feature = "arrow")]
 mod arrow;
 mod bind_params;
@@ -42,16 +47,17 @@ mod connection;
 mod constants;
 mod cursor;
 mod db_info;
+mod db_object;
 mod db_type;
 mod db_value;
 mod end_user_security_context;
 mod error;
 mod exec_result;
-mod external_auth;
 mod json;
 mod lob;
 mod messages;
 mod metadata;
+mod nne;
 mod ora_type;
 mod ora_version;
 mod packet;
@@ -60,6 +66,7 @@ mod pool;
 mod read_buffer;
 mod response;
 mod row;
+mod row_sink;
 mod rowid;
 mod secret_value;
 mod statement;
@@ -67,15 +74,21 @@ mod test_config;
 mod transport;
 mod utils;
 mod vector;
+mod wire_value;
 mod write_buffer;
 
 // public structs
 #[cfg(feature = "arrow")]
-pub use crate::arrow::ArrowBatches;
+pub use crate::arrow::ArrowBatchReader;
 pub use crate::config::Config;
 pub use crate::config::PoolConfig;
 pub use crate::connection::Connection;
 pub use crate::cursor::Cursor;
+pub use crate::db_object::AssociativeArray;
+pub use crate::db_object::DbObject;
+pub use crate::db_object::DbObjectType;
+pub use crate::db_object::NestedTable;
+pub use crate::db_object::Varray;
 pub use crate::db_type::DbType;
 pub use crate::end_user_security_context::EndUserSecurityContext;
 pub use crate::end_user_security_context::EndUserSecurityContextBuilder;
@@ -96,7 +109,6 @@ pub use crate::vector::SparseVector;
 pub use crate::bind_params::BindParameters;
 pub use crate::end_user_security_context::EndUserIdentity;
 pub use crate::error::ErrorKind;
-pub use crate::external_auth::ExternalAuth;
 pub use crate::json::JsonValue;
 pub use crate::vector::Vector;
 pub use crate::vector::VectorData;
@@ -314,6 +326,7 @@ pub mod guide {
     #![doc = include_str!("../doc/table_of_contents.md")]
     #![doc = include_str!("../doc/introduction.md")]
     #![doc = include_str!("../doc/connection_handling.md")]
+    #![doc = include_str!("../doc/authentication_methods.md")]
     #![doc = include_str!("../doc/sql_execution.md")]
     #![doc = include_str!("../doc/plsql_execution.md")]
     #![doc = include_str!("../doc/bind.md")]
@@ -324,6 +337,7 @@ pub mod guide {
     #![doc = include_str!("../doc/json_data_type.md")]
     #![doc = include_str!("../doc/interval_data_type.md")]
     #![doc = include_str!("../doc/vector_data_type.md")]
+    #![doc = include_str!("../doc/objects.md")]
     #![doc = include_str!("../doc/arrow.md")]
     #![doc = include_str!("../doc/ha.md")]
     #![doc = include_str!("../doc/globalization.md")]

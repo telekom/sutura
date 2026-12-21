@@ -1,0 +1,9 @@
+---
+source: crates/sutura-app/tests/golden/catalog_search.rs
+expression: names.join("\n")
+---
+dim_customer
+dim_product
+dim_region
+fct_subscription_monthly
+fct_usage_daily

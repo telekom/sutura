@@ -73,7 +73,7 @@ pub(crate) const TASKS: &[Task] = &[
     },
     Task {
         // The jscpd copy/paste gate (issue #474). `Reads::Code`, so a `docs/*.md`-only diff
-        // stays excluded from the docs.yml skip. See the module header for why it FAILS CLOSED
+        // cannot change what it reads. See the module header for why it FAILS CLOSED
         // when `jscpd` is absent - locally and in the nix sandbox - and for the allowlist
         // contract.
         name: "check-jscpd",

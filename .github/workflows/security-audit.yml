@@ -5,9 +5,8 @@
 # already have. Without a schedule, a CVE published today stays invisible until somebody
 # happens to touch `Cargo.lock`, which on a stable dependency set can be months.
 #
-# So: the same check, on two triggers with different jobs to do.
-#   - dependency change -> did this change bring in something known-bad?
-#   - weekly            -> did the world change under a lock we did not touch?
+# So the workflow has two responsibilities. Pull requests scan the npm lock, while pushes and the
+# weekly run also execute cargo-deny against the Rust dependency graph.
 #
 # THIRD-PARTY ACTIONS: none, as everywhere else here.
 name: security-audit
@@ -62,7 +61,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           # The flag that makes nix honour settings from flake.nix itself is deliberately
           # absent: with it, a pull request could add a substituter and a trusted key and have
@@ -75,6 +74,7 @@ jobs:
       # The flake app supplies the PINNED cargo, so the audit reads the same dependency graph
       # the build does rather than whatever cargo the runner ships.
       - name: cargo-deny
+        if: github.event_name != 'pull_request'
         run: nix run .#deny
 
       # The one npm graph in the tree, the meetup deck's. osv-scanner reads `package-lock.json`

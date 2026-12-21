@@ -1,59 +1,7 @@
 #![forbid(unsafe_code)]
-//! The deployment a user actually gets: a settings file, a catalog directory, a listener, a bearer
-//! token, one question, rows.
-//!
-//! **This is the only place in the repository where anything asks the SERVED deployment a
-//! question.** `github.com/telekom/sutura#117` is the measurement that says why it had to exist:
-//! `sutura-serve`'s twenty-one named tests (now `sutura serve`'s, folded in by
-//! `github.com/telekom/sutura#685` step 2) are all startup refusals, `sutura_http::harness`
-//! exercises the router in-crate over a fake service, and `crates/sutura-cli/tests/example.rs` runs
-//! the example through a different command with a different composition and no HTTP at all. So
-//! every invariant that lives only on the composed path - the bearer gate, route governance, the
-//! generated document as SERVED, the refusal statuses out of a real transport - had no end-to-end
-//! evidence on any command in any tier.
-//!
-//! # It spawns the binary, and that is not a shortcut
-//!
-//! `sutura-cli` is `[[bin]]` and nothing else: there is no library target, so an integration test
-//! cannot call `serve::run` and a test that assembled its own router would be proving the router
-//! rather than the composition. `CARGO_BIN_EXE_sutura` is the binary cargo just built from this
-//! crate's own `main.rs`, invoked with `serve` as its first argument, so what is under test is the
-//! REAL composition root - the same environment reading, the same layered settings, the same
-//! catalog load, the same anchor re-execution, the same `ServiceState`, the same router, the same
-//! listener - reached the only way a deployment reaches it.
-//!
-//! # Why it can be a gate rather than a `nix run` app
-//!
-//! A files-backed source needs no network and no credential, so unlike the removed `BigQuery`
-//! acceptance leg this runs inside `checks.nextest` - which is what makes it a real gate. The port comes from the
-//! kernel (`server.port: 0`, read back off the socket and printed by `sutura_http::server::serve`),
-//! because two checks share one sandbox and a fixed port is how that becomes a flake.
-//!
-//! # What the harness reads, and why the log is the channel
-//!
-//! `telemetry.format: bunyan` is written into the settings so the service's own log is one JSON
-//! object per line, and the harness waits for the `listening` event and takes the address off its
-//! `bound` field. Not a guess and not a scan for a free port: the kernel chose it, the process
-//! reported it, and the two cannot disagree. The same stream is what the ordering assertion in
-//! `the_liveness_probe_answers_only_once_the_catalog_has_loaded` reads.
-//!
-//! # `unix` only
-//!
-//! Stopping the process is `SIGTERM`, because that is the shutdown path a deployment takes and the
-//! one `sutura_runtime::shutdown` installs a handler for. `unsafe_code` is `forbid` in this
-//! workspace, so `libc::kill` is not available to a test, and `Child::kill` is `SIGKILL` - which
-//! proves the process can be destroyed rather than that it drains. So the signal is sent through
-//! `/bin/sh`, whose `kill` is a shell builtin present in every sandbox this suite runs in, and the
-//! whole module is `cfg(unix)`.
+//! The composed deployment over HTTP. See `served/README.md` for the harness rationale.
 
-// `cfg(test)` for the reason `crates/sutura-cli/tests/example.rs` gives: clippy honours
-// `allow-expect-in-tests` only inside a `#[cfg(test)]` item, and without it every `expect` in this
-// file and in `served/harness.rs` is a lint error.
-// `cfg(unix)` and `cfg(test)` as TWO attributes rather than `cfg(all(test, unix))`, which is not a
-// style choice: clippy looks for a literal `#[cfg(test)]` on an ancestor module to decide whether
-// `allow-expect-in-tests` applies and whether `tests_outside_test_module` fires, and it does not
-// see through an `all(..)`. Written the other way this module was thirty-five lint errors.
-//
+// Separate `cfg(test)` and `cfg(unix)` attributes are required by the test lints.
 // The harness carries the same two attributes for the same two reasons - a `#[cfg(test)]` on the
 // declaration is what puts a literal one on `harness`'s own ancestor chain - and it is declared here
 // at the top level rather than inside `mod tests` because a `#[path]` inside an inline module
@@ -70,22 +18,36 @@ mod harness;
 #[path = "common/mod.rs"]
 mod common;
 
-// Split out of `mod tests` below by `cargo xtask max-lines`'s 1000-line cap - the one `#[ignore]`d
-// cell that needs a real Keycloak tier, a sibling module for the same reason `harness` is one: see
-// its own header for why a `#[path]` module lives here and not nested inside `tests`.
+// The one `#[ignore]`d cell needing a real Keycloak tier, split out of `mod tests` below by the
+// 1000-line cap; a sibling module for the `#[path]` reason `harness` gives.
 #[cfg(unix)]
 #[cfg(test)]
 #[path = "served/keycloak_test.rs"]
 mod keycloak_test;
-// `catalog.kind: datahub`, served: its own file rather than a case here, behind its own feature -
-// see `served/datahub.rs`'s module header. `#[cfg(test)]` for the same `allow-expect-in-tests`
-// reason `harness` above carries one; `#[cfg(feature = "datahub")]` is on the DECLARATION so a build
-// without the feature does not even parse a file that names a crate it did not link.
+// `catalog.kind: datahub`, served - see `served/datahub.rs`'s module header. The feature is on the
+// DECLARATION so a build without it does not even parse a file naming a crate it did not link.
 #[cfg(unix)]
 #[cfg(test)]
 #[cfg(feature = "datahub")]
 #[path = "served/datahub.rs"]
 mod datahub;
+
+// `github.com/telekom/sutura#2147` item 6: a `Mixed` deployment with one zero-model `datahub`
+// catalog beside a healthy `markdown` one, served for real.
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[path = "served/mixed_datahub_degraded.rs"]
+mod mixed_datahub_degraded;
+
+// `GET /catalog/status` and `/catalog/status/detail`'s two-capability split, served for real -
+// see `served/catalog_status.rs`'s module header. `datahub`, not a new feature, for the same
+// reason as above: only `sutura-catalog-datahub` can genuinely drop an element today.
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[path = "served/catalog_status.rs"]
+mod catalog_status;
 
 // `examples/metrics-layer` against the compose `cube` profile, `#[ignore]`d behind
 // `just cube-acceptance` - see `served/metrics_layer.rs`'s module header.
@@ -96,9 +58,7 @@ mod datahub;
 #[path = "served/metrics_layer.rs"]
 mod metrics_layer;
 
-// `catalog.kind: okf`, served: `#970`'s served-binary "boots and lists" cell - see
-// `served/okf.rs`'s module header. `#[cfg(test)]` for the same `allow-expect-in-tests` reason
-// `datahub` above carries one.
+// `catalog.kind: okf`, served: `#970`'s "boots and lists" cell - see `served/okf.rs`'s header.
 #[cfg(unix)]
 #[cfg(test)]
 #[path = "served/okf.rs"]
@@ -117,6 +77,10 @@ mod openmetadata;
 #[cfg(test)]
 #[path = "served/datacontract.rs"]
 mod datacontract;
+
+#[cfg(all(unix, test, feature = "entropy", feature = "duckdb"))]
+#[path = "served/entropy.rs"]
+mod entropy;
 // `catalog.kind: rdbms`, served (#970) - see `served/rdbms.rs`'s module header. `postgres` for the
 // tier fixture, `rdbms` so a build without the reader parses nothing naming it.
 #[cfg(unix)]
@@ -125,6 +89,18 @@ mod datacontract;
 #[cfg(feature = "rdbms")]
 #[path = "served/rdbms.rs"]
 mod rdbms;
+
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(all(feature = "oracle", feature = "rdbms"))]
+#[path = "served/oracle_native.rs"]
+mod oracle_native;
+
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(all(feature = "oracle", feature = "rdbms", feature = "sql"))]
+#[path = "served/native_oracle_dictionary.rs"]
+mod native_oracle_dictionary;
 
 // The agent-surface cells (`/mcp` hidden behind leg 1, the boot refusal, two callers), split out
 // for the same `max-lines` reason; the default build has no `/mcp` at all, so the feature is its own attribute.
@@ -135,8 +111,7 @@ mod agent;
 
 // The composed binary's own `bigquery` startup, which only a SPAWNED child can hold: the boot
 // probe reads an environment variable, and `std::env::set_var` is `unsafe` on edition 2024 while
-// `unsafe_code` is `forbid` here - so an in-process cell cannot set one. `#[cfg(unix)]` and
-// `#[cfg(feature = "bigquery")]` for the reasons the modules around this one give.
+// `unsafe_code` is `forbid` here - so an in-process cell cannot set one.
 #[cfg(unix)]
 #[cfg(test)]
 #[cfg(feature = "bigquery")]
@@ -198,6 +173,13 @@ mod corpus;
 #[path = "served/two_kind.rs"]
 mod two_kind;
 
+// A leg sent to a second node over TLS and Flight (`telekom/sutura#137`) - see its own header.
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(all(feature = "node", feature = "flight", feature = "tls"))]
+#[path = "served/two_node.rs"]
+mod two_node;
+
 // A source password sent for real and held out of every reply and log line (#1293).
 #[cfg(unix)]
 #[cfg(test)]
@@ -218,6 +200,19 @@ mod bound_value;
 #[path = "served/no_echo.rs"]
 mod no_echo;
 
+// A split PostgreSQL lookup leg granted to reading workers, across spawned nodes (#828).
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(all(feature = "postgres", feature = "distributed"))]
+#[path = "served/split_grant.rs"]
+mod split_grant;
+
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg(all(feature = "oracle", feature = "distributed"))]
+#[path = "served/oracle_split.rs"]
+mod oracle_split;
+
 #[cfg(unix)]
 #[cfg(test)]
 mod tests {
@@ -237,7 +232,7 @@ mod tests {
     use crate::harness::reading::Reading;
     use crate::harness::{
         LOCAL_SOURCE, LOOKUP_SOURCE, RECORD, RESOURCE, TOKEN, VERSION, accepted_by, an_issuer, example_root, position, question,
-        recurring_revenue_by_region, recurring_revenue_june, refused_to_start, settings, settings_declaring_inbound,
+        recurring_revenue_by_region, recurring_revenue_june, refused_to_start, settings_declaring_inbound,
         settings_spanning_two_sources, start, start_configured, v1, written,
     };
     #[cfg(feature = "postgres")]
@@ -495,8 +490,8 @@ mod tests {
         let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/raw-sql/README.md"))
             .expect("examples/raw-sql/README.md is readable");
         assert!(
-            readme.contains("tools:\n  run_sql:\n    enabled: true"),
-            "the README no longer shows the settings key that turns the tool on"
+            readme.contains("tools:\n  run_sql:\n    enabled: true\n    sources: [\"local\"]"),
+            "the README no longer shows the settings keys that turn the tool on over its source"
         );
         assert!(
             readme.contains("select segment, count(*) as customers from dim_customer group by segment order by segment"),
@@ -764,6 +759,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "duckdb")]
     fn the_served_document_names_every_governed_route() {
         // The generated document as SERVED. `sutura_http::openapi`'s own tests read `document()`
         // in-process, which proves the generator; this reads the bytes a caller gets from the
@@ -774,11 +770,9 @@ mod tests {
         // governed and MISSING from the document fails here rather than at whoever generated a
         // client from it.
         //
-        // `tools.run_sql.enabled: true`: `#666`'s review, finding 2 - an off deployment does not
-        // document `/sql/run` at all (the same absence `tools/list` gives it), so `governed()`'s
-        // static table and the served document can only agree here with the switch on.
-        let with_run_sql = format!("{}tools:\n  run_sql:\n    enabled: true\n", settings(&example_root()));
-        let served = start_configured("document", &with_run_sql);
+        // The raw tool on, over a `duckdb` source: `#666`'s review, finding 2 - an off deployment does
+        // not document `/sql/run`, so `governed()` and the served document agree only with it on.
+        let served = start_configured("document", &crate::harness::raw_sql_settings("document"));
         let reply = served.get(sutura_http::constants::OPENAPI_JSON_PATH, Some(TOKEN));
         assert_eq!(reply.status, 200, "{}", reply.body);
         let document = reply.json();
@@ -997,3 +991,8 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(unix, feature = "duckdb", feature = "sql"))]
+#[cfg(test)]
+#[path = "served/type_warnings.rs"]
+mod type_warnings;

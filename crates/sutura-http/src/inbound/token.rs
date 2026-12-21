@@ -34,7 +34,12 @@
 //! resource identifier, out of the configuration, and `aud` is in `required_spec_claims` - so a token
 //! with *no* audience is refused rather than accepted for want of a claim to compare. That is the
 //! security decision in the record: a client's resource indicator is welcome and is an optimisation,
-//! and this check is ours, unconditional, and not skippable when the indicator is absent.
+//! and this check is ours and not skippable when the indicator is absent. The one declared exception
+//! is a gateway that binds the provider by request path instead of an `aud` claim -
+//! `security.inbound.transit_request_path_prefix` - where there is no audience to check and
+//! [`TokenValidator::bound_by_request_path`] checks a `requestPath` claim against the configured
+//! prefix instead, with the same unconditional character: no path configured there is skippable
+//! either.
 //!
 //! # What is not `deny_unknown_fields`, and why that is right exactly here
 //!
@@ -47,7 +52,7 @@
 //!
 //! # Where the caller's own text is bounded
 //!
-//! Before anything expensive: [`MAX_TOKEN_BYTES`] caps what is even looked at, and `SubjectId` and
+//! Before anything expensive: the declared token byte bound caps what is looked at, and `SubjectId` and
 //! `Actor` are parsed by `sutura_domain::identity`, which bounds their length and refuses a control
 //! character or an invisible one - because those values are written into an audit record that is one
 //! line per call.
@@ -56,8 +61,8 @@ use core::time::Duration;
 
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use sutura_config::{
-    ClaimName, ClientId, ExtraScopeClaims, ProofLifetime, RequiredTokenType, SigningAlgorithm, TokenAudience, TokenRequirement,
-    TokenType,
+    ClaimName, ClientId, ExtraScopeClaims, ProofLifetime, RequestPathPrefix, RequiredTokenType, SigningAlgorithm, TokenAudience,
+    TokenRequirement, TokenType,
 };
 use sutura_domain::identity::{
     Actor, ActorChain, ClientClaim, ClientClaims, InvalidPrincipalId, PrincipalChain, Subject, VerifiedAddress,
@@ -67,13 +72,9 @@ use crate::inbound::caller::{Groups, InvalidGroup, InvalidScope, Scopes, Verifie
 use crate::inbound::keys::{KeyId, NotAKeyId};
 use crate::inbound::replay::{AssertionId, CAPACITY, MAX_ASSERTION_ID_BYTES, NotAdmitted, SeenAssertions};
 
-/// The largest token this surface will look at.
-///
-/// **Bounded before the signature is checked, because everything before that point is work done on
-/// behalf of an unauthenticated caller.** Eight kibibytes is generous for an access token carrying
-/// groups and an actor chain, and far below the header limit the HTTP implementation would otherwise
-/// be the only bound at. An unbounded input is a denial-of-service primitive whatever else it is.
-pub const MAX_TOKEN_BYTES: usize = 8192;
+/// The default token byte bound, retained for the fuzz harness's input limit.
+/// The declaration's parsed `MaxTokenBytes` owns the served limit and fixed ceiling.
+pub const MAX_TOKEN_BYTES: usize = sutura_config::inbound::MaxTokenBytes::DEFAULT.bytes();
 
 /// How much clock skew is tolerated on `exp` and `nbf`, in seconds.
 ///
@@ -103,6 +104,10 @@ const MAX_ACTORS: usize = 8;
 /// and an error is not a place for credential material.
 #[derive(Debug, thiserror::Error)]
 pub enum TokenRejected {
+    #[error("Google access-token verification is temporarily unavailable")]
+    GoogleUnavailable,
+    #[error("the Google access token does not meet this verifier's policy")]
+    GoogleRejected,
     /// No token where this deployment reads one.
     ///
     /// Its own variant rather than folded into a malformed token, because the two mean different
@@ -123,8 +128,8 @@ pub enum TokenRejected {
     /// Reading either line is choosing which caller to believe, so none is read.
     #[error("more than one {location} line was presented, so none of them is read")]
     Repeated { location: String },
-    #[error("the presented token is longer than {limit} bytes")]
-    TooLong { limit: usize },
+    #[error("token is {found} bytes; security.inbound.max_token_bytes is {limit}")]
+    TooLong { found: usize, limit: usize },
     /// The header is not a JWT header, or names no key.
     #[error("the presented token does not carry a readable header")]
     UnreadableHeader {
@@ -234,6 +239,51 @@ pub enum TokenRejected {
     /// nothing is wrong with the caller's assertion, and none is admitted unrecorded.
     #[error("this process holds as many unexpired assertions as it can, and admits no new one until some expire")]
     SeenStoreFull,
+    /// A multi-verifier deployment received a token whose `iss` claim matches no configured verifier.
+    ///
+    /// **A deliberate `401 invalid_token`, not a `501`.** An unknown issuer is not an error this
+    /// deployment cannot handle - it is a caller presenting a token nobody here will verify. The
+    /// same error a wrong-audience or wrong-signature token produces, so a caller cannot learn from
+    /// the response which verifiers are configured and which are not.
+    #[error("the token's issuer is not one this deployment accepts")]
+    UnknownIssuer,
+    /// A multi-verifier deployment with verifiers in different header locations received tokens in
+    /// more than one of those locations simultaneously.
+    ///
+    /// **Refused rather than arbitrarily selected.** Each configured location carries exactly one
+    /// verifier, and a request presenting credentials in two of them is a request this gate cannot
+    /// decide: choosing either would silently ignore the other. The same `401` a wrong credential
+    /// produces; a caller does not learn which locations are configured.
+    #[error("tokens were presented in more than one configured header location")]
+    AmbiguousProof,
+    /// A `direct` verifier paired with `requires_gateway` - `github.com/telekom/sutura#2089` - and the
+    /// gateway's own assertion was absent from, or did not verify in, `Authorization`.
+    ///
+    /// **The one explicit exception to [`Self::AmbiguousProof`], never a general loosening of it.**
+    /// This deployment still refuses a caller token and a gateway assertion arriving in the same
+    /// header, or two unrelated verifiers' tokens arriving together; this variant exists only because
+    /// one verifier now deliberately reads two headers for one request. The cause is boxed so the log
+    /// keeps the chain, and the response follows it through [`Self::decisive`]: an outage of this
+    /// process or an oversize assertion answers as it would on its own, and whether the assertion was
+    /// missing, wrong-issuer, expired or forged is the same `401`.
+    #[error("the required gateway assertion was absent or did not verify")]
+    GatewayAssertionRequired(#[source] Box<Self>),
+    /// Configured with the request-path alternative to `transit_audience`, a proof with no
+    /// `requestPath` claim.
+    #[error("the presented proof carries no `requestPath`, and this deployment binds the proof to a provider by it")]
+    NoRequestPath,
+    /// Configured with the request-path alternative to `transit_audience`, a proof whose
+    /// `requestPath` does not start with the configured prefix. The value is never rendered.
+    #[error("the `requestPath` in the presented proof does not start with this provider's configured prefix")]
+    RequestPathNotBound,
+    /// An `aud` claim where this mode never compares one - refused rather than ignored, since
+    /// admitting it would be a second, unchecked binding.
+    #[error("the presented proof carries an `aud` claim, and this deployment binds the proof by `requestPath` instead")]
+    AudiencePresentInRequestPathMode,
+    /// A `requestPath` this deployment will not compare at all: a dot segment, a doubled `/`, a
+    /// backslash, a percent sign, a `?` or `#`, or a non-ASCII byte. Never rendered.
+    #[error("the `requestPath` in the presented proof is not in the plain shape this deployment compares")]
+    RequestPathNotPlain,
 }
 
 /// Why a presented token did not verify, when it did not.
@@ -361,6 +411,14 @@ struct Claims {
     /// deeper than `serde_json`'s recursion limit, which refuses the whole document, as for `scp`.
     #[serde(default)]
     jti: Option<serde_json::Value>,
+    /// The route a gateway dispatched on, read only where `security.inbound` configures the
+    /// request-path alternative to `transit_audience` - see [`TokenValidator::bound_by_request_path`].
+    #[serde(default, rename = "requestPath")]
+    request_path: Option<String>,
+    /// Read only to refuse it in request-path mode - see [`TokenValidator::bound_by_request_path`].
+    /// A `Value`, so an audience of any JSON shape is still seen as present.
+    #[serde(default)]
+    aud: Option<serde_json::Value>,
 }
 
 /// One deployment's whole token check, built once at startup.
@@ -370,8 +428,15 @@ struct Claims {
 /// differently, and every field on it is a control.
 #[derive(Debug)]
 pub struct TokenValidator {
+    verifier: sutura_domain::identity::AdmittingVerifier,
+    max_token_bytes: sutura_config::inbound::MaxTokenBytes,
     validation: Validation,
-    audience: TokenAudience,
+    /// `None` only where `request_path_prefix` is `Some` - see
+    /// `sutura_config::TokenRequirement::audience`.
+    audience: Option<TokenAudience>,
+    /// `requestPath` must lie under this (`RequestPathPrefix::matches`). `Some` only where `audience` is `None` - the
+    /// alternative to `transit_audience` for a gateway that binds the provider by request path.
+    request_path_prefix: Option<RequestPathPrefix>,
     /// What a token with no `scope` claim is granted. See `sutura_config::GrantedScopes`.
     grant: Option<Scopes>,
     extra_scope_claims: ExtraScopeClaims,
@@ -387,35 +452,107 @@ pub struct TokenValidator {
     address_claim: Option<ClaimName>,
 }
 
+impl TokenRejected {
+    /// The refusal the response is decided by: the boxed cause of a missing or failing gateway
+    /// assertion, once, and any other refusal itself.
+    pub(crate) fn decisive(&self) -> &Self {
+        match *self {
+            Self::GatewayAssertionRequired(ref cause) => cause,
+            _ => self,
+        }
+    }
+}
+
+const fn check_size(token: &str, limit: usize) -> Result<(), TokenRejected> {
+    if token.len() > limit {
+        return Err(TokenRejected::TooLong {
+            found: token.len(),
+            limit,
+        });
+    }
+    Ok(())
+}
+
+/// Whether a presented `requestPath` is plain enough to compare: no dot segment, no doubled `/`,
+/// no `\`, `%`, `?` or `#`, and no non-ASCII byte - `starts_with` is not safe against anything
+/// a gateway might still normalise differently first.
+fn request_path_is_plain(path: &str) -> bool {
+    if !path.is_ascii() || path.contains("//") || path.contains(['%', '\\', '?', '#']) {
+        return false;
+    }
+    path.split('/').all(|segment| segment != "." && segment != "..")
+}
+
 impl TokenValidator {
+    /// Bounds unverified input before decoding its header or reading its key.
+    pub(crate) const fn check_size(&self, token: &str) -> Result<(), TokenRejected> {
+        check_size(token, self.max_token_bytes.bytes())
+    }
+
+    pub(crate) const fn max_token_bytes(&self) -> usize {
+        self.max_token_bytes.bytes()
+    }
+
     /// Builds the validation from a declaration `sutura-config` already accepted or refused.
     ///
     /// Every line here is a control, so each one says what it is for. What is **not** here is equally
-    /// the point: no `insecure_disable_signature_validation`, no `validate_aud = false`, and no path
-    /// that reads the algorithm out of the token in order to pick one.
+    /// the point: no `insecure_disable_signature_validation`, and no path that reads the algorithm out
+    /// of the token in order to pick one. `validate_aud` is turned off only where
+    /// `request_path_prefix` binds the proof instead - the gateway's assertion carries no `aud` at
+    /// all there, and the `requestPath` check below is what decides the provider.
     #[must_use]
     pub fn new(requirement: &TokenRequirement<'_>) -> Self {
+        Self::named(sutura_domain::identity::VerifierId::primary(), requirement)
+    }
+
+    /// Binds successful verification to the stable configured identity provider.
+    #[must_use]
+    pub fn named(id: sutura_domain::identity::VerifierId, requirement: &TokenRequirement<'_>) -> Self {
         let algorithms = requirement.algorithms();
         // `Validation::new` seeds `algorithms` with the one it is given; the assignment below replaces
         // the whole list, so the seed cannot survive as an extra permitted algorithm.
         let mut validation = Validation::new(map_algorithm(algorithms.first()));
         validation.algorithms = algorithms.iter().map(map_algorithm).collect();
-        // The audience check. One value - ours - whatever the client asked its issuer for.
-        validation.set_audience(&[requirement.audience().as_str()]);
+        // The audience check. One value - ours - whatever the client asked its issuer for. `None`
+        // only where `request_path_prefix` binds the proof to a provider instead - see
+        // `sutura_config::TokenRequirement::audience` - and there `aud` is dropped from
+        // `required_spec_claims` below, because the gateway's assertion carries none at all.
+        if let Some(audience) = requirement.audience() {
+            validation.set_audience(&[audience.as_str()]);
+        } else {
+            // No `aud` to compare: without this, the library's default `validate_aud = true` refuses
+            // every token here, because it has nothing to compare against an audience that is never
+            // set. The `requestPath` check is the actual binding to the provider in this mode.
+            validation.validate_aud = false;
+        }
         validation.set_issuer(&[requirement.issuer().as_str()]);
-        // `exp` and `aud` and `iss` and `sub` all REQUIRED. The library's default set is `{"exp"}`
-        // alone, and the difference is not academic: `validate_aud` only compares an audience that is
-        // there, so without `aud` here a token carrying none would pass the audience check by having
-        // nothing to check. `sub` is required because a verified caller with no subject is not a
-        // caller.
-        validation.set_required_spec_claims(&["exp", "aud", "iss", "sub"]);
+        // `exp` and `iss` and `sub` all REQUIRED, and `aud` too except for the one declared shape
+        // with no `aud` to require. The library's default set is `{"exp"}` alone, and the difference
+        // is not academic: `validate_aud` only compares an audience that is there, so without `aud`
+        // here a token carrying none would pass the audience check by having nothing to check. `sub`
+        // is required because a verified caller with no subject is not a caller.
+        let mut required_spec_claims = vec!["exp", "iss", "sub"];
+        if requirement.audience().is_some() {
+            required_spec_claims.push("aud");
+        }
+        validation.set_required_spec_claims(&required_spec_claims);
         validation.validate_exp = true;
         // Off by default in the library, and a token that is not valid yet is not valid.
         validation.validate_nbf = true;
         validation.leeway = LEEWAY_SECONDS;
         Self {
+            verifier: sutura_domain::identity::AdmittingVerifier::of(
+                id,
+                String::from(requirement.issuer().as_str()),
+                // Carried from the `InboundIdentity` variant, not inferred from `location()`: a
+                // custom header alone doesn't say which mode this is, since `direct` paired with
+                // `requires_gateway` (`#2089`) and `behind-gateway` both read a token from one.
+                requirement.mode(),
+            ),
+            max_token_bytes: requirement.max_token_bytes(),
             validation,
-            audience: requirement.audience().clone(),
+            audience: requirement.audience().cloned(),
+            request_path_prefix: requirement.request_path_prefix().cloned(),
             grant: requirement.grant().map(Scopes::declared),
             extra_scope_claims: requirement.extra_scope_claims(),
             token_type: requirement.token_type().clone(),
@@ -435,13 +572,10 @@ impl TokenValidator {
     /// why the only thing taken out of it is an identifier that gets bounded, parsed and used as a map
     /// key. The algorithm in that header is read by nothing here.
     ///
-    /// An associated function rather than a method, and that is the same point stated by the signature:
-    /// nothing configured applies yet. There is no `&self` because there is nothing on the validator
-    /// this step is allowed to consult.
+    /// This associated function enforces the hard byte ceiling without consulting a validator.
+    /// The served gate applies the configured byte bound before calling it.
     pub fn key_id(token: &str) -> Result<KeyId, TokenRejected> {
-        if token.len() > MAX_TOKEN_BYTES {
-            return Err(TokenRejected::TooLong { limit: MAX_TOKEN_BYTES });
-        }
+        check_size(token, sutura_config::inbound::MaxTokenBytes::CEILING)?;
         let header = jsonwebtoken::decode_header(token).map_err(|cause| TokenRejected::UnreadableHeader { cause })?;
         let named = header.kid.ok_or(TokenRejected::NoKeyId)?;
         KeyId::parse(named).map_err(|cause| TokenRejected::UnusableKeyId { cause })
@@ -455,6 +589,7 @@ impl TokenValidator {
     /// class check, the actor-nesting bound and the lifetime ceiling all live here and not in
     /// [`Self::key_id`].
     pub fn verify(&self, token: &str, key: &DecodingKey) -> Result<VerifiedCaller, TokenRejected> {
+        self.check_size(token)?;
         let decoded =
             jsonwebtoken::decode::<Claims>(token, key, &self.validation).map_err(|cause: jsonwebtoken::errors::Error| {
                 if matches!(cause.kind(), jsonwebtoken::errors::ErrorKind::Json(_)) {
@@ -469,6 +604,7 @@ impl TokenValidator {
         // signature, an issuer and an audience do not distinguish an access token from an ID token.
         self.of_the_right_class(decoded.header.typ.as_deref())?;
         let claims = decoded.claims;
+        self.bound_by_request_path(&claims)?;
         let address = self.address_claim.as_ref().map_or_else(
             || address_of(&claims),
             |claim| crate::inbound::address::declared_address(token, claim),
@@ -478,7 +614,8 @@ impl TokenValidator {
         // The single construction of a verified subject: both the masked id a record renders and the
         // full impersonation-map key come from one parse of the same verified `sub`, so they cannot
         // disagree about who was verified.
-        let subject = Subject::verified(&claims.sub).map_err(|cause| TokenRejected::UnusableSubject { cause })?;
+        let subject = Subject::verified_by(self.verifier.id().clone(), &claims.sub)
+            .map_err(|cause| TokenRejected::UnusableSubject { cause })?;
         let mut chain = PrincipalChain::of(subject);
         if let Some(ref actor) = claims.act {
             chain = chain.acting(chain_from(actor)?);
@@ -502,6 +639,7 @@ impl TokenValidator {
             sutura_domain::identity::Secret::new(token),
             u64::try_from(claims.exp).unwrap_or(0),
             client,
+            self.verifier.clone(),
         )
         .addressed(address);
         // LAST, so an assertion any check above refuses never takes a place in the store.
@@ -570,7 +708,7 @@ impl TokenValidator {
             .and_then(serde_json::Value::as_str)
             .and_then(|raw| ClientId::parse("azp", raw).ok())
             .ok_or(TokenRejected::ClientNotNamed)?;
-        match self.audience.as_client_id() {
+        match self.audience.as_ref().and_then(TokenAudience::as_client_id) {
             Some(api) if client.is(api) => Err(TokenRejected::ClientIsTheApi),
             _ => Ok(()),
         }
@@ -601,6 +739,29 @@ impl TokenValidator {
             required: String::from(self.token_type.as_str()),
             presented,
         })
+    }
+
+    /// Binds the proof to this provider by `requestPath`, where that replaces `transit_audience`.
+    ///
+    /// `Ok` immediately where no prefix is configured. Otherwise: an `aud` claim is refused outright
+    /// (fail-closed), a `requestPath` is required, must be [`request_path_is_plain`], and must
+    /// [`RequestPathPrefix::matches`] the configured prefix. The claim value is never rendered.
+    fn bound_by_request_path(&self, claims: &Claims) -> Result<(), TokenRejected> {
+        let Some(ref prefix) = self.request_path_prefix else {
+            return Ok(());
+        };
+        if claims.aud.is_some() {
+            return Err(TokenRejected::AudiencePresentInRequestPathMode);
+        }
+        let path = claims.request_path.as_deref().ok_or(TokenRejected::NoRequestPath)?;
+        if !request_path_is_plain(path) {
+            return Err(TokenRejected::RequestPathNotPlain);
+        }
+        if prefix.matches(path) {
+            Ok(())
+        } else {
+            Err(TokenRejected::RequestPathNotBound)
+        }
     }
 
     /// Is the token's declared lifetime one this deployment will call short-lived?
@@ -643,10 +804,12 @@ impl TokenValidator {
     }
 
     /// The audience this validator requires, for a challenge and for a log line.
+    ///
+    /// `None` only where this deployment binds the proof by `requestPath` instead.
     #[inline]
     #[must_use]
-    pub const fn audience(&self) -> &TokenAudience {
-        &self.audience
+    pub const fn audience(&self) -> Option<&TokenAudience> {
+        self.audience.as_ref()
     }
 
     /// The leeway in effect, so a test asserts the value rather than the constant.
@@ -784,74 +947,9 @@ fn actor_of(raw: &str) -> Result<Actor, TokenRejected> {
 }
 
 #[cfg(test)]
-mod tests {
-    use sutura_config::ProofLifetime;
-
-    use super::{NotVerified, TokenRejected, TokenValidator};
-
-    #[test]
-    fn an_assertion_past_its_window_is_refused_as_expired_under_single_use() {
-        let settings = crate::testing::settings_with(
-            "security:\n  inbound:\n    mode: \"behind-gateway\"\n    transit_header: \"x-transit-proof\"\n    \
-             transit_issuer: \"https://issuer.example.com\"\n    transit_audience: \"https://sutura.example.com\"\n    \
-             key_set_file: \"/unread.json\"\n    algorithms: [\"ES256\"]\n    transit_token_type: \"at+jwt\"\n    \
-             transit_single_use: true\n",
-        );
-        let validator = TokenValidator::new(&crate::testing::declared_inbound(&settings).requirement());
-        let refused = validator.admitted_once(Some(&serde_json::json!("a")), 0);
-        assert!(
-            matches!(
-                refused,
-                Err(TokenRejected::NotVerified(NotVerified::Crypto { ref cause }))
-                    if *cause.kind() == jsonwebtoken::errors::ErrorKind::ExpiredSignature
-            ),
-            "{refused:?}"
-        );
-    }
-
-    #[test]
-    fn a_seen_entry_lives_the_ceiling_plus_the_leeway_on_both_ends() {
-        let ceiling = ProofLifetime::parse(120).expect("120 seconds is a lifetime");
-        assert_eq!(super::entry_window(ceiling), 180);
-    }
-}
+#[path = "token/tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod address_tests {
-    use super::{Claims, VerifiedAddress, address_of};
-
-    fn claims(extra: &serde_json::Value) -> Claims {
-        let mut claims = serde_json::json!({ "sub": "someone@example.com", "exp": 4_102_444_800_i64 });
-        if let (Some(into), Some(from)) = (claims.as_object_mut(), extra.as_object()) {
-            into.extend(from.clone());
-        }
-        serde_json::from_value(claims).expect("a test claim set deserializes")
-    }
-
-    #[test]
-    fn a_verified_email_is_the_callers_address_as_written() {
-        let address = address_of(&claims(
-            &serde_json::json!({ "email": "Some.One@Example.com", "email_verified": true }),
-        ));
-        assert_eq!(address.as_ref().map(VerifiedAddress::as_str), Some("Some.One@Example.com"));
-    }
-
-    #[test]
-    fn an_unverified_email_yields_no_address() {
-        for verified in [serde_json::json!(false), serde_json::json!("true"), serde_json::json!(1)] {
-            let unverified = claims(&serde_json::json!({ "email": "someone@example.com", "email_verified": verified }));
-            assert!(address_of(&unverified).is_none(), "{verified}");
-        }
-        assert!(address_of(&claims(&serde_json::json!({ "email": "someone@example.com" }))).is_none());
-    }
-
-    #[test]
-    fn an_absent_email_yields_no_address() {
-        // The `sub` beside it is an address too, so an absent `email` that fell back to it would show.
-        for email in [serde_json::json!(null), serde_json::json!(["someone@example.com"])] {
-            let verified = claims(&serde_json::json!({ "email": email, "email_verified": true }));
-            assert!(address_of(&verified).is_none(), "{email}");
-        }
-        assert!(address_of(&claims(&serde_json::json!({ "email_verified": true }))).is_none());
-    }
-}
+#[path = "token/address_tests.rs"]
+mod address_tests;

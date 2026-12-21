@@ -59,7 +59,7 @@
     // pipes, so the row stops matching; and the padding width is a function of the WIDEST cell,
     // so pinning the padded form instead would break again the next time a row is added. The
     // page is excluded rather than the constant rewritten.
-    "docs/implementation-plan-identity-and-services.md",
+    "docs/hygiene-sweep.md",
     "docs/where-identity-is-proven.md",
     "test-infra/README.md"
   ],

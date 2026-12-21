@@ -44,6 +44,28 @@ pub(crate) fn open_clickhouse(
         .ok_or_else(|| String::from("this catalog declares no models, so there is nothing to open"))
 }
 
+/// Erases sources only where a peer reads them, so lookup splits reach the per-kind dispatcher.
+#[cfg(feature = "clickhouse")]
+pub(super) fn served<B>(
+    loaded: crate::catalog::Loaded,
+    engines: sutura_app::Warehouses<super::ClickHouseSource>,
+    broker: B,
+    combiner: sutura_exec_datafusion::DataFusionCombiner,
+    settings: &sutura_config::Settings,
+) -> Result<super::Serving, String>
+where
+    B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
+    B::Error: Send + Sync,
+{
+    let tls = settings.server().tls();
+    if !super::nodes::read_by_a_peer(&engines, tls) {
+        return super::compose::started(loaded, engines, broker, combiner, None, settings);
+    }
+    let erased = engines.into_mapped(|clickhouse| super::kind::AnyWarehouse::ClickHouse(Box::new(clickhouse)));
+    let engines = super::nodes::splitting(erased, tls, settings.runtime());
+    super::compose::started(loaded, engines, broker, combiner, None, settings)
+}
+
 /// The refusal for a build that did not link the `ClickHouse` adapter.
 ///
 /// **Two definitions of one signature rather than a `cfg` inside one body**, for the reason
@@ -76,7 +98,7 @@ mod tests {
     #[cfg(feature = "clickhouse")]
     use crate::serve::ENGINE_SOURCE;
     use crate::serve::open_engine;
-    #[cfg(any(feature = "clickhouse", feature = "oracle", feature = "cube"))]
+    #[cfg(feature = "clickhouse")]
     use crate::serve::tests::direct_registry;
     #[cfg(feature = "clickhouse")]
     use crate::serve::tests::entry;
@@ -181,11 +203,12 @@ mod tests {
     #[cfg(feature = "clickhouse")]
     fn the_broker_switches_to_the_verified_subject_and_refuses_the_service_user() {
         use sutura_domain::identity::{
-            CredentialBroker as _, Minted, Presented, PrincipalChain, RequestContext, SourceSet, Subject,
+            AdmittingVerifier, CredentialBroker as _, Minted, Presented, PrincipalChain, RequestContext, SourceSet, Subject,
+            VerifierId, VerifierMode,
         };
 
         let file = password_file();
-        let registry = registry(&impersonating_entry(&file));
+        let registry = direct_registry(&impersonating_entry(&file));
         let _ignored = std::fs::remove_file(&file);
         let broker = crate::serve::broker::build_broker(&registry, None).expect("the source builds a broker");
         let at = sutura_domain::model::SourceName::parse("warehouse").expect("a test source is a source");
@@ -193,7 +216,13 @@ mod tests {
         let ask = |subject: &str| {
             broker
                 .mint(
-                    &RequestContext::of(PrincipalChain::of(Subject::verified(subject).expect("a test subject"))),
+                    &RequestContext::of(PrincipalChain::of(Subject::verified(subject).expect("a test subject"))).admitted_by(
+                        AdmittingVerifier::of(
+                            VerifierId::primary(),
+                            String::from("https://idp.example.com"),
+                            VerifierMode::Direct,
+                        ),
+                    ),
                     &asked,
                 )
                 .expect("a mint answers")
@@ -223,7 +252,10 @@ mod tests {
     #[test]
     #[cfg(feature = "clickhouse")]
     fn a_declared_delegation_signs_callers_in_and_its_absence_switches_to_them() {
-        use sutura_domain::identity::{CredentialBroker as _, Minted, PrincipalChain, RequestContext, SourceSet, Subject};
+        use sutura_domain::identity::{
+            AdmittingVerifier, CredentialBroker as _, Minted, PrincipalChain, RequestContext, SourceSet, Subject, VerifierId,
+            VerifierMode,
+        };
 
         let file = password_file();
         let secret = std::env::temp_dir().join(format!("sutura-cli-ch-client-secret-{}", std::process::id()));
@@ -237,6 +269,11 @@ mod tests {
         let at = sutura_domain::model::SourceName::parse("warehouse").expect("a test source is a source");
         let without_assertion = RequestContext::of(PrincipalChain::of(
             Subject::verified("analyst-a@example.com").expect("a test subject"),
+        ))
+        .admitted_by(AdmittingVerifier::of(
+            VerifierId::primary(),
+            String::from("https://idp.example.com"),
+            VerifierMode::Direct,
         ));
         let minted = |entry: &str| {
             crate::serve::broker::build_broker(&direct_registry(entry), None)

@@ -1,0 +1,12 @@
+diff --git a/crates/sutura-app/src/raw.rs b/crates/sutura-app/src/raw.rs
+--- a/crates/sutura-app/src/raw.rs
++++ b/crates/sutura-app/src/raw.rs
+@@ -537,6 +537,8 @@
+                 }
+             } else if warehouse.source_refused(&cause) {
+                 RawRefusalReason::SourceRefused
++            } else if policy.is_read() {
++                RawRefusalReason::PolicySearchNeedsNarrowing { ineligible }
+             } else {
+                 RawRefusalReason::StatementFailed
+             };

@@ -1,0 +1,12 @@
+diff --git a/crates/sutura-exec-oracle/src/lib.rs b/crates/sutura-exec-oracle/src/lib.rs
+index 14c3bba05..6a0e14aa8 100644
+--- a/crates/sutura-exec-oracle/src/lib.rs
++++ b/crates/sutura-exec-oracle/src/lib.rs
+@@ -785,6 +785,6 @@
+     /// Legs render at [`Dialect::Oracle`] and execute on the selected session.
+     /// Live evidence belongs to `oracle-tier`'s two-fact differential, never `just validate`;
+     /// the offline golden and this module's leg cell establish rendering only.
+-    const EXECUTES_LEGS: bool = true;
++    const EXECUTES_LEGS: bool = false;
+
+     const ACCEPTS_RAW_STATEMENTS: bool = true;

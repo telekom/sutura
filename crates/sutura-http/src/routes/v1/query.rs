@@ -80,6 +80,7 @@ use axum::Extension;
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
+use sutura_app::agent_result::{CertifiedResult, ExecutionFailure};
 use sutura_app::question::QuestionMeter as _;
 use sutura_domain::query::{Query, ToolOutcome};
 use sutura_domain::warehouse::deadline::Deadline;
@@ -114,8 +115,8 @@ const TAG: &str = "query";
         (
             status = 400,
             description = "The body is not a modelled question (`not_a_question`; the detail names \
-                           the field), or `Sutura-Bill-To` is not a billing account name \
-                           (`unusable_bill_to`).",
+                           the field), or `Sutura-Bill-To` is not a billing account name or is \
+                           sent more than once (`unusable_bill_to`).",
             body = crate::problem::ProblemBody
         ),
         (status = 401, description = "No valid bearer token was presented.", body = crate::problem::ProblemBody),
@@ -330,18 +331,13 @@ pub(crate) async fn ask(
         Ok((answered, headroom)) => {
             state.record_spend_headroom(headroom);
             match answered {
-                Ok(answered) => answered,
-                Err(ref failure) => {
-                    let failure = failed(failure);
-                    return Err(failure);
-                }
+                Ok(answered) => CertifiedResult::Produced(answered),
+                Err(ref failure) => CertifiedResult::Failed(classify_and_log(failure)),
             }
         }
         Err(cause) => {
-            // The blocking task panicked. The panic hook has already traced the payload and the
-            // location; this says which request it took down with it.
             tracing::error!(error = %cause, "answering panicked");
-            return Err(Failure::Internal);
+            CertifiedResult::Failed(ExecutionFailure::Internal)
         }
     };
     // One decision, one place: `wire::refusal` chooses the status, and nothing here restates it.
@@ -359,25 +355,33 @@ pub(crate) async fn ask(
     // inside the same request span, configured in `crate::router`. The argument for putting the
     // status on the old line was that an operator correlating with an ingress log needs the number,
     // and that response line already carries it.
-    Ok(Outcome::from(&outcome))
+    match outcome {
+        CertifiedResult::Produced(outcome) => Ok(Outcome::from(&outcome)),
+        CertifiedResult::Failed(failure) => Err(http_failure(failure)),
+    }
 }
 
 /// The payer `Sutura-Bill-To` names, if the request sends one.
 ///
 /// # Errors
 ///
-/// [`Failure::UnusableBillTo`] for a value that is not a billing account name.
+/// [`Failure::UnusableBillTo`] for a value that is not a billing account name, or for more than one
+/// line: with two payers named, taking either would be choosing for the caller.
 fn named_payer(headers: &axum::http::HeaderMap) -> Result<Option<sutura_domain::identity::BillingAccount>, Failure> {
-    headers
-        .get(BILL_TO)
-        .map(|value| {
-            sutura_domain::identity::BillingAccount::parse(&String::from_utf8_lossy(value.as_bytes())).map_err(|cause| {
-                Failure::UnusableBillTo {
-                    cause: crate::problem::UnusableBillTo::NotAnAccount(cause),
-                }
-            })
+    let mut lines = headers.get_all(BILL_TO).iter();
+    let Some(value) = lines.next() else {
+        return Ok(None);
+    };
+    if lines.next().is_some() {
+        return Err(Failure::UnusableBillTo {
+            cause: crate::problem::UnusableBillTo::Repeated,
+        });
+    }
+    sutura_domain::identity::BillingAccount::parse(&String::from_utf8_lossy(value.as_bytes()))
+        .map(Some)
+        .map_err(|cause| Failure::UnusableBillTo {
+            cause: crate::problem::UnusableBillTo::NotAnAccount(cause),
         })
-        .transpose()
 }
 
 /// The header a caller names its payer in.
@@ -405,6 +409,10 @@ pub(super) fn refused(shed: &AtCapacity) -> Failure {
 /// bundle or generator being wrong is a `500` and is not. Neither response carries the message,
 /// because a driver's complaint names a table, a column or a file.
 pub(super) fn failed(failure: &SurfaceFailure) -> Failure {
+    http_failure(classify_and_log(failure))
+}
+
+pub(super) fn classify_and_log(failure: &SurfaceFailure) -> sutura_app::agent_result::ExecutionFailure {
     // The chain is walked to text HERE, at the sink that writes it, and not inside the error. That
     // is the whole of the difference between a failure that can be inspected and one that has
     // already been turned into prose - see `crate::surface`.
@@ -412,29 +420,29 @@ pub(super) fn failed(failure: &SurfaceFailure) -> Failure {
     match *failure {
         SurfaceFailure::Warehouse { ref cause } => {
             tracing::error!(error = %cause, chain = ?chain, "the data system did not answer");
-            Failure::Unavailable
         }
         SurfaceFailure::Compile { ref cause } => {
             tracing::error!(error = %cause, chain = ?chain, "this deployment could not compile this question");
-            Failure::Internal
         }
-        // A different code from `Unavailable`, and `docs/adr/0014` asks for exactly that: a caller
-        // told "the data system did not answer" against an authorization-server outage retries
-        // successfully and learns the wrong thing about which dependency is unwell. Same status,
-        // because both are worth retrying; different code, because they are diagnosed differently.
         SurfaceFailure::Broker { ref cause } => {
             tracing::error!(error = %cause, chain = ?chain, "the credential broker did not answer");
-            Failure::IdentityUnavailable
         }
         SurfaceFailure::NotLinked { ref cause } => {
             tracing::warn!(error = %cause, chain = ?chain, "the caller has no linked account at the identity provider");
-            Failure::IdentityNotLinked
         }
-        // Our own wiring, so it carries nothing outward. An operator finds it in this line.
         SurfaceFailure::Miswired { ref cause } => {
             tracing::error!(error = %cause, chain = ?chain, "the credentials that came back do not fit this request");
-            Failure::Internal
         }
+    }
+    sutura_app::agent_result::ExecutionFailure::from(failure)
+}
+
+pub(super) const fn http_failure(failure: sutura_app::agent_result::ExecutionFailure) -> Failure {
+    match failure {
+        ExecutionFailure::Unavailable => Failure::Unavailable,
+        ExecutionFailure::IdentityUnavailable => Failure::IdentityUnavailable,
+        ExecutionFailure::IdentityNotLinked => Failure::IdentityNotLinked,
+        ExecutionFailure::Internal => Failure::Internal,
     }
 }
 

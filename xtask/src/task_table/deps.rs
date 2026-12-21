@@ -165,8 +165,8 @@ pub(crate) const TASKS: &[Task] = &[
         //
         // `Reads::Prose` because its second rule reads `docs/**` - the documented `cargo build
         // --features` a `probeFeatures` entry has to cover. Declared here rather than left at
-        // `Code`, which is the failure `docs/implementation-plan-identity-and-services.md` records
-        // for `check-crap`: a gate whose inputs grew into `docs/` while its classification did not.
+        // `Code`, which is the failure `docs/hygiene-sweep.md` records for `check-crap`: a gate whose
+        // inputs grew into `docs/` while its classification did not.
         name: "check-shipped-binaries",
         description: "every release-path binary literal equals nix/shipped.nix, every documented feature build is probed, and unrequired shipped adapters are refused as a fifth rule",
         kind: Kind::Hygiene(Reads::Prose),
@@ -202,7 +202,7 @@ pub(crate) const TASKS: &[Task] = &[
         // rather than hygiene for `check-attribution`'s reason: it invokes cargo, so it
         // needs a resolvable registry and a target directory the nix sandbox has not got, so `just
         // gates` is its caller. The lane it covers is the one every other compiling gate is blind
-        // to; CI reaches it as `nix run .#default-features` inside the one required job, and it
+        // to; CI reaches it as `nix run .#default-features` in the `shipped-features` job, and it
         // takes no argument there - the profile is derived, not passed. The module's header says why.
         name: "check-default-features",
         description: "every shipped package compiles and lints at cargo's default features",

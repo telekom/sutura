@@ -9,17 +9,50 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use sutura_domain::catalog::CatalogPrecedence;
+use sutura_domain::catalog::{Audience, DefinitionsByteBound, InvalidDefinitionsByteBound, ViewFacetPolicy};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::DefinitionVersion;
 
-pub mod platform;
+mod collection;
+mod facet_policy;
+pub(crate) mod foundry;
+mod invalid;
+mod links;
+mod owner_policy;
+mod platform_scope;
+pub use collection::Catalogs;
+pub use facet_policy::FacetPolicy;
+pub use invalid::InvalidCatalogSettings;
+pub use links::LinkPolicy;
+pub use owner_policy::{InvalidOwnerPolicy, OwnerPolicy};
+pub use platform_scope::{InvalidPlatformScope, PlatformScope};
+pub mod domain_tag;
+pub mod entropy;
+pub mod environment;
 pub mod rdbms;
-pub use crate::catalog::platform::{DataHubPlatform, InvalidDataHubPlatform};
+pub use crate::catalog::domain_tag::{DomainUrn, InvalidDomainUrn, InvalidTagUrn, TagUrn};
+pub use crate::catalog::entropy::{
+    EntropyAuth, EntropyBinding, EntropyOidc, EntropySettings, FieldName, FieldValue, InvalidBinding, InvalidConceptLinkBase,
+    InvalidEntropyCatalog, ServerMatch,
+};
+pub use crate::catalog::environment::{EnvironmentToken, InvalidEnvironmentToken};
+pub use crate::catalog::foundry::{FoundryAuth, FoundrySettings, InvalidFoundryCatalog};
+// `DataHubPlatform` and `PlatformInstanceKey` live in `sutura-domain`, not here - this crate and
+// the `sutura-catalog-datahub` adapter both read and write the same `platforms:`/
+// `platform_instances:` maps, and the type must be the SAME one on both sides of that boundary
+// (`cargo xtask check-boundaries` forbids the adapter from naming `sutura-config` itself) -
+// `github.com/telekom/sutura#2146`.
 pub use crate::catalog::rdbms::{
     CatalogConnection, CatalogEnvironment, Dialect, DictionarySource, DocumentationSchema, InvalidConnection,
-    InvalidDocumentationSchema, InvalidRdbmsCatalog, LiveRowPredicate, OracleCatalogConnection, PostgresCatalogConnection,
-    PredicateOperator, RdbmsSettings,
+    InvalidDocumentationSchema, InvalidRdbmsCatalog, LiveRowPredicate, MissingEndpointPolicy, OracleCatalogConnection,
+    PostgresCatalogConnection, PredicateOperator, RdbmsSettings,
 };
+pub use crate::client_credentials::ClientCredentialsSettings;
+pub(crate) use rdbms::RawColumnRule;
+pub use sutura_domain::catalog::{DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey};
+
+type SourceIdentifierDialects = BTreeMap<SourceName, sutura_domain::model::IdentifierDialect>;
 
 /// Which adapter the catalog configuration names, and therefore which one opens it.
 ///
@@ -30,7 +63,7 @@ pub use crate::catalog::rdbms::{
 /// operator could write to say *read the model from somewhere else* - so a second catalog kind
 /// could merge complete and silently remain unreachable from any binary.
 ///
-/// Six variants. [`Self::Datahub`] says which and why, the way `SourceKind::BigQuery` does for
+/// Eight variants. [`Self::Datahub`] says which and why, the way `SourceKind::BigQuery` does for
 /// data systems: the vocabulary is the vocabulary of adapters this repository has, and an adapter
 /// that exists in a record rather than in a linked crate is still a word an operator might write.
 /// `#970` added the three declaring adapters that had a crate and no composition root.
@@ -85,6 +118,23 @@ pub enum CatalogKind {
     /// **Openable behind `sutura-cli`'s default-off `cube` feature; a build without it refuses this
     /// kind by name**, the stand [`Self::Openmetadata`] makes. It takes the same reader fields.
     Cube,
+    /// **Experimental.** A Foundry ontology's metadata API, decided by `sutura-catalog-foundry` over
+    /// its `OntologyReader` port, with the `foundry:` block's own keys ([`FoundrySettings`]).
+    ///
+    /// Openable behind `sutura-cli`'s default-off `foundry` feature, which no release turns on; a
+    /// build without it refuses this kind by name.
+    Foundry,
+    /// EXPERIMENTAL: an HTTP metadata API that a pinned `OpenAPI` document and a mapping file in
+    /// `dir` describe, decided by `sutura-catalog-openapi` over its `AnswerReader` port.
+    ///
+    /// **Openable behind `sutura-cli`'s default-off `openapi` feature; a build without it refuses
+    /// this kind by name**, the stand [`Self::Openmetadata`] makes. It takes the same reader fields.
+    OpenApi,
+    /// A data product marketplace's REST API: data products and the data contracts their ports
+    /// name.
+    ///
+    /// **Declarable, and refused by name by every build**: no build links its reader yet.
+    Entropy,
 }
 /// The configured word did not name a kind of catalog this build has.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -95,7 +145,18 @@ pub struct UnknownCatalogKind {
 
 impl CatalogKind {
     /// Every accepted spelling, so a message and the parser cannot disagree.
-    pub const NAMES: &'static [&'static str] = &["markdown", "datahub", "okf", "datacontract", "openmetadata", "rdbms", "cube"];
+    pub const NAMES: &'static [&'static str] = &[
+        "markdown",
+        "datahub",
+        "okf",
+        "datacontract",
+        "openmetadata",
+        "rdbms",
+        "cube",
+        "foundry",
+        "openapi",
+        "entropy",
+    ];
 
     /// Reads the configured word.
     pub fn parse(raw: impl AsRef<str>) -> Result<Self, UnknownCatalogKind> {
@@ -107,6 +168,9 @@ impl CatalogKind {
             "openmetadata" => Ok(Self::Openmetadata),
             "rdbms" => Ok(Self::Rdbms),
             "cube" => Ok(Self::Cube),
+            "foundry" => Ok(Self::Foundry),
+            "openapi" => Ok(Self::OpenApi),
+            "entropy" => Ok(Self::Entropy),
             other => Err(UnknownCatalogKind {
                 found: String::from(other),
             }),
@@ -125,6 +189,35 @@ impl CatalogKind {
             Self::Openmetadata => "openmetadata",
             Self::Rdbms => "rdbms",
             Self::Cube => "cube",
+            Self::Foundry => "foundry",
+            Self::OpenApi => "openapi",
+            Self::Entropy => "entropy",
+        }
+    }
+
+    /// The precedence weight a catalog of this kind opens with when `catalogs[].precedence` is
+    /// absent - `github.com/telekom/sutura#2127`.
+    ///
+    /// **A service-backed kind outranks a document kind, which outranks the local/markdown
+    /// fallback**, so a deployment mixing kinds for the first time (nobody wrote `precedence:`
+    /// anywhere) keeps today's single-kind behaviour unless two declared catalogs actually
+    /// collide on the same entity - an existing config with no collision is unaffected either way.
+    /// [`Self::Markdown`] is lowest because it is the one every build can always open, the
+    /// fallback/local-override position; [`Self::Rdbms`] sits above the document kinds because a
+    /// live dictionary read is closer to ground truth than an authored document. Two kinds sharing
+    /// one weight by this default (`Okf`/`DataContract`, and `Datahub`/`Openmetadata`/`Cube`) is
+    /// intentional - those pairs are not expected to collide in one deployment, and if they do, the
+    /// equal-weight refusal in `sutura-app` fires exactly as it would for any genuinely
+    /// undecidable pair.
+    #[inline]
+    #[must_use]
+    pub const fn default_precedence(self) -> CatalogPrecedence {
+        match self {
+            Self::Markdown => CatalogPrecedence::new(0),
+            Self::Okf | Self::DataContract => CatalogPrecedence::new(10),
+            Self::Rdbms => CatalogPrecedence::new(20),
+            Self::OpenApi => CatalogPrecedence::new(30),
+            Self::Datahub | Self::Openmetadata | Self::Cube | Self::Entropy | Self::Foundry => CatalogPrecedence::new(40),
         }
     }
 }
@@ -134,6 +227,12 @@ impl CatalogKind {
 /// Each catalog carries a declared NAME, the way a `sources:` entry carries an alias: the
 /// contribution manifest keys on it, and a reviewer reads it in a settings file. It is named by
 /// code and not by index so that reordering the list does not silently rename a contributor.
+/// `catalog.platform_instances`: a `DataHub` platform mapped to its own instance-to-source map -
+/// see the field doc on [`CatalogSettings::platform_instances`].
+pub type PlatformInstances = BTreeMap<DataHubPlatform, BTreeMap<PlatformInstanceKey, SourceName>>;
+/// Exact `BigQuery` database ids mapped to declared source aliases.
+pub type DatabaseSources = BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogSettings {
     name: SourceName,
@@ -141,18 +240,72 @@ pub struct CatalogSettings {
     dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     version: DefinitionVersion,
-    /// `catalog.kind: datahub` only - see [`Self::with_datahub_reader`]. `None` for every other
-    /// kind, and for a `datahub` entry before that step runs.
+    /// `catalog.kind: datahub`, `entropy` and the HTTP readers - see [`Self::with_datahub_reader`].
+    /// `None` for every other kind, and for such an entry before that step runs.
     endpoint: Option<String>,
     /// `catalog.kind: datahub` only - the settings-declared file a composition root reads the
     /// personal access token from at boot. Never the token itself.
     token_file: Option<PathBuf>,
-    /// `catalog.kind: datahub` only - the deployment-chosen structured property name.
+    /// `catalog.kind: datahub` and `entropy` - the deployment-chosen property name.
     metric_property: Option<String>,
+    data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
+    /// `DataHub` models are discoverable but cannot be planned for execution.
+    metadata_only: bool,
+    owners: OwnerPolicy,
+    facets: FacetPolicy,
+    view_facets: ViewFacetPolicy,
+    links: LinkPolicy,
+    /// `None` is `structured_properties: false`.
+    structured_properties: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
+    /// Explicit catalog-wide visibility for discovered `DataHub` models. Absence stays invisible
+    /// to caller-scoped views; it never becomes `open` implicitly.
+    audience: Option<Audience>,
     /// `catalog.kind: datahub` only - each `DataHub` platform mapped to the declared source alias
     /// serving its datasets. Empty means the single `bigquery` platform, served by this catalog's
     /// own name.
     platforms: BTreeMap<DataHubPlatform, SourceName>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2141`/`#2146`. Maps a `DataHub`
+    /// platform to its own instance-token-to-source-alias map (the leading segment of `DataHub`'s
+    /// `<instance>.<db>.<schema>.<table>` platform-instance naming), so the same instance token on
+    /// two platforms resolves on its own platform only. Empty means no dataset is expected to
+    /// carry an instance segment - one that does is a typed skip/refusal naming the instance.
+    platform_instances: PlatformInstances,
+    /// Source-less metadata search scope; empty means no explicit scope was declared.
+    platform_scope: PlatformScope,
+    /// Exact `BigQuery` database ids mapped to source aliases. A non-empty map opts out of
+    /// platform-wide fallback so every other discovered database stays metadata-only.
+    database_sources: DatabaseSources,
+    source_identifier_dialects: SourceIdentifierDialects,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138`. `false` (what
+    /// [`Self::parse_optional`] starts at) is the default: a malformed aspect, an unresolvable
+    /// relationship endpoint or a same-entity collision is skipped and recorded rather than
+    /// refusing the whole load. `true` restores the pre-#2138 refuse-not-guess behaviour, so a
+    /// deployment that wants a bad catalog to fail loudly still can.
+    strict: bool,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2138` part c. Empty (what
+    /// [`Self::parse_optional`] starts at) means every environment loads; non-empty is an
+    /// allow-list of urn `<env>` tokens, matched case-insensitively. Filtering happens after the
+    /// reader has already fetched every dataset the source has - this is a client-side filter
+    /// over that snapshot, not a server-side query parameter - and an excluded dataset is counted
+    /// (`out_of_scope`) rather than silently dropped.
+    environments: Vec<EnvironmentToken>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::environments`].
+    /// Applied after the same already-fetched snapshot.
+    exclude_environments: Vec<EnvironmentToken>,
+    /// `catalog.kind: datahub` only - an allow-list of urn prefixes; empty means every urn loads.
+    /// Applied after the reader has already fetched every dataset, like [`Self::environments`].
+    urn_prefixes: Vec<String>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::urn_prefixes`].
+    /// Applied after the same already-fetched snapshot.
+    exclude_urn_prefixes: Vec<String>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`. An allow-list of `urn:li:domain:...` urns, pushed by `#2148` into the reader's server-side search `query=`.
+    domains: Vec<DomainUrn>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::domains`].
+    exclude_domains: Vec<DomainUrn>,
+    /// `catalog.kind: datahub` only - `github.com/telekom/sutura#2144`, same shape as [`Self::domains`].
+    tags: Vec<TagUrn>,
+    /// `catalog.kind: datahub` only - the deny-list counterpart to [`Self::tags`].
+    exclude_tags: Vec<TagUrn>,
     /// `catalog.kind: datahub` only - the read deadline in seconds, shared across every
     /// request one `read()` makes, pages included. `None` means the reader's own recommended
     /// default.
@@ -165,83 +318,23 @@ pub struct CatalogSettings {
     /// yields `Some` - [`Self::DEFAULT_REFRESH_SECONDS`] when the key is absent; `None` means
     /// never and is reachable only by building the settings in code.
     refresh_seconds: Option<u64>,
+    /// `github.com/telekom/sutura#2071` - every kind, not `rdbms` alone: the aggregate byte bound
+    /// `Definitions::assemble_bounded` checks this catalog's authored content against. Always
+    /// resolved - [`DefinitionsByteBound::default`] (1 MiB) when the key is absent, never a second
+    /// `None`-means-default the way [`Self::refresh_seconds`] needs, because there is no "never"
+    /// reading for this one.
+    definitions_bound: DefinitionsByteBound,
     /// `catalog.kind: rdbms` only, all or nothing. `None` for every other kind.
     rdbms: Option<RdbmsSettings>,
-}
-
-/// Why a catalog configuration is not usable.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidCatalogSettings {
-    /// A required path was empty, which would resolve to the process working directory - a different
-    /// directory on every host, and never the one the operator meant.
-    #[error("{name} is empty - write the directory, not nothing")]
-    EmptyPath { name: &'static str },
-    /// No catalog was declared, so there is nothing to serve.
-    #[error("no catalog is declared - a deployment serves at least one")]
-    EmptyCatalog,
-    /// Two catalogs share one declared name, so the contribution manifest could not tell them apart.
-    #[error("{name} declares more than one catalog")]
-    DuplicateName { name: SourceName },
-    /// A `catalog.kind: datahub` entry did not declare a field only that kind needs.
-    #[error("catalog.{field} is required when catalog.kind is datahub, and is empty or absent")]
-    MissingForDatahub { field: &'static str },
-    /// `catalogs[].endpoint` carries an `@`. A catalog endpoint is `scheme://host[:port]`, so an
-    /// `@` is userinfo however the URL parser splits it - refused here, before the startup log
-    /// prints the resolved settings, and never quoted back.
-    #[error("catalogs.{name}.endpoint carries an `@` - credentials in the URL are refused, declare token_file")]
-    CredentialsInEndpoint { name: SourceName },
-    /// A `catalog.kind: openmetadata` or `cube` entry did not declare a field its reader needs.
-    #[error("catalog.{field} is required when catalog.kind is {kind}, and is empty or absent")]
-    MissingForReader { kind: &'static str, field: &'static str },
-    /// `catalogs[].refresh_seconds: 0` - `github.com/telekom/sutura#975`. Zero re-reads on every
-    /// tick of whatever drives it, which is not a refresh interval; absent is the default
-    /// interval, not "never".
-    #[error("catalogs.{name}.refresh_seconds is 0 - remove the key for the default, or write a positive interval")]
-    ZeroRefresh { name: SourceName },
-    /// A `catalog.kind: rdbms` entry's own keys are not usable.
-    #[error("`catalogs.{name}` is `kind: rdbms` and is not usable")]
-    Rdbms {
-        name: SourceName,
-        #[source]
-        cause: InvalidRdbmsCatalog,
-    },
-    /// A catalog of another kind wrote an rdbms-only key - a key nothing would read, which is a
-    /// configuration nobody can see, so it is refused the way `deny_unknown_fields` refuses one.
-    #[error("`catalogs.{name}.{key}` is read only when `kind` is `rdbms` - remove it, or write `kind: rdbms`")]
-    RdbmsKeyOnOtherKind { name: SourceName, key: &'static str },
-    /// A `catalog.kind: datahub` entry maps a platform to a source nobody declared under `sources:`.
-    #[error("`catalogs.{name}.platforms.{platform}` names source `{source_alias}`, which `sources:` does not declare")]
-    UnknownPlatformSource {
-        name: SourceName,
-        platform: DataHubPlatform,
-        source_alias: String,
-    },
-    /// A `platforms:` key that is no platform name.
-    #[error("`catalogs.{name}.platforms` has the key `{platform}`, which is not a platform name: {cause}")]
-    InvalidPlatform {
-        name: SourceName,
-        platform: String,
-        #[source]
-        cause: InvalidDataHubPlatform,
-    },
-    /// Two `platforms:` keys that read as one platform once trimmed, so the second would silently replace
-    /// the first.
-    #[error("`catalogs.{name}.platforms` writes the platform `{platform}` twice, as {first:?} and {second:?} - keep one")]
-    DuplicatePlatform {
-        name: SourceName,
-        platform: DataHubPlatform,
-        first: String,
-        second: String,
-    },
-    /// `platforms` was written with no entry, which would read as the default and so declares nothing.
-    #[error("`catalogs.{name}.platforms` is empty - remove the key for the default, or map a platform to a source")]
-    EmptyPlatforms { name: SourceName },
-    /// A platform was written with no source.
-    #[error("`catalogs.{name}.platforms.{platform}` names no source - write a declared `sources:` alias")]
-    PlatformWithoutSource { name: SourceName, platform: DataHubPlatform },
-    /// A catalog of another kind wrote `platforms`, a key nothing would read.
-    #[error("`catalogs.{name}.platforms` is read only when `kind` is `datahub` - remove it, or write `kind: datahub`")]
-    PlatformsOnOtherKind { name: SourceName },
+    /// `catalog.kind: entropy` only. `None` for every other kind.
+    entropy: Option<EntropySettings>,
+    /// `github.com/telekom/sutura#2127` - every kind, not one mixed pair alone: which contributor
+    /// wins a same-entity collision in a mixed-kind deployment. [`Self::parse_optional`] fills
+    /// [`CatalogKind::default_precedence`] for the entry's kind; [`Self::with_precedence`]
+    /// overrides it when `catalogs[].precedence` is written.
+    precedence: CatalogPrecedence,
+    /// `catalog.kind: foundry` only, all or nothing. `None` for every other kind.
+    foundry: Option<FoundrySettings>,
 }
 
 impl CatalogSettings {
@@ -275,7 +368,7 @@ impl CatalogSettings {
                 name: "catalogs[].data_dir",
             });
         }
-        if kind != CatalogKind::Rdbms {
+        if !matches!(kind, CatalogKind::Rdbms | CatalogKind::Entropy | CatalogKind::Foundry) {
             if dir.is_none() {
                 return Err(InvalidCatalogSettings::EmptyPath { name: "catalogs[].dir" });
             }
@@ -294,12 +387,55 @@ impl CatalogSettings {
             endpoint: None,
             token_file: None,
             metric_property: None,
+            data_contract_property: None,
+            metadata_only: false,
+            owners: OwnerPolicy::Full,
+            facets: FacetPolicy::ALL,
+            view_facets: ViewFacetPolicy::ALL,
+            links: LinkPolicy::new(true, true),
+            structured_properties: Some(sutura_domain::catalog::StructuredPropertyPolicy::default()),
+            audience: None,
             platforms: BTreeMap::new(),
+            platform_instances: BTreeMap::new(),
+            platform_scope: BTreeMap::new(),
+            database_sources: BTreeMap::new(),
+            source_identifier_dialects: BTreeMap::new(),
+            strict: false,
+            environments: Vec::new(),
+            exclude_environments: Vec::new(),
+            urn_prefixes: Vec::new(),
+            exclude_urn_prefixes: Vec::new(),
+            domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            tags: Vec::new(),
+            exclude_tags: Vec::new(),
             deadline_seconds: None,
             max_response_bytes: None,
             refresh_seconds: None,
+            definitions_bound: DefinitionsByteBound::default(),
             rdbms: None,
+            entropy: None,
+            precedence: kind.default_precedence(),
+            foundry: None,
         })
+    }
+
+    /// Overrides this entry's precedence weight - `#2127`. `None` (what [`Self::parse_optional`]
+    /// starts at) keeps [`CatalogKind::default_precedence`] for the declared kind; infallible,
+    /// because every `u32` is a usable weight.
+    #[must_use]
+    pub const fn with_precedence(mut self, precedence: Option<u32>) -> Self {
+        if let Some(weight) = precedence {
+            self.precedence = CatalogPrecedence::new(weight);
+        }
+        self
+    }
+
+    /// The resolved precedence weight - always a value, defaulted per [`CatalogKind`] when the
+    /// deployment wrote none.
+    #[inline]
+    pub const fn precedence(&self) -> CatalogPrecedence {
+        self.precedence
     }
 
     /// The interval a catalog declared without `refresh_seconds` is re-read at - fifteen minutes.
@@ -325,6 +461,30 @@ impl CatalogSettings {
         self.refresh_seconds
     }
 
+    /// Declares the aggregate byte bound this catalog's authored content is checked against -
+    /// `github.com/telekom/sutura#2071`. `None` (what [`Self::parse`] starts at) keeps
+    /// [`DefinitionsByteBound::default`]; `Some` is parsed and refused the same way a reader builds
+    /// one from any other source.
+    pub fn with_max_definitions_bytes(mut self, max_definitions_bytes: Option<u64>) -> Result<Self, InvalidCatalogSettings> {
+        if let Some(bytes) = max_definitions_bytes {
+            // A `u64` that does not fit `usize` (32-bit only) is already above the ceiling -
+            // folding it to `usize::MAX` reports that refusal instead of a silent truncation.
+            let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
+            self.definitions_bound =
+                DefinitionsByteBound::parse(bytes).map_err(|cause| InvalidCatalogSettings::InvalidDefinitionsBound {
+                    name: self.name.clone(),
+                    cause,
+                })?;
+        }
+        Ok(self)
+    }
+
+    /// The resolved aggregate byte bound - always a value, never a second "absent" reading.
+    #[inline]
+    pub const fn max_definitions_bytes(&self) -> DefinitionsByteBound {
+        self.definitions_bound
+    }
+
     /// Adds the `catalog.kind: rdbms`-only settings. `parse_catalogs` calls this only when `kind`
     /// parsed as [`CatalogKind::Rdbms`].
     #[must_use]
@@ -337,6 +497,61 @@ impl CatalogSettings {
     #[inline]
     pub const fn rdbms(&self) -> Option<&RdbmsSettings> {
         self.rdbms.as_ref()
+    }
+
+    /// Adds a `catalog.kind: entropy` entry's endpoint, metric property, sign-in and bindings.
+    /// `parse_catalogs` calls this only when `kind` parsed as [`CatalogKind::Entropy`].
+    pub fn with_entropy(
+        mut self,
+        endpoint: String,
+        metric_property: String,
+        entropy: EntropySettings,
+    ) -> Result<Self, InvalidCatalogSettings> {
+        for (field, value) in [("endpoint", &endpoint), ("metric_property", &metric_property)] {
+            if value.trim().is_empty() {
+                return Err(InvalidCatalogSettings::MissingForReader { kind: "entropy", field });
+            }
+        }
+        if endpoint.contains('@') {
+            return Err(InvalidCatalogSettings::CredentialsInEndpoint { name: self.name });
+        }
+        self.endpoint = Some(endpoint);
+        self.metric_property = Some(metric_property);
+        self.entropy = Some(entropy);
+        Ok(self)
+    }
+
+    /// The entropy-only settings, `Some` exactly for a `kind: entropy` entry read from settings.
+    #[inline]
+    pub const fn entropy(&self) -> Option<&EntropySettings> {
+        self.entropy.as_ref()
+    }
+
+    /// Adds the Foundry reader settings.
+    pub fn with_foundry(mut self, endpoint: String, foundry: FoundrySettings) -> Result<Self, InvalidCatalogSettings> {
+        if endpoint.trim().is_empty() {
+            return Err(InvalidCatalogSettings::MissingForReader {
+                kind: self.kind.as_str(),
+                field: "endpoint",
+            });
+        }
+        if endpoint.contains('@') {
+            return Err(InvalidCatalogSettings::CredentialsInEndpoint { name: self.name });
+        }
+        self.endpoint = Some(endpoint);
+        self.foundry = Some(foundry);
+        Ok(self)
+    }
+
+    /// The foundry-only settings, `Some` exactly for a `kind: foundry` entry read from settings.
+    #[inline]
+    pub const fn foundry(&self) -> Option<&FoundrySettings> {
+        self.foundry.as_ref()
+    }
+
+    /// The foundry-only settings, to adopt the same-alias source's exclusions at load.
+    pub(crate) const fn foundry_mut(&mut self) -> Option<&mut FoundrySettings> {
+        self.foundry.as_mut()
     }
 
     /// Adds the three `catalog.kind: datahub`-only fields to an already-parsed entry.
@@ -371,6 +586,104 @@ impl CatalogSettings {
         Ok(self)
     }
 
+    #[must_use]
+    pub fn with_datahub_platform_instances(mut self, platform_instances: PlatformInstances) -> Self {
+        self.platform_instances = platform_instances;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_datahub_metadata_only(mut self, metadata_only: bool) -> Self {
+        self.metadata_only = metadata_only;
+        self
+    }
+
+    pub const fn metadata_only(&self) -> bool {
+        self.metadata_only
+    }
+
+    #[must_use]
+    pub const fn with_datahub_owners(mut self, owners: OwnerPolicy) -> Self {
+        self.owners = owners;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_datahub_facets(mut self, facets: FacetPolicy) -> Self {
+        self.facets = facets;
+        self
+    }
+
+    pub const fn facets(&self) -> FacetPolicy {
+        self.facets
+    }
+
+    #[must_use]
+    pub const fn with_datahub_view_facets(mut self, view_facets: ViewFacetPolicy) -> Self {
+        self.view_facets = view_facets;
+        self
+    }
+
+    pub const fn view_facets(&self) -> ViewFacetPolicy {
+        self.view_facets
+    }
+
+    /// Which of `upstreamLineage` and `siblings` this catalog serves, both by default.
+    #[must_use]
+    pub const fn with_datahub_links(mut self, links: LinkPolicy) -> Self {
+        self.links = links;
+        self
+    }
+
+    pub const fn links(&self) -> LinkPolicy {
+        self.links
+    }
+
+    /// What the reader asks `DataHub` for: both aspects feed only a `metadata_only` catalog's
+    /// models, so any other catalog asks for neither.
+    pub const fn served_links(&self) -> LinkPolicy {
+        if self.metadata_only {
+            self.links
+        } else {
+            LinkPolicy::new(false, false)
+        }
+    }
+
+    #[must_use]
+    pub fn with_datahub_structured_properties(
+        mut self,
+        policy: Option<sutura_domain::catalog::StructuredPropertyPolicy>,
+    ) -> Self {
+        self.structured_properties = policy;
+        self
+    }
+
+    pub const fn structured_properties(&self) -> Option<&sutura_domain::catalog::StructuredPropertyPolicy> {
+        self.structured_properties.as_ref()
+    }
+
+    pub const fn owners(&self) -> (bool, bool) {
+        match self.owners {
+            OwnerPolicy::Full => (true, true),
+            OwnerPolicy::Groups => (false, true),
+            OwnerPolicy::Off => (false, false),
+        }
+    }
+
+    pub const fn platform_instances(&self) -> &PlatformInstances {
+        &self.platform_instances
+    }
+
+    pub const fn audience(&self) -> Option<&Audience> {
+        self.audience.as_ref()
+    }
+
+    #[must_use]
+    pub fn with_datahub_audience(mut self, audience: Option<Audience>) -> Self {
+        self.audience = audience;
+        self
+    }
+
     /// Adds the `catalog.kind: datahub`-only platform-to-source map. `parse_catalogs` has already
     /// checked that every value names a declared source.
     #[must_use]
@@ -385,29 +698,142 @@ impl CatalogSettings {
         &self.platforms
     }
 
-    /// Adds the two `catalog.kind: datahub`-only bounds, when the deployment declared either.
-    ///
-    /// **Infallible, unlike [`Self::with_datahub_reader`], because `None` is a valid value here
-    /// rather than a missing required one** - it selects the reader's own recommended default
-    /// (`sutura_catalog_datahub::http::{DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES}`),
-    /// which this crate does not depend on that adapter crate to name. The composition root is
-    /// where a declared zero is refused - `sutura_catalog_datahub::http::ReadBounds::parse` is the
-    /// single owner of that range. This used to cite `BytesBilledCeiling::parse` as the same split
-    /// for `BigQuery`'s ceiling; that type is deleted and its range is now owned by nobody, so the
-    /// `DataHub` bounds are the only live example of the split.
+    /// Adds the source-less metadata platform/instance selection.
     #[must_use]
-    pub const fn with_datahub_bounds(mut self, deadline_seconds: Option<u64>, max_response_bytes: Option<u64>) -> Self {
-        self.deadline_seconds = deadline_seconds;
-        self.max_response_bytes = max_response_bytes;
+    pub fn with_datahub_platform_scope(mut self, platform_scope: PlatformScope) -> Self {
+        self.platform_scope = platform_scope;
         self
     }
 
-    /// Adds the two reader fields of a `catalog.kind: openmetadata` or `cube` entry.
-    ///
-    /// A separate step rather than two more parameters on [`Self::parse`], for the same reason
-    /// [`Self::with_datahub_reader`] is one: `parse_catalogs` calls it only when `kind` parsed as
-    /// [`CatalogKind::Openmetadata`] or [`CatalogKind::Cube`], so every other kind is unaffected by fields only a reader over
-    /// a real deployment needs.
+    /// The metadata-only platform/instance selection; empty means no explicit selection.
+    #[inline]
+    pub const fn platform_scope(&self) -> &PlatformScope {
+        &self.platform_scope
+    }
+
+    #[must_use]
+    pub fn with_datahub_database_sources(mut self, database_sources: DatabaseSources) -> Self {
+        self.database_sources = database_sources;
+        self
+    }
+
+    #[inline]
+    pub const fn database_sources(&self) -> &DatabaseSources {
+        &self.database_sources
+    }
+
+    #[must_use]
+    pub fn with_datahub_source_identifier_dialects(mut self, dialects: SourceIdentifierDialects) -> Self {
+        self.source_identifier_dialects = dialects;
+        self
+    }
+
+    #[must_use]
+    pub const fn source_identifier_dialects(&self) -> &SourceIdentifierDialects {
+        &self.source_identifier_dialects
+    }
+
+    /// Adds the `catalog.kind: datahub`-only `strict` flag - `#2138`. Infallible: every `bool` is
+    /// usable.
+    #[must_use]
+    pub const fn with_datahub_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+
+    /// Whether this catalog refuses a malformed aspect, an unresolvable relationship or a
+    /// collision instead of skipping and recording it. `false` for every kind but `datahub`.
+    #[inline]
+    pub const fn strict(&self) -> bool {
+        self.strict
+    }
+
+    /// Adds the four `catalog.kind: datahub`-only scope filters - `#2138` part c. Infallible: an
+    /// empty list is the same as absent (no restriction on that axis).
+    #[must_use]
+    pub fn with_datahub_scope_filters(
+        mut self,
+        environments: Vec<EnvironmentToken>,
+        exclude_environments: Vec<EnvironmentToken>,
+        urn_prefixes: Vec<String>,
+        exclude_urn_prefixes: Vec<String>,
+    ) -> Self {
+        self.environments = environments;
+        self.exclude_environments = exclude_environments;
+        self.urn_prefixes = urn_prefixes;
+        self.exclude_urn_prefixes = exclude_urn_prefixes;
+        self
+    }
+
+    /// The urn `<env>` allow-list; empty means every environment loads.
+    #[inline]
+    pub fn environments(&self) -> &[EnvironmentToken] {
+        &self.environments
+    }
+
+    /// The urn `<env>` deny-list.
+    #[inline]
+    pub fn exclude_environments(&self) -> &[EnvironmentToken] {
+        &self.exclude_environments
+    }
+
+    /// The urn-prefix allow-list; empty means every urn loads.
+    #[inline]
+    pub fn urn_prefixes(&self) -> &[String] {
+        &self.urn_prefixes
+    }
+
+    /// The urn-prefix deny-list.
+    #[inline]
+    pub fn exclude_urn_prefixes(&self) -> &[String] {
+        &self.exclude_urn_prefixes
+    }
+
+    /// Adds the four `catalog.kind: datahub`-only search filters - `#2144`. Infallible like
+    /// [`Self::with_datahub_scope_filters`]; kept separate to stay under clippy's
+    /// `too_many_arguments`. Built into the server-side search query by `#2148`.
+    #[must_use]
+    pub fn with_datahub_search_filters(
+        mut self,
+        domains: Vec<DomainUrn>,
+        exclude_domains: Vec<DomainUrn>,
+        tags: Vec<TagUrn>,
+        exclude_tags: Vec<TagUrn>,
+    ) -> Self {
+        self.domains = domains;
+        self.exclude_domains = exclude_domains;
+        self.tags = tags;
+        self.exclude_tags = exclude_tags;
+        self
+    }
+
+    /// The `urn:li:domain:...` allow-list, built into the server-side search query `#2148`
+    /// builds; empty means every domain loads.
+    #[inline]
+    pub fn domains(&self) -> &[DomainUrn] {
+        &self.domains
+    }
+
+    /// The domain deny-list counterpart to [`Self::domains`].
+    #[inline]
+    pub fn exclude_domains(&self) -> &[DomainUrn] {
+        &self.exclude_domains
+    }
+
+    /// The `urn:li:tag:...` allow-list, built into the server-side search query `#2148` builds;
+    /// empty means every tag loads (and every dataset, since tags are an intersection filter).
+    #[inline]
+    pub fn tags(&self) -> &[TagUrn] {
+        &self.tags
+    }
+
+    /// The tag deny-list counterpart to [`Self::tags`].
+    #[inline]
+    pub fn exclude_tags(&self) -> &[TagUrn] {
+        &self.exclude_tags
+    }
+
+    /// Adds the reader fields of an `openmetadata`, `cube` or `openapi` entry.
     pub fn with_http_reader(mut self, endpoint: String, token_file: PathBuf) -> Result<Self, InvalidCatalogSettings> {
         if endpoint.trim().is_empty() {
             return Err(InvalidCatalogSettings::MissingForReader {
@@ -429,11 +855,7 @@ impl CatalogSettings {
         Ok(self)
     }
 
-    /// Adds the two read bounds of a `catalog.kind: openmetadata` or `cube` entry, when the deployment declared either.
-    ///
-    /// **Infallible, unlike [`Self::with_http_reader`], because `None` is a valid value
-    /// here rather than a missing required one** - it selects the reader's own recommended default
-    /// (`sutura_catalog_openmetadata::http::{DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RESPONSE_BYTES}`).
+    /// Adds optional read bounds for an HTTP reader.
     #[must_use]
     pub const fn with_read_bounds(mut self, deadline_seconds: Option<u64>, max_response_bytes: Option<u64>) -> Self {
         self.deadline_seconds = deadline_seconds;
@@ -453,13 +875,13 @@ impl CatalogSettings {
         self.kind
     }
 
-    /// The declared catalog directory. Required for every kind except `rdbms`.
+    /// The declared catalog directory. Required for every kind except `rdbms`, `entropy`, and `foundry`.
     #[inline]
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
     }
 
-    /// The declared data directory. Required for every kind except `rdbms`.
+    /// The declared data directory. Required for every kind except `rdbms`, `entropy`, and `foundry`.
     #[inline]
     pub fn data_dir(&self) -> Option<&Path> {
         self.data_dir.as_deref()
@@ -469,7 +891,8 @@ impl CatalogSettings {
     pub const fn version(&self) -> &DefinitionVersion {
         &self.version
     }
-    /// The declared `DataHub` endpoint, once [`Self::with_datahub_reader`] has run.
+    /// The declared endpoint, once [`Self::with_datahub_reader`], [`Self::with_http_reader`] or
+    /// [`Self::with_entropy`] has run.
     #[inline]
     pub fn endpoint(&self) -> Option<&str> {
         self.endpoint.as_deref()
@@ -481,10 +904,23 @@ impl CatalogSettings {
         self.token_file.as_deref()
     }
 
-    /// The deployment-chosen structured property name, once [`Self::with_datahub_reader`] has run.
+    /// The deployment-chosen property name, once [`Self::with_datahub_reader`] or
+    /// [`Self::with_entropy`] has run.
     #[inline]
     pub fn metric_property(&self) -> Option<&str> {
         self.metric_property.as_deref()
+    }
+
+    /// Selects the dataset property that `has: data_contract` searches in `DataHub`.
+    #[must_use]
+    pub fn with_data_contract_property(mut self, name: Option<sutura_domain::catalog::StructuredPropertyName>) -> Self {
+        self.data_contract_property = name;
+        self
+    }
+
+    #[must_use]
+    pub const fn data_contract_property(&self) -> Option<&sutura_domain::catalog::StructuredPropertyName> {
+        self.data_contract_property.as_ref()
     }
 
     /// The declared read deadline in seconds, or `None` to use the reader's own recommended
@@ -502,342 +938,14 @@ impl CatalogSettings {
     }
 }
 
-/// The catalogs a deployment declares, in declaration order.
-///
-/// **A non-empty, ordered collection, and the empty member is unrepresentable.** Composition -
-/// the point of having N - is the metadata assembler in `sutura-app`; this type is the declared
-/// configuration it is handed. Order is declaration order, which is content order: the contribution
-/// manifest is a `BTreeMap` keyed on each entry's [`CatalogSettings::name`], so this ordering is
-/// what a reviewer reads and manifest determinism does not depend on it surviving a rename.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Catalogs {
-    entries: Vec<CatalogSettings>,
-}
-
-impl Catalogs {
-    /// Reads the declared catalogs, refusing an empty list and any duplicated name.
-    pub fn parse(entries: Vec<CatalogSettings>) -> Result<Self, InvalidCatalogSettings> {
-        if entries.is_empty() {
-            return Err(InvalidCatalogSettings::EmptyCatalog);
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for entry in &entries {
-            if !seen.insert(&entry.name) {
-                return Err(InvalidCatalogSettings::DuplicateName {
-                    name: entry.name.clone(),
-                });
-            }
-        }
-        Ok(Self { entries })
-    }
-
-    /// Every catalog, in declaration order.
-    pub fn each(&self) -> impl Iterator<Item = &CatalogSettings> {
-        self.entries.iter()
-    }
-
-    /// How many catalogs are declared.
-    #[must_use]
-    pub const fn count(&self) -> usize {
-        self.entries.len()
-    }
-}
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
-mod tests {
-    use std::path::{Path, PathBuf};
+mod description_relations_tests;
 
-    use sutura_domain::model::SourceName;
-    use sutura_domain::pinned::DefinitionVersion;
+#[cfg(test)]
+mod precedence_tests;
 
-    use super::{CatalogKind, CatalogSettings, Catalogs, InvalidCatalogSettings};
-
-    fn version() -> DefinitionVersion {
-        DefinitionVersion::parse("test-1").expect("a test version is a version")
-    }
-
-    fn kind() -> CatalogKind {
-        CatalogKind::Markdown
-    }
-
-    fn name(raw: &str) -> SourceName {
-        SourceName::parse(raw).expect("a test catalog name is a name")
-    }
-
-    fn settings(name_raw: &str) -> CatalogSettings {
-        CatalogSettings::parse(
-            name(name_raw),
-            kind(),
-            PathBuf::from("/nowhere/catalog"),
-            PathBuf::from("/nowhere/data"),
-            version(),
-        )
-        .expect("a declared catalog is a catalog")
-    }
-
-    #[test]
-    fn an_unknown_catalog_kind_is_refused_against_the_available_ones() {
-        // `SourceKind`'s precedent, on the metadata side: the vocabulary is closed, and an unknown
-        // word is a parse refusal listing what it could have been rather than a silent default.
-        assert_eq!(
-            CatalogKind::parse("markdown").expect("markdown is a kind"),
-            CatalogKind::Markdown
-        );
-        assert_eq!(
-            CatalogKind::parse("datahub").expect("datahub is a kind"),
-            CatalogKind::Datahub
-        );
-        let error = CatalogKind::parse("atlas").expect_err("atlas is not a kind this build has");
-        assert!(error.to_string().contains("atlas"), "{}", error);
-        assert!(error.to_string().contains("markdown"), "{}", error);
-        assert!(CatalogKind::NAMES.contains(&"markdown"));
-        assert_eq!(
-            CatalogKind::parse(CatalogKind::Markdown.as_str()).expect("a spelling is a kind"),
-            CatalogKind::Markdown
-        );
-    }
-
-    #[test]
-    fn the_three_declaring_kinds_added_by_issue_970_parse_and_spell() {
-        // `#970` added `okf`/`openmetadata`/`rdbms` to the closed vocabulary: adapters with a
-        // crate and a recorded fixture and, at first, no composition root. Each parses and spells
-        // back its own word, and all appear in `NAMES` so a refusal lists the whole set.
-        for (kind, word) in [
-            (CatalogKind::Okf, "okf"),
-            (CatalogKind::Openmetadata, "openmetadata"),
-            (CatalogKind::Rdbms, "rdbms"),
-        ] {
-            assert_eq!(CatalogKind::parse(word).expect("a new kind is a kind"), kind);
-            assert_eq!(kind.as_str(), word);
-            assert!(CatalogKind::NAMES.contains(&word), "{word} is not in NAMES");
-        }
-    }
-
-    #[test]
-    fn the_datacontract_kind_parses_and_spells() {
-        // `#973` added `datacontract` to the closed vocabulary, the same shape `#970`'s three
-        // kinds took above - kept as its own cell rather than folded into that one, so a future
-        // diff to either proves only what it touched.
-        assert_eq!(
-            CatalogKind::parse("datacontract").expect("datacontract is a kind"),
-            CatalogKind::DataContract
-        );
-        assert_eq!(CatalogKind::DataContract.as_str(), "datacontract");
-        assert!(CatalogKind::NAMES.contains(&"datacontract"));
-    }
-
-    #[test]
-    fn an_empty_directory_is_refused_rather_than_resolving_to_the_working_directory() {
-        let error = CatalogSettings::parse(name("catalog"), kind(), PathBuf::new(), PathBuf::from("data"), version())
-            .expect_err("an empty catalog directory is not a directory");
-        assert_eq!(error, InvalidCatalogSettings::EmptyPath { name: "catalogs[].dir" });
-
-        let error = CatalogSettings::parse(name("catalog"), kind(), PathBuf::from("catalog"), PathBuf::new(), version())
-            .expect_err("an empty data directory is not a directory");
-        assert_eq!(
-            error,
-            InvalidCatalogSettings::EmptyPath {
-                name: "catalogs[].data_dir"
-            }
-        );
-    }
-
-    #[test]
-    fn a_directory_that_does_not_exist_yet_is_accepted() {
-        // Deliberate. Checking existence here would be a claim that is already stale by the time
-        // the catalog is loaded, and it would make configuration validation depend on the
-        // filesystem - which is what makes a settings test need a temporary directory.
-        let settings = settings("catalog");
-        assert_eq!(settings.name(), &name("catalog"));
-        assert_eq!(settings.kind(), CatalogKind::Markdown);
-        assert_eq!(settings.dir(), Some(PathBuf::from("/nowhere/catalog").as_path()));
-        assert_eq!(settings.data_dir(), Some(PathBuf::from("/nowhere/data").as_path()));
-        assert_eq!(settings.version().as_str(), "test-1");
-    }
-
-    #[test]
-    fn an_empty_catalog_list_is_refused_rather_than_serving_nothing() {
-        // A deployment serves at least one metadata source; an empty `catalogs:` is a typo, not a
-        // choice, and it is refused at the registry rather than discovering that no bundle loads.
-        assert_eq!(
-            Catalogs::parse(Vec::new()).expect_err("no catalog is not a deployment"),
-            InvalidCatalogSettings::EmptyCatalog
-        );
-    }
-
-    #[test]
-    fn two_catalogs_may_not_share_one_declared_name() {
-        // The contribution manifest keys on the declared name, so a duplicate name is two
-        // contributors a record cannot tell apart - refused by name, like a duplicated source alias.
-        let error = Catalogs::parse(vec![settings("model"), settings("model")])
-            .expect_err("the same name twice is two contributors nobody can tell apart");
-        assert_eq!(error, InvalidCatalogSettings::DuplicateName { name: name("model") });
-        let catalogs = Catalogs::parse(vec![settings("structure"), settings("metrics")])
-            .expect("two distinct names are two distinct contributors");
-        assert_eq!(catalogs.count(), 2);
-    }
-
-    #[test]
-    fn a_datahub_entrys_three_required_fields_and_two_optional_bounds_round_trip() {
-        let base = settings("metrics");
-        assert_eq!(base.endpoint(), None);
-        assert_eq!(base.token_file(), None);
-        assert_eq!(base.metric_property(), None);
-        assert_eq!(base.deadline_seconds(), None);
-        assert_eq!(base.max_response_bytes(), None);
-
-        let complete = base
-            .clone()
-            .with_datahub_reader(
-                String::from("https://datahub.example"),
-                PathBuf::from("/nowhere/token"),
-                String::from("deployment_metric_document"),
-            )
-            .expect("all three required fields are non-empty")
-            .with_datahub_bounds(Some(45), Some(1 << 20));
-        assert_eq!(complete.endpoint(), Some("https://datahub.example"));
-        assert_eq!(complete.token_file(), Some(Path::new("/nowhere/token")));
-        assert_eq!(complete.metric_property(), Some("deployment_metric_document"));
-        assert_eq!(complete.deadline_seconds(), Some(45));
-        assert_eq!(complete.max_response_bytes(), Some(1 << 20));
-
-        // Declaring neither bound is not a refusal - `None` is what selects the reader's own
-        // recommended default, resolved by the composition root rather than by this type.
-        let defaulted = base
-            .with_datahub_reader(
-                String::from("https://datahub.example"),
-                PathBuf::from("/nowhere/token"),
-                String::from("deployment_metric_document"),
-            )
-            .expect("all three required fields are non-empty");
-        assert_eq!(defaulted.deadline_seconds(), None);
-        assert_eq!(defaulted.max_response_bytes(), None);
-    }
-
-    #[test]
-    fn a_datahub_entry_missing_any_of_the_three_required_fields_is_refused_naming_it() {
-        let base = settings("metrics");
-        let missing_endpoint = base
-            .clone()
-            .with_datahub_reader(String::new(), PathBuf::from("/nowhere/token"), String::from("p"))
-            .expect_err("an empty endpoint is refused");
-        assert_eq!(
-            missing_endpoint,
-            InvalidCatalogSettings::MissingForDatahub { field: "endpoint" }
-        );
-
-        let missing_token_file = base
-            .clone()
-            .with_datahub_reader(String::from("https://datahub.example"), PathBuf::new(), String::from("p"))
-            .expect_err("an empty token_file is refused");
-        assert_eq!(
-            missing_token_file,
-            InvalidCatalogSettings::MissingForDatahub { field: "token_file" }
-        );
-
-        let missing_property = base
-            .with_datahub_reader(
-                String::from("https://datahub.example"),
-                PathBuf::from("/nowhere/token"),
-                String::new(),
-            )
-            .expect_err("an empty metric_property is refused");
-        assert_eq!(
-            missing_property,
-            InvalidCatalogSettings::MissingForDatahub {
-                field: "metric_property"
-            }
-        );
-    }
-
-    #[test]
-    fn an_openmetadata_entrys_two_required_fields_and_two_optional_bounds_round_trip() {
-        let base = settings("metrics");
-        assert_eq!(base.endpoint(), None);
-        assert_eq!(base.token_file(), None);
-        assert_eq!(base.deadline_seconds(), None);
-        assert_eq!(base.max_response_bytes(), None);
-
-        let complete = base
-            .clone()
-            .with_http_reader(String::from("https://openmetadata.example"), PathBuf::from("/nowhere/token"))
-            .expect("all required fields are non-empty")
-            .with_read_bounds(Some(45), Some(1 << 20));
-        assert_eq!(complete.endpoint(), Some("https://openmetadata.example"));
-        assert_eq!(complete.token_file(), Some(Path::new("/nowhere/token")));
-        assert_eq!(complete.deadline_seconds(), Some(45));
-        assert_eq!(complete.max_response_bytes(), Some(1 << 20));
-
-        // Declaring neither bound is not a refusal - `None` is what selects the reader's own
-        // recommended default, resolved by the composition root rather than by this type.
-        let defaulted = base
-            .with_http_reader(String::from("https://openmetadata.example"), PathBuf::from("/nowhere/token"))
-            .expect("all required fields are non-empty");
-        assert_eq!(defaulted.deadline_seconds(), None);
-        assert_eq!(defaulted.max_response_bytes(), None);
-    }
-
-    #[test]
-    fn an_openmetadata_entry_missing_either_required_field_is_refused_naming_it() {
-        let base = CatalogSettings::parse(
-            name("metrics"),
-            CatalogKind::Openmetadata,
-            PathBuf::from("/nowhere/catalog"),
-            PathBuf::from("/nowhere/data"),
-            version(),
-        )
-        .expect("a declared catalog is a catalog");
-        let missing_endpoint = base
-            .clone()
-            .with_http_reader(String::new(), PathBuf::from("/nowhere/token"))
-            .expect_err("an empty endpoint is refused");
-        assert_eq!(
-            missing_endpoint,
-            InvalidCatalogSettings::MissingForReader {
-                kind: "openmetadata",
-                field: "endpoint"
-            }
-        );
-
-        let missing_token_file = base
-            .with_http_reader(String::from("https://openmetadata.example"), PathBuf::new())
-            .expect_err("an empty token_file is refused");
-        assert_eq!(
-            missing_token_file,
-            InvalidCatalogSettings::MissingForReader {
-                kind: "openmetadata",
-                field: "token_file"
-            }
-        );
-    }
-
-    /// `#975`: `CatalogSettings::parse` leaves the interval at never (a settings file fills in
-    /// the default), a positive value round-trips, and every kind takes it - not only `datahub`,
-    /// unlike the three fields above.
-    #[test]
-    fn a_refresh_interval_defaults_to_never_and_round_trips_on_every_kind() {
-        for kind in [CatalogKind::Markdown, CatalogKind::Datahub, CatalogKind::Okf] {
-            let base = CatalogSettings::parse(
-                name("catalog"),
-                kind,
-                PathBuf::from("/nowhere/catalog"),
-                PathBuf::from("/nowhere/data"),
-                version(),
-            )
-            .expect("a directory and a version are a settings");
-            assert_eq!(base.refresh_seconds(), None, "{kind:?}");
-            let declared = base.with_refresh_seconds(Some(300)).expect("a positive interval is usable");
-            assert_eq!(declared.refresh_seconds(), Some(300), "{kind:?}");
-        }
-    }
-
-    /// A declared `0` is refused rather than read as "never" or "as fast as possible" - the same
-    /// reasoning `ReadBounds::parse` (in `sutura-catalog-datahub`) applies to a zero deadline.
-    #[test]
-    fn a_zero_refresh_interval_is_refused_naming_the_catalog() {
-        let error = settings("catalog")
-            .with_refresh_seconds(Some(0))
-            .expect_err("a zero interval is not an interval");
-        assert_eq!(error, InvalidCatalogSettings::ZeroRefresh { name: name("catalog") });
-    }
-}
+#[cfg(test)]
+mod bound_tests;

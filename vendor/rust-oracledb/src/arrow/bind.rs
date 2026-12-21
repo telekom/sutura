@@ -28,13 +28,27 @@
 // Defines support for binding Arrow record batches to SQL statements.
 //-----------------------------------------------------------------------------
 
+use arrow_array::Array;
 use arrow_array::cast::AsArray;
-use arrow_array::types::{
-    Date32Type, Date64Type, Decimal128Type, Float32Type, Float64Type,
-    Int8Type, Int16Type, Int32Type, Int64Type, TimestampMicrosecondType,
-    TimestampMillisecondType, TimestampNanosecondType, TimestampSecondType,
-    UInt8Type, UInt16Type, UInt32Type, UInt64Type,
-};
+use arrow_array::types::Date32Type;
+use arrow_array::types::Date64Type;
+use arrow_array::types::Decimal128Type;
+use arrow_array::types::Decimal256Type;
+use arrow_array::types::Float16Type;
+use arrow_array::types::Float32Type;
+use arrow_array::types::Float64Type;
+use arrow_array::types::Int8Type;
+use arrow_array::types::Int16Type;
+use arrow_array::types::Int32Type;
+use arrow_array::types::Int64Type;
+use arrow_array::types::TimestampMicrosecondType;
+use arrow_array::types::TimestampMillisecondType;
+use arrow_array::types::TimestampNanosecondType;
+use arrow_array::types::TimestampSecondType;
+use arrow_array::types::UInt8Type;
+use arrow_array::types::UInt16Type;
+use arrow_array::types::UInt32Type;
+use arrow_array::types::UInt64Type;
 use arrow_schema::DataType;
 use arrow_schema::TimeUnit;
 
@@ -61,21 +75,31 @@ pub(crate) fn column_db_type(
         | DataType::UInt16
         | DataType::UInt32
         | DataType::UInt64
-        | DataType::Decimal128(_, _) => Ok(crate::DB_TYPE_NUMBER),
-        DataType::Float32 => Ok(crate::DB_TYPE_BINARY_FLOAT),
+        | DataType::Decimal128(_, _)
+        | DataType::Decimal256(_, _) => Ok(crate::DB_TYPE_NUMBER),
+        DataType::Float16 | DataType::Float32 => {
+            Ok(crate::DB_TYPE_BINARY_FLOAT)
+        }
         DataType::Float64 => Ok(crate::DB_TYPE_BINARY_DOUBLE),
-        DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _) => {
-            Ok(crate::DB_TYPE_TIMESTAMP)
+        DataType::Date32 | DataType::Date64 => Ok(crate::DB_TYPE_TIMESTAMP),
+        DataType::Timestamp(_, timezone) => {
+            if timezone.as_ref().is_some_and(|timezone| !timezone.is_empty()) {
+                Ok(crate::DB_TYPE_TIMESTAMP_TZ)
+            } else {
+                Ok(crate::DB_TYPE_TIMESTAMP)
+            }
         }
         DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
             Ok(crate::DB_TYPE_VARCHAR)
         }
-        DataType::Binary | DataType::LargeBinary | DataType::BinaryView => {
-            Ok(crate::DB_TYPE_RAW)
+        DataType::Binary
+        | DataType::LargeBinary
+        | DataType::FixedSizeBinary(_)
+        | DataType::BinaryView => Ok(crate::DB_TYPE_RAW),
+        DataType::Null => Ok(crate::DB_TYPE_NUMBER),
+        _ => {
+            Err(Error::unsupported_arrow_type(column.data_type().to_string()))
         }
-        _ => Err(Error::unsupported_arrow_type(
-            column.data_type().to_string(),
-        )),
     }
 }
 
@@ -86,11 +110,7 @@ pub(crate) fn column_max_size(
 ) -> usize {
     macro_rules! max_size {
         ($e:expr) => {
-            $e.iter()
-                .flatten()
-                .map(|item| item.len())
-                .max()
-                .unwrap_or(0)
+            $e.iter().flatten().map(|item| item.len()).max().unwrap_or(0)
         };
     }
     match column.data_type() {
@@ -100,6 +120,9 @@ pub(crate) fn column_max_size(
         DataType::Binary => max_size!(column.as_binary::<i32>()),
         DataType::LargeBinary => max_size!(column.as_binary::<i64>()),
         DataType::BinaryView => max_size!(column.as_binary_view()),
+        DataType::FixedSizeBinary(_) => {
+            column.as_fixed_size_binary().value_length() as usize
+        }
         _ => 0,
     }
 }
@@ -111,92 +134,115 @@ pub(crate) fn write_to_buf(
     row_index: usize,
     metadata: &Metadata,
     buf: &mut WriteBuffer,
-) {
-    let is_null = column.is_null(row_index);
-    let value: &dyn ToDbValue = match column.data_type() {
-        DataType::Boolean => {
-            &(!is_null).then(|| column.as_boolean().value(row_index))
-        }
-        DataType::Int8 => &(!is_null)
-            .then(|| column.as_primitive::<Int8Type>().value(row_index)),
-        DataType::Int16 => &(!is_null)
-            .then(|| column.as_primitive::<Int16Type>().value(row_index)),
-        DataType::Int32 => &(!is_null)
-            .then(|| column.as_primitive::<Int32Type>().value(row_index)),
-        DataType::Int64 => &(!is_null)
-            .then(|| column.as_primitive::<Int64Type>().value(row_index)),
-        DataType::UInt8 => &(!is_null)
-            .then(|| column.as_primitive::<UInt8Type>().value(row_index)),
-        DataType::UInt16 => &(!is_null)
-            .then(|| column.as_primitive::<UInt16Type>().value(row_index)),
-        DataType::UInt32 => &(!is_null)
-            .then(|| column.as_primitive::<UInt32Type>().value(row_index)),
-        DataType::UInt64 => &(!is_null)
-            .then(|| column.as_primitive::<UInt64Type>().value(row_index)),
-        DataType::Float32 => &(!is_null)
-            .then(|| column.as_primitive::<Float32Type>().value(row_index)),
-        DataType::Float64 => &(!is_null)
-            .then(|| column.as_primitive::<Float64Type>().value(row_index)),
-        DataType::Decimal128(_, _) => &(!is_null).then(|| {
-            let str_val = column
-                .as_primitive::<Decimal128Type>()
-                .value_as_string(row_index);
-            let num: OracleNumber = str_val.parse().unwrap();
-            num
-        }),
-        DataType::Date32 => &(!is_null).then(|| {
-            OracleTimestamp::from(
-                column
-                    .as_primitive::<Date32Type>()
-                    .value_as_datetime(row_index)
-                    .unwrap(),
-            )
-        }),
-        DataType::Date64 => &(!is_null).then(|| {
-            OracleTimestamp::from(
-                column
-                    .as_primitive::<Date64Type>()
-                    .value_as_datetime(row_index)
-                    .unwrap(),
-            )
-        }),
-        DataType::Timestamp(time_unit, _) => &(!is_null).then(|| {
-            let ts = match time_unit {
-                TimeUnit::Second => column
-                    .as_primitive::<TimestampSecondType>()
-                    .value_as_datetime(row_index),
-                TimeUnit::Millisecond => column
-                    .as_primitive::<TimestampMillisecondType>()
-                    .value_as_datetime(row_index),
-                TimeUnit::Microsecond => column
-                    .as_primitive::<TimestampMicrosecondType>()
-                    .value_as_datetime(row_index),
-                TimeUnit::Nanosecond => column
-                    .as_primitive::<TimestampNanosecondType>()
-                    .value_as_datetime(row_index),
+) -> Result<(), Error> {
+    let value: &dyn ToDbValue = if column.is_null(row_index) {
+        &metadata.db_type()
+    } else {
+        match column.data_type() {
+            DataType::Boolean => &column.as_boolean().value(row_index),
+            DataType::Int8 => {
+                &column.as_primitive::<Int8Type>().value(row_index)
             }
-            .unwrap();
-            OracleTimestamp::from(ts)
-        }),
-        DataType::Utf8 => {
-            &(!is_null).then(|| column.as_string::<i32>().value(row_index))
+            DataType::Int16 => {
+                &column.as_primitive::<Int16Type>().value(row_index)
+            }
+            DataType::Int32 => {
+                &column.as_primitive::<Int32Type>().value(row_index)
+            }
+            DataType::Int64 => {
+                &column.as_primitive::<Int64Type>().value(row_index)
+            }
+            DataType::UInt8 => {
+                &column.as_primitive::<UInt8Type>().value(row_index)
+            }
+            DataType::UInt16 => {
+                &column.as_primitive::<UInt16Type>().value(row_index)
+            }
+            DataType::UInt32 => {
+                &column.as_primitive::<UInt32Type>().value(row_index)
+            }
+            DataType::UInt64 => {
+                &column.as_primitive::<UInt64Type>().value(row_index)
+            }
+            DataType::Float16 => {
+                &column.as_primitive::<Float16Type>().value(row_index).to_f32()
+            }
+            DataType::Float32 => {
+                &column.as_primitive::<Float32Type>().value(row_index)
+            }
+            DataType::Float64 => {
+                &column.as_primitive::<Float64Type>().value(row_index)
+            }
+            DataType::Decimal128(..) => &column
+                .as_primitive::<Decimal128Type>()
+                .value_as_string(row_index)
+                .parse::<OracleNumber>()?,
+            DataType::Decimal256(precision, scale) => {
+                &OracleNumber::from_decimal256(
+                    column.as_primitive::<Decimal256Type>().value(row_index),
+                    *precision,
+                    *scale,
+                )?
+            }
+            DataType::Date32 => {
+                let days =
+                    column.as_primitive::<Date32Type>().value(row_index);
+                let seconds = days * 86_400;
+                &OracleTimestamp::from_arrow_timestamp(
+                    seconds.into(),
+                    TimeUnit::Second,
+                )?
+            }
+            DataType::Date64 => &OracleTimestamp::from_arrow_timestamp(
+                column.as_primitive::<Date64Type>().value(row_index),
+                TimeUnit::Second,
+            )?,
+            DataType::Timestamp(time_unit, _) => match time_unit {
+                TimeUnit::Second => &OracleTimestamp::from_arrow_timestamp(
+                    column
+                        .as_primitive::<TimestampSecondType>()
+                        .value(row_index),
+                    *time_unit,
+                )?,
+                TimeUnit::Millisecond => {
+                    &OracleTimestamp::from_arrow_timestamp(
+                        column
+                            .as_primitive::<TimestampMillisecondType>()
+                            .value(row_index),
+                        *time_unit,
+                    )?
+                }
+                TimeUnit::Microsecond => {
+                    &OracleTimestamp::from_arrow_timestamp(
+                        column
+                            .as_primitive::<TimestampMicrosecondType>()
+                            .value(row_index),
+                        *time_unit,
+                    )?
+                }
+                TimeUnit::Nanosecond => {
+                    &OracleTimestamp::from_arrow_timestamp(
+                        column
+                            .as_primitive::<TimestampNanosecondType>()
+                            .value(row_index),
+                        *time_unit,
+                    )?
+                }
+            },
+            DataType::Utf8 => &column.as_string::<i32>().value(row_index),
+            DataType::Utf8View => &column.as_string_view().value(row_index),
+            DataType::LargeUtf8 => &column.as_string::<i64>().value(row_index),
+            DataType::Binary => &column.as_binary::<i32>().value(row_index),
+            DataType::FixedSizeBinary(_) => {
+                &column.as_fixed_size_binary().value(row_index)
+            }
+            DataType::BinaryView => &column.as_binary_view().value(row_index),
+            DataType::LargeBinary => {
+                &column.as_binary::<i64>().value(row_index)
+            }
+            DataType::Null => &None::<OracleNumber>,
+            _ => unreachable!("should be handled in column_db_type()"),
         }
-        DataType::Utf8View => {
-            &(!is_null).then(|| column.as_string_view().value(row_index))
-        }
-        DataType::LargeUtf8 => {
-            &(!is_null).then(|| column.as_string::<i64>().value(row_index))
-        }
-        DataType::Binary => {
-            &(!is_null).then(|| column.as_binary::<i32>().value(row_index))
-        }
-        DataType::BinaryView => {
-            &(!is_null).then(|| column.as_binary_view().value(row_index))
-        }
-        DataType::LargeBinary => {
-            &(!is_null).then(|| column.as_binary::<i64>().value(row_index))
-        }
-        _ => unreachable!("should be handled in column_db_type()"),
     };
-    value.to_buf(buf, metadata.db_type(), true);
+    value.to_buf(buf, metadata.db_type(), true)
 }

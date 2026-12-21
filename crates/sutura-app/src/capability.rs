@@ -11,7 +11,7 @@
 //! calls another adapter* - so a set owned by one of them is a set the other has to reach through it,
 //! which is the same argument that moved the driving port itself out of `sutura-http`. One source in
 //! the crate that declares the port is the only shape in which two transports **cannot** disagree
-//! about what this deployment offers, and `docs/implementation-plan.md`'s
+//! about what this deployment offers, and
 //! `both_transports_describe_the_same_tools` is the property that needs it.
 //!
 //! **What is shared is the SET, the identifier and the scope. Not the prose.** Each transport writes
@@ -64,6 +64,28 @@ use std::collections::BTreeSet;
 /// deterministic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Capability {
+    /// How much of the last catalog load or refresh was dropped, by reason - counts only, never a
+    /// name or a value.
+    ///
+    /// [`crate::surface::Surface::catalog_status`]. Declared first: it discloses strictly less than
+    /// [`Capability::DescribeCatalog`] does (a count where that lists a name), so the least-to-most
+    /// reading of declaration order this enum's own documentation states puts it ahead rather than
+    /// behind. A caller holding only this capability cannot recover a single metric or dimension
+    /// name from it - `github.com/telekom/sutura#2138` part d.
+    DescribeCatalogStatus,
+    /// The same drop as [`Capability::DescribeCatalogStatus`], but per element: URN, platform,
+    /// element path and the typed reason, bounded and possibly truncated.
+    ///
+    /// [`crate::surface::Surface::catalog_status`] again - same value, a wider rendering. A separate
+    /// scope rather than a field unlocked by the same one: a deployment that wants an operator
+    /// dashboard to see HOW MUCH is dropping must not thereby grant seeing WHICH elements dropped,
+    /// so the narrower disclosure keeps its own capability and the detail is a strictly larger one a
+    /// caller needs an additional grant for - `github.com/telekom/sutura#2138` part d.
+    ///
+    /// **Never advertised on the agent surface.** `sutura-mcp` strips this unconditionally, the same
+    /// way it strips [`Capability::RunRemoteLeg`]: an operator detail surface belongs to a transport a
+    /// person reads, not to a tool a model calls on its own initiative.
+    DescribeCatalogStatusDetail,
     /// Read the pinned bundle: which metrics exist, at which grains, with which dimensions and which
     /// filter values.
     ///
@@ -72,10 +94,19 @@ pub enum Capability {
     /// business information even with no row of data in it, which is why it is a capability at all
     /// rather than something public.
     DescribeCatalog,
+    /// Search visible models across catalogs.
+    SearchCatalog,
     /// Answer one governed question about one certified metric.
     ///
     /// [`crate::surface::Surface::answer`].
     AskMetric,
+    /// Run one remote leg this node certifies, under the caller already established at this node.
+    ///
+    /// [`crate::surface::Surface::run_remote_leg`]. Neither transport offers it: a leg arrives over
+    /// the node-to-node channel `docs/adr/20261017032054-leg-transport-between-sutura-nodes.md` describes, not over a served tool surface, so both
+    /// `sutura-http` and `sutura-mcp` remove it with [`Permitted::without`] regardless of a caller's
+    /// own scopes.
+    RunRemoteLeg,
     /// Run one literal SQL statement against the configured source, off by default. A `multi-user`
     /// deployment starts with it on only while some source is an acknowledged `shared-service-user`.
     ///
@@ -89,7 +120,7 @@ pub enum Capability {
 ///
 /// A `const` rather than a literal inside [`Capability::every`], so the seed of the walk is one value
 /// a reader can check against the declaration order above.
-const FIRST: Capability = Capability::DescribeCatalog;
+const FIRST: Capability = Capability::DescribeCatalogStatus;
 
 impl Capability {
     /// The next capability in declaration order, or `None` at the end.
@@ -101,8 +132,12 @@ impl Capability {
     /// the same reason.
     const fn next(self) -> Option<Self> {
         match self {
-            Self::DescribeCatalog => Some(Self::AskMetric),
-            Self::AskMetric => Some(Self::RunSql),
+            Self::DescribeCatalogStatus => Some(Self::DescribeCatalogStatusDetail),
+            Self::DescribeCatalogStatusDetail => Some(Self::DescribeCatalog),
+            Self::DescribeCatalog => Some(Self::SearchCatalog),
+            Self::SearchCatalog => Some(Self::AskMetric),
+            Self::AskMetric => Some(Self::RunRemoteLeg),
+            Self::RunRemoteLeg => Some(Self::RunSql),
             Self::RunSql => None,
         }
     }
@@ -124,8 +159,12 @@ impl Capability {
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
+            Self::DescribeCatalogStatus => "describe_catalog_status",
+            Self::DescribeCatalogStatusDetail => "describe_catalog_status_detail",
             Self::DescribeCatalog => "describe_catalog",
+            Self::SearchCatalog => "search_catalog",
             Self::AskMetric => "ask_metric",
+            Self::RunRemoteLeg => "run_remote_leg",
             Self::RunSql => "run_sql",
         }
     }
@@ -143,8 +182,12 @@ impl Capability {
     #[must_use]
     pub const fn scope(self) -> &'static str {
         match self {
+            Self::DescribeCatalogStatus => "sutura:catalog.status",
+            Self::DescribeCatalogStatusDetail => "sutura:catalog.status.detail",
             Self::DescribeCatalog => "sutura:catalog.read",
+            Self::SearchCatalog => "sutura:catalog.search",
             Self::AskMetric => "sutura:metrics.ask",
+            Self::RunRemoteLeg => "sutura:legs.run",
             Self::RunSql => "sutura:sql.run",
         }
     }
@@ -165,10 +208,10 @@ impl Capability {
 /// # It fails closed, and the consequence is named rather than softened
 ///
 /// A verified caller whose token names no capability scope is permitted **nothing**: it sees no tools
-/// and every call is refused. That follows from `AGENTS.md`'s *fail closed on the query path* and from
-/// `docs/implementation-plan.md`'s own *"a caller without a scope cannot see the tool it lacks"*, and
-/// it means a deployment that switches `security.inbound` on without authoring scopes at its
-/// authorization server has switched every caller off.
+/// and every call is refused. That follows from the *fail closed on the query path* rule of
+/// `.agents/skills/sutura/secure-by-design/SKILL.md`, and it means a deployment that switches
+/// `security.inbound` on without authoring scopes at its authorization server has switched every
+/// caller off.
 ///
 /// **What keeps that discoverable rather than mysterious is the refusal**: the HTTP surface answers
 /// `403` with `code: insufficient_scope` and a sentence naming the exact scope string to grant, so an
@@ -193,8 +236,8 @@ impl Permitted {
     ///
     /// **What a deployment that establishes no caller identity permits, and the name says so.** It is
     /// not a bypass and not a default: it is the correct answer when there is no verified claim to
-    /// narrow by, and a filter over an unverified claim is the thing `docs/implementation-plan.md`
-    /// calls *worse than no filter - it looks like a control*.
+    /// narrow by, and a filter over an unverified claim is worse than no filter: it looks like a
+    /// control.
     ///
     /// Two callers today: `sutura_http`'s capability layer, for a deployment with no
     /// `security.inbound` block, and `sutura_mcp::serve_stdio`, where the process boundary is the
@@ -278,14 +321,14 @@ mod tests {
     /// `Capability::next`, so comparing its length to its own length would prove nothing. A variant
     /// added to the enum fails this test, which is the reminder that a new capability is a change to
     /// the deployed contract - a scope an authorization server has to be configured with.
-    const HOW_MANY: usize = 3;
+    const HOW_MANY: usize = 7;
 
     #[test]
     fn the_walk_reaches_every_capability() {
         assert_eq!(Capability::every().count(), HOW_MANY);
         // And the seed is the first declared one, so the order a tool list renders in is the order
         // the enum reads in.
-        assert_eq!(Capability::every().next(), Some(Capability::DescribeCatalog));
+        assert_eq!(Capability::every().next(), Some(Capability::DescribeCatalogStatus));
     }
 
     /// The identifiers and the scopes are part of the deployed contract, so they are pinned by VALUE.
@@ -295,10 +338,21 @@ mod tests {
     /// test is what puts that in front of whoever renames it.
     #[test]
     fn the_identifier_and_the_scope_of_each_capability_are_fixed_strings() {
+        assert_eq!(Capability::DescribeCatalogStatus.id(), "describe_catalog_status");
+        assert_eq!(Capability::DescribeCatalogStatus.scope(), "sutura:catalog.status");
+        assert_eq!(Capability::DescribeCatalogStatusDetail.id(), "describe_catalog_status_detail");
+        assert_eq!(
+            Capability::DescribeCatalogStatusDetail.scope(),
+            "sutura:catalog.status.detail"
+        );
         assert_eq!(Capability::DescribeCatalog.id(), "describe_catalog");
         assert_eq!(Capability::DescribeCatalog.scope(), "sutura:catalog.read");
+        assert_eq!(Capability::SearchCatalog.id(), "search_catalog");
+        assert_eq!(Capability::SearchCatalog.scope(), "sutura:catalog.search");
         assert_eq!(Capability::AskMetric.id(), "ask_metric");
         assert_eq!(Capability::AskMetric.scope(), "sutura:metrics.ask");
+        assert_eq!(Capability::RunRemoteLeg.id(), "run_remote_leg");
+        assert_eq!(Capability::RunRemoteLeg.scope(), "sutura:legs.run");
         assert_eq!(Capability::RunSql.id(), "run_sql");
         assert_eq!(Capability::RunSql.scope(), "sutura:sql.run");
     }
@@ -377,6 +431,20 @@ mod tests {
         let every_scope = Permitted::granted_by(Capability::every().map(Capability::scope)).without(Capability::RunSql);
         assert!(!every_scope.includes(Capability::RunSql));
         assert!(every_scope.includes(Capability::AskMetric));
+    }
+
+    /// `telekom/sutura#137` step 3: a token minted for a different capability does not carry
+    /// `sutura:legs.run` along for free, so a caller that may only ask a metric may not run a
+    /// remote leg at this surface.
+    #[test]
+    fn running_a_remote_leg_needs_its_own_scope_not_ask_metrics() {
+        let metrics_only = Permitted::granted_by([Capability::AskMetric.scope()]);
+        assert!(!metrics_only.includes(Capability::RunRemoteLeg));
+        assert!(!metrics_only.advertised().any(|shown| shown == Capability::RunRemoteLeg));
+
+        let legs_only = Permitted::granted_by([Capability::RunRemoteLeg.scope()]);
+        assert!(legs_only.includes(Capability::RunRemoteLeg));
+        assert!(!legs_only.includes(Capability::AskMetric));
     }
 
     /// Advertisement and permission read the same set, so they cannot disagree.

@@ -96,11 +96,15 @@ pub mod capability;
 pub mod client_address;
 pub mod constants;
 pub mod correlation;
+#[cfg(feature = "flight")]
+pub mod flight;
 pub mod host;
 pub mod inbound;
 pub mod metrics;
 pub mod middleware;
 pub mod openapi;
+#[cfg(any(feature = "flight", feature = "worker"))]
+mod original_uri;
 pub(crate) mod principal;
 pub mod problem;
 pub mod router;
@@ -132,12 +136,18 @@ pub use crate::client_address::ClientAddress;
 pub use crate::correlation::{CorrelationId, NotACorrelationId};
 pub use crate::inbound::{InboundGate, InboundNotUsable, VerifiedCaller};
 pub use crate::problem::{Failure, ProblemBody};
+#[cfg(feature = "worker")]
+pub use crate::router::worker_router;
 pub use crate::router::{Assembled, RouterNotBuilt, assemble, router};
 pub use crate::servable::{NotServable, ServableSettings};
+pub use crate::server::{ServeFailed, serve, serve_on};
 #[cfg(feature = "tls")]
-pub use crate::server::serve_tls;
-pub use crate::server::{ServeFailed, serve};
+pub use crate::server::{serve_tls, serve_tls_on};
+#[cfg(feature = "flight")]
+pub use crate::state::FlightMount;
 pub use crate::state::ServiceState;
+#[cfg(feature = "worker")]
+pub use crate::state::WorkerMount;
 #[cfg(feature = "agent")]
 pub use crate::state::{AgentMount, ReplicaSpendGauge, SpendHeadroomPush};
 pub use crate::surface::{ErasedCause, LocalService, ServiceNotStarted, Surface, SurfaceFailure, cause_chain};

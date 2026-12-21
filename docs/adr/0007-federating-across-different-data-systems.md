@@ -824,7 +824,7 @@ name; and `answer` refusing when the plan's source is not the warehouse's.
 
 **The fourth column names the branch that moves each one, and no longer a step number.** An earlier
 version of this table indexed into an ordered list further down this page, which made this record a
-second owner of a step number while `docs/implementation-plan.md` was the first
+second owner of a step number while the implementation plan, since deleted, was the first
 
 - the exact shape the *one owner per artefact* rule exists to prevent. The plan owns the numbering;
   this record names branches.
@@ -863,7 +863,7 @@ Dependent work, so it stacks: `stax` is in the dev shell and
 owes, because work whose test passes against the base behaviour proves nothing.
 
 **Named by branch and NOT numbered, deliberately.** An earlier version of this section numbered eight
-steps while `docs/implementation-plan.md` numbered its own branches differently,
+steps while the implementation plan, since deleted, numbered its own branches differently,
 and the table above indexed into this list - two owners for one artefact, and a third reader having to
 reconcile them. The plan owns the numbering and the dependency graph. What is below is this record's
 *ordering argument*: which work must precede which, and why, in the vocabulary the plan already uses.
@@ -978,7 +978,7 @@ governance boundary is crossed that nothing in this system models.
 
 - **Track 1 is worth shipping on its own and blocks nothing in track 2, and that is a weaker claim
   than this bullet used to make.** It said track 1 should not wait for track 2, which reads as an
-  ordering instruction - and `docs/implementation-plan.md` puts
+  ordering instruction - and the implementation plan, since deleted, put
   `feat/postgres-adapter` after the compose tier, for a reason this record agrees with: an adapter that
   lands before there is a real server to point it at is tested against a fake asserting our own code
   back to us. So the surviving claim is about **independence rather than precedence**: one BigQuery
@@ -2005,3 +2005,25 @@ refusal. It does not change the decision.
   holds: a second fact's compound link is matched for every leg that joins onto the fact.
 - The kind of each second-fact link is checked against the first fact's when the legs have run. The
   catalog's declared types for the second fact's relationships are not checked at plan time.
+
+## Twenty-sixth amendment, 2026-11-07: the Oracle goldens are executed in one CI job
+
+The *Seventh amendment*'s sentence "The repository records no live Oracle execution: the Oracle
+goldens declare `Venue::ByHandOnly` and prove rendering only" is historical, and so are its echoes
+in the *first amendment* of `docs/adr/0003` and the *third amendment* of `docs/adr/0008`, which
+cite it. Left above as written, per the amendment convention; the correction is here. The
+`oracle-tier` CI job starts the compose `oracle` profile and runs the golden matrix and the
+federated differential for Oracle against it. The dialect axis declares Oracle `Evidence::Executed`,
+which requires all four execution golden families, and the job compares each against what that
+database answers. `Venue` and `Evidence::RenderOnly` are deleted: no dialect is left whose goldens
+only render, and the workspace denies `dead_code` on a variant nothing constructs.
+
+**Limits.**
+
+- One CI job, and no `just validate` leg: no gate there provisions an Oracle, so the conformance
+  packs stay unbound for this adapter.
+- The example corpus only, answered under one declared user per cell. The *Seventh amendment*'s
+  last paragraph stands: the direct driver supplies no per-subject token authentication, and
+  `docs/adr/0008` keeps that decision deferred.
+- The Seventh amendment's remarks on the `FETCH FIRST` golden and on the quoted identifier case are
+  not corrected here.

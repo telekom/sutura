@@ -1,17 +1,19 @@
 diff --git a/crates/sutura-catalog-local/src/lib.rs b/crates/sutura-catalog-local/src/lib.rs
+index 6165a77dd..35d8d517c 100644
 --- a/crates/sutura-catalog-local/src/lib.rs
 +++ b/crates/sutura-catalog-local/src/lib.rs
-@@ -597,8 +597,11 @@
-     /// edit here.
-     fn assemble(self) -> Result<Declared, LocalCatalogError> {
+@@ -669,11 +669,9 @@ impl Collected {
+     fn assemble(self, definitions_bound: DefinitionsByteBound) -> Result<Declared, LocalCatalogError> {
          let declared = self.declared.unwrap_or_else(<LocalCatalog as SemanticCatalog>::capabilities);
--        let definitions = Definitions::assemble(self.models, self.relationships, self.metrics)
--            .map_err(|cause| LocalCatalogError::Inconsistent { cause })?;
-+        let definitions =
-+            Definitions::assemble(self.models, self.relationships, self.metrics).map_err(|cause| LocalCatalogError::Model {
+         let definitions = Definitions::assemble_bounded(self.models, self.relationships, self.metrics, definitions_bound)
+-            .map_err(|cause| match cause {
+-                InconsistentDefinitions::DimensionShadowsTimeBucket { metric, dimension } => {
+-                    LocalCatalogError::DimensionShadowsTimeBucket { metric, dimension }
+-                }
+-                cause => LocalCatalogError::Inconsistent { cause },
++            .map_err(|cause| LocalCatalogError::Model {
 +                path: PathBuf::new(),
 +                cause: InvalidModelDocument::PrimaryKey(Box::new(cause)),
-+            })?;
+             })?;
          let knowledge = Knowledge::assemble(
              &definitions,
-             KnowledgeInput::new(

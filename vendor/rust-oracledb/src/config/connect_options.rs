@@ -45,7 +45,7 @@ use std::net::ToSocketAddrs;
 use std::thread;
 use std::time::Duration;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Address {
     host: Option<String>,
     port: Option<u16>,
@@ -145,7 +145,7 @@ impl Address {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AddressList {
     source_route: Option<bool>,
     load_balance: Option<bool>,
@@ -253,7 +253,7 @@ impl AddressList {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Description {
     source_route: Option<bool>,
     load_balance: Option<bool>,
@@ -641,6 +641,15 @@ impl Description {
         self.sid.as_deref().unwrap_or("")
     }
 
+    /// Returns whether the configuration uses DRCP or not.
+    pub(crate) fn uses_drcp(&self) -> bool {
+        if let Some(ref server_type) = self.server_type {
+            server_type.eq_ignore_ascii_case("pooled")
+        } else {
+            false
+        }
+    }
+
     /// Validates the description.
     pub(crate) fn validate(&self, connect_string: &str) -> Result<(), Error> {
         if self.address_lists.is_empty() {
@@ -656,7 +665,7 @@ impl Description {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DescriptionList {
     source_route: Option<bool>,
     load_balance: Option<bool>,
@@ -823,6 +832,7 @@ impl DescriptionOption {
         description: Description,
         config: &Config,
     ) -> Result<DescriptionOption, Error> {
+        let requires_tcps = config.get_auth_type().requires_tcps();
         let connect_data = description.build_connect_data(config);
         let mut address_options = Vec::<AddressOption>::new();
         let address_lists = calc_active_children(
@@ -839,6 +849,9 @@ impl DescriptionOption {
                 address_list.load_balance(),
             );
             for address in addresses {
+                if address.protocol() != "tcps" && requires_tcps {
+                    return Err(Error::auth_requires_tcps());
+                }
                 let addrs_iter =
                     (address.host(), address.port()).to_socket_addrs()?;
                 for addr in addrs_iter {
@@ -847,11 +860,7 @@ impl DescriptionOption {
                 }
             }
         }
-        Ok(DescriptionOption {
-            description,
-            connect_data,
-            address_options,
-        })
+        Ok(DescriptionOption { description, connect_data, address_options })
     }
 
     /// Attempts to establish a connection to the database using the
@@ -870,6 +879,11 @@ impl DescriptionOption {
             thread::sleep(retry_delay);
         }
         result
+    }
+
+    /// Returns the description associated with the option.
+    pub(crate) fn description(&self) -> &Description {
+        &self.description
     }
 }
 

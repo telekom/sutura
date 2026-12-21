@@ -17,17 +17,48 @@ use crate::proxy::{ClientAddressSource, TrustedProxies};
 use crate::raw::RawSettings;
 use crate::runtime::{AdmissionTimeout, EngineWorkers, QueryConcurrency, RuntimeSettings, ShutdownGrace, WorkingSetCeiling};
 use crate::security::{AccessToken, DeploymentIdentity, SecuritySettings, TlsTermination};
-use crate::server::{AllowedHost, BindAddress, BodyLimit, RequestTimeout, ServerSettings};
+use crate::server::{AllowedHost, BindAddress, BodyLimit, DeclaredNodeInput, RequestTimeout, ServerRole, ServerSettings};
 use crate::sources::caller_identity::CallerIdentityBlocks;
 use crate::sources::{RawSourceEntry, SourceRegistry};
 use crate::telemetry::{LogFilter, LogFormat, ServiceName, TelemetrySettings};
+
+fn parse_tls(raw: &RawSettings) -> Result<Option<crate::server::TlsMaterial>, SettingsError> {
+    let tls = crate::server::TlsMaterial::parse(
+        raw.server.tls_certificate.as_deref(),
+        raw.server.tls_key.as_deref(),
+        raw.server.tls_node_authority.as_deref(),
+    )
+    .map_err(|cause| SettingsError::TlsMaterial { cause })?;
+    match (tls, raw.server.nodes.as_ref()) {
+        (tls, None) => Ok(tls),
+        (Some(tls), Some(nodes)) => {
+            let others: Vec<DeclaredNodeInput<'_>> = nodes
+                .others
+                .iter()
+                .map(|node| DeclaredNodeInput::new(node.url.as_str(), node.role.as_str(), node.sources.as_slice()))
+                .collect();
+            let tls = tls.with_nodes(&nodes.own, &others).map_err(|refusal| match refusal {
+                crate::server::DeclaredNodeRefusal::Tls(cause) => SettingsError::TlsMaterial { cause },
+                crate::server::DeclaredNodeRefusal::Node(cause) => SettingsError::InvalidDeclaredNode { cause },
+            })?;
+            let tls = tls
+                .address_family(nodes.address_family)
+                .map_err(|cause| SettingsError::InvalidDeclaredNode { cause })?;
+            Ok(Some(tls.across_above(nodes.across_above_bytes)))
+        }
+        (None, Some(_)) => Err(SettingsError::TlsMaterial {
+            cause: crate::server::InvalidTlsMaterial::NodesWithoutAuthority,
+        }),
+    }
+}
 
 pub(super) fn parse_server(raw: &RawSettings) -> Result<ServerSettings, SettingsError> {
     let bind = BindAddress::parse(&raw.server.host, raw.server.port).map_err(|cause| SettingsError::Bind { cause })?;
     let timeout = RequestTimeout::parse(raw.server.request_timeout_seconds).map_err(|cause| SettingsError::Bound { cause })?;
     let body = BodyLimit::parse(raw.server.max_body_bytes).map_err(|cause| SettingsError::Bound { cause })?;
-    let tls = crate::server::TlsMaterial::parse(raw.server.tls_certificate.as_deref(), raw.server.tls_key.as_deref())
-        .map_err(|cause| SettingsError::TlsMaterial { cause })?;
+    let tls = parse_tls(raw)?;
+    let wait = raw.server.nodes.as_ref().and_then(|nodes| nodes.wait_for_workers_seconds);
+    let tls = tls.map(|tls| tls.wait_for_workers(wait));
     let allowed_hosts = raw
         .server
         .allowed_hosts
@@ -35,11 +66,13 @@ pub(super) fn parse_server(raw: &RawSettings) -> Result<ServerSettings, Settings
         .map(|written| AllowedHost::parse(written).map_err(|cause| SettingsError::AllowedHost { cause }))
         .collect::<Result<_, _>>()?;
     Ok(ServerSettings::new(
+        ServerRole::parse(&raw.server.role).map_err(|cause| SettingsError::Role { cause })?,
         bind,
         timeout,
         body,
         tls,
         raw.server.agent_surface.enabled,
+        raw.server.flight_surface.enabled,
         allowed_hosts,
     ))
 }
@@ -70,10 +103,11 @@ pub(super) fn parse_security(raw: &RawSettings) -> Result<SecuritySettings, Sett
                 .map_err(|cause| SettingsError::Identity { cause })?,
         ),
     };
-    let inbound = match &raw.security.inbound {
-        None => None,
-        Some(written) => Some(crate::settings::inbound::parse_inbound(written)?),
-    };
+    let inbound = crate::settings::inbound::parse_verifiers(
+        raw.security.inbound.as_ref(),
+        &crate::google_endpoints::GoogleEndpoints::parse(&raw.google_endpoints)
+            .map_err(|cause| SettingsError::GoogleEndpoint { cause })?,
+    )?;
     // Deployment-wide, and parsed in `crate::settings::outbound` - absence is not a refusal, a
     // PRESENT empty block is. `outbound_identity` is the optional client pair beside the anchors
     // (`github.com/telekom/sutura#911`).
@@ -98,7 +132,11 @@ pub(super) fn parse_security(raw: &RawSettings) -> Result<SecuritySettings, Sett
 /// and let `SourceRegistry::parse_billed` do the parsing. `BTreeMap` iteration is sorted, which is what makes
 /// "an earlier entry" in the duplicate-alias refusal a deterministic phrase rather than one that
 /// depends on how the file was written.
-pub(super) fn parse_sources(raw: &RawSettings, mode: Option<&DeploymentIdentity>) -> Result<SourceRegistry, SettingsError> {
+pub(super) fn parse_sources(
+    raw: &RawSettings,
+    mode: Option<&DeploymentIdentity>,
+    inbound: &[crate::inbound::InboundVerifier],
+) -> Result<SourceRegistry, SettingsError> {
     let entries: Vec<(RawSourceEntry<'_>, CallerIdentityBlocks<'_>)> = raw
         .sources
         .iter()
@@ -109,6 +147,7 @@ pub(super) fn parse_sources(raw: &RawSettings, mode: Option<&DeploymentIdentity>
                 data_dir: source.data_dir.as_deref(),
                 billing_project: source.billing_project.as_deref(),
                 dataset: source.dataset.as_deref(),
+                ontology: source.ontology.as_deref(),
                 max_bytes_billed: source.max_bytes_billed,
                 posture: &source.posture,
                 acknowledged_because: source.acknowledged_because.as_deref(),
@@ -125,6 +164,11 @@ pub(super) fn parse_sources(raw: &RawSettings, mode: Option<&DeploymentIdentity>
                 user: source.user.as_deref(),
                 password_file: source.password_file.as_deref(),
                 transport_mode: source.transport_mode.as_deref(),
+                oracle_options: crate::sources::oracle_transport::RawOracleOptions {
+                    native_reason: source.native_encryption_acknowledged_because.as_deref(),
+                    legacy: source.legacy_password_verifier,
+                    legacy_reason: source.legacy_password_verifier_acknowledged_because.as_deref(),
+                },
                 transport_anchors: source.transport_anchors.as_deref(),
                 client_certificate: source.client_certificate.as_deref(),
                 client_key: source.client_key.as_deref(),
@@ -134,6 +178,8 @@ pub(super) fn parse_sources(raw: &RawSettings, mode: Option<&DeploymentIdentity>
             };
             let blocks = CallerIdentityBlocks {
                 google_login: source.google_login.as_ref(),
+                foundry_login: source.foundry_login.as_ref(),
+                caller_google_token: source.caller_google_token.as_ref(),
                 domain_delegation: source.domain_delegation.as_ref(),
             };
             (entry, blocks)
@@ -147,6 +193,17 @@ pub(super) fn parse_sources(raw: &RawSettings, mode: Option<&DeploymentIdentity>
     let mut registry = SourceRegistry::parse_billed(entries.iter().map(|&(ref entry, blocks)| (entry, blocks)), &billing, mode)
         .map_err(|cause| SettingsError::Sources { cause })?;
     for (written, source) in &raw.sources {
+        crate::sources::foundry::declare(
+            &mut registry,
+            written,
+            source.client_credentials.as_ref(),
+            source.verification_client_credentials.as_ref(),
+            source.exclude_object_types.as_deref(),
+        )
+        .map_err(|cause| SettingsError::Sources { cause })?;
+        registry
+            .declare_admitted_by(written, source.admitted_by.as_deref(), inbound)
+            .map_err(|cause| SettingsError::SourceAdmission { cause })?;
         if let Some(value) = source.inbound_token_at_pool.as_deref() {
             registry
                 .acknowledge_inbound_token_at_pool(written, value)
@@ -156,8 +213,28 @@ pub(super) fn parse_sources(raw: &RawSettings, mode: Option<&DeploymentIdentity>
             crate::sources::caller_session::declare(&mut registry, written, value)
                 .map_err(|cause| SettingsError::Sources { cause })?;
         }
+        if let Some(value) = source.hash_buckets_acknowledged_because.as_deref() {
+            registry
+                .acknowledge_hash_buckets(written, value)
+                .map_err(|cause| SettingsError::Sources { cause })?;
+        }
+        if let Some(value) = source.unbounded_number.as_deref() {
+            crate::sources::type_mapping::declare(&mut registry, written, value)
+                .map_err(|cause| SettingsError::Sources { cause })?;
+        }
+        if let Some(value) = source.split.as_deref() {
+            crate::sources::split::declare(&mut registry, written, value).map_err(|cause| SettingsError::Sources { cause })?;
+        }
+        if let Some(value) = source.catalog_visibility.as_deref()
+            && let Ok(alias) = sutura_domain::model::SourceName::parse(written)
+        {
+            crate::sources::catalog_visibility::declare(&mut registry, &alias, value)
+                .map_err(|cause| SettingsError::CatalogVisibility { cause })?;
+        }
     }
-    Ok(registry)
+    let endpoints = crate::google_endpoints::GoogleEndpoints::parse(&raw.google_endpoints)
+        .map_err(|cause| SettingsError::GoogleEndpoint { cause })?;
+    Ok(registry.with_google_endpoints(endpoints))
 }
 
 pub(super) fn parse_rate_limit(raw: &RawSettings, environment: Environment) -> Result<RateLimitSettings, SettingsError> {
@@ -290,11 +367,18 @@ pub(super) fn parse_plan_ceilings(raw: &RawSettings) -> Result<PlanCeilings, Set
 ///
 /// `catalog_prose` is branched on rather than required, so a deployment that removed the key from
 /// its own copy of the defaults gets the default rather than a deserialization failure.
-/// Infallible: a boolean has no invalid form. Named as its own function anyway, matching the other
-/// groups, so `Settings::parse` reads as one list of "read this section" calls rather than one
-/// inline and the rest not.
-pub(super) const fn parse_tools(raw: &RawSettings) -> crate::tools::ToolsSettings {
-    crate::tools::ToolsSettings::new(raw.tools.run_sql.enabled)
+/// Deserialization already parsed each listed alias; the list itself is parsed here.
+pub(super) fn parse_tools(raw: &RawSettings) -> Result<crate::tools::ToolsSettings, SettingsError> {
+    let sources = raw
+        .tools
+        .run_sql
+        .sources
+        .clone()
+        .map(crate::tools::RunSqlSources::parse)
+        .transpose();
+    Ok(crate::tools::ToolsSettings::new(raw.tools.run_sql.enabled)
+        .with_federation_allowed(raw.tools.run_sql.federation_allowed)
+        .with_sources(sources.map_err(|cause| SettingsError::RunSqlSources { cause })?))
 }
 
 pub(super) fn parse_prompt(raw: &RawSettings) -> Result<PromptSettings, SettingsError> {

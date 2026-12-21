@@ -62,9 +62,19 @@ Node A plans the question and runs the combine. Node B owns the source of one le
 3. **A typed leg crosses the wire, never SQL text.** The domain holds one wire document for a leg,
    on the `Query` precedent: `Deserialize` with `deny_unknown_fields`. B parses it into a `LegPlan`
    against its own certified catalog, and never trusts the sender's leg for what a metric means. B
-   refuses every leg that names a metric, table, column or metric term that B does not certify, or
-   that omits a required filter of B's own definition of the metric
-   (`crates/sutura-domain/src/measure.rs:383-389`). The refusal is a new variant
+   refuses every leg that names a metric, table, column or metric term that B does not certify, and
+   every fact leg that reads a term off a table other than its own root, that is rooted on the
+   metric's own table and omits a required filter of B's own definition of the metric
+   (`crates/sutura-domain/src/measure.rs:383-389`), or that is not bounded by its own range on B's
+   bucket column for the metric, at most `query::MAX_RANGE_DAYS` long: B holds the time bound
+   itself, as its own planner does. A lookup leg carries no range. A remote leg may only name what
+   its metric declares: each join is a hop of one of the metric's dimension chains, or the
+   relationship B's planner joins the leg's root to its shared calendar by; each dimension key or
+   filter is a declared dimension reached through its own chain, and a filter binds only values in
+   that dimension's allowlist unless it is the metric's required filter; each link key is one of
+   the metric's crossing hops; and a lookup leg is rooted only where one of the metric's chains
+   crosses into B's source. A lookup leg names its metric, with that metric's digest, and B reads
+   it against that metric's dimension chains into its root. The refusal is a new variant
    `RemoteLegNotCertified { source }` of `sutura-domain`'s `RefusalReason`
    (`crates/sutura-domain/src/query.rs:137`), added in #137 step 3. A maps it to the same variant,
    naming its `node` source. So B judges a leg by B's own certified definition, and a leg that
@@ -97,19 +107,19 @@ Node A plans the question and runs the combine. Node B owns the source of one le
 
 ## The refusals this adds
 
-| Where      | Refused                                                                                                  | Why                                                                                                                                                             |
-| ---------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A, load    | A `node` source with no `delegation`, with `delegation` on a shared entry, or with an `http://` endpoint | The `InvalidDelegation` set, reused (`crates/sutura-config/src/sources/placement.rs:667-688`). No caller's raw token is sent, and no token crosses in the clear |
-| A, load    | A `delegation` while the inbound mode is not `direct`                                                    | Existing: `NotFitToServe::DelegationWithoutDirectInbound` (`crates/sutura-config/src/settings/posture.rs:200-216`)                                              |
-| A, load    | The last hop's audience equals A's own resource identifier                                               | Such a token is valid at A too, so it is the caller's own token by another route                                                                                |
-| A, request | An anonymous caller, or a caller with no assertion                                                       | Existing, at the broker (`crates/sutura-config/src/credentials/declared.rs:38-39`)                                                                              |
-| A, request | An exchange that fails, or returns the wrong audience, the wrong type or an expired token                | Existing: `DelegationFailed`, `503 identity_unavailable`                                                                                                        |
-| A, request | A `Presented` other than `SubjectToken`                                                                  | Decision 2                                                                                                                                                      |
-| B, boot    | The Flight surface on, and the inbound mode not `direct`                                                 | B must verify the exchanged token as its own caller                                                                                                             |
-| B, boot    | The Flight mount with a declared inbound identity that is not attached                                   | The router does not build, as for `/mcp` (`crates/sutura-http/src/router.rs:599-612`)                                                                           |
-| B, request | A token that does not verify                                                                             | `401` before any handler                                                                                                                                        |
-| B, request | A leg over a shared source, over a source that runs no legs, or over a `node` source                     | Decisions 7 and 9                                                                                                                                               |
-| B, request | A leg with an uncertified metric, table, column or term, or with no required filter of B's definition    | Decision 3: `RemoteLegNotCertified`                                                                                                                             |
+| Where      | Refused                                                                                                                                                                                                                                                                   | Why                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A, load    | A `node` source with no `delegation`, with `delegation` on a shared entry, or with an `http://` endpoint                                                                                                                                                                  | The `InvalidDelegation` set, reused (`crates/sutura-config/src/sources/placement.rs:667-688`). No caller's raw token is sent, and no token crosses in the clear |
+| A, load    | A `delegation` while the inbound mode is not `direct`                                                                                                                                                                                                                     | Existing: `NotFitToServe::DelegationWithoutDirectInbound` (`crates/sutura-config/src/settings/posture.rs:200-216`)                                              |
+| A, load    | The last hop's audience equals A's own resource identifier                                                                                                                                                                                                                | Such a token is valid at A too, so it is the caller's own token by another route                                                                                |
+| A, request | An anonymous caller, or a caller with no assertion                                                                                                                                                                                                                        | Existing, at the broker (`crates/sutura-config/src/credentials/declared.rs:38-39`)                                                                              |
+| A, request | An exchange that fails, or returns the wrong audience, the wrong type or an expired token                                                                                                                                                                                 | Existing: `DelegationFailed`, `503 identity_unavailable`                                                                                                        |
+| A, request | A `Presented` other than `SubjectToken`                                                                                                                                                                                                                                   | Decision 2                                                                                                                                                      |
+| B, boot    | The Flight surface on, and the inbound mode not `direct`                                                                                                                                                                                                                  | B must verify the exchanged token as its own caller                                                                                                             |
+| B, boot    | The Flight mount with a declared inbound identity that is not attached                                                                                                                                                                                                    | The router does not build, as for `/mcp` (`crates/sutura-http/src/router.rs:599-612`)                                                                           |
+| B, request | A token that does not verify                                                                                                                                                                                                                                              | `401` before any handler                                                                                                                                        |
+| B, request | A leg over a shared source, over a source that runs no legs, or over a `node` source                                                                                                                                                                                      | Decisions 7 and 9                                                                                                                                               |
+| B, request | A leg with an uncertified metric, table, column or term, or a fact leg with a term off its root table, with no time bound of B's own, or rooted on the metric's own table with no required filter of B's definition, or a join, key or filter its metric does not declare | Decision 3: `RemoteLegNotCertified`                                                                                                                             |
 
 Each new variant is enrolled in `check-refusal-coverage`. Each refusal gets its own cell.
 
@@ -136,7 +146,7 @@ Each new variant is enrolled in `check-refusal-coverage`. Each refusal gets its 
   It ran no TLS, no authentication, no identity, no `DoGet` and no other type. Both framings carry
   the parameters as Arrow IPC, but that is reasoned, not run, for `DoExchange`.
 - **The issuer is the operator's.** sutura assumes the operator configures a valid issuer and
-  identity pool (`docs/where-identity-is-proven.md:142`). This record extends that assumption to
+  identity pool (`docs/where-identity-is-proven.md`, the served-binary row). This record extends that assumption to
   the issuer's exchange policy. A reads the issued token's `aud` and `exp` without a signature
   check. That is a misconfiguration check, not a defence. B verifies the signature.
 - **The subject at B is the issuer's, not A's.** A's exchange client checks the token type,
@@ -268,8 +278,8 @@ another version than A's", and leaves that bullet as written.
 - It does not cover the model, table and column definitions that the leg reads, the relationships
   that its dimensions reach through (`via`), the glossary or the contribution manifest. A column
   that B declares with another type, a model that B has moved to another source, or other keys on a
-  relationship, does not move the digest of a metric that did not change. Decision 3's check
-  refuses only a name that B does not certify, or a missing required filter. It does not compare
+  relationship, does not move the digest of a metric that did not change. Of those differences,
+  decision 3's check refuses only a name that B does not certify, or a missing required filter. It does not compare
   the type of a column with A's type. B plans the leg with its own declarations, so a leg with a
   different column type runs. Nothing in this record refuses that gap.
 - It is not a control against a hostile sender. The digest is not a secret, and a holder of a token
@@ -290,3 +300,36 @@ refusal.
 **What this amendment does not touch.** Where the digest travels at the bytes level, the field's
 name and its serde shape: step 3 decides them under decision 3's `deny_unknown_fields` rule. A
 digest over the models, tables and columns of a leg: not decided, and not asked.
+
+## Second amendment, 2026-10-29: the leg carries its digests, and node A's client is built
+
+The owner decided where A reads the digest of the first amendment (2026-10-18). The client receives only
+the `LegPlan`, and a catalog refresh replaces the pin without rebuilding the warehouses
+(`crates/sutura-cli/src/serve/refresh.rs`). So the planner stamps each leg with the digest of the
+definition it resolved (`Metric::digest`), and `to_wire` reads it off the leg. A leg planned before
+a refresh sends the digest it was planned under. This replaces "A reads the digests off its own pin"
+in point 4 of that amendment; the digest is the same value, read earlier.
+
+What is built: `sutura-exec-node` (decisions 1, 2, 5 and 6), the `node` source kind and its load
+refusals, and its composition behind `sutura-cli`'s default-off `node` feature. The port gains two
+defaulted items: `leg_not_certified`, which A maps to `RemoteLegNotCertified` naming its own source
+(decision 3), and `relays_to_a_node`, which B reads to refuse a leg over a `node` source (decision
+9). A shared `node` entry with no `delegation` is refused as `InvalidDelegation::NodeNotImpersonating`,
+and a last hop for A's own audience as `NotFitToServe::NodeDelegationToTheDeploymentsOwnAudience`.
+
+Limits of what is built:
+
+- `relays_to_a_node` defaults to `false`, the unsafe direction. An adapter that relays and does not
+  declare it lets a second hop through. One adapter relays, and its cell holds the line.
+- The `node` source's name at A must be the real source's name at B, because the leg names it and B
+  looks it up in its own registry. Nothing at A checks this. A mismatch is B's
+  `RemoteLegNotCertified`.
+- A node source opens only inside `sutura serve`'s mixed registry. `sutura query` and `sutura mcp`
+  refuse it. A question that compiles to a whole plan over a node source, and an anchor on one, fail
+  rather than run: a node runs legs only.
+- B's other refusals, and B's `unauthenticated`, reach A's caller as a `503`, not as their own
+  refusal or `identity_unavailable`.
+- A reads its trust anchors once, at boot. Nothing rotates them for the node channel.
+- `served::two_node` runs a spawned A against an in-process B whose surface is a recording fake: it
+  shows the leg arriving as the caller's own subject and B's refusal coming back, not a leg
+  certified or executed at B. It runs under `just test`.

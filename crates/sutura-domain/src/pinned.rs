@@ -29,131 +29,53 @@
 //! `crate::definitions` says what the twelve allowlisted crates bought, and `crate::pinned::manifest`
 //! is the fourth piece of content that made the digest cover the composition.
 
+mod load_status;
 pub mod manifest;
+mod not_validated;
+mod version;
 pub mod view;
+
+pub use load_status::{CatalogLoadStatus, MERGED_OFFENDER_LIMIT_PER_REASON, PerCatalogStatus, SkippedElement};
 
 use std::collections::BTreeMap;
 
 use crate::capabilities::MetadataCapabilities;
-use crate::catalog::{Anchor, Definitions};
+use crate::catalog::{Anchor, Definitions, DefinitionsByteBound, Metric};
 use crate::definitions::{DefinitionDigest, NotDigestible};
 use crate::knowledge::Knowledge;
-use crate::model::{MetricName, ModelName, SourceName};
+use crate::model::{MetricName, SourceName};
 use crate::plan::NotAnAnchorsPlan;
 use crate::query::RefusalReason;
 use crate::source::ExecutedAs;
-use crate::text::first_invisible;
-use crate::warehouse::cardinality::{KeyNotCounted, KeyNotUnique};
 use crate::warehouse::schema::SchemaDigest;
 
 pub use manifest::{Contribution, ContributionManifest, InvalidManifest, RequiredOrOptional};
-
-/// The longest version label we accept. Long enough for a commit id plus a tag, short enough that
-/// it cannot be used to smuggle a paragraph into an audit record.
-const MAX_VERSION_LEN: usize = 128;
-
-/// Which snapshot of the definitions this is.
-///
-/// Free-form on purpose, because what identifies a snapshot differs per catalog: a commit id, a
-/// build number, an export timestamp. What is *not* free-form is its shape, because it is echoed
-/// into provenance and into an audit record, and a value with a newline in it can forge a second
-/// record.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(try_from = "String")]
-pub struct DefinitionVersion(String);
-
-/// Why a version label was rejected.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum InvalidVersion {
-    /// Empty or whitespace-only. An unversioned snapshot must not be able to claim it is one.
-    #[error("a definition version must not be empty")]
-    Empty,
-    /// Holds a control character. This is the one that matters: provenance is written to an audit
-    /// sink line by line, so a newline here appends a record nobody wrote.
-    #[error("a definition version must not contain control characters: {value:?}")]
-    ControlCharacter { value: String },
-    /// Holds an invisible or direction-changing code point. **The second half of the reason the
-    /// variant above exists**, and it was missing: `char::is_control` is false for every one of
-    /// these (general category `Cf`, not `Cc`), so the check that refuses a newline could not see a
-    /// right-to-left override, and a version label carrying one passed.
-    ///
-    /// That matters here for exactly the reason the control-character refusal states. A version
-    /// travels in [`Provenance`], and provenance is written to an audit sink line by line, echoed
-    /// into the body of an answer, and printed by the compile command - so a label that renders as
-    /// `v2.1` in every one of those places and is a different string is a provenance record that
-    /// cannot be matched against the bundle it names. The digest is what makes an answer checkable;
-    /// two labels a reader cannot tell apart is the one way to make the version half of it useless.
-    ///
-    /// The code is reported rather than the value, which is the opposite of the variant above: a
-    /// label whose only defect is a character that draws nothing would print as though it were
-    /// correct, so the message names the character instead.
-    #[error("a definition version must not contain the invisible or direction-changing character {code:#06x}")]
-    InvisibleCharacter { code: u32 },
-    #[error("a definition version may be at most {limit} characters, {value:?} has {len}")]
-    TooLong { value: String, len: usize, limit: usize },
-}
-
-impl DefinitionVersion {
-    pub fn parse(raw: impl AsRef<str>) -> Result<Self, InvalidVersion> {
-        let trimmed = raw.as_ref().trim();
-        if trimmed.is_empty() {
-            return Err(InvalidVersion::Empty);
-        }
-        if trimmed.chars().any(char::is_control) {
-            return Err(InvalidVersion::ControlCharacter {
-                value: String::from(trimmed),
-            });
-        }
-        // Beside the control-character check rather than folded into it, because it is a second
-        // character class the first one provably cannot see. `crate::text` owns the set, so this
-        // refusal and the one an authored SQL fragment gets are the same refusal.
-        if let Some(offending) = first_invisible(trimmed) {
-            return Err(InvalidVersion::InvisibleCharacter {
-                code: u32::from(offending),
-            });
-        }
-        if trimmed.chars().count() > MAX_VERSION_LEN {
-            return Err(InvalidVersion::TooLong {
-                value: String::from(trimmed),
-                len: trimmed.chars().count(),
-                limit: MAX_VERSION_LEN,
-            });
-        }
-        Ok(Self(String::from(trimmed)))
-    }
-
-    #[inline]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for DefinitionVersion {
-    type Error = InvalidVersion;
-
-    fn try_from(raw: String) -> Result<Self, Self::Error> {
-        Self::parse(raw)
-    }
-}
-
-impl core::fmt::Display for DefinitionVersion {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+pub use not_validated::NotValidated;
+#[cfg(test)]
+use version::MAX_VERSION_LEN;
+pub use version::{DefinitionVersion, InvalidVersion};
 
 /// One metric and the digest of that one metric's canonical form.
 ///
 /// The element of [`Provenance::metric_digests`]: which metric an answer measured, and the digest
 /// certifying that metric's own canonical form. The metric name and its digest form one value so
 /// the pair cannot drift apart as it travels.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MetricDigest {
     metric: MetricName,
     digest: DefinitionDigest,
 }
 
 impl MetricDigest {
+    /// A pair stated rather than computed - [`Metric::digest`] computes one. Deserializing gives the same power, so this grants none:
+    /// a receiver compares the pair with its own pin and never trusts it.
+    #[inline]
+    #[must_use]
+    pub const fn new(metric: MetricName, digest: DefinitionDigest) -> Self {
+        Self { metric, digest }
+    }
+
     /// The metric this entry certifies.
     #[inline]
     pub const fn metric(&self) -> &MetricName {
@@ -165,6 +87,12 @@ impl MetricDigest {
     pub const fn digest(&self) -> &DefinitionDigest {
         &self.digest
     }
+}
+
+/// `metric` with a stated digest, for a hand-built leg no node certifies.
+#[cfg(test)]
+pub(crate) fn stated_digest(metric: MetricName) -> MetricDigest {
+    MetricDigest::new(metric, DefinitionDigest::parse("a".repeat(64)).expect("a digest"))
 }
 
 /// What defined an answer, and what each of its legs executed as - travelling with it.
@@ -189,12 +117,13 @@ impl MetricDigest {
 /// were served, so it cannot prevent a disclosure and does not attempt to. It makes one attributable
 /// and it makes a misconfiguration visible to whoever reads an answer; the thing that keeps a shared
 /// source from being served unnoticed is a boot refusal.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Provenance {
     version: DefinitionVersion,
     digest: DefinitionDigest,
     schema_digest: SchemaDigest,
     executed_as: ExecutedAs,
+    executions: Vec<crate::warehouse::execution::Execution>,
     /// One digest per metric this answer measured, in the order the question listed them.
     ///
     /// The bundle digest names the whole snapshot; each of these names the one metric whose
@@ -204,6 +133,19 @@ pub struct Provenance {
 }
 
 impl Provenance {
+    /// Records request-local execution details, outside the definition and schema digests.
+    #[must_use]
+    pub fn with_executions(mut self, executions: Vec<crate::warehouse::execution::Execution>) -> Self {
+        self.executions = executions;
+        self
+    }
+
+    /// Submissions in the supplied order, including repeated operations.
+    #[must_use]
+    pub fn executions(&self) -> &[crate::warehouse::execution::Execution] {
+        &self.executions
+    }
+
     /// Private, and that is the second half of the fix in this file.
     ///
     /// [`PinnedDefinitions::provenance`] is the only way to obtain one, so a `Provenance` is always a
@@ -224,6 +166,7 @@ impl Provenance {
             digest,
             schema_digest,
             executed_as,
+            executions: Vec::new(),
             metric_digests,
         }
     }
@@ -257,6 +200,26 @@ impl Provenance {
     pub const fn executed_as(&self) -> &ExecutedAs {
         &self.executed_as
     }
+}
+
+/// Why a digest another node sent does not agree with this pin.
+///
+/// Typed, and it names a metric and no definition text: the digest is the whole of what travels.
+#[derive(Debug, thiserror::Error)]
+pub enum NotAgreed {
+    /// This pin defines no such metric, so there is no definition of it to agree with.
+    #[error("metric {metric} is not defined here")]
+    MetricUnknown { metric: MetricName },
+    /// This pin defines the metric differently from the sender's pin.
+    #[error("metric {metric} is defined differently here")]
+    Differs { metric: MetricName },
+    /// This pin's own digest of the metric could not be computed.
+    #[error("the digest of metric {metric} could not be computed")]
+    NotDigestible {
+        metric: MetricName,
+        #[source]
+        cause: NotDigestible,
+    },
 }
 
 /// An immutable, hashed snapshot of everything a catalog said.
@@ -463,6 +426,40 @@ impl PinnedDefinitions {
         Provenance::new(version, digest, schemas.clone(), executed_as, Vec::new())
     }
 
+    /// The digest of one metric of this pin, with the metric's name.
+    ///
+    /// Computed here from the definitions this pin holds. A [`MetricDigest`] that was deserialized is
+    /// a sender's claim: [`Self::agrees_on`] compares it, and nothing stores it. A [`Provenance`]
+    /// holds only digests this method computed, because `Provenance::new` is private.
+    pub fn metric_digest(&self, metric: &MetricName) -> Result<MetricDigest, NotDigestible> {
+        DefinitionDigest::of_metric(&self.definitions, metric).map(|digest| MetricDigest {
+            metric: metric.clone(),
+            digest,
+        })
+    }
+
+    /// This pin's definition of `theirs`'s metric, when this pin defines it as the sender did.
+    ///
+    /// **Per metric, never per bundle.** The bundle digest, the glossary, the contribution manifest
+    /// and every other metric are not read, so two pins that differ there still agree on a metric
+    /// that is the same in both (`docs/adr/20261017032054-leg-transport-between-sutura-nodes.md`,
+    /// amendment of 2026-10-18). Not a control against a hostile sender: the digest is not a secret.
+    pub fn agrees_on(&self, theirs: &MetricDigest) -> Result<&Metric, NotAgreed> {
+        let name = theirs.metric();
+        let Some(metric) = self.definitions.metric(name) else {
+            return Err(NotAgreed::MetricUnknown { metric: name.clone() });
+        };
+        let ours = self.metric_digest(name).map_err(|cause| NotAgreed::NotDigestible {
+            metric: name.clone(),
+            cause,
+        })?;
+        if ours.digest() == theirs.digest() {
+            Ok(metric)
+        } else {
+            Err(NotAgreed::Differs { metric: name.clone() })
+        }
+    }
+
     /// The provenance to attach to one answer formed over the named metrics: the bundle digest
     /// plus one per-metric digest per name, in request order.
     ///
@@ -480,12 +477,7 @@ impl PinnedDefinitions {
     ) -> Result<Provenance, NotDigestible> {
         let metric_digests = metrics
             .into_iter()
-            .map(|name| {
-                DefinitionDigest::of_metric(&self.definitions, name).map(|digest| MetricDigest {
-                    metric: name.clone(),
-                    digest,
-                })
-            })
+            .map(|name| self.metric_digest(name))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Provenance::new(
             self.version.clone(),
@@ -669,7 +661,10 @@ impl AnchorReport {
         &self.checks
     }
 
-    /// Whether this report shows every anchor `pinned` declares having matched.
+    /// Whether every executable anchor in `pinned` matched.
+    ///
+    /// The compiler can refuse a discovery-only metric before any source is reached. The report
+    /// keeps that refusal as an unchecked anchor, but it does not prevent serving discovery.
     ///
     /// The rule, with no proof attached. It returns `Result<(), NotValidated>` rather than a
     /// validated bundle on purpose: this crate cannot tell whether the checks in the report ever
@@ -699,6 +694,12 @@ impl AnchorReport {
                         actual: actual.clone(),
                     });
                 }
+                Some(AnchorCheck::NotExecuted {
+                    reason:
+                        NotExecutedReason::Refused {
+                            reason: crate::query::RefusalReason::MetadataOnlyModel { metric: refused },
+                        },
+                }) if refused == metric => {}
                 Some(AnchorCheck::NotExecuted { reason }) => {
                     return Err(NotValidated::AnchorNotExecuted {
                         metric: metric.clone(),
@@ -709,80 +710,6 @@ impl AnchorReport {
         }
         Ok(())
     }
-}
-
-/// Why a bundle is not validated.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum NotValidated {
-    /// The bundle carries a metric whose computation is catalog-authored SQL, and the adapter this
-    /// build selected does not declare `Warehouse::EXECUTES_AUTHORED_SQL` - which today is every
-    /// adapter this workspace ships. The fragment is stored as written and compiled by nothing, so
-    /// this refusal is what stands between it and a served bundle; `docs/adr/0004` is the record.
-    #[error("metric {metric} uses authored SQL, and the selected execution adapter cannot execute it")]
-    AuthoredSqlNotExecutable { metric: MetricName },
-    /// The declared number and the produced one, both quoted.
-    ///
-    /// `{:?}` and not `{}`, for the reason [`crate::measure::RequiredFilter`]'s `Display` gives: a
-    /// bundle is refused on this line and somebody reads it to find out why, so the spacing of both
-    /// halves has to be visible. `expected` came from a catalog author and is an
-    /// [`AnchorValue`](crate::catalog::AnchorValue) at rest; `actual` came from the data system and
-    /// is held to nothing, which is the half that makes the quoting worth having.
-    #[error("metric {metric} was expected to produce {expected:?}, and produced {actual:?}")]
-    AnchorMismatch {
-        metric: MetricName,
-        expected: String,
-        actual: String,
-    },
-    /// The reason is the `source`, not the message, so whoever renders this walks the chain and
-    /// gets the data system's own complaint. Interpolating it would have printed the outermost
-    /// message and stopped, which is the whole of what was wrong before.
-    #[error("metric {metric}'s anchor could not be checked")]
-    AnchorNotExecuted {
-        metric: MetricName,
-        #[source]
-        reason: NotExecutedReason,
-    },
-    #[error("metric {metric} declares an anchor and no check was recorded for it")]
-    AnchorUnchecked { metric: MetricName },
-    #[error("a check was recorded for {metric}, which this bundle does not define")]
-    UnknownMetricChecked { metric: MetricName },
-    /// A declared join key the data contradicts.
-    ///
-    /// **The one boot outcome that stops a deployment over a cardinality declaration**, and it is a
-    /// `NotValidated` rather than a warning because of what the declaration buys: a `many_to_one` is
-    /// what licenses a join to be measure-preserving, and a target column that is not unique makes
-    /// the same question answer differently depending on how the plan was shaped. See
-    /// [`cardinality`](crate::warehouse::cardinality) for the two numbers that measurement produced.
-    ///
-    /// **The counts and no key value**, deliberately: this reaches an operator's log, and a
-    /// duplicated dimension key printed there is source data copied into a sink nobody scoped for
-    /// it. What it carries locates the table; the operator queries it.
-    ///
-    /// **Boxed**, because `result_large_err` is deliberately left on in this workspace and five
-    /// parsed names inline made this the widest `Result` the boot path returns.
-    #[error("{0}")]
-    DeclaredKeyNotUnique(Box<KeyNotUnique>),
-    /// A declared join key no data system would count.
-    ///
-    /// **A refusal rather than a warning, and the direction is the opposite of
-    /// [`crate::warehouse::Warehouse::preflight`]'s on purpose.** A pre-flight runs in a composition
-    /// root, where *could not verify* has somewhere to go: a `WARN` line and a deployment that
-    /// serves. This runs inside the operation that mints the proof, where the only two outcomes are
-    /// *validated* and *not* - and where the existing rule for a statement the data system would not
-    /// run is already refusal ([`NotValidated::AnchorNotExecuted`]). Silence was the third option and
-    /// is the one this variant exists to remove: it made *the identity may not read the dimension
-    /// table* - the identity-relevant case in an identity-aware runtime - indistinguishable from a
-    /// clean check.
-    ///
-    /// **What it costs**, stated with the claim: a data system briefly unreachable at boot now stops
-    /// a deployment that would have served, for a source carrying no anchored metric. For every
-    /// source that carries one, the anchor pass already refused it.
-    #[error("{0}")]
-    DeclaredKeyNotCounted(Box<KeyNotCounted>),
-    /// A federated model whose catalog declares no column type: a missing declaration, not a type to
-    /// fall back from. The federation planner takes each federated table's schema from the catalog.
-    #[error("federated model {model} declares no column type, and its schema comes from the catalog")]
-    FederatedModelUntyped { model: ModelName },
 }
 
 /// Which class of catalog adapter this is: held to the whole model, or supplying part of it.
@@ -993,6 +920,34 @@ pub trait SemanticCatalog {
 
     /// Reads the whole catalog and pins it.
     fn load(&self) -> Result<PinnedDefinitions, Self::Error>;
+
+    /// The `catalogs[].max_definitions_bytes` this instance was opened with, or
+    /// [`DefinitionsByteBound::default`] for an adapter that does not model one (every fake in a
+    /// test, and an adapter with nothing left to compose) - `github.com/telekom/sutura#2071`.
+    ///
+    /// A **default method, not required like [`Self::KIND`] and [`Self::capabilities`] above**:
+    /// those two are facts about what was linked, true of every instance alike; this is a
+    /// per-instance declaration the eight catalog adapters already carry as a field, and a test
+    /// fake gains nothing from restating it. A composer sums every contributor's own value, capped
+    /// at [`crate::catalog::DEFINITIONS_BYTES_CEILING`], so the merged bundle is checked against
+    /// what was actually declared rather than silently falling back to one contributor's bound.
+    fn definitions_bound(&self) -> DefinitionsByteBound {
+        DefinitionsByteBound::default()
+    }
+
+    /// How many elements the last [`Self::load`] dropped, by reason - `github.com/telekom/sutura#2138`
+    /// part d. A status route or an MCP `describe_catalog` surface is a reader of this, not a second
+    /// bookkeeping path: it calls this method rather than re-deriving a count from the returned
+    /// [`PinnedDefinitions`], which has already thrown per-contributor identity away.
+    ///
+    /// **Default method, empty.** An adapter that drops nothing - because it has no concept of a
+    /// drop, or because it is `strict` and refuses instead of dropping - reports the same
+    /// [`CatalogLoadStatus::default`] as one that loaded cleanly; the two are not told apart here,
+    /// because neither carries anything a caller could act on differently. An adapter that *can*
+    /// drop overrides this to read back whatever it recorded during [`Self::load`].
+    fn load_status(&self) -> CatalogLoadStatus {
+        CatalogLoadStatus::default()
+    }
 }
 
 #[cfg(test)]

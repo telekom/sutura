@@ -75,6 +75,7 @@ pub const ORA_TYPE_NUM_VECTOR: u16 = 127;
 // Oracle type buffer sizes
 pub const ORA_TYPE_SIZE_BINARY_DOUBLE: usize = 8;
 pub const ORA_TYPE_SIZE_BINARY_FLOAT: usize = 4;
+pub const ORA_TYPE_SIZE_BINARY_INTEGER: usize = 4;
 pub const ORA_TYPE_SIZE_BOOLEAN: usize = 4;
 pub const ORA_TYPE_SIZE_DATE: usize = 7;
 pub const ORA_TYPE_SIZE_INTERVAL_DS: usize = 11;
@@ -149,10 +150,21 @@ pub const PROTOCOL_VERSION_18: u16 = 318;
 pub const PROTOCOL_VERSION_23: u16 = 319;
 
 // database error constants
-pub const DB_ERR_NUM_NO_DATA_FOUND: usize = 1403;
+pub const DB_ERR_NUM_CANNOT_INSERT_NULL: usize = 1400;
+pub const DB_ERR_NUM_CHECK_CONSTRAINT_VIOLATED: usize = 2290;
+pub const DB_ERR_NUM_CHILD_RECORD_FOUND: usize = 2292;
+pub const DB_ERR_NUM_DBOBJECT_CONSTRAINT_VIOLATED: usize = 21525;
+pub const DB_ERR_NUM_EXCEEDED_IDLE_TIME: usize = 2396;
 pub const DB_ERR_NUM_INVALID_SERVICE_NAME: usize = 12514;
 pub const DB_ERR_NUM_INVALID_SID: usize = 12505;
+pub const DB_ERR_NUM_JSON_SERIALIZER_ERROR: usize = 40479;
+pub const DB_ERR_NUM_NO_DATA_FOUND: usize = 1403;
+pub const DB_ERR_NUM_PARENT_KEY_NOT_FOUND: usize = 2291;
+pub const DB_ERR_NUM_SESSION_KILLED: usize = 28;
 pub const DB_ERR_NUM_SESSION_SHUTDOWN: usize = 12572;
+pub const DB_ERR_NUM_SESSION_TERMINATED: usize = 45;
+pub const DB_ERR_NUM_UNIQUE_CONSTRAINT_VIOLATED: usize = 1;
+pub const DB_ERR_NUM_VALUE_LARGER_THAN_PRECISION: usize = 1438;
 
 // TTC field version constants
 pub const _TTC_FIELD_VERSION_11_2: u8 = 6;
@@ -193,9 +205,9 @@ pub const TTC_MSG_TYPE_PIGGYBACK: u8 = 17;
 pub const TTC_MSG_TYPE_FLUSH_OUT_BINDS: u8 = 19;
 pub const TTC_MSG_TYPE_BIT_VECTOR: u8 = 21;
 pub const TTC_MSG_TYPE_SERVER_SIDE_PIGGYBACK: u8 = 23;
-pub const _TTC_MSG_TYPE_ONEWAY_FN: u8 = 26;
+pub const TTC_MSG_TYPE_ONEWAY_FN: u8 = 26;
 pub const _TTC_MSG_TYPE_IMPLICIT_RESULTSET: u8 = 27;
-pub const _TTC_MSG_TYPE_RENEGOTIATE: u8 = 28;
+pub const TTC_MSG_TYPE_RENEGOTIATE: u8 = 28;
 pub const TTC_MSG_TYPE_END_OF_RESPONSE: u8 = 29;
 pub const _TTC_MSG_TYPE_TOKEN: u8 = 33;
 pub const TTC_MSG_TYPE_FAST_AUTH: u8 = 34;
@@ -231,7 +243,7 @@ pub const TTC_RPC_SET_END_TO_END_ATTR: u8 = 135;
 pub const TTC_RPC_REEXECUTE: u8 = 4;
 pub const TTC_RPC_REEXECUTE_AND_FETCH: u8 = 78;
 pub const _TTC_RPC_SESSION_GET: u8 = 162;
-pub const _TTC_RPC_SESSION_RELEASE: u8 = 163;
+pub const TTC_RPC_SESSION_RELEASE: u8 = 163;
 pub const TTC_RPC_SESSION_STATE: u8 = 176;
 pub const TTC_RPC_SET_KEY_VALUE: u8 = 154;
 pub const _TTC_RPC_SET_SCHEMA: u8 = 152;
@@ -300,10 +312,10 @@ pub const TTC_LOB_OP_OPEN: u32 = 0x8000;
 pub const TTC_LOB_OP_CLOSE: u32 = 0x10000;
 pub const TTC_LOB_OP_IS_OPEN: u32 = 0x11000;
 pub const TTC_LOB_OP_ARRAY: u32 = 0x80000;
-pub const _TTC_LOB_OP_FILE_EXISTS: u32 = 0x0800;
-pub const _TTC_LOB_OP_FILE_OPEN: u32 = 0x0100;
-pub const _TTC_LOB_OP_FILE_CLOSE: u32 = 0x0200;
-pub const _TTC_LOB_OP_FILE_ISOPEN: u32 = 0x0400;
+pub const TTC_LOB_OP_FILE_EXISTS: u32 = 0x0800;
+pub const TTC_LOB_OP_FILE_OPEN: u32 = 0x0100;
+pub const TTC_LOB_OP_FILE_CLOSE: u32 = 0x0200;
+pub const TTC_LOB_OP_FILE_ISOPEN: u32 = 0x0400;
 
 // LOB open modes
 pub const TTC_LOB_OPEN_READ_WRITE: u64 = 2;
@@ -341,11 +353,13 @@ pub const TTC_SESSION_STATE_EXPLICIT_BOUNDARY: u8 = 0x40;
 
 // character sets
 pub const CHARSET_ID_UTF8: u16 = 873;
+pub const CHARSET_ID_UTF16: u16 = 2000;
 
 // verifier types
-pub const _VERIFIER_TYPE_11G_1: u16 = 0xb152;
-pub const _VERIFIER_TYPE_11G_2: u16 = 0x1b25;
-pub const _VERIFIER_TYPE_12C: u16 = 0x4815;
+pub const VERIFIER_TYPE_10G: u32 = 0x939;
+pub const VERIFIER_TYPE_11G_1: u32 = 0xb152;
+pub const VERIFIER_TYPE_11G_2: u32 = 0x1b25;
+pub const VERIFIER_TYPE_12C: u32 = 0x4815;
 
 // data flags
 pub const TTC_DATA_FLAGS_EOF: u16 = 0x0040;
@@ -361,6 +375,13 @@ pub const DURATION_OFFSET: u8 = 60;
 
 // OracleNumber constants
 pub const ORA_NUM_MAX_DIGITS: usize = 40;
+
+// database object flags and extent OID
+pub const TTC_OBJ_NON_NULL_OID: u8 = 0x02;
+pub const TTC_OBJ_HAS_EXTENT_OID: u8 = 0x08;
+pub const TTC_OBJ_TOP_LEVEL: u32 = 0x01;
+pub const TTC_EXTENT_OID: [u8; 16] =
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1];
 
 // other constants
 pub const TTC_CHUNK_SIZE: usize = 32767;

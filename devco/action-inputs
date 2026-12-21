@@ -106,7 +106,7 @@ actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
   github-server-url
   allow-unsafe-pr-checkout
 
-actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
   client-id
   app-id
   private-key
@@ -194,9 +194,10 @@ actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
   include-hidden-files
   archive
 
-cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
+cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d
   name
   extraPullNames
+  host
   authToken
   signingKey
   skipPush
@@ -205,13 +206,15 @@ cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
   pushFilter
   skipAddingSubstituter
   cachixArgs
+  cachixVersion
   cachixBin
   installCommand
 
-cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702
+cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
   extra_nix_config
   github_access_token
   install_url
+  install_sha256
   install_options
   nix_path
   enable_kvm
@@ -240,11 +243,12 @@ nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
   upload-chunk-size
   token
 
-ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e
+ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5
   results_file
   results_format
   repo_token
   publish_results
   file_mode
+  fail_on_publish_error
   internal_publish_base_url
   internal_default_token

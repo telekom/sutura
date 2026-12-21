@@ -1,4 +1,5 @@
-//! One place in the compose tier waits on a child process, and it is the docker module.
+//! One place in the compose tier waits on a container-runtime child, and it is the docker module.
+//! One declared allowance, `lsof` in `lock.rs`, is an unbounded wait on a local process.
 //!
 //! The property this gate holds is *locality*, and locality is what the bound rests on. A gate
 //! that hangs prints nothing, so it reads as a slow machine rather than as a failure, and this
@@ -29,7 +30,7 @@
 //! 1. **the docker module** ([`RUNTIME`]), of which **exactly one file** may wait - that file is
 //!    the tier's waiter, whatever it is called; or
 //! 2. **a declared allowance** - one entry today, in [`ALLOWED`], each naming the ONE needle it
-//!    excuses in that file, what matches it, and why that is not an unbounded wait on a child.
+//!    excuses in that file, what matches it, and why that wait is not the defect.
 //!
 //! The first half is a discovery rather than a name, and that is deliberate: an open change moves
 //! the waiter out of the module root into a file of its own, and a gate naming the file it lives in
@@ -256,7 +257,7 @@ struct Allowance {
     /// What matches it. Printed, because a reader hitting the stale-allowance failure needs to
     /// know what the entry was about.
     what: &'static str,
-    /// Why that is not an unbounded wait on a child. Printed, because an allowance whose reason is
+    /// Why that wait is not the defect. Printed, because an allowance whose reason is
     /// unstated is indistinguishable from an oversight.
     why: &'static str,
 }

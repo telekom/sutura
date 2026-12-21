@@ -72,10 +72,10 @@ pub(crate) enum Kind {
 /// Which side of the prose/code line a hygiene gate's INPUTS fall on.
 ///
 /// A payload on [`Kind::Hygiene`] rather than a separate field, so a new gate cannot be added
-/// without answering the question: the compiler asks it, no test has to. It exists because a
-/// workflow skips the `hygiene` build for a diff of `docs/*.md` and `mkdocs.yml` alone, and the
-/// argument for that skip is a CLASSIFICATION of the sweep - not its size. A count would stay
-/// green while a gate joined the set unclassified, which is the drift that already happened.
+/// without answering the question: the compiler asks it, no test has to. `docs/hygiene-sweep.md`
+/// states the classification, and `check-gate-classification` holds it equal to this one. A count
+/// would stay green while a gate joined the set unclassified, which is the drift that already
+/// happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reads {
     /// Nothing a `docs/*.md`-or-`mkdocs.yml` diff can change: Rust, manifests, lock files, nix,
@@ -83,13 +83,12 @@ pub(crate) enum Reads {
     /// Prose OUTSIDE `docs/` is on this side too - the classification is about reachability from
     /// that diff, not about whether a gate reads English. Skipping it on such a diff loses nothing.
     Code,
-    /// At least one file such a diff CAN change - so skipping it DEFERS a real verdict, and
-    /// which verdict is what the plan's table has to say.
+    /// At least one file such a diff CAN change - so skipping it would DEFER a real verdict.
     Prose,
 }
 
 impl Reads {
-    /// The word the plan's table is keyed by. One spelling, in the type.
+    /// The word the sweep page's table is keyed by. One spelling, in the type.
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Code => "code",

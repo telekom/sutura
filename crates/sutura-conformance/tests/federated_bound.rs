@@ -134,7 +134,7 @@ mod stages {
     impl FederationCombiner for FailingCombiner {
         type Error = NotAnswered;
 
-        fn combine(&self, _: &FederatedPlan, _: Legs<'_>, _: u64) -> Result<ResultBatches, Self::Error> {
+        fn combine(&self, _: &FederatedPlan, _: Legs<'_>, _: u64, _: Deadline) -> Result<ResultBatches, Self::Error> {
             Err(NotAnswered)
         }
 
@@ -145,10 +145,18 @@ mod stages {
         fn answer_not_well_formed(&self, _: &Self::Error) -> Option<FederatedAnswerRefusal> {
             None
         }
+
+        fn workers_not_ready(&self, _: &Self::Error) -> Option<sutura_domain::plan::WorkersShort> {
+            None
+        }
+
+        fn node_lost(&self, _: &Self::Error) -> bool {
+            false
+        }
     }
 
     impl DrillAcrossCombiner for FailingCombiner {
-        fn merge(&self, _: &DrillAcrossPlan, _: &[ArmLegs<'_>], _: u64) -> Result<ResultBatches, Self::Error> {
+        fn merge(&self, _: &DrillAcrossPlan, _: &[ArmLegs<'_>], _: u64, _: Deadline) -> Result<ResultBatches, Self::Error> {
             Err(NotAnswered)
         }
     }

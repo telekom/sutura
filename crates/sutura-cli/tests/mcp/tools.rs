@@ -2,11 +2,9 @@
 //! certified question is answered over the binary's pipes, and the raw tool is absent unless a
 //! deployment turns it on.
 
-use std::path::Path;
-
 use sutura_app::Capability;
 
-use crate::harness::{SOURCE, VERSION, example_settings, recurring_revenue_june, spawn, spawn_configured};
+use crate::harness::{SOURCE, VERSION, recurring_revenue_june, spawn};
 
 /// The committed input schema for one capability, as JSON.
 ///
@@ -20,15 +18,17 @@ use crate::harness::{SOURCE, VERSION, example_settings, recurring_revenue_june, 
 /// a workspace build - so a textual compare would be asserting key order in a served reply,
 /// which is not a property anybody wants. `serde_json::Value`'s equality is map equality at
 /// every depth, which is exactly the claim.
-fn committed_schema(capability: Capability) -> serde_json::Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+#[cfg(feature = "duckdb")]
+fn committed_schema(capability: Capability, actual: &serde_json::Value) -> serde_json::Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../sutura-mcp/src/snapshots")
         .join(format!("sutura_mcp__tool__tests__{}_input_schema.snap", capability.id()));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|cause| {
         panic!(
-            "{} is the committed schema for `{}` and it is not readable: {cause}",
+            "{} is the committed schema for `{}` and it is not readable: {cause}\nserved schema:\n{}",
             path.display(),
-            capability.id()
+            capability.id(),
+            serde_json::to_string_pretty(actual).unwrap_or_default()
         )
     });
     // `---` opens the header and `---` closes it; the snapshot is what follows the second one.
@@ -44,35 +44,44 @@ fn committed_schema(capability: Capability) -> serde_json::Value {
 }
 
 #[test]
+#[cfg(feature = "duckdb")]
 fn the_schemas_the_binary_advertises_are_the_committed_ones() {
     // #117's own words for this branch: *list the tools, call one, and compare the reply against
     // the committed schema snapshots*. The comparison is what makes it a contract rather than a
     // smoke test - `sutura-mcp`'s snapshot test proves the GENERATOR, and this proves that what
     // a client generator reads off the wire is the same document a reviewer accepted.
     //
-    // Spawned with `tools.run_sql.enabled: true` so every capability - the raw tool included -
-    // is on this list; `#129`'s own `the_raw_tool_is_absent_unless_this_deployment_turned_it_on`
-    // is the test that a DEFAULT deployment does not advertise it.
-    let dir = example_settings("mcp-every-tool-advertised", "tools:\n  run_sql:\n    enabled: true\n");
-    let mut agent = spawn_configured(&dir);
+    // Spawned with the raw tool on, over a `duckdb` source, so every capability is on this list;
+    // `#129`'s own `the_raw_tool_is_absent_unless_this_deployment_turned_it_on` is the test that a
+    // DEFAULT deployment does not advertise it.
+    let dir = crate::harness::raw_sql_settings("mcp-every-tool-advertised");
+    let mut agent = crate::harness::spawn_configured(&dir);
     drop(agent.initialize());
     let result = agent.request("tools/list", &serde_json::json!({}));
     let listed = result["tools"].as_array().cloned().unwrap_or_default();
 
     // Derived from `sutura_app::Capability` rather than from a list written here, so a third
-    // capability is covered by this test the day it is added.
+    // capability is covered by this test the day it is added. `RunRemoteLeg` is excluded the same
+    // way `sutura_mcp::tool` excludes it from every list it serves: it is the node-to-node
+    // channel, never a tool this or any other surface advertises. `DescribeCatalogStatusDetail`
+    // (`telekom/sutura#2138` part d) is excluded for the same reason `tool.rs`'s own `description`
+    // gives it: it is an operator surface read over HTTP, never advertised to an agent regardless
+    // of scope.
+    let never_advertised =
+        |capability: &Capability| !matches!(capability, Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail);
     let advertised: Vec<&str> = listed.iter().filter_map(|tool| tool["name"].as_str()).collect();
-    let expected: Vec<&str> = Capability::every().map(Capability::id).collect();
+    let expected: Vec<&str> = Capability::every().filter(never_advertised).map(Capability::id).collect();
+    assert!(advertised.contains(&"search_catalog"), "{listed:?}");
     assert_eq!(advertised, expected, "{listed:?}");
 
-    for capability in Capability::every() {
+    for capability in Capability::every().filter(never_advertised) {
         let tool = listed
             .iter()
             .find(|tool| tool["name"] == capability.id())
             .unwrap_or_else(|| panic!("`{}` is not on the served surface: {listed:?}", capability.id()));
         assert_eq!(
             tool["inputSchema"],
-            committed_schema(capability),
+            committed_schema(capability, &tool["inputSchema"]),
             "the schema served for `{}` is not the committed one",
             capability.id()
         );
@@ -175,18 +184,38 @@ fn the_raw_tool_is_absent_unless_this_deployment_turned_it_on() {
     assert!(agent.close().success(), "the process did not exit cleanly");
 
     // And turned on, it is listed - the schema test above proves what it is listed AS.
-    let dir = example_settings("mcp-run-sql-enabled-listing", "tools:\n  run_sql:\n    enabled: true\n");
-    let mut agent = spawn_configured(&dir);
+    #[cfg(feature = "duckdb")]
+    {
+        let mut agent = crate::harness::spawn_configured(&crate::harness::raw_sql_settings("mcp-run-sql-enabled-listing"));
+        drop(agent.initialize());
+        let listed = agent.request("tools/list", &serde_json::json!({}));
+        assert!(
+            listed["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|tool| tool["name"].as_str())
+                .any(|name| name == "run_sql"),
+            "{listed}"
+        );
+        assert!(agent.close().success(), "the process did not exit cleanly");
+    }
+}
+
+#[test]
+fn a_catalog_search_is_answered_over_the_binarys_pipes() {
+    let mut agent = spawn();
     drop(agent.initialize());
-    let listed = agent.request("tools/list", &serde_json::json!({}));
+    let result = agent.request(
+        "tools/call",
+        &serde_json::json!({"name": "search_catalog", "arguments": {"limit": 10}}),
+    );
+    assert_ne!(result["isError"], serde_json::json!(true), "{result}");
     assert!(
-        listed["tools"]
+        result["structuredContent"]["hits"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|tool| tool["name"].as_str())
-            .any(|name| name == "run_sql"),
-        "{listed}"
+            .is_some_and(|hits| !hits.is_empty()),
+        "{result}"
     );
     assert!(agent.close().success(), "the process did not exit cleanly");
 }

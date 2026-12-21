@@ -7,8 +7,8 @@
 //! with `release.yml:82` nulled - the shape `github.com/telekom/sutura#329` was filed over - which
 //! printed only `1 place(s) where an EMPTY shipped set goes unrefused` while
 //! `declaration::read` had computed the mismatch two statements earlier. `max-lines` took exactly
-//! this fix, and `.agents/skills/sutura/gates/SKILL.md` records it a few bullets above where this
-//! gate writes.
+//! this fix, and `.agents/skills/sutura/gates/examples-and-shipped-binaries.md` records it beside where
+//! this gate writes.
 //!
 //! Its own file because the parent is against the unexemptable 1000-line cap, and it carries its
 //! own test for the reason the test-only `crate::falsifier` states: a file that adds no `#[test]` is

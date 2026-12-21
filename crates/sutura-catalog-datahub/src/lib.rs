@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 //! A [`SemanticCatalog`] over `DataHub`'s entity aspects: the canonical **declaring** source.
 //!
-//! `docs/adr/0016-what-datahub-can-carry.md` is the measurement that decides what this adapter is.
-//! `DataHub` 1.7.0 holds a measure as a raw expression string in a dialect set that does not intersect
+//! `docs/adr/0016-what-datahub-can-carry.md` is the measurement that decides what this adapter is,
+//! taken against the then-pinned `DataHub` 1.7.0 and not re-measured against the later 1.9.1 pin.
+//! `DataHub` holds a measure as a raw expression string in a dialect set that does not intersect
 //! this repository's, and its physical relationships default cardinality to many-to-many - so it
 //! supplies the physical model, the descriptions and the join columns, and supplies no measure this
 //! adapter will execute **unless the deployment defines the metric itself**, no reliable cardinality,
@@ -51,7 +52,10 @@
 //! this reader in `ci-datahub-tier` (no secret; minus its named `NOT_CARRIED` rows; evidence only
 //! of a run of it). The platform is read from each
 //! served URN; the composition root maps `catalogs[].platforms` (the single `bigquery` platform when
-//! none is written), so any unmapped platform is refused by name at load (`DataHubError::UnknownPlatform`). The *Built and not wired* register in
+//! none is written). An unmapped platform, and every other dataset/metric/relationship defect this
+//! reader can localise, is by default skipped and reported rather than refused (`github.com/telekom/sutura#2138`
+//! part a) - `with_strict(true)` restores a hard refusal by name (`DataHubError::UnknownPlatform`
+//! and friends) on the first such defect, at any grain. The *Built and not wired* register in
 //! `.agents/skills/sutura/query-surface/SKILL.md` keeps those limits; it no longer records "no
 //! composition root".
 //!
@@ -95,31 +99,49 @@
 //! because that is the promotion-candidate half; only a metric carrying the deployment-defined
 //! [`document::SuturaProperty`] becomes a certified one.
 
+mod avro_field_path;
+mod convert;
 pub mod document;
 pub mod fixture;
 #[cfg(feature = "http")]
 pub mod http;
+pub mod report;
+pub mod scope;
 #[cfg(feature = "fake")]
 pub mod test_support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "http")]
+use std::sync::Arc;
 
-use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
-use sutura_domain::catalog::{
-    Audience, Column, Definitions, Description, InconsistentDefinitions, InvalidDescription, JoinKey, JoinKeys, Metric, Model,
-    Relationship,
+use parking_lot::Mutex;
+#[cfg(feature = "http")]
+use parking_lot::RwLock;
+
+use convert::DroppedModelKind;
+pub use convert::{MODEL_NAME_LIMIT, model_name};
+pub use report::{
+    ElementPath, LoadReport, MAX_RETAINED_OFFENDERS, OFFENDERS_PER_REASON, Platform, REPORTED_SKIP_REASON_COUNT, RawUrn, Skip,
+    SkipReason, SkippedEntity,
 };
+pub use scope::ScopeFilterError;
+
+use sutura_domain::capabilities::{DeclarableKind, DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+pub use sutura_domain::catalog::{
+    Audience, DataHubPlatform, InvalidDataHubPlatform, InvalidPlatformInstanceKey, PlatformInstanceKey,
+};
+#[cfg(feature = "http")]
+use sutura_domain::catalog::{CatalogSearch, CatalogSearchPage, CatalogSearchRequest};
+use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::KnowledgeCapabilities;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeInput};
-use sutura_domain::model::{
-    ColumnName, DimensionName, JoinType, MetricName, ModelName, QualifiedTable, RelationshipName, SourceName,
-};
+use sutura_domain::model::{ColumnName, DimensionName, ModelName, SourceName};
 use sutura_domain::pinned::{
     CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
 };
 
-use crate::document::{Cardinality, RelationshipAspect, Snapshot, SuturaAnchor};
+use crate::document::Snapshot;
 
 /// The two halves of a bundle, read and checked but not yet pinned.
 ///
@@ -138,11 +160,26 @@ type Content = (Definitions, Knowledge);
 /// see the crate header, and `http`'s own module header for which of the three entity shapes that
 /// measurement actually covers.
 ///
+/// A [`Snapshot`] alongside the [`Skip`]s a non-strict [`AspectReader::read_with_skips`] localised
+/// a wire-level defect to instead of refusing the whole read.
+pub type SkippedSnapshot = Result<(Snapshot, Vec<Skip>), DataHubError>;
+
 /// A port rather than a method on [`DataHubCatalog`] for the same reason the warehouse port exists:
 /// a catalog that could be swapped for a live source without the conversion changing is the point.
 pub trait AspectReader {
     /// The aspects this deployment's `DataHub` carries, as a snapshot.
     fn read(&self) -> Result<Snapshot, DataHubError>;
+
+    /// Like [`Self::read`], but lets a reader that can localise a wire-level defect below a whole
+    /// entity ([`http::HttpAspectReader`]) skip-and-report it instead of refusing the whole read,
+    /// when `strict` is `false` (`github.com/telekom/sutura#2138` part a). `strict: true` must
+    /// still refuse on the first such defect, exactly as [`Self::read`] does.
+    ///
+    /// Default: delegates to [`Self::read`], which always refuses - a reader with nothing finer
+    /// than a whole snapshot to localise a defect to has no skip to report either way.
+    fn read_with_skips(&self, _strict: bool) -> SkippedSnapshot {
+        self.read().map(|snapshot| (snapshot, Vec::new()))
+    }
 }
 
 /// Why a record could not be read as a catalog.
@@ -166,9 +203,22 @@ pub enum DataHubError {
     ///
     /// A `sources.<alias>` entry per platform is what lets a model's data system be opened at all -
     /// `docs/adr/0016` decision 7 - and the mapping is the deployment's, not this adapter's. A model
-    /// on an unmapped platform is refused rather than guessed.
-    #[error("model {model} lives on platform {platform}, and no source is declared for it")]
-    UnknownPlatform { model: String, platform: String },
+    /// on an unmapped platform is refused rather than guessed. `urn` names the specific entity that
+    /// carried the unmapped platform, the same reason [`Self::NoFields`] carries one.
+    #[error("model {model} (urn {urn}) lives on platform {platform}, and no source is declared for it")]
+    UnknownPlatform { model: String, platform: String, urn: String },
+    /// A dataset path carried an unmapped platform-instance segment, either a database path
+    /// (`<instance>.<db>.<schema>.<table>`) or an object-store path when no direct platform source
+    /// mapping can receive the full browse path.
+    #[error(
+        "model {model} (urn {urn}) names platform instance {instance:?} (platform {platform}), and no platform_instances entry is declared for it"
+    )]
+    UnknownPlatformInstance {
+        model: String,
+        platform: String,
+        instance: String,
+        urn: String,
+    },
     /// A relationship carries no cardinality, or one this adapter cannot represent.
     ///
     /// `docs/adr/0016` decision 5: a relationship reaches a dimension only where cardinality is
@@ -193,6 +243,24 @@ pub enum DataHubError {
         on: String,
         #[source]
         cause: sutura_domain::model::InvalidQualifiedTable,
+    },
+    /// An external metadata name exceeded the bounded display-only representation.
+    #[error("metadata name on {on} cannot be retained")]
+    MetadataName {
+        on: String,
+        #[source]
+        cause: sutura_domain::model::MetadataNameError,
+    },
+    /// A source was selected for a discovery-only location.
+    #[error("metadata-only location on {on} cannot be bound to a data source")]
+    MetadataOnlyBound { on: String },
+    /// An object-store dataset path is not a safe root-relative key.
+    #[error("object key {value} on {on} is not a usable root-relative path")]
+    ObjectKey {
+        value: String,
+        on: String,
+        #[source]
+        cause: sutura_domain::model::InvalidObjectKey,
     },
     /// The `sutura` structured property's scalar value is not the metric content it claims to be.
     #[error("the sutura content of metric {metric} is not a usable metric definition")]
@@ -254,6 +322,12 @@ pub enum DataHubError {
         #[source]
         cause: NotDigestible,
     },
+    /// A dataset had no readable field left once every unusable one was accounted for - the
+    /// finest-grain degradation `github.com/telekom/sutura#2138` asks for bottoms out here: there
+    /// is nothing left on this dataset to keep, so `strict: true` refuses it by this name rather
+    /// than silently modelling a columnless table.
+    #[error("model {model} (urn {urn}, platform {platform}) has no readable fields")]
+    NoFields { model: String, urn: String, platform: String },
 }
 
 /// A catalog read from `DataHub`'s entity aspects.
@@ -262,14 +336,61 @@ pub enum DataHubError {
 /// one per composition and a generic keeps the chosen reader visible. It carries the deployment's
 /// source mapping - which `dataPlatform` answers to which `SourceName` - and the declared name and
 /// version it is recorded under, the same way `sutura-catalog-local` carries its own.
-#[derive(Debug, Clone)]
+/// `catalogs[].platform_instances`, keyed by `dataset.platform()` and then by the instance token -
+/// see the field doc on [`DataHubCatalog::platform_instances`].
+pub type PlatformInstances = BTreeMap<DataHubPlatform, BTreeMap<PlatformInstanceKey, SourceName>>;
+
+#[derive(Debug)]
 pub struct DataHubCatalog<R> {
     name: SourceName,
     version: DefinitionVersion,
     sources: BTreeMap<String, SourceName>,
+    source_identifier_dialects: BTreeMap<SourceName, sutura_domain::model::IdentifierDialect>,
+    metadata_only: bool,
+    /// Explicit catalog-wide visibility for models. Absence stays invisible to caller-scoped
+    /// views; `DataHub` has no trusted per-dataset audience mapping yet.
+    audience: Option<sutura_domain::catalog::Audience>,
+    database_sources: BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>,
+    /// `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: a
+    /// platform-instance segment that selects its own source, keyed by `dataset.platform()` and
+    /// then by the instance token - so the same token on two platforms resolves only on its own
+    /// platform. Database paths use `<instance>.<db>.<schema>.<table>`. Object-store dataset names
+    /// use `<instance>.<bucket>/<key>`; only a prefix matching a declared instance is stripped, so
+    /// a dotted bucket remains part of the full browse path for a direct `platforms` mapping.
+    platform_instances: PlatformInstances,
     reader: R,
+    #[cfg(feature = "http")]
+    loaded_search: RwLock<Option<Arc<LoadedSearchMap>>>,
+    definitions_bound: DefinitionsByteBound,
+    /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
+    /// degrade and report (`github.com/telekom/sutura#2138` part a).
+    strict: bool,
+    /// The four `catalogs[].*` scope filters, parsed - `#2138` part c. Empty on every axis means
+    /// every dataset loads.
+    scope_filters: scope::ScopeFilters,
+    scoped_dataset_search: bool,
+    /// The [`LoadReport`] from the most recent [`SemanticCatalog::load`], read back by
+    /// [`Self::last_report`].
+    last_report: Mutex<Option<LoadReport>>,
 }
 
+#[cfg(feature = "http")]
+#[derive(Debug, Clone)]
+pub(crate) struct LoadedSearchModel {
+    name: ModelName,
+    summary: String,
+    facets: http::search::LoadedFacets,
+}
+#[cfg(feature = "http")]
+pub(crate) type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
+
+/// Bundle content and dropped rows.
+type AssembledOutcome = Result<(Content, LoadReport), DataHubError>;
+
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "conversion helpers are a concern of their own, split into convert.rs to stay under the line cap"
+)]
 impl<R: AspectReader> DataHubCatalog<R> {
     /// Opens a catalog over a `DataHub` reader.
     ///
@@ -282,23 +403,332 @@ impl<R: AspectReader> DataHubCatalog<R> {
             name,
             version,
             sources,
+            source_identifier_dialects: BTreeMap::new(),
+            metadata_only: false,
+            audience: None,
+            database_sources: BTreeMap::new(),
+            platform_instances: BTreeMap::new(),
             reader,
+            #[cfg(feature = "http")]
+            loaded_search: RwLock::new(None),
+            definitions_bound: DefinitionsByteBound::DEFAULT,
+            strict: false,
+            scope_filters: scope::ScopeFilters::empty(),
+            scoped_dataset_search: false,
+            last_report: Mutex::new(None),
         }
+    }
+
+    /// Marks discovered models as metadata-only, leaving them without an executable source.
+    #[must_use]
+    pub const fn with_metadata_only(mut self, metadata_only: bool) -> Self {
+        self.metadata_only = metadata_only;
+        self
+    }
+
+    /// Applies a declared audience to every discovered model. `None` preserves fail-closed
+    /// visibility for caller-scoped discovery.
+    #[must_use]
+    pub fn with_audience(mut self, audience: Option<sutura_domain::catalog::Audience>) -> Self {
+        self.audience = audience;
+        self
+    }
+
+    /// Supplies the configured bound-source identifier limits. An absent source uses the
+    /// conservative domain parser limit.
+    #[must_use]
+    pub fn with_source_identifier_dialects(
+        mut self,
+        dialects: &BTreeMap<SourceName, sutura_domain::model::IdentifierDialect>,
+    ) -> Self {
+        self.source_identifier_dialects = dialects.clone();
+        self
+    }
+
+    /// Opts a metadata-only catalog into exact `BigQuery` project/dataset bindings.
+    #[must_use]
+    pub fn with_database_sources(
+        mut self,
+        database_sources: &BTreeMap<sutura_domain::catalog::BigQueryDatabaseId, SourceName>,
+    ) -> Self {
+        self.database_sources = database_sources.clone();
+        self
+    }
+
+    /// Declares `catalogs[].max_definitions_bytes` - `github.com/telekom/sutura#2071` - rather than
+    /// [`DefinitionsByteBound::DEFAULT`].
+    #[must_use]
+    pub const fn with_definitions_bound(mut self, definitions_bound: DefinitionsByteBound) -> Self {
+        self.definitions_bound = definitions_bound;
+        self
+    }
+
+    /// Declares `catalogs[].platform_instances` - `github.com/telekom/sutura#2141`/`#2146`: maps
+    /// `dataset.platform()` to its own instance-token-to-source map (the leading segment of an
+    /// `<instance>.<db>.<schema>.<table>` table path), so the same instance token resolves only on
+    /// its own platform. A dataset whose table path carries an instance segment with no entry here
+    /// (for its platform) is [`SkipReason::UnmappedPlatformInstance`] (strict:
+    /// [`DataHubError::UnknownPlatformInstance`]), naming the instance rather than falling through
+    /// to the generic [`SkipReason::InvalidTablePath`].
+    #[must_use]
+    pub fn with_platform_instances(mut self, platform_instances: &PlatformInstances) -> Self {
+        self.platform_instances = platform_instances.clone();
+        self
+    }
+
+    /// Declares `catalogs[].strict` - refuse on the first unusable field, aspect, relationship or
+    /// metric of any grain, rather than drop it and keep the rest
+    /// (`github.com/telekom/sutura#2138` part a). Off by default. `strict: true` is not a byte for
+    /// byte replay of the pre-#2138 refusals: it also refuses elements that code accepted
+    /// silently, for example `fields: []`, which is now [`report::SkipReason::NoFields`] rather
+    /// than passing through unflagged.
+    #[must_use]
+    pub const fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+
+    /// Declares the four `catalogs[].*` scope filters (`environments`, `exclude_environments`,
+    /// `urn_prefixes`, `exclude_urn_prefixes`) - `github.com/telekom/sutura#2138` part c.
+    /// This catalog applies these checks to the snapshot even if its reader already narrowed
+    /// the request or filtered entities before reading their aspects. A dataset a filter
+    /// excludes is never offered as a model candidate, the same whether `strict` is set or not,
+    /// but - unlike a dropped or skipped element - it is counted in the returned
+    /// [`LoadReport`] under [`SkipReason::OutOfScope`] rather than silently absent.
+    /// `domains`/`tags` filters are out of scope here.
+    ///
+    /// Refuses ([`ScopeFilterError`]) an empty prefix or environment, or one that is both
+    /// allowed and excluded (`environments` matches case-insensitively, so `PROD` and `prod`
+    /// count as the same environment for this check) - see [`scope::ScopeFilters::parse`].
+    pub fn with_scope_filters(
+        self,
+        environments: Vec<String>,
+        exclude_environments: Vec<String>,
+        urn_prefixes: Vec<String>,
+        exclude_urn_prefixes: Vec<String>,
+    ) -> Result<Self, ScopeFilterError> {
+        let filters = scope::ScopeFilters::parse(environments, exclude_environments, urn_prefixes, exclude_urn_prefixes)?;
+        Ok(self.with_parsed_scope(filters, false))
+    }
+
+    /// Attaches validated filters. An explicit scoped search returns only a subset of datasets,
+    /// so in non-strict mode a metric anchored outside that result is recorded and dropped.
+    #[must_use]
+    pub fn with_parsed_scope(mut self, filters: scope::ScopeFilters, scoped_dataset_search: bool) -> Self {
+        self.scope_filters = filters;
+        self.scoped_dataset_search = scoped_dataset_search;
+        self
+    }
+
+    /// Whether a dataset passes the configured environment and URN filters.
+    pub(crate) fn in_scope(&self, dataset: &document::DatasetAspect) -> bool {
+        self.scope_filters.matches_urn(dataset.urn())
+    }
+
+    /// The [`LoadReport`] from the most recent [`SemanticCatalog::load`], if one has completed.
+    #[must_use]
+    pub fn last_report(&self) -> Option<LoadReport> {
+        self.last_report.lock().clone()
+    }
+
+    /// The declaration pinned by an actual load - `github.com/telekom/sutura#2151`, generalising
+    /// `#2142`'s zero-model special case to `Descriptions` and `Relationships` individually.
+    ///
+    /// `<Self as SemanticCatalog>::capabilities` names `Structure`, `Descriptions` and
+    /// `Relationships` unconditional because a healthy `DataHub` deployment carries all three, but
+    /// "unconditional" is that declaration's claim about the adapter, not a guarantee about any one
+    /// load - a deployment can hold models with every description empty, or no cross-model
+    /// relationship at all, or (the `#2142` case) find no loadable dataset at all. `Descriptions`
+    /// and `Relationships` are each checked here against what THIS load's own
+    /// `definitions`/`knowledge` actually produced ([`MetadataCapabilities::produced`]): one
+    /// carried stays unconditional, one absent drops to may-provide. **That demotion is the limit of
+    /// this function**: a load that stops producing descriptions or relationships for a reason
+    /// worth a defect is no longer caught here - only a regression in `Structure` still is.
+    ///
+    /// `Structure` is pinned unconditional whenever `definitions` holds at least one model,
+    /// decided from `definitions.models()` directly rather than through the same `produced`/
+    /// `carried` check used for the other two: `Structure` is carried precisely when a model
+    /// loaded ([`sutura_domain::capabilities`]'s private `carried` function defines it that way),
+    /// so routing it through that check too would make its unconditional-ness track whatever that
+    /// function already agrees with - a future change that decouples the two (a model loaded but
+    /// `produced` stops reporting `Structure` for it) would then silently demote `Structure`
+    /// alongside the kind that broke, rather than tripping `checked_against`'s `Unprovided`
+    /// refusal. Deciding it independently keeps that refusal live.
+    ///
+    /// Shares [`REQUIRED_OR_MAY_PROVIDE`] with [`Self::capabilities`] rather than naming the eight
+    /// kinds twice - a ninth kind added to one without the other would silently narrow whichever
+    /// was missed.
+    fn pin_capabilities(definitions: &Definitions, knowledge: &Knowledge) -> MetadataCapabilities {
+        const DEMOTABLE_CANDIDATES: [DefinitionKind; 2] = [DefinitionKind::Descriptions, DefinitionKind::Relationships];
+
+        let produced = MetadataCapabilities::produced(definitions, knowledge);
+        let carried = |kind: DefinitionKind| produced.declares(DeclarableKind::Definition(kind));
+        let has_structure = !definitions.models().is_empty();
+
+        let unconditional = DefinitionCapabilities::of(
+            DEMOTABLE_CANDIDATES
+                .into_iter()
+                .filter(|kind| carried(*kind))
+                .chain(has_structure.then_some(DefinitionKind::Structure)),
+        );
+        let conditional = DEMOTABLE_CANDIDATES
+            .into_iter()
+            .filter(|kind| !carried(*kind))
+            .chain((!has_structure).then_some(DefinitionKind::Structure));
+        MetadataCapabilities::of(
+            unconditional
+                .and_may_provide(conditional)
+                .and_may_provide(REQUIRED_OR_MAY_PROVIDE),
+            KnowledgeCapabilities::none(),
+        )
+    }
+
+    /// Records a fresh [`LoadReport`], logging only what changed since the previous one.
+    fn report_load(&self, report: LoadReport) {
+        let mut guard = self.last_report.lock();
+        match guard.as_ref() {
+            Some(previous) => report.log_refresh(&self.name, previous),
+            None => report.log_startup(&self.name),
+        }
+        *guard = Some(report);
     }
 
     /// The conversion: a snapshot into the two halves of a bundle.
     ///
     /// Kept as a method that takes a [`Snapshot`] so the whole decision half is testable against a
-    /// reader that returns one, and a reader's only job is to produce a snapshot.
-    fn assemble(&self, snapshot: &Snapshot) -> Result<Content, DataHubError> {
+    /// reader that returns one, and a reader's only job is to produce a snapshot. `reader_skips`
+    /// seeds the returned [`LoadReport`] with whatever [`AspectReader::read_with_skips`] already
+    /// localised below the snapshot - the domain-level skips this method finds itself are appended
+    /// to the same list, one report either way.
+    fn assemble(
+        &self,
+        snapshot: &Snapshot,
+        reader_skips: Vec<Skip>,
+        #[cfg(feature = "http")] loaded: &mut LoadedSearchMap,
+    ) -> AssembledOutcome {
+        let mut skips = reader_skips;
+
+        // Non-strict only, and computed before any dataset converts: a model name two or more
+        // datasets would map to must skip ALL of them, not keep whichever happened to be first in
+        // `snapshot.datasets()`'s order - "first wins" is itself an arbitrary, order-dependent
+        // choice this adapter does not get to make silently. That needs every colliding name known
+        // up front, so this is a dedicated look-ahead pass rather than the single insert-and-check
+        // `convert_model` used to do inline.
+        let duplicate_models = self.duplicate_model_names(snapshot);
+
         let mut models = Vec::with_capacity(snapshot.datasets().len());
         for dataset in snapshot.datasets() {
-            models.push(self.convert_model(dataset)?);
+            // `#2138` part c: a dataset a declared scope filter excludes is never offered as a
+            // model candidate at all, in either mode - see `Self::in_scope`'s own note. It is
+            // still counted (`SkipReason::OutOfScope`), the same in strict and non-strict mode,
+            // since scoping out is not a defect `strict: true` has any reason to refuse on.
+            if !self.in_scope(dataset) {
+                let subject = model_name(dataset.platform(), dataset.table());
+                skips.push(Skip::dataset(subject, dataset, None, SkipReason::OutOfScope));
+                continue;
+            }
+            let Some(model) = self.convert_model(dataset, &duplicate_models, &mut skips)? else {
+                continue;
+            };
+            #[cfg(feature = "http")]
+            drop(loaded.insert(
+                dataset.urn().as_str().to_owned(),
+                LoadedSearchModel {
+                    name: model.name().clone(),
+                    summary: model.description().chars().take(240).collect(),
+                    facets: http::search::LoadedFacets::from_model(&model, dataset),
+                },
+            ));
+            models.push(model);
         }
+
+        let kept_models: BTreeSet<ModelName> = models.iter().map(|model| model.name().clone()).collect();
+        let models = convert::facets::attach_foreign_keys(self, models, snapshot);
+
+        // Non-strict only: every model name an in-scope dataset in `snapshot` would carry, minus
+        // the ones `convert_model` actually kept - i.e. a name that was a real dataset and lost it
+        // (collision, unmapped platform, an unusable name/table, or no readable field), told apart
+        // from a name no dataset ever offered. Deliberately `dropped_candidate_name`, not
+        // `candidate_model_name`: the latter is `None` for an unmapped platform too, which is
+        // `github.com/telekom/sutura#2138`'s own reported scenario (a relationship naming a model
+        // on a platform this catalog never declared) and must cascade exactly like any other
+        // model-level skip, not fail the whole load. Only a name that WAS a real dataset cascades
+        // below; a name no dataset ever offered at all is still exactly as unknown as before this
+        // change and still reaches `Definitions::assemble_bounded` to be refused by its own name
+        // (`UnknownModel`, `RelationshipFromUnknownModel`, ...) - that one stays a content defect,
+        // not a graceful-degradation case.
+        let dropped_models: BTreeSet<ModelName> = if self.strict {
+            BTreeSet::new()
+        } else {
+            snapshot
+                .datasets()
+                .iter()
+                .filter_map(|dataset| self.dropped_candidate_name(dataset))
+                .filter(|name| !kept_models.contains(name))
+                .collect()
+        };
+
+        // Non-strict only: the scope-filter half of the same cascade - a model name a declared
+        // scope filter excluded. `#2138` part c: a relationship or metric naming this model is
+        // dropped and recorded exactly like `dropped_models` above, told apart in the report by
+        // its own `SkipReason` variant rather than being folded into `RelationshipDroppedModel`/
+        // `MetricDroppedModel`.
+        let out_of_scope_models: BTreeSet<ModelName> = if self.strict {
+            BTreeSet::new()
+        } else {
+            snapshot
+                .datasets()
+                .iter()
+                .filter_map(|dataset| self.out_of_scope_model_name(dataset))
+                .chain(skips.iter().filter_map(|skip| self.scoped_skip_model_name(skip)))
+                .filter(|name| !kept_models.contains(name))
+                .collect()
+        };
+
+        let model_dialects: BTreeMap<_, _> = models
+            .iter()
+            .filter_map(|model| {
+                let dialect = self.source_identifier_dialects.get(model.source()?)?;
+                Some((model.name().as_str().to_owned(), *dialect))
+            })
+            .collect();
+
         let mut relationships = Vec::with_capacity(snapshot.relationships().len());
         for relationship in snapshot.relationships() {
-            relationships.push(Self::convert_relationship(relationship)?);
+            match Self::convert_relationship(relationship, &model_dialects) {
+                Ok(converted) => {
+                    if !self.strict
+                        && let Some((field, model, kind)) =
+                            Self::dangling_model_reference(&converted, &dropped_models, &out_of_scope_models)
+                    {
+                        let reason = match kind {
+                            DroppedModelKind::Dropped => SkipReason::RelationshipDroppedModel { field, model },
+                            DroppedModelKind::OutOfScope => SkipReason::RelationshipOutOfScopeModel { field, model },
+                        };
+                        skips.push(Skip::relationship(relationship.name().to_owned(), relationship, reason));
+                        continue;
+                    }
+                    relationships.push(converted);
+                }
+                Err(_) if !self.strict => {
+                    skips.push(Skip::relationship(
+                        relationship.name().to_owned(),
+                        relationship,
+                        SkipReason::InvalidRelationship,
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
         }
+
+        let via_target_dialects: BTreeMap<_, _> = relationships
+            .iter()
+            .filter_map(|relationship| {
+                let dialect = model_dialects.get(relationship.target_model().as_str())?;
+                Some((relationship.name().clone(), *dialect))
+            })
+            .collect();
+
         // A metric is converted only where the deployment defined the `sutura` structured property
         // that a certified metric needs. A metric without it is the promotion candidate `docs/adr/0016`
         // decision 4 describes - its raw expression string is decoded and set aside, never converted -
@@ -309,11 +739,62 @@ impl<R: AspectReader> DataHubCatalog<R> {
             let Some(property) = metric.sutura() else {
                 continue;
             };
-            metrics.push(Self::convert_metric(metric, property)?);
+            let dialect = property
+                .model_name()
+                .ok()
+                .and_then(|model| model_dialects.get(model.as_str()).copied())
+                .unwrap_or(sutura_domain::model::IdentifierDialect::Conservative);
+            let Some(converted) = Self::convert_metric(
+                metric,
+                property,
+                dialect,
+                &model_dialects,
+                &via_target_dialects,
+                self.strict,
+                &mut skips,
+            )?
+            else {
+                continue;
+            };
+            let converted = match &self.audience {
+                Some(audience) => converted.with_audience(audience.clone()),
+                None => converted,
+            };
+            if !self.strict && dropped_models.contains(converted.model()) {
+                skips.push(Skip::metric(
+                    metric.name().to_owned(),
+                    metric,
+                    None,
+                    SkipReason::MetricDroppedModel {
+                        model: converted.model().clone(),
+                    },
+                ));
+                continue;
+            }
+            if !self.strict
+                && (out_of_scope_models.contains(converted.model())
+                    || (self.scoped_dataset_search && !kept_models.contains(converted.model())))
+            {
+                skips.push(Skip::metric(
+                    metric.name().to_owned(),
+                    metric,
+                    None,
+                    SkipReason::MetricOutOfScopeModel {
+                        model: converted.model().clone(),
+                    },
+                ));
+                continue;
+            }
+            metrics.push(converted);
         }
 
-        let definitions =
-            Definitions::assemble(models, relationships, metrics).map_err(|cause| DataHubError::Inconsistent { cause })?;
+        // What is still NOT chased: a relationship or metric that is itself fine but depends on
+        // ANOTHER entity this cascade dropped - a metric reaching a dimension only through a
+        // relationship that was cascade-skipped above, say. Only a direct reference to a dropped
+        // MODEL is caught here; a `DataHubError` from a deeper, indirect inconsistency still
+        // propagates even in non-strict mode - a stated limit, not a silent one.
+        let definitions = Definitions::assemble_bounded(models, relationships, metrics, self.definitions_bound)
+            .map_err(|cause| DataHubError::Inconsistent { cause })?;
         // No knowledge: a snapshot has no knowledge aspect to read (see the crate header), so the
         // bundle carries none and the declaration agrees - not because no metric exists for a
         // `Referent` to name, which stopped being true when a certified metric arrived. The
@@ -321,242 +802,23 @@ impl<R: AspectReader> DataHubCatalog<R> {
         // produced any.
         let knowledge =
             Knowledge::assemble(&definitions, KnowledgeInput::none()).map_err(|cause| DataHubError::Knowledge { cause })?;
-        Ok((definitions, knowledge))
-    }
-
-    /// One `dataset` aspect into a [`Model`].
-    fn convert_model(&self, dataset: &document::DatasetAspect) -> Result<Model, DataHubError> {
-        let model = model_name(dataset.platform(), dataset.table());
-        let source = self
-            .sources
-            .get(dataset.platform())
-            .cloned()
-            .ok_or_else(|| DataHubError::UnknownPlatform {
-                model: model.clone(),
-                platform: dataset.platform().to_owned(),
-            })?;
-        let name = Self::identifier(&model, |raw| ModelName::parse(raw), "model", "a dataset")?;
-        let table = QualifiedTable::parse(dataset.table()).map_err(|cause| DataHubError::Table {
-            value: dataset.table().to_owned(),
-            on: model.clone(),
-            cause,
-        })?;
-        let mut columns = Vec::with_capacity(dataset.columns().len());
-        for column in dataset.columns() {
-            let column_name = Self::identifier(column, |raw| ColumnName::parse(raw), "column", &model)?;
-            let metadata = dataset.column_metadata(column);
-            let column = Column::from_metadata(
-                column_name,
-                metadata.and_then(document::ColumnMetadata::data_type),
-                metadata.and_then(document::ColumnMetadata::description),
-                None,
-            )
-            .map_err(|refusal| {
-                let (column, cause) = refusal.into_parts();
-                DataHubError::ColumnDescription {
-                    on: model.clone(),
-                    column,
-                    cause,
-                }
-            })?;
-            columns.push(column);
-        }
-        let description = Description::parse(dataset.description()).map_err(|cause| DataHubError::Description {
-            on: model.clone(),
-            cause,
-        })?;
-        let primary_key = dataset
-            .primary_key()
-            .iter()
-            .map(|column| Self::identifier(column, |raw| ColumnName::parse(raw), "column", &model))
-            .collect::<Result<Vec<_>, _>>()?;
-        Model::new(name, source, table, columns, description)
-            .with_primary_key(primary_key)
-            .map_err(|cause| DataHubError::Inconsistent { cause })
-    }
-
-    /// One `SemanticModelRelationship` into a [`Relationship`].
-    fn convert_relationship(relationship: &RelationshipAspect) -> Result<Relationship, DataHubError> {
-        let name = Self::identifier(
-            relationship.name(),
-            |raw| RelationshipName::parse(raw),
-            "relationship",
-            "a relationship",
-        )?;
-        let origin_model = Self::identifier(
-            relationship.origin_model(),
-            |raw| ModelName::parse(raw),
-            "model",
-            relationship.name(),
-        )?;
-        let origin_column = Self::identifier(
-            relationship.origin_column(),
-            |raw| ColumnName::parse(raw),
-            "column",
-            relationship.name(),
-        )?;
-        let target_model = Self::identifier(
-            relationship.to_model(),
-            |raw| ModelName::parse(raw),
-            "model",
-            relationship.name(),
-        )?;
-        let target_column = Self::identifier(
-            relationship.to_column(),
-            |raw| ColumnName::parse(raw),
-            "column",
-            relationship.name(),
-        )?;
-        let join_type = match relationship.cardinality() {
-            Some(Cardinality::OneOne) => JoinType::OneToOne,
-            Some(Cardinality::OneN) => JoinType::OneToMany,
-            Some(Cardinality::NOne) => JoinType::ManyToOne,
-            Some(Cardinality::NN) => {
-                return Err(DataHubError::CardinalityUnrepresentable {
-                    name: relationship.name().to_owned(),
-                    cardinality: "many-to-many",
-                });
-            }
-            None => {
-                return Err(DataHubError::CardinalityUnrepresentable {
-                    name: relationship.name().to_owned(),
-                    cardinality: "undeclared",
-                });
-            }
-        };
-        Ok(Relationship::new(
-            name,
-            origin_model,
-            target_model,
-            join_type,
-            JoinKeys::single(JoinKey::Equal {
-                origin: origin_column,
-                target: target_column,
-            }),
-        ))
-    }
-
-    /// One metric aspect carrying the deployment-defined
-    /// [`SuturaContent`](crate::document::SuturaContent) into a certified domain [`Metric`].
-    ///
-    /// The measure ALREADY is the domain's own [`Measure`](sutura_domain::measure::Measure), and
-    /// the filters, grains, dimensions and anchor are the domain's own closed vocabularies spelled
-    /// as in a markdown metric - which is what makes the document closed: an unknown aggregate, an
-    /// unknown operator, an unparseable value, a dimension unreachable through any relationship, a
-    /// grainless metric or an unknown property all fail before or at `Definitions::assemble`, never
-    /// guessed at. The three free strings (`model`, `time_column`, each nested `column`) are parsed
-    /// here as the identifier type each claims to be, which is what turns an unparseable name into
-    /// a typed [`DataHubError::Identifier`] naming the metric. `Definitions::assemble` is what
-    /// finally decides the metric holds together: an unknown model, a measure or time column the
-    /// model does not have, a filter whose column the model lacks, a dimension reachable only
-    /// through a relationship whose cardinality is not vouched for, or no grains are all its
-    /// refusals, mapped through [`DataHubError::Inconsistent`].
-    fn convert_metric(metric: &document::MetricAspect, property: &document::SuturaProperty) -> Result<Metric, DataHubError> {
-        let content = property.assemble().map_err(|cause| DataHubError::Sutura {
-            metric: metric.name().to_owned(),
-            cause,
-        })?;
-        let name = Self::identifier(metric.name(), |raw| MetricName::parse(raw), "metric", "a metric")?;
-        let model = Self::identifier(content.model(), |raw| ModelName::parse(raw), "model", metric.name())?;
-        let time_column = Self::identifier(content.time_column(), |raw| ColumnName::parse(raw), "column", metric.name())?;
-        let grains = content.grains().iter().copied().collect();
-        let required_filters = content.required_filters().to_vec();
-        // A vector, handed on as a vector. This used to key the sequence by name and `collect`,
-        // which kept the LAST of a duplicated pair in silence - the thing `SuturaContent`'s
-        // `dimensions` field says a sequence exists to prevent, and the thing the markdown adapter
-        // refused. `Metric::new` takes the vector now, so neither adapter can collapse the pair.
-        let dimensions: Vec<_> = content
-            .dimensions()
-            .iter()
-            .map(|dimension| {
-                dimension.clone().into_domain().map_err(|cause| DataHubError::EmptyViaChain {
-                    metric: metric.name().to_owned(),
-                    dimension: dimension.name().clone(),
-                    cause,
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        let anchor = content.anchor().cloned().map(SuturaAnchor::into_domain);
-        let description = Description::parse(content.description()).map_err(|cause| DataHubError::Description {
-            on: metric.name().to_owned(),
-            cause,
-        })?;
-        Metric::new(
-            name,
-            model,
-            content.measure().clone(),
-            required_filters,
-            time_column,
-            grains,
-            dimensions,
-            anchor,
-            description,
-            // This adapter reads a DataHub property that carries no audience metadata yet, so
-            // every metric it produces is open - the pre-`docs/adr/0028` behaviour, preserved
-            // rather than invented. A restricted DataHub-sourced metric needs a property this
-            // adapter does not read today.
-            Audience::Open,
-        )
-        .map_err(|cause| DataHubError::Inconsistent { cause })
-    }
-
-    /// Parses one identifier, mapping the domain refusal into this adapter's typed error.
-    fn identifier<T>(
-        raw: &str,
-        parse: impl Fn(&str) -> Result<T, sutura_domain::model::InvalidIdentifier>,
-        kind: &'static str,
-        on: &str,
-    ) -> Result<T, DataHubError> {
-        parse(raw).map_err(|cause| DataHubError::Identifier {
-            kind,
-            value: raw.to_owned(),
-            on: on.to_owned(),
-            cause,
-        })
+        Ok(((definitions, knowledge), LoadReport::new(skips)))
     }
 }
 
-/// The model a dataset on `platform` over `table` is read as.
-///
-/// Its platform, then each part of its table path, `__` between them and `_` for every character a
-/// model name refuses - `bigquery` and `acme-prod.sales.orders` read as
-/// `bigquery__acme_prod__sales__orders`.
-///
-/// A name past [`MODEL_NAME_LIMIT`] keeps its first 54 characters, then `_` and eight hex digits
-/// of the FNV-1a hash of the whole mapped name, so a long path still names a model a data system
-/// keeps whole. A metric document names its model by this function's answer.
-///
-/// A function of the dataset alone, so reading another dataset never renames one. Two datasets it
-/// maps to one name - two urns that differ only in their environment, only where a character
-/// became `_`, or in a long tail whose hashes collide - are refused as one model declared twice by
-/// `Definitions::assemble`.
-#[must_use]
-pub fn model_name(platform: &str, table: &str) -> String {
-    let safe = |part: &str| -> String {
-        part.chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
-            .collect()
-    };
-    let whole = core::iter::once(platform)
-        .chain(table.split('.'))
-        .map(safe)
-        .collect::<Vec<_>>()
-        .join("__");
-    if whole.len() <= MODEL_NAME_LIMIT {
-        return whole;
-    }
-    // ponytail: a 32-bit hash, so two long paths sharing a prefix collide about once in 2^32; a
-    // collision is refused as a duplicate model rather than merged.
-    let hash = whole.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
-    });
-    let kept: String = whole.chars().take(MODEL_NAME_LIMIT - 9).collect();
-    format!("{kept}_{hash:08x}")
-}
-
-/// The longest name [`model_name`] gives: the domain's identifier limit, which a data system
-/// truncates past rather than refuses.
-pub const MODEL_NAME_LIMIT: usize = 63;
+/// The eight kinds [`DataHubCatalog::capabilities`] and [`DataHubCatalog::pin_capabilities`] both
+/// declare may-provide - every kind beyond the three otherwise-unconditional ones, shared so the
+/// two declarations cannot drift out of step with each other.
+const REQUIRED_OR_MAY_PROVIDE: [DefinitionKind; 8] = [
+    DefinitionKind::Cardinality,
+    DefinitionKind::Metrics,
+    DefinitionKind::Grains,
+    DefinitionKind::RequiredFilters,
+    DefinitionKind::AllowedValues,
+    DefinitionKind::Anchors,
+    DefinitionKind::ColumnTypes,
+    DefinitionKind::ColumnDescriptions,
+];
 
 impl<R> SemanticCatalog for DataHubCatalog<R>
 where
@@ -600,32 +862,68 @@ where
                 DefinitionKind::Descriptions,
                 DefinitionKind::Relationships,
             ])
-            .and_may_provide([
-                DefinitionKind::Cardinality,
-                DefinitionKind::Metrics,
-                DefinitionKind::Grains,
-                DefinitionKind::RequiredFilters,
-                DefinitionKind::AllowedValues,
-                DefinitionKind::Anchors,
-                DefinitionKind::ColumnTypes,
-                DefinitionKind::ColumnDescriptions,
-            ]),
+            .and_may_provide(REQUIRED_OR_MAY_PROVIDE),
             KnowledgeCapabilities::none(),
         )
     }
 
     fn load(&self) -> Result<PinnedDefinitions, Self::Error> {
-        let snapshot = self.reader.read()?;
-        let (definitions, knowledge) = self.assemble(&snapshot)?;
-        PinnedDefinitions::pin(
+        let (snapshot, reader_skips) = self.reader.read_with_skips(self.strict)?;
+        #[cfg(feature = "http")]
+        let mut loaded = LoadedSearchMap::new();
+        let ((definitions, knowledge), report) = self.assemble(
+            &snapshot,
+            reader_skips,
+            #[cfg(feature = "http")]
+            &mut loaded,
+        )?;
+        self.report_load(report);
+        // `github.com/telekom/sutura#2142`/`#2151`: the static `<Self as
+        // SemanticCatalog>::capabilities` is this adapter's aspirational declaration, not a
+        // promise about any one load - a zero-model deployment (`#2142`) and a models-with-no-
+        // relationship deployment (`#2151`) both carry less than that. `Self::pin_capabilities`
+        // checks `Descriptions` and `Relationships` against what THIS load actually produced and
+        // demotes the ones absent to may-provide, so `assemble_weighted`'s fidelity check
+        // (`sutura-app/src/assemble.rs`) sees a declaration this bundle matches either way; a
+        // regression in either of those two kinds alone is not caught here, only its absence is
+        // tolerated. `Structure` is decided from whether a model loaded at all, not from what was
+        // produced for it, so a load that kept its models still pins `Structure` unconditional and
+        // a genuine `Structure` regression is still an `Unprovided` refusal.
+        let capabilities = Self::pin_capabilities(&definitions, &knowledge);
+        let pinned = PinnedDefinitions::pin(
             self.version.clone(),
             definitions,
             knowledge,
-            ContributionManifest::single(self.name.clone(), Contribution::of(<Self as SemanticCatalog>::capabilities())),
+            ContributionManifest::single(self.name.clone(), Contribution::of(capabilities)),
         )
-        .map_err(|cause| DataHubError::Digest { cause })
+        .map_err(|cause| DataHubError::Digest { cause })?;
+        #[cfg(feature = "http")]
+        {
+            *self.loaded_search.write() = Some(Arc::new(loaded));
+        }
+        Ok(pinned)
+    }
+
+    fn definitions_bound(&self) -> DefinitionsByteBound {
+        self.definitions_bound
+    }
+
+    /// Reduces [`Self::last_report`] to the generic summary - `github.com/telekom/sutura#2138`
+    /// part d. **Empty before the first [`Self::load`]**: a catalog asked for its status before it
+    /// has ever loaded answers [`sutura_domain::pinned::CatalogLoadStatus::default`], the same
+    /// answer the trait's own default method gives every other adapter.
+    fn load_status(&self) -> sutura_domain::pinned::CatalogLoadStatus {
+        self.last_report().as_ref().map_or_else(
+            sutura_domain::pinned::CatalogLoadStatus::default,
+            sutura_domain::pinned::CatalogLoadStatus::from,
+        )
     }
 }
+
+#[cfg(feature = "http")]
+mod search_provider;
+#[cfg(feature = "http")]
+pub use search_provider::{DataHubSearchError, DataHubSearchProvider};
 
 #[cfg(test)]
 mod tests;

@@ -34,6 +34,24 @@
 //!      two breaking-change rules. First match wins, so with the skip first a breaking commit
 //!      that names a record is filed under its type and loses the "Breaking changes" heading.
 //!
+//! And two about how a failed or over-privileged release is kept visible:
+//!
+//!   8. no line that runs `git-cliff --bumped-version` masks its exit status (`|| true`, `|| :`)
+//!      or redirects to `/dev/null`. `|| true` leaves an empty version, which the step's own
+//!      empty-result arm turns into a red run; no gate holds that arm. A stderr redirect alone
+//!      still fails the step under `set -eu` and only hides the cause; a stdout redirect
+//!      (`>/dev/null`, `&>/dev/null`) also throws away a successful run's version. So the rule
+//!      keeps the cause visible and the version intact; it is not the only line of defence. It
+//!      matches those spellings with spaces removed, so `||true`, `2> /dev/null` and
+//!      `&>/dev/null` count; a swallow by other means (an `if`, a `set +e`, a temporary file)
+//!      does not;
+//!   9. least privilege: no `contents: write` or `permissions: write-all` among the workflow keys
+//!      above `jobs:` or among the `bump` job's lines, judged after a trailing `# reason` is
+//!      dropped and the value's surrounding quotes are stripped. Every write uses the release
+//!      App's token, and the job only READS with `GITHUB_TOKEN` (checkout, the Nix installer and
+//!      the stale dispatch fetch), which the workflow's `contents: read` covers. What the rule
+//!      keeps out is a write-scoped token in the job's Nix config for every `nix run`.
+//!
 //! Reads the job's raw lines through [`super::step::job`] rather than a YAML parser, for the
 //! reason every other `xtask` workflow gate does: no dependency, and the shapes this one
 //! workflow writes are simple enough for a line scan to hold. **What this does not reach:** a
@@ -42,7 +60,11 @@
 //! missing property, not the shape of what is missing. A line that is wholly a comment is
 //! dropped before any rule reads the job, because it runs nothing - `947bb315d` counted one, so
 //! commenting out both `dprint` commands, the fuzz update or the hygiene run stayed green. A
-//! marker inside a string, or after code on the same line, still counts.
+//! marker inside a string, or after code on the same line, still counts, except that rule 9 drops a trailing `#` comment.
+//! Rule 8 reads one line, so a command continued over several lines with `\` is not reached.
+//! Rule 9 reads nothing below `jobs:` except the `bump` block, which ends at the first line
+//! indented less than four spaces, so a top-level `permissions:` placed AFTER `jobs:` passes; it
+//! reads the block form only, not a flow-style `permissions: { ... }`, and no other write scope.
 
 use std::path::Path;
 
@@ -66,6 +88,14 @@ const HYGIENE_MARKERS: [&str; 2] = ["xtask -- hygiene", "xtask hygiene"];
 const DESCRIBE_MARKER: &str = "git describe";
 const PERFORMANCE_EXCLUDE: &str = "--exclude 'v*-performance'";
 const CLIFF: &str = "cliff.toml";
+const BUMPED_VERSION_MARKER: &str = "--bumped-version";
+/// What makes a failed `--bumped-version` look like an empty answer.
+/// Matched against the line with its spaces removed.
+const SWALLOWED_FAILURE_MARKERS: [&str; 3] = ["||true", "||:", ">/dev/null"];
+const CONTENTS_WRITE: &str = "contents: write";
+const WRITE_ALL: &str = "permissions: write-all";
+/// The first line of the jobs mapping. Rule 9 reads the workflow's own keys only down to here.
+const JOBS_HEADER: &str = "jobs:";
 /// The `commit_parsers` line that skips a commit naming a decision record carries this path.
 const RECORD_SKIP_MARKER: &str = "docs/adr/";
 /// The group both breaking-change `commit_parsers` lines file a commit under.
@@ -73,17 +103,18 @@ const BREAKING_GROUP: &str = "Breaking changes";
 /// The exact line, so a widened pattern is a diff this rule refuses rather than a reading of it.
 const TAG_PATTERN: &str = r#"tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$""#;
 
-/// Rules 1-5, over one job's lines. Empty is a pass.
+/// Rules 1-5, 8 and 9, over one job's lines (rule 9 also over the workflow keys above `jobs:`).
+/// Empty is a pass.
 pub(crate) fn check(workflow: &str) -> Vec<String> {
     let Some(job) = step::job(workflow, JOB) else {
         return vec![format!(
-            "{WORKFLOW} declares no `{JOB}:` job - none of rules 1-5 could be checked"
+            "{WORKFLOW} declares no `{JOB}:` job - none of rules 1-5, 8 and 9 could be checked"
         )];
     };
     let job: Vec<&str> = job.into_iter().filter(|line| !line.trim_start().starts_with('#')).collect();
     let Some(commit_at) = job.iter().position(|line| line.contains(COMMIT_MARKER)) else {
         return vec![format!(
-            "{WORKFLOW}'s `{JOB}` job never commits (`{COMMIT_MARKER}` was not found) - none of rules 1-5 could be checked against it"
+            "{WORKFLOW}'s `{JOB}` job never commits (`{COMMIT_MARKER}` was not found) - none of rules 1-5, 8 and 9 could be checked against it"
         )];
     };
     // `.get` rather than direct indexing: `commit_at`/`write_at` are always valid positions in
@@ -148,7 +179,42 @@ pub(crate) fn check(workflow: &str) -> Vec<String> {
         ));
     }
 
+    if let Some(line) = job
+        .iter()
+        .find(|line| line.contains(BUMPED_VERSION_MARKER) && swallows_failure(line))
+    {
+        problems.push(format!(
+            "{WORKFLOW}: `{BUMPED_VERSION_MARKER}` is run with its failure swallowed (`{}`) - the swallow hides the cause of a failed version step, and a stdout redirect discards the version",
+            line.trim()
+        ));
+    }
+
+    for (scope, grants) in [
+        (
+            "workflow",
+            workflow.lines().take_while(|line| *line != JOBS_HEADER).any(grants_write),
+        ),
+        ("job", job.iter().any(|line| grants_write(line))),
+    ] {
+        if grants {
+            problems.push(format!(
+                "{WORKFLOW}: the {scope} grants `{CONTENTS_WRITE}` (or `write-all`) - every write uses the release App's token, so `GITHUB_TOKEN` needs only `contents: read`"
+            ));
+        }
+    }
+
     problems
+}
+
+fn swallows_failure(line: &str) -> bool {
+    let squeezed: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    SWALLOWED_FAILURE_MARKERS.iter().any(|marker| squeezed.contains(marker))
+}
+
+fn grants_write(line: &str) -> bool {
+    let code = line.split_once('#').map_or(line, |(code, _)| code).trim();
+    let unquoted = code.replace(['\'', '"'], "");
+    unquoted == CONTENTS_WRITE || unquoted == WRITE_ALL
 }
 
 /// Rules 6 and 7, over `cliff.toml`'s text.
@@ -183,7 +249,7 @@ fn run_over(root: Option<&Path>) -> Verdict {
         return Verdict::Fail;
     };
     let Ok(workflow) = std::fs::read_to_string(root.join(WORKFLOW)) else {
-        eprintln!("xtask check-version-bump: {WORKFLOW} is unreadable - none of the seven rules could be checked");
+        eprintln!("xtask check-version-bump: {WORKFLOW} is unreadable - none of the nine rules could be checked");
         return Verdict::Fail;
     };
     let Ok(cliff) = std::fs::read_to_string(root.join(CLIFF)) else {
@@ -193,7 +259,7 @@ fn run_over(root: Option<&Path>) -> Verdict {
     let mut problems = check(&workflow);
     problems.extend(cliff_problems(&cliff));
     if problems.is_empty() {
-        println!("xtask check-version-bump: ok - {WORKFLOW}'s `{JOB}` job keeps all seven properties");
+        println!("xtask check-version-bump: ok - {WORKFLOW}'s `{JOB}` job keeps all nine properties");
         return Verdict::Pass;
     }
     eprintln!("xtask check-version-bump: {} problem(s)", problems.len());

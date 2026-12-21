@@ -33,6 +33,7 @@
 
 use axum::extract::rejection::JsonRejection;
 use axum::response::{IntoResponse, Response};
+use sutura_domain::model::MAX_IDENTIFIER_LEN;
 
 /// A sentence about the caller's own request, and never anything else.
 ///
@@ -77,7 +78,15 @@ impl Detail {
     /// JSON - with the key passed through [`redact_unrecognized_field`], because that key is
     /// caller-chosen text and may only be rendered when it is a well-formed identifier.
     fn from_rejection(rejection: &JsonRejection) -> Self {
-        Self(redact_unrecognized_field(rejection.body_text()))
+        Self::from_rejection_text(rejection.body_text())
+    }
+
+    /// The shared body of [`Self::from_rejection`] and [`rejected_query`]'s own reading of a
+    /// [`axum::extract::rejection::QueryRejection`] - both rejection types expose the identical
+    /// `body_text`/`status` shape via `axum_core`'s `composite_rejection!`, so one function reads
+    /// either's text the same redacted way.
+    fn from_rejection_text(body_text: String) -> Self {
+        Self(redact_unrecognized_field(body_text))
     }
 
     fn as_str(&self) -> &str {
@@ -108,49 +117,74 @@ pub(crate) fn rejected(rejection: &JsonRejection) -> Failure {
     }
 }
 
-/// The offending key a redaction names as unrecognized, when the text named one.
+/// `?model=...` (or any other key on `/catalog`'s query string) failed to deserialize - an unknown
+/// key, since `CatalogQuery` denies them, or a `model` so malformed `serde` itself refuses it before
+/// `ModelName::parse` ever runs. Always [`Failure::NotAQuestion`]: a query string carries no body
+/// for a length bound to apply to, so [`rejected`]'s `413` arm has no analogue here.
+pub(crate) fn rejected_query(rejection: &axum::extract::rejection::QueryRejection) -> Failure {
+    Failure::NotAQuestion {
+        detail: Detail::from_rejection_text(rejection.body_text()),
+    }
+}
+
+/// What a `400` says in place of an unrecognised key or tag value it does not name.
+const UNRECOGNIZED: &str = "the request names a field or value this route does not read";
+
+const FIELD_MARKER: &str = "unknown field `";
+const VARIANT_MARKER: &str = "unknown variant `";
+
+/// What serde writes right after the offending text: the expected list, or that there is none.
+const ANCHORS: [&str; 3] = ["`, expected ", "`, there are no fields", "`, there are no variants"];
+
+/// The text itself when it names an unrecognised key or tag value that is identifier-shaped, one fixed
+/// sentence when the one it names is not, or when it cannot be read.
 ///
-/// `deny_unknown_fields` names the offending key, and the key is caller-chosen text: a key that is
-/// not a well-formed identifier (say a hyphenated one) must not be reflected verbatim into the body
-/// a caller reads or a model collects. The same gate the MCP `-32602` side applies before any
-/// caller text travels in a message - see `inbound`'s `WrongTokenType` for the identical rule
-/// applied to a caller-adjacent `typ` claim.
+/// `deny_unknown_fields` and an internally tagged enum name the offending text, and that text is
+/// caller-chosen, so only an identifier-shaped one is rendered. The key is read between the first
+/// marker and the LAST of the [`ANCHORS`], so caller text that contains an anchor is read as part of a
+/// non-identifier key, as long as serde's own anchor comes after it. `serde_path_to_error` also renders
+/// the key as a path prefix, which this reaches by replacing the whole text rather than editing it.
+///
+/// Limit: only the two markers are read, and a text with a marker and none of the anchors gets the
+/// fixed sentence. Another rejection that quotes a caller value (a wrong type) is passed through.
 fn redact_unrecognized_field(text: String) -> String {
-    let Some(key) = unrecognized_field_key(&text) else {
-        return text;
-    };
-    if is_identifier(&key) {
+    if !(text.contains(FIELD_MARKER) || text.contains(VARIANT_MARKER)) {
         return text;
     }
-    // `serde_path_to_error` renders the caller's field name twice - once as the path prefix and
-    // once inside the `unknown field` fragment - so both occurrences are caller-chosen text and
-    // both are replaced when the name is not a safe identifier.
-    text.replace(&key, "an unrecognized field")
+    match unrecognized_key(&text) {
+        Some(key) if is_identifier(key) => text,
+        _ => String::from(UNRECOGNIZED),
+    }
 }
 
-/// The offending key a refusal names as unrecognized, when the text named one.
-fn unrecognized_field_key(text: &str) -> Option<String> {
-    const MARKER: &str = "unknown field `";
-    // The text between the marker and the first closing backtick is the key. Split-based rather
-    // than byte-indexing, because the workspace bans slicing a `String` by byte offset.
-    let rest = text.split_once(MARKER)?.1;
-    let key = rest.split_once('`')?.0;
-    (!key.is_empty()).then(|| String::from(key))
+/// The text between the first marker and the last anchor.
+fn unrecognized_key(text: &str) -> Option<&str> {
+    let rest = [FIELD_MARKER, VARIANT_MARKER]
+        .into_iter()
+        .filter_map(|marker| text.split_once(marker))
+        .min_by_key(|(before, _)| before.len())?
+        .1;
+    ANCHORS
+        .into_iter()
+        .filter_map(|anchor| rest.rsplit_once(anchor))
+        .max_by_key(|(key, _)| key.len())
+        .map(|(key, _)| key)
 }
 
-/// Whether a key is a safe identifier to render.
+/// Whether a key is a plain identifier of at most [`MAX_IDENTIFIER_LEN`] bytes, which is safe to render.
 ///
-/// `[A-Za-z_][A-Za-z0-9_]*` - the grammar `sutura_domain`'s identifier parse admits - so a
-/// rendered key is a name a question could have used, never arbitrary caller text.
+/// `[A-Za-z_][A-Za-z0-9_]*` and the length cap `sutura_domain`'s names share, without the hyphen some
+/// of them admit.
 fn is_identifier(key: &str) -> bool {
     let mut chars = key.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_alphabetic() || first == '_' => chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
-        _ => false,
-    }
+    key.len() <= MAX_IDENTIFIER_LEN
+        && match chars.next() {
+            Some(first) if first.is_ascii_alphabetic() || first == '_' => chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            _ => false,
+        }
 }
 
-/// Why a request's `Sutura-Bill-To` header was not used. Neither variant echoes the value.
+/// Why a request's `Sutura-Bill-To` header was not used. No variant echoes the value.
 #[derive(Debug, thiserror::Error)]
 pub enum UnusableBillTo {
     #[error("`Sutura-Bill-To` is not a billing account name: {0}")]
@@ -158,6 +192,10 @@ pub enum UnusableBillTo {
     /// `/v1/sql/run` bills no statement to a named payer, so a named one is refused, never dropped.
     #[error("`Sutura-Bill-To` is not read on `/v1/sql/run`; send the statement without it")]
     RawStatement,
+    /// More than one `Sutura-Bill-To` line: reading either is choosing which payer to believe, so none
+    /// is read, as `Authorization` is.
+    #[error("`Sutura-Bill-To` was sent more than once; send it once")]
+    Repeated,
 }
 
 /// Why a request could not be answered.
@@ -171,6 +209,8 @@ pub enum Failure {
     /// One variant for all three, deliberately: telling a caller which of the three they got wrong
     /// is telling them whether the secret they tried was close.
     Unauthorized,
+    /// A bounded token was too large; only byte counts may leave this failure.
+    TokenTooLong { found: usize, limit: usize },
     /// The caller is authenticated and was not granted the capability this route needs.
     ///
     /// **`403` and not `401`, and the difference is the whole point.** A `401` says *present a
@@ -272,13 +312,40 @@ pub enum Failure {
     /// **A refusal and not an unlabelled answer**: under `shared-service-user` a job runs as the
     /// deployment, and the label is the only thing that joins it to the audit record of who asked.
     NoRandomness,
+    /// The route exists and not under this method. `405`, with the methods it does answer.
+    ///
+    /// Raised only where `crate::capability::governed` names the route under another method; a
+    /// route no row names stays [`Self::Internal`]. `allow` is built from the table, never from the
+    /// request, so no caller text reaches the header.
+    MethodNotAllowed { allow: AllowedMethods },
+}
+
+/// The value of an `Allow` header: the methods one route answers, in table order, never empty.
+#[derive(Debug)]
+pub struct AllowedMethods(String);
+
+impl AllowedMethods {
+    pub(crate) fn new(methods: impl IntoIterator<Item = axum::http::Method>) -> Self {
+        let mut value = String::new();
+        for method in methods {
+            if !value.is_empty() {
+                value.push_str(", ");
+            }
+            value.push_str(method.as_str());
+        }
+        Self(value)
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl Failure {
     const fn status(&self) -> axum::http::StatusCode {
         use axum::http::StatusCode;
         match *self {
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized | Self::TokenTooLong { .. } => StatusCode::UNAUTHORIZED,
             Self::InsufficientScope { .. } | Self::ToolNotEnabled { .. } | Self::HostNotAllowed | Self::IdentityNotLinked => {
                 StatusCode::FORBIDDEN
             }
@@ -287,6 +354,7 @@ impl Failure {
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Timeout => StatusCode::REQUEST_TIMEOUT,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::MethodNotAllowed { .. } => StatusCode::METHOD_NOT_ALLOWED,
             Self::Unavailable | Self::IdentityUnavailable | Self::AtCapacity { .. } | Self::NoRandomness => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -308,6 +376,7 @@ impl Failure {
         match *self {
             Self::AtCapacity { retry_after_seconds } => Some(retry_after_seconds),
             Self::Unauthorized
+            | Self::TokenTooLong { .. }
             | Self::InsufficientScope { .. }
             | Self::ToolNotEnabled { .. }
             | Self::HostNotAllowed
@@ -320,28 +389,38 @@ impl Failure {
             | Self::Unavailable
             | Self::IdentityUnavailable
             | Self::IdentityNotLinked
-            | Self::NoRandomness => None,
+            | Self::NoRandomness
+            | Self::MethodNotAllowed { .. } => None,
         }
     }
 
     /// The stable machine-readable code. What a client branches on.
     pub(crate) const fn code(&self) -> &'static str {
+        self.classification().0
+    }
+
+    const fn classification(&self) -> (&'static str, Option<&'static str>) {
+        use sutura_app::agent_result::AgentFailure;
+        const fn agent_metadata(failure: AgentFailure) -> (&'static str, Option<&'static str>) {
+            (failure.code(), Some(failure.retry().code()))
+        }
         match *self {
-            Self::Unauthorized => "unauthorized",
-            Self::InsufficientScope { .. } => "insufficient_scope",
-            Self::ToolNotEnabled { .. } => "tool_not_enabled",
-            Self::HostNotAllowed => "host_not_allowed",
-            Self::NotAQuestion { .. } => "not_a_question",
-            Self::UnusableBillTo { .. } => "unusable_bill_to",
-            Self::TooLarge => "too_large",
-            Self::RateLimited => "rate_limited",
-            Self::Timeout => "timeout",
-            Self::Internal => "internal",
-            Self::Unavailable => "unavailable",
-            Self::IdentityUnavailable => "identity_unavailable",
-            Self::IdentityNotLinked => "identity_not_linked",
-            Self::AtCapacity { .. } => "at_capacity",
-            Self::NoRandomness => "no_randomness",
+            Self::Unauthorized | Self::TokenTooLong { .. } => ("unauthorized", None),
+            Self::InsufficientScope { .. } => ("insufficient_scope", None),
+            Self::ToolNotEnabled { .. } => ("tool_not_enabled", None),
+            Self::HostNotAllowed => ("host_not_allowed", None),
+            Self::NotAQuestion { .. } => ("not_a_question", None),
+            Self::UnusableBillTo { .. } => ("unusable_bill_to", None),
+            Self::TooLarge => ("too_large", None),
+            Self::RateLimited => ("rate_limited", None),
+            Self::Timeout => agent_metadata(AgentFailure::Timeout),
+            Self::Internal => agent_metadata(AgentFailure::Internal),
+            Self::Unavailable => agent_metadata(AgentFailure::Unavailable),
+            Self::IdentityUnavailable => agent_metadata(AgentFailure::IdentityUnavailable),
+            Self::IdentityNotLinked => agent_metadata(AgentFailure::IdentityNotLinked),
+            Self::AtCapacity { .. } => agent_metadata(AgentFailure::AtCapacity),
+            Self::NoRandomness => ("no_randomness", None),
+            Self::MethodNotAllowed { .. } => ("method_not_allowed", None),
         }
     }
 
@@ -349,6 +428,9 @@ impl Failure {
     fn detail(&self) -> String {
         match *self {
             Self::Unauthorized => String::from("this service requires a bearer token"),
+            Self::TokenTooLong { found, limit } => {
+                format!("token is {found} bytes; security.inbound.max_token_bytes is {limit}")
+            }
             // The scope, and nothing else about this deployment. See the variant.
             Self::InsufficientScope { required } => {
                 format!("your credential does not carry the scope `{required}`, which this operation requires")
@@ -381,23 +463,48 @@ impl Failure {
             // which the status and `Retry-After` say.
             Self::AtCapacity { .. } => String::from("this service is at capacity; no question could be started in time. Retry"),
             Self::NoRandomness => String::from("this service could not draw an id for the request, so it ran nothing; retry"),
+            Self::MethodNotAllowed { ref allow } => format!("this route answers only: {}", allow.0),
         }
+    }
+
+    /// Inbound verification has not started an agent operation, so retain its protocol body.
+    pub(crate) fn inbound_identity_unavailable() -> Response {
+        let failure = Self::IdentityUnavailable;
+        let mut body = failure.body();
+        body.retry = None;
+        failure.respond(body)
+    }
+
+    fn respond(self, body: ProblemBody) -> Response {
+        let outcome = crate::metrics::QuestionOutcome::failed(&self);
+        let status = self.status();
+        let body = axum::Json(body);
+        let mut response = match (self.retry_after(), &self) {
+            (Some(seconds), _) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
+            (None, Self::MethodNotAllowed { allow }) => {
+                (status, [(axum::http::header::ALLOW, allow.0.as_str())], body).into_response()
+            }
+            (None, _) => (status, body).into_response(),
+        };
+        response.extensions_mut().insert(outcome);
+        response
     }
 
     /// The body, as a value a test can assert on without parsing a response.
     fn body(&self) -> ProblemBody {
+        let (code, retry) = self.classification();
         ProblemBody {
-            code: self.code(),
+            code,
             status: self.status().as_u16(),
             detail: self.detail(),
+            retry,
         }
     }
 }
 
 /// The failure body.
 ///
-/// Three fields and no more. A request identifier would belong here and there is none: nothing in
-/// this service mints one yet, and a field that is always absent is worse than no field.
+/// Retry guidance is present for shared agent failures; protocol failures omit it.
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 #[schema(as = ApiProblem)]
 pub struct ProblemBody {
@@ -407,8 +514,11 @@ pub struct ProblemBody {
     /// The HTTP status, repeated in the body so a client that logged only the body still has it.
     #[schema(example = 401)]
     status: u16,
-    /// A sentence for a person. Never carries anything about this deployment's internals.
+    /// A sentence for a person. May name the configured token-byte bound, but never token material.
     detail: String,
+    /// What an agent can safely do next, when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry: Option<&'static str>,
 }
 
 impl ProblemBody {
@@ -425,15 +535,8 @@ impl IntoResponse for Failure {
     /// promise that the next request will be answered, and a header that is sometimes a guess is
     /// worse than one that is sometimes absent.
     fn into_response(self) -> Response {
-        let outcome = crate::metrics::QuestionOutcome::failed(&self);
-        let status = self.status();
-        let body = axum::Json(self.body());
-        let mut response = match self.retry_after() {
-            Some(seconds) => (status, [(axum::http::header::RETRY_AFTER, seconds.to_string())], body).into_response(),
-            None => (status, body).into_response(),
-        };
-        response.extensions_mut().insert(outcome);
-        response
+        let body = self.body();
+        self.respond(body)
     }
 }
 
@@ -450,7 +553,7 @@ mod tests {
         let rendered = serde_json::to_string(&body).expect("the body serializes");
         assert_eq!(
             rendered,
-            r#"{"code":"internal","status":500,"detail":"this request could not be completed"}"#
+            r#"{"code":"internal","status":500,"detail":"this request could not be completed","retry":"unspecified"}"#
         );
     }
 

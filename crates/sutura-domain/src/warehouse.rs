@@ -31,12 +31,13 @@
 //! data system produces one - a source declares a column's type - so what this reaches is a fake
 //! that builds one by hand, and the row builder's own doc is where that is stated.
 
+use core::num::{NonZeroU64, NonZeroUsize};
 use std::collections::BTreeSet;
 
 use crate::calendar::Date;
 use crate::identity::{BillTo, Presented};
 use crate::model::{QualifiedTable, SourceName};
-use crate::plan::{AnchorPlan, Executable};
+use crate::plan::{AnchorPlan, Executable, Grantee, LegPlan, LookupSplit, Partitioned};
 use crate::source::{ImpersonationCapability, SourcePosture};
 
 pub mod billed;
@@ -44,7 +45,10 @@ pub mod billed;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod csv;
 pub mod estimate;
+pub mod execution;
 pub mod labels;
+mod limits;
+pub use limits::ResultLimit;
 /// The pre-flight's own vocabulary: what a data system said about the tables a bundle names.
 ///
 /// **`pub mod` with no re-export beside it, and that is a documentation decision rather than a
@@ -98,7 +102,7 @@ pub mod schema;
 /// carries the argument and where its checks stop.
 pub mod arrow;
 
-pub use arrow::{Accumulating, ResultBatches, ResultBudget, UnannouncedBatch, UnreadableCell};
+pub use arrow::{Accumulating, ResultBatches, ResultBudget, UnannouncedBatch, UnorderedResult, UnreadableCell};
 pub use cell::{NotFinite, Real, Value};
 pub use rows::{AnchorRows, Budgeted, MalformedRowSet, RowBudgetExceeded, RowSet};
 
@@ -129,7 +133,7 @@ use crate::warehouse::schema::TypeDialect;
 /// So it goes when a typed column model does, and not before - the reasoning
 /// `sutura_exec_datafusion`'s `cell` gives for leaving `Date64` unmapped: an unreachable arm holding
 /// a semantic choice nobody reviewed is worse than not having the arm.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ParamValue {
     Text(String),
     Date(Date),
@@ -408,8 +412,8 @@ pub trait Warehouse {
     /// adapter that says nothing is held to answer `None` on every accepted pre-flight, so nothing
     /// downstream can read an adapter that never priced anything as though `Some(0)` meant "this
     /// will cost nothing" rather than "nobody asked". Only an adapter whose `dry_run` reads a real
-    /// byte count off its data system - `BigQueryWarehouse` decodes `totalBytesProcessed` from the
-    /// wire - declares `true`.
+    /// byte count off its data system - `BigQueryWarehouse`, over a transport that prices a dry run
+    /// (the shipped ADBC one does not, and answers [`PreFlight::NotAsked`]) - declares `true`.
     ///
     /// This is the capability constant `crate::warehouse::PreFlight`'s own doc and
     /// `sutura_conformance::execute::a_preflight_that_accepts_is_followed_by_an_answer`'s once
@@ -624,6 +628,36 @@ pub trait Warehouse {
         self.execute(executable, presented, deadline).map_err(billed::Billed::Source)
     }
 
+    /// A lookup leg split into partitions at this source, when its estimate is over `above_bytes`
+    /// and at most `readers` partitions keep each under this source's per-stream bound
+    /// ([`crate::plan::decide`]). `readers` is the count the deployment declares, not one measured
+    /// ready.
+    ///
+    /// With a `grantee`, a source that can hand its partitions to the nodes reading it answers a split
+    /// [`Partitioned::Granted`], or [`Partitioned::NotGranted`] for [`Grantee::grant`]'s refusal, and
+    /// reads none of it here; without one it reads its partitions here.
+    ///
+    /// **Defaults to [`Partitioned::Whole`]**: a source that does not override this reads every leg
+    /// through [`Self::execute`]. Takes no payer: the caller asks it only of a leg that names none,
+    /// and runs every other through [`Self::execute_billed`]. A source whose split runs a job labels
+    /// it with `labels`, as [`Self::execute_billed`] labels a leg.
+    ///
+    /// # Errors
+    ///
+    /// The source's own failure to estimate or split the leg.
+    fn split_lookup(
+        &self,
+        _leg: &LegPlan,
+        _presented: &Presented,
+        _deadline: Deadline,
+        _above_bytes: NonZeroU64,
+        _readers: NonZeroUsize,
+        _grantee: Option<Grantee>,
+        _labels: &labels::JobLabels,
+    ) -> LookupSplit<'_, Self::Error> {
+        Ok(Partitioned::Whole)
+    }
+
     /// Re-runs one anchor's plan, under the identity this adapter was configured with.
     ///
     /// **Separate from [`execute`](Warehouse::execute) because the boot path has no caller.** Every
@@ -676,42 +710,18 @@ pub trait Warehouse {
         None
     }
 
-    /// Was this failure the data system declining to hand back a result this large?
-    ///
-    /// **The sibling of [`working_set_exhausted`](Warehouse::working_set_exhausted), added against
-    /// the same defect one place further out.** That method exists because exhaustion used to leave
-    /// as a transport failure and reach a caller as `503`, which is what a data system being down
-    /// looks like - so a caller was told to retry against a bound that fires again in the same place.
-    /// A result the data system will not deliver in one piece is that defect exactly: a networked
-    /// endpoint caps a reply by size, and a result INSIDE the row cap can still be over it. Retrying
-    /// returns the same reply.
-    ///
-    /// `true` leaves as [`RefusalReason::ResultTooLarge`](crate::query::RefusalReason::ResultTooLarge)
-    /// carrying [`ResultBound::Volume`](crate::query::ResultBound::Volume) - the same refusal, code
-    /// and status the row cap produces, because *too much data* is one answer to a caller whichever
-    /// side measured it. `false` is every other failure.
-    ///
-    /// **A predicate rather than a conversion**, for the reason `working_set_exhausted` gives: the
-    /// refusal vocabulary belongs to the domain, and an adapter that could return a
-    /// [`RefusalReason`](crate::query::RefusalReason) could mint any of them from a failure of its
-    /// own. And a `bool` rather than an `Option<u64>` for a reason of its own, stated where the
-    /// signature is: **there is no honest number to carry.** The bound is the data system's, and the
-    /// endpoint this was built for reports neither the cap nor the size of the reply that hit it - so
-    /// a numeric return would be a field every adapter had to fill with something, and something is
-    /// how a certified-looking figure gets attached to a bound nobody measured. If an adapter ever
-    /// does know its bound, widening this is a diff with that adapter's evidence in it.
-    ///
-    /// An adapter that cannot tell the difference must answer `false`, because the two mistakes do
-    /// not cost the same: a transport failure reported as a governance refusal tells a caller not to
-    /// retry something a retry would have answered.
-    ///
-    /// Defaulted to `false`, which is the honest answer for an adapter with no such bound - an
-    /// in-process engine hands back whatever it computed, and a local driver reads a whole result.
-    ///
-    /// **The limit, stated with the claim:** this is asked only of a failure from
-    /// [`execute`](Warehouse::execute). `dry_run`'s contract is that a check reads no data, so there
-    /// is no reply for a size bound to refuse there, and the boot path's `verify_anchor` runs one
-    /// certified scalar.
+    /// Facts about a source result that did not fit. The default preserves a genuinely opaque
+    /// refusal; adapters with known limits override this and retain their measured threshold.
+    /// A query's own answer cap can be reported separately. Neither case measures total rejected
+    /// size or a working-set reservation.
+    fn result_limit(&self, error: &Self::Error) -> Option<ResultLimit> {
+        self.result_did_not_fit(error).then_some(ResultLimit::Unknown)
+    }
+
+    /// Whether a source result did not fit, for callers that need no numeric facts (raw SQL and
+    /// the fieldless worker protocol). Known-limit adapters implement this as a view of
+    /// [`Self::result_limit`]; an opaque classifier may implement only this predicate.
+    /// Unknown failures must remain false. Preflight reads no result and is not classified here.
     fn result_did_not_fit(&self, _error: &Self::Error) -> bool {
         false
     }
@@ -752,6 +762,31 @@ pub trait Warehouse {
     /// two mistakes do not cost the same, and a transport failure reported as a stopped deadline
     /// tells a caller not to retry something a retry might answer.
     fn deadline_exceeded(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
+    /// Was this [`execute`](Warehouse::execute) failure another sutura node declining a leg it does
+    /// not certify against its own definitions?
+    ///
+    /// The fifth predicate, for the other four's reason. `true` leaves as
+    /// [`RefusalReason::RemoteLegNotCertified`](crate::query::RefusalReason::RemoteLegNotCertified)
+    /// naming this source, so the caller is told the leg was refused rather than offered the retry
+    /// a `503` invites (`docs/adr/20261017032054-leg-transport-between-sutura-nodes.md`, decision
+    /// 3). Defaulted to `false`: only an adapter that sends a leg to a node can be told this.
+    fn leg_not_certified(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
+    /// Whether this source relays a leg to another sutura node rather than running it at a data
+    /// system - read per instance, for [`Self::executes_legs`]'s reason.
+    ///
+    /// A node refuses to serve a remote leg over such a source, so a leg crosses one hop at most
+    /// (decision 9 of the leg-transport ADR). **Defaulted to `false`, which is the UNSAFE
+    /// direction:** an adapter that relays and forgets this line lets a second hop through. One
+    /// adapter relays, `sutura_exec_node`, and its own cell holds the line; a registry enum that
+    /// wraps it must forward the method, which nothing checks.
+    #[must_use]
+    fn relays_to_a_node(&self) -> bool {
         false
     }
 
@@ -864,8 +899,45 @@ pub trait Warehouse {
         None
     }
 
+    /// The source's explicitly declared exact representation for unbounded Oracle NUMBER.
+    fn unbounded_number(&self) -> Option<schema::UnboundedNumber> {
+        None
+    }
+
     /// Whether this adapter accepts a raw statement - `false` by default; see [`crate::raw`], `docs/adr/0013`.
     const ACCEPTS_RAW_STATEMENTS: bool = false;
+
+    /// [`Self::ACCEPTS_RAW_STATEMENTS`] asked of one value, so an enum over several adapters answers
+    /// per variant rather than with the conservative constant.
+    #[must_use]
+    fn accepts_raw_statements(&self) -> bool {
+        Self::ACCEPTS_RAW_STATEMENTS
+    }
+
+    /// Whether the adapter accepts query-only SQL emitted by the scoped statement planner.
+    /// This does not enable unplanned caller SQL through [`Self::execute_raw`].
+    #[must_use]
+    fn accepts_planned_statements(&self) -> bool {
+        self.accepts_raw_statements()
+    }
+
+    /// Runs a query emitted by the statement planner, over the tables it actually scanned.
+    ///
+    /// The caller must have planned one query over the request's scoped pinned tables and columns;
+    /// `statement` is that plan unparsed for this source, not the caller's original text. This is
+    /// a library trust contract, not a proof carried by `RawStatement`. The served application
+    /// invokes this method only through `StatementLegs::run_planned`, never its passthrough path.
+    /// Source grants still bound function side effects. Identity, deadline and result budgets
+    /// apply as on [`Self::execute`]. Existing raw adapters retain their own read-only safeguards.
+    fn execute_planned_statement(
+        &self,
+        statement: &crate::raw::RawStatement,
+        _tables: &BTreeSet<QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> RawExecution<Self::Error> {
+        self.execute_raw(statement, presented, deadline)
+    }
 
     /// Runs one literal statement for the raw SQL tool - not what [`execute`](Warehouse::execute) uses; see [`crate::raw`].
     ///

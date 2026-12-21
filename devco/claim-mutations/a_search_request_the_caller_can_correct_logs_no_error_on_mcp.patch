@@ -1,0 +1,12 @@
+Claim-Cell-File: crates/sutura-mcp/src/server/tests/search_cause.rs
+--- a/crates/sutura-mcp/src/server/search.rs
++++ b/crates/sutura-mcp/src/server/search.rs
+@@ -60,7 +60,7 @@
+                 }
+             }
+             Ok(Err(cause)) => {
+-                if !cause.is_invalid_request() {
++                if true {
+                     tracing::error!(error = %cause, causes = ?cause_chain(&cause), "the catalog search could not answer");
+                 }
+                 match cause.class() {

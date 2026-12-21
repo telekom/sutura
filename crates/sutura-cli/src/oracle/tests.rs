@@ -1,7 +1,26 @@
 //! `build`'s choice between the two ways an impersonating source runs its caller, against a fake
 //! listener that completes a password login.
 
+use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
+use sutura_domain::catalog::Definitions;
+use sutura_domain::knowledge::{Knowledge, KnowledgeCapabilities};
 use sutura_domain::model::SourceName;
+use sutura_domain::pinned::{Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions};
+
+/// A bundle of no models: neither source declares a split, so `build` reads none of it.
+fn nothing_pinned(source: SourceName) -> PinnedDefinitions {
+    let capabilities = MetadataCapabilities::of(
+        DefinitionCapabilities::of([DefinitionKind::Structure]),
+        KnowledgeCapabilities::none(),
+    );
+    PinnedDefinitions::pin(
+        DefinitionVersion::parse("test-1").expect("a test version parses"),
+        Definitions::assemble(Vec::new(), Vec::new(), Vec::new()).expect("no definitions assemble"),
+        Knowledge::none(),
+        ContributionManifest::single(source, Contribution::of(capabilities)),
+    )
+    .expect("the empty bundle hashes")
+}
 
 /// The settings of a `direct` deployment over one impersonating `oracle` source at `port`, with
 /// `extra` under its posture, over TLS that `anchors` verifies.
@@ -50,15 +69,18 @@ fn an_end_user_context_source_is_refused_at_startup_by_a_database_that_offers_no
         sutura_exec_datafusion::WorkingSet::of_bytes(core::num::NonZeroUsize::new(1 << 20).expect("a mebibyte is positive"));
     let attaching_settings = declared(port, &password, &anchors, "    caller_session: \"end-user-context\"\n");
     let own_login_settings = declared(port, &password, &anchors, "");
+    let pinned = nothing_pinned(source.clone());
     let attaching = super::build(
         &source,
         attaching_settings.sources().get(&source).expect("the source is declared"),
+        &pinned,
         working_set,
     )
     .map(drop);
     let own_login = super::build(
         &source,
         own_login_settings.sources().get(&source).expect("the source is declared"),
+        &pinned,
         working_set,
     )
     .map(drop);

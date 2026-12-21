@@ -12,6 +12,7 @@
 #[cfg(feature = "oracle")]
 pub(crate) fn open_oracle(
     declared: &[&sutura_domain::model::SourceName],
+    pinned: &sutura_domain::pinned::PinnedDefinitions,
     registry: &sutura_config::SourceRegistry,
     runtime: sutura_config::RuntimeSettings,
 ) -> Result<super::OpenedSources, String> {
@@ -19,7 +20,7 @@ pub(crate) fn open_oracle(
     for source in declared {
         let configured = super::configured_source(source, registry)?;
         let working_set = sutura_exec_datafusion::WorkingSet::of_bytes(runtime.working_set().bytes());
-        let engine = crate::oracle::build(source, configured, working_set)?;
+        let engine = crate::oracle::build(source, configured, pinned, working_set)?;
         engines = Some(match engines {
             None => sutura_app::Warehouses::of(engine),
             Some(open) => open.and(engine).map_err(super::flatten)?,
@@ -32,10 +33,41 @@ pub(crate) fn open_oracle(
         .ok_or_else(|| String::from("this catalog declares no models, so there is nothing to open"))
 }
 
+/// The service a deployment whose sources are all `oracle` answers through, under `broker`.
+///
+/// Where a peer `server.nodes` declares reads one of its sources, the adapters are erased into
+/// `kind::AnyWarehouse` and named for splitting as a mix's are (`nodes::splitting`), so a split
+/// lookup leg of a source that declares `split: flashback` is granted to its readers - `postgres::served`'s
+/// shape. Otherwise each adapter is served itself and reads every leg whole.
+///
+/// **Limit:** erased, a source answers the enum's associated constants rather than its own, as a
+/// mix's Oracle source already does (`kind`'s header).
+#[cfg(feature = "oracle")]
+pub(super) fn served<B>(
+    loaded: crate::catalog::Loaded,
+    engines: sutura_app::Warehouses<super::OracleSource>,
+    broker: B,
+    combiner: sutura_exec_datafusion::DataFusionCombiner,
+    settings: &sutura_config::Settings,
+) -> Result<super::Serving, String>
+where
+    B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
+    B::Error: Send + Sync,
+{
+    let tls = settings.server().tls();
+    if !super::nodes::read_by_a_peer(&engines, tls) {
+        return super::compose::started(loaded, engines, broker, combiner, None, settings);
+    }
+    let erased = engines.into_mapped(|oracle| super::kind::AnyWarehouse::Oracle(Box::new(oracle)));
+    let engines = super::nodes::splitting(erased, tls, settings.runtime());
+    super::compose::started(loaded, engines, broker, combiner, None, settings)
+}
+
 /// The refusal for a build that did not link the Oracle adapter - `open_clickhouse`'s twin shape.
 #[cfg(not(feature = "oracle"))]
 pub(crate) fn open_oracle(
     declared: &[&sutura_domain::model::SourceName],
+    _pinned: &sutura_domain::pinned::PinnedDefinitions,
     _registry: &sutura_config::SourceRegistry,
     _runtime: sutura_config::RuntimeSettings,
 ) -> Result<super::OpenedSources, String> {
@@ -237,8 +269,9 @@ mod tests {
 
     /// **A malformed authentication response refuses the source, and the process keeps running.**
     /// The fake accepts the CONNECT and answers the first authentication message with session
-    /// data that has none of the verifier fields. The open runs inside `catch_unwind`, so an open
-    /// that does not return fails this cell's first assertion rather than the test harness.
+    /// data that names the 12C verifier and has none of its fields. The open runs inside
+    /// `catch_unwind`, so an open that does not return fails this cell's first assertion rather
+    /// than the test harness.
     #[test]
     #[cfg(feature = "oracle")]
     fn a_malformed_authentication_response_refuses_the_oracle_source() {
@@ -247,8 +280,9 @@ mod tests {
         let password = directory.join("password");
         std::fs::write(&password, "not-a-real-password").expect("the password file writes");
         let anchors = directory.join("ca.pem");
-        let (port, _sent) = sutura_dev::tns_listener::authenticating_over(tls_fake(&anchors), &[("AUTH_SESSKEY", "00")])
-            .expect("the fake listener binds");
+        let session = [("AUTH_VFR_DATA", "00"), ("AUTH_SESSKEY", "00")];
+        let (port, _sent) =
+            sutura_dev::tns_listener::authenticating_over(tls_fake(&anchors), &session).expect("the fake listener binds");
         let entry = format!(
             "  warehouse:\n    kind: \"oracle\"\n    host: \"127.0.0.1\"\n    port: {port}\n    \
              service_name: \"FREEPDB1\"\n    user: \"sutura\"\n    password_file: \"{}\"\n    \
@@ -315,7 +349,8 @@ mod tests {
     fn the_broker_presents_the_token_a_callers_assertion_is_exchanged_for() {
         use base64::Engine as _;
         use sutura_domain::identity::{
-            Agreed, CredentialBroker as _, Presented, PrincipalChain, RequestContext, Secret, SourceSet, Subject,
+            AdmittingVerifier, Agreed, CredentialBroker as _, Presented, PrincipalChain, RequestContext, Secret, SourceSet,
+            Subject, VerifierId, VerifierMode,
         };
         use sutura_http_client::test_support::{FakeServer, Scripted};
 
@@ -352,7 +387,12 @@ mod tests {
                     PrincipalChain::of(asked_by.clone()),
                     Secret::new("assertion.for.analyst-a"),
                     4_102_444_800,
-                ),
+                )
+                .admitted_by(AdmittingVerifier::of(
+                    VerifierId::primary(),
+                    String::from("https://idp.example.com"),
+                    VerifierMode::Direct,
+                )),
                 &asked,
             )
             .expect("a mint answers");

@@ -45,7 +45,7 @@ const EXCLUDED: &[&str] = &[
     "charts/*/testdata/golden/**",
     "examples/single-player/catalog/**",
     "examples/authored-sql/catalog/**",
-    "docs/implementation-plan-identity-and-services.md",
+    "docs/hygiene-sweep.md",
     "docs/where-identity-is-proven.md",
     "test-infra/README.md",
 ];

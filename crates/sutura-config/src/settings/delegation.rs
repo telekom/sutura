@@ -1,41 +1,46 @@
 //! The combination checks on what a source hands its data system's token service in place of the
 //! caller: a source that sends the caller's own inbound token to an identity provider - a
-//! `workload_identity.delegation`, a `google_login`, or an Oracle, Cube or `ClickHouse` `delegation` - on a
-//! deployment that verifies no `direct` caller, and the acknowledgement that a `direct` deployment
-//! declares no hop.
+//! `workload_identity.delegation`, a `google_login` or `foundry_login`, or an Oracle, Cube, `ClickHouse` or `node`
+//! `delegation` - on a deployment that verifies no `direct` caller, and the acknowledgement that a
+//! `direct` deployment declares no hop. These are every [`crate::SourcePlacement`] variant that
+//! carries a `delegation` list; a kind added with one more needs a row here too, because this module
+//! reads the placement by name rather than through one shared accessor. The own-audience check below
+//! does not read `node` through the shared `hops` slice - its hop reaching another node that also
+//! verifies it is a different exposure from the others, not the data system receiving this
+//! deployment's own token, so it earns its own refusal and message rather than being folded into
+//! [`crate::settings::NotFitToServe::DelegationToTheDeploymentsOwnAudience`].
 
-use crate::inbound::InboundIdentity;
+use crate::inbound::InboundVerifier;
 use crate::settings::NotFitToServe;
 use crate::sources::SourceRegistry;
 use crate::sources::caller_identity::CallerIdentity;
 
-/// See [`NotFitToServe::DelegationWithoutDirectInbound`],
+/// Reads `workload_identity.delegation`, `google_login`, `foundry_login`, and the `delegation` list of an Oracle,
+/// Cube, `ClickHouse` or `node` placement. See [`NotFitToServe::DelegationWithoutDirectInbound`],
 /// [`NotFitToServe::InboundTokenAtPoolUnacknowledged`],
-/// [`NotFitToServe::InboundTokenAtPoolWithoutEffect`] and
-/// [`NotFitToServe::DelegationToTheDeploymentsOwnAudience`].
-pub(super) fn hop_refusals(inbound: Option<&InboundIdentity>, sources: &SourceRegistry) -> Vec<NotFitToServe> {
-    let own = inbound.and_then(|declared| match *declared {
-        InboundIdentity::Direct { ref resource, .. } => Some(resource),
-        InboundIdentity::BehindGateway { .. } => None,
-    });
-    let direct = own.is_some();
+/// [`NotFitToServe::InboundTokenAtPoolWithoutEffect`],
+/// [`NotFitToServe::DelegationToTheDeploymentsOwnAudience`] and
+/// [`NotFitToServe::NodeDelegationToTheDeploymentsOwnAudience`].
+pub(super) fn hop_refusals(inbound: &[InboundVerifier], sources: &SourceRegistry) -> Vec<NotFitToServe> {
     let mut refusals = Vec::new();
     for (alias, source) in sources.each() {
+        let own: Vec<_> = inbound
+            .iter()
+            .filter(|verifier| verifier.is_direct())
+            .filter_map(InboundVerifier::resource)
+            .collect();
+        let direct = inbound
+            .iter()
+            .any(|verifier| verifier.is_direct() && source.admitted_by().is_some_and(|ids| ids.contains(verifier.id())));
         let hops = source.workload_identity().map(|wif| !wif.delegation().is_empty());
-        let delegation = if hops == Some(true) {
-            Some("workload_identity.delegation")
-        } else if matches!(source.caller_identity(), Some(CallerIdentity::GoogleLogin(_))) {
-            Some("google_login")
-        } else if matches!(
-            *source.placement(),
-            crate::SourcePlacement::Oracle { ref delegation, .. }
-                | crate::SourcePlacement::Cube { ref delegation, .. }
-                | crate::SourcePlacement::ClickHouse { ref delegation, .. } if !delegation.is_empty()
-        ) {
-            Some("delegation")
-        } else {
-            None
-        };
+        let delegation = super::admission::delegation_key(source).or_else(|| {
+            let login = match source.caller_identity() {
+                Some(CallerIdentity::GoogleLogin(_)) => "google_login",
+                Some(CallerIdentity::FoundryLogin(_)) => "foundry_login",
+                _ => return None,
+            };
+            (!source.admitted_by().is_some_and(std::collections::BTreeSet::is_empty)).then_some(login)
+        });
         if let Some(key) = delegation
             && !direct
         {
@@ -59,9 +64,18 @@ pub(super) fn hop_refusals(inbound: Option<&InboundIdentity>, sources: &SourceRe
             },
             |wif| wif.delegation(),
         );
-        if let Some(resource) = own
-            && let Some(last) = hops.last()
-            && (last.audience() == resource.as_str() || last.audience() == resource.audience().as_str())
+        if let crate::SourcePlacement::Node { ref delegation, .. } = *source.placement()
+            && let Some(last) = delegation.last()
+            && own
+                .iter()
+                .any(|resource| last.audience() == resource.as_str() || last.audience() == resource.audience().as_str())
+        {
+            refusals.push(NotFitToServe::NodeDelegationToTheDeploymentsOwnAudience { alias: alias.clone() });
+        }
+        if let Some(last) = hops.last()
+            && own
+                .iter()
+                .any(|resource| last.audience() == resource.as_str() || last.audience() == resource.audience().as_str())
         {
             refusals.push(NotFitToServe::DelegationToTheDeploymentsOwnAudience { alias: alias.clone() });
         }
@@ -132,6 +146,42 @@ mod tests {
             )),
             vec![NotFitToServe::DelegationToTheDeploymentsOwnAudience {
                 alias: SourceName::parse("local").expect("a legal identifier")
+            }]
+        );
+    }
+
+    /// A `node` source over `inbound`, its last hop asking for `audience`.
+    fn node_over(inbound: &str, audience: &str) -> Sources {
+        Sources::defaults(Environment::Development).with_overlay(format!(
+            "security:\n  identity: \"multi-user\"\n{inbound}sources:\n  sales:\n    \
+             kind: \"node\"\n    endpoint: \"https://node-b.example.com\"\n    posture: \"impersonation-at-source\"\n    \
+             delegation:\n      - token_endpoint: \"https://idp.example.com/token\"\n        client_id: \"sutura\"\n        \
+             client_secret_file: \"/run/secrets/idp-client\"\n        audience: \"{audience}\"\n"
+        ))
+    }
+
+    const DIRECT: &str = "  inbound:\n    mode: \"direct\"\n    resource: \"https://sutura.example.com\"\n    \
+                          authorization_server: \"https://issuer.example.com\"\n    key_set_file: \"/etc/sutura/jwks.json\"\n    \
+                          algorithms: [\"RS256\"]\n";
+
+    #[test]
+    fn a_node_delegation_needs_a_direct_deployment() {
+        assert_eq!(
+            boot_refusals_over(&node_over("", "https://node-b.example.com")),
+            vec![NotFitToServe::DelegationWithoutDirectInbound {
+                alias: SourceName::parse("sales").expect("a legal identifier"),
+                key: "delegation",
+            }]
+        );
+        Settings::load(&node_over(DIRECT, "https://node-b.example.com")).expect("a direct deployment serves a node source");
+    }
+
+    #[test]
+    fn a_node_hop_to_the_deployments_own_audience_is_a_typed_refusal() {
+        assert_eq!(
+            boot_refusals_over(&node_over(DIRECT, "https://sutura.example.com")),
+            vec![NotFitToServe::NodeDelegationToTheDeploymentsOwnAudience {
+                alias: SourceName::parse("sales").expect("a legal identifier")
             }]
         );
     }

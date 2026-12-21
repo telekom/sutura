@@ -334,9 +334,8 @@ still has one - so the rule stands whatever the number is. The decision is that 
 yields: it is bounded by
 the front door on any route that has one, rather than the front door being treated as an operational
 detail a default may ignore. And where a governed turn can exceed that bound, the surface on that route
-becomes submit-and-poll rather than the deadline becoming a number nothing enforces. The implementation
-plan's *what the agent surface must survive* section owns which of those two happens and owes a measured
-turn before choosing - the point here is that the two numbers can no longer sit in two records
+becomes submit-and-poll rather than the deadline becoming a number nothing enforces. Which of those two
+happens is not decided here, and a measured turn is owed before choosing - the point here is that the two numbers can no longer sit in two records
 disagreeing by an order of magnitude with nothing said about it.
 
 **The legs run SEQUENTIALLY, so the wall clock bounds their SUM.**
@@ -511,7 +510,7 @@ that review will ask for, and having it already green is the difference between 
 Stacked, smallest first, each step green before the next. `stax` manages the stack; the
 `git-ops/stacked-branches` skill has the mechanics.
 
-**The numbering lives in `docs/implementation-plan.md`, not here.** An earlier
+**The numbering lived in the implementation plan, since deleted, not here.** An earlier
 version of this section numbered its own steps 0 to 8 while the plan numbered its branches differently
 and 0007 numbered a third set 1 to 8, so "step 5" meant three things depending on which file was open -
 two owners too many for one artefact, which is the thing this repository has a table about. So this
@@ -540,22 +539,23 @@ number at all:
 | `feat/raw-sql-tool`               | The ungoverned tool [a raw SQL tool, off by default](0013-a-raw-sql-tool-off-by-default.md) decides: absent without its scope, a result type with nowhere to put a definition digest, read-only enforced by the source's own role rather than by inspecting the statement, and the ungoverned share reported as a number. Late in the order because every one of those needs something earlier - the scope gate, a source registry, and a credential port that can hand it a read-only role and a deadline                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `feat/demo-tasks`                 | Every deployment variant has a working example, and one that drifts fails a test rather than misleading a reader                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-**Two branches in `docs/implementation-plan.md`'s table are deliberately absent
+**Two branches in the table of the implementation plan, since deleted, are deliberately absent
 from this one, and naming them is cheaper than leaving a reader to diff two tables.**
 `build/supply-chain` and `ci/prose-change-cost` carry no decision from any record this order executes -
-one is release plumbing and one is a CI measurement - so they are scheduled in the plan and have nothing
+one is release plumbing and one is a CI measurement - so they were scheduled in the plan and have nothing
 to be *done when* about here. Every other row of that table appears here.
 
 **One branch that was in this table is no longer in it.** `ci/service-category-selection` - one CI job
-per service category, selected from the diff - is DEFERRED rather than scheduled, and the reason is a
-claim of its own that did not survive being checked: it was justified partly on `xtask`'s fail-open
-behaviour covering a new adapter nobody registered, and `xtask/src/changes.rs` has one `Area` named
-`rust` whose patterns include `crates/**`, so a new adapter crate MATCHES and the unmapped-path branch
-is never reached. The property that sold the design cannot be exercised by the case it was sold for. It
-comes back when there are at least two real service categories to select between and a measured runtime
-that a selector would actually reduce - which is a measurement nobody can take before the tier exists.
-`docs/implementation-plan.md` records what survives of the design for whoever
-picks it up.
+per service category, selected from the diff - was deferred when this record was written, and is built
+since: `xtask/src/affected.rs` maps a changed path to a category as a second axis beside the areas of
+`xtask/src/changes.rs`. An adapter crate's category comes from the path prefix: a path under
+`crates/sutura-exec-` or `crates/sutura-catalog-` is `data_source_<crate>` or `catalog_<crate>`, so a new
+adapter appears as its own category with no workflow edit. The registry in
+`crates/sutura-app/tests/adapters/adapters.rs` supplies the set of categories that get an output line and
+attributes generated snapshots to an adapter. A path that matches no category, an empty diff or a registry it
+could not read selects `core`, which subsumes every category. One reason for the deferral still holds: a
+category's output line starts no leg unless `ci.yml` re-publishes it as a job output (the header of
+`affected.rs` names this boundary), so deriving a new category does not start a leg by itself.
 
 Two properties of that order are the decision rather than the schedule. **The agent surface is first**,
 because it is the interface everything else is judged through and building it last means every earlier
@@ -1131,3 +1131,122 @@ copies the root's discovery file into that worktree, so that both runs reach the
   not red on base. An added test that passed on base still fails the run.
 - **The limit.** HEAD runs first and base runs second against one tier. A cell that is not
   idempotent against tier state can be green on HEAD and red on base for a state reason.
+
+## Eleventh amendment, 2026-10-26: a synthetic refusal baseline and the first kind answer
+
+This is an M0 measurement for [#828](https://github.com/telekom/sutura/issues/828), not a choice of
+elastic engine, capacity or thresholds. The named corpus is **federated-differential at
+`daecb5c45e5d9aec937b98c9ba21086a7dfbbcee`**: the registered single-player example questions plus
+`DERIVED_QUESTIONS` in `crates/sutura-app/tests/differential/federated/corpus.rs`. Both topologies use
+the same fixture data and questions; the two-source catalog moves the customer and region models
+onto a second source. These are synthetic conformance questions, including deliberate refusal and
+non-finite-result cases, not a representative caller workload.
+
+### Refusal census
+
+`just measure-bounds` ran on Linux x86_64 with 64 available logical CPUs, alongside other work.
+Each question ran in a fresh process with in-process DataFusion over local CSV files, default plan
+ceilings and a 1 GiB per-source operator pool. The harness checks that every question has exactly
+one outcome per topology, that only the declared non-finite failures occur, and that reservations
+return to zero. Its collector refuses incomplete, duplicate or malformed measurements.
+
+| Topology     | Questions | Answered | Refused | Expected failures | Refusal fraction |
+| ------------ | --------- | -------- | ------- | ----------------- | ---------------- |
+| `one_source` | 55        | 40       | 13      | 2                 | 23.64%           |
+| `two_source` | 55        | 40       | 14      | 1                 | 25.45%           |
+| Combined     | 110       | 80       | 27      | 3                 | 24.55%           |
+
+The aggregate reported 110 of 110 expected records, zero duplicates and `failures: 0`.
+The largest per-source operator reservation was 14,704,640 bytes (1.37% of the 1 GiB pool);
+the largest process RSS high-water mark was 98,619,392 bytes. Pool peak excludes driver buffers,
+collected batches, domain-row allocations and the separate combiner engine's reservations; RSS
+includes fixture setup and is not bounded by the pool. These memory readings describe this corpus and host, not a deployment envelope.
+
+The refusal fraction is refused / all questions, including expected failures in the denominator.
+That measurement emitted outcome classes, not refusal reasons: these numbers do not establish how
+many questions hit a resource bound, or how many elastic execution could recover. Per-reason
+runtime counters exist separately; this harness does not collect them. The small local fixture
+cannot establish realistic refusal frequency, remote-adapter latency or a useful scaling heuristic.
+
+### Install to first answer
+
+The [kind-smoke job for #1596](https://github.com/telekom/sutura/actions/runs/40318423235/job/121562590953)
+ran at `a65687e4ed56f2f1b373ed03d9f44fdeaa6dc9a8` and printed
+`sutura-kind-smoke: chart install to first answer: 7 seconds`. Both replicas subsequently returned
+the exact expected fixture rows. This is one whole-second observation, not a latency distribution.
+The timer starts immediately before Helm installation and includes deployment readiness and the
+first query through a Service-selected pod's forwarded port. Cluster creation, image build/load,
+fixture ConfigMaps and credentials are already complete. It is not pod-start-to-answer timing, a
+Service dataplane measurement or an on-demand worker cold start.
+
+### What remains before M3/M4
+
+No defaults change. M0 still needs a representative, explicitly selected workload with per-reason
+refusals at the intended bounds. M3 cannot infer recoverable resource refusals from the aggregate
+above. M4 still needs the remote transport tracked in #137, identity-preserving worker execution,
+inter-node mTLS by default, lifecycle/warm-capacity policy and the multi-machine network/identity
+proof. The decisive elastic test remains an exact differential: a question refused by one bounded
+replica equals the answer from a sufficiently large single replica. Neither measurement here
+exercises distributed execution.
+
+### Refusal classification, 2026-10-27
+
+`just measure-bounds` now preserves each refusal's existing domain code, without its fields, and
+reports per-reason counts with each topology's question, answer, refusal and expected-failure counts.
+The collector rejects a missing reason, a reason on an answer or failure, and a code of the wrong
+shape. The Rust producer selects the code from the domain's closed vocabulary; the collector checks
+its shape rather than keeping a second vocabulary. These counts distinguish resource refusals from
+other reasons on this synthetic corpus. They do not make it representative or prove that an elastic
+engine can recover a refusal.
+
+## Twelfth amendment, 2026-11-01: a networked federated answer's wall clock is measured, and it leaves the deadline alone
+
+The sixth and ninth amendments measured the federated answer in process and said the networked
+answer was still unmeasured and needed a live venue. The multi-node VM check (`nix/multi-node.nix`)
+is that venue for one question.
+
+**Conditions, stated before the numbers.**
+
+- Tree: `d6f8c841f`, the head of #1678, merged as `a4bcaf4f3`. The `multi-node` job of
+  [run 41291879310](https://github.com/telekom/sutura/actions/runs/41291879310/job/124817473623) on
+  the hosted `rust-mcp-16core` runner, image `ubuntu-26.04`.
+- Three NixOS VMs on that runner, connected by its virtual network. The node that was asked printed
+  `kvm 2 cores 1970 MiB load 0.00 0.00 0.00` right before the timed answers. That is the guest's own
+  load average. It says nothing about the runner or the other two VMs.
+- The question: `recurring_revenue` by month over `region`, June 2026, asked as `analyst_a`.
+  - `customers` lives on `source`, so the asked node sends that leg over Flight to `source`.
+  - `source` runs the leg against ClickHouse as the caller's own ClickHouse user, after two token
+    exchanges.
+  - The asked node's other leg reads fixture files.
+  - A leg size of one byte sends the combine's stages across all three nodes.
+- Every answer is warm: earlier subtests asked the same question, and `spare` had been killed and
+  started again before them.
+- Each answer is one `curl` from the asked node to its own listener with a new TLS connection, timed
+  by `%{time_total}`. The caller's token is minted before the timer starts.
+
+| Answers | min     | median  | p90     | max     | median as a share of the 29 s budget |
+| ------- | ------- | ------- | ------- | ------- | ------------------------------------ |
+| 20      | 0.402 s | 0.443 s | 0.478 s | 0.489 s | 1.53%                                |
+
+The p90 is the 18th of the 20 sorted answers. The slowest answer is 1.69% of the budget. The 29
+seconds is the third amendment's.
+
+**What it decides.** Nothing moves. Two token exchanges, a Flight leg to another VM and a combine
+spread over three VMs take this question about 170 times as long as the in-process bench
+takes its widest question. That is still about one part in sixty-five of the budget, so **the
+30-second default is not binding here either.** This is not a like-for-like ratio: the question,
+the host and the tree all differ from the sixth amendment's, so the factor shows an order of
+magnitude and nothing finer.
+
+**What it does not decide.**
+
+- **One question, one adapter.** Only ClickHouse is the remote source here, and the question is
+  narrow. Wall clock per corpus question and per adapter, which #140 asks for, is still unmeasured.
+- **One VM host.** The three VMs share one runner. Real network latency between machines is not
+  measured, and neither is load.
+- **No sign-in.** The callers' tokens come from a fake identity provider in each VM. A real
+  provider's exchange latency is not measured.
+- **Before the task grant.** The tree runs no per-call task grant (Decision 5 of
+  [the shuffle record](20261030182759-shuffle-across-nodes.md)), so its cost is not in these figures.
+- **Held by a reader.** The VM check prints these figures, and nothing fails if they move. This
+  paragraph restates them, and nobody holds the restatement.

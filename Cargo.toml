@@ -1,5 +1,3 @@
-# sutura - workspace root.
-#
 # The directory layout IS the architecture: `crates/sutura-domain` is the hexagon's interior -
 # domain types today, plus a port trait for each adapter as adapters land - every other crate
 # is an adapter that depends on it, and nothing depends on an adapter. That rule is
@@ -16,6 +14,7 @@ members = [
   "crates/sutura-domain",
   # Declaring source: conformance is against its declaration; see docs/adr/0016.
   "crates/sutura-catalog-datahub",
+  "crates/sutura-catalog-entropy",
   "crates/sutura-catalog-local",
   # Declaring source: capabilities and limits are in docs/adr/0011.
   "crates/sutura-catalog-rdbms",
@@ -27,6 +26,8 @@ members = [
   "crates/sutura-catalog-openmetadata",
   # Declaring source over a Cube metrics serving layer's metadata API - `github.com/telekom/sutura#1340`.
   "crates/sutura-catalog-cube",
+  "crates/sutura-catalog-foundry", # EXPERIMENTAL: a Foundry ontology; docs/what-foundry-can-carry.md - `#1727`.
+  "crates/sutura-catalog-openapi", # EXPERIMENTAL: declaring source configured by an OpenAPI document - `#1727`.
   "crates/sutura-catalog-wren",
   "crates/sutura-semantic",
   # Rendering, and a SEPARATE crate from the compiler on purpose. `sutura-semantic` stops at a
@@ -43,11 +44,9 @@ members = [
   # so it is in no artefact's closure.
   "crates/sutura-conformance",
   "crates/sutura-exec-duckdb",
-  # The first cloud data source: renders through `sutura-sql` in the fourth dialect and pushes down.
-  # NOTHING LINKS IT, and that is recorded rather than incidental - its `JobTransport` port has no
-  # implementor that speaks to the endpoint, because no test in this repository can verify one.
-  # `.agents/skills/sutura/query-surface`'s built-and-not-wired inventory and `docs/adr/0017` carry the argument.
+  # BigQuery renders GoogleSQL and pushes execution to the declared source.
   "crates/sutura-exec-bigquery",
+  "crates/sutura-exec-foundry",
   "crates/sutura-exec-datafusion",
   # A network data system over an existing `Dialect::Postgres` rendering. THE DATA SOURCE, not an
   # engine, and shipped (`nix/shipped.nix` lists its feature): it proves the Postgres statement we
@@ -65,6 +64,8 @@ members = [
   "crates/sutura-oracle-connect",
   # A Warehouse over a Cube metrics serving layer's REST API: Cube computes each metric.
   "crates/sutura-exec-cube",
+  # A Warehouse whose legs another sutura node runs, over one Arrow Flight `DoExchange` per leg.
+  "crates/sutura-exec-node",
   "crates/sutura-adbc",
   # The PostgreSQL ADBC connector, held off `sutura-sql` so a catalog reader can share it.
   "crates/sutura-adbc-postgres",
@@ -78,10 +79,9 @@ members = [
   # The bounded, TLS-rotating `ureq` client `sutura-catalog-datahub` and `sutura-catalog-openmetadata`
   # share for their HTTP readers - `Endpoint` parsing, `ReadBounds`/`Budget`, the TLS anchor fold and
   # (behind `test`, enabled only by `sutura-cli`'s own dev-dependencies) the loopback fakes.
-  # Extracted under `github.com/telekom/sutura#970`'s
-  # review once a second reader made the two crates' own copies byte-for-byte identical
-  # (`cargo xtask check-jscpd`); same shape as `sutura-tls` one layer up, and joins neither the "data
-  # systems" nor the "metadata providers" class in `xtask/src/boundaries/adapters.rs`.
+  # Extracted under `github.com/telekom/sutura#970`'s review once a second reader made the two crates' own copies
+  # byte-for-byte identical (`cargo xtask check-jscpd`); same shape as `sutura-tls` one layer up, and joins
+  # neither the "data systems" nor the "metadata providers" class in `xtask/src/boundaries/adapters.rs`.
   "crates/sutura-http-client",
   # The bounded single-open document read and sorted directory walk that `sutura-catalog-local`,
   # `sutura-catalog-okf` (`#1022` hardened it there) and `sutura-catalog-datacontract` (`#1043`)
@@ -95,42 +95,43 @@ members = [
   # sutura-cli is the composition root; check-boundaries excludes these from domain and app.
   "crates/sutura-config",
   "crates/sutura-runtime",
+  "crates/sutura-search-wire",
   "crates/sutura-http",
+  # The Arrow Flight `DoExchange` framing for a typed remote leg. It is a transport adapter over
+  # the domain wire shape; `sutura-exec-node` sends through its outbound half.
+  "crates/sutura-flight",
   # The agent-facing surface, and a SECOND transport rather than a layer on the first: it depends on
   # `sutura-app`'s driving port and on nothing in `sutura-http`, because an adapter that reached into
   # another adapter is the one direction this layout forbids. The cost of that rule is a second wire
   # type, and the cost is paid deliberately - `crates/sutura-mcp/src/wire.rs` says so at length.
   "crates/sutura-mcp",
+  "crates/sutura-operator",
   "xtask",
   "dev",
 ]
-# The vendored allocator is EXCLUDED FROM MEMBERSHIP, and that is a correctness fix rather
-# than tidiness. A path dependency inside the workspace directory joins the workspace
-# automatically, and `cargo build --workspace` builds every MEMBER - which is independent of
-# who depends on it. So the `cfg(target_os = "linux")` gate in `crates/sutura-cli/Cargo.toml`
-# governs the dependency EDGE and does nothing about membership: on Windows and macOS
-# `--workspace` was building `libmimalloc-sys` on its own account, and its build script has
-# no platform primitive to compile because the vendored C is subsetted to Linux. Excluding it
-# also keeps `--workspace` clippy and tests off third-party code, which is the reason this
-# looked like a style choice the first time.
-exclude = ["vendor/adbc_clickhouse", "vendor/mimalloc_rust", "vendor/rust-oracledb"]
-
+# Vendored crates are EXCLUDED FROM MEMBERSHIP, a correctness fix: a path dependency inside the
+# workspace directory joins it, and `--workspace` builds every member whoever depends on it, so
+# Windows and macOS built the Linux-only vendored allocator on its own account. Excluding the whole
+# directory by path prefix also keeps `--workspace` clippy and tests off third-party code.
+exclude = ["vendor"]
 [workspace.package]
-version = "0.10.0"
+version = "0.37.0"
 edition = "2024"
 rust-version = "1.98"
 license = "Apache-2.0"
 repository = "https://github.com/telekom/sutura"
-
 [workspace.dependencies]
 sutura-domain = { path = "crates/sutura-domain" }
 sutura-catalog-local = { path = "crates/sutura-catalog-local" }
 sutura-catalog-datahub = { path = "crates/sutura-catalog-datahub" }
+sutura-catalog-entropy = { path = "crates/sutura-catalog-entropy" }
 sutura-catalog-rdbms = { path = "crates/sutura-catalog-rdbms" }
 sutura-catalog-okf = { path = "crates/sutura-catalog-okf" }
 sutura-catalog-datacontract = { path = "crates/sutura-catalog-datacontract" }
 sutura-catalog-openmetadata = { path = "crates/sutura-catalog-openmetadata" }
 sutura-catalog-cube = { path = "crates/sutura-catalog-cube" }
+sutura-catalog-foundry = { path = "crates/sutura-catalog-foundry" }
+sutura-catalog-openapi = { path = "crates/sutura-catalog-openapi" }
 sutura-catalog-wren = { path = "crates/sutura-catalog-wren" }
 sutura-semantic = { path = "crates/sutura-semantic" }
 sutura-sql = { path = "crates/sutura-sql" }
@@ -142,8 +143,8 @@ sutura-exec-duckdb = { path = "crates/sutura-exec-duckdb" }
 # build, unconditionally where the edge is dev-only and does not propagate - and the four cross builds
 # - which pass `--package sutura-cli` and share an unscoped dependency derivation with the checks - are
 # unchanged. `cargo xtask unused-deps` is what keeps a line here honest in either direction: the entry
-# left this table when nothing linked the crate, and it is back because something does.
 sutura-exec-bigquery = { path = "crates/sutura-exec-bigquery" }
+sutura-exec-foundry = { path = "crates/sutura-exec-foundry" }
 sutura-exec-datafusion = { path = "crates/sutura-exec-datafusion" }
 sutura-exec-postgres = { path = "crates/sutura-exec-postgres" }
 # `sutura-exec-oracle` IS in this table because `sutura-app` inherits it
@@ -159,6 +160,9 @@ sutura-exec-oracle = { path = "crates/sutura-exec-oracle" }
 sutura-exec-clickhouse = { path = "crates/sutura-exec-clickhouse" }
 # `sutura-app` inherits it as a development dependency, for the golden matrix.
 sutura-exec-cube = { path = "crates/sutura-exec-cube" }
+sutura-exec-node = { path = "crates/sutura-exec-node" }
+# The leg framing `sutura-exec-node` sends through, and the server behind `flight` features.
+sutura-flight = { path = "crates/sutura-flight" }
 sutura-adbc = { path = "crates/sutura-adbc" }
 sutura-adbc-postgres = { path = "crates/sutura-adbc-postgres" }
 sutura-oracle-connect = { path = "crates/sutura-oracle-connect" }
@@ -167,10 +171,8 @@ sutura-http-client = { path = "crates/sutura-http-client" }
 sutura-bounded-read = { path = "crates/sutura-bounded-read" }
 sutura-config = { path = "crates/sutura-config" }
 sutura-runtime = { path = "crates/sutura-runtime" }
+sutura-search-wire = { path = "crates/sutura-search-wire" }
 sutura-http = { path = "crates/sutura-http" }
-# The agent surface, now that a composition root links it: `sutura mcp` on `sutura-cli` is what the
-# earlier absence of this entry deferred, and the absent-crate comment below it records the previous
-# state rather than deleting it. `cargo xtask unused-deps` keeps this line honest in either direction.
 sutura-mcp = { path = "crates/sutura-mcp" }
 # Not shipped and not under `crates/`: the developer workflow. A LIBRARY as well as a binary,
 # because a test harness has to be able to learn where a provisioned service is listening and
@@ -183,22 +185,22 @@ sutura-conformance = { path = "crates/sutura-conformance" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+regex = "1" # already resolved transitively via adbc_driver_manager; naming it adds no new crate
 # The two catalog adapters open each catalog document ONCE, through a descriptor that does
 # not follow a symlink (O_NOFOLLOW) and does not block on a FIFO (O_NONBLOCK) - a swap of a
 # listed document between the walk and the read is refused at the open, not followed or
 # waited on (`telekom/sutura#1008`).
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 # The exchanged-credential cache's own lock, `docs/adr/0031` - `clippy.toml` denies both
 # `std::sync::Mutex` and `std::sync::RwLock` outright (the async-executor deadlock the ban is for
 # does not apply to a synchronous broker's `mint`, called from inside one `block_on` and never held
-# across an `.await`, but the type is banned regardless of caller). Already resolved in
-# `Cargo.lock` transitively, so this adds no new package - it names an existing one as a direct
-# dependency of the one crate that now takes a lock of its own.
-parking_lot = "0.12"
+# across an `.await`, but the type is banned regardless of caller).
+# The lockfile intentionally contains both versions: transitive users remain on 0.12 while this
+# crate uses 0.13 directly for its own lock.
+parking_lot = "0.13"
 # Parsed only to validate configured resource and issuer URLs. The original spelling remains the
 # stored value because OAuth resource indicators are compared byte for byte.
 url = { version = "2.5", default-features = false }
-
 # The `StreamExt` `sutura-exec-datafusion` drains an engine stream with; already in the graph
 # through `datafusion`, so naming it adds no supply-chain surface.
 futures-util = "0.3"
@@ -210,13 +212,22 @@ futures-util = "0.3"
 # other two are parse-only.
 flate2 = "1"
 bzip2 = "0.6"
-# Arrow at the hexagon's interior - `docs/adr/0039`, and `crates/sutura-domain/Cargo.toml` carries
-# the argument and the measured cost. The major is the ENGINE's: `datafusion` resolves 59.2.0 and so
-# does `adbc_core`, so these unify with both and add no lockfile entry. `devco/arrow-majors-allow`
-# names the one major; `cargo xtask check-arrow` is what fails when a row there stops matching the
-# lock.
+# Arrow at the hexagon's interior - `docs/adr/0039`; `crates/sutura-domain/Cargo.toml` carries the
+# argument and the cost. `-ord`/`-select` order a federated `top` on typed values. The major is the
+# ENGINE's: `datafusion` resolves all four at it (`adbc_core` two), so no lock entry is new.
+# `devco/arrow-majors-allow` names the one major; `cargo xtask check-arrow` fails on a stale row.
 arrow-array = "59"
 arrow-schema = "59"
+arrow-ord = "59"
+arrow-select = "59"
+arrow-flight = { version = "59", default-features = false }
+# `sutura-flight`'s server and `sutura-exec-node`'s client, no TLS feature (the client brings its
+# own rustls). `arrow-flight` already builds it with these features: the graph keeps one `tonic`.
+tonic = { version = "0.14", default-features = false, features = ["transport", "codegen"] }
+# `sutura-flight` DEV-dependencies, already in the graph under `arrow-flight`: its peer-IPC cells build
+# a malformed message with `arrow-ipc`'s FlatBuffers builders, and name `lz4`/`zstd` for the codecs.
+arrow-ipc = { version = "59", default-features = false, features = ["lz4", "zstd"] }
+flatbuffers = { version = "25", default-features = false }
 # `i256`, for the wide-decimal rows of the interior's value-mapping table. A DEV-dependency of
 # `sutura-domain` only: `arrow-array` re-exports the type privately, so a test constructing a
 # `Decimal256Array` has to name the crate that owns it. Already in the graph as `arrow-array`'s own
@@ -254,8 +265,8 @@ rustls-native-certs = "0.8.4"
 # links this adapter; both are already in `Cargo.lock` via other paths, so this adds no new package,
 # only a new feature activation on the one already there.
 #
-# VENDORED at an unreleased upstream commit plus six local patches - `VENDOR.md` records which,
-# and the condition under which this goes back to the registry.
+# VENDORED from an upstream release with local compatibility and security patches.
+# `VENDOR.md` records the residual changes and the condition for returning to the registry.
 oracledb = { path = "vendor/rust-oracledb" }
 
 # YAML, for the frontmatter of a catalog document. A maintained fork of `serde_yaml`, which
@@ -292,7 +303,7 @@ serde_norway = "0.9"
 #     wrong under a feature we said we do not compile. `crate::dialect::DateTruncShape` covers Oracle
 #     the same way it already covers `BigQuery`'s argument order: `bucket_expression` builds the
 #     correct call directly, with no dialect-layer rewrite in between.
-polyglot-sql = { version = "0.13.1", default-features = false, features = [
+polyglot-sql = { version = "0.14.4", default-features = false, features = [
   "generate",
   "builder",
   "stacker",
@@ -301,8 +312,8 @@ polyglot-sql = { version = "0.13.1", default-features = false, features = [
   "dialect-clickhouse",
   "dialect-bigquery",
   "dialect-oracle",
+  "dialect-spark",
 ] }
-
 # The in-process engine, for the adapter that executes a plan without rendering it. It has no
 # dialect: a plan becomes a logical plan over Arrow, which is the whole reason the `Warehouse` port
 # takes a plan rather than a statement.
@@ -319,9 +330,9 @@ polyglot-sql = { version = "0.13.1", default-features = false, features = [
 #     stays off because nothing reads one; enabling it would need the same argument made again.
 #     Compressed PARQUET was never on this line - Parquet carries its codecs inside the file and the
 #     `parquet` feature's own codecs read them - so `compression` buys the plain-text half only.
-#   * `sql` is OFF on purpose, and it is the strongest statement in this manifest: that adapter
-#     never parses SQL, so the parser is not compiled into the binary at all. Not calling it would
-#     have been a convention; not having it is a property.
+#   * `sql` is OFF here on purpose: a default build never parses SQL, so no parser is compiled in -
+#     a property, not a convention. `sutura-cli`'s default-off `sql` adds it for `run_sql`
+#     federation, and `just check-default-features` holds the default build to having none.
 #
 # What is ON: `parquet`, for the Parquet attach affordance; `datetime_expressions`, for the date
 # truncation every plan needs for its time bucket; and `compression`, for a compressed CSV or NDJSON
@@ -335,7 +346,7 @@ datafusion = { version = "55.0.0", default-features = false, features = [
 # decides on. WITHOUT its `sql` feature, which is `datafusion/sql` and would undo the property the
 # entry above states. Its `datafusion` requirement is `^55` with default features off, so it adds
 # no second engine.
-datafusion-federation = { version = "0.5.7", default-features = false }
+datafusion-federation = { version = "0.5.9", default-features = false }
 
 # The runtime the in-process engine is driven from, and `rt` is the ONLY feature. The engine is
 # async from the first table lookup to the last batch collected, and `futures::executor::block_on`
@@ -458,6 +469,8 @@ axum = { version = "0.8", default-features = false, features = [
 # (`docs/adr/0023`). No new package: 1.5.0 already resolves through `axum` and `tower-http` in
 # `sutura-http`/`sutura-cli`, and `Cargo.lock` holds exactly one version of it.
 http = "1.5"
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "server", "http1", "service"] }
+hyper = { version = "1.11", default-features = false }
 # The middleware abstraction every layer below is written against.
 tower = "0.5"
 # `trace` for the per-request span, `timeout` for the request bound, `limit` for the body bound.
@@ -482,17 +495,9 @@ tower_governor = { version = "0.8", default-features = false, features = ["axum"
 # the four are musl and nixpkgs has no musl OpenSSL, so an `openssl-sys` edge would either fail the
 # cross build or need a vendored C OpenSSL compiled per target. rustls needs no system library.
 #
-# `tokio-rustls` is the ONLY new crate in the graph. `rustls`, `rustls-pki-types`, `rustls-webpki`,
-# `ring` and `untrusted` are already resolved - they arrive under `ureq`'s TLS stack, which
-# is why `deny.toml` already allows ISC and BSD-3-Clause "via the TLS stack described above". So the
-# licence allowlist needs no new entry, which was checked rather than assumed.
+# `default-features = false` and then back only what is used:
 #
-# `default-features = false` and then back only what is used, as everywhere else here:
-#
-#   * `ring` is the crypto provider, and it is chosen OVER the default `aws-lc-rs`. Both compile C,
-#     but `aws-lc-rs` needs cmake and a generated-bindings path in the build sandbox, while `ring`
-#     ships the assembly it needs and cross-compiles with the musl cc the Nix build already exports
-#     as `CC_<triple>`. One provider feature is also what lets `ServerConfig::builder()` exist.
+#   * `ring` is the server's explicitly selected crypto provider.
 #   * `tls12` stays on. TLS 1.3 alone would be the stronger posture and this listener is reached by
 #     whatever a deployment puts in front of it, which is not this repo's decision to make.
 #   * `logging` routes rustls's own diagnostics through `log`, which `tracing-log` already bridges
@@ -525,7 +530,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["loggin
 # Upstream calls itself passively maintained. That is a real cost and it is the smallest one
 # available: every alternative is either bigger (an HTTP client, an async runtime and an axum layer),
 # built on OpenSSL, or unmaintained outright.
-jsonwebtoken = { version = "11", default-features = false, features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 
 # base64, and it is no longer test-only. `sutura-http` decodes a PEM key set's armoured block, and its
 # leg 1 tests write a JWK, whose `x` and `y` are base64url of a public point; `sutura-exec-bigquery`'s wire encodes a JWT's two segments and its
@@ -550,15 +555,15 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 #
 # **What it costs the lock** is measured in `docs/adr/0018`'s nineteenth amendment: `ureq`,
 # `ureq-proto` and `utf8-zero` are the three packages only `ureq` brings, and its TLS stack
-# (`rustls`, `ring`, `webpki-roots` and the others) is reached through other first-party paths too.
+# (`rustls`, `aws-lc-rs`, `webpki-roots` and the others) is reached through other first-party paths too.
 # A build compiles it for the TARGET when a feature it turns on brings in a crate that dials out
-# over it: this `wire` is one, the catalogs' `http` another, and `sutura-exec-clickhouse` a third.
+# over it: this `wire` is one, and the catalogs' `http` another.
 #
 # `default-features = false` and then back only what is used:
 #
 #   * `rustls` is the TLS stack, and NOT `native-tls`. Same reason `tokio-rustls` is above: two of
 #     the four release triples are musl, nixpkgs has no musl OpenSSL, and rustls needs no system
-#     library. It also selects `ring` as the provider, which is the one `tokio-rustls` picked here.
+#     library. The `ureq` feature selects AWS-LC as its fallback crypto provider.
 #   * `rustls-webpki-roots` is the trust store, and a CLIENT needs one - which is the sentence
 #     `tokio-rustls`'s note above says would change "when a networked adapter lands". A compiled-in
 #     root set is also what makes this work in a `scratch` image with no system certificates.
@@ -572,7 +577,7 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 ureq = { version = "3", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
 
 # The RSA signing a service-account assertion needs, and **zero new packages**: `ring` is already
-# resolved at a single version as `ureq`'s and `tokio-rustls`'s crypto provider, and it carries
+# resolved at a single version as `tokio-rustls`'s crypto provider, and it carries
 # `RsaKeyPair::from_pkcs8` plus `RSA_PKCS1_SHA256` - exactly the primitive and exactly the key encoding
 # a service-account key uses, so no ASN.1 conversion is needed anywhere.
 #
@@ -582,8 +587,6 @@ ureq = { version = "3", default-features = false, features = ["rustls", "rustls-
 # measured at **one** new package - `simple_asn1` 0.6.4, ISC, already allowed - and it would also have
 # switched the feature on for `sutura-http`, undoing half of a decision the `jsonwebtoken` entry below
 # states. `ring` costs neither, so `docs/adr/0018`'s 446-to-446 measurement survives.
-#
-
 # Tracing. `registry` is what a layered subscriber is built on, `env-filter` is what reads a
 # `RUST_LOG`-shaped directive, and `fmt`/`ansi` are the human-readable half of the
 # environment-driven format split. `tracing-bunyan-formatter` is the machine-readable half.
@@ -873,6 +876,13 @@ missing_assert_message = "allow"
 #   result_large_err    - a service whose public surface is `ToolOutcome::Refusal` wants to
 #                         know when the error half of every `Result` grows.
 
+# Every entry below is a vendored crate reached by its registry name; `VENDOR.md` carries each one's reason.
+[patch.crates-io]
+datafusion-proto = { path = "vendor/datafusion-proto" }
+datafusion-proto-common = { path = "vendor/datafusion-proto-common" }
+datafusion-physical-plan = { path = "vendor/datafusion-physical-plan" }
+datafusion-sql = { path = "vendor/datafusion-sql" }
+arrow-ipc = { path = "vendor/arrow-ipc" }
 # ------------------------------------------------------------- profiles ----
 # Debug: fast to compile OUR code. Dependencies and build scripts are optimised because
 # they are compiled once and executed many times, so paying for them is free.
@@ -895,12 +905,6 @@ codegen-units = 256
 # CARGO_PROFILE_DEV_CODEGEN_BACKEND in the shell (or devenv.local.nix), and
 # devco/rust-toolchain-nightly.toml pins the compiler plus the
 # `rustc-codegen-cranelift-preview` component.
-#
-# This comment used to instruct developers to add `[unstable] codegen-backend = true` and set
-# `codegen-backend = "cranelift"` themselves; it also used to force cranelift as the shell
-# default and gate on a separate stable toolchain. Neither survives: an `[unstable]` table
-# committed here would be read by CI too and break it, and keeping LLVM the default keeps the
-# coverage instrumentation reachable.
 #
 # One consequence, deliberate: a single nightly toolchain and a single target directory - the
 # stable/nightly split, and the per-`/stable` target dir it needed, are gone.

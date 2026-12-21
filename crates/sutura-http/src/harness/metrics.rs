@@ -92,6 +92,7 @@ sutura_questions_total{code="identity_not_linked"} 0
 sutura_questions_total{code="identity_unavailable"} 0
 sutura_questions_total{code="insufficient_scope"} 0
 sutura_questions_total{code="internal"} 0
+sutura_questions_total{code="method_not_allowed"} 0
 sutura_questions_total{code="no_randomness"} 0
 sutura_questions_total{code="not_a_question"} 0
 sutura_questions_total{code="rate_limited"} 0
@@ -108,7 +109,6 @@ sutura_refusals_total{reason="bill_to_not_allowed"} 0
 sutura_refusals_total{reason="budget_exhausted"} 0
 sutura_refusals_total{reason="credential_unavailable"} 0
 sutura_refusals_total{reason="cross_model_ratio_link_ambiguous"} 0
-sutura_refusals_total{reason="cross_model_ratio_spans_sources"} 0
 sutura_refusals_total{reason="cross_model_ratio_without_shared_calendar"} 0
 sutura_refusals_total{reason="cross_model_ratio_without_shared_dimension"} 0
 sutura_refusals_total{reason="deadline_exceeded"} 0
@@ -123,12 +123,13 @@ sutura_refusals_total{reason="federation_link_type_mismatch"} 0
 sutura_refusals_total{reason="federation_not_executable"} 0
 sutura_refusals_total{reason="grain_not_supported"} 0
 sutura_refusals_total{reason="metric_unknown"} 0
-sutura_refusals_total{reason="multi_metric_top_not_executable"} 0
 sutura_refusals_total{reason="no_billing_project"} 0
+sutura_refusals_total{reason="node_lost"} 0
 sutura_refusals_total{reason="plan_needs_too_many_lookup_legs"} 0
 sutura_refusals_total{reason="plan_spans_too_many_sources"} 0
 sutura_refusals_total{reason="plan_tables_share_an_identifier"} 0
 sutura_refusals_total{reason="question_needs_too_many_legs"} 0
+sutura_refusals_total{reason="remote_leg_not_certified"} 0
 sutura_refusals_total{reason="resources_exhausted"} 0
 sutura_refusals_total{reason="result_too_large"} 0
 sutura_refusals_total{reason="source_refused"} 0
@@ -138,6 +139,7 @@ sutura_refusals_total{reason="too_many_dimensions"} 0
 sutura_refusals_total{reason="too_many_filters"} 0
 sutura_refusals_total{reason="too_many_metrics"} 0
 sutura_refusals_total{reason="top_over_uncertified_rows"} 0
+sutura_refusals_total{reason="workers_not_ready"} 0
 # TYPE sutura_question_duration_seconds histogram
 sutura_question_duration_seconds_bucket{le="0.01"} 0
 sutura_question_duration_seconds_bucket{le="0.05"} 0
@@ -192,6 +194,8 @@ sutura_answer_rows_count 0
 sutura_engine_worker_threads 3
 # TYPE sutura_catalog_metrics gauge
 sutura_catalog_metrics 1
+# TYPE sutura_catalog_skips_total gauge
+sutura_catalog_skips_total 0
 "#;
 
 #[tokio::test]
@@ -635,7 +639,13 @@ struct CombinesTo(usize);
 impl FederationCombiner for CombinesTo {
     type Error = NothingCombined;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         let columns = [String::from("revenue")];
         // A one-column answer is always well formed, so `NothingCombined` is the arm nothing reaches.
         of_rows(&columns, &vec![vec![Value::Integer(1)]; self.0]).map_err(|_malformed| NothingCombined)
@@ -648,6 +658,14 @@ impl FederationCombiner for CombinesTo {
     fn answer_not_well_formed(&self, _error: &Self::Error) -> Option<FederatedAnswerRefusal> {
         None
     }
+
+    fn workers_not_ready(&self, _error: &Self::Error) -> Option<sutura_domain::plan::WorkersShort> {
+        None
+    }
+
+    fn node_lost(&self, _error: &Self::Error) -> bool {
+        false
+    }
 }
 
 impl DrillAcrossCombiner for CombinesTo {
@@ -656,6 +674,7 @@ impl DrillAcrossCombiner for CombinesTo {
         _plan: &DrillAcrossPlan,
         _arms: &[ArmLegs<'_>],
         _working_set_bytes: u64,
+        _deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
         Err(NothingCombined)
     }
@@ -825,9 +844,8 @@ impl Warehouse for PricedWarehouse {
 /// configured one is a composition root's own job, `crates/sutura-cli/src/serve.rs`'s
 /// `spend_ledger` helper reading `settings.spend_budget()` the same way this does. Mirrored here
 /// rather than exercised through `sutura-cli`'s served binary: that binary can only open `files`,
-/// `postgres` or `bigquery`, and only `bigquery` ever prices a dry run - so a served-binary version
-/// of this cell would need a real `BigQuery` project to drive a single admitted charge, let alone a
-/// refusal.
+/// `postgres` or `bigquery`, and no shipped transport prices a dry run - so a served-binary version
+/// of this cell has nothing that could drive a single admitted charge, let alone a refusal.
 fn app_with_a_spend_ceiling(settings: sutura_config::Settings) -> axum::Router {
     let budget = settings.spend_budget().expect("this settings overlay wrote a ceiling");
     let result = RowSet::new(

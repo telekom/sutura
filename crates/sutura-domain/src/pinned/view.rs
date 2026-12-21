@@ -4,9 +4,10 @@
 //! cannot live there. [`ScopedView`] borrows the bundle instead. Mapping a claim to a
 //! [`GrantedAudiences`] is deployment policy, done above this crate.
 
-use crate::catalog::{GrantedAudiences, Metric, Model};
+use crate::catalog::{Audience, GrantedAudiences, Metric, Model};
 use crate::model::{MetricName, ModelName};
 use crate::pinned::PinnedDefinitions;
+use crate::visibility::HiddenModels;
 
 /// Everything, or a caller's granted set. See [`ScopedView::everything`] and
 /// [`ScopedView::granted_by`] for who may construct each.
@@ -42,6 +43,9 @@ enum Scope {
 pub struct ScopedView<'a> {
     pinned: &'a PinnedDefinitions,
     scope: Scope,
+    /// Models a source declined to show this caller - [`Self::hiding`]. Empty unless a transport
+    /// asked the service which ones.
+    hidden: HiddenModels,
 }
 
 impl<'a> ScopedView<'a> {
@@ -54,6 +58,7 @@ impl<'a> ScopedView<'a> {
         Self {
             pinned,
             scope: Scope::Everything,
+            hidden: HiddenModels::none(),
         }
     }
 
@@ -64,7 +69,19 @@ impl<'a> ScopedView<'a> {
         Self {
             pinned,
             scope: Scope::Granted(granted),
+            hidden: HiddenModels::none(),
         }
+    }
+
+    /// This view without `hidden`'s models, nor any metric that reads one, nor any relationship
+    /// that ends at one - `docs/adr/20261125083027-catalog-visibility-per-caller.md`.
+    ///
+    /// Only removes, whatever `hidden` holds: it is added to what is already hidden. A whole-bundle
+    /// view narrowed this way is no longer [`Self::is_everything`].
+    #[must_use]
+    pub fn hiding(mut self, hidden: HiddenModels) -> Self {
+        self.hidden = self.hidden.and(hidden);
+        self
     }
 
     /// The bundle this view borrows from - for provenance, which is the whole bundle's digest.
@@ -81,8 +98,8 @@ impl<'a> ScopedView<'a> {
     /// audience is granted, which only this view represents.
     #[inline]
     #[must_use]
-    pub const fn is_everything(&self) -> bool {
-        matches!(&self.scope, Scope::Everything)
+    pub fn is_everything(&self) -> bool {
+        matches!(&self.scope, Scope::Everything) && self.hidden.is_empty()
     }
 
     /// One metric, if declared AND this caller may see it - absent, not undescribed.
@@ -108,6 +125,17 @@ impl<'a> ScopedView<'a> {
         self.visible_model(model).then_some(model)
     }
 
+    /// Whether this caller may be told `name`: false only for a model this bundle declares and this
+    /// caller may not see. A name the bundle does not declare is outside the loaded scope and
+    /// discloses nothing it holds.
+    #[must_use]
+    pub fn may_name(&self, name: &ModelName) -> bool {
+        self.pinned
+            .definitions()
+            .model(name)
+            .is_none_or(|model| self.visible_model(model))
+    }
+
     /// Models with an explicit audience visible to this caller. A whole-bundle view sees all.
     pub fn models(&self) -> impl Iterator<Item = &'a Model> + '_ {
         self.pinned
@@ -117,18 +145,65 @@ impl<'a> ScopedView<'a> {
             .filter(|model| self.visible_model(model))
     }
 
+    /// A relationship is descriptive only when both endpoint models and every key are visible.
+    pub fn relationships(&self) -> impl Iterator<Item = &'a crate::catalog::Relationship> + '_ {
+        self.pinned.definitions().relationships().values().filter(|relationship| {
+            self.model(relationship.origin_model())
+                .zip(self.model(relationship.target_model()))
+                .is_some_and(|(origin, target)| {
+                    relationship
+                        .keys()
+                        .iter()
+                        .all(|key| origin.column(key.origin()).is_some() && target.column(key.target()).is_some())
+                })
+        })
+    }
+
     fn visible(&self, metric: &Metric) -> bool {
-        match &self.scope {
+        let granted = match &self.scope {
             Scope::Everything => true,
             Scope::Granted(granted) => metric.audience().visible_to(granted.as_set()),
+        };
+        granted && !self.reads_hidden(metric)
+    }
+
+    /// Whether this caller may see a model with this audience. A caller must also check that the
+    /// model is present in this view before exposing a catalog contribution under its name.
+    #[must_use]
+    pub fn may_see_model_audience(&self, audience: Option<&Audience>) -> bool {
+        match &self.scope {
+            Scope::Everything => true,
+            Scope::Granted(granted) => audience.is_some_and(|value| value.visible_to(granted.as_set())),
         }
     }
 
-    fn visible_model(&self, model: &Model) -> bool {
-        match &self.scope {
-            Scope::Everything => true,
-            Scope::Granted(granted) => model.audience().is_some_and(|audience| audience.visible_to(granted.as_set())),
+    /// Whether `metric` reads a hidden model: its own, a measure term's, or one a dimension's
+    /// relationship chain passes through. A metric over catalog-authored SQL is judged by its own
+    /// model alone - the text is not read for the tables it names.
+    fn reads_hidden(&self, metric: &Metric) -> bool {
+        if self.hidden.is_empty() {
+            return false;
         }
+        let definitions = self.pinned.definitions();
+        let hidden = |model: &ModelName| self.hidden.hides(model);
+        hidden(metric.model())
+            || metric
+                .measure()
+                .is_some_and(|measure| measure.models().into_iter().flatten().any(hidden))
+            || metric
+                .dimensions()
+                .values()
+                .filter_map(|dimension| dimension.via())
+                .flatten()
+                .any(|hop| {
+                    definitions
+                        .relationship(hop)
+                        .is_some_and(|relationship| hidden(relationship.origin_model()) || hidden(relationship.target_model()))
+                })
+    }
+
+    fn visible_model(&self, model: &Model) -> bool {
+        self.may_see_model_audience(model.audience()) && !self.hidden.hides(model.name())
     }
 }
 

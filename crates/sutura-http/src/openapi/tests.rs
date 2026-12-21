@@ -4,6 +4,9 @@ use crate::constants::{API_V1_PREFIX, HEALTH_PATH, base_paths};
 
 use super::{document, document_json};
 
+#[cfg(test)]
+mod identity_text;
+
 #[test]
 fn the_document_is_byte_stable_across_independent_builds() {
     // THE determinism check, and the one that matters. Each call builds a fresh document, so
@@ -32,6 +35,31 @@ fn the_document_describes_every_governed_route_when_every_switch_is_on() {
             "{} is missing from the document: {:?}",
             route.route(),
             paths.paths.keys().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn the_catalog_document_places_the_names_query_and_both_response_shapes_on_its_route() {
+    let rendered = document_json(true).expect("the document serializes");
+    let parsed: serde_json::Value = serde_json::from_str(&rendered).expect("the document is JSON");
+    let catalog = &parsed["paths"][format!("{API_V1_PREFIX}{}", base_paths::CATALOG)]["get"];
+    let parameters = catalog["parameters"].as_array().expect("catalog query parameters are listed");
+    for name in ["model", "metric", "model_prefix", "names", "after"] {
+        assert!(
+            parameters
+                .iter()
+                .any(|parameter| parameter["name"] == name && parameter["in"] == "query"),
+            "GET catalog does not locate {name} in its query parameters: {parameters:?}"
+        );
+    }
+    let schemas = &catalog["responses"]["200"]["content"]["application/json"]["schema"]["oneOf"];
+    for schema in ["CatalogBody", "CatalogNamesBody"] {
+        assert!(
+            schemas.as_array().is_some_and(|schemas| schemas
+                .iter()
+                .any(|candidate| candidate["$ref"] == format!("#/components/schemas/{schema}"))),
+            "GET catalog 200 response does not include {schema}: {schemas}"
         );
     }
 }
@@ -99,7 +127,9 @@ fn both_transports_describe_the_same_tools() {
         }
     }
     documented.sort();
+    // `RunRemoteLeg` excluded: the node-to-node channel, never a route this document describes.
     let mut expected: Vec<String> = sutura_app::Capability::every()
+        .filter(|capability| *capability != sutura_app::Capability::RunRemoteLeg)
         .map(|capability| String::from(capability.id()))
         .collect();
     expected.sort();
@@ -166,7 +196,10 @@ fn every_operation_describes_the_host_refusal_in_its_403() {
             read += 1;
         }
     }
-    assert_eq!(read, 3, "the governed operations this document describes");
+    // Six: `describe_catalog_status`, `describe_catalog_status_detail`, `describe_catalog`,
+    // `search_catalog`, `ask_metric` and `run_sql` - every governed operation `Capability::every()` declares a route
+    // for, `RunRemoteLeg` excluded as `both_transports_describe_the_same_tools` above explains.
+    assert_eq!(read, 6, "the governed operations this document describes");
 }
 
 #[test]
@@ -186,7 +219,8 @@ fn every_operation_declares_identity_unavailable_in_its_503() {
             read += 1;
         }
     }
-    assert_eq!(read, 3, "the governed operations this document describes");
+    // Six, for the same reason `every_operation_describes_the_host_refusal_in_its_403` above is.
+    assert_eq!(read, 6, "the governed operations this document describes");
 }
 
 #[test]

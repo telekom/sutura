@@ -1,6 +1,6 @@
 ---
 source: crates/sutura-cli/tests/example.rs
-expression: "head"
+expression: head
 ---
 # Answering questions about data with sutura
 
@@ -61,6 +61,8 @@ Every reason you can be given, and what to do about each:
 - **metric_unknown** - no metric of that name is defined here.
   Use a name from the metric list below, exactly as spelled. Do not try a variant spelling, a
   plural, or a name you remember from another deployment: the list is the whole of what exists.
+- **metadata_only_model** - the model is available for discovery but has no executable data source.
+  Choose a metric whose models have a declared data source, or bind this model to one.
 - **too_many_metrics** - more metrics than one question may carry.
   Ask two narrower questions instead.
 - **dimension_not_conformed** - a dimension does not end on the same model and column for two of the
@@ -68,9 +70,6 @@ Every reason you can be given, and what to do about each:
   Ask for those metrics separately, or leave that dimension out.
 - **duplicate_metric_name** - the same metric was sent twice in one question.
   Send it once - refused rather than de-duplicated.
-- **multi_metric_top_not_executable** - `top` names no metric to rank by, and more than one was
-  asked.
-  Ask about one metric with `top`, or ask about several with no `top`.
 - **grain_not_supported** - the metric exists and does not declare that time resolution.
   Ask at a grain the metric lists - a finer grain is a number nobody certified.
 - **dimension_not_permitted** - the metric does not declare that dimension.
@@ -117,6 +116,15 @@ Every reason you can be given, and what to do about each:
   the same question again. If the SAME question is refused again immediately after a fresh window
   starts, its own estimate is over the ceiling by itself - waiting will never help that case, and
   narrowing the question is the only remedy.
+- **workers_not_ready** - the question needed other nodes of this deployment to answer, and none was
+  ready in time.
+  Do not narrow the question: wait a few seconds and ask exactly the same question again. If it is
+  refused the same way repeatedly, report it to a person - this deployment has no nodes to answer it
+  with.
+- **node_lost** - a node of this deployment the question was planned across could not be reached
+  while it ran.
+  Do not narrow the question: ask exactly the same question again. If it is refused the same way
+  repeatedly, report it to a person - a node of this deployment keeps going away.
 - **plan_spans_too_many_sources** - answering would need to read from more data systems than this
   deployment lets one answer read (the refusal names its limit).
   Ask for fewer metrics at a time, or for fewer dimensions that live in other data systems.
@@ -154,8 +162,6 @@ Every reason you can be given, and what to do about each:
   it, report it to a person: it is a fact about where the tables live, not about how you asked.
 - **cross_model_ratio_without_shared_calendar** - a two-fact ratio declaring no shared calendar.
   Nothing you can change in the question. Report it: the metric needs a shared calendar declared.
-- **cross_model_ratio_spans_sources** - a two-fact ratio whose models span data systems.
-  Nothing you can change in the question. Report it: it is a fact about where the models live.
 - **cross_model_ratio_without_shared_dimension** - not grouped by only a shared dimension.
   Group only by a dimension both fact models link to; if the metric has none, report it.
 - **cross_model_ratio_link_ambiguous** - a two-fact ratio whose second model does not name one
@@ -189,6 +195,10 @@ Every reason you can be given, and what to do about each:
   for is outside the domains that data system is delegated for.
   Nothing you can change in the question, and retrying returns it again. Say so: which address the
   identity provider sends is a setting a person changes, not you.
+- **remote_leg_not_certified** - a remote leg named a source this node does not certify or does not
+  run a leg through.
+  Nothing you can change: this is a node-to-node refusal, not a question this prompt asks. Report it
+  to the person you are acting for.
 
 ## Terms this deployment records as NOT defined
 

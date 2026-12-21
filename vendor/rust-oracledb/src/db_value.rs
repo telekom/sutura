@@ -28,10 +28,18 @@
 // Defines the structures and enumeration containing database values.
 //-----------------------------------------------------------------------------
 
+use std::fmt;
+use std::sync::Arc;
+
 use crate::client::Client;
 use crate::client::ClientRef;
-use crate::constants;
 use crate::cursor::Cursor;
+use crate::db_object::AssociativeArray;
+use crate::db_object::DbObject;
+use crate::db_object::DbObjectType;
+use crate::db_object::NestedTable;
+use crate::db_object::PendingDbObject;
+use crate::db_object::Varray;
 use crate::db_type::DbType;
 use crate::error::Error;
 use crate::json::JsonValue;
@@ -42,253 +50,242 @@ use crate::ora_type::OracleIntervalDS;
 use crate::ora_type::OracleIntervalYM;
 use crate::ora_type::OracleNumber;
 use crate::ora_type::OracleTimestamp;
-use crate::response::Response;
+use crate::read_buffer::FromBuf;
+use crate::read_buffer::FromBufFallible;
+use crate::read_buffer::ReadBuffer;
 use crate::row::ColumnData;
 use crate::row::DbRow;
 use crate::rowid::Rowid;
+use crate::rowid::convert_logical_rowid;
 use crate::statement::CachedStatement;
 use crate::statement::Statement;
-use crate::utils;
 use crate::vector::Vector;
+use crate::wire_value::WireValue;
 use crate::write_buffer::ToBuf;
 use crate::write_buffer::WriteBuffer;
 
 pub enum DbValue {
     Array(DbRow),
+    AssociativeArray(AssociativeArray),
     BinaryDouble(f64),
     BinaryFloat(f32),
     Boolean(bool),
     Bytes(Vec<u8>),
     Cursor(Box<Cursor>),
+    DbObject(DbObject),
     IntervalDS(OracleIntervalDS),
     IntervalYM(OracleIntervalYM),
     Json(JsonValue),
+    NestedTable(NestedTable),
     Number(OracleNumber),
     Rowid(Rowid),
     String(String),
     Timestamp(OracleTimestamp),
+    Varray(Varray),
     Vector(Vector),
     Lob(Lob),
 }
 
-/// Contains LOB and cursor data until a client reference can be added.
+/// Contains object, LOB and cursor data until finalization.
 pub(crate) enum PendingDbValue {
+    DbObject(PendingDbObject),
     Cursor(CachedStatement),
     Lob(PendingLobData),
 }
 
 impl PendingDbValue {
-    /// Converts pending data into a public value with a client reference.
-    pub(crate) fn into_db_value(self, client_ref: &ClientRef) -> DbValue {
+    /// Cleans up the pending database value. This is called when the pending
+    /// value will not be transformed into a public value.
+    pub(crate) fn cleanup(self, client: &mut Client) {
         match self {
-            PendingDbValue::Cursor(statement) => DbValue::Cursor(Box::new(
-                Cursor::new(Statement::new(client_ref.clone(), statement)),
-            )),
-            PendingDbValue::Lob(data) => {
-                DbValue::Lob(Lob::new(client_ref.clone(), data))
+            Self::DbObject(_) => {}
+            Self::Cursor(statement) => client.return_statement(&statement),
+            Self::Lob(mut data) => {
+                client.add_lob_to_close(data.take_locator())
             }
+        }
+    }
+
+    /// Converts pending data into a public value with a client reference.
+    pub(crate) fn try_into_db_value(
+        self,
+        client_ref: &ClientRef,
+        metadata: &Metadata,
+    ) -> Result<DbValue, Error> {
+        match self {
+            Self::DbObject(pending_obj) => {
+                if let Some(db_object_type) = metadata.db_object_type() {
+                    pending_obj.try_into_db_value(db_object_type, client_ref)
+                } else {
+                    Err(Error::unsupported_db_type(metadata.db_type()))
+                }
+            }
+            Self::Cursor(statement) => {
+                let cursor = Cursor::new(Statement::new(
+                    client_ref.clone(),
+                    statement,
+                ))?;
+                Ok(DbValue::Cursor(Box::new(cursor)))
+            }
+            Self::Lob(data) => Ok(DbValue::Lob(Lob::new(
+                client_ref.clone(),
+                metadata.db_type(),
+                data,
+            ))),
         }
     }
 }
 
 impl DbValue {
-    fn array_from_response(
-        resp: &mut Response,
+    /// Transforms a wire value into an owned value suitable for further
+    /// transformation or direct use by applications.
+    pub(crate) fn from_wire_value(
+        wire_value: WireValue,
         client: &Client,
-        statement: &CachedStatement,
-        db_type: &'static DbType,
-    ) -> Result<Option<DbValue>, Error> {
-        let num_elements = resp.read_ub4()? as usize;
-        let mut array: Vec<Option<DbValue>> = Vec::with_capacity(num_elements);
-        for _ in 0..num_elements {
-            array.push(DbValue::scalar_from_response(
-                resp, client, statement, db_type, false,
-            )?);
-        }
-        Ok(Some(DbValue::Array(DbRow::new(array))))
-    }
-
-    fn scalar_from_response(
-        resp: &mut Response,
-        client: &Client,
-        statement: &CachedStatement,
-        db_type: &'static DbType,
-        in_fetch: bool,
-    ) -> Result<Option<DbValue>, Error> {
-        let mut value = match db_type.ora_type_num {
-            constants::ORA_TYPE_NUM_BINARY_DOUBLE => {
-                Ok(resp.read_value::<f64>()?.map(DbValue::BinaryDouble))
-            }
-            constants::ORA_TYPE_NUM_VECTOR => {
-                Ok(resp.read_value_lob::<Vector>()?.map(DbValue::Vector))
-            }
-            constants::ORA_TYPE_NUM_BINARY_FLOAT => {
-                Ok(resp.read_value::<f32>()?.map(DbValue::BinaryFloat))
-            }
-            constants::ORA_TYPE_NUM_BOOLEAN => {
-                Ok(resp.read_value::<bool>()?.map(DbValue::Boolean))
-            }
-            constants::ORA_TYPE_NUM_DATE
-            | constants::ORA_TYPE_NUM_TIMESTAMP
-            | constants::ORA_TYPE_NUM_TIMESTAMP_LTZ
-            | constants::ORA_TYPE_NUM_TIMESTAMP_TZ => {
-                let bytes = resp.read_bytes_with_length()?;
-                if bytes.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(DbValue::Timestamp(
-                        OracleTimestamp::try_from_buf(&bytes)?,
-                    )))
-                }
-            }
-            constants::ORA_TYPE_NUM_INTERVAL_DS => Ok(resp
-                .read_value::<OracleIntervalDS>()?
-                .map(DbValue::IntervalDS)),
-            constants::ORA_TYPE_NUM_INTERVAL_YM => Ok(resp
-                .read_value::<OracleIntervalYM>()?
-                .map(DbValue::IntervalYM)),
-            constants::ORA_TYPE_NUM_NUMBER => {
-                Ok(resp.read_value::<OracleNumber>()?.map(DbValue::Number))
-            }
-            constants::ORA_TYPE_NUM_CHAR
-            | constants::ORA_TYPE_NUM_LONG
-            | constants::ORA_TYPE_NUM_VARCHAR => {
-                let bytes = resp.read_bytes_with_length()?;
-                if bytes.is_empty() {
-                    Ok(None)
-                } else if db_type.csfrm == constants::CS_FORM_NCHAR {
-                    let value = utils::utf16be_bytes_to_string(&bytes)?;
-                    Ok(Some(DbValue::String(value)))
-                } else {
-                    let value = std::str::from_utf8(&bytes)?;
-                    Ok(Some(DbValue::String(value.to_string())))
-                }
-            }
-            constants::ORA_TYPE_NUM_RAW | constants::ORA_TYPE_NUM_LONG_RAW => {
-                let bytes = resp.read_bytes_with_length()?;
-                if bytes.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(DbValue::Bytes(bytes.to_vec())))
-                }
-            }
-            constants::ORA_TYPE_NUM_ROWID => {
-                match resp.read_short_length()? {
-                    0 => Ok(None),
-                    _ => Ok(Some(DbValue::Rowid(Rowid::deserialize(resp)?))),
-                }
-            }
-            constants::ORA_TYPE_NUM_UROWID => {
-                if in_fetch {
-                    Ok(resp.deserialize_urowid()?.map(DbValue::String))
-                } else {
-                    Ok(Some(DbValue::String(
-                        resp.read_utf8_with_length()?.into(),
-                    )))
-                }
-            }
-            constants::ORA_TYPE_NUM_JSON => {
-                Ok(resp.read_value_lob::<JsonValue>()?.map(DbValue::Json))
-            }
-            constants::ORA_TYPE_NUM_CLOB | constants::ORA_TYPE_NUM_BLOB => {
-                let data = PendingLobData::from_resp(resp, db_type)?;
-                resp.add_pending_db_value(data.map(PendingDbValue::Lob));
-                Ok(None)
-            }
-            constants::ORA_TYPE_NUM_CURSOR => {
-                let statement = CachedStatement::from_cursor_response(
-                    resp,
-                    client,
-                    in_fetch,
-                    statement.options(),
-                )?;
-                resp.add_pending_db_value(Some(PendingDbValue::Cursor(
-                    statement,
-                )));
-                Ok(None)
-            }
-            _ => Err(Error::unsupported_db_type(db_type)),
-        }?;
-        if !in_fetch {
-            let max_num_bytes = resp.read_sb4()? as isize;
-            if max_num_bytes < 0
-                && db_type.ora_type_num == constants::ORA_TYPE_NUM_BOOLEAN
-            {
-                value = None;
-            } else if max_num_bytes != 0
-                && let Some(ref internal_value) = value
-            {
-                let actual_num_bytes = match internal_value {
-                    DbValue::String(v) => v.len(),
-                    DbValue::Bytes(v) => v.len(),
-                    _ => 0,
-                };
-                return Err(Error::column_truncated(
-                    actual_num_bytes,
-                    max_num_bytes as usize,
-                ));
-            }
-        } else if db_type.ora_type_num == constants::ORA_TYPE_NUM_LONG
-            || db_type.ora_type_num == constants::ORA_TYPE_NUM_LONG_RAW
-        {
-            let _null_indicator = resp.read_sb4()?;
-            let _return_code = resp.read_ub4()?;
-        }
-        Ok(value)
-    }
-
-    /// Creates a database value from the response.
-    pub(crate) fn from_response(
-        resp: &mut Response,
-        client: &Client,
-        statement: &CachedStatement,
         metadata: &Metadata,
-        in_fetch: bool,
-        column_num: usize,
-    ) -> Result<Option<DbValue>, Error> {
-        if in_fetch && metadata.is_null_by_describe() {
-            return Ok(None);
-        } else if resp.is_duplicate_data(column_num) {
-            let last_row = resp.get_last_row_fetched();
-            return Ok(last_row.clone_column(column_num));
+    ) -> Result<Self, Error> {
+        match wire_value {
+            WireValue::Array(array) => {
+                let values: Vec<Option<Self>> = array
+                    .into_iter()
+                    .map(|v| Self::from_wire_value_opt(v, client, metadata))
+                    .collect::<Result<_, _>>()?;
+                Ok(Self::Array(DbRow::new(values)))
+            }
+            WireValue::BinaryDouble(v) => Ok(Self::BinaryDouble(v)),
+            WireValue::BinaryFloat(v) => Ok(Self::BinaryFloat(v)),
+            WireValue::Boolean(v) => Ok(Self::Boolean(v)),
+            WireValue::Bytes(v) => Ok(Self::Bytes(v.to_vec())),
+            WireValue::IntervalDS(v) => {
+                Ok(Self::IntervalDS(OracleIntervalDS::from_buf(&v)))
+            }
+            WireValue::IntervalYM(v) => {
+                Ok(Self::IntervalYM(OracleIntervalYM::from_buf(&v)))
+            }
+            WireValue::Json(v) => {
+                let mut buf = ReadBuffer::new(&v);
+                Ok(Self::Json(JsonValue::from_buf_fallible(&mut buf)?))
+            }
+            WireValue::NationalText(v) => {
+                Ok(Self::String(v.to_string_from_utf16()?))
+            }
+            WireValue::Number(v) => {
+                Ok(Self::Number(OracleNumber::from_buf(&v)))
+            }
+            WireValue::Rowid(v) => Ok(Self::String(v.to_string())),
+            WireValue::Text(v) => {
+                Ok(Self::String(String::from_utf8(v.into_vec())?))
+            }
+            WireValue::Timestamp(v) => {
+                let mut value = OracleTimestamp::try_from_buf(&v)?;
+                if metadata.db_type() == crate::DB_TYPE_TIMESTAMP_LTZ {
+                    value = value.adjust_timestamp_ltz_to_utc(
+                        client.db_timezone_offset()?,
+                    )?;
+                }
+                Ok(Self::Timestamp(value))
+            }
+            WireValue::Urowid(v) => {
+                let mut buf = ReadBuffer::new(&v);
+                if buf.read_u8()? == 1 {
+                    Ok(Self::String(Rowid::from_buf(&mut buf)?.to_string()))
+                } else {
+                    Ok(Self::String(convert_logical_rowid(&v[1..])))
+                }
+            }
+            WireValue::Vector(v) => {
+                let mut buf = ReadBuffer::new(&v);
+                Ok(Self::Vector(Vector::from_buf_fallible(&mut buf)?))
+            }
+            value => {
+                let message = format!(
+                    "transformation from wire value {}",
+                    value.type_name()
+                );
+                Err(Error::internal_error(message))
+            }
         }
+    }
 
-        if metadata.is_array() {
-            DbValue::array_from_response(
-                resp,
-                client,
-                statement,
-                metadata.db_type(),
-            )
-        } else {
-            DbValue::scalar_from_response(
-                resp,
-                client,
-                statement,
-                metadata.db_type(),
-                in_fetch,
-            )
+    /// Transforms a wire value into an owned value (or None for null) suitable
+    /// for further transformation or direct use by applications.
+    pub(crate) fn from_wire_value_opt(
+        wire_value: WireValue,
+        client: &Client,
+        metadata: &Metadata,
+    ) -> Result<Option<Self>, Error> {
+        match wire_value {
+            WireValue::Null => Ok(None),
+            _ => {
+                Ok(Some(Self::from_wire_value(wire_value, client, metadata)?))
+            }
         }
     }
 
     /// Returns the type of the stored value.
     pub(crate) fn type_name(&self) -> &str {
         match self {
-            DbValue::Array(_) => "array",
-            DbValue::BinaryDouble(_) => "binary_double",
-            DbValue::BinaryFloat(_) => "binary_float",
-            DbValue::Boolean(_) => "boolean",
-            DbValue::Bytes(_) => "raw",
-            DbValue::Cursor(_) => "cursor",
-            DbValue::IntervalDS(_) => "interval day to second",
-            DbValue::IntervalYM(_) => "interval year to month",
-            DbValue::Json(_) => "json",
-            DbValue::Number(_) => "number",
-            DbValue::Rowid(_) => "rowid",
-            DbValue::String(_) => "string",
-            DbValue::Timestamp(_) => "timestamp",
-            DbValue::Vector(_) => "vector",
-            DbValue::Lob(_) => "lob",
+            Self::Array(_) => "array",
+            Self::AssociativeArray(_) => "PL/SQL associative array",
+            Self::BinaryDouble(_) => "binary_double",
+            Self::BinaryFloat(_) => "binary_float",
+            Self::Boolean(_) => "boolean",
+            Self::Bytes(_) => "raw",
+            Self::Cursor(_) => "cursor",
+            Self::DbObject(_) => "database object",
+            Self::IntervalDS(_) => "interval day to second",
+            Self::IntervalYM(_) => "interval year to month",
+            Self::Json(_) => "json",
+            Self::NestedTable(_) => "nested table",
+            Self::Number(_) => "number",
+            Self::Rowid(_) => "rowid",
+            Self::String(_) => "string",
+            Self::Timestamp(_) => "timestamp",
+            Self::Varray(_) => "varray",
+            Self::Vector(_) => "vector",
+            Self::Lob(_) => "lob",
+        }
+    }
+}
+
+impl fmt::Debug for DbValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Array(v) => f.debug_tuple("Array").field(v).finish(),
+            Self::AssociativeArray(v) => {
+                f.debug_tuple("AssociativeArray").field(v).finish()
+            }
+            Self::BinaryDouble(v) => {
+                f.debug_tuple("BinaryDouble").field(v).finish()
+            }
+            Self::BinaryFloat(v) => {
+                f.debug_tuple("BinaryFloat").field(v).finish()
+            }
+            Self::Boolean(v) => f.debug_tuple("Boolean").field(v).finish(),
+            Self::Bytes(v) => crate::utils::bytes_debug_fmt(f, "Bytes", v),
+            Self::Cursor(v) => write!(f, "{:#?}", v),
+            Self::DbObject(v) => f.debug_tuple("DbObject").field(v).finish(),
+            Self::IntervalDS(v) => {
+                f.debug_tuple("IntervalDS").field(&v.to_string()).finish()
+            }
+            Self::IntervalYM(v) => {
+                f.debug_tuple("IntervalYM").field(&v.to_string()).finish()
+            }
+            Self::Json(v) => f.debug_tuple("Json").field(v).finish(),
+            Self::NestedTable(v) => {
+                f.debug_tuple("NestedTable").field(v).finish()
+            }
+            Self::Number(v) => f.debug_tuple("Number").field(v).finish(),
+            Self::Rowid(v) => {
+                f.debug_tuple("Rowid").field(&v.to_string()).finish()
+            }
+            Self::String(v) => crate::utils::string_debug_fmt(f, "String", v),
+            Self::Timestamp(v) => {
+                f.debug_tuple("Timestamp").field(&v.to_string()).finish()
+            }
+            Self::Varray(v) => f.debug_tuple("Varray").field(v).finish(),
+            Self::Vector(_) => write!(f, "vector"),
+            Self::Lob(_) => write!(f, "lob"),
         }
     }
 }
@@ -457,6 +454,10 @@ impl<'a> FromDbValue<'a> for String {
             ColumnData::Owned(Some(DbValue::String(v))) => Ok(v),
             ColumnData::Borrowed(Some(DbValue::Rowid(v))) => Ok(v.to_string()),
             ColumnData::Owned(Some(DbValue::Rowid(v))) => Ok(v.to_string()),
+            ColumnData::Borrowed(Some(DbValue::Number(v))) => {
+                Ok(v.to_string())
+            }
+            ColumnData::Owned(Some(DbValue::Number(v))) => Ok(v.to_string()),
             _ => Err(Self::unsupported_conversion(column_data)),
         }
     }
@@ -526,8 +527,22 @@ where
 
 /// Trait which transforms values used by applications into the format required
 /// by the database.
-pub trait ToDbValue: ToBuf {
+pub trait ToDbValue: ToBuf + Send + Sync {
+    /// Returns the database object type to use for binding the value, or None
+    /// if no database object type should be used.
+    fn db_object_type(&self) -> Option<&Arc<DbObjectType>> {
+        None
+    }
+
+    /// Returns the database type to use for binding the value.
     fn db_type(&self) -> &'static DbType;
+
+    /// Converts the value into a DbValue used for storage in database objects.
+    fn into_db_value(self) -> Option<DbValue>
+    where
+        Self: Sized;
+
+    /// Returns the max size to use when binding the value.
     fn max_size(&self) -> usize {
         0
     }
@@ -536,6 +551,10 @@ pub trait ToDbValue: ToBuf {
 impl ToDbValue for String {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_VARCHAR
+    }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::String(self))
     }
 
     fn max_size(&self) -> usize {
@@ -548,6 +567,10 @@ impl ToDbValue for &str {
         crate::DB_TYPE_VARCHAR
     }
 
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::String(self.into()))
+    }
+
     fn max_size(&self) -> usize {
         self.len()
     }
@@ -556,6 +579,10 @@ impl ToDbValue for &str {
 impl ToDbValue for Vec<u8> {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_RAW
+    }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::Bytes(self))
     }
 
     fn max_size(&self) -> usize {
@@ -568,6 +595,10 @@ impl ToDbValue for &[u8] {
         crate::DB_TYPE_RAW
     }
 
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::Bytes(self.into()))
+    }
+
     fn max_size(&self) -> usize {
         self.len()
     }
@@ -577,17 +608,29 @@ impl ToDbValue for bool {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_BOOLEAN
     }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::Boolean(self))
+    }
 }
 
 impl ToDbValue for f32 {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_BINARY_FLOAT
     }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::BinaryFloat(self))
+    }
 }
 
 impl ToDbValue for f64 {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_BINARY_DOUBLE
+    }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::BinaryDouble(self))
     }
 }
 
@@ -632,13 +675,17 @@ macro_rules! impl_traits_for_integers {
                     buf: &mut WriteBuffer,
                     db_type: &'static DbType,
                     write_length: bool,
-                ) {
+                ) -> Result<(), Error> {
                     OracleNumber::from(*self).to_buf(buf, db_type, write_length)
                 }
             }
             impl ToDbValue for $t {
                 fn db_type(&self) -> &'static DbType {
                     crate::DB_TYPE_NUMBER
+                }
+
+                fn into_db_value(self) -> Option<DbValue> {
+                    Some(DbValue::Number(OracleNumber::from(self)))
                 }
             }
         )*
@@ -653,11 +700,19 @@ impl ToDbValue for JsonValue {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_JSON
     }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::Json(self))
+    }
 }
 
 impl ToDbValue for OracleIntervalDS {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_INTERVAL_DS
+    }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::IntervalDS(self))
     }
 }
 
@@ -665,23 +720,43 @@ impl ToDbValue for OracleIntervalYM {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_INTERVAL_YM
     }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::IntervalYM(self))
+    }
 }
 
 impl ToDbValue for OracleNumber {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_NUMBER
     }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::Number(self))
+    }
 }
 
 impl ToDbValue for OracleTimestamp {
     fn db_type(&self) -> &'static DbType {
-        crate::DB_TYPE_TIMESTAMP
+        if self.is_utc() {
+            crate::DB_TYPE_TIMESTAMP_TZ
+        } else {
+            crate::DB_TYPE_TIMESTAMP
+        }
+    }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::Timestamp(self))
     }
 }
 
 impl ToDbValue for Vector {
     fn db_type(&self) -> &'static DbType {
         crate::DB_TYPE_VECTOR
+    }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        Some(DbValue::Vector(self))
     }
 }
 
@@ -697,18 +772,22 @@ where
         }
     }
 
+    fn into_db_value(self) -> Option<DbValue> {
+        if let Some(value) = self { <T>::into_db_value(value) } else { None }
+    }
+
     fn max_size(&self) -> usize {
-        if let Some(value) = self {
-            <T>::max_size(value)
-        } else {
-            0
-        }
+        if let Some(value) = self { <T>::max_size(value) } else { 0 }
     }
 }
 
 impl ToDbValue for &'static DbType {
     fn db_type(&self) -> &'static DbType {
         self
+    }
+
+    fn into_db_value(self) -> Option<DbValue> {
+        None
     }
 
     fn max_size(&self) -> usize {

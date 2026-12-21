@@ -32,6 +32,7 @@ use crate::client::Client;
 use crate::constants;
 use crate::error::Error;
 use crate::messages::Message;
+use crate::read_buffer::ReadBuffer;
 use crate::response::Response;
 use crate::write_buffer::WriteBuffer;
 use std::borrow::Cow;
@@ -42,14 +43,22 @@ pub(crate) enum LobOp<'a> {
     CreateTemp { ora_type_num: u16, csfrm: u8 },
     /// Close an opened LOB locator.
     Close,
+    /// Close an opened BFILE.
+    FileClose,
+    /// Check whether the file referenced by a BFILE exists.
+    FileExists,
+    /// Check whether a BFILE is open.
+    FileIsOpen,
+    /// Open a BFILE for reading.
+    FileOpen,
     /// Retrieve the optimal database chunk size for the LOB.
     GetChunkSize,
     /// Retrieve the current LOB length.
     GetLength,
     /// Check whether the LOB locator is currently open.
     IsOpen,
-    /// Open the LOB with the supplied TTC open mode.
-    Open(u64),
+    /// Open the LOB for reading and writing.
+    Open,
     /// Read data at the supplied offset and amount.
     Read(u64, u64),
     /// Trim the LOB to the supplied size.
@@ -62,7 +71,8 @@ impl LobOp<'_> {
     /// Returns the LOB amount value for operations that use one.
     fn amount(&self) -> u64 {
         match self {
-            LobOp::Open(mode) => *mode,
+            LobOp::Open => constants::TTC_LOB_OPEN_READ_WRITE,
+            LobOp::FileOpen => constants::TTC_LOB_OPEN_READ_ONLY,
             LobOp::Read(_, amount) => *amount,
             LobOp::Trim(new_size) => *new_size,
             _ => 0,
@@ -117,7 +127,10 @@ impl LobOp<'_> {
     /// Returns the NULL LOB pointer value.
     fn null_lob_pointer(&self) -> u8 {
         match self {
-            LobOp::CreateTemp { .. } | LobOp::IsOpen => 1,
+            LobOp::CreateTemp { .. }
+            | LobOp::IsOpen
+            | LobOp::FileExists
+            | LobOp::FileIsOpen => 1,
             _ => 0,
         }
     }
@@ -127,10 +140,14 @@ impl LobOp<'_> {
         match self {
             LobOp::CreateTemp { .. } => constants::TTC_LOB_OP_CREATE_TEMP,
             LobOp::Close => constants::TTC_LOB_OP_CLOSE,
+            LobOp::FileClose => constants::TTC_LOB_OP_FILE_CLOSE,
+            LobOp::FileExists => constants::TTC_LOB_OP_FILE_EXISTS,
+            LobOp::FileIsOpen => constants::TTC_LOB_OP_FILE_ISOPEN,
+            LobOp::FileOpen => constants::TTC_LOB_OP_FILE_OPEN,
             LobOp::GetChunkSize => constants::TTC_LOB_OP_GET_CHUNK_SIZE,
             LobOp::GetLength => constants::TTC_LOB_OP_GET_LENGTH,
             LobOp::IsOpen => constants::TTC_LOB_OP_IS_OPEN,
-            LobOp::Open(_) => constants::TTC_LOB_OP_OPEN,
+            LobOp::Open => constants::TTC_LOB_OP_OPEN,
             LobOp::Read(_, _) => constants::TTC_LOB_OP_READ,
             LobOp::Trim(_) => constants::TTC_LOB_OP_TRIM,
             LobOp::Write(_, _) => constants::TTC_LOB_OP_WRITE,
@@ -139,7 +156,7 @@ impl LobOp<'_> {
 
     /// Returns whether the operation expects a boolean return value.
     fn returns_bool(&self) -> bool {
-        matches!(self, LobOp::IsOpen)
+        matches!(self, LobOp::IsOpen | LobOp::FileExists | LobOp::FileIsOpen)
     }
 
     /// Returns whether the operation returns character set metadata.
@@ -153,7 +170,8 @@ impl LobOp<'_> {
             self,
             LobOp::GetChunkSize
                 | LobOp::GetLength
-                | LobOp::Open(_)
+                | LobOp::Open
+                | LobOp::FileOpen
                 | LobOp::Read(_, _)
                 | LobOp::Trim(_)
         )
@@ -218,9 +236,10 @@ impl Message for LobOpMessage<'_> {
     fn deserialize_lob_data(
         &mut self,
         _client: &Client,
-        resp: &mut Response,
+        _resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let bytes = resp.read_bytes_with_length()?;
+        let bytes = buf.read_bytes_with_length()?;
         self.data.extend_from_slice(&bytes);
         Ok(())
     }
@@ -229,24 +248,29 @@ impl Message for LobOpMessage<'_> {
     fn deserialize_return_parameters(
         &mut self,
         _client: &Client,
-        resp: &mut Response,
+        _resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
-        let new_locator = resp.read_bytes(self.source_locator.len())?.to_vec();
+        let new_locator = buf.read_bytes(self.source_locator.len())?.to_vec();
         self.returned_locator = Some(new_locator);
         if self.op.returns_charset() {
-            let _charsetid = resp.read_ub2()?;
-            let _flags = resp.read_u8()?;
+            let _charsetid = buf.read_ub2()?;
+            let _flags = buf.read_u8()?;
         } else if self.op.sends_amount() {
-            self.returned_amount = resp.read_sb8()?;
+            self.returned_amount = buf.read_sb8()?;
         }
         if self.op.returns_bool() {
-            self.returned_bool = resp.read_u8()? > 0;
+            self.returned_bool = buf.read_u8()? > 0;
         }
         Ok(())
     }
 
     /// Serializes the LOB operation request into the wire buffer.
-    fn serialize(&self, client: &Client, buf: &mut WriteBuffer) {
+    fn serialize(
+        &self,
+        client: &Client,
+        buf: &mut WriteBuffer,
+    ) -> Result<(), Error> {
         buf.write_function_header(client, constants::TTC_RPC_LOB_OP);
         buf.write_u8(1); // source pointer
         buf.write_ub4(self.source_locator.len().try_into().unwrap());
@@ -281,5 +305,6 @@ impl Message for LobOpMessage<'_> {
         if self.op.sends_amount() {
             buf.write_ub8(self.op.amount());
         }
+        Ok(())
     }
 }

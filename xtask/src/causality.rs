@@ -43,7 +43,7 @@
 //! deliberately leaves in reach - test code in the package a measured test is in - and the
 //! falsifier [`base`] prints when a run contradicts it.
 //!
-//! **This paragraph belongs in `.agents/skills/sutura/gates/SKILL.md`'s causality section**, whose
+//! **This paragraph belongs in `.agents/skills/sutura/gates/causality-plan.md`**, whose
 //! whole subject is how this gate can lie; it is here because that page was held by another change
 //! when this landed.
 //!
@@ -82,6 +82,7 @@
 //! on HEAD and red on base*. Because nextest fails when a filter matches nothing, a test this
 //! gate cannot name is a loud failure on the HEAD run rather than a quiet pass.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -94,6 +95,7 @@ use crate::repo;
 // keep true, and this module's own header is about what one such disagreement already cost.
 pub(crate) mod attributes;
 mod base;
+mod base_members;
 mod claim;
 mod coverage;
 mod declared;
@@ -195,26 +197,22 @@ fn prove(
     // workspace member with no targets - cargo refuses before the compiler and the gate had no
     // verdict to give any branch that adds a crate (`membership`, #936).
     //
-    // ONE WITHDRAWAL PER ATTEMPT, keyed on what that attempt keeps at HEAD. The first keeps the
-    // held-back files AND the test files, so a new crate carrying either stays whole; the retry
-    // keeps only the test files, which are never reverted at all - the proof needs them present -
-    // so a provable test inside the new crate keeps the crate in the workspace on both attempts.
-    // Withdrawing it there would leave that test in a directory cargo no longer reads, and nextest
-    // failing an empty filterset is a red about this partition rather than about the change.
-    // The retry also takes every changed manifest and lockfile to base: `membership::Membership::attempts`.
+    // The first attempt keeps held files and test files. The retry also restores changed manifests
+    // and lockfiles, which can remove a new workspace package even while its test file remains.
+    // Its selectors may leave the retry only with named no-base exemptions; they remain unmeasured.
     let Ok([reverting, holding]) = membership::Membership::of(root, base, &separable.build_inputs)
         .map(|membership| membership.attempts(separable))
         .map_err(GitFailed::refuse)
     else {
         return Verdict::Fail;
     };
-    let Ok((first, held)) = base_state(root, base, &reverting)
-        .and_then(|first| Ok((first, base_state(root, base, &holding)?)))
+    let Ok((first, held)) = base_state(root, base, &reverting.revert, &reverting.stub)
+        .and_then(|first| Ok((first, base_state(root, base, &holding.revert, &holding.stub)?)))
         .map_err(GitFailed::refuse)
     else {
         return Verdict::Fail;
     };
-    let unreverted = separable.unreverted_from(&reverting);
+    let unreverted = separable.unreverted_from(&reverting.revert);
 
     if first.restore.is_empty() {
         return report_no_base_behaviour(base.short(), &first.remove, coverage, &unreverted);
@@ -229,6 +227,9 @@ fn prove(
     }
     for f in &first.remove {
         println!("  remove:    {f}  (added in this branch)");
+    }
+    for f in first.stub {
+        println!("  stubbed:   {f}  (new crate - empty at base)");
     }
     declared::report_kept(files, separable);
     report_orphaned_modules(&first.remove, files, read);
@@ -343,21 +344,36 @@ fn reconstruct_and_run(
             eprintln!("xtask test-causality: {e}");
             return Verdict::Fail;
         }
-        let (retry_ok, retry_out) = cargo_test(wt, target, scope.only, Tree::Reconstructed);
-        return report_base_scoped(
-            &classify_base(
-                &retry_out,
-                retry_ok,
-                scoped.tests(),
-                scope.moved,
-                scope.reverted.attempt(true),
-            ),
+        let selection = base_members::read(wt).and_then(|members| scoped.for_base(&members, scope.exemptions));
+        let (retry_scope, omitted) = match selection {
+            Ok(selection) => selection,
+            Err(why) => {
+                eprintln!("xtask test-causality: FAILED - cannot construct the base retry scope: {why}");
+                return Verdict::Fail;
+            }
+        };
+        let Some(retry_coverage) = scope.coverage.without_base(&omitted) else {
+            eprintln!("xtask test-causality: FAILED - omitted base selectors exceed the measured scope");
+            return Verdict::Fail;
+        };
+        let retry_filter = retry_scope.filterset();
+        println!("  base retry filter: {retry_filter}");
+        let (retry_ok, retry_out) = cargo_test(wt, target, &retry_filter, Tree::Reconstructed);
+        let outcome = classify_base(
             &retry_out,
-            true,
-            scope.coverage,
+            retry_ok,
+            retry_scope.tests(),
             scope.moved,
             scope.reverted.attempt(true),
-            scoped.tests(),
+        );
+        return report_base_scoped(
+            &outcome,
+            &retry_out,
+            true,
+            &retry_coverage,
+            scope.moved,
+            scope.reverted.attempt(true),
+            retry_scope.tests(),
             scope.exemptions,
         );
     }
@@ -414,9 +430,9 @@ const fn retry_with_held_back(outcome: &BaseOutcome, held: &BaseState<'_>) -> bo
 /// refusal, a source gone from disk) nor the call that hands its result to [`sources_under`]. Both
 /// read the real repository, and no cell injects a census.
 fn feature_activation(root: &Path, at: &Commit, files: &[diff::ChangedFile], read: &regions::PostImage<'_>) -> Activation {
-    let base = |path: &str| match worktree::base_has(root, at, path) {
-        Ok(true) => worktree::at_base(root, at, path).map_or(BaseText::Unreadable, BaseText::Text),
-        Ok(false) => BaseText::Absent,
+    let base = |path: &str| match worktree::at_base(root, at, path) {
+        Ok(Some(text)) => BaseText::Text(text),
+        Ok(None) => BaseText::Absent,
         Err(_) => BaseText::Unreadable,
     };
     let listing: std::cell::OnceCell<features::Listing> = std::cell::OnceCell::new();
@@ -615,7 +631,14 @@ pub(crate) fn run(args: &[String]) -> Verdict {
     // THE BASE IMAGE, because a REMOVED line exists in no other one. Two consumers: `reverted`
     // asks whether a reverted line sat inside a test region of the tree it restores, and
     // `relocation` asks the same of every line a declared cleanup took out.
-    let base_tree = |path: &str| worktree::at_base(&root, at, path);
+    let base_failure: RefCell<Option<GitFailed>> = RefCell::new(None);
+    let base_tree = |path: &str| match worktree::at_base(&root, at, path) {
+        Ok(text) => text,
+        Err(failed) => {
+            base_failure.replace(Some(failed));
+            None
+        }
+    };
 
     // A COMMIT MAY DECLARE ITSELF A TEST-FILE CLEANUP, and the trailer is a CLAIM this CHECKS
     // rather than a permission that replaces the check - a trailer nothing verifies is the gate
@@ -634,7 +657,7 @@ pub(crate) fn run(args: &[String]) -> Verdict {
     // GIT'S OWN PATH LIST IS A SECOND INPUT, and not a convenience: `files` is the POST-image's, so
     // a file this branch DELETED has no entry in it. Without the list a `git rm` of a test file
     // rides a claim that every changed line was accounted for, over lines nothing ever read.
-    match relocation::decide(
+    let relocation = relocation::decide(
         Claim::of(&range.messages.replace('\0', "\n")).as_ref(),
         &relocation::Changed {
             files: &files,
@@ -644,7 +667,12 @@ pub(crate) fn run(args: &[String]) -> Verdict {
             head: &working_tree,
             base: &base_tree,
         },
-    ) {
+    );
+    if let Some(failed) = base_failure.borrow_mut().take() {
+        failed.refuse();
+        return Verdict::Fail;
+    }
+    match relocation {
         Relocation::Unclaimed => {}
         Relocation::Pure { paths, exempt } => {
             return relocation::report_pure(&paths, &exempt, &Coverage::of(&[], &files, &working_tree));
@@ -656,6 +684,10 @@ pub(crate) fn run(args: &[String]) -> Verdict {
     // fully waived set therefore falls through to the plan the deletion check preempted, so a test
     // the same range adds is still proven.
     let (files, plan) = edited::moved::plan_carrying(files, &gone, &working_tree, &base_tree);
+    if let Some(failed) = base_failure.borrow_mut().take() {
+        failed.refuse();
+        return Verdict::Fail;
+    }
     let plan = match plan {
         Plan::DeletedTests(deleted) => {
             // A COMMIT MAY WAIVE A NAMED DELETION, and the trailer is a CLAIM this CHECKS against
@@ -663,7 +695,14 @@ pub(crate) fn run(args: &[String]) -> Verdict {
             // `Claim-Cell:` rather than a blanket override.
             let waived = weakens::Waived::of(&range.messages);
             match report_deleted_tests(&deleted, &waived) {
-                Verdict::Pass => edited::callsite::separate(&files, &working_tree, &base_tree),
+                Verdict::Pass => {
+                    let plan = edited::callsite::separate(&files, &working_tree, &base_tree);
+                    if let Some(failed) = base_failure.borrow_mut().take() {
+                        failed.refuse();
+                        return Verdict::Fail;
+                    }
+                    plan
+                }
                 refused => return refused,
             }
         }
@@ -731,6 +770,10 @@ pub(crate) fn run(args: &[String]) -> Verdict {
                 &live,
                 &range.messages,
             );
+            if let Some(failed) = base_failure.borrow_mut().take() {
+                failed.refuse();
+                return Verdict::Fail;
+            }
             edited::callsite::cap(&separable.edited, verdict)
         }
     }
@@ -792,16 +835,6 @@ fn separable_verdict(
             // there: `reverted` asks whether it sat inside a test region of the tree the
             // revert restores, and the post-image cannot answer a question about a line it
             // does not contain. Bound once above, where `relocation` needs the same reader.
-            // Shared by both halves of the composite below - the partition does not change
-            // when some tests are claimed - so it is bound once.
-            let reach = Attempts::of(
-                &separable.revert,
-                &separable.held(),
-                &separable.test_files,
-                files,
-                working_tree,
-                base_tree,
-            );
             if let Some(claim) = claim::Claim::of(messages) {
                 let declared: BTreeSet<String> = claim.cells().iter().cloned().collect();
                 let claim_verdict = claim::run(root, &scoped, &separable.test_files, &claim, claim::Caller::TEST_CAUSALITY);
@@ -814,10 +847,25 @@ fn separable_verdict(
                     // Every added test is a claim cell: the claim arm is the whole proof.
                     return claim_verdict;
                 };
+                // Only an accepted mutation proof can release a claim-only file from the
+                // measured set. It stays at HEAD first, then follows the existing held retry.
+                let ordinary_plan = if claim_verdict == Verdict::Pass {
+                    separable.after_claims(&scoped, &declared, working_tree, base_tree)
+                } else {
+                    separable.clone()
+                };
+                let reach = Attempts::of(
+                    &ordinary_plan.revert,
+                    &ordinary_plan.held(),
+                    &ordinary_plan.test_files,
+                    files,
+                    working_tree,
+                    base_tree,
+                );
                 let ordinary = prove(
                     root,
                     at,
-                    separable,
+                    &ordinary_plan,
                     &remaining,
                     &live.coverage(Coverage::of(remaining.tests(), files, working_tree)),
                     &reach,
@@ -831,6 +879,14 @@ fn separable_verdict(
                     _ => Verdict::Pass,
                 };
             }
+            let reach = Attempts::of(
+                &separable.revert,
+                &separable.held(),
+                &separable.test_files,
+                files,
+                working_tree,
+                base_tree,
+            );
             let coverage = live.coverage(Coverage::of(scoped.tests(), files, working_tree));
             prove(root, at, separable, &scoped, &coverage, &reach, files, working_tree, exempt)
         }
@@ -851,141 +907,7 @@ mod gas_tests;
 mod moved_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::base::BaseOutcome;
-    use super::fixtures::{Mutation, inseparable_claim_case};
-    use super::{BaseState, retry_with_held_back};
-    use crate::Verdict;
+mod worktree_tests;
 
-    /// `github.com/telekom/sutura#414`: `sources_under`, the step between the census and the
-    /// feature scan, carries a refusal through rather than an empty listing that would let
-    /// *nothing was enabled* pass unread. The scan itself reads the real repository and has no cell.
-    #[test]
-    fn sources_under_carries_a_census_refusal_through_and_keeps_only_that_directory() {
-        let refused: super::features::Listing = Err(String::from("the census refused"));
-        assert_eq!(
-            super::sources_under(&refused, "crates/x"),
-            Err(String::from("the census refused"))
-        );
-        let listed: super::features::Listing = Ok(vec![
-            String::from("crates/x/src/lib.rs"),
-            String::from("crates/xy/src/lib.rs"),
-        ]);
-        assert_eq!(
-            super::sources_under(&listed, "crates/x"),
-            Ok(vec![String::from("crates/x/src/lib.rs")])
-        );
-    }
-
-    /// `github.com/telekom/sutura#837` direction 2, half one: a complete declaration on an
-    /// inseparable diff is EVALUATED, and a mutation that kills by the cell's own assertion is
-    /// accepted.
-    ///
-    /// NOT DISCRIMINATING ALONE, stated rather than hidden: the old `Plan::NotSeparable`
-    /// fallback (`report_not_separable`) also answers `Verdict::Pass`, unconditionally, so this
-    /// assertion by itself cannot be shown red-on-base - confirmed by hand: neutralising the
-    /// dispatch guard below with `&& false` leaves this test green. The causal evidence that the
-    /// NEW dispatch, not the old fallback, is what answers here is the CONTRAST with the two
-    /// tests after it: the same fixture shape with an invalid declaration
-    /// (`Mutation::DoesNotKill`, `Mutation::Missing`) answers `Verdict::Fail` under the same
-    /// neutralising mutation - reversed to green - which an unconditional fallback could never
-    /// do. A single arm sensitive to the patch's validity is not reachable through one that is
-    /// not.
-    #[test]
-    fn a_declared_claim_cell_is_evaluated_from_an_inseparable_plan() {
-        assert_eq!(
-            inseparable_claim_case(true, Mutation::Kills, None),
-            Verdict::Pass,
-            "a complete declaration on an inseparable diff must be consulted, and its killing \
-             mutation accepted"
-        );
-    }
-
-    /// The arm is reached, not merely declared: a mutation that applies but does not kill is
-    /// refused rather than passing by the old unconsulted route (`Verdict::Pass`, unconditionally,
-    /// before this decision). CONFIRMED BY HAND: neutralising the dispatch guard with `&& false`
-    /// turns this back into `Verdict::Pass` - this is one of the two tests that discriminate the
-    /// new dispatch from the old fallback.
-    #[test]
-    fn an_inseparable_claim_cell_whose_mutation_does_not_kill_is_refused() {
-        assert_eq!(
-            inseparable_claim_case(true, Mutation::DoesNotKill, None),
-            Verdict::Fail,
-            "reaching the arm and finding the mutation does not kill must refuse - the old route \
-             answered `Verdict::Pass` unconditionally here"
-        );
-    }
-
-    /// `github.com/telekom/sutura#837` direction 2's own guard: a declaration with no committed
-    /// patch is `Cause::MissingPatch`, not treated as though nothing were declared. CONFIRMED BY
-    /// HAND: neutralising the dispatch guard with `&& false` turns this back into
-    /// `Verdict::Pass` too - the second of the two discriminating tests.
-    #[test]
-    fn an_inseparable_claim_cell_with_no_committed_patch_is_refused_as_missing() {
-        assert_eq!(
-            inseparable_claim_case(true, Mutation::Missing, None),
-            Verdict::Fail,
-            "a declared cell with no patch must refuse as missing - the old route answered \
-             `Verdict::Pass` unconditionally here"
-        );
-    }
-
-    #[test]
-    fn an_inseparable_claim_does_not_hide_an_ordinary_test() {
-        assert_eq!(
-            inseparable_claim_case(
-                true,
-                Mutation::Kills,
-                Some("    #[test]\n    fn the_ordinary_one() { assert_eq!(super::g(), 1); }"),
-            ),
-            Verdict::Fail,
-            "the claimed mutation cannot prove a neighbouring ordinary test in the same inseparable file"
-        );
-    }
-
-    /// `github.com/telekom/sutura#970`: the patch is committed and no trailer declares it, so no
-    /// run would ever apply it - refused, where the base answered the NOT MECHANICALLY SEPARABLE pass.
-    #[test]
-    fn a_committed_mutation_no_trailer_declares_is_refused() {
-        assert_eq!(inseparable_claim_case(false, Mutation::Kills, None), Verdict::Fail);
-    }
-
-    /// Half two, and UNCHANGED behaviour: with no `Claim-Cell:` trailer at all, an inseparable
-    /// plan still answers exactly the non-verdict it did before this decision. Not provable by
-    /// causality - the base tree already gives this same answer, by construction - so this pins
-    /// by inspection rather than by a mutation: `causality::run`'s `if let Some(..) = claim` guard
-    /// is `None` here and the new code path is never entered at all.
-    #[test]
-    fn an_inseparable_plan_with_no_declaration_stays_the_same_non_verdict() {
-        assert_eq!(
-            inseparable_claim_case(false, Mutation::Missing, None),
-            Verdict::Pass,
-            "no `Claim-Cell:` trailer at all must still be the loud NOT MECHANICALLY SEPARABLE pass"
-        );
-    }
-
-    #[test]
-    fn only_a_tree_that_did_not_compile_is_asked_twice() {
-        let one = String::from("crates/x/src/pinned.rs");
-        let held = BaseState {
-            restore: vec![&one],
-            remove: Vec::new(),
-        };
-        let nothing_held = BaseState {
-            restore: Vec::new(),
-            remove: Vec::new(),
-        };
-        // The case the second attempt exists for.
-        assert!(retry_with_held_back(&BaseOutcome::DidNotCompile, &held));
-        // Nothing is held at HEAD, so a second attempt would reconstruct the same tree and fail
-        // the same way. One build, not two.
-        assert!(!retry_with_held_back(&BaseOutcome::DidNotCompile, &nothing_held));
-        // A run that reached an assertion has ANSWERED. Retrying would revert the implementation
-        // whose absence that assertion just measured, turning evidence into a different question.
-        assert!(!retry_with_held_back(
-            &BaseOutcome::RedByAssertion { failed: Vec::new() },
-            &held
-        ));
-        assert!(!retry_with_held_back(&BaseOutcome::Green, &held));
-    }
-}
+#[cfg(test)]
+mod tests;

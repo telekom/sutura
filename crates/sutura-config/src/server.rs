@@ -8,10 +8,16 @@
 //! test somebody has to remember to write.
 
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use sutura_domain::warehouse::deadline::{Budget, NoBudget};
+
+mod nodes;
+mod role;
+pub use nodes::{DeclaredNode, DeclaredNodeInput, DeclaredNodeRefusal, DeclaredNodes, InvalidDeclaredNode, InvalidTlsMaterial};
+pub use role::{ServerRole, UnknownServerRole};
 
 /// The socket the service listens on.
 ///
@@ -91,23 +97,7 @@ pub struct RequestTimeout(Duration, Budget);
 /// is a few hundred bytes. The bound exists because a body limit is the cheapest availability
 /// control there is, and because the default in most stacks is whatever arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BodyLimit(usize);
-
-/// How long stopping may take, once stopping has been asked for.
-///
-/// Chosen against the deadline on the other side rather than as a round number. An orchestrator
-/// sends a termination signal and starts a kill timer - the usual window is thirty seconds - and a
-/// process still running when that expires is killed mid-answer, so whatever it would have done on
-/// the way out does not happen. Fifteen seconds leaves room for the exit itself.
-///
-/// It bounds the *whole* of stopping and not the connection drain alone: the drain gets the budget
-/// first, and what is left of it is what the runtime will wait for a blocking task it cannot
-/// cancel. See `sutura_runtime::Shutdown::remaining_grace`.
-///
-/// Zero is refused for the reason every bound in this module is. A zero grace period means "drop
-/// every in-flight answer immediately", which is a decision somebody would write differently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShutdownGrace(Duration);
+pub struct BodyLimit(NonZeroUsize);
 
 /// Why a bound is not a bound.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -265,11 +255,11 @@ impl BodyLimit {
 
     /// Reads a body limit in bytes.
     pub const fn parse(bytes: usize) -> Result<Self, InvalidBound> {
-        if bytes == 0 {
+        let Some(limit) = NonZeroUsize::new(bytes) else {
             return Err(InvalidBound::Zero {
                 name: "server.max_body_bytes",
             });
-        }
+        };
         if bytes > Self::MAX_BYTES {
             return Err(InvalidBound::TooLarge {
                 name: "server.max_body_bytes",
@@ -277,16 +267,24 @@ impl BodyLimit {
                 limit: Self::MAX_BYTES as u64,
             });
         }
-        Ok(Self(bytes))
+        Ok(Self(limit))
     }
 
     #[inline]
     pub const fn bytes(self) -> usize {
+        self.0.get()
+    }
+
+    /// The same bound, typed as never zero.
+    #[inline]
+    #[must_use]
+    pub const fn limit(self) -> NonZeroUsize {
         self.0
     }
 }
 
-/// A certificate chain and the private key that goes with it, as paths.
+/// A certificate chain and the private key that goes with it, as paths, and the authority whose
+/// node certificates the listener accepts from a client, if it accepts any.
 ///
 /// **Paths and nothing more, and the split is deliberate.** This crate holds no framework and
 /// reads no files: it parses the *pair* - both halves or neither - and stops there. Whether the
@@ -298,79 +296,12 @@ impl BodyLimit {
 pub struct TlsMaterial {
     certificate: PathBuf,
     key: PathBuf,
+    node_authority: Option<PathBuf>,
+    nodes: Option<DeclaredNodes>,
 }
 
-/// Why a pair of paths is not usable TLS material.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidTlsMaterial {
-    /// One half was given and the other was not.
-    ///
-    /// Refused rather than half-configured: a certificate with no key cannot start a listener, and
-    /// the silent alternative is a service that either falls back to plaintext or fails at the
-    /// first handshake.
-    #[error("{given} is set and {missing} is not - TLS needs both a certificate chain and its private key")]
-    OnlyOneHalf { given: &'static str, missing: &'static str },
-    /// A path was given as an empty string, which is not a path.
-    #[error("{name} is empty - remove the key to disable TLS rather than setting it to nothing")]
-    EmptyPath { name: &'static str },
-}
-
-impl TlsMaterial {
-    /// Reads the pair, or nothing.
-    ///
-    /// `None` for both is "no in-process TLS", which is the default and is not an error.
-    pub fn parse(certificate: Option<&str>, key: Option<&str>) -> Result<Option<Self>, InvalidTlsMaterial> {
-        match (trimmed(certificate), trimmed(key)) {
-            (None, None) => Ok(None),
-            (Some(certificate), None) => {
-                if certificate.is_empty() {
-                    return Err(InvalidTlsMaterial::EmptyPath {
-                        name: "server.tls_certificate",
-                    });
-                }
-                Err(InvalidTlsMaterial::OnlyOneHalf {
-                    given: "server.tls_certificate",
-                    missing: "server.tls_key",
-                })
-            }
-            (None, Some(key)) => {
-                if key.is_empty() {
-                    return Err(InvalidTlsMaterial::EmptyPath { name: "server.tls_key" });
-                }
-                Err(InvalidTlsMaterial::OnlyOneHalf {
-                    given: "server.tls_key",
-                    missing: "server.tls_certificate",
-                })
-            }
-            (Some(certificate), Some(key)) => {
-                if certificate.is_empty() {
-                    return Err(InvalidTlsMaterial::EmptyPath {
-                        name: "server.tls_certificate",
-                    });
-                }
-                if key.is_empty() {
-                    return Err(InvalidTlsMaterial::EmptyPath { name: "server.tls_key" });
-                }
-                Ok(Some(Self {
-                    certificate: PathBuf::from(certificate),
-                    key: PathBuf::from(key),
-                }))
-            }
-        }
-    }
-
-    /// The certificate chain, in PEM.
-    #[inline]
-    pub fn certificate(&self) -> &Path {
-        &self.certificate
-    }
-
-    /// The private key, in PEM.
-    #[inline]
-    pub fn key(&self) -> &Path {
-        &self.key
-    }
-}
+// `impl TlsMaterial` lives in `server::nodes` (`clippy::multiple_inherent_impl` refuses a second
+// block for the same type anywhere in the crate), alongside `with_nodes` and its accessors.
 
 /// The trimmed value, treating an absent key and an unset variable the same way.
 ///
@@ -441,6 +372,7 @@ impl AllowedHost {
 /// the group itself is read once, at assembly time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerSettings {
+    role: ServerRole,
     bind: BindAddress,
     request_timeout: RequestTimeout,
     max_body: BodyLimit,
@@ -449,6 +381,9 @@ pub struct ServerSettings {
     /// `server.agent_surface.enabled: true`. A build with the `agent` feature linked still keeps
     /// this off by default - the explicit-bool shape, not `security.inbound`'s presence-only one.
     agent_surface_enabled: bool,
+    /// Whether the Arrow Flight surface is mounted. Off unless an operator wrote
+    /// `server.flight_surface.enabled: true`, the same explicit-bool shape.
+    flight_surface_enabled: bool,
     /// The external hosts `server.allowed_hosts` declares, beyond the loopback names.
     allowed_hosts: Vec<AllowedHost>,
 }
@@ -462,21 +397,31 @@ impl ServerSettings {
     /// [`crate::Settings::parse`], because they need the other groups to decide.
     #[inline]
     pub const fn new(
+        role: ServerRole,
         bind: BindAddress,
         request_timeout: RequestTimeout,
         max_body: BodyLimit,
         tls: Option<TlsMaterial>,
         agent_surface_enabled: bool,
+        flight_surface_enabled: bool,
         allowed_hosts: Vec<AllowedHost>,
     ) -> Self {
         Self {
+            role,
             bind,
             request_timeout,
             max_body,
             tls,
             agent_surface_enabled,
+            flight_surface_enabled,
             allowed_hosts,
         }
+    }
+
+    /// Whether this node serves callers or only runs the serving nodes' combine stages.
+    #[inline]
+    pub const fn role(&self) -> ServerRole {
+        self.role
     }
 
     #[inline]
@@ -511,6 +456,14 @@ impl ServerSettings {
     #[inline]
     pub const fn agent_surface_enabled(&self) -> bool {
         self.agent_surface_enabled
+    }
+
+    /// Whether the remote leg service is mounted for another node. Off unless the deployment wrote
+    /// `server.flight_surface.enabled: true`; `Settings::flight_surface_refusals` is the mechanism,
+    /// as for the agent surface.
+    #[inline]
+    pub const fn flight_surface_enabled(&self) -> bool {
+        self.flight_surface_enabled
     }
 
     /// The external hosts this deployment declared it answers, beyond the loopback names and the
@@ -685,8 +638,8 @@ mod tests {
 
     #[test]
     fn tls_material_is_both_halves_or_neither() {
-        assert_eq!(TlsMaterial::parse(None, None), Ok(None));
-        let pair = TlsMaterial::parse(Some("/tls/chain.pem"), Some("/tls/key.pem"))
+        assert_eq!(TlsMaterial::parse(None, None, None), Ok(None));
+        let pair = TlsMaterial::parse(Some("/tls/chain.pem"), Some("/tls/key.pem"), None)
             .expect("a pair parses")
             .expect("a pair is material");
         assert_eq!(pair.certificate(), std::path::Path::new("/tls/chain.pem"));
@@ -698,14 +651,14 @@ mod tests {
         // The failure this refuses is the quiet one: a certificate with no key either falls back to
         // plaintext on a port somebody believes is encrypted, or dies at the first handshake.
         assert_eq!(
-            TlsMaterial::parse(Some("/tls/chain.pem"), None),
+            TlsMaterial::parse(Some("/tls/chain.pem"), None, None),
             Err(InvalidTlsMaterial::OnlyOneHalf {
                 given: "server.tls_certificate",
                 missing: "server.tls_key"
             })
         );
         assert_eq!(
-            TlsMaterial::parse(None, Some("/tls/key.pem")),
+            TlsMaterial::parse(None, Some("/tls/key.pem"), None),
             Err(InvalidTlsMaterial::OnlyOneHalf {
                 given: "server.tls_key",
                 missing: "server.tls_certificate"
@@ -714,17 +667,35 @@ mod tests {
     }
 
     #[test]
+    fn a_node_authority_needs_the_pair_and_rides_with_it() {
+        assert_eq!(
+            TlsMaterial::parse(None, None, Some("/tls/nodes.pem")),
+            Err(InvalidTlsMaterial::AuthorityWithoutPair)
+        );
+        assert_eq!(
+            TlsMaterial::parse(Some("/tls/chain.pem"), Some("/tls/key.pem"), Some(" ")),
+            Err(InvalidTlsMaterial::EmptyPath {
+                name: "server.tls_node_authority"
+            })
+        );
+        let material = TlsMaterial::parse(Some("/tls/chain.pem"), Some("/tls/key.pem"), Some("/tls/nodes.pem"))
+            .expect("a pair and an authority parse")
+            .expect("a pair is material");
+        assert_eq!(material.node_authority(), Some(std::path::Path::new("/tls/nodes.pem")));
+    }
+
+    #[test]
     fn a_path_set_to_nothing_is_an_error_and_not_a_switch() {
         // An empty string is what an unset variable looks like in a shell, and reading it as "TLS
         // off" is how a deployment that meant to serve TLS serves plaintext instead.
         assert_eq!(
-            TlsMaterial::parse(Some(""), Some("/tls/key.pem")),
+            TlsMaterial::parse(Some(""), Some("/tls/key.pem"), None),
             Err(InvalidTlsMaterial::EmptyPath {
                 name: "server.tls_certificate"
             })
         );
         assert_eq!(
-            TlsMaterial::parse(Some("/tls/chain.pem"), Some("  ")),
+            TlsMaterial::parse(Some("/tls/chain.pem"), Some("  "), None),
             Err(InvalidTlsMaterial::EmptyPath { name: "server.tls_key" })
         );
     }

@@ -18,12 +18,12 @@ mod tests {
     use std::path::Path;
 
     use sutura_catalog_datahub::test_support::{FakeServer, Scripted};
+    use sutura_config::{Environment, ServerRole, Settings, Sources};
 
     use sutura_domain::model::{SourceName, TableName};
     use sutura_domain::source::{AcknowledgementReason, SharedIdentityDeclared, SourcePosture};
-    use sutura_exec_clickhouse::ClickHouseWarehouse;
+    use sutura_exec_clickhouse::adbc::AdbcClickHouseWarehouse;
     use sutura_exec_clickhouse::fixture::{FixtureVariable, credential_from_env};
-    use sutura_exec_clickhouse::transport::Endpoint;
 
     use crate::harness::{config_path, derived_beside, example_root, load_into_tier, start_configured, v1};
 
@@ -45,13 +45,14 @@ mod tests {
     fn load_dimension(host: &str, port: u16) {
         let reason = AcknowledgementReason::parse("the served federated example uses one fixture user")
             .expect("the fixture reason is an acknowledgement");
-        let loader = ClickHouseWarehouse::connect_in_database(
+        let loader = AdbcClickHouseWarehouse::connect_in_database(
             SourceName::parse("fixture").expect("a fixture source is a source"),
             SourcePosture::SharedServiceUser {
                 declared: SharedIdentityDeclared::of(reason),
             },
-            Endpoint::plaintext(host, port),
-            credential_from_env().unwrap_or_else(|unconfigured| panic!("{unconfigured}")),
+            host,
+            port,
+            &credential_from_env().unwrap_or_else(|unconfigured| panic!("{unconfigured}")),
             "default",
             sutura_domain::warehouse::ResultBudget::of_bytes(
                 core::num::NonZeroUsize::new(1 << 30).expect("a gibibyte is positive"),
@@ -224,9 +225,8 @@ mod tests {
     #[test]
     fn a_metric_on_postgres_grouped_by_a_dimension_on_clickhouse_equals_the_one_source_golden() {
         let case = "federated-demo";
-        // The catalog is read twice at boot, three pages each.
-        let mut answers = pages();
-        answers.extend(pages());
+        // The catalog is read once at boot, three pages.
+        let answers = pages();
         let catalog = FakeServer::start(answers);
         let Some((settings, _loaded)) = federated_settings(case, &catalog.endpoint()) else {
             return;
@@ -246,5 +246,26 @@ mod tests {
             .collect();
         let shared = |source: &str| (format!("\"{source}\""), String::from("\"shared-service-user\""));
         assert_eq!(legs, BTreeSet::from([shared("billing"), shared("crm")]), "{}", reply.body);
+    }
+
+    /// Each of `examples/federated/conf/distributed/{coordinator,worker-1,worker-2}` loads through
+    /// the same `Settings::load` the composed `sutura serve` calls, offline: no tier, no network, no
+    /// spawned process. This is the cheapest check the docs' "Distributed execution" section has -
+    /// it catches a config that would refuse at boot (an unparseable value, a worker declaring a
+    /// source or catalog, a worker without `server.tls_node_authority`) without ever running the
+    /// three-node setup end to end, which nothing in this repository does.
+    #[test]
+    fn distributed_example_configs_load_offline() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/federated/conf/distributed");
+        for (node, role) in [
+            ("coordinator", ServerRole::Serving),
+            ("worker-1", ServerRole::Worker),
+            ("worker-2", ServerRole::Worker),
+        ] {
+            let dir = root.join(node);
+            let settings = Settings::load(&Sources::defaults(Environment::Development).with_directory(dir.clone()))
+                .unwrap_or_else(|cause| panic!("{} did not load offline: {cause}", dir.display()));
+            assert_eq!(settings.server().role(), role, "{}", dir.display());
+        }
     }
 }

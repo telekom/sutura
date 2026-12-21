@@ -181,7 +181,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rmcp::model::{
-    CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode, Implementation,
+    CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, Implementation,
     InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{RequestContext, RoleServer};
@@ -198,12 +198,17 @@ use sutura_runtime::Admission;
 
 use crate::Asking;
 use crate::tool;
-use crate::wire::{AskArgs, CatalogContent, DescribeCatalogArgs, MalformedQuestion, MalformedStatement, RunSqlArgs};
+use crate::wire::{AskArgs, MalformedQuestion, MalformedStatement, RunSqlArgs};
 use metered::Turn;
 
 mod bounds;
+/// The catalog door, `describe_catalog`, and the per-caller narrowing it and `initialize` share.
+mod catalog;
+mod describe;
 mod metered;
 mod outcome;
+mod search;
+use catalog::{describe, hidden_for};
 
 /// The agent-facing surface over one [`Surface`].
 ///
@@ -369,20 +374,32 @@ impl<S> AgentSurface<S> {
     /// `http::tests` exercises this arm through it; the in-process cells here still build one by hand,
     /// the same shape the transport hands over.
     ///
-    /// Returns the refusal rather than a fallback when `PerRequest` finds nothing: an absent
-    /// `sutura_app::Asked` must never read as `Asking::TheProcessOwner` would, which is why `Asking`
-    /// is an enum with no `Option` anywhere in it rather than one with a convenient default.
+    /// Returns the refusal rather than a fallback when `PerRequest` finds nothing: an absent `Asked`
+    /// must never read as `Asking::TheProcessOwner` would, so `Asking` has no `Option` anywhere.
     fn asked<'a>(&self, context: &'a RequestContext<RoleServer>) -> Result<Cow<'a, Asked>, ErrorData> {
+        let stripped = |established: sutura_domain::identity::RequestContext, permitted: sutura_app::Permitted| {
+            Cow::Owned(Asked::established(
+                established,
+                permitted
+                    .without(Capability::RunRemoteLeg)
+                    .without(Capability::DescribeCatalogStatusDetail),
+            ))
+        };
         match &self.asking {
-            Asking::TheProcessOwner { permitted } => Ok(Cow::Owned(Asked::established(
-                crate::principal::established(),
-                permitted.clone(),
-            ))),
+            Asking::TheProcessOwner { permitted } => Ok(stripped(crate::principal::established(), permitted.clone())),
             Asking::PerRequest => context
                 .extensions
                 .get::<http::request::Parts>()
                 .and_then(|parts| parts.extensions.get::<Asked>())
-                .map(Cow::Borrowed)
+                .map(|asked| {
+                    if asked.permitted().includes(Capability::RunRemoteLeg)
+                        || asked.permitted().includes(Capability::DescribeCatalogStatusDetail)
+                    {
+                        stripped(asked.context().clone(), asked.permitted().clone())
+                    } else {
+                        Cow::Borrowed(asked)
+                    }
+                })
                 .ok_or_else(no_established_caller),
         }
     }
@@ -408,24 +425,40 @@ where
             .with_server_info(Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
     }
 
-    /// The SDK's own negotiation, plus the prompt over THIS caller's view (`docs/adr/0028`). Here and
-    /// not in `get_info`, which the SDK also hands out on paths that carry no caller. No established
-    /// caller is refused as `tools/list` refuses it; a process owner's view is the whole bundle.
     fn initialize(
         &self,
         request: InitializeRequestParams,
         context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<InitializeResult, ErrorData>> + Send + '_ {
         context.peer.set_peer_info(request.clone());
-        let inputs = PromptInputs::new(&self.tools, self.prose, self.operator_instructions.as_deref())
-            .listing_physical_schema(self.list_physical_schema)
-            .ceilings(self.ceilings);
-        std::future::ready(self.asked(&context).and_then(|asked| {
+        async move {
+            let asked = self.asked(&context)?;
+            let tools: Vec<_> = self
+                .tools
+                .iter()
+                .copied()
+                .chain([Tool::SearchCatalog])
+                .filter(|tool| {
+                    asked.permitted().includes(match tool {
+                        Tool::Catalog => Capability::DescribeCatalog,
+                        Tool::Query => Capability::AskMetric,
+                        Tool::RunSql => Capability::RunSql,
+                        Tool::SearchCatalog => Capability::SearchCatalog,
+                    })
+                })
+                .collect();
+            let inputs = PromptInputs::new(&tools, self.prose, self.operator_instructions.as_deref())
+                .listing_physical_schema(self.list_physical_schema)
+                .ceilings(self.ceilings);
             let definitions = self.service.definitions();
-            let view = sutura_app::scoped_for(&definitions, asked.context());
+            let turn = Turn::of(&self.admission, &context);
+            let hidden = hidden_for(&self.service, turn, asked.context(), &definitions, self.reply)
+                .await
+                .map_err(|narrowing| catalog::initialize_error(&narrowing))?;
+            let view = sutura_app::scoped_for(&definitions, asked.context()).hiding(hidden);
             self.negotiate_initialize(&request)
                 .map(|negotiated| negotiated.with_instructions(sutura_app::prompt::render(&view, &inputs)))
-        }))
+        }
     }
 
     /// The tools this peer may invoke, and no cursor: the set is bounded by
@@ -474,10 +507,10 @@ where
         // error here rather than a tool that lists and cannot be called.
         let result = match capability {
             Capability::DescribeCatalog => {
-                // Destructured rather than discarded, so the parse reads as the check it is: the value
-                // has no fields, and what it proves is that the caller sent nothing this tool does not
-                // declare.
-                let DescribeCatalogArgs {} = catalog(request)?;
+                // Parsed rather than discarded, so the parse reads as the check it is: the only
+                // fields are `model` and `metric`, and what it proves beyond that is that the caller
+                // sent nothing else this tool does not declare.
+                let args = describe::catalog(request)?.into_request();
                 // `asked.context()` is the caller this request's own verification established - the
                 // same value the port's `answer` and `run_sql` doors carry. Scoping the catalog by it
                 // makes THIS door per-caller: one verified caller's view of the bundle is not
@@ -492,11 +525,34 @@ where
                 // operator who names a restricted metric in them discloses it to every caller.
                 describe(
                     &self.service,
+                    Turn::of(&self.admission, &context),
                     asked.context(),
+                    self.reply,
                     self.prose,
                     self.operator_instructions.as_deref(),
                     self.list_physical_schema,
+                    args.model,
+                    args.metric,
+                    &describe::NamesQuery {
+                        model_prefix: args.model_prefix.as_deref(),
+                        names: args.names,
+                        after: args.after.as_deref(),
+                    },
                 )
+                .await?
+            }
+            Capability::SearchCatalog => {
+                let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+                let wire: crate::wire::search::SearchArgs =
+                    serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))?;
+                let input = wire
+                    .into_input()
+                    .map_err(|cause| RenderedCause::outer_only(&cause).into_error_data())?;
+                let turn = Turn::of(&self.admission, &context);
+                tokio::select! {
+                    result = search::call(&self.service, turn, self.reply, asked.context().clone(), asked.permitted().includes(Capability::RunSql), input, self.prose) => result?,
+                    () = context.ct.cancelled() => return Err(ErrorData::internal_error("the peer cancelled this tool call", None)),
+                }
             }
             Capability::AskMetric => {
                 let turn = Turn::of(&self.admission, &context);
@@ -509,7 +565,9 @@ where
                     QuestionAdmission::Refused(reason) => {
                         let refusal = sutura_domain::query::ToolOutcome::Refusal { reason };
                         turn.meter.completed(QuestionEnd::from(&refusal), arrived.elapsed());
-                        return Ok(CallToolResponse::Complete(outcome::produced(&refusal)));
+                        return Ok(CallToolResponse::Complete(outcome::produced(
+                            sutura_app::agent_result::CertifiedResult::Produced(refusal),
+                        )));
                     }
                 };
                 // Cloned here and not read through `asked` inside the closure below: the port call
@@ -544,6 +602,13 @@ where
                         return Err(ErrorData::internal_error("the peer cancelled this tool call", None));
                     }
                 }
+            }
+            // `asked` already proved this caller holds the scope, and the counts themselves do not vary
+            // by who is asking. The arguments are parsed so an undeclared one is refused.
+            Capability::DescribeCatalogStatus => describe::status(&self.service, request)?,
+            // Unreachable: `asked` already strips both of these; kept only for match exhaustiveness.
+            Capability::RunRemoteLeg | Capability::DescribeCatalogStatusDetail => {
+                return Err(ErrorData::method_not_found::<CallToolRequestMethod>());
             }
         };
         Ok(CallToolResponse::Complete(result))
@@ -613,17 +678,6 @@ fn not_enabled() -> ErrorData {
         "`run_sql` is not enabled on this deployment. The operator turns it on with `tools.run_sql.enabled`.",
         None,
     )
-}
-
-/// The catalog tool's arguments: an object with nothing in it.
-///
-/// **Parsed rather than ignored**, and the parse IS the check: `DescribeCatalogArgs` carries
-/// `deny_unknown_fields`, so an arguments object naming `metric`, `sql` or anything else is a named
-/// parse error. A handler that skipped this would accept any object and quietly answer, which is the
-/// shape that lets a caller believe it narrowed a listing it did not.
-fn catalog(request: CallToolRequestParams) -> Result<DescribeCatalogArgs, ErrorData> {
-    let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
-    serde_json::from_value(arguments).map_err(|cause| invalid(&MalformedQuestion::NotAnObject { cause }))
 }
 
 /// The arguments, parsed into a domain question.
@@ -779,64 +833,6 @@ fn invalid(error: &MalformedQuestion) -> ErrorData {
     .into_error_data()
 }
 
-/// The served bundle, as THIS caller's view, rendered as a tool result.
-///
-/// **No blocking pool and no data system**, which is why this is not `async` and takes no slot: it
-/// reads the validated bundle being served, taken once for this call, so a refresh that lands while
-/// it renders does not change what it renders. The same judgement
-/// `sutura_http::routes::v1::catalog` makes, for the same reason.
-///
-/// **The view is the caller's at this door - `docs/adr/0028`.** A caller sees only the metrics its
-/// mapped audiences name, mirrored from `sutura_http::routes::v1::catalog`'s `CatalogBody::of(&view, …)`.
-/// `scoped_for` reads an absent or process-owner caller as `Subject::TheDeploymentItself`, which
-/// maps to the whole bundle, so an operator in stdio mode still sees exactly what they always saw;
-/// a verified caller sees the bundle cut to their grant. That the renderer CANNOT skip the scope is
-/// the point of taking `&ScopedView` rather than a bare `&PinnedDefinitions`.
-///
-/// **The `initialize.instructions` prompt goes through the same view.** `initialize` renders it
-/// per caller with `sutura_app::prompt::render`, which takes a `&ScopedView` too, so its
-/// metric list and knowledge sections withhold what this listing withholds. What neither scopes is
-/// the operator's own text, which is deployment-wide by design.
-///
-/// **No audit record either, and that is deliberate rather than an omission.**
-/// `sutura_domain::audit::CallRecord` records the outcome of a *question*, and this is not one - there
-/// is no `ToolOutcome` to derive a record from and `Surface::definitions` writes none. So the
-/// invariant *every outcome is recorded before it is returned* is untouched: this produces no outcome.
-/// Whether reading the catalog is itself worth a record is a real question and the answer would be a
-/// third `RecordedOutcome` variant, which is a change to what a record means rather than a field added
-/// to one.
-fn describe<S>(
-    service: &Arc<S>,
-    context: &sutura_domain::identity::RequestContext,
-    prose: sutura_app::prompt::CatalogProse,
-    operator_instructions: Option<&str>,
-    list_physical_schema: bool,
-) -> CallToolResult
-where
-    S: Surface,
-{
-    // The setting reaches the CONTENT and not only the rendering, which is the whole of `H1` in
-    // `#266`: the text block honoured it while `structured_content` beside it carried every
-    // description, so a deployment that had withheld its catalog prose shipped it anyway to any
-    // client reading the structured half. `CatalogContent::of_with_physical_schema` cannot be
-    // called without the answer.
-    //
-    // And the view is built here, from the caller this request's own verification resolved - see the
-    // doc above for why `scoped_for` maps an absent or process-owner caller to the whole bundle.
-    let definitions = service.definitions();
-    let view = sutura_app::scoped_for(&definitions, context);
-    // The operator's own text - the raw value, before it was folded into the rendered prompt - rides
-    // the catalog tool so a gateway that surfaces only tools (and never delivers
-    // `initialize.instructions`) still reaches the operator's rules.
-    let listing = CatalogContent::of_with_physical_schema(&view, prose, operator_instructions, list_physical_schema);
-    let mut result = CallToolResult::success(vec![ContentBlock::text(listing.as_text())]);
-    // `ok()` rather than a propagated error, for the reason `produced` gives: the content is strings,
-    // numbers and vectors, so serializing it cannot fail, and there is no `unwrap` in this workspace
-    // to say so.
-    result.structured_content = serde_json::to_value(&listing).ok();
-    result
-}
-
 /// One question, under both bounds, as a tool result.
 ///
 /// **`reply` wraps the WHOLE wait - the admission window included - and that is what makes it the
@@ -910,25 +906,32 @@ where
         // resolved for THIS call, moved into the closure because the closure has to outlive the
         // request's own borrowed extensions - see `sutura_app::Asked`'s own reason for being `Clone`.
         let answered = service.answer(&asked_as, &query, deadline);
-        // Explicitly, and here rather than at the top of the closure: the slot is released when the
-        // WORK finishes, so it is not handed back by a peer that stopped waiting - and the closure
-        // owning it is what makes that structural rather than an ordering somebody maintains.
-        //
-        // Inside the span as well, because `spawn_carrying_span` scopes the whole closure: a
-        // diagnostic emitted while releasing is still attributable to this call.
         drop(slot);
         answered
     });
     match working.await {
-        // A refusal and an answer take the same branch, which is the point: both are `Ok`, both are
-        // a tool result, and only `outcome` inside the payload tells them apart.
-        Ok(Ok(ref outcome)) => (outcome::produced(outcome), QuestionEnd::from(outcome)),
-        Ok(Err(failure)) => (outcome::could_not_answer(&failure), QuestionEnd::from(&failure)),
+        Ok(Ok(outcome)) => {
+            let end = QuestionEnd::from(&outcome);
+            (
+                outcome::produced(sutura_app::agent_result::CertifiedResult::Produced(outcome)),
+                end,
+            )
+        }
+        Ok(Err(failure)) => {
+            tracing::error!(error = %failure, causes = ?sutura_app::surface::cause_chain(&failure), "the agent surface could not answer");
+            (
+                outcome::produced(sutura_app::agent_result::CertifiedResult::Failed((&failure).into())),
+                QuestionEnd::from(&failure),
+            )
+        }
         // The blocking task did not finish: it panicked, or the runtime is shutting down. Reported
         // like a failure, because from a caller's side it is the same fact.
         Err(error) => {
             tracing::error!(error = %error, "the blocking task answering a tool call did not finish");
-            (outcome::failed("this deployment could not answer"), QuestionEnd::Internal)
+            (
+                outcome::failed(sutura_app::agent_result::AgentFailure::Internal),
+                QuestionEnd::Internal,
+            )
         }
     }
 }
@@ -980,11 +983,14 @@ where
         answered
     });
     match working.await {
-        Ok(Ok(ref outcome)) => outcome::raw_produced(outcome),
-        Ok(Err(failure)) => outcome::could_not_answer(&failure),
+        Ok(Ok(outcome)) => outcome::raw_produced(sutura_app::agent_result::RawResult::Produced(outcome)),
+        Ok(Err(failure)) => {
+            tracing::error!(error = %failure, causes = ?sutura_app::surface::cause_chain(&failure), "the agent surface could not answer");
+            outcome::raw_produced(sutura_app::agent_result::RawResult::Failed((&failure).into()))
+        }
         Err(error) => {
             tracing::error!(error = %error, "the blocking task running a raw statement did not finish");
-            outcome::failed("this deployment could not run this statement")
+            outcome::failed(sutura_app::agent_result::AgentFailure::Internal)
         }
     }
 }

@@ -81,6 +81,7 @@ mod deadline {
             corpus::posture(),
             sutura_exec_postgres::adbc::PostgresDriver::from_host().expect("the tier is up, so a driver is named"),
             conninfo,
+            corpus::result_budget(),
         )
         .expect("the default ceiling parses");
         warehouse

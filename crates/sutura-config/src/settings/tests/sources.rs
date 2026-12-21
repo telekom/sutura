@@ -155,7 +155,9 @@ fn two_sources_can_be_configured_and_each_says_what_it_is() {
                     | crate::sources::placement::SourcePlacement::ClickHouse { .. }
                     | crate::sources::placement::SourcePlacement::Oracle { .. }
                     | crate::sources::placement::SourcePlacement::Cube { .. }
-                    | crate::sources::placement::SourcePlacement::Duckdb { .. } => {
+                    | crate::sources::placement::SourcePlacement::Node { .. }
+                    | crate::sources::placement::SourcePlacement::Duckdb { .. }
+                    | crate::sources::placement::SourcePlacement::Foundry { .. } => {
                         panic!("the fixture tree declares files sources");
                     }
                 }
@@ -217,8 +219,8 @@ fn a_bigquery_credential_file_is_refused_as_an_unknown_key() {
 
 #[test]
 fn a_workload_identity_scope_is_refused_as_an_unknown_key() {
-    // The scope was required, parsed and sent by nothing: the credential document has no `scopes`
-    // member. A config that still writes it is refused by name.
+    // The scope was required, parsed and sent by nothing: the pool exchange asks for the `BigQuery`
+    // client's own scope. A config that still writes it is refused by name.
     let sources = Sources::defaults(Environment::Development).with_overlay(
         "security:\n  identity: \"multi-user\"\nsources:\n  local:\n    kind: \"files\"\n    data_dir: \"/srv/d\"\n    \
          posture: \"impersonation-at-source\"\n    workload_identity:\n      audience: \"//iam.googleapis.com/projects/acme-analytics/locations/global/workloadIdentityPools/analysts/providers/sso\"\n      \
@@ -320,13 +322,11 @@ fn a_delegation_on_a_deployment_that_does_not_verify_direct_callers_is_not_fit_t
     let SettingsError::NotFitToServe { ref refusals } = *error.reason() else {
         panic!("expected a delegation refusal, got {error:?}");
     };
-    assert_eq!(
-        *refusals,
-        vec![NotFitToServe::DelegationWithoutDirectInbound {
-            alias: SourceName::parse("local").expect("a legal identifier"),
-            key: "workload_identity.delegation",
-        }]
-    );
+    let mut expected = vec![NotFitToServe::DelegationWithoutDirectInbound {
+        alias: SourceName::parse("local").expect("a legal identifier"),
+        key: "workload_identity.delegation",
+    }];
+    assert_eq!(*refusals, expected);
     assert_eq!(
         refusals.first().expect("one refusal").to_string(),
         "`sources.local.workload_identity.delegation` is declared and security.inbound.mode is not \
@@ -335,7 +335,7 @@ fn a_delegation_on_a_deployment_that_does_not_verify_direct_callers_is_not_fit_t
     );
 
     // A `behind-gateway` deployment verifies a gateway's assertion, not the caller's own token, so
-    // it is refused exactly like one with no inbound block.
+    // it also refuses the gateway admission and the absence of a direct verifier.
     let gateway = Sources::defaults(Environment::Development).with_overlay(format!(
         "security:\n  identity: \"single-user\"\n  single_user_because: \"a test\"\n{GATEWAY_INBOUND}{}",
         source_overlay("impersonation-at-source", DELEGATION)
@@ -344,13 +344,15 @@ fn a_delegation_on_a_deployment_that_does_not_verify_direct_callers_is_not_fit_t
     let SettingsError::NotFitToServe { ref refusals } = *error.reason() else {
         panic!("expected a delegation refusal, got {error:?}");
     };
-    assert_eq!(
-        *refusals,
-        vec![NotFitToServe::DelegationWithoutDirectInbound {
-            alias: SourceName::parse("local").expect("a legal identifier"),
-            key: "workload_identity.delegation",
-        }]
-    );
+    expected.push(NotFitToServe::CallerSourceAdmitsGateway {
+        alias: SourceName::parse("local").expect("a legal identifier"),
+        verifier: sutura_domain::identity::VerifierId::primary(),
+    });
+    expected.push(NotFitToServe::DelegationVerifierCardinality {
+        alias: SourceName::parse("local").expect("a legal identifier"),
+        found: 0,
+    });
+    assert_eq!(*refusals, expected);
 
     // An Oracle source's own `delegation` hops send the same token, so they are refused the same way.
     let oracle = Sources::defaults(Environment::Development).with_overlay(
@@ -811,7 +813,9 @@ fn an_inbound_token_at_pool_acknowledgement_of_nothing_is_refused() {
         "security:\n  identity: \"single-user\"\n  single_user_because: \"a test\"\n{GATEWAY_INBOUND}{}",
         source_overlay("impersonation-at-source", ACCEPTED)
     ));
-    assert_eq!(refused(&gateway), vec![without_effect.clone()], "a behind-gateway deployment");
+    let admission = String::from("caller-run source `local` admits gateway verifier `primary`; admit direct verifiers only");
+    let expected = vec![without_effect.clone(), admission];
+    assert_eq!(refused(&gateway), expected, "a behind-gateway deployment");
     let shared = Sources::defaults(Environment::Development).with_overlay(format!(
         "security:\n  identity: \"single-user\"\n  single_user_because: \"a test\"\n{DIRECT_INBOUND}{}",
         source_overlay(
@@ -864,6 +868,33 @@ fn a_direct_delegation_whose_last_hop_asks_for_the_deployments_own_audience_is_r
     )))
     .expect("a chain whose last hop asks for the pool's audience boots");
     assert!(earlier.refusals().is_empty(), "{:?}", earlier.refusals());
+}
+
+/// A `node` source sends each caller's exchanged token, so an endpoint in the clear is refused.
+#[test]
+fn a_node_source_over_plain_http_is_refused() {
+    let node = "sources:\n  sales:\n    kind: \"node\"\n    endpoint: \"http://node-b.example.com\"\n    \
+                posture: \"impersonation-at-source\"\n    delegation:\n      - token_endpoint: \"https://idp.example.com/token\"\n        \
+                client_id: \"sutura\"\n        client_secret_file: \"/etc/sutura/client-secret\"\n        \
+                audience: \"https://node-b.example.com\"\n";
+    let error = Settings::load(
+        &Sources::defaults(Environment::Development)
+            .with_overlay(format!("security:\n  identity: \"multi-user\"\n{DIRECT_INBOUND}{node}")),
+    )
+    .expect_err("a node endpoint in the clear is refused");
+    let SettingsError::Sources { ref cause } = *error.reason() else {
+        panic!("expected a sources refusal, got {error:?}");
+    };
+    assert!(
+        matches!(
+            *cause,
+            crate::sources::InvalidSourceRegistry::Delegation {
+                cause: crate::sources::placement::InvalidDelegation::PlaintextEndpoint,
+                ..
+            }
+        ),
+        "{cause:?}"
+    );
 }
 
 /// The refusal a last delegation hop earns for asking for this deployment's own audience.

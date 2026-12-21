@@ -46,7 +46,7 @@ step people skip. `just` with no argument lists every task.
 enforce some gates before CI. `pre-commit` runs fmt, clippy, a check of the changed packages, and the structural, text
 and chart gates. `pre-push` runs the secret scan and the supply-chain gate. `commit-msg` checks the conventional-commit
 subject. CI runs every gate again, except the most expensive ones. The fuzzers run only on a release tag, or when
-someone starts them by hand.
+someone starts them by hand; a pull request that touches the fuzzed tree compiles the targets and runs none.
 
 Run `just setup` before your first commit, and again when an environment file changes. A hook that is not installed
 does not fire, and it gives no warning.
@@ -161,19 +161,21 @@ an addition. A harness move and a changed public signature that a test file kept
 land there too. Substitute a mutation run, or scope the gate per commit, and say which in the pull
 request. Read the verdict line, never a step's colour.
 
-**Splitting a test file that hit the 1000-line cap has two answers, and the cheap one comes first.**
+**Splitting a test file that hit the 1000-line cap has two answers.**
 Move the assertions into a new module and declare it `#[cfg(test)] mod <name>;` - that form keeps
 the declaring file at HEAD, so the base tree still has the declaration and the new module is not
-orphaned. A bare `mod <name>;` reverts the declarer instead, and that is the whole difference
-between exit 0 and *the tests this diff added did not run on base*. Only where the split has to land
-beside a real implementation change, add `Cleanup-Split: <path>` as a commit trailer naming the file
+orphaned. A bare `mod <name>;` reverts the declarer instead, and *the tests this diff added did
+not run on base*. The `#[cfg(test)]` form alone does not pass moved assertions. When the range changes
+no implementation file they read as added tests, and the gate fails each one that no `Claim-Cell:`
+declares; beside an implementation change they run on base and end inconclusive (exit 3). To declare the move instead, add `Cleanup-Split: <path>` as a commit trailer naming the file
 you split: the gate then verifies the commit moved test code and changed none - every changed line
 except a blank one is test code in its own image, and the code-line multiset is equal on both
 sides - and answers `nothing to measure`. Only three shapes may be in surplus, and only on the
 added side: a `#[cfg(test)]`, a `mod` declaration that resolves into the same diff, and a
 `super::`-relative `use`. So move the imports the new module needs from `super::`, keep every other
-line byte-identical, and put anything else in a second commit. **The trailer is a claim, not a
-permission**: one added, deleted or reworded line - a comment and an attribute included - and the
+line byte-identical. The trailer is read over the whole range the gate runs on, not per commit, so a
+second commit in the same pull request that changes a counted line breaks the claim: land that change
+in another pull request. **The trailer is a claim, not a permission**: one added, deleted or reworded line - a comment and an attribute included - and the
 gate fails and names it.
 
 **The gate measures the MERGE BASE, it says which commit that was, and on a stack it derives it.**
@@ -291,7 +293,7 @@ just docs-deploy   # one version to gh-pages
 The site is mkdocs-material versioned by [mike](https://github.com/jimporter/mike), built with
 `--strict`, and every command goes through pixi's isolated `docs` environment. `nav` in `mkdocs.yml`
 is explicit rather than derived, so a new page needs an entry. A page that is deliberately not part
-of the site - the implementation plans are the case - is named in `exclude_docs` instead (`/adr/`
+of the site - `docs/crap.md` is the case - is named in `exclude_docs` instead (`/adr/`
 keeps the decision records off the site). A published page does not link an excluded one, and does
 not name a path inside the decision-record directory or cite a decision record by its number.
 **This file is one of those published pages:** `docs/contributing.md` pulls it in with

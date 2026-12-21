@@ -97,6 +97,26 @@ fn rendered_len_agrees_with_render_for_every_variant_without_cloning_text() {
 }
 
 #[test]
+fn rendered_len_counts_a_number_exactly_at_the_edges_of_its_digit_count() {
+    // `Integer` is counted from its digits and `Real` through a counting writer, so each edge of
+    // either is a place the count can be one off: zero has no tens digit, nine and ten straddle a
+    // digit, `i64::MIN` has no positive twin, and a real may print a sign or hundreds of digits.
+    for value in [
+        Value::Integer(0),
+        Value::Integer(9),
+        Value::Integer(10),
+        Value::Integer(-9),
+        Value::Integer(-10),
+        Value::Integer(i64::MIN),
+        Value::Integer(i64::MAX),
+        Value::Real(real(-0.0_f64)),
+        Value::Real(real(1e300_f64)),
+    ] {
+        assert_eq!(value.rendered_len(), value.render().len(), "{value:?}");
+    }
+}
+
+#[test]
 fn a_cell_cannot_hold_a_number_that_is_not_one() {
     // THE BUG THIS EXISTS FOR. `Real` used to be a raw `f64`, so a ratio measure declaring
     // `zero_denominator: fails` answered the string "inf" under its own certified metric name:

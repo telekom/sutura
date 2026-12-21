@@ -38,10 +38,37 @@ pub const SWAGGER_UI_PATH: &str = "/docs";
 #[cfg(feature = "agent")]
 pub const AGENT_MOUNT_PATH: &str = "/mcp";
 
+/// Where the Flight surface is mounted, when it is mounted at all.
+///
+/// **Only compiled when the `flight` feature is on**, and only mounted when the deployment set
+/// `server.flight_surface.enabled: true`. The literal `tonic` generates for
+/// `arrow.flight.protocol.FlightService` - a gRPC service name, not a path this crate chose, so it
+/// cannot be changed without the generated client code disagreeing. `security.inbound.mode` must be
+/// `direct`; anything else is a startup refusal (`FlightSurfaceWithoutDirectInbound`), not a silent
+/// skip. Not versioned under `API_V1_PREFIX`: Flight is a gRPC service, not a path this crate's own
+/// REST versioning scheme reaches.
+#[cfg(feature = "flight")]
+pub const FLIGHT_MOUNT_PATH: &str = "/arrow.flight.protocol.FlightService";
+
+/// Where the worker surface is mounted, when it is mounted at all.
+///
+/// **Only compiled when the `worker` feature is on.** The gRPC service name the query engine's
+/// worker client dials, so, like [`FLIGHT_MOUNT_PATH`], not a path this crate chose.
+#[cfg(feature = "worker")]
+pub const WORKER_MOUNT_PATH: &str = "/worker.WorkerService";
+
 /// The mount point of each group inside a version.
 pub mod base_paths {
     /// What this catalog defines.
     pub const CATALOG: &str = "/catalog";
+    /// Searches catalog models.
+    pub const CATALOG_SEARCH: &str = "/catalog/search";
+    /// How much of the last catalog load or refresh was dropped, by reason -
+    /// `github.com/telekom/sutura#2138` part d.
+    pub const CATALOG_STATUS: &str = "/catalog/status";
+    /// The same drop, per element - URN, platform, element path, reason - behind its own scope,
+    /// `sutura_app::Capability::DescribeCatalogStatusDetail` - `github.com/telekom/sutura#2138` part d.
+    pub const CATALOG_STATUS_DETAIL: &str = "/catalog/status/detail";
     /// Asking one certified question.
     pub const QUERY: &str = "/query";
     /// Running one raw SQL statement - `docs/adr/0013`'s tool, off by default.
@@ -63,6 +90,8 @@ mod tests {
             OPENAPI_JSON_PATH,
             SWAGGER_UI_PATH,
             base_paths::CATALOG,
+            base_paths::CATALOG_STATUS,
+            base_paths::CATALOG_STATUS_DETAIL,
             base_paths::QUERY,
             base_paths::RUN_SQL,
         ] {

@@ -129,6 +129,9 @@ impl ColumnMetadata {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Table {
+    /// The exact upstream identity used to bind native search hits to this loaded table.
+    #[serde(default)]
+    fully_qualified_name: Option<String>,
     /// The service/database the table lives on, answered by the deployment's `sources` mapping.
     service: String,
     /// The table (and model) name.
@@ -147,6 +150,10 @@ pub struct Table {
 }
 
 impl Table {
+    /// The upstream identity when a live reader supplied one.
+    pub fn fully_qualified_name(&self) -> Option<&str> {
+        self.fully_qualified_name.as_deref()
+    }
     /// The service this table lives on.
     pub fn service(&self) -> &str {
         &self.service

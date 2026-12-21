@@ -1,4 +1,18 @@
 ---
+# Source: sutura/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: test-release
+  labels:
+    app.kubernetes.io/name: sutura
+    helm.sh/chart: sutura-0.1.0
+    app.kubernetes.io/instance: test-release
+    app.kubernetes.io/version: "latest"
+    app.kubernetes.io/managed-by: Helm
+automountServiceAccountToken: false
+
+---
 # Source: sutura/templates/configmap.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -74,11 +88,14 @@ spec:
       labels:
         app.kubernetes.io/name: sutura
         app.kubernetes.io/instance: test-release
+      annotations:
+        checksum/config: d43920c110d4e65c11bd031c628f511e4b50734e867e9da75932505cc8420b44
     spec:
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
+      serviceAccountName: test-release
       containers:
         - name: sutura
           image: "ghcr.io/telekom/sutura:latest-musl"

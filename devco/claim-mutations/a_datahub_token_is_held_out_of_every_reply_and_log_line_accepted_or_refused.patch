@@ -2,7 +2,7 @@ diff --git a/crates/sutura-catalog-datahub/src/http.rs b/crates/sutura-catalog-d
 index fbb2c4d75..82b982cd3 100644
 --- a/crates/sutura-catalog-datahub/src/http.rs
 +++ b/crates/sutura-catalog-datahub/src/http.rs
-@@ -290,7 +290,9 @@ impl HttpAspectReader {
+@@ -375,7 +375,9 @@ impl HttpAspectReader {
                    once-only exposure at a boundary"
      )]
      fn bearer(&self) -> String {

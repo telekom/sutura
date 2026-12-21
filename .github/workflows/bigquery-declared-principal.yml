@@ -17,8 +17,8 @@
 #
 # **WHAT THIS NEEDS, corrected once the mechanism was reversed.** A round of this file said the ADBC
 # transport performs no exchange and that the pool was "not in the picture" - true of the principal
-# switch this branch used to ship, and false now. The transport federates the asking subject's own
-# assertion against the pool the source declares (`docs/adr/0018`, sixth amendment), so this job
+# switch this branch used to ship, and false now. The transport exchanges the asking subject's own
+# assertion at the pool the source declares (`docs/adr/20261102095553-bigquery-pool-exchange-in-process.md`), so this job
 # needs what the withdrawn exchange leg needed: the pool's audience, and one assertion per principal
 # minted from that principal's own key. The deployment's own credential is still placed, because the
 # CONTROL leg reads it - a shared leg runs on application default credentials, which is mandatory
@@ -34,7 +34,7 @@
 name: bigquery-declared-principal
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -50,6 +50,9 @@ jobs:
     # `workflow_dispatch` from a fork cannot reach a push-protected environment either - naming it
     # here is the mechanism, not decoration.
     environment: bq-test
+    # The two tables below are environment-provisioned with table-level grants for caller A and
+    # caller B. Keep this leg serialized until that fixture provisioning also derives those grants
+    # from a run-specific suffix; the conformance and DataHub legs use per-run table names.
     concurrency:
       group: bigquery-declared-principal-${{ vars.SUTURA_BQ_DATASET }}
       cancel-in-progress: false
@@ -59,12 +62,20 @@ jobs:
           persist-credentials: false
 
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           extra_nix_config: |
             fallback = true
             extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
             extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+
+      - name: Check the fixture resource declarations
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/infra-bin"
+          printf '#!/usr/bin/env bash\nexec nix run .#pixi -- "$@"\n' > "$RUNNER_TEMP/infra-bin/pixi"
+          chmod +x "$RUNNER_TEMP/infra-bin/pixi"
+          PATH="$RUNNER_TEMP/infra-bin:$PATH" nix run .#just -- infra-test
 
       # THE DEPLOYMENT'S OWN IDENTITY, which is what the CONTROL leg reads back - the shared
       # posture runs on application default credentials and impersonates nothing. The
@@ -111,6 +122,20 @@ jobs:
           printf '::add-mask::%s\n' "$SUTURA_BQ_DATASET"
           printf 'SUTURA_BQ_PROJECT=%s\n' "$project" >> "$GITHUB_ENV"
           echo "two resource names masked for the rest of this job"
+
+      # Register the project mask before a step header can print project-qualified table vars.
+      - name: Mask the split fixture names
+        env:
+          SUTURA_BQ_SPLIT_TABLE: ${{ vars.SUTURA_BQ_SPLIT_TABLE }}
+          SUTURA_BQ_A_ONLY_TABLE: ${{ vars.SUTURA_BQ_A_ONLY_TABLE }}
+        run: |
+          set -eu
+          for name in SUTURA_BQ_SPLIT_TABLE SUTURA_BQ_A_ONLY_TABLE; do
+            value="${!name}"
+            test -n "$value" || { echo "the bq-test environment defines no $name" >&2; exit 1; }
+            printf '::add-mask::%s\n' "$value"
+          done
+          echo "four resource names masked for the rest of this job"
 
       # The driver, built for this runner's own triple. It is a REAL artefact of this repository -
       # the same derivation `checks.adbc-driver-bigquery` realises - rather than a CDN download, so
@@ -176,6 +201,10 @@ jobs:
       # asserts the two answers differ from each other and from the deployment's own. The first
       # `assert_ne!` refuses a MISCONFIGURED venue (one assertion presented twice).
       #
+      # `declared_principal::split` reads a split leg's streams with caller A's forwarded token.
+      # Its two tables are named by `SUTURA_BQ_SPLIT_TABLE` and `SUTURA_BQ_A_ONLY_TABLE`, passed
+      # below from the fixture environment. `--no-fail-fast` records every cell's outcome.
+      #
       # With `--no-capture`, a refusal renders the driver's own error text. A missing pool provider
       # can refuse the assertion at STS; a missing BigQuery grant can refuse jobs or reads after it.
       # Read the error to distinguish a venue misconfiguration from an adapter defect.
@@ -184,13 +213,15 @@ jobs:
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/bq-ci-key.json
           SUTURA_BQ_DATASET: ${{ vars.SUTURA_BQ_DATASET }}
+          SUTURA_BQ_SPLIT_TABLE: ${{ vars.SUTURA_BQ_SPLIT_TABLE }}
+          SUTURA_BQ_A_ONLY_TABLE: ${{ vars.SUTURA_BQ_A_ONLY_TABLE }}
           SUTURA_BQ_AUDIENCE: ${{ secrets.SUTURA_BQ_WORKLOAD_AUDIENCE }}
           SUTURA_BQ_ASSERTION_A_FILE: ${{ runner.temp }}/assertion-a.txt
           SUTURA_BQ_ASSERTION_B_FILE: ${{ runner.temp }}/assertion-b.txt
           SUTURA_BQ_INBOUND_A_FILE: ${{ runner.temp }}/inbound-a.txt
           SUTURA_BQ_INBOUND_B_FILE: ${{ runner.temp }}/inbound-b.txt
         run: |
-          set -eu
+          set -euo pipefail
           if [ -z "${SUTURA_BQ_PROJECT:-}" ]; then
             echo "the bq-test environment defines no SUTURA_BQ_PROJECT - the leg needs the project the principals live in" >&2
             exit 1
@@ -205,17 +236,35 @@ jobs:
               exit 1
             fi
           done
-          # The assertions reach the leg as VALUES rather than paths, because the credential source
-          # this transport builds is a loopback URL and the assertion never touches a file on the
-          # far side either. Read here, in one step, from files this job placed and removes.
+          # The assertions reach the leg as VALUES rather than paths, because the transport posts
+          # each one to Google's token service from memory and never writes it to a file. Read
+          # here, in one step, from files this job placed and removes.
+          # The job log of this environment is not readable, so the output is also kept in a raw file
+          # that `nix/bigquery-leg-digest.py` reduces to outcome, panic, assertion and `observed,`
+          # lines, redacted, for the artifact below. The cell's own exit code is what the step returns.
+          umask 077
+          status=0
           SUTURA_BQ_ASSERTION_A="$(cat "$SUTURA_BQ_ASSERTION_A_FILE")" \
           SUTURA_BQ_ASSERTION_B="$(cat "$SUTURA_BQ_ASSERTION_B_FILE")" \
           SUTURA_BQ_INBOUND_A="$(cat "$SUTURA_BQ_INBOUND_A_FILE")" \
           SUTURA_BQ_INBOUND_B="$(cat "$SUTURA_BQ_INBOUND_B_FILE")" \
-            nix run .#bigquery-declared-principal -- --no-capture
+            nix run .#bigquery-declared-principal -- --no-capture --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/leg-raw.log" || status=$?
+          python3 -I nix/bigquery-leg-digest.py "$RUNNER_TEMP/leg-raw.log" "$RUNNER_TEMP/leg-digest.txt" \
+            || echo "the digest could not be written" >&2
+          exit "$status"
+
+      - name: Upload the redacted digest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bigquery-declared-principal-digest
+          path: ${{ runner.temp }}/leg-digest.txt
+          if-no-files-found: warn
+          retention-days: 3
 
       - name: Remove the credentials
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/bq-ci-key.json" "$RUNNER_TEMP/principal-a-key.json" "$RUNNER_TEMP/principal-b-key.json"
           rm -f "$RUNNER_TEMP/assertion-a.txt" "$RUNNER_TEMP/assertion-b.txt" "$RUNNER_TEMP/inbound-a.txt" "$RUNNER_TEMP/inbound-b.txt"
+          rm -f "$RUNNER_TEMP/leg-raw.log" "$RUNNER_TEMP/leg-digest.txt"

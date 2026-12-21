@@ -69,44 +69,43 @@ impl Warehouse for DataFusionWarehouse {
         presented: &Presented,
         deadline: Deadline,
     ) -> Result<ResultBatches, Self::Error> {
-        // What this leg runs as, matched exhaustively before anything is executed. There is exactly
-        // one shape this adapter can honour, and the other two are a wiring defect rather than a
-        // question anybody may retry - see `DataFusionError::NoPlaceForASubject`.
-        match *presented {
-            Presented::SharedServiceUser { .. } => {}
-            Presented::SubjectToken { .. } | Presented::SubjectPrincipal { .. } | Presented::SubjectSignIn { .. } => {
-                return Err(DataFusionError::NoPlaceForASubject {
-                    at: String::from(self.source.as_str()),
-                    presented: presented.as_str(),
-                });
-            }
-        }
-        // And the second check, which is a different one: does the leg AGREE with the posture this
-        // adapter was handed? The match above compares what arrived against what this code can carry
-        // and reads `self.posture` not at all - so a shared leg carrying another source's
-        // acknowledgement got past it. The capability check runs first deliberately: it is the one
-        // whose message names what a broker did wrong, and after it the only shape left is the shared
-        // one, so this call reduces to comparing the two witnesses.
-        presented
-            .agrees_with(&self.posture, &self.source)
-            .map_err(|cause| DataFusionError::PresentedDisagreesWithPosture { cause })?;
+        self.deliverable(presented)?;
         let budget = deadline.budget().duration();
         let Some(remaining) = deadline.remaining_at(std::time::Instant::now()) else {
             return Err(DataFusionError::DeadlineExceeded { budget });
         };
-        // **Both shapes, one path, and the match stays exhaustive.** It would read more simply as a
+        // **Every shape, one path, and the match stays exhaustive.** It would read more simply as a
         // single call now that `rows` takes the `Executable` - and that is exactly what it must not
-        // be: `Executable` is the port's whole vocabulary, and the arm is what makes a third plan
+        // be: `Executable` is the port's whole vocabulary, and the arm is what makes a new plan
         // shape a compile error in this adapter rather than something it silently ran as one of
-        // these two.
+        // these.
         let rows = match executable {
-            Executable::Query(_) | Executable::Leg(_) => self.rows(executable),
+            Executable::Query(_) | Executable::Leg(_) | Executable::Stacked(_) => self.rows(executable),
         };
         // Built INSIDE this `async move`, not handed to `block_on` directly: a `Sleep` registers on
         // CONSTRUCTION, before `block_on`'s own argument is even evaluated - measured as a panic.
         self.runtime()?
             .block_on(async move { tokio::time::timeout(remaining, rows).await })
             .map_err(|_elapsed| DataFusionError::DeadlineExceeded { budget })?
+    }
+
+    fn accepts_planned_statements(&self) -> bool {
+        cfg!(feature = "sql")
+    }
+
+    #[cfg(feature = "sql")]
+    fn execute_planned_statement(
+        &self,
+        statement: &sutura_domain::raw::RawStatement,
+        _tables: &std::collections::BTreeSet<sutura_domain::model::QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> sutura_domain::warehouse::RawExecution<Self::Error> {
+        Some(crate::statement::run(self, statement, presented, deadline))
+    }
+
+    fn type_dialect(&self) -> Option<sutura_domain::warehouse::schema::TypeDialect> {
+        Some(sutura_domain::warehouse::schema::TypeDialect::DataFusion)
     }
 
     /// Re-runs an anchor's plan, under this process's own identity.
@@ -167,7 +166,7 @@ impl Warehouse for DataFusionWarehouse {
     /// outage. Leaving the default would reach that caller as a `503` inviting a retry that spends
     /// the same budget in the same place.
     ///
-    /// Every other [`UnannouncedBatch`](sutura_domain::warehouse::UnannouncedBatch) is `false`,
+    /// Every other [`UnannouncedBatch`] is `false`,
     /// exhaustively and by NAME, for the reason the `BigQuery` transport's twin gives: a mislabelled
     /// or mis-width batch is the engine disagreeing with its own announced schema, which no narrower
     /// question fixes. `OverBound` is unreachable here - `collected` passes `usize::MAX` - and is
@@ -178,12 +177,16 @@ impl Warehouse for DataFusionWarehouse {
     /// operators were refused is told resources were exhausted; one whose result was refused is
     /// told the result was too large. The two are different numbers' worth of the same bytes.
     fn result_did_not_fit(&self, error: &Self::Error) -> bool {
+        self.result_limit(error).is_some()
+    }
+
+    fn result_limit(&self, error: &Self::Error) -> Option<sutura_domain::warehouse::ResultLimit> {
         let DataFusionError::Unannounced { ref cause } = *error else {
-            return false;
+            return None;
         };
         match *cause {
-            UnannouncedBatch::OverBudget { .. } => true,
-            UnannouncedBatch::OverBound { .. } | UnannouncedBatch::Width { .. } | UnannouncedBatch::Mislabelled { .. } => false,
+            UnannouncedBatch::OverBudget { .. } => cause.result_limit(),
+            UnannouncedBatch::OverBound { .. } | UnannouncedBatch::Width { .. } | UnannouncedBatch::Mislabelled { .. } => None,
         }
     }
 }

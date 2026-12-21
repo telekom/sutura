@@ -6,7 +6,7 @@ description: The reasoning underneath this workspace's types - untrusted input, 
 # Secure by design
 
 **Nothing here is an invariant, and none of it may be cited as one.** Where a rule has a mechanism,
-that mechanism is a row in `../invariants/SKILL.md` and is named rather than restated. Everything
+that mechanism is a row in a topic file routed from `../invariants/SKILL.md` and is named rather than restated. Everything
 else is **advisory - review catches it or nothing does.**
 
 `AGENTS.md` names the four sources this repo adopts as policy. For the *mechanics* - the
@@ -81,8 +81,8 @@ boundary.
   normalisation.
 - **Fail closed on the query path, and state which way each default points.** A refusal the caller
   can see beats a degraded answer it cannot. The deliberate opposite is the tooling - see
-  `../gates/SKILL.md`. **Neither direction is a default: what a wrong answer costs decides it, per
-  mechanism, written down where the mechanism is.**
+  `.agents/skills/sutura/gates/owners-hooks-and-fuzz.md`. **Neither direction is a default: what a
+  wrong answer costs decides it, per mechanism, written down where the mechanism is.**
 - **Nothing sensitive in an error.** The typed fields are read by machines and the `Display` by
   humans; neither is a place for a credential, a row, or a path.
 - **State the limit next to the claim.** The strongest habit here and the easiest to lose. A control

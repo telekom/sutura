@@ -22,7 +22,7 @@
 # `rust-mcp` is gone from the list below so that a drift back to it FAILS rather than lands: a
 # workflow change sets `run_all` in `cargo xtask classify` (`.github/**` is a run-all pattern),
 # `run_all` runs `ci.yml`'s workflow static analysis step, and that step's `nix/lint-workflows.sh`
-# runs `actionlint` against this file - inside `ci`, the one required context. The refusal is
+# runs `actionlint` against this file - inside `ci`, a required context. The refusal is
 # `label "rust-mcp" is unknown. available labels are ...`.
 #
 # `rust-mcp-16core` IS in use, and now carries two kinds of job on two different arguments. #614

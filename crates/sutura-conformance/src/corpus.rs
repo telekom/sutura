@@ -247,6 +247,18 @@ pub fn presented() -> Presented {
     Presented::SharedServiceUser { declared: declared() }
 }
 
+/// The result byte budget every pack opens an adapter with: a gibibyte.
+///
+/// A COPY of the configured working-set ceiling's default. Nothing compares the two - this crate may
+/// not depend on the settings crate - and `sutura-config` pins its own default to a gibibyte, so a
+/// changed default leaves this one behind.
+#[must_use]
+pub const fn result_budget() -> sutura_domain::warehouse::ResultBudget {
+    sutura_domain::warehouse::ResultBudget::of_bytes(
+        core::num::NonZeroUsize::new(1024 * 1024 * 1024).expect("a gibibyte is positive"),
+    )
+}
+
 /// The port's deadline every pack executes under.
 ///
 /// A generous budget, opened now: these packs assert content and refusal shapes, not timing, so the
@@ -453,7 +465,10 @@ pub fn leg_case_at(at: Option<&TableQualifier>) -> LegCase {
         name: "total-by-region-and-day-as-a-leg",
         leg: LegPlan::Fact {
             source: source(),
-            metric: metric("amount_total"),
+            metric: sutura_domain::pinned::MetricDigest::new(
+                metric("amount_total"),
+                sutura_domain::definitions::DefinitionDigest::parse("a".repeat(64)).expect("a digest"),
+            ),
             tables: StatementTables::only(located(at)),
             bucket: bucket(),
             keys: vec![region_key()],
@@ -488,7 +503,10 @@ pub fn truncated_link_leg_case() -> LegCase {
 pub fn truncated_link_leg_case_at(at: Option<&TableQualifier>) -> LegCase {
     let leg = LegPlan::Fact {
         source: source(),
-        metric: metric("amount_total"),
+        metric: sutura_domain::pinned::MetricDigest::new(
+            metric("amount_total"),
+            sutura_domain::definitions::DefinitionDigest::parse("a".repeat(64)).expect("a digest"),
+        ),
         tables: StatementTables::only(located(at)),
         bucket: PlanBucket::new(ResultLabel::bucket(), Grain::Month, column("day")),
         keys: vec![PlanKey::truncated(

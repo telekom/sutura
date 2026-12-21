@@ -1,11 +1,10 @@
 # Publish on a tag: every shipped binary at four triples, and a container image for each. Both
 # kinds, because a binary is what you drop on a host and an image is what a platform schedules.
 #
-# ONE SHIPPED BINARY, `sutura` - four tarballs and four images. It answers certified questions
-# over HTTP too, as `sutura serve`: `github.com/telekom/sutura#111` shipped that surface as a
-# second binary, `sutura-serve`, and `github.com/telekom/sutura#685` step 2 folded it back into
-# this one. Before #111 every published artefact was the tool alone, so nothing a release
-# published could serve a question at all.
+# TWO SHIPPED BINARIES, four tarballs and four images each. `sutura` is the command-line tool
+# and, as `sutura serve`, answers certified questions over HTTP. `sutura-operator` sizes the
+# worker pool a federated JOIN runs on, and the chart's operator image is this release's
+# (`docs/adr/20261030193029-operator-sizes-the-worker-pool.md`, Decision 15).
 #
 # `nix/shipped.nix` is the list, and `cargo xtask check-shipped-binaries` is what makes `BINARIES`
 # below agree with it - on a pull request, before anything is tagged. NOT the arrival check in
@@ -18,8 +17,9 @@
 # at all - and the reason the allocator is replaced, since musl's own serialises every thread on
 # one lock (see `crates/sutura-cli/src/main.rs`).
 #
-# FOUR JOBS: `gates` once, `demo` and `build` (a matrix over the four targets) in parallel off
-# `gates`, `publish` last. This was a single job, on the argument that nothing then has to be
+# `tag-on-main` checks the tag before anything else starts. `gates`, the target builds and QA planning
+# then run side by side, the live jobs and reusable QA wait for the plan, and publication requires all
+# results, `gates` included. This was a single job, so nothing had to be
 # handed between jobs. The handover is real work - two more actions and four artifacts - and it
 # buys two things.
 #
@@ -29,7 +29,7 @@
 # matrix buys latency and pays for it in CPU. For a release, where the thing waiting is a
 # person, that is the right trade - but it is a trade, not a free win.
 #
-# A token boundary, second, and that one is free. `gates`, `demo` and `build` hold nothing beyond
+# A token boundary, second, and that one is free. `gates`, `qa` and `build` hold nothing beyond
 # `contents: read`. `publish` is the only job that can write a release or push to GHCR, and it
 # compiles nothing: it loads image tarballs, pushes bytes, and renders text. It never executes
 # anything the build jobs produced, and it is the one job with no build cache attached.
@@ -81,24 +81,19 @@ env:
   # this literal produced, so it catches a target lost in the artifact round-trip and cannot catch a
   # binary this literal never mentioned.
   #
-  # `sutura` alone since `github.com/telekom/sutura#685` step 2 - it is what an unqualified
-  # `docker pull` and an unqualified download mean here, and it is the first row of every table
-  # in the notes.
-  BINARIES: sutura
+  # `sutura` FIRST: it is what an unqualified `docker pull` and an unqualified download mean
+  # here, and it is the first row of every table in the notes.
+  BINARIES: sutura sutura-operator
 
 jobs:
-  # A release must not ship what the gates never saw, and they run ONCE rather than per target:
-  # they judge the source tree, which is the same tree for all four triples. Running them
-  # inside the matrix would report the same verdict four times and pay for it four times.
-  #
-  # These reuse one cargoArtifacts, which is why the whole set is cheaper than it reads.
-  #
-  # Re-run here on the TAG rather than trusted from main, deliberately. Tag `v0.1.0` points at
-  # a commit no branch contains, so CI never validated that tree at all: "main was green"
-  # would have shipped something nothing had ever checked.
-  gates:
-    runs-on: rust-mcp-32core
-    timeout-minutes: 60
+  # The tag names a commit on main. The jobs that exist today wait for this one and for nothing
+  # slower: the live QA jobs hold the BigQuery credential, so a tag on a commit nobody merged must
+  # stop before they start. `queue_validated` pins that for the jobs it names; nothing refuses a NEW
+  # job that does not need `tag-on-main`. `gates` is what `publish` requires for the rest; `build`
+  # and `qa-plan` read nothing it produces and run beside it.
+  tag-on-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -119,11 +114,32 @@ jobs:
             exit 1
           }
 
+  # A release must not ship what the gates never saw, and they run ONCE rather than per target:
+  # they judge the source tree, which is the same tree for all four triples. Running them
+  # inside the matrix would report the same verdict four times and pay for it four times.
+  #
+  # These reuse one cargoArtifacts, which is why the whole set is cheaper than it reads.
+  #
+  # Re-run here on the TAG rather than trusted from main, deliberately. Tag `v0.1.0` points at
+  # a commit no branch contains, so CI never validated that tree at all: "main was green"
+  # would have shipped something nothing had ever checked.
+  gates:
+    needs: [tag-on-main]
+    runs-on: rust-mcp-32core
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       # Before nix installs: /nix/store is what fills. See
       # `.github/actions/reclaim-disk` for why this is local and why it cannot
       # affect the Nix cache.
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           # The flag that makes nix honour settings from flake.nix itself is deliberately
           # absent: with it, a pull request could add a substituter and a trusted key and have
@@ -173,15 +189,20 @@ jobs:
       # `zizmor:` and sits on the flagged line itself.
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # zizmor: ignore[cache-poisoning] v15 - not reachable, see above
 
+      - name: Fast release checks
+        run: |
+          set -eu
+          nix build .#checks.x86_64-linux.fmt -L
+          bash nix/format-text.sh check
+          bash nix/lint-workflows.sh
+          nix run .#classify
+          nix build .#checks.x86_64-linux.hygiene -L
+          nix build .#checks.x86_64-linux.clippy -L
+
       - name: Gates
         run: |
           set -eu
-          nix build .#checks.x86_64-linux.hygiene -L
-          nix build .#checks.x86_64-linux.fmt -L
-          nix build .#checks.x86_64-linux.clippy -L
           nix run .#deny
-          nix build .#checks.x86_64-linux.nextest -L
-          nix build .#checks.x86_64-linux.doctest -L
           nix build .#checks.x86_64-linux.one-binary -L
           # And which FEATURES the artefacts this release publishes carry, read out of their own
           # embedded dependency list. `nix/shipped.nix` decides it; this is what asserts it.
@@ -249,21 +270,30 @@ jobs:
   # runs on a host whose glibc is older than the builder's, and in an image that carries no
   # libc at all.
   #
-  # THE DEMO'S CONTAINER TIER, REQUIRED HERE. `ci.yml` calls the same file, `.github/workflows/
-  # demo-container.yml`, advisory - a red demo never blocks unrelated work there. It is `publish`'s
-  # own `needs:` below that makes this the release boundary: a tag whose assembled demo image
-  # cannot answer or refuse does not ship. See that file's header for what the job proves, what it
-  # does not (docker, not hermetic; no paid model), and the limit next to both claims.
-  demo:
-    needs: [gates]
-    # No `permissions:` block: a caller cannot grant a called workflow more than it holds, so
-    # omitting it leaves this workflow's own `contents: read`.
-    uses: $/.github/workflows/demo-container.yml
+  # The release exercises every integration against the tag after the main ancestry check.
+  # `gates` above runs the fast checks (fmt, text format, workflow lint, hygiene, clippy) beside
+  # this job, and `publish` requires it, so `fast-checked: true` stops qa.yml's `plan` job from
+  # repeating them. Secrets is not one of the five: qa.yml always runs it, regardless of this flag,
+  # so it still runs here even though `gates`' "Fast release checks" step never included it.
+  qa-plan:
+    needs: [tag-on-main]
+    uses: $/.github/workflows/qa.yml
+    with:
+      plan-only: true
+      fast-checked: true
+      run-all-checks: true
+
+  qa:
+    needs: [qa-plan]
+    uses: $/.github/workflows/qa.yml
+    with:
+      run-all-checks: true
+      suite-plan: ${{ needs.qa-plan.outputs.suite-plan }}
 
   # NO write permissions, which is the point of having this job separate at all. Everything
   # that compiles happens here, under a token that can read the repository and nothing else.
   build:
-    needs: [gates]
+    needs: [tag-on-main]
     runs-on: rust-mcp-32core
     timeout-minutes: 90
     permissions:
@@ -295,7 +325,7 @@ jobs:
       # `.github/actions/reclaim-disk` for why this is local and why it cannot
       # affect the Nix cache.
       - uses: $/.github/actions/reclaim-disk
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           # As in `gates`: settings that matter are written here, not read out of flake.nix.
           # AND THE STORES THIS REPOSITORY PUBLISHES, which is why the pair below is here rather
@@ -310,8 +340,8 @@ jobs:
             extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
             extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
 
-      # The same cache as `gates`, for the reason spelled out there. Within one run this also
-      # picks up what `gates` just built, since both jobs read and write the same ref's scope.
+      # The same cache as `gates`, for the reason spelled out there. Within one run this can also
+      # pick up what `gates` has already built, since both jobs read and write the same ref's scope.
       # Same inline suppression as there, for the same reason.
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # zizmor: ignore[cache-poisoning] v15 - not reachable, see above
 
@@ -332,7 +362,7 @@ jobs:
       # empty artifact would surface as a failure in `publish`, far from its cause.
       #
       # `retention-days: 7`: long enough that re-running only a failed `publish` days later
-      # still finds its inputs, short enough that four images per release do not accumulate.
+      # still finds its inputs, short enough that a release's images do not accumulate.
       - name: Hand the artifacts to publish
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -352,7 +382,7 @@ jobs:
   # not redundant: `startsWith(github.ref, 'refs/tags/v')` accepts `v-nonsense`, and only a
   # `vN.N.N` tag may move `:latest`, which is what consumers pull.
   publish:
-    needs: [build, gates, demo]
+    needs: [build, gates, qa-plan, qa, bigquery-conformance, e2e-datahub-adbc]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: rust-mcp-32core
     timeout-minutes: 60
@@ -379,7 +409,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
         with:
           # As in `gates`: settings that matter are written here, not read out of flake.nix.
           # AND THE STORES THIS REPOSITORY PUBLISHES, which is why the pair below is here rather
@@ -434,8 +464,8 @@ jobs:
       # the same omission class #111 was. `cargo xtask check-shipped-binaries` is the rule for
       # that, and it runs on a pull request rather than at tag time.
       # The driver check against the artefacts this release publishes - the release-only half of
-      # `ci.yml`'s `bigquery-driver-check`, which runs on the `ci` profile per pull request (see
-      # `nix/bigquery-driver-check.sh` for what that leaves out: LTO and stripping).
+      # the `bigquery-driver` QA suite, which exercises the `ci` profile. This checks the
+      # release profile with LTO and stripping.
       - name: The published binaries carry a working ADBC BigQuery driver
         env:
           SUTURA_DRIVER_CHECK_PROFILE: release
@@ -475,6 +505,17 @@ jobs:
                 fi
               done
             done
+            key="sql-${target}"
+            files="images/sutura-oci-${key}.tar.gz dist/sutura-oci-${key}.cdx.json dist/sutura-oci-${key}.spdx.json"
+            case "$target" in
+              *-musl) files="${files} dist/sutura-oci-${key}.tar.gz dist/sutura-oci-${key}.tar.gz.sha256" ;;
+            esac
+            for f in $files; do
+              if [ ! -s "$f" ]; then
+                echo "::error::${key}: ${f} is missing or empty"
+                missing=1
+              fi
+            done
           done
           [ "$missing" -eq 0 ] || exit 1
           # And nothing EXTRA, which catches the drift in the other direction: a target added
@@ -499,7 +540,7 @@ jobs:
           done
           ls -l dist/sutura-attribution.md
 
-      # Leaves, the two manifest lists and `dist/image-digests.txt`, in the composite action
+      # Leaves, the manifest lists and `dist/image-digests.txt`, in the composite action
       # `release-performance.yml` calls too - see its header for the tags and why each is so.
       - name: Push the images
         uses: $/.github/actions/push-images
@@ -526,7 +567,7 @@ jobs:
 
       # Everything published so far becomes verifiable here: a Sigstore signature per release
       # asset and per image reference, each leaf image's CycloneDX SBOM attached as a cosign
-      # attestation, and SLSA provenance for the assets and for the two manifest lists.
+      # attestation, and SLSA provenance for the assets and for every manifest list.
       #
       # A LOCAL composite action rather than steps in this file, and the reason is in the action's
       # own header at length. Short version: this file is hand-written configuration under the
@@ -564,7 +605,7 @@ jobs:
       # config, so the file and the release body cannot disagree.
       #
       # The second part is the artifacts. They were always attached and never mentioned, so a
-      # reader got a list of pull requests and no way to tell which of the four tarballs to take
+      # reader got a list of pull requests and no way to tell which of the tarballs to take
       # or what to pull. Everything in it is read back off the files themselves - sizes from
       # the assets, linkage from `file`, digests from image-digests.txt - so the notes cannot
       # describe a build that did not happen.
@@ -591,7 +632,7 @@ jobs:
           # the reader's first impression of the release; it should not be a race result.
           #
           # BINARY OUTERMOST, so the table groups by what a reader is choosing between - the tool
-          # or the server - and only then by triple.
+          # or the operator - and only then by triple.
           : > binary-facts.txt
           for bin in $BINARIES; do
             for target in $TARGETS; do
@@ -610,7 +651,7 @@ jobs:
           # `--strip header` drops the "# Changelog / do not edit" preamble, which belongs to
           # the file and means nothing in one release's body.
           #
-          # A render failure must not fail the release. Four images are on ghcr.io by the time
+          # A render failure must not fail the release. Every image is on ghcr.io by the time
           # this runs; aborting would leave them published with nothing naming them. So it
           # degrades to a pointer at the history, loudly, and the artifact section below is
           # still written - that is the half a reader operationally needs.
@@ -634,11 +675,10 @@ jobs:
             echo
             echo "### Binaries"
             echo
-            # A BINARY COLUMN, kept even with one row today: `sutura` is both the command-line
-            # tool and, as `sutura serve`, what answers certified questions over HTTP. Read off
-            # the facts file rather than derived, so the table cannot describe an artefact the
-            # build did not produce, and a second shipped binary is a second row rather than a
-            # rewrite of this loop.
+            # A BINARY COLUMN: `sutura` rows first, then `sutura-operator`. Read off the facts
+            # file rather than derived, so the table cannot describe an artefact the build did
+            # not produce, and a further shipped binary is more rows rather than a rewrite of
+            # this loop.
             echo "| Binary | Target | Asset | Size | Linking |"
             echo "| --- | --- | --- | --- | --- |"
             while IFS='|' read -r bin target linkage; do
@@ -655,7 +695,7 @@ jobs:
               echo
               # ONE ROW PER BINARY PER LIBC. Every published image lives in ONE repository and
               # is told apart by its TAG: the command-line tool keeps the unsuffixed tags it has
-              # always had, and the server carries `-serve`. Which one you get is something you
+              # always had, and the operator carries `-operator`. Which one you get is something you
               # have to type, which is the point.
               echo "| Image | Variant | Tag | Platforms |"
               echo "| --- | --- | --- | --- |"
@@ -671,8 +711,8 @@ jobs:
                 printf "| %s | \`docker pull %s\` |\n" "$name" "$ref"
               done
               echo
-              # The leaf key IS the tag suffix - `<triple>` for the tool, `serve-<triple>` for
-              # the server - so one column carries both and nothing here has to re-derive it.
+              # The leaf key IS the tag suffix - `<triple>` for the tool, `operator-<triple>` for
+              # the operator - so one column carries both and nothing here has to re-derive it.
               echo "| Leaf | Tag | Pull by digest |"
               echo "| --- | --- | --- |"
               grep '^leaf ' dist/image-digests.txt | while read -r _ key ref; do
@@ -714,7 +754,7 @@ jobs:
             echo
             echo "| Image | CycloneDX | SPDX |"
             echo "| --- | --- | --- |"
-            for bin in $BINARIES; do
+            for bin in $BINARIES sutura-sql; do
               for target in $TARGETS; do
                 if [ "$bin" = sutura ]; then key="$target"; else key="${bin#sutura-}-${target}"; fi
                 cdx="sutura-oci-${key}.cdx.json"
@@ -749,7 +789,7 @@ jobs:
             echo "| --- | --- | --- | --- |"
             echo "| binaries, image tarballs, SBOMs, the two licence documents, \`image-digests.txt\` | \`<asset>.sigstore.json\`, attached | yes | n/a |"
             echo "| the \`.sha256\` sidecars | no: the bundle above already commits to the digest | yes | n/a |"
-            echo "| images, four leaves and two manifest lists | n/a | the two manifest lists | \`cosign\`, all six references |"
+            echo "| images, twelve leaves and six manifest lists | n/a | the six manifest lists | \`cosign\`, all eighteen references |"
             echo "| each leaf image's CycloneDX SBOM | n/a | n/a | \`cosign attest --type cyclonedx\` |"
             echo
             echo "| Check | Command |"
@@ -810,7 +850,7 @@ jobs:
           set -eu
           tag="${GITHUB_REF_NAME}"
           cat notes.md
-          # The collector already validated the five records and exact subject set. Require its
+          # The collector already validated the seven records and exact subject set. Require its
           # output to have arrived before creating the draft; dist/* below uploads it unchanged.
           if [ ! -s dist/sutura-provenance.intoto.jsonl ]; then
             echo "::error::missing provenance release asset"
@@ -873,3 +913,65 @@ jobs:
             echo "::error::attached ${attached} asset(s) but dist/ holds ${count}. The release is published and its assets are immutable, so this cannot be topped up: the notes can still be edited, the assets cannot."
             exit 1
           fi
+
+  e2e-datahub-adbc:
+    needs: [qa-plan]
+    if: startsWith(github.ref, 'refs/tags/v') && contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'e2e-datahub-adbc')
+    runs-on: rust-mcp-16core
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    environment: bq-test
+    # docker info exceeded the default timeout on this venue (#1013).
+    env:
+      SUTURA_DOCKER_PROBE_TIMEOUT_SECS: "60"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/reclaim-disk
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
+        with:
+          extra_nix_config: |
+            fallback = true
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+      - name: Run live suite
+        env:
+          SUTURA_BQ_KEY: ${{ secrets.svc_suturua_bq_ci }}
+          SUTURA_BQ_DATASET: ${{ vars.SUTURA_BQ_DATASET }}
+        run: bash nix/ci-live-qa.sh e2e-datahub-adbc
+
+      - name: Remove credential
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP"/sutura-bq-key.*
+
+  bigquery-conformance:
+    needs: [qa-plan]
+    if: startsWith(github.ref, 'refs/tags/v') && contains(fromJSON(needs.qa-plan.outputs.suite-plan || '{}').selected, 'bigquery-conformance')
+    runs-on: rust-mcp-16core
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    environment: bq-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/reclaim-disk
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # 32.1.1
+        with:
+          extra_nix_config: |
+            fallback = true
+            extra-substituters = https://sutura.cachix.org https://sutura-cross-build.cachix.org https://sutura-connectors.cachix.org
+            extra-trusted-public-keys = sutura.cachix.org-1:ujnKDi7ITrNVSQofXXvhiLhxoVUaYcFOM+qjW/+yGz0= sutura-cross-build.cachix.org-1:JIqwyJtgFFxOkA3JoUKOlbevOlflZ4J0Q3U04BJiq/w= sutura-connectors.cachix.org-1:1uJE7nE3cANwRW5R4Gf2i2YZldiAAC6p/jlUs0lMens=
+      - name: Run live suite
+        env:
+          SUTURA_BQ_KEY: ${{ secrets.svc_suturua_bq_ci }}
+          SUTURA_BQ_DATASET: ${{ vars.SUTURA_BQ_DATASET }}
+          SUTURA_BQ_REGION: ${{ vars.SUTURA_BQ_REGION }}
+        run: bash nix/ci-live-qa.sh bigquery-conformance
+
+      - name: Remove credential
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP"/sutura-bq-key.*

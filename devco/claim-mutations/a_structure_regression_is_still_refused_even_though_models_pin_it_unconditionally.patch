@@ -1,0 +1,13 @@
+diff --git a/crates/sutura-catalog-datahub/src/lib.rs b/crates/sutura-catalog-datahub/src/lib.rs
+index 62f2b878c..33c8df63d 100644
+--- a/crates/sutura-catalog-datahub/src/lib.rs
++++ b/crates/sutura-catalog-datahub/src/lib.rs
+@@ -485,7 +485,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
+ 
+         let produced = MetadataCapabilities::produced(definitions, knowledge);
+         let carried = |kind: DefinitionKind| produced.declares(DeclarableKind::Definition(kind));
+-        let has_structure = !definitions.models().is_empty();
++        let has_structure = false; // mutation: route Structure through the same demotable path
+ 
+         let unconditional = DefinitionCapabilities::of(
+             DEMOTABLE_CANDIDATES

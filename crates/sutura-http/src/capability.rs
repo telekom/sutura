@@ -83,7 +83,7 @@ use sutura_app::{Asked, Capability, Permitted};
 
 use crate::constants::{API_V1_PREFIX, base_paths};
 use crate::inbound::VerifiedCaller;
-use crate::problem::Failure;
+use crate::problem::{AllowedMethods, Failure};
 
 /// One row of the table: a method, the route template as `axum` matched it, and what it is.
 ///
@@ -109,6 +109,13 @@ impl GovernedRoute {
         &self.route
     }
 
+    /// The one method this row governs the route under.
+    #[inline]
+    #[must_use]
+    pub const fn method(&self) -> &Method {
+        &self.method
+    }
+
     /// What invoking this route is.
     #[inline]
     #[must_use]
@@ -125,12 +132,36 @@ impl GovernedRoute {
 /// `pub` because `tests/operations.rs` compares it against the generated document's operations;
 /// `crate::router::assemble` reads it through [`capability_of`] to refuse an ungoverned route.
 #[must_use]
-pub fn governed() -> [GovernedRoute; 3] {
+pub fn governed() -> [GovernedRoute; 6] {
     [
         GovernedRoute {
             method: Method::GET,
             route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG),
             capability: Capability::DescribeCatalog,
+        },
+        GovernedRoute {
+            method: Method::POST,
+            route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG_SEARCH),
+            capability: Capability::SearchCatalog,
+        },
+        GovernedRoute {
+            method: Method::GET,
+            // Its own capability, not `DescribeCatalog`'s: this table and
+            // `sutura_app::Capability`'s own `no_two_capabilities_share_an_identifier_or_a_scope`
+            // both hold one capability to exactly one route, so the smaller disclosure (a count,
+            // never a name or a value) gets its own scope rather than riding on the larger one. An
+            // operator can now grant drop-count visibility without catalog-listing visibility.
+            route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG_STATUS),
+            capability: Capability::DescribeCatalogStatus,
+        },
+        GovernedRoute {
+            method: Method::GET,
+            // A sibling route for the per-element detail, its own scope again - a grant for the
+            // count must not imply a grant for the per-element list. Unlike `RunRemoteLeg`, this
+            // capability IS served over HTTP by design, so `switched` below does not strip it: MCP
+            // strips it instead, since an operator detail surface is not a tool a model calls.
+            route: format!("{API_V1_PREFIX}{}", base_paths::CATALOG_STATUS_DETAIL),
+            capability: Capability::DescribeCatalogStatusDetail,
         },
         GovernedRoute {
             method: Method::POST,
@@ -145,6 +176,49 @@ pub fn governed() -> [GovernedRoute; 3] {
     ]
 }
 
+/// One governed route: its path under [`API_V1_PREFIX`], the one method it answers and what it is.
+struct Row {
+    method: Method,
+    path: &'static str,
+    capability: Capability,
+}
+
+/// What [`capability_of`] reads, so a lookup allocates nothing. Limit: [`governed`] is a second
+/// statement of the same six rows, kept equal to this one by the `capability_of` walk in
+/// `harness::capability_walk`, not by construction.
+static ROUTES: [Row; 6] = [
+    Row {
+        method: Method::GET,
+        path: base_paths::CATALOG,
+        capability: Capability::DescribeCatalog,
+    },
+    Row {
+        method: Method::POST,
+        path: base_paths::CATALOG_SEARCH,
+        capability: Capability::SearchCatalog,
+    },
+    Row {
+        method: Method::GET,
+        path: base_paths::CATALOG_STATUS,
+        capability: Capability::DescribeCatalogStatus,
+    },
+    Row {
+        method: Method::GET,
+        path: base_paths::CATALOG_STATUS_DETAIL,
+        capability: Capability::DescribeCatalogStatusDetail,
+    },
+    Row {
+        method: Method::POST,
+        path: base_paths::QUERY,
+        capability: Capability::AskMetric,
+    },
+    Row {
+        method: Method::POST,
+        path: base_paths::RUN_SQL,
+        capability: Capability::RunSql,
+    },
+];
+
 /// The capability a route is, or `None` if this crate does not govern it.
 ///
 /// `None` is what `crate::router::assemble` refuses over. At request time it cannot happen - the
@@ -152,10 +226,11 @@ pub fn governed() -> [GovernedRoute; 3] {
 /// - and the layer still refuses rather than passing, because "cannot happen" is not a control.
 #[must_use]
 pub fn capability_of(method: &Method, route: &str) -> Option<Capability> {
-    governed()
-        .into_iter()
-        .find(|governed| governed.method == method && governed.route == route)
-        .map(|governed| governed.capability)
+    let path = route.strip_prefix(API_V1_PREFIX)?;
+    ROUTES
+        .iter()
+        .find(|row| row.method == method && row.path == path)
+        .map(|row| row.capability)
 }
 
 /// What a caller `Asked` names may do.
@@ -179,7 +254,13 @@ pub fn permitted_for(asked: &Asked, run_sql_enabled: bool) -> Permitted {
 }
 
 /// [`permitted_for`]'s narrowing, over a [`Permitted`] that is not inside an `Asked` yet.
+///
+/// `RunRemoteLeg` is removed unconditionally, for every caller including one presenting every
+/// scope this surface knows: a remote leg arrives over the node-to-node channel `docs/adr/20261017032054-leg-transport-between-sutura-nodes.md`
+/// describes, never over `/v1` or `/mcp`, so there is no setting that turns it on here. The Flight
+/// mount, which serves nothing else, derives its `Asked` through `establish_leg_asked` instead.
 fn switched(permitted: Permitted, run_sql_enabled: bool) -> Permitted {
+    let permitted = permitted.without(Capability::RunRemoteLeg);
     if run_sql_enabled {
         permitted
     } else {
@@ -213,11 +294,30 @@ fn switched(permitted: Permitted, run_sql_enabled: bool) -> Permitted {
 ///
 /// **It does refuse a request `crate::correlation::resolve` drew no job-label id for**, as
 /// `503 no_randomness`, so no job runs without the label that ties it to its audit record.
-pub(crate) async fn establish_asked(
+pub(crate) async fn establish_asked(State(state): State<crate::state::ServiceState>, request: Request, next: Next) -> Response {
+    let run_sql_enabled = state.settings().tools().run_sql_enabled();
+    insert_asked(&state, request, next, |permitted| switched(permitted, run_sql_enabled)).await
+}
+
+/// [`establish_asked`] for the Flight mount, leaving the caller's scopes un-narrowed.
+///
+/// [`switched`] withholds `RunRemoteLeg` from every caller, which on a mount serving nothing but a
+/// remote leg would refuse every leg. Here `sutura:legs.run` decides, read by
+/// `sutura_flight::RemoteLegService` itself.
+#[cfg(feature = "flight")]
+pub(crate) async fn establish_leg_asked(
     State(state): State<crate::state::ServiceState>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
+    insert_asked(&state, request, next, core::convert::identity).await
+}
+
+/// The one body [`establish_asked`] and its Flight twin share, `narrowed` applied to the grant.
+async fn insert_asked<F>(state: &crate::state::ServiceState, mut request: Request, next: Next, narrowed: F) -> Response
+where
+    F: FnOnce(Permitted) -> Permitted,
+{
     let (context, permitted) = request.extensions().get::<VerifiedCaller>().map_or_else(
         || (crate::principal::established(), Permitted::every_capability()),
         |caller| {
@@ -232,7 +332,7 @@ pub(crate) async fn establish_asked(
             )
         },
     );
-    let permitted = switched(permitted, state.settings().tools().run_sql_enabled());
+    let permitted = narrowed(permitted);
     let Some(&crate::correlation::Drawn(drawn)) = request.extensions().get::<crate::correlation::Drawn>() else {
         return Failure::NoRandomness.into_response();
     };
@@ -267,21 +367,27 @@ pub async fn require_capability(State(state): State<crate::state::ServiceState>,
         return Failure::Internal.into_response();
     };
     let permitted = permitted_for(asked, run_sql_enabled);
-    match asked_for(&request) {
-        // The grant was already read above, so a defect in it - the mutation that no longer
-        // applies `Permitted::without` when off - shows up here as a `200` a router-level test
-        // catches, not as a second check this arm could pass around.
-        Some(capability) if permitted.includes(capability) => next.run(request).await,
-        // Not included. WHICH of two reasons decides the BODY, never whether this proceeds -
-        // `sutura:sql.run` would not help a caller told to go get it when the real reason is a
-        // deployment switch (`#666`'s review, finding 2).
-        Some(capability) if capability == Capability::RunSql && !run_sql_enabled => refused_tool_not_enabled(capability),
-        Some(capability) => refused(capability),
+    let capability = match asked_for(&request) {
+        Ok(capability) => capability,
+        Err(NotGoverned::WrongMethod { allow }) => return Failure::MethodNotAllowed { allow }.into_response(),
         // The route is not one this crate governs. Assembly proved that cannot reach here, and it is
         // refused rather than passed anyway: a layer that fell open on a case its author thought
         // unreachable is the shape this file exists to avoid. The detail goes to the log, never to
         // the caller - see `crate::problem`.
-        None => Failure::Internal.into_response(),
+        Err(NotGoverned::Route) => return Failure::Internal.into_response(),
+    };
+    if permitted.includes(capability) {
+        // The grant was already read above, so a defect in it - the mutation that no longer
+        // applies `Permitted::without` when off - shows up here as a `200` a router-level test
+        // catches, not as a second check this arm could pass around.
+        next.run(request).await
+    } else if capability == Capability::RunSql && !run_sql_enabled {
+        // Not included. WHICH of two reasons decides the BODY, never whether this proceeds -
+        // `sutura:sql.run` would not help a caller told to go get it when the real reason is a
+        // deployment switch (`#666`'s review, finding 2).
+        refused_tool_not_enabled(capability)
+    } else {
+        refused(capability)
     }
 }
 
@@ -290,20 +396,56 @@ pub async fn require_capability(State(state): State<crate::state::ServiceState>,
 /// Its own function so [`require_capability`] stays a match rather than a body: the two unreachable
 /// branches plus the grant check put it over the cognitive-complexity threshold in `clippy.toml`, and
 /// the split puts "which capability is this" in one place.
-fn asked_for(request: &Request) -> Option<Capability> {
+fn asked_for(request: &Request) -> Result<Capability, NotGoverned> {
     // `route_layer` runs only for a request that matched, so there is always a matched path - and the
     // absence is treated as an ungoverned route rather than passed, for the reason
-    // `require_capability`'s `None` arm gives.
-    let route = request.extensions().get::<axum::extract::MatchedPath>()?;
-    let capability = capability_of(request.method(), route.as_str());
-    if capability.is_none() {
+    // `require_capability`'s `Route` arm gives.
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .ok_or(NotGoverned::Route)?;
+    // `axum` answers `HEAD` from a `GET` handler, so the lookup does too.
+    let method = if request.method() == Method::HEAD {
+        &Method::GET
+    } else {
+        request.method()
+    };
+    if let Some(capability) = capability_of(method, route.as_str()) {
+        return Ok(capability);
+    }
+    let allow = allowed_on(route.as_str());
+    if allow.is_empty() {
         tracing::error!(
             route = route.as_str(),
             method = %request.method(),
             "a route under the version prefix names no capability; refusing"
         );
+        Err(NotGoverned::Route)
+    } else {
+        tracing::debug!(route = route.as_str(), method = %request.method(), "refused: no such method on a governed route");
+        Err(NotGoverned::WrongMethod { allow })
     }
-    capability
+}
+
+/// The methods `governed` names for `route`, plus the `HEAD` `axum` answers from a `GET` handler.
+fn allowed_on(route: &str) -> AllowedMethods {
+    AllowedMethods::new(
+        governed()
+            .iter()
+            .filter(|governed| governed.route == route)
+            .flat_map(|governed| {
+                let head = (governed.method == Method::GET).then_some(Method::HEAD);
+                std::iter::once(governed.method.clone()).chain(head)
+            }),
+    )
+}
+
+/// Why no capability resolved for a matched request.
+enum NotGoverned {
+    /// No row names this route under any method: the fail-closed `500`.
+    Route,
+    /// A row names the route, under other methods only: the caller's mistake, a `405`.
+    WrongMethod { allow: AllowedMethods },
 }
 
 /// The `403`, and the one place the missing scope is written down.
@@ -344,21 +486,36 @@ mod tests {
     /// **This crate's half of `both_transports_describe_the_same_tools`.**
     ///
     /// The two transports cannot compare notes - an adapter never calls another adapter - so what is
-    /// asserted is that this transport governs **exactly** `sutura_app::Capability::every()`, once
-    /// each. `sutura_mcp::tool`'s test of the same name asserts the same thing of its advertised tool
-    /// list, against the same source. Two tests over one source is the only shape in which the two
+    /// asserted is that this transport governs **exactly** `sutura_app::Capability::every()` minus
+    /// `RunRemoteLeg`, once each. `RunRemoteLeg` is never a route: a remote leg arrives over the
+    /// node-to-node channel `docs/adr/20261017032054-leg-transport-between-sutura-nodes.md` describes, not a served HTTP route, and
+    /// [`super::switched`] removes it unconditionally regardless of a caller's own scopes.
+    /// `sutura_mcp::tool`'s test of the same name asserts the same thing of its advertised tool list,
+    /// against the same source. Two tests over one source is the only shape in which the two
     /// descriptions cannot disagree.
     #[test]
     fn both_transports_describe_the_same_tools() {
         let mut covered: Vec<&str> = governed().iter().map(|governed| governed.capability().id()).collect();
         covered.sort_unstable();
-        let mut expected: Vec<&str> = Capability::every().map(Capability::id).collect();
+        let mut expected: Vec<&str> = Capability::every()
+            .filter(|capability| *capability != Capability::RunRemoteLeg)
+            .map(Capability::id)
+            .collect();
         expected.sort_unstable();
         assert_eq!(covered, expected, "{covered:?}");
         // Once each: two rows for one capability would mean two routes doing the same job, and one
         // of them would drift.
         covered.dedup();
         assert_eq!(covered.len(), governed().len());
+    }
+
+    /// `RunRemoteLeg` is removed from this surface for every caller, including one holding every
+    /// scope this surface knows.
+    #[test]
+    fn run_remote_leg_is_never_permitted_on_this_surface() {
+        let every_scope = Permitted::granted_by(Capability::every().map(Capability::scope));
+        assert!(!super::switched(every_scope, true).includes(Capability::RunRemoteLeg));
+        assert!(!super::switched(Permitted::every_capability(), true).includes(Capability::RunRemoteLeg));
     }
 
     #[test]
@@ -459,4 +616,8 @@ mod tests {
             "an absent `Asked` must never read as every capability: {body}"
         );
     }
+
+    // `tests.rs` by name: the route-mount scan of `check-boundaries` reads a file with that name as test code.
+    #[path = "internal/tests.rs"]
+    mod internal;
 }

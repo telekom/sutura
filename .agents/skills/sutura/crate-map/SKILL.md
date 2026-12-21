@@ -99,9 +99,11 @@ Rules that are not visible from a manifest:
   `C: SemanticCatalog` per call and `SemanticCatalog::KIND`/`capabilities()` are per-TYPE associated
   items with no instance to dispatch on, which is why no enum can wrap both the way `OpenedSources`
   wraps two `Warehouse` adapters (reached through the SAME trait's *instance* methods instead).
-  `sutura-cli`'s `serve::catalog::OpenedCatalogs` is wave one's answer: one catalog kind per deployment,
-  a mixed declaration refused by name. `docs/adr/0016`'s same-day addendum carries the identical
-  sentence.
+  `sutura-cli`'s `catalog::OpenedCatalogs` keeps homogeneous vectors and an explicit native RDBMS
+  plus Markdown arm. That arm checks each contributor's ownership and capability fidelity, then
+  links Markdown declarations against native models; the effective per-source physical allowlist
+  checks all contributors before pinning. Other mixed kinds remain refused. The type-level
+  `SemanticCatalog` contract is unchanged.
 - **A transport is transport-only.** It never reads a catalog directory and never opens a data
   system; a composition root does both. `sutura-mcp` carries no NORMAL dependency on `sutura-http` -
   a dev-dependency exists, for one differential test, and is exempt from that rule the same way
@@ -197,8 +199,9 @@ and `just gates` adds a DEFAULT-feature lane, because a `#[cfg(feature = ..)]` c
 the feature on is the shipped set's blind spot. **That lane's scope is the shipped set and no
 wider** - its package list is derived from the `binaries` list below, so a feature on a crate that
 does not ship is reached by the `--all-features` gates and by nothing at the default set - and its
-CI half is whole now, as two steps of the required `ci` job: `nix run .#default-features` for the
-compile and lint halves, `nix run .#default-feature-tests` for the tests. Neither LINKS, so the four
+CI half is whole now, as the two steps of the `shipped-features` job, which the required
+`ci-aggregate` holds run-or-fail: `nix run .#default-features` for the compile and lint halves,
+`nix run .#default-feature-tests` for the tests. Neither LINKS, so the four
 `cross` builds are still the only thing that links the default set, on a release's own triples.
 
 **What makes that rule a gate rather than a wish** is `probeFeatures` in `nix/shipped.nix`: a
@@ -234,8 +237,8 @@ the settings vocabulary.
 
 ## What a release publishes
 
-`nix/shipped.nix`'s `binaries` list, built with cargo's **default** features - so no TLS and no
-networked adapter in any published artefact.
+`nix/shipped.nix`'s `binaries` list - `sutura`, then `sutura-operator` - each built with exactly
+the `features` its record names, at four triples, as a tarball and an image.
 
 Three gates hold it, answering three different questions. Worth reading as a set, because two were
 added after a review found the first could be believed to cover more than it does:

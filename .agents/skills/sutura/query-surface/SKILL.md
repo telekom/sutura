@@ -39,7 +39,10 @@ visible in the code; these rules are not:
   under the default `catalog_prose: quoted`. HTTP under `omitted` is held by
   `note_bodies_reach_a_caller_over_http_only_under_the_quoted_prose_setting`, MCP by
   `note_bodies_reach_the_mcp_catalog_only_under_the_quoted_prose_setting`; no cell compares the two
-  transports under `omitted`.
+  transports under `omitted`. A deliberate divergence: HTTP `?model=` serves a non-metadata-only
+  model's description, tags and terms as `model_metadata` always, MCP only with
+  `prompt.list_physical_schema`, and HTTP keeps tags under `omitted` where MCP's text half labels them
+  untrusted prose.
 - **The OpenAPI document is built at startup and served**, not dumped, so a missing path attribute
   fails to compile rather than producing a page with a gap.
 - **The attribution document is deliberately WIDER than any one binary**, which is the opposite of an
@@ -101,16 +104,21 @@ produce a mixed-posture answer. **The refusal that compared the two postures is 
 run has been observed, and the record names a posture, not which shared account executed. Two
 impersonating `bigquery` legs federate with a per-subject credential at each, each against its own
 source's pool. **What no green run here
-says:** no federated answer has been produced against a real dataset - the dialect axis declares
-`Dialect::BigQuery` `Evidence::RenderOnly`, so the claim is *the leg renders for the dialect and
-the transport submits it with the subject's own credential and the configured ceiling*; (2) **no golden reaches the engine's leg path** -
+says:** no federated answer has been produced against a real dataset as the asking subject. The
+`bigquery-conformance` CI job (the one venue, never `just validate`) does answer the two-fact ratio
+over two BigQuery sources on one dataset, and the dialect axis declares `Dialect::BigQuery`
+`Evidence::Executed` for it - but under one shared CI identity with impersonation off. So for the
+per-subject path the claim stays *the leg renders for the dialect and the transport submits it with
+the subject's own credential and the configured ceiling*; (2) **no golden reaches the engine's leg path** -
 it emits no SQL, so `tests/golden/legs.rs` pins rendered legs for five dialects and the conformance
 cell plus the differential are the whole of THAT path's evidence. *None of those five is what a
 release executes* was the wording here and is spent: `sutura-exec-postgres` declares
 `EXECUTES_LEGS` and `nix/shipped.nix` carries the `postgres` feature, so the Postgres statements are
 the shape a published binary sends, and its conformance binding executes a leg against the
-provisioned tier. Oracle declares the constant too and has no venue any gate reaches - its leg is
-rendered and gate-checked, never executed - and `sutura-exec-bigquery`'s leg is bound the same way
+provisioned tier. Oracle declares the constant too and executes a leg in ONE venue and no gate: the `oracle-tier`
+CI job's two-fact walk compared an Oracle leg with the engines' answer (its `two-fact: compared`
+line names `oracle`, observed at run 42316428772). One job, the example corpus's two-fact ratio only,
+and no `just validate` leg reaches it - and `sutura-exec-bigquery`'s leg is bound the same way
 Postgres's is (`execute_packs!` tagged `executes_legs`) but against a fixed lookup table rather than
 a provisioned tier or a live dataset - and a BigQuery leg also executes live, in the two-fact
 differential (`crates/sutura-app/tests/differential/federated/two_fact.rs`), in the
@@ -146,6 +154,18 @@ cells red naming the assembly, measured on the same head. A gate would cost maki
 vocabulary unrepresentable, which duplicates most of `RefusalReason`; until someone pays that, this
 is prose.
 
+## Answer labels
+
+**One producer, and the served text does not show them**
+(`docs/adr/20261221055826-answer-labels.md`). Only the local catalog declares an `answer_label:`.
+DataHub and Entropy do not yet. An answer under a label is measured through the service on DataFusion
+and DuckDB only. The prompt, the HTTP catalog body and the MCP catalog text show names, so a caller
+is not told which column an entry answers under (slice 4). A bare name labels a column only under
+the domain's `test-fakes` feature, and a name-only call in production code is refused only by the
+`check-production` pass of `just check-default-features`: `just validate` does not see it. That pass
+compiles a shipped package's default-feature closure. A crate that does not ship, or one reached
+only through a non-default feature, is not compiled by it.
+
 ## Built and not wired - do not cite as an invariant
 
 Exists, is tested, has no caller from any binary - a claim about the COMPILE step below, not
@@ -158,7 +178,7 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   as written, exactly as `sutura-catalog-local`'s own tests exercise - but the compile is not.
   `sutura_sql::expression::compile` still has no production caller - a catalog adapter may not reach
   `sutura-sql` (`FORBIDDEN_EDGES`), so the fragment is stored, not checked. What holds, and IS an
-  invariant row (`invariants/SKILL.md`, "An authored-SQL metric loads and is refused at boot"):
+  invariant row (`.agents/skills/sutura/invariants/plan-and-statement.md`, "An authored-SQL metric loads and is refused at boot"):
   every shipped adapter takes `Warehouse::EXECUTES_AUTHORED_SQL = false` and `verify_and_validate`
   refuses the bundle at boot, naming the metric. **The gap that is
   not wiring:** no shipped binary could execute an authored expression - the engine generates no SQL,
@@ -178,20 +198,21 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   attribute reached `calendar::TimeRangeInput`. `docs/adr/0016`'s amendment and its 2026-09-04 and
   2026-09-14 revisions are the record. **One half now exists and one still does not.** A real
   `AspectReader` does: `sutura_catalog_datahub::http::HttpAspectReader`, behind the crate's
-  default-off `http` feature - three paged `OpenAPI` v3 reads into one `Snapshot`, only the `metric`
-  mapping measured against a live instance, the `dataset`/`semanticModel` mappings read from this
-  record's own schema table and refusing an unexpected shape by name rather than guessing (the
-  reader's own module header carries that limit). **A composition root now serves it**, behind
-  `sutura-cli`'s default-off `datahub` feature: the crate is linked with `http`, `catalog.kind:
+  default-off `http` feature - three paged `OpenAPI` v3 reads into one `Snapshot`, refusing an unexpected
+  shape by name rather than guessing. What was measured against a live instance, and only on this
+  repository's own docker tier, is in the reader's module header. **A composition root now serves it**, behind
+  `sutura-cli`'s `datahub` feature, which a local default cargo build leaves off and `nix/shipped.nix` turns on in every
+  published `sutura` binary: the crate is linked with `http`, `catalog.kind:
   datahub` is opened, and the entry's token file is read once at boot and carried as the bearer on
   every request. The crate's only OTHER dependant is `sutura-app`, as a dev-dependency. **Do not
   read the reader's existence as availability, and do not read the declaration as availability
   either:** what is proved is that the adapter decides correctly against a fake reader, that the new
   reader maps the wire correctly against a real local server over the fixture's own corpus, and that
-  `sutura --features datahub` serves the loopback fake end to end - not that any deployment
-  can point at a `DataHub` instance today.
+  `sutura --features datahub` serves the loopback fake end to end - not that a deployment's own
+  `DataHub` instance answers correctly: nothing here was measured against a deployment's own
+  instance.
 - **The provisioned DataHub tier proves the VENUE, the PLATFORM's half and, through ONE `#[ignore]`d cell, a read path over the golden catalog.**
-  `just dev-up-datahub` stands up DataHub 1.7.0 behind a compose profile - upstream's own
+  `just dev-up-datahub` stands up DataHub 1.9.1 behind a compose profile - upstream's own
   `quickstart-backend` selection minus its actions container - and `just datahub-acceptance` gets a
   `2xx` off `openapi/v3/entity/dataset` **and** round-trips the recorded corpus's own document
   through a structured property registered under a name the TEST chooses and the library never
@@ -216,7 +237,8 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   without `SUTURA_DEV_REQUIRE_TIER=1` they report `ok` having asserted nothing, which is why the task
   sets it.
 - **Two DataHub read surfaces, and only one is read-your-writes** - measured 2026-09-04 by
-  `just datahub-acceptance` against 1.7.0, and it is the caveat the read path's COST claim needs.
+  `just datahub-acceptance` against the then-pinned 1.7.0 tier (not re-timed against the later
+  1.9.1 pin above), and it is the caveat the read path's COST claim needs.
   `GET openapi/v3/entity/metric/{urn}` answers a synchronous upsert immediately. The PAGED
   `GET openapi/v3/entity/metric?aspects=..` is search-backed - it answers `facets` and `totalCount` -
   and lagged the same write by ~2.2 s. So a page per entity type is the right cost for a bundle and
@@ -244,9 +266,11 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   default-off feature; a real dataset has accepted the whole corpus and reproduced its anchors, green
   in CI; and a composition root opens the kind. **A published artifact links the crate now:** the
   release binary's `features` in `nix/shipped.nix` carry `bigquery`. The `data_systems:` golden
-  axis registers it with `available()` answering `false` unconditionally - it is cloud-only, so
-  every cell on that axis skips it, and the entry exists so `execute_packs!`'s registry gate can
-  bind the adapter's own conformance packs (`#710`). The DIALECT axis has an entry of its own.
+  axis registers it with `available()` answering `true` only where `SUTURA_BQ_DATASET` names the
+  provisioned dataset, in CI - the `bigquery-conformance` job and nowhere else. Every other run,
+  `just validate` included, skips its cells under the named exemption, and the entry also lets
+  `execute_packs!`'s registry gate bind the adapter's own conformance packs (`#710`). The DIALECT
+  axis declares it `Evidence::Executed` for that same job.
 - **The ClickHouse adapter executes the golden corpus and conformance packs, and every release
   links it.** The golden matrix registers it and runs the example corpus against the server
   `nix/clickhouse-tier.nix` starts - in

@@ -1,0 +1,8 @@
+diff --git a/crates/sutura-catalog-datahub/src/search_provider.rs b/crates/sutura-catalog-datahub/src/search_provider.rs
+--- a/crates/sutura-catalog-datahub/src/search_provider.rs
++++ b/crates/sutura-catalog-datahub/src/search_provider.rs
+@@ -96,3 +96,3 @@
+         }))
+-        .then(|| CatalogSearchRefusal::invalid_filter("platform", known))
++        .then(|| CatalogSearchRefusal::invalid_filter("subtype", known))
+     }

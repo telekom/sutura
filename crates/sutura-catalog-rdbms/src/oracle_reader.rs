@@ -9,10 +9,26 @@
 //!
 //! `is_primary_key` and `is_deleted` are `NUMBER(1)`, `1` for true and `0` for false; any other
 //! value of `is_primary_key` is refused as missing evidence rather than read as either. The
-//! schema, the view and the predicate column are validated identifiers, **folded to upper case and
-//! then quoted** - Oracle folds an unquoted name to upper case when the object is created, so
-//! `sutura_dictionary.columns` is found as written. A schema created under a quoted lower-case
-//! name is not. The environment and an `equals` value are bound as `:1`/`:2`, never interpolated.
+//! schema, the view and the predicate column are **folded to upper case and then quoted** when
+//! every character is one Oracle would also accept unquoted - a letter, digit, `_`, `$` or `#` -
+//! because Oracle folds such a name to upper case when the object is created, so
+//! `sutura_dictionary.columns` is found as written. A name holding any other character (a space,
+//! as in `Zip Code`) can only exist created quoted, in its exact case, and is quoted verbatim. A
+//! schema created under a quoted lower-case name is not found. The environment and an `equals`
+//! value are bound as `:1`/`:2`, never interpolated.
+//!
+//! **This fold is a character-class heuristic, not a read of how the name was actually created,
+//! so three cases still fold when they should not:**
+//! - A column created quoted but spelled like a valid unquoted identifier - `"ZipCode"` (mixed
+//!   case, no space) - still folds to `ZIPCODE` and is addressed as the wrong column. Only a
+//!   character this code cannot type unquoted (a space here) makes the heuristic correct; mixed
+//!   case alone does not.
+//! - A column created quoted only because its name is an Oracle reserved word - `"level"` - also
+//!   still folds, to `LEVEL`, for the same reason: nothing in the column name string distinguishes
+//!   that case from an ordinary unquoted one.
+//! - A non-ASCII letter is folded by Oracle under the database's own charset rules at `CREATE`,
+//!   but this code only calls [`str::to_ascii_uppercase`], so such a letter is kept exactly as
+//!   handed in rather than folded to match. Unhandled, not attempted.
 //!
 //! # The limits, next to the claims
 //!
@@ -37,8 +53,8 @@
 //!   on the wire. Neither cap limits elapsed read time, and neither bounds a fetch: the pinned
 //!   driver prefetches 2 rows on execute and fetches 100 per round trip by default - read off its
 //!   source, not observed against a server - so up to one batch is in memory before a cap refuses.
-//! - **A declared catalog is read over verified TLS only, inside this process.** `sutura-config`'s
-//!   `OracleCatalogConnection` holds no plaintext channel, and [`OracleLogin::verified`]'s PEM
+//! - **A declared catalog uses verified TLS or acknowledged native encryption.** Native encryption
+//!   does not authenticate the server. [`OracleLogin::verified`]'s PEM
 //!   anchors replace the driver's public authorities, and [`OracleReader::new`] refuses a bundle
 //!   with no usable certificate; no client certificate is presented, and the
 //!   handshake after the TCP connect is not bounded (`sutura_oracle_connect`'s own limits). The
@@ -47,17 +63,20 @@
 //! - **`SharedServiceUser`, not leg 2.** A catalog read has no caller to run as; it is one login
 //!   under the user the deployment declared.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use sutura_domain::identity::Secret;
 use sutura_oracle_connect::{Channel, Dial, PrepareError, PreparedDial};
 
-use crate::documentation::{Assembly, DOCUMENTATION_VIEW, Row as DocumentationRow, checked_bounds};
+use crate::documentation::{
+    Assembly, DOCUMENTATION_VIEW, ReadQuery, Row as DocumentationRow, checked_bounds, checked_mapping_bounds, default_bounds,
+};
 use crate::postgres_reader::{InvalidReaderConfig, RowPredicate};
 use crate::{Dictionary, DictionaryBounds, DictionaryReader, RdbmsError};
 
 /// Where and as whom the reader logs in: an EZCONNECT `host:port/service_name` dial. No reader takes
-/// it until [`OracleLogin::verified`] names the anchors the listener is verified against.
+/// it until an encrypted channel is chosen.
 #[derive(Debug, Clone)]
 pub struct OracleLogin {
     host: String,
@@ -67,12 +86,12 @@ pub struct OracleLogin {
     password: Secret,
 }
 
-/// An [`OracleLogin`] over TLS, verified against `anchors_pem` and no other certificate, with the
-/// login's host as the name the handshake verifies - the only login an [`OracleReader`] takes.
+/// An Oracle login over verified TLS or native encryption. Native encryption does not authenticate the server.
 #[derive(Debug, Clone)]
-pub struct VerifiedOracleLogin {
+pub struct EncryptedOracleLogin {
     login: OracleLogin,
-    anchors_pem: String,
+    anchors_pem: Option<String>,
+    allow_legacy_verifiers: bool,
 }
 
 impl OracleLogin {
@@ -95,10 +114,31 @@ impl OracleLogin {
 
     /// The same login over TLS, verified against `anchors_pem` and no other certificate.
     #[must_use]
-    pub const fn verified(self, anchors_pem: String) -> VerifiedOracleLogin {
-        VerifiedOracleLogin {
+    pub const fn verified(self, anchors_pem: String) -> EncryptedOracleLogin {
+        EncryptedOracleLogin {
             login: self,
-            anchors_pem,
+            anchors_pem: Some(anchors_pem),
+            allow_legacy_verifiers: false,
+        }
+    }
+    /// Oracle native encryption and integrity over TCP; does not authenticate the server.
+    #[must_use]
+    pub const fn native_encryption(self) -> EncryptedOracleLogin {
+        EncryptedOracleLogin {
+            login: self,
+            anchors_pem: None,
+            allow_legacy_verifiers: false,
+        }
+    }
+}
+
+impl EncryptedOracleLogin {
+    /// The independent legacy-password opt-in, after choosing an encrypted channel.
+    #[must_use]
+    pub fn allow_legacy_verifiers(self) -> Self {
+        Self {
+            allow_legacy_verifiers: true,
+            ..self
         }
     }
 }
@@ -108,10 +148,10 @@ impl OracleLogin {
 pub struct OracleReader {
     login: OracleLogin,
     dial: PreparedDial,
-    statement: String,
-    environment: String,
-    predicate: RowPredicate,
+    query: ReadQuery,
     bounds: DictionaryBounds,
+    relationships: Vec<crate::DeclaredRelationship>,
+    relationships_on_missing_endpoint: crate::MissingEndpointPolicy,
 }
 
 impl OracleReader {
@@ -123,7 +163,7 @@ impl OracleReader {
     /// The documentation schema or the predicate column is not an identifier, the login's anchors are
     /// not certificates the driver can verify a server against, or the driver cannot parse its address.
     pub fn new(
-        login: VerifiedOracleLogin,
+        login: EncryptedOracleLogin,
         documentation_schema: &str,
         environment: String,
         predicate: RowPredicate,
@@ -131,28 +171,96 @@ impl OracleReader {
         byte_cap: Option<NonZeroU64>,
     ) -> Result<Self, InvalidReaderConfig> {
         let bounds = checked_bounds(documentation_schema, &predicate, row_cap, byte_cap)?;
-        let VerifiedOracleLogin { login, anchors_pem } = login;
-        let dial = Dial::new(
-            &login.host,
-            login.port,
-            &login.service_name,
-            Channel::Verified {
-                anchors_pem: &anchors_pem,
+        Self::open(
+            login,
+            ReadQuery::View {
+                schema: documentation_schema.to_owned(),
+                environment,
+                predicate,
+                relationships_view: None,
             },
+            bounds,
         )
-        .prepare()
-        .map_err(|refused| match refused {
+    }
+
+    /// Opens visible native metadata, preserving the existing transport and dial refusals.
+    pub fn native(
+        login: EncryptedOracleLogin,
+        selection: &sutura_domain::catalog::DictionarySelection,
+        row_cap: Option<NonZeroU64>,
+        byte_cap: Option<NonZeroU64>,
+    ) -> Result<Self, InvalidReaderConfig> {
+        Self::open(login, ReadQuery::native(selection), default_bounds(row_cap, byte_cap)?)
+    }
+
+    /// Applies the source's explicit NUMBER representation to native dictionary admission.
+    #[must_use]
+    pub const fn with_unbounded_number(mut self, policy: Option<sutura_domain::warehouse::schema::UnboundedNumber>) -> Self {
+        if let ReadQuery::Native { unbounded_number, .. } = &mut self.query {
+            *unbounded_number = policy;
+        }
+        self
+    }
+
+    fn open(login: EncryptedOracleLogin, query: ReadQuery, bounds: DictionaryBounds) -> Result<Self, InvalidReaderConfig> {
+        let EncryptedOracleLogin {
+            login,
+            anchors_pem,
+            allow_legacy_verifiers,
+        } = login;
+        let channel = anchors_pem
+            .as_deref()
+            .map_or(Channel::NativeEncryption, |anchors_pem| Channel::Verified { anchors_pem });
+        let dial = Dial::new(&login.host, login.port, &login.service_name, channel);
+        let dial = if allow_legacy_verifiers {
+            dial.allow_legacy_verifiers()
+        } else {
+            dial
+        };
+        let dial = dial.prepare().map_err(|refused| match refused {
             PrepareError::TrustAnchors(cause) => InvalidReaderConfig::TrustAnchors(cause.to_string()),
             PrepareError::Address(cause) => InvalidReaderConfig::Address(cause.to_string()),
         })?;
         Ok(Self {
             login,
             dial,
-            statement: statement(documentation_schema, &predicate),
-            environment,
-            predicate,
+            query,
             bounds,
+            relationships: Vec::new(),
+            relationships_on_missing_endpoint: crate::MissingEndpointPolicy::Refuse,
         })
+    }
+
+    pub fn with_relationships_view(mut self, view: Option<&str>) -> Result<Self, InvalidReaderConfig> {
+        self.query.with_relationships_view(view)?;
+        Ok(self)
+    }
+
+    /// The policy a `relationships_view` row follows when its endpoint is absent or excluded from
+    /// this reading identity's dictionary. Default `Refuse` - the behaviour before the policy
+    /// existed, so a reader built with no call here reads unchanged.
+    #[must_use]
+    pub const fn with_relationships_on_missing_endpoint(mut self, policy: crate::MissingEndpointPolicy) -> Self {
+        self.relationships_on_missing_endpoint = policy;
+        self
+    }
+
+    #[must_use]
+    pub fn with_relationships(mut self, relationships: Vec<crate::DeclaredRelationship>) -> Self {
+        self.relationships = relationships;
+        self
+    }
+
+    /// Selects a fixed prose-only projection on this reader's own read-only connection.
+    pub fn with_description_mapping(
+        mut self,
+        mapping: crate::descriptions::MappedDescriptions,
+        row_cap: Option<NonZeroU64>,
+        byte_cap: Option<NonZeroU64>,
+    ) -> Result<Self, InvalidReaderConfig> {
+        self.bounds = checked_mapping_bounds(mapping.predicate_columns(), row_cap, byte_cap)?;
+        self.query = ReadQuery::Descriptions(mapping);
+        Ok(self)
     }
 
     #[must_use]
@@ -160,13 +268,8 @@ impl OracleReader {
         self.bounds
     }
 
-    /// The values bound to the statement's `:1` and `:2`, in order.
-    fn binds(&self) -> Vec<&str> {
-        let mut binds = vec![self.environment.as_str()];
-        if let RowPredicate::Equals { value, .. } = &self.predicate {
-            binds.push(value);
-        }
-        binds
+    fn binds(&self) -> Vec<String> {
+        self.query.binds()
     }
 
     /// The driver's configuration for the read's dial, with no credential, refused while the
@@ -198,21 +301,95 @@ impl DictionaryReader for OracleReader {
     fn read_dictionary(&self) -> Result<Dictionary, RdbmsError> {
         let connection = self.connect()?;
         connection.execute("SET TRANSACTION READ ONLY", &[]).map_err(read_err)?;
+        if let Some((schema, column)) = self.query.predicate_column() {
+            check_predicate_column(&connection, schema, column)?;
+        }
+        if let ReadQuery::Descriptions(mapping) = &self.query {
+            check_description_columns(&connection, mapping)?;
+        }
         let binds = self.binds();
         let params: Vec<&dyn oracledb::ToDbValue> = binds.iter().map(|value| value as &dyn oracledb::ToDbValue).collect();
-        let rows = connection.query(&self.statement, &params).map_err(read_err)?;
-        let dictionary = assemble(
-            &self.environment,
-            self.bounds,
-            rows.map(|row| decode_row(&row.map_err(read_err)?)),
+        let rows = connection
+            .query(&self.query.oracle_statement(self.bounds), &params)
+            .map_err(read_err)?;
+        let mut assembly = Assembly::new(self.query.environment(), self.bounds);
+        for row in rows {
+            let row = decode_row(&row.map_err(read_err)?)?;
+            assembly.admit(row.decoded_len())?;
+            assembly.push(row)?;
+        }
+        let mut constraints = crate::relationships::constraints::Constraints::default();
+        let documented = self.query.documented_relationships();
+        if let Some(sql) = self.query.relationships_statement(true, self.bounds) {
+            for row in connection
+                .query(
+                    &sql,
+                    if documented {
+                        params.first().map_or(params.as_slice(), std::slice::from_ref)
+                    } else {
+                        &params
+                    },
+                )
+                .map_err(read_err)?
+            {
+                let row = row.map_err(read_err)?;
+                let values = (0..13)
+                    .map(|index| row.get::<Option<String>>(index).map_err(read_err))
+                    .collect::<Result<Vec<_>, _>>()?;
+                assembly.admit(values.iter().flatten().map(|value| value.len() as u64).sum())?;
+                let values: [Option<String>; 13] = values
+                    .try_into()
+                    .map_err(|_cause| RdbmsError::Read(Box::new(ConstraintColumns)))?;
+                let origin_catalog = if documented { row.get(13).map_err(read_err)? } else { None };
+                let target_catalog = if documented { row.get(14).map_err(read_err)? } else { None };
+                assembly.bill(
+                    origin_catalog.as_ref().map_or(0, |value: &String| value.len() as u64)
+                        + target_catalog.as_ref().map_or(0, |value: &String| value.len() as u64),
+                )?;
+                constraints.push_with_catalogs(values, origin_catalog, target_catalog)?;
+            }
+        }
+        let mut dictionary = assembly.finish();
+        let documented_declarations = constraints.apply(&mut dictionary, self.relationships_on_missing_endpoint)?;
+        let (dictionary, resolved_relationships) = self
+            .query
+            .finish(dictionary, sutura_domain::warehouse::schema::TypeDialect::Oracle)?
+            .apply_relationship_declarations(
+                &self.relationships,
+                sutura_domain::warehouse::schema::TypeDialect::Oracle,
+                self.query.unbounded_number(),
+            )?;
+        let (dictionary, _) = dictionary.apply_relationship_declarations(
+            &documented_declarations,
+            sutura_domain::warehouse::schema::TypeDialect::Oracle,
+            self.query.unbounded_number(),
         )?;
+        for declaration in &resolved_relationships {
+            if let Some((sql, bounds)) = declaration.probe_statement(true).zip(declaration.check()) {
+                let mut probe = crate::relationships::declared::Probe::new(bounds);
+                for row in connection.query(&sql, &[]).map_err(read_err)? {
+                    let row = row.map_err(read_err)?;
+                    let multiplicity: String = row.get(0).map_err(read_err)?;
+                    let bytes: String = row.get(1).map_err(read_err)?;
+                    probe.admit(&multiplicity, &bytes)?;
+                }
+            }
+        }
         connection.rollback().map_err(read_err)?;
+        for declaration in &self.relationships {
+            declaration.mark_checked();
+        }
         Ok(dictionary)
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the native constraint projection has an unexpected column count")]
+struct ConstraintColumns;
+
 /// Gathers decoded rows under `bounds`, refusing at the first row that fails to decode or crosses
 /// a cap - so the read abandons its cursor there rather than after it.
+#[cfg(test)]
 fn assemble(
     environment: &str,
     bounds: DictionaryBounds,
@@ -227,11 +404,94 @@ fn assemble(
     Ok(assembly.finish())
 }
 
+/// Quotes `identifier` the way Oracle stored it. A name made only of letters, digits, `_`, `$`
+/// or `#` is indistinguishable from a valid unquoted identifier - which was folded to upper case
+/// at `CREATE` - so it is folded here too, even where (as the module doc's limits say) it was
+/// really created quoted and the fold is wrong. Any other name - `Zip Code` - can only exist
+/// created quoted, so it is kept verbatim. An embedded `"` is doubled, so the quoting holds for
+/// any input.
 fn quoted(identifier: &str) -> String {
-    format!("\"{}\"", identifier.to_ascii_uppercase())
+    let unquoted = !identifier.is_empty()
+        && identifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '#'));
+    let stored = if unquoted {
+        identifier.to_ascii_uppercase()
+    } else {
+        identifier.to_owned()
+    };
+    format!("\"{}\"", stored.replace('"', "\"\""))
 }
 
-fn statement(documentation_schema: &str, predicate: &RowPredicate) -> String {
+/// Checks a configured `live_row_predicate.column` against the physical documentation table or
+/// view's columns in `ALL_TAB_COLUMNS`, bound as parameters so neither the already-validated
+/// identifier nor this query itself is a vehicle for SQL (`telekom/sutura#2161`). The owner and
+/// object name follow the same uppercase fold as the schema-qualified read. Synonyms are not
+/// resolved: they have no row in `ALL_TAB_COLUMNS` under the synonym name.
+fn check_predicate_column(connection: &oracledb::Connection, schema: &str, column: &str) -> Result<(), RdbmsError> {
+    let owner = schema.to_ascii_uppercase();
+    let table = DOCUMENTATION_VIEW.to_ascii_uppercase();
+    let column_name = column.to_ascii_uppercase();
+    let params: [&dyn oracledb::ToDbValue; 3] = [&owner, &table, &column_name];
+    let rows = connection
+        .query(
+            "SELECT 1 FROM ALL_TAB_COLUMNS WHERE OWNER = :1 AND TABLE_NAME = :2 AND COLUMN_NAME = :3",
+            &params,
+        )
+        .map_err(read_err)?;
+    let mut found = false;
+    for row in rows {
+        row.map_err(read_err)?;
+        found = true;
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(RdbmsError::UnknownPredicateColumn {
+            schema: schema.to_owned(),
+            view: DOCUMENTATION_VIEW.to_owned(),
+            column: column.to_owned(),
+        })
+    }
+}
+
+fn check_description_columns(
+    connection: &oracledb::Connection,
+    mapping: &crate::descriptions::MappedDescriptions,
+) -> Result<(), RdbmsError> {
+    for (table, required) in mapping.required_columns() {
+        let (owner, name) = crate::descriptions::schema_and_table(&table)?;
+        let owner = String::from(owner);
+        let name = String::from(name);
+        let params: [&dyn oracledb::ToDbValue; 2] = [&owner, &name];
+        let mut found = BTreeSet::new();
+        for row in connection
+            .query(
+                "SELECT COLUMN_NAME FROM ALL_TAB_COLUMNS WHERE OWNER = :1 AND TABLE_NAME = :2",
+                &params,
+            )
+            .map_err(read_err)?
+        {
+            let column: String = row.map_err(read_err)?.get(0).map_err(read_err)?;
+            found.insert(column);
+        }
+        // Oracle filters ALL_TAB_COLUMNS by visibility. With no visible columns, let the mapped
+        // SELECT report the authoritative ORA-00942 for an absent or inaccessible table. A
+        // nonempty result permits exact missing-column checks only over the visible shape.
+        if found.is_empty() {
+            continue;
+        }
+        if let Some(column) = required.iter().find(|column| !found.contains(column.as_str())) {
+            return Err(RdbmsError::DescriptionColumnMissing {
+                table: table.to_string(),
+                column: (*column).clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn statement(documentation_schema: &str, predicate: &RowPredicate) -> String {
     let predicate_sql = match predicate {
         RowPredicate::None => String::new(),
         RowPredicate::IsNull(column) => format!(" AND {} IS NULL", quoted(column)),
@@ -281,6 +541,9 @@ fn decode(
         column_type: text(7)?,
         column_description: text(8)?,
         is_primary_key: flag(number_at(9).map_err(read_err)?),
+        // Oracle compares under the session's `NLS_SORT`, which no dictionary view records; the
+        // search path checks it at run time.
+        column_collation: sutura_domain::catalog::Collation::Unknown,
     })
 }
 
@@ -401,6 +664,7 @@ mod redirect {
 
     /// Opens TLS presenting `certificate` on a connection the fake listener accepted, so it speaks TNS
     /// inside it.
+    #[expect(deprecated, reason = "Keep the existing ring provider for this rustls transport")]
     fn tls(certificate: &rcgen::Certificate, key: &rcgen::KeyPair) -> impl FnOnce(TcpStream) -> Option<Tls> + Send + 'static {
         let key = rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).expect("a generated key is a private key");
         let config = Arc::new(

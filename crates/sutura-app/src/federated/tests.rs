@@ -67,7 +67,7 @@ fn federated_plan() -> sutura_domain::plan::FederatedPlan {
         .collect();
     let fact = LegPlan::Fact {
         source: fact_source,
-        metric: metric(),
+        metric: crate::tests::planned_metric(),
         tables: StatementTables::only(table.clone()),
         bucket: bucket("month"),
         keys: vec![key("product_family"), link()],
@@ -77,6 +77,7 @@ fn federated_plan() -> sutura_domain::plan::FederatedPlan {
     };
     let lookup = LegPlan::Lookup {
         source: lookup_source,
+        metric: crate::tests::planned_metric(),
         table: table.clone().into(),
         keys: vec![link(), key("region")],
         bindings: PlanBindings::none(),
@@ -185,6 +186,24 @@ fn a_federated_answer_mints_once_runs_both_legs_and_records_both_identities() {
         vec!["facts", "geo"],
         "provenance records BOTH identities a federated answer ran as"
     );
+    let records = provenance.executions();
+    assert!(records.len() >= 3, "both legs and the local combine survive");
+    assert_eq!(records[0], records[1], "identical fixture submissions are not deduplicated");
+    assert!(records.iter().take(2).all(|record| matches!(
+        record,
+        sutura_domain::warehouse::execution::Execution::DataFusion {
+            stage: sutura_domain::warehouse::execution::PlanStage::Files,
+            ..
+        }
+    )));
+    assert!(records.iter().skip(2).all(|record| matches!(
+        record,
+        sutura_domain::warehouse::execution::Execution::DataFusion {
+            source: None,
+            stage: sutura_domain::warehouse::execution::PlanStage::Combine,
+            ..
+        }
+    )));
     assert_eq!(
         broker.asked(),
         1,
@@ -312,6 +331,11 @@ mod charged_leg_test;
 /// for the same `test-causality` reason the submodules above state.
 #[cfg(test)]
 mod across_test;
+
+/// The deadline a combine runs under and the refusal a combine that ran out of it is, split out for
+/// the same `max-lines` reason.
+#[cfg(test)]
+mod combine_deadline_test;
 
 #[test]
 fn a_federated_fact_preflight_refusal_is_not_a_partial_answer() {
@@ -939,3 +963,7 @@ fn a_federated_answer_is_refused_when_only_one_leg_can_execute() {
 /// The federated answer's own row ceiling - `github.com/telekom/sutura#828`.
 #[cfg(test)]
 mod ceiling_test;
+
+/// A lookup leg split at its source, answered and refused - `github.com/telekom/sutura#828`.
+#[cfg(test)]
+mod split_test;

@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 use std::iter::once;
 use std::slice::Iter;
 
-use sutura_domain::catalog::{JoinKey, Model, Relationship};
+use sutura_domain::catalog::Model;
 use sutura_domain::model::{RelationshipName, TableName};
-use sutura_domain::plan::{PlanColumn, PlanJoin, PlanJoinKey};
+use sutura_domain::plan::{PlanColumn, PlanJoin};
 
 use crate::resolve::{Resolution, ResolvedDimension, ResolvedJoin};
 
@@ -105,7 +105,7 @@ struct Draft<'r, 'a> {
 }
 
 impl<'r, 'a> Lookups<'r, 'a> {
-    pub(super) fn of(resolution: &'r Resolution<'a>) -> Self {
+    pub(super) fn of(resolution: &'r Resolution<'a>) -> Result<Self, sutura_domain::model::NonExecutableModelTable> {
         let own = resolution.model;
         let mut drafts: BTreeMap<Vec<&'a RelationshipName>, Draft<'r, 'a>> = BTreeMap::new();
         for resolved in every_dimension(resolution) {
@@ -123,7 +123,7 @@ impl<'r, 'a> Lookups<'r, 'a> {
                         joins: Vec::new(),
                     })
                     .joins
-                    .push(walk(segment.after, segment.hop.model.table_name()));
+                    .push(walk(segment.after, segment.hop.model.table_name())?);
             }
         }
         let paths: Vec<Vec<&'a RelationshipName>> = drafts.keys().cloned().collect();
@@ -139,7 +139,7 @@ impl<'r, 'a> Lookups<'r, 'a> {
                 joins: unique_chains(draft.joins.into_iter()),
             })
             .collect();
-        Self { own, shapes }
+        Ok(Self { own, shapes })
     }
 
     pub(super) const fn len(&self) -> usize {
@@ -189,21 +189,27 @@ impl<'r, 'a> Lookups<'r, 'a> {
 /// instead, and the hops after it are the lookup leg's joins ([`Lookups`]); on the whole-answer path no such hop exists,
 /// because `plan` dispatches there only for a question with no remote dimension. So a chain that
 /// crossed never contributes a join to the statement it has left.
-pub(super) fn chain_joins(resolution: &Resolution<'_>, own_table: &TableName) -> Vec<PlanJoin> {
-    unique_chains(every_dimension(resolution).filter_map(|resolved| {
-        let hops = resolved.join.as_deref()?;
-        Some(walk(cut(hops, resolution.model).map_or(hops, |cut| cut.before), own_table))
-    }))
+pub(super) fn chain_joins(
+    resolution: &Resolution<'_>,
+    own_table: &TableName,
+) -> Result<Vec<PlanJoin>, sutura_domain::model::NonExecutableModelTable> {
+    let chains = every_dimension(resolution)
+        .filter_map(|resolved| {
+            let hops = resolved.join.as_deref()?;
+            Some(walk(cut(hops, resolution.model).map_or(hops, |cut| cut.before), own_table))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(unique_chains(chains.into_iter()))
 }
 
 /// One join per hop, each starting at the table the previous hop ended on - `from` for the first.
-fn walk(hops: &[ResolvedJoin<'_>], from: &TableName) -> Vec<PlanJoin> {
+fn walk(hops: &[ResolvedJoin<'_>], from: &TableName) -> Result<Vec<PlanJoin>, sutura_domain::model::NonExecutableModelTable> {
     let mut origin = from;
     hops.iter()
         .map(|hop| {
-            let join = hop_join(hop.relationship, origin, hop.model);
+            let join = PlanJoin::try_hop(hop.relationship, origin, hop.model)?;
             origin = hop.model.table_name();
-            join
+            Ok(join)
         })
         .collect()
 }
@@ -233,42 +239,6 @@ fn unique_chains(chains: impl Iterator<Item = Vec<PlanJoin>>) -> Vec<PlanJoin> {
         }
     }
     joins
-}
-
-/// One hop as a statement's `JOIN`: `relationship`, starting from the table `origin`, into `target`.
-///
-/// One join term per declared key, in the key's order. `origin` is where this hop's statement
-/// starts - the metric's table for hop 1, each previous hop's target after - so every key's origin
-/// column is qualified by it and its target by the joined table. `JoinKeys::map` holds the
-/// relationship's own non-emptiness in its return type, so the plan's key list is `NonEmpty` by
-/// construction too - no `expect` needed to say so. Also how a fact leg joins its shared calendar
-/// (`telekom/sutura#780`).
-pub(super) fn hop_join(relationship: &Relationship, origin: &TableName, target: &Model) -> PlanJoin {
-    let target_table = target.table_name();
-    let keys = relationship.keys().map(|key| match key {
-        JoinKey::Equal { origin: o, target: t } => PlanJoinKey::Equal {
-            origin: PlanColumn::new(origin.clone(), o.clone()),
-            target: PlanColumn::new(target_table.clone(), t.clone()),
-        },
-        JoinKey::TruncatedEqual {
-            origin: o,
-            grain,
-            target: t,
-        } => PlanJoinKey::TruncatedEqual {
-            origin: PlanColumn::new(origin.clone(), o.clone()),
-            grain: *grain,
-            target: PlanColumn::new(target_table.clone(), t.clone()),
-        },
-    });
-    PlanJoin::new(
-        relationship.name().clone(),
-        // The joined model's own path: a dimension table in another dataset is still one
-        // statement. Its columns are qualified by the bare name beside it, for the reason
-        // `mono_plan`'s `own_table` gives.
-        target.table().clone(),
-        relationship.join_type(),
-        keys,
-    )
 }
 
 /// Every dimension the question mentions, grouped by or filtered on.

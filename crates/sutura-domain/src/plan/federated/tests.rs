@@ -13,7 +13,7 @@
 use crate::catalog::ColumnType;
 use crate::federation::Federation;
 use crate::measure::{AggregatedColumn, Measure, Term};
-use crate::model::{Aggregate, ColumnName, DimensionName, Grain, InvalidIdentifier, MetricName, TableName};
+use crate::model::{Aggregate, DimensionName, Grain, InvalidIdentifier, MetricName, TableName};
 use crate::plan::leg::LegPlan;
 use crate::plan::{
     AnswerKey, FederatedPlan, FederatedPlanError, InternalLabel, LinkKind, PlanBindings, PlanBucket, PlanColumn,
@@ -22,11 +22,6 @@ use crate::plan::{
 
 mod fixtures;
 use fixtures::*;
-
-/// Case 2's own ranking cells, split out for this file's own `max-lines` reason - see the
-/// module's own header.
-#[cfg(test)]
-mod ranking;
 
 /// More than one lookup leg, and a lookup leg that joins onto another.
 #[cfg(test)]
@@ -56,9 +51,17 @@ fn a_plan_with_two_legs_on_one_source_does_not_construct() {
 
 #[test]
 fn an_internal_label_is_in_a_namespace_no_question_can_name() {
-    // **The property first: nothing a catalog author or a caller can write reaches this namespace.**
-    // Every rendering starts with a digit, which the identifier parser refuses as a FIRST character,
-    // so it is one refusal for every spelling and length, not a list of reserved words to maintain.
+    // **The property first: nothing a catalog author or a caller can write reaches this namespace -
+    // for the names resolved by lookup, `DimensionName`/`MetricName`/`TableName`.** Every rendering
+    // starts with a digit, which their shared identifier parser refuses as a FIRST character, so it
+    // is one refusal for every spelling and length, not a list of reserved words to maintain.
+    //
+    // `ColumnName` is not asserted here: its own, wider grammar deliberately admits a leading digit
+    // (a real source names a column `16630`), so `0_link` is not refused as a column name either.
+    // That is not a hole in this namespace's guarantee: an `InternalLabel` is rendered into a
+    // `ResultLabel` and looked up as a
+    // `DimensionName` or a `MetricName`, never constructed into a `ColumnName`, so the collision this
+    // test rules out never had a `ColumnName` leg to begin with.
     let widest = InternalLabel::Leaf(usize::MAX).label();
     for label in [InternalLabel::link(0).label(), InternalLabel::Leaf(0).label(), widest.clone()] {
         assert!(
@@ -66,7 +69,6 @@ fn an_internal_label_is_in_a_namespace_no_question_can_name() {
             "{label} must not be a dimension name"
         );
         assert!(MetricName::parse(&label).is_err(), "{label} must not be a metric name");
-        assert!(ColumnName::parse(&label).is_err(), "{label} must not be a column name");
         assert!(TableName::parse(&label).is_err(), "{label} must not be a table name");
     }
 
@@ -94,6 +96,7 @@ fn a_plan_whose_legs_do_not_project_the_link_does_not_construct() {
     // a missing column when a leg had not projected it. A plan that cannot be joined is not a plan.
     let unlinked = LegPlan::Lookup {
         source: source(REMOTE_SOURCE),
+        metric: crate::pinned::stated_digest(crate::model::MetricName::parse("revenue").expect("a test metric is a metric")),
         table: table(FACT).into(),
         keys: vec![key("region", FACT)],
         bindings: PlanBindings::none(),
@@ -127,7 +130,7 @@ fn a_fact_leg_that_does_not_project_the_link_does_not_construct_either() {
     // `sutura_semantic::CompileFailure::NotAssembled`, keeping the side and label this reads.
     let unlinked = LegPlan::Fact {
         source: source(FACT_SOURCE),
-        metric: metric("revenue"),
+        metric: crate::pinned::stated_digest(metric("revenue")),
         tables: StatementTables::only(table(FACT)),
         bucket: bucket(),
         keys: vec![key("product_family", FACT)],
@@ -292,20 +295,39 @@ fn a_second_fact_on_the_first_fact_s_source_constructs() {
     assert!(plan.is_ok(), "two statements on one source are a two-fact plan, got {plan:?}");
 }
 
-/// D9 holds BOTH buckets: a second fact grouped by any column but the plan's is refused, so the
-/// combiner's join on the bucket label can only ever compare one calendar column with itself.
+/// A second fact on another data system buckets through the calendar listed on that system, so its
+/// bucket column is its own table's. D9 holds the bucket's label, grain and time column, though: a second fact
+/// grouped at another grain is refused, so the combiner's join on the bucket label can only ever
+/// compare periods of one length - and of one time column.
 #[test]
-fn a_second_fact_bucketed_on_another_column_does_not_construct() {
-    let federation = Federation::of(&Measure::Simple(term(Aggregate::Sum, "mrr_cents")));
-    let elsewhere = PlanBucket::new(
+fn a_second_fact_bucketed_through_its_own_calendar_constructs_at_the_plan_s_grain_only() {
+    let federation = || Federation::of(&Measure::Simple(term(Aggregate::Sum, "mrr_cents")));
+    let on = |grain| {
+        PlanBucket::new(
+            ResultLabel::bucket(),
+            grain,
+            PlanColumn::new(table("dim_orders"), column("month")),
+        )
+    };
+    let own_calendar = two_fact_plan(federation(), second_fact_on(SECOND_FACT_SOURCE, on(Grain::Month)));
+    assert!(
+        own_calendar.is_ok(),
+        "a second calendar on the second source is a plan, got {own_calendar:?}"
+    );
+    let coarser = two_fact_plan(federation(), second_fact_on(SECOND_FACT_SOURCE, on(Grain::Week)));
+    assert!(
+        matches!(coarser, Err(FederatedPlanError::BucketMismatch)),
+        "a second fact bucketed at another grain is not a plan, got {coarser:?}"
+    );
+    let other_column = PlanBucket::new(
         ResultLabel::bucket(),
         Grain::Month,
-        PlanColumn::new(table("dim_orders"), column("month")),
+        PlanColumn::new(table("dim_orders"), column("day")),
     );
-    let plan = two_fact_plan(federation, second_fact_on(SECOND_FACT_SOURCE, elsewhere));
+    let elsewhere = two_fact_plan(federation(), second_fact_on(SECOND_FACT_SOURCE, other_column));
     assert!(
-        matches!(plan, Err(FederatedPlanError::BucketMismatch)),
-        "a second fact bucketed elsewhere is not a plan, got {plan:?}"
+        matches!(elsewhere, Err(FederatedPlanError::BucketMismatch)),
+        "a second fact bucketed on another time column is not a plan, got {elsewhere:?}"
     );
 }
 
@@ -385,7 +407,7 @@ fn a_second_fact_that_does_not_project_the_link_does_not_construct() {
     let federation = Federation::of(&Measure::Simple(term(Aggregate::Sum, "mrr_cents")));
     let unlinked = LegPlan::Fact {
         source: source(SECOND_FACT_SOURCE),
-        metric: metric("revenue"),
+        metric: crate::pinned::stated_digest(metric("revenue")),
         tables: StatementTables::only(table("dim_orders")),
         bucket: bucket(),
         keys: vec![key("product_family", "dim_orders")],

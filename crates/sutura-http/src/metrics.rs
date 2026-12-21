@@ -14,10 +14,11 @@
 //!
 //! [`Metrics::install`] is the only place in this crate that registers a series, and it takes a
 //! [`sutura_runtime::metrics::RegistryBuilder`] to do it - never a built
-//! [`sutura_runtime::metrics::Registry`]. Four series whose value is the deployment rather than a
-//! request - `sutura_engine_worker_threads`, `sutura_catalog_metrics` and, when a per-replica spend
-//! ceiling is configured, the `sutura_spend_headroom_bytes` gauge and the
-//! `sutura_spend_bytes_total` counter - are registered against the same builder by
+//! [`sutura_runtime::metrics::Registry`]. Five series whose value is the deployment rather than a
+//! request - `sutura_engine_worker_threads`, `sutura_catalog_metrics`, when a per-replica spend
+//! ceiling is configured the `sutura_spend_headroom_bytes` gauge and the
+//! `sutura_spend_bytes_total` counter, and when other nodes are declared the
+//! `sutura_worker_slots_wanted` gauge - are registered against the same builder by
 //! [`crate::state::ServiceState::new`], which is the one place that has both the settings and the
 //! served bundle. A built registry cannot be registered against, so the set is closed once the
 //! builder is consumed.
@@ -68,6 +69,7 @@ pub(crate) const QUESTION_CODES: &[Label] = &[
     label("identity_unavailable"),
     label("insufficient_scope"),
     label("internal"),
+    label("method_not_allowed"),
     label("no_randomness"),
     label("not_a_question"),
     label("rate_limited"),
@@ -94,7 +96,6 @@ const REFUSAL_REASONS: &[Label] = &[
     label("budget_exhausted"),
     label("credential_unavailable"),
     label("cross_model_ratio_link_ambiguous"),
-    label("cross_model_ratio_spans_sources"),
     label("cross_model_ratio_without_shared_calendar"),
     label("cross_model_ratio_without_shared_dimension"),
     label("deadline_exceeded"),
@@ -109,12 +110,13 @@ const REFUSAL_REASONS: &[Label] = &[
     label("federation_not_executable"),
     label("grain_not_supported"),
     label("metric_unknown"),
-    label("multi_metric_top_not_executable"),
     label("no_billing_project"),
+    label("node_lost"),
     label("plan_needs_too_many_lookup_legs"),
     label("plan_spans_too_many_sources"),
     label("plan_tables_share_an_identifier"),
     label("question_needs_too_many_legs"),
+    label("remote_leg_not_certified"),
     label("resources_exhausted"),
     label("result_too_large"),
     label("source_refused"),
@@ -124,6 +126,7 @@ const REFUSAL_REASONS: &[Label] = &[
     label("too_many_filters"),
     label("too_many_metrics"),
     label("top_over_uncertified_rows"),
+    label("workers_not_ready"),
 ];
 
 const ANSWER: Label = label("answer");
@@ -386,6 +389,10 @@ mod tests {
     fn every_failure_code_is_a_label() {
         let every = [
             Failure::Unauthorized,
+            Failure::TokenTooLong {
+                found: 8193,
+                limit: 8192,
+            },
             Failure::InsufficientScope {
                 required: "catalog.read",
             },
@@ -405,6 +412,9 @@ mod tests {
             Failure::IdentityNotLinked,
             Failure::AtCapacity { retry_after_seconds: 1 },
             Failure::NoRandomness,
+            Failure::MethodNotAllowed {
+                allow: crate::problem::AllowedMethods::new([axum::http::Method::GET]),
+            },
             Failure::UnusableBillTo {
                 cause: crate::problem::UnusableBillTo::RawStatement,
             },
@@ -414,6 +424,7 @@ mod tests {
             // closed metric vocabulary is decided explicitly.
             match failure {
                 Failure::Unauthorized
+                | Failure::TokenTooLong { .. }
                 | Failure::InsufficientScope { .. }
                 | Failure::ToolNotEnabled { .. }
                 | Failure::HostNotAllowed
@@ -427,7 +438,8 @@ mod tests {
                 | Failure::IdentityUnavailable
                 | Failure::IdentityNotLinked
                 | Failure::AtCapacity { .. }
-                | Failure::NoRandomness => {}
+                | Failure::NoRandomness
+                | Failure::MethodNotAllowed { .. } => {}
             }
             assert!(
                 super::QUESTION_CODES.contains(&sutura_runtime::metrics::label(failure.code())),

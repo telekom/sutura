@@ -41,7 +41,7 @@ setup:
     echo "== checking the environment"
     cargo run -q -p sutura-dev -- doctor
     echo
-    echo 'Ready. just lists the tasks; just gates is what CI runs.'
+    echo 'Ready. just lists the tasks; just gates is the local sweep; just validate is what counts.'
 
 # Both locks in one task: no tool is pinned in both places, and `check-pins` keeps that true.
 # Bump the pinned inputs.
@@ -93,8 +93,8 @@ lint:
     # The cheap structural gates, seconds not minutes.
     cargo run -q -p xtask -- hygiene
 
-# Run the tests, or with a nextest filterset only the tests it selects.
-test $filter='':
+# Run tests with an optional nextest filterset and Cargo profile.
+test $filter='' $profile='':
     #!/usr/bin/env bash
     set -euo pipefail
     # The SAME nixpkgs Postgres `checks.nextest` uses, so the postgres cells RUN here rather than skip.
@@ -107,21 +107,21 @@ test $filter='':
     # other lanes' own `just test`/`just validate` share these cores, and `checks.nextest`'s nix
     # sandbox (what CI runs) declares no such thing, so it stays on the strict number by default.
     export SUTURA_DEV_RELAXED_TOLERANCE=1
-    cargo nextest run --workspace --all-features ${filter:+-E "$filter"}
-    [ -n "$filter" ] || cargo test --doc --workspace --all-features
+    cargo nextest run --workspace --all-features ${filter:+-E "$filter"} ${profile:+--cargo-profile "$profile"}
+    [ -n "$filter" ] || cargo test --doc --workspace --all-features ${profile:+--profile "$profile"}
 
-# `just test` restricted by one nextest filterset, e.g. `just test-only 'test(/^acceptance::/)'`; an empty one runs everything.
-test-only filter: (test filter)
+# `just test` restricted by one nextest filterset and optional Cargo profile; an empty filterset runs everything.
+test-only filter profile='': (test filter profile)
 
-# NOT a gate: not in `just validate`, not in `just gates`, not in `ci` - `github.com/telekom/
-# sutura#915`. A benchmark that fails a build on noise is worse than no benchmark; this produces a
-# number to cite in a decision record, on demand. Each harness prints the host's own load average
-# first, because a number taken under this repository's usual multi-lane load is not comparable
-# with one taken idle.
+# NOT a gate; host load is shown, and noise never fails a build.
 
 # Run every benchmark harness in the workspace.
 bench:
     cargo bench --workspace --all-features
+
+# Compare the per-caller visibility cache on a hosted runner or by hand.
+visibility-bench:
+    nix run .#cargo -- bench --locked -p sutura-app --bench visibility --all-features
 
 # THE FOUR E2E TARGETS BELOW are all gates: `checks.nextest` runs each, because files, a loopback
 # port and a pipe need no network and no credential. Each exists to run its one target while working
@@ -234,23 +234,32 @@ ci:
     # anything, and a gate that cannot run on the machine of the person who runs it gets skipped.
     system="${SUTURA_NIX_SYSTEM:-$(nix eval --raw --impure --expr builtins.currentSystem)}"
     printf 'checks for %s\n' "$system"
-    # api-docs IS in this list: nothing else runs rustdoc over every member with private items or
-    # renders the pages, so a broken doc link or an unrenderable item was invisible locally.
-    # helm-chart IS in this list rather than `just shipped`'s: it lints and renders one chart and
-    # validates against three vendored schema files, seconds rather than the minutes a release
-    # profile build costs - `nix/helm-chart.nix` carries the derivation.
-    # adbc-driver-bigquery IS in this list: it is the one venue that realises the four cross
-    # `libadbc_driver_bigquery.so` builds (review telekom/sutura#913 round 1 found no gate built the
-    # driver), so a broken driver triple reds this task like any other gate check.
-    # adbc-driver-postgresql, -duckdb and -clickhouse are in it for the same reason, over their own builds.
-    # postgres-linked-driver runs the adapter's tier cells through the LINKED static musl driver; only
-    # an x86_64-linux host executes it, and anywhere else the check is a stub that says so.
-    # vendored-oracledb runs the vendored driver's own unit tests, which the workspace excludes.
+    # api-docs alone renders private-item rustdoc for every member.
+    # helm-chart lints, renders and checks vendored schemas without a release build.
+    # adbc-driver-* builds every supported driver target; without these checks a broken
+    # cross target could remain unbuilt (telekom/sutura#913).
+    # postgres-linked-driver (the LINKED static musl driver), multi-node, k3s-autoscaling and k3s-worker-pool
+    # (NixOS VMs, KVM) run only on an x86_64-linux host; anywhere else each is a stub saying so.
+    # vendored-oracledb and vendored-clickhouse-adbc run the vendored drivers' own unit tests, which the workspace excludes.
     # slides builds the meetup deck, which `docs.yml` publishes; the build is nix-cached.
-    for check in hygiene reuse fmt clippy nextest doctest crap api-docs keycloak-tier postgres-tier clickhouse-tier helm-chart adbc-driver-bigquery adbc-driver-postgresql adbc-driver-duckdb adbc-driver-clickhouse postgres-linked-driver vendored-oracledb slides; do
-        printf '\n=== %s ===\n' "$check"
-        nix build ".#checks.$system.$check" -L
+    # Two VM venues declare at most 21 GiB guest RAM together; builders share the rest.
+    # Smaller or unreadable hosts stay serial. --cores divides the host CPU budget.
+    cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf 1)"
+    pages="$(getconf _PHYS_PAGES 2>/dev/null || printf 0)"
+    page_bytes="$(getconf PAGESIZE 2>/dev/null || printf 0)"
+    jobs=1
+    if [ "$cpus" -ge 8 ] && [ "$((pages * page_bytes))" -ge 34359738368 ]; then jobs=2; fi
+    cores=$((cpus / jobs))
+    checks=()
+    for check in hygiene reuse fmt clippy nextest doctest crap api-docs keycloak-tier postgres-tier clickhouse-tier helm-chart adbc-driver-bigquery adbc-driver-postgresql adbc-driver-duckdb adbc-driver-clickhouse postgres-linked-driver multi-node multi-node-postgres multi-node-clickhouse multi-node-oracle k3s-autoscaling k3s-worker-pool vendored-oracledb vendored-clickhouse-adbc slides; do
+        checks+=(".#checks.$system.$check")
     done
+    printf 'ci graph: checks=%s max-jobs=%s cores=%s\n' "${#checks[@]}" "$jobs" "$cores"
+    started=$SECONDS
+    status=0
+    nix build "${checks[@]}" -L --no-link --max-jobs "$jobs" --cores "$cores" || status=$?
+    printf 'ci graph: duration=%ss status=%s\n' "$((SECONDS - started))" "$status"
+    exit "$status"
 
 # Run every fresh-child bounded corpus measurement.
 measure-bounds:
@@ -274,7 +283,7 @@ hygiene:
     set -euo pipefail
     cargo run -q -p xtask -- hygiene
 
-# Everything CI runs. What to run before pushing.
+# The local sweep through host cargo; it builds no `checks.*` derivation, so `just validate` is what counts as verified.
 gates: hygiene
     #!/usr/bin/env bash
     set -euo pipefail
@@ -320,7 +329,7 @@ gates: hygiene
 bigquery-declared-principal *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "bigquery-declared-principal: scope sutura-exec-bigquery - the three hosted cells: two read \`SESSION_USER()\` per declared subject, one expects the pool to refuse a token minted for another audience."
+    echo "bigquery-declared-principal: scope sutura-exec-bigquery - the hosted cells: two read \`SESSION_USER()\` per declared subject, one expects the pool to refuse a token minted for another audience, and \`declared_principal::split\` reads a split leg's streams with the forwarded token."
     echo "bigquery-declared-principal: this is NOT a gate. Run \`just test\` for the whole workspace's suite."
     cargo nextest run -p sutura-exec-bigquery --all-features --run-ignored only \
       -E 'test(/declared_principal::/)' {{ args }}
@@ -379,7 +388,7 @@ check-api-docs:
 # The default-feature lane alone, without the rest of `just gates` - `ship-check`'s own surface
 # task for a Rust diff (#987). Every other compiling gate passes `--all-features`; this is the one
 # that compiles AND runs the tests `nix/shipped.nix`'s default set actually ships, and per
-# `AGENTS.md` it is not one of `just validate`'s eleven nix checks either - 7 of 87 studied red
+# `AGENTS.md` it is not one of `just validate`'s nix checks either - 7 of 87 studied red
 # PR/queue runs were exactly this failure, uncaught until CI.
 check-default-features:
     #!/usr/bin/env bash
@@ -441,9 +450,9 @@ check-claim-mutation-kills *args:
 
 # ---------------------------------------------------------------- artifacts ---
 
-# ONE, because one is published: before #111 this built one binary and so did the release, and
-# `github.com/telekom/sutura#685` step 2 folded the second binary #111 added back into it - the
-# HTTP surface is `sutura serve` now, not a second executable to build separately.
+# The HTTP surface is `sutura serve` since `github.com/telekom/sutura#685` step 2, not a second
+# executable. `nix/shipped.nix` ships a second binary, `sutura-operator`, which `.#sutura-operator`
+# builds and this task does not.
 # The release binary: the command-line tool, and the server as its `serve` subcommand.
 build-release:
     nix build .#sutura
@@ -461,13 +470,13 @@ install-release:
 install-dev:
     nix profile install .#sutura-dev
 
-# The release image: one binary, no shell, no package manager.
+# The release image of `sutura`: no shell, no package manager. `.#oci-operator` is the operator's.
 image:
     nix build .#oci
 
 # All four triples, not the two glibc ones: the musl targets are statically linked and swap in
 # mimalloc, so they are a genuinely different build with their own deps derivation and C compile.
-# Cross-build every shipped artifact: one binary at four triples.
+# Cross-build `sutura` at the four release triples; `sutura-operator`'s are `.#sutura-operator-<triple>`.
 build-all:
     nix build .#sutura-x86_64-unknown-linux-gnu
     nix build .#sutura-aarch64-unknown-linux-gnu
@@ -609,6 +618,12 @@ fuzz seconds="300" target="":
 fuzz-smoke:
     bash nix/run-fuzz.sh smoke
 
+# Compile the fuzz targets only - no fuzzing, no cache writes. Named apart from `cargo xtask
+# check-fuzz` (wiring only, compiles nothing). `ci.yml`'s `fuzz-compile` job (#2095) runs this
+# same app; `nix/fuzz-compile.nix` carries why it is separate from `fuzz` above.
+fuzz-compile:
+    nix run .#fuzz-compile
+
 # ------------------------------------------------------------------ tooling ---
 
 # Scan the whole worktree for secrets. The hook already covers each commit.
@@ -644,9 +659,9 @@ lint-ci:
     test "${#scripts[@]}" -gt 0
     nix run .#shellcheck -- -x "${scripts[@]}"
 
-# It exists because `docs.yml`'s verify job skips the 15m45s `hygiene` build for a docs-only pull
-# request, and a citation of a task that does not exist is the one property that skip cannot defer.
-# Same script CI runs, and the task list comes from `just --summary` rather than from a copy.
+# It exists because a citation of a task that does not exist is a failure `docs.yml`'s verify job can
+# judge in seconds, without the `hygiene` build. Same script CI runs, and the task list comes from
+# `just --summary` rather than from a copy.
 # The cheap, text-only half of the citation gate. Seconds, and no compiler.
 citations:
     #!/usr/bin/env bash
@@ -673,10 +688,6 @@ hooks *args:
 gcloud-login:
     pixi run --frozen -e gcloud gl
 
-# ------------------------------------------------------------------ test-infra ---
-# The Pulumi test infrastructure under `test-infra/`. The `infra-` prefix keeps these out of the way
-# of the Rust surface's tasks; everything runs through pixi, so there is no venv to keep in step.
-
 # Maps to pixi's `gl` task, which runs BOTH gcloud logins into ~/.config/gcloud: the CLI's own
 # credentials, and ADC, which client libraries read. `-e gcloud` is required because pixi declares
 # `gl` in that FEATURE's tasks. The same task as `gcloud-login` above.
@@ -697,6 +708,10 @@ infra-preview *flags:
     # acceptance legs use. just runs each line in a fresh shell, so the identity is set per command.
     PULUMI_BACKEND_URL="${PULUMI_BACKEND_URL:-file://{{ justfile_directory() }}/test-infra/pulumi/google}" GOOGLE_APPLICATION_CREDENTIALS="${GOOGLE_ADC:-$HOME/.config/gcloud/application_default_credentials.json}" bash {{ justfile_directory() }}/test-infra/pulumi/google/config-from-env.sh --stack "{{stack}}"
     PULUMI_BACKEND_URL="${PULUMI_BACKEND_URL:-file://{{ justfile_directory() }}/test-infra/pulumi/google}" GOOGLE_APPLICATION_CREDENTIALS="${GOOGLE_ADC:-$HOME/.config/gcloud/application_default_credentials.json}" pixi run -e infra preview --stack "{{stack}}" {{flags}}
+
+# Offline resource declarations only; BigQuery enforces the live grants.
+infra-test *args:
+    pixi run --frozen -e infra python test-infra/pulumi/google/test_split.py {{args}}
 
 # `pulumi up` - apply the stack. Sample/verify before applying: `just infra-preview`.
 infra-up *flags:
@@ -720,14 +735,14 @@ infra-set:
     case "${PULUMI_BACKEND_URL:-file://{{ justfile_directory() }}/test-infra/pulumi/google}" in file://*) test -n "${PULUMI_CONFIG_PASSPHRASE:-}" || (echo "infra: set PULUMI_CONFIG_PASSPHRASE (machine env or secret)" >&2 && exit 1) ;; esac
     STACK="{{stack}}" BQ_TEST_ENV="{{bq_test_env}}" PULUMI_BACKEND_URL="${PULUMI_BACKEND_URL:-file://{{ justfile_directory() }}/test-infra/pulumi/google}" bash {{ justfile_directory() }}/test-infra/pulumi/google/sync-bq-test-env.sh
 
-# The one cell that needs a REAL identity provider rather than the mock - a real RS256 signature
+# The three cells that need a REAL identity provider rather than the mock - a real RS256 signature
 # over a real JWKS document, neither of which `sutura_dev::issuer` can generate. The binary reads
 # the JWKS as its `key_set_file`; the HARNESS fetched it over HTTPS, nobody reads a discovery
 # document here.
-# `#[ignore]`d, so `just test` never reaches it: `nix/keycloak-tier.nix`'s own header names the JVM
+# `#[ignore]`d, so `just test` never reaches them: `nix/keycloak-tier.nix`'s own header names the JVM
 # boot as a cost every `cargo nextest run` should not pay, and `sutura_dev::provisioned::here`'s
 # skip/fail flag is shared with the Postgres tier - see `crates/sutura-cli/tests/served/harness/
-# keycloak.rs`'s own header for why this cell bypasses it rather than reusing it. This is NOT a
+# keycloak.rs`'s own header for why these cells bypass it rather than reusing it. This is NOT a
 # gate: `just validate`'s nix checks have no network beyond loopback for THIS tier either, since the
 # tier is started here rather than already up.
 # CI runs the same leg through `nix run .#keycloak-served-test`, on the pinned toolchain, gated on
@@ -735,11 +750,11 @@ infra-set:
 # other - the pattern the since-removed `bigquery-acceptance` leg established (#430) - and this
 # recipe starts and stops the tier
 # itself rather than delegating to the app, so a developer's own cargo runs it directly.
-# Start the keycloak tier, run the one real-issuer cell, stop the tier - fails rather than skips.
+# Start the keycloak tier, run the three real-issuer cells, stop the tier - fails rather than skips.
 keycloak-served-test:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "keycloak-served-test: scope sutura-cli - the one composed-binary cell over a real Keycloak tier."
+    echo "keycloak-served-test: scope sutura-cli - the three real-issuer cells over a real Keycloak tier."
     echo "keycloak-served-test: this is NOT a gate. Run \`just test\` for the whole workspace's suite."
     # Tear down only a tier THIS recipe started. `status` answers 0 (up - not ours), 3 (a JVM runs
     # but is unclaimed - not ours either) or 1 (nothing running - our cold start owns the teardown).
@@ -749,7 +764,7 @@ keycloak-served-test:
     nix run .#keycloak-tier -- status >/dev/null 2>&1 || rc=$?
     nix run .#keycloak-tier -- start
     if [ "$rc" = 1 ]; then trap 'nix run .#keycloak-tier -- stop' EXIT; fi
-    cargo nextest run -p sutura-cli --run-ignored only \
+    cargo nextest run -p sutura-cli --all-features --run-ignored only \
       -E 'test(a_real_keycloak_issued_token_is_verified_by_the_composed_binary_and_a_wrong_audience_is_refused) | test(a_real_idp_mints_an_id_token_whose_aud_is_a_third_partys) | test(a_real_idp_exchanges_each_subjects_own_token_for_the_pool_audience)'
 # ------------------------------------------------------------------ dev flow ---
 
@@ -824,8 +839,8 @@ clickhouse-tier *args:
 dev-up:
     cargo run -q -p xtask -- dev-up
 
-# Off by default because nothing here can use one yet: `CredentialBroker` does not exist. The
-# reasoning lives beside the service in compose.services.yaml.
+# Off by default: a two-caller row test runs in the `cube` profile against its own Keycloak, not this
+# one; see compose.services.yaml for what it does and does not show.
 # The same, plus the identity provider.
 dev-up-identity:
     cargo run -q -p xtask -- dev-up --with identity
@@ -844,10 +859,7 @@ dev-up-datahub:
 dev-up-openmetadata:
     cargo run -q -p xtask -- dev-up --with openmetadata
 
-# Off by default because it is a full database server and nothing here reads it in `just validate` -
-# `compose.services.yaml`'s own `oracle` row says why there is no nix-native tier to converge to.
-# The same, plus Oracle Database - `github.com/telekom/sutura#127` - serving TCPS over the wallet
-# `nix/oracle-tier-tls.sh` writes first (#1425).
+# The same, plus Oracle Database (`github.com/telekom/sutura#127`) over the TCPS wallet `nix/oracle-tier-tls.sh` writes first (#1425). Off by default: no `just validate` leg starts one.
 dev-up-oracle:
     bash nix/oracle-tier-tls.sh
     cargo run -q -p xtask -- dev-up --with oracle
@@ -866,13 +878,15 @@ dev-up-cube:
 cube-acceptance:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "cube-acceptance: scope sutura-catalog-cube, sutura-cli and sutura-app - the live Cube tier: the metadata API read through"
+    echo "cube-acceptance: scope sutura-exec-cube, sutura-catalog-cube, sutura-cli and sutura-app - the live Cube tier: the metadata API read through"
     echo "cube-acceptance: src/http.rs's HttpMetaReader (hence --features http), and a token the tier did not sign refused."
     echo "cube-acceptance: then examples/cube through a composed \`sutura mcp\` against the same tier."
     echo "cube-acceptance: then examples/metrics-layer served as two callers, through its DataHub fake, Keycloak and Cube."
     echo "cube-acceptance: then sutura-app's golden and differential cells for the cube data system, against the same tier."
+    echo "cube-acceptance: also the executor's planned SQL and HTTP transport cells."
     echo "cube-acceptance: run \`just test\` for the whole workspace's suite; this target is NOT part of it."
     cargo run -q -p xtask -- dev-up --with cube
+    cargo test -p sutura-exec-cube --all-features --lib --test http -- --nocapture
     SUTURA_DEV_REQUIRE_TIER=1 cargo test -p sutura-catalog-cube --features http --test provisioned -- --ignored --nocapture
     SUTURA_DEV_REQUIRE_TIER=1 cargo test -p sutura-cli --features cube --test mcp -- cube:: --ignored --nocapture
     SUTURA_DEV_REQUIRE_TIER=1 cargo test -p sutura-cli --features cube,datahub --test served -- metrics_layer:: --ignored --nocapture
@@ -882,21 +896,7 @@ cube-acceptance:
 # says the `cube` cells run instead of `just test`.
 ci-cube-tier: cube-acceptance
 
-# Oracle adapter, catalog and served password cells. Keep the CI app's filters aligned.
-oracle-acceptance:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "oracle-acceptance: scope sutura-exec-oracle, sutura-catalog-rdbms and sutura-cli's served source-password cell. NOT a gate: run \`just test\` for the whole suite."
-    export SUTURA_DEV_USER="${SUTURA_DEV_USER:-sutura}"
-    export SUTURA_DEV_PASSWORD="${SUTURA_DEV_PASSWORD:-$(openssl rand -hex 12)}"
-    just dev-up-oracle
-    export SUTURA_DEV_REQUIRE_TIER=1
-    export SUTURA_ORACLE_TIER_CA="$PWD/target/oracle-tier-tls/ca.pem"
-    set +e
-    cargo nextest run -p sutura-exec-oracle -p sutura-catalog-rdbms --all-features --run-ignored only --no-fail-fast -E 'test(/^acceptance::/) | test(/^oracle_provisioned::/) | test(/^tests::end_user::live::/)'
-    status=$?
-    cargo test -p sutura-cli --features agent,oracle --test served -- source_password::an_oracle_source_password_reaches_no_reply_and_no_log_line_of_a_served_binary --ignored --nocapture || status=$?
-    exit "$status"
+import "nix/oracle-native.just"
 
 # The sibling of `dev-up-identity` and `dev-up-datahub`, and it exists for the reason they do: a
 # service behind a profile is brought up by the task named after that profile, and the tier's own
@@ -987,7 +987,7 @@ dev-clear:
 demo-check:
     bash examples/demo-chatinterface/start.sh --check
 
-# NOT a gate, deliberately - the plan's own rule and #595's: a demo that fails a gate gets disabled,
+# NOT a gate, deliberately - #595's rule: a demo that fails a gate gets disabled,
 # and a disabled demo holds nothing. It needs a language model, which no gate has. The configuration,
 # image build and supervision are in `examples/demo-chatinterface/start.sh`; `docs/demo.md` is the walkthrough.
 # The local chat demo: the sutura server and a chat client over `examples/single-player`.

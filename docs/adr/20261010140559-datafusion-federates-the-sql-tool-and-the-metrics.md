@@ -53,7 +53,7 @@ Five more facts, measured for this record:
   catalog gives an Arrow schema only through a mapping from that text to an Arrow type (decision 1).
 
 This record uses the posture names of the code: `shared-service-user` and
-`impersonation-at-source`. The published pages call the second one *secure-impersonation*. A source
+`impersonation-at-source`. Earlier published pages called the second one *secure-impersonation*. A source
 with the second posture declares how the caller reaches it: a token exchange, an ordered chain of
 exchanges (hops), or, for ClickHouse with no `delegation`, `EXECUTE AS`. *Amendment, 2026-10-12*
 names the declaration of each source.
@@ -117,7 +117,10 @@ one source. **The default is `false`.**
   the first.
 - **`false`:** DataFusion parses and plans the statement. A plan whose scans name more than one
   source is refused with a typed refusal, a new `RawRefusalReason` variant, before any leg exists.
-  A plan over one source runs as one statement at that source.
+  A plan over one source runs the subtrees selected by the planner's cut at that source, with the
+  remaining operators local. *Clarification, 2026-11-16:* Cube joins remain local over supported child plans even with
+  this switch off. Extra source rows can reach the existing per-part row bounds or local
+  working-set and deadline limits sooner.
 - **`true`:** the statement is federated as this decision describes.
 - `true` in a build without the `sql` cargo feature is a startup refusal. Such a build keeps today's
   `run_sql`: one source, the text passed through unparsed.
@@ -211,13 +214,16 @@ shipped builds.** Federation in `run_sql` needs datafusion's `sql` feature. That
 closure of each build that links the tool. ADR 0006, ADR 0007 and ADR 0013 call *not having a
 parser* a property. That property ends for such a build.
 
-An image that the owner names turns it on. So the default artefact keeps the property, and the
-decision to give it up is visible in a diff. Rejected: on in every build.
+The named `:<version>-sql` and `:<version>-sql-musl` images turn it on, using the same
+`/bin/sutura` executable name and adapter set. Default images and binary tarballs keep the feature
+off; no SQL `latest` alias is published. `nix/shipped.nix` checks the embedded dependency graph
+for both parser crates in the SQL variant and their absence in the default variant. This checks
+crate presence, not the planner's behavior. Rejected: on in every build.
 
-**Limit.** No check holds the default build free of a parser yet. ADR 0013's evidence is that
-neither crate is in `Cargo.lock`. `Cargo.lock` resolves every feature, so that evidence ends with
-this feature too. PR 5b adds a gate over the default build's resolved tree that fails when `sqlparser` or
-`datafusion-sql` is in it.
+**Limits.** `just check-default-features` rejects both parser crates in cargo's default resolved
+tree, which differs from the release feature list. `just shipped` checks the embedded release
+graph; `just validate` does not run that check. `Cargo.lock` resolves every feature and cannot
+prove their absence from one build.
 
 ## Decision 3: DataFusion plans the certified metric question, and every question value stays a bound parameter
 
@@ -438,7 +444,7 @@ at every source. The catalog read needs none at a source. PR 2 deletes the code 
 ClickHouse now declares `EXECUTES_LEGS`, so the sentence *ClickHouse and Cube cannot run a leg* in
 the amendment above holds for Cube only. The ClickHouse decision above holds in the adapter: a
 leg presented as a principal with no token would run through `EXECUTE AS`, and the adapter refuses
-it as `ClickHouseError::LegUnderExecuteAs` before it sends anything. A leg runs as the shared
+it as `AdbcError::LegUnderExecuteAs` before it sends anything. A leg runs as the shared
 `user` of a `shared-service-user` source, or signed in with the caller's `delegation` token.
 **Limit.** The adapter refuses that leg after the mint, so the answer fails with the adapter's
 error and not with the `federation_not_executable` refusal.
@@ -506,3 +512,136 @@ for `run_sql`, from 5b. This follows from the owner decision of 2026-10-16: no e
 **What this changes in the record.** Decision 3 holds with the one point above. Q3 stays recorded and
 no PR applies it. If an engine cut returns to the metric path, it needs its own record that answers
 F1 to F4. The PR 4 row is marked not built. PRs 5a and 5b are as decision 5 says.
+
+## Fourth amendment, 2026-11-06: a ClickHouse leg runs under `EXECUTE AS`
+
+The owner decided that a federated ClickHouse leg runs as the same identity that a whole query on
+that source runs as. This replaces "Decision: ClickHouse with no `delegation`" of the 2026-10-12
+amendment, and the refusal of the second amendment.
+
+**Decision.** A ClickHouse source with posture `impersonation-at-source` and no `delegation` runs a
+federated leg as the caller's switched user: `EXECUTE AS "<user>" <statement>`, the per-statement
+form, as a whole query already does. The adapter's refusal `AdbcError::LegUnderExecuteAs` is
+deleted with the change that lifts it. Until that change lands, the adapter refuses the leg as the
+second amendment says. A leg on a remote node that owns a switching source also runs: that node's
+broker names the user from its own verification of the caller.
+
+**Why the refusal was a policy and not a technical limit.** The 2026-10-12 decision is about who
+holds the credential. It names no statement shape that fails under the switch. A leg is one
+statement: one `SELECT`, with no CTE, no `SET`, no `USE` and no `SETTINGS` clause. The adapter
+opens one connection for it and sends one SQL text, so the prefix reaches every statement the leg
+sends.
+
+**The operator requirement.** On each node that reads a switching source, the service user in
+`user` holds `GRANT IMPERSONATE ON <user>` only on the ClickHouse user of each caller it serves, by
+name. Never `IMPERSONATE ON *`, never `ALL ON *.*` (`ALL` includes `IMPERSONATE` on every user,
+ADR 0040), and never on itself, on `default` or on an administrative user. The server sets
+`access_control_improvements.allow_impersonate_user = 1`.
+
+**Limits.**
+
+- This is the deployment's credential switching identity, not the caller's credential. The
+  2026-10-12 objection stands as a stated limit. The server's `IMPERSONATE` grants decide which
+  users a switch can reach.
+- sutura holds no list of callers (Rejected, 2026-10-12 amendment). The server's grants are the
+  only bound on which user a verified `sub` becomes.
+- Read from the ClickHouse server source, not measured: under the switch, the server applies the
+  target user's settings profile and then clamps the settings that sutura sent against it. A target
+  user whose profile sets `readonly = 1` drops them, and a constraint (`const`, `readonly`, `min` or
+  `max`) on one of them drops or bounds it, with no error. A caller's profile must neither set
+  `readonly = 1` nor constrain a setting that sutura sends. `readonly` of 0 or 2 alone is not
+  enough.
+- Measured once, on the 26.9.15.5 tier: under a user whose profile sets `readonly = 1`, a left
+  join answered an unmatched key as the type's empty value and not as NULL, with no error: a silent
+  wrong answer for a leg. That `join_use_nulls` was the dropped setting is read from the source,
+  and no constraint was run. A whole query runs the same statement shape under the same clamp, and
+  that was not measured separately.
+- A node that reads a leg learns the caller's unmasked name, because the ClickHouse user is that
+  name.
+- The vendored driver sends no request when it connects: its connection constructor runs no query,
+  and its only send is a statement's fetch. The tier's `system.query_log` shows, for that database,
+  the wrapper and the inner `SELECT` and no other finished statement. A statement that a later
+  driver adds would run as the service user and not as the switched user, and nothing here would
+  catch it.
+
+## Fifth amendment, 2026-11-07: a switched ClickHouse statement carries its own settings, and a leg runs under the switch
+
+**Status of the amendment: accepted; it corrects four statements of the fourth amendment.** Two
+changes make them stale. The second amendment of ADR 0040 records the first: every statement the
+ClickHouse adapter runs for an answer carries the settings that sutura pins in its own `SETTINGS`
+clause, as well as in the connection options (`github.com/telekom/sutura#1824`). The second is the
+change that the fourth amendment waits for: the adapter no longer refuses a leg under the switch
+(`github.com/telekom/sutura#1830`). The fourth amendment's decision stands.
+
+- **"The adapter's refusal `AdbcError::LegUnderExecuteAs` is deleted with the change that lifts
+  it. Until that change lands, the adapter refuses the leg as the second amendment says."** That
+  change has landed. `execute` sends a leg through the same `run` as a whole question, and the
+  variant is deleted. On the tier, a leg switched to a granted user answers under that user's own
+  grants, is refused for a database that only the service user reads, and is refused for a user on
+  whom the service user holds no `IMPERSONATE`. For one leg, `system.query_log` shows its `SELECT`
+  under the switched user and the wrapper under the service user, and no other finished statement
+  in its database.
+  The run is `github.com/telekom/sutura/actions/runs/42318511239/job/128237056230`.
+- **"A leg is one statement: one `SELECT`, with no CTE, no `SET`, no `USE` and no `SETTINGS`
+  clause."** A leg's statement ends in that `SETTINGS` clause. The argument holds: the adapter
+  sends one SQL text on one connection, so the `EXECUTE AS` prefix reaches every statement the leg
+  sends. The clause stays on the switched statement only while it is the statement's own first
+  `SETTINGS`. The adapter refuses, as `AdbcError::SettingsNotOwn`, a statement for which that would
+  not hold.
+- **"... drops or bounds it, with no error. A caller's profile must neither set `readonly = 1` nor
+  constrain a setting that sutura sends."** The server still drops a forbidden connection setting
+  without an error. It refuses a statement's own setting that the profile forbids: `READONLY` (164)
+  under `readonly = 1`, `SETTING_CONSTRAINT_VIOLATION` (452) for a constraint. The adapter reads
+  both as `AdbcError::SettingRefused`, and its `source_refused` answers `true`, so the caller gets
+  `source_refused` and not the retryable failure of an outage. The requirement on the profile
+  stands. A profile that breaks it is refused, for a whole question and for a leg, and no longer
+  answered wrongly. A profile that caps `max_execution_time` below the time a query has left is
+  refused with 452 on every request; before, the server held the query to the cap.
+- **"Measured once, on the 26.9.15.5 tier: ... a silent wrong answer for a leg. ... A whole query
+  runs the same statement shape under the same clamp, and that was not measured separately."**
+  The leg measurement was made before the clause existed. Both are measured now, on the tier's
+  ClickHouse, which `nix/clickhouse-tier.nix` pins at 26.9.15.5, under a user whose profile sets
+  `readonly = 1`. The jobs do not print the version.
+  - A whole switched question with a left join did not answer an unmatched key as `NULL`, as the
+    unswitched question did, against the tree without the clause, at
+    `github.com/telekom/sutura/actions/runs/42293738301/job/128154791843`. The run prints the
+    `NULL` row that the switched answer lacks, and not the row that it answered; that the key came
+    back as `''` is the fourth amendment's earlier measurement.
+  - A switched leg is refused as `AdbcError::SettingRefused` with 164, `Cannot modify
+    'max_execution_time' setting in readonly mode`, and its `source_refused` answers `true`, at
+    `github.com/telekom/sutura/actions/runs/42318511239/job/128237056230`. The refusal names
+    `max_execution_time`, the first setting of the clause, so it does not show which setting a
+    left join would have lost. In the same job, a leg switched to an ordinary user answers an
+    unmatched key as `NULL`.
+  - That the clamp dropped the connection settings, and what a constraint does, stay read from the
+    server source.
+
+**Limits.**
+
+- 164 is measured for a whole question, at
+  `github.com/telekom/sutura/actions/runs/42293738301/job/128153500961`, and for a leg, at the job
+  above. 452 is read from the server source, not measured: no tier profile carries a constraint.
+- That the caller sees `source_refused` is read from the application's mapping of the adapter's
+  `source_refused`, for a whole question and for a leg (`crates/sutura-app/src/federated/leg.rs`).
+  No served surface ran it.
+- No cell runs a lookup leg, or a leg on a remote node, under the switch: the tier cells run a fact
+  leg through the adapter. The fourth amendment's sentence that a leg on a remote node also runs is
+  read from the application's admission of a remote leg (`crates/sutura-app/src/remote_leg.rs`),
+  which takes a source that impersonates at source and executes legs. It is not measured.
+
+## Sixth amendment, 2026-11-17: an explicitly mapped NUMBER keeps its source semantics
+
+A UTF-8 representation preserves an Oracle NUMBER's digits, not its ordering. Evaluating `MAX` or
+`ORDER BY` over that representation can return a different answer from the source. The planner
+identifies value-dependent uses before optimization. Such a query runs at one Oracle source using
+the original admitted and resolved AST, with the existing Oracle spelling and text-policy views;
+it never sends the engine's text coercions to Oracle. Every original physical table is resolved
+again against that source alone, including a table optimization removed. The resulting set is
+passed to the existing source runner, under the same credential, row and deadline controls.
+
+A query that would need local evaluation of those values is refused as `unsupported_syntax`
+before opening credentials. Plain projections and unrelated operations keep the existing route.
+This deliberately provides no local decimal representation, cross-source numeric combine or
+complete Oracle function translator. The engine still admits the query and its function set;
+unsupported source functions remain source refusals or failures. Tests use a numeric fake source
+and pin both numeric results and refusal-before-open; native Oracle execution is a separate venue.

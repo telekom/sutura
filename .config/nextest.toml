@@ -71,6 +71,18 @@ success-output = "immediate"
 filter = "binary(conformance) + binary(bound)"
 success-output = "immediate"
 
+# Keep the million-row fixture census and query timings visible on successful runs.
+[[profile.default.overrides]]
+filter = "binary_id(=sutura-app::golden) & test(raw_prefilter_matches_the_baseline_over_one_million_actual_native_rows)"
+success-output = "immediate"
+
+[[profile.default.overrides]]
+# The ClickHouse switched-leg cell that reads `system.query_log` prints the rows it asserts on, so
+# a change in what the server logs is visible beside the assertion. A passing cell's `OBSERVED`
+# line is shown rather than captured.
+filter = "binary_id(sutura-exec-clickhouse::adbc_execute_as_legs)"
+success-output = "immediate"
+
 # The fixtures that spawn a REAL nested `cargo nextest run` over a throwaway crate: the gas family,
 # `causality::tests` and `rot`'s kill half (the filter also queues `causality::tests`' one pure
 # cell). Capped as a GROUP, and given a 900s ceiling (`terminate-after = 15`, set on the override
@@ -115,6 +127,7 @@ success-output = "immediate"
 real-cargo = { max-threads = 2 }
 entry-cap = { max-threads = 1 }
 paired-gate = { max-threads = 1 }
+oracle-catalog-fixture = { max-threads = 1 }
 
 [[profile.default.overrides]]
 # The composite gas cell runs TWO nested `causality::run`s (the `Pass` shape and its laundered
@@ -197,3 +210,16 @@ slow-timeout = { period = "60s", terminate-after = 20 }
 filter = "(binary_id(sutura-bounded-read) & test(/^walk::walk_entry_cap_tests::(a_tree_with_more_entries_than_the_cap_is_refused|a_tree_at_exactly_the_cap_is_walked)$/)) | (binary_id(sutura-catalog-okf::refusals) & test(=tests::a_directory_with_more_than_max_entries_is_refused)) | (binary_id(sutura-catalog-datacontract::refusals) & test(=tests::a_directory_with_more_than_ten_thousand_entries_is_refused))"
 test-group = "entry-cap"
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The two ClickHouse tier `readonly` cells pass on an answer under sutura's settings OR on a refused
+# setting (`SettingRefused`: server code 164 `READONLY` or 452 `SETTING_CONSTRAINT_VIOLATION`); their
+# `OBSERVED` line says which, so it is shown rather than captured.
+[[profile.default.overrides]]
+filter = "binary_id(sutura-exec-clickhouse::adbc_execute_as) & test(/^adbc_execute_as::a_readonly_switched_/)"
+success-output = "immediate"
+
+# These cells recreate the same dictionary fixture tables in one provisioned Oracle schema.
+# Serialize this integration binary only; other Oracle binaries keep their own scheduling.
+[[profile.default.overrides]]
+filter = "binary_id(=sutura-catalog-rdbms::oracle_provisioned)"
+test-group = "oracle-catalog-fixture"

@@ -34,11 +34,10 @@ use std::time::Duration;
 use super::Config;
 
 use crate::error::Error;
-use crate::external_auth::ExternalAuth;
 
 /// Represents configuration used to create a connection pool using
 /// [create_pool()](`crate::create_pool`).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolConfig {
     connection_config: Config,
     min_connections: Option<usize>,
@@ -104,6 +103,12 @@ impl PoolConfig {
         self.connection_increment.unwrap_or(1)
     }
 
+    /// Returns whether a login may use a 10G or 11G password verifier when
+    /// the database asks for one. The default value is false.
+    pub fn allow_legacy_verifiers(&self) -> bool {
+        self.connection_config.allow_legacy_verifiers()
+    }
+
     /// Returns the driver name in use by the configuration.
     pub fn driver_name(&self) -> &str {
         self.connection_config.driver_name()
@@ -113,6 +118,19 @@ impl PoolConfig {
     /// establishing a connection to the database. The default value is true.
     pub fn follow_redirects(&self) -> bool {
         self.connection_config.follow_redirects()
+    }
+
+    /// Returns a new `PoolConfig` given a connection configuration.
+    pub fn from_connection_config(connection_config: Config) -> Self {
+        Self {
+            connection_config,
+            min_connections: None,
+            max_connections: None,
+            connection_increment: None,
+            ping_interval: Some(Duration::from_secs(60)),
+            ping_timeout: None,
+            pool_id: String::new(),
+        }
     }
 
     /// Returns the full connect descriptor associated with the configuration.
@@ -163,6 +181,16 @@ impl PoolConfig {
         self.connection_config.program()
     }
 
+    /// Sets whether a login may use a 10G or 11G password verifier when the
+    /// database asks for one. When false, the connection attempt fails with
+    /// [ErrorKind::PasswordVerifierRefused](crate::ErrorKind::PasswordVerifierRefused)
+    /// before any value derived from the password is sent.
+    pub fn set_allow_legacy_verifiers(mut self, value: bool) -> Self {
+        self.connection_config =
+            self.connection_config.set_allow_legacy_verifiers(value);
+        self
+    }
+
     /// Sets the authorization mode that should be used to establish a
     /// connection to the database.
     pub fn set_auth_mode(mut self, value: u8) -> Self {
@@ -203,16 +231,9 @@ impl PoolConfig {
     }
 
     /// Sets the user name and password to use for connecting to the database.
-    pub fn set_credentials(self, user: &str, password: &str) -> Self {
-        self.set_user(user).set_password(password)
-    }
-
-    /// Sets the method to use to authenticate to the database instead of a
-    /// user name and a password. Note that external authentication requires
-    /// the use of the tcps protocol.
-    pub fn set_external_auth(mut self, value: ExternalAuth) -> Self {
+    pub fn set_credentials(mut self, user: &str, password: &str) -> Self {
         self.connection_config =
-            self.connection_config.set_external_auth(value);
+            self.connection_config.set_credentials(user, password);
         self
     }
 
@@ -263,12 +284,6 @@ impl PoolConfig {
         Ok(self)
     }
 
-    /// Sets the password to use when connecting to the database.
-    pub fn set_password(mut self, value: &str) -> Self {
-        self.connection_config = self.connection_config.set_password(value);
-        self
-    }
-
     /// Sets the interval after which a ping should be performed on a
     /// connection before being returned to the caller. A value of None implies
     /// that pings will never be performed.
@@ -293,6 +308,12 @@ impl PoolConfig {
         Ok(self)
     }
 
+    /// Sets the proxy user to use when connecting to the database.
+    pub fn set_proxy_user(mut self, value: &str) -> Self {
+        self.connection_config = self.connection_config.set_proxy_user(value);
+        self
+    }
+
     /// Sets the size to use for the statement cache associated with the
     /// connection to the database.
     pub fn set_stmtcachesize(mut self, value: usize) -> Self {
@@ -310,10 +331,9 @@ impl PoolConfig {
     /// Sets the certificates, in PEM format, that the certificate presented
     /// by the database server is verified against when a TCPS connection is
     /// established. They replace the public certificate roots, which are then
-    /// not trusted. A wallet without a private key still adds its
-    /// certificates to the ones set here. An error is returned if the value
-    /// contains no certificates or contains one that cannot be used as a
-    /// trust anchor.
+    /// not trusted. The certificates of a wallet are still added to the ones
+    /// set here. An error is returned if the value contains no certificates or
+    /// contains one that cannot be used as a trust anchor.
     pub fn set_trust_anchors_pem(
         mut self,
         value: &str,
@@ -323,9 +343,22 @@ impl PoolConfig {
         Ok(self)
     }
 
-    /// Sets the user to use when connecting to the database.
-    pub fn set_user(mut self, value: &str) -> Self {
-        self.connection_config = self.connection_config.set_user(value);
+    /// Sets the OAUTH token to use when connecting to the database.
+    pub fn set_token(mut self, token: &str) -> Self {
+        self.connection_config = self.connection_config.set_token(token);
+        self
+    }
+
+    /// Sets the IAM token and private key to use when connecting to the
+    /// database.
+    pub fn set_token_and_private_key(
+        mut self,
+        token: &str,
+        private_key: &str,
+    ) -> Self {
+        self.connection_config = self
+            .connection_config
+            .set_token_and_private_key(token, private_key);
         self
     }
 
@@ -376,14 +409,6 @@ impl PoolConfig {
 
 impl Default for PoolConfig {
     fn default() -> Self {
-        Self {
-            connection_config: Config::default(),
-            min_connections: None,
-            max_connections: None,
-            connection_increment: None,
-            ping_interval: Some(Duration::from_secs(60)),
-            ping_timeout: None,
-            pool_id: String::new(),
-        }
+        Self::from_connection_config(Config::default())
     }
 }

@@ -27,7 +27,7 @@ pub(crate) fn open_bigquery(
     let mut engines: Option<sutura_app::Warehouses<super::BigQuerySource>> = None;
     for source in declared {
         let configured = super::configured_source(source, registry)?;
-        let engine = build_bigquery(source, configured, request_timeout, outbound)?;
+        let engine = build_bigquery(source, configured, registry.google_endpoints(), request_timeout, outbound)?;
         engines = Some(match engines {
             None => sutura_app::Warehouses::of(engine),
             Some(open) => open.and(engine).map_err(super::flatten)?,
@@ -87,10 +87,10 @@ pub(crate) fn open_bigquery(
 fn build_bigquery(
     source: &sutura_domain::model::SourceName,
     configured: &sutura_config::ConfiguredSource,
+    endpoints: &sutura_config::google_endpoints::GoogleEndpoints,
     _request_timeout: sutura_config::RequestTimeout,
     outbound: Option<&sutura_tls::Declared>,
 ) -> Result<super::BigQuerySource, String> {
-    crate::bigquery_driver::refuse_undeliverable_outbound(source, outbound)?;
     let sutura_config::SourcePlacement::BigQuery {
         ref billing,
         max_bytes_billed,
@@ -161,24 +161,27 @@ fn build_bigquery(
     // refuses a `workload_identity` block on a shared entry and refuses its absence on an
     // impersonating one, so the presence of the block IS the posture and there is no third state.
     //
-    // **`audience` is load-bearing again.** It was read by nothing for three rounds, while the
-    // shipped mechanism was a principal switch on the deployment's own credential; the pool's
-    // exchange needs it, and `externalaccount::Options::validate` refuses an empty one - so an
-    // unusable declaration fails here, before a listener is bound, rather than on the first
-    // impersonated question.
+    // **`audience` is load-bearing.** This process exchanges the subject's assertion at Google's
+    // token service for that pool (`docs/adr/20261102095553-bigquery-pool-exchange-in-process.md`),
+    // and `WorkloadPool::parse` refuses a value that is not a provider resource - so an unusable
+    // declaration fails here, before a listener is bound, rather than on the first impersonated
+    // question. The exchanger is composed only for a pool source; one built without it refuses
+    // every subject as uncovered.
     //
-    // **There is no `scope`.** The pinned driver has nowhere to put one - `WorkloadPool` carries the
-    // measurement - so `sutura_config` refuses the key by name rather than carry a value that
-    // reaches nothing. A value carried here and dropped later would be the shape this whole change
-    // exists to remove.
+    // **There is no `scope`.** The exchange asks for the `BigQuery` client's own scope, so
+    // `sutura_config` refuses the key by name rather than carry a value that reaches nothing.
     let impersonation = impersonation_of(source, configured)?;
-    Ok(sutura_exec_bigquery::BigQueryWarehouse::over_adbc(
+    let pooled = matches!(impersonation, sutura_exec_bigquery::adbc::Impersonation::ThroughPool(_));
+    let mut transport = sutura_exec_bigquery::adbc::AdbcBigQuery::new(driver, impersonation, max_bytes_billed)
+        .at_endpoints(crate::bigquery_driver::endpoints(endpoints, outbound)?);
+    if pooled {
+        transport = transport.exchanging_through(Box::new(super::broker::pool_exchange(outbound, endpoints.sts().as_str())?));
+    }
+    Ok(sutura_exec_bigquery::BigQueryWarehouse::new(
         source.clone(),
         identity.posture().clone(),
         billing,
-        driver,
-        impersonation,
-        max_bytes_billed,
+        transport,
     ))
 }
 
@@ -200,11 +203,20 @@ pub(super) fn impersonation_of(
         Some(sutura_config::sources::caller_identity::CallerIdentity::GoogleLogin(_)) => {
             sutura_exec_bigquery::adbc::Impersonation::GoogleLogin
         }
+        Some(sutura_config::sources::caller_identity::CallerIdentity::CallerGoogleToken(_)) => {
+            sutura_exec_bigquery::adbc::Impersonation::CallerGoogleToken
+        }
         Some(sutura_config::sources::caller_identity::CallerIdentity::DomainDelegation(delegation)) => {
             sutura_exec_bigquery::adbc::Impersonation::DomainDelegation(
                 sutura_exec_bigquery::adbc::DelegatingAccount::parse(delegation.delegating_account().as_str())
                     .map_err(|cause| format!("`sources.{source}.domain_delegation.delegating_account` is not usable: {cause}"))?,
             )
+        }
+        // Refused at load on every kind but `foundry`; answered rather than unreachable.
+        Some(sutura_config::sources::caller_identity::CallerIdentity::FoundryLogin(_)) => {
+            return Err(format!(
+                "`sources.{source}.foundry_login` reached the BigQuery connect step, and only a `foundry` source reads it"
+            ));
         }
     })
 }
@@ -231,6 +243,21 @@ mod tests {
         assert_eq!(
             super::impersonation_of(&warehouse, configured),
             Ok(sutura_exec_bigquery::adbc::Impersonation::GoogleLogin)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "bigquery")]
+    fn a_caller_google_token_source_is_composed_as_direct_google_jobs_query() {
+        let overlay = "security:\n  identity: multi-user\n  inbound:\n    - id: google\n      path: /google/mcp\n      mode: direct\n      verifier: google_tokeninfo\n      resource: https://sutura.example.com/google/mcp\n      authorization_server: https://accounts.google.com\n      client_id: dedicated.apps.googleusercontent.com\n      required_scopes: [https://www.googleapis.com/auth/bigquery.readonly]\nsources:\n  warehouse:\n    kind: bigquery\n    posture: impersonation-at-source\n    max_bytes_billed: 1073741824\n    admitted_by: [google]\n    caller_google_token:\n      acknowledged_because: a dedicated OAuth client belongs to this deployment\n";
+        let settings = sutura_config::Settings::load(
+            &sutura_config::Sources::defaults(sutura_config::Environment::Development).with_overlay(overlay),
+        )
+        .expect("Google direct deployment");
+        let warehouse = sutura_domain::model::SourceName::parse("warehouse").expect("source");
+        assert_eq!(
+            super::impersonation_of(&warehouse, settings.sources().get(&warehouse).expect("source")),
+            Ok(sutura_exec_bigquery::adbc::Impersonation::CallerGoogleToken)
         );
     }
 
@@ -418,8 +445,15 @@ mod tests {
                 )
                 .expect("the bundle validates"),
             );
-            let gate = sutura_http::InboundGate::from_declaration(settings.security().inbound().expect("a direct deployment"))
-                .expect("a gate");
+            let gate = sutura_http::InboundGate::from_declaration(
+                settings
+                    .security()
+                    .inbound()
+                    .first()
+                    .and_then(sutura_config::InboundVerifier::identity)
+                    .expect("a direct deployment"),
+            )
+            .expect("a gate");
             let admission = sutura_runtime::Admission::from_settings(settings.runtime());
             let state =
                 sutura_http::ServiceState::new(service, Arc::new(settings), admission).with_inbound_identity(Arc::new(gate));
@@ -536,6 +570,40 @@ mod tests {
             let seen: Vec<Option<String>> = inside.jobs.try_iter().collect();
             assert!(!seen.is_empty(), "a listed domain reaches the source ({status}: {body})");
             assert!(seen.iter().all(|job| job.as_deref() == Some(ADDRESS)), "{seen:?}");
+        }
+
+        /// The composition root's own audit line: the recording transport fails every job, so the
+        /// call is recorded `failed` - and names, masked, the address the job was delegated as.
+        #[tokio::test]
+        async fn a_delegated_call_the_source_failed_is_audited_as_the_masked_address() {
+            const AUDITED: &str = "Delegated.Auditor@Example.com";
+            let log = crate::serve::tests::delegation_served::logged();
+            let Served { app, issuer, jobs, .. } = served("domain-delegation-audited");
+            let scopes = sutura_app::Capability::every()
+                .map(sutura_app::Capability::scope)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let token = Token::for_subject("delegated-auditor")
+                .granting(&scopes)
+                .claiming("email", serde_json::json!(AUDITED))
+                .claiming("email_verified", serde_json::json!(true));
+            let (status, body) = query(app, &issuer.mint(&token).expect("a signed token")).await;
+            assert!(
+                jobs.try_iter().count() > 0,
+                "the question must reach the source ({status}: {body})"
+            );
+            let captured = log.contents();
+            let audited: Vec<serde_json::Value> = captured
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter(|record| record["delegated_as"] == "ledger=D***.A***@E***.c***")
+                .collect();
+            assert_eq!(audited.len(), 1, "one record for the one call: {audited:?}");
+            // Inside the request span, so bunyan prefixes the span kind.
+            assert_eq!(audited[0]["msg"], "[REQUEST - EVENT] failed", "{audited:?}");
+            assert_eq!(audited[0]["failure"], "warehouse", "{audited:?}");
+            assert_eq!(audited[0]["subject_established"], "verified", "{audited:?}");
+            assert!(!captured.contains(AUDITED), "the raw address reached a log line");
         }
     }
 }

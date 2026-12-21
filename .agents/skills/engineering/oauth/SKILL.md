@@ -5,11 +5,15 @@ description: OAuth 2.x and OIDC for this service - validating access tokens, aut
 
 # OAuth and OIDC here
 
-**Read this page as design, not as description.** sutura serves two transports now: HTTP behind a
-single shared bearer token that authenticates the DEPLOYMENT, and an agent surface over a process's
-own pipes, where there is no header a token could arrive in at all. What is below is the shape the
-two halves have to take, and it is written down first because retrofitting either half is where
-governance gets lost.
+**Read this page as design, not as description.** HTTP, and the `/mcp` mount on the same router,
+verify the caller's own token when `security.inbound` is declared; without it a deployment
+authenticates only itself, with one shared bearer - or with none, which the config refuses
+except on a loopback bind outside production. The `sutura mcp` command serves an agent over a
+process's own pipes, where there is no header a token could arrive in at all. Node-to-node Flight
+legs (`sutura-flight`) are a third path this page does not describe: whatever mounts that service
+establishes the caller first. What is below is the shape the inbound and downstream halves
+have to take, and it is written down first because retrofitting either one is where governance
+gets lost.
 
 sutura is *intended to be* a **resource server** that also acts as a **client** on the way down: it
 validates an incoming token, then obtains a downstream credential *as the calling subject*. Both
@@ -26,6 +30,7 @@ in `RawInbound` (`crates/sutura-config/src/raw.rs`), not environment variables:
 | Field | Meaning |
 | --- | --- |
 | `key_set_file` | the authorization server's key set (a file path) |
+| `key_set_url` | the same key set fetched from an `https` URL; exactly one of this and `key_set_file` is written |
 | `authorization_server` | expected `iss` |
 | `resource` | this service's identifier, expected in `aud` |
 | `algorithms` | the accepted signing algorithms (required, never defaulted) |
@@ -71,11 +76,12 @@ The intent is that every query runs as the calling principal. Concretely:
 `sutura_domain::identity::CredentialBroker` is the credential port, with production implementors in
 `sutura-config` (`StaticCredentialBroker`, `DeclaredPrincipalBroker`). On ClickHouse the declared
 map names the user each statement runs as (`EXECUTE AS`). On Oracle each question's session opens
-with the caller's own verified token, and the database runs it as the user it maps that token to. On BigQuery the caller's own
+with the caller's own verified token, for the database to run it as the user it maps that token to; no run has shown a database do so, and Oracle is supported as `shared-service-user` only, for now. On BigQuery the caller's own
 verified assertion is federated through the declared pool, and the federated token is that
 subject's own pool principal. That federation IS an RFC 8693 token exchange, at Google's STS -
-performed by the driver's auth library, not by sutura, with no service-account impersonation after
-it; no RFC 8707 `resource` is sent. An anonymous caller is refused, never run as the deployment. The adapter venue that would show it is `wired` with no observed run. The bullets
+performed by sutura's `GoogleSts`, which hands the driver only the access token, with no
+service-account impersonation after it; no RFC 8707 `resource` is sent, and the driver never
+refreshes the token. An anonymous caller is refused, never run as the deployment. The adapter venue observed it on fixture assertions, not on a served human caller. The bullets
 below are the design every other leg is still held to.
 
 - A broker mints a credential per request, from the request's own context. There is no service

@@ -35,16 +35,15 @@ mod options;
 mod public;
 mod sql_parser;
 
-use std::collections::HashMap;
 use std::collections::HashSet;
 
 use crate::bind_params::BindParameters;
 use crate::client::Client;
 use crate::constants;
-use crate::db_value::ToDbValue;
 use crate::error::Error;
 use crate::metadata::Metadata;
-use crate::response::Response;
+use crate::read_buffer::ReadBuffer;
+use crate::row_sink::RowSink;
 
 #[derive(Clone)]
 pub(crate) struct CachedStatement {
@@ -77,6 +76,7 @@ impl CachedStatement {
                 is_return_bind: self.is_dml_returning,
                 metadata: None,
                 bind_direction: constants::TTC_BIND_DIR_INPUT,
+                param_index: 0,
             });
             if !exists {
                 self.bind_names.push(name.clone());
@@ -121,15 +121,15 @@ impl CachedStatement {
     ) -> Vec<usize> {
         let mut binds: Vec<usize> = Vec::with_capacity(self.binds.len());
         let mut long_binds: Vec<usize> = Vec::new();
-        for (column_index, bind_info) in self.binds.iter().enumerate() {
+        for bind_info in self.binds.iter() {
             if (!input_only && !bind_info.is_return_bind)
                 || bind_info.is_input_bind()
             {
                 let metadata = bind_info.metadata.as_ref().unwrap();
                 if self.is_plsql || metadata.buffer_size() <= max_string_size {
-                    binds.push(column_index);
+                    binds.push(bind_info.param_index);
                 } else {
-                    long_binds.push(column_index);
+                    long_binds.push(bind_info.param_index);
                 }
             }
         }
@@ -162,7 +162,11 @@ impl CachedStatement {
         &mut self,
         params: &BindParameters,
     ) -> Result<(), Error> {
-        params.validate(&mut self.binds, &mut self.binds_changed)?;
+        params.validate(
+            &mut self.binds,
+            &self.bind_names_set,
+            &mut self.binds_changed,
+        )?;
         if !self.is_query {
             self.out_metadata.clear();
         }
@@ -172,55 +176,6 @@ impl CachedStatement {
             }
         }
         Ok(())
-    }
-
-    /// Checks that the supplied named parameters satisfy the binds defined by
-    /// the statement.
-    pub(crate) fn check_named_binds<'a>(
-        &mut self,
-        params: &[(&str, &'a dyn ToDbValue)],
-    ) -> Result<Vec<&'a dyn ToDbValue>, Error> {
-        // first, build a hash map containing the binds and their values since
-        // the order in which they are supplied may differ from the order in
-        // which they are supplied in the statement; in addition, PL/SQL
-        // statements only allow one bind per name whereas SQL statements allow
-        // multiple binds per name and the bind must be repeated when being
-        // sent to the server
-        let mut bind_map: HashMap<String, &dyn ToDbValue> = HashMap::new();
-        for (name, value) in params.iter() {
-            let normalized_name = if name.starts_with('"')
-                && name.ends_with('"')
-                && name.len() > 2
-            {
-                name[1..name.len() - 1].to_string()
-            } else {
-                name.to_uppercase()
-            };
-            bind_map.insert(normalized_name, *value);
-        }
-
-        // second, check that the number of binds matches, and if not, raise an
-        // appropriate exception
-        if bind_map.len() != self.bind_names.len() {
-            for name in bind_map.keys() {
-                if !self.bind_names_set.contains(name) {
-                    return Err(Error::invalid_bind_name(name));
-                }
-            }
-        }
-
-        // finally, scan the binds and ensure that a named bind has been
-        // supplied for each of them
-        let mut checked_binds: Vec<&dyn ToDbValue> = Vec::new();
-        for bind_info in self.binds.iter_mut() {
-            if let Some(param) = bind_map.get(&bind_info.name) {
-                checked_binds.push(*param);
-            } else {
-                return Err(Error::missing_bind_value(&bind_info.name));
-            }
-        }
-
-        Ok(checked_binds)
     }
 
     /// Clears the database cursor id.
@@ -233,13 +188,21 @@ impl CachedStatement {
         self.requires_define = false;
     }
 
+    /// Clears the state of the cursor.
+    pub(crate) fn clear_state(&mut self) {
+        self.cursor_id = 0;
+        self.out_metadata.clear();
+        self.binds_changed = false;
+        self.requires_define = false;
+    }
+
     /// Creates a clone of the statement with the specified options.
     pub(crate) fn clone_with_options(
         &self,
-        options: &StatementOptions,
+        options: StatementOptions,
     ) -> Self {
         let mut cloned = self.clone();
-        cloned.options = options.clone();
+        cloned.options = options;
         cloned
     }
 
@@ -247,7 +210,7 @@ impl CachedStatement {
     pub(crate) fn create_empty(
         sql: String,
         is_nested: bool,
-        options: &StatementOptions,
+        options: StatementOptions,
     ) -> Self {
         let is_query = sql.is_empty();
         Self {
@@ -267,7 +230,7 @@ impl CachedStatement {
             out_metadata: Vec::new(),
             cache_slot_num: 0,
             is_nested,
-            options: options.clone(),
+            options,
         }
     }
 
@@ -278,16 +241,17 @@ impl CachedStatement {
 
     /// Deserializes a nested cursor statement from a database response.
     pub(crate) fn from_cursor_response(
-        resp: &mut Response,
+        buf: &mut ReadBuffer,
         client: &Client,
         is_nested: bool,
         options: &StatementOptions,
+        row_sink: &mut impl RowSink,
     ) -> Result<Self, Error> {
         let mut statement =
-            Self::create_empty(String::new(), is_nested, options);
-        let _length = resp.read_u8()?;
-        statement.populate_from_describe_info(client, resp)?;
-        statement.set_cursor_id(resp.read_ub2()?);
+            Self::create_empty(String::new(), is_nested, options.clone());
+        let _length = buf.read_u8()?;
+        statement.populate_from_describe_info(client, buf, row_sink)?;
+        statement.set_cursor_id(buf.read_ub2()?);
         Ok(statement)
     }
 
@@ -340,7 +304,7 @@ impl CachedStatement {
     /// Creates a new statement from the provided SQL.
     pub(crate) fn new(
         sql: &str,
-        options: &StatementOptions,
+        options: StatementOptions,
     ) -> Result<Self, Error> {
         let mut statement = Self::create_empty(sql.into(), false, options);
         sql_parser::SqlParser::new(sql).parse(&mut statement)?;
@@ -367,16 +331,17 @@ impl CachedStatement {
     pub(crate) fn populate_from_describe_info(
         &mut self,
         client: &Client,
-        resp: &mut Response,
+        buf: &mut ReadBuffer,
+        row_sink: &mut impl RowSink,
     ) -> Result<(), Error> {
-        resp.read_ub4()?; // max row size
-        let num_columns = resp.read_ub4()?;
+        buf.read_ub4()?; // max row size
+        let num_columns = buf.read_ub4()?;
         if num_columns > 0 {
-            resp.read_u8()?;
+            buf.read_u8()?;
         }
         self.out_metadata.clear();
         for _ in 0..num_columns {
-            let mut metadata = Metadata::from_response(resp, client)?;
+            let mut metadata = Metadata::from_buf(buf, client, row_sink)?;
             if metadata.requires_define() {
                 self.requires_define = true;
                 self.no_prefetch = true;
@@ -386,13 +351,12 @@ impl CachedStatement {
             }
             self.out_metadata.push(metadata);
         }
-        let _current_date = resp.read_bytes_with_double_length()?;
-        let _dcbflag = resp.read_ub4()?;
-        let _dcbmdbz = resp.read_ub4()?;
-        let _dcbmnpr = resp.read_ub4()?;
-        let _dcbmxpr = resp.read_ub4()?;
-        let _dcbqcky = resp.read_bytes_with_double_length()?;
-        resp.set_num_columns(self.out_metadata.len());
+        let _current_date = buf.read_bytes_with_double_length()?;
+        let _dcbflag = buf.read_ub4()?;
+        let _dcbmdbz = buf.read_ub4()?;
+        let _dcbmnpr = buf.read_ub4()?;
+        let _dcbmxpr = buf.read_ub4()?;
+        let _dcbqcky = buf.read_bytes_with_double_length()?;
         Ok(())
     }
 
@@ -413,11 +377,11 @@ impl CachedStatement {
     /// Sets the bind directions from the response from the database.
     pub(crate) fn set_bind_directions(
         &mut self,
-        resp: &mut Response,
+        buf: &mut ReadBuffer,
     ) -> Result<(), Error> {
         self.out_metadata.clear();
         for bind_info in self.binds.iter_mut() {
-            bind_info.bind_direction = resp.read_u8()?;
+            bind_info.bind_direction = buf.read_u8()?;
             if bind_info.is_output_bind() {
                 let metadata = bind_info.metadata.as_ref().unwrap();
                 self.out_metadata.push(metadata.clone());

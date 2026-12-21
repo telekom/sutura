@@ -27,13 +27,12 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 fn make_config_dir() -> PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix =
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let path = std::env::temp_dir().join(format!(
         "oracledb-tnsnames-test-{}-{suffix}",
         std::process::id()
@@ -63,18 +62,20 @@ fn test_3400() {
         ),
     )
     .unwrap();
-    fs::write(
-        dir.join("child.ora"),
-        format!("CHILD = {child_descriptor}\n"),
-    )
-    .unwrap();
+    fs::write(dir.join("child.ora"), format!("CHILD = {child_descriptor}\n"))
+        .unwrap();
 
     let dir_str = dir.to_str().unwrap();
     let main = oracledb::Config::default()
         .set_config_dir(dir_str)
-        .set_connect_string("main_alias")
+        .set_connect_string("main")
         .unwrap();
     assert_eq!(main.get_connect_descriptor(), main_descriptor);
+    let main_alias = oracledb::Config::default()
+        .set_config_dir(dir_str)
+        .set_connect_string("main_alias")
+        .unwrap();
+    assert_eq!(main_alias.get_connect_descriptor(), main_descriptor);
     let child = oracledb::Config::default()
         .set_config_dir(dir_str)
         .set_connect_string("ChIlD")

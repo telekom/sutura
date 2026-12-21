@@ -138,7 +138,8 @@ Two costs are real and are not on that list:
 
 `sutura-domain`'s dependency list went from four crates to five with this decision, and
 `ALLOWED_IN_DOMAIN` - since moved to `xtask/src/boundaries/edges.rs` - names **three** new packages
-with the reason. (It is seven crates now; `docs/adr/0039` added `arrow-array` and `arrow-schema`. The
+with the reason. (It is nine crates now; `docs/adr/0039` added `arrow-array` and `arrow-schema`, and the typed rank
+of a federated `top` added `arrow-ord` and `arrow-select`. The
 figures below are this decision's own, measured on the day, and are not restated as current.) That list exists so this is an
 argument in a diff, and it worked as intended: adding `secrecy` and `zeroize` alone failed
 `check-boundaries` by name -
@@ -266,3 +267,10 @@ both, so causality has nothing to compare. The proof is the red-kill, not a gree
 foreign `adbc_core` `OptionValue::Debug` still prints the document text if reached directly, which is why
 `JobAuthentication.options` is `pub(super)` rather than public, and why the guard sits on the type
 rather than on the field.
+
+## Third amendment, 2026-11-02: `SubjectSource` is gone
+
+[20261102095553](20261102095553-bigquery-pool-exchange-in-process.md) deleted the loopback source, so
+`SubjectSource` and its guard no longer exist. `JobAuthentication` keeps its `no_debug` guard.
+Its `options` now carry the access token the pool exchange answered, not a credential document.
+The second amendment's limits apply to it unchanged.

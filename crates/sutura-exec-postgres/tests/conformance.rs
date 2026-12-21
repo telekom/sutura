@@ -11,7 +11,7 @@
 //! # Where this actually runs, and what it does when the tier is absent
 //!
 //! **Every venue that runs the suite provisions the tier**, so these cells RUN rather than skip:
-//! `just test`, `just gates`, `just causality` and `nix/run-gate.sh tests` (which both hooks reach)
+//! `just test`, `just gates`, `just causality` and `nix/run-gate.sh tests` (which no commit or push hook reaches)
 //! all source `nix/with-tier.sh`, and the nix sandbox's `checks.nextest` provisions the same script
 //! through `preCheck`. That script exports `SUTURA_DEV_REQUIRE_TIER` **only where a tier is
 //! actually up**, so "the server is there" and "these cells are required" cannot come apart.
@@ -91,6 +91,7 @@ mod conformance {
             corpus::posture(),
             sutura_exec_postgres::adbc::PostgresDriver::from_host().expect("the tier is up, so a driver is named"),
             conninfo,
+            corpus::result_budget(),
         )
         .unwrap_or_else(|e| panic!("postgres did not open at {endpoint}: {e}"));
         warehouse
@@ -109,6 +110,54 @@ mod conformance {
     fn schema_counter() -> usize {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         COUNTER.fetch_add(1, Ordering::Relaxed)
+    }
+
+    #[test]
+    fn postgres_reports_the_executed_statement_and_arrow_date_bindings() {
+        use sutura_domain::plan::Executable;
+        use sutura_domain::warehouse::Warehouse as _;
+        use sutura_domain::warehouse::execution::{Binding, BindingIdentity, BindingValue, Execution};
+        use sutura_domain::warehouse::schema::TypeDialect;
+        let warehouse = match open() {
+            Fixture::Standing(warehouse) => warehouse,
+            Fixture::Absent(missing) => {
+                eprintln!("execution capture: NOT RUN - {missing:?}");
+                return;
+            }
+            Fixture::Located(..) => panic!("this fixture uses a private search-path schema"),
+        };
+        let case = corpus::cases()
+            .into_iter()
+            .find(|case| case.name() == "decimal-total-by-day")
+            .expect("a date-bound case");
+        let query = sutura_sql::generate::generate(case.plan(), sutura_sql::Dialect::Postgres).expect("the plan renders");
+        let mut answered = warehouse
+            .execute(Executable::Query(case.plan()), &corpus::presented(), corpus::deadline())
+            .expect("Postgres answers");
+        let records = answered.take_executions();
+        let parameters: Vec<_> = query
+            .params()
+            .iter()
+            .enumerate()
+            .map(|(position, value)| {
+                Binding::new(
+                    BindingIdentity::Position(position),
+                    match value {
+                        sutura_domain::warehouse::ParamValue::Text(text) => BindingValue::Utf8(text.clone()),
+                        sutura_domain::warehouse::ParamValue::Date(date) => BindingValue::Date32(date.days_since_epoch()),
+                    },
+                )
+            })
+            .collect();
+        assert_eq!(
+            records,
+            [Execution::Sql {
+                source: corpus::source(),
+                dialect: TypeDialect::Postgres,
+                sql: query.sql().to_owned(),
+                parameters
+            }]
+        );
     }
 
     // `executes_legs`, because this adapter declares `EXECUTES_LEGS`: a leg renders through

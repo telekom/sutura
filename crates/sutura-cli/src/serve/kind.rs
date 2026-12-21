@@ -28,18 +28,13 @@
 //!
 //! **`EXECUTES_LEGS`, `EXECUTES_AUTHORED_SQL`, `ACCEPTS_RAW_STATEMENTS` and `PRICES_DRY_RUN` all
 //! take the trait's own conservative default, and unlike `IMPERSONATION` that is a real, stated
-//! LIMIT rather than an inert one.** `Warehouse::executes_legs` - the one capability this issue is
-//! about - is an INSTANCE method precisely so it can be asked per concrete adapter through this
-//! enum (see [`AnyWarehouse`](kind::AnyWarehouse)'s `impl Warehouse`); the other four are still associated constants
-//! with no instance escape, so a `BigQueryWarehouse`'s real `PRICES_DRY_RUN = true` reads `false`
-//! once erased behind this type, and a mixed-kind deployment cannot get a real dry-run byte
-//! estimate off its BigQuery source. **`ACCEPTS_RAW_STATEMENTS` reading `false` here decides
-//! nothing today**: `sutura_app::raw::run_sql` answers only over a registry of exactly ONE source,
-//! and this enum is only ever built for two or more, so a mixed deployment is refused the raw tool
-//! by that count before this constant is read. A single-kind `postgres` or `duckdb` deployment
-//! never reaches this type - `open_engine` keeps its concrete adapter - and reads the adapter's own
-//! `true`. Widening the raw tool to a mix needs both a way to name its source and the instance
-//! escape `executes_legs` got.
+//! LIMIT rather than an inert one.** `Warehouse::executes_legs` and
+//! `Warehouse::accepts_raw_statements` are INSTANCE methods precisely so they can be asked per
+//! concrete adapter through this enum (see [`AnyWarehouse`](kind::AnyWarehouse)'s `impl Warehouse`);
+//! the other constants have no instance escape, so a `BigQueryWarehouse`'s real
+//! `PRICES_DRY_RUN = true` reads `false` once erased behind this type, and a mixed-kind deployment
+//! cannot get a real dry-run byte estimate off its BigQuery source. The raw tool reads only the
+//! instance method, so a `sql` build of a mixed `duckdb` and `postgres` deployment may list both.
 
 use std::collections::BTreeSet;
 
@@ -85,6 +80,12 @@ pub(crate) enum AnyWarehouse {
     /// A Cube deployment, boxed for [`Self::BigQuery`]'s reason.
     #[cfg(feature = "cube")]
     Cube(Box<super::CubeSource>),
+    /// Another sutura node that runs this source's legs, boxed for [`Self::BigQuery`]'s reason.
+    #[cfg(feature = "node")]
+    Node(Box<sutura_exec_node::NodeWarehouse>),
+    /// A Foundry Ontology SQL source, boxed because its HTTP agent is larger than the files engine.
+    #[cfg(feature = "foundry")]
+    Foundry(Box<super::FoundrySource>),
     /// A fake that records the labels it is handed, so a test sees what this enum forwards.
     #[cfg(all(test, feature = "bigquery"))]
     Recorded(Box<recorded::Recorder>),
@@ -117,6 +118,20 @@ pub(crate) enum AnyWarehouseError {
     #[cfg(feature = "cube")]
     #[error(transparent)]
     Cube(<super::CubeSource as Warehouse>::Error),
+    #[cfg(feature = "node")]
+    #[error(transparent)]
+    Node(sutura_exec_node::NodeError),
+    #[cfg(feature = "foundry")]
+    #[error(transparent)]
+    Foundry(<super::FoundrySource as Warehouse>::Error),
+    /// A split's forwarded token was exchanged from a credential other than the one the request
+    /// presented for the leg's source: the leg is refused, never granted or read.
+    #[cfg(all(feature = "bigquery", feature = "postgres", feature = "distributed"))]
+    #[error(transparent)]
+    NotTheCallersToken(sutura_domain::plan::NotTheCallersToken),
+    #[cfg(all(feature = "clickhouse", feature = "distributed"))]
+    #[error(transparent)]
+    NotTheCallersPrincipal(sutura_domain::plan::NotTheCallersPrincipal),
 }
 
 /// Delegates a `&self` method with no error in its signature to whichever adapter this variant
@@ -137,6 +152,10 @@ macro_rules! any {
             AnyWarehouse::Duckdb(warehouse) => warehouse.$method($($arg),*),
             #[cfg(feature = "cube")]
             AnyWarehouse::Cube(warehouse) => warehouse.$method($($arg),*),
+            #[cfg(feature = "node")]
+            AnyWarehouse::Node(warehouse) => warehouse.$method($($arg),*),
+            #[cfg(feature = "foundry")]
+            AnyWarehouse::Foundry(warehouse) => warehouse.$method($($arg),*),
             #[cfg(all(test, feature = "bigquery"))]
             AnyWarehouse::Recorded(warehouse) => warehouse.$method($($arg),*),
         }
@@ -161,6 +180,10 @@ macro_rules! any_wrapped {
             AnyWarehouse::Duckdb(warehouse) => $wrap(warehouse.$method($($arg),*), AnyWarehouseError::Duckdb),
             #[cfg(feature = "cube")]
             AnyWarehouse::Cube(warehouse) => $wrap(warehouse.$method($($arg),*), AnyWarehouseError::Cube),
+            #[cfg(feature = "node")]
+            AnyWarehouse::Node(warehouse) => $wrap(warehouse.$method($($arg),*), AnyWarehouseError::Node),
+            #[cfg(feature = "foundry")]
+            AnyWarehouse::Foundry(warehouse) => $wrap(warehouse.$method($($arg),*), AnyWarehouseError::Foundry),
             #[cfg(all(test, feature = "bigquery"))]
             AnyWarehouse::Recorded(warehouse) => $wrap(warehouse.$method($($arg),*), |never| match never {}),
         }
@@ -193,12 +216,12 @@ fn billed_as<V, E>(billed: BilledResult<V, E>, into: impl FnOnce(E) -> AnyWareho
 /// One of the port's four failure PREDICATES: `&self` paired with `&Self::Error`, answering
 /// `$default` when the two do not name the same adapter.
 ///
-/// **That pairing cannot arise from this port's own contract**, so the fallback arm is defensive
-/// rather than reachable: every error a warehouse hands back is minted by THAT SAME instance's own
-/// `execute`/`dry_run`/`preflight`, never by a different variant's. `$default` is always the
-/// predicate's own safe direction (`false`, or `None`), so a pairing this port cannot actually
-/// produce still answers as if nothing here could tell - never as a capability this adapter never
-/// measured.
+/// **An adapter never mints the other kind's error**: every error a warehouse hands back is minted
+/// by THAT SAME instance's own `execute`/`dry_run`/`preflight`. The one error minted here rather
+/// than by an adapter, `AnyWarehouseError::NotTheCallersToken`, is paired with a `BigQuery`
+/// warehouse and so reaches the fallback arm. `$default` is always the predicate's own safe
+/// direction (`false`, or `None`), so a pairing no adapter produced still answers as if nothing
+/// here could tell - never as a capability this adapter never measured.
 macro_rules! any_predicate {
     ($self:expr, $error:expr, $method:ident, $default:expr) => {
         match ($self, $error) {
@@ -215,6 +238,10 @@ macro_rules! any_predicate {
             (AnyWarehouse::Duckdb(warehouse), AnyWarehouseError::Duckdb(cause)) => warehouse.$method(cause),
             #[cfg(feature = "cube")]
             (AnyWarehouse::Cube(warehouse), AnyWarehouseError::Cube(cause)) => warehouse.$method(cause),
+            #[cfg(feature = "node")]
+            (AnyWarehouse::Node(warehouse), AnyWarehouseError::Node(cause)) => warehouse.$method(cause),
+            #[cfg(feature = "foundry")]
+            (AnyWarehouse::Foundry(warehouse), AnyWarehouseError::Foundry(cause)) => warehouse.$method(cause),
             // Unreachable, and therefore ABSENT, on the DEFAULT feature set: with none of
             // `bigquery`, `postgres`, `clickhouse`, `oracle`, `duckdb` or `cube` linked, `AnyWarehouse` and `AnyWarehouseError`
             // each have the one `Files` variant, so the arm above is exhaustive on its own and
@@ -226,12 +253,16 @@ macro_rules! any_predicate {
                 feature = "clickhouse",
                 feature = "oracle",
                 feature = "duckdb",
-                feature = "cube"
+                feature = "cube",
+                feature = "node",
+                feature = "foundry"
             ))]
             _ => $default,
         }
     };
 }
+
+mod statements;
 
 impl Warehouse for AnyWarehouse {
     type Error = AnyWarehouseError;
@@ -251,6 +282,14 @@ impl Warehouse for AnyWarehouse {
     // constant above cannot be per variant. See `Warehouse::executes_legs`'s own doc.
     fn executes_legs(&self) -> bool {
         any!(self, executes_legs)
+    }
+
+    fn accepts_raw_statements(&self) -> bool {
+        any!(self, accepts_raw_statements)
+    }
+
+    fn accepts_planned_statements(&self) -> bool {
+        any!(self, accepts_planned_statements)
     }
 
     fn dry_run(&self, executable: Executable<'_>, presented: &Presented, deadline: Deadline) -> Result<PreFlight, Self::Error> {
@@ -288,6 +327,34 @@ impl Warehouse for AnyWarehouse {
         any_billed!(self, execute_billed, executable, presented, bill_to, labels, deadline)
     }
 
+    /// The leg of a kind that splits through its [`SplitKind`](split::SplitKind), every other kind
+    /// read whole. A deployment whose sources are all `postgres` holds this enum only where a
+    /// declared peer reads one of its sources (`postgres::served`); otherwise it holds the adapter
+    /// itself and reads every leg whole.
+    ///
+    /// Built with `distributed` only: a build without it refuses `server.nodes` at boot
+    /// (`nodes::combiner`), so no source is named for splitting and the default reads every leg
+    /// whole.
+    #[cfg(all(
+        feature = "distributed",
+        any(feature = "postgres", feature = "clickhouse", feature = "oracle")
+    ))]
+    fn split_lookup(
+        &self,
+        leg: &sutura_domain::plan::LegPlan,
+        presented: &Presented,
+        deadline: Deadline,
+        above_bytes: core::num::NonZeroU64,
+        readers: core::num::NonZeroUsize,
+        grantee: Option<sutura_domain::plan::Grantee>,
+        labels: &JobLabels,
+    ) -> sutura_domain::plan::LookupSplit<'_, Self::Error> {
+        let Some(kind) = self.splits() else {
+            return Ok(sutura_domain::plan::Partitioned::Whole);
+        };
+        kind.split(leg, presented, deadline, above_bytes, readers, grantee, labels)
+    }
+
     fn verify_anchor(&self, plan: AnchorPlan<'_>) -> Result<AnchorRows, Self::Error> {
         // The same boot-only call `sutura_app::verify_and_validate` already makes, one layer of
         // delegation further down: this enum has no anchor logic of its own, it forwards to
@@ -305,6 +372,10 @@ impl Warehouse for AnyWarehouse {
         any_predicate!(self, error, working_set_exhausted, None)
     }
 
+    fn result_limit(&self, error: &Self::Error) -> Option<sutura_domain::warehouse::ResultLimit> {
+        any_predicate!(self, error, result_limit, None)
+    }
+
     fn result_did_not_fit(&self, error: &Self::Error) -> bool {
         any_predicate!(self, error, result_did_not_fit, false)
     }
@@ -315,6 +386,16 @@ impl Warehouse for AnyWarehouse {
 
     fn deadline_exceeded(&self, error: &Self::Error) -> bool {
         any_predicate!(self, error, deadline_exceeded, false)
+    }
+
+    fn leg_not_certified(&self, error: &Self::Error) -> bool {
+        any_predicate!(self, error, leg_not_certified, false)
+    }
+
+    // Forwarded per instance, or a node source in a mix would read as a data system and B would
+    // serve a remote leg through it - the second hop decision 9 refuses.
+    fn relays_to_a_node(&self) -> bool {
+        any!(self, relays_to_a_node)
     }
 
     fn preflight(&self, tables: &BTreeSet<QualifiedTable>) -> Result<TablesPresent, Self::Error> {
@@ -346,40 +427,22 @@ impl Warehouse for AnyWarehouse {
         any!(self, type_dialect)
     }
 
+    fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
+        any!(self, unbounded_number)
+    }
+
     fn execute_raw(&self, statement: &RawStatement, presented: &Presented, deadline: Deadline) -> RawExecution<Self::Error> {
-        match self {
-            Self::Files(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(AnyWarehouseError::Files)),
-            #[cfg(feature = "bigquery")]
-            Self::BigQuery(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(AnyWarehouseError::BigQuery)),
-            #[cfg(feature = "postgres")]
-            Self::Postgres(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(AnyWarehouseError::Postgres)),
-            #[cfg(feature = "clickhouse")]
-            Self::ClickHouse(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(AnyWarehouseError::ClickHouse)),
-            #[cfg(feature = "oracle")]
-            Self::Oracle(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(AnyWarehouseError::Oracle)),
-            #[cfg(feature = "duckdb")]
-            Self::Duckdb(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(AnyWarehouseError::Duckdb)),
-            #[cfg(feature = "cube")]
-            Self::Cube(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(AnyWarehouseError::Cube)),
-            #[cfg(all(test, feature = "bigquery"))]
-            Self::Recorded(warehouse) => warehouse
-                .execute_raw(statement, presented, deadline)
-                .map(|result| result.map_err(|never| match never {})),
-        }
+        statements::statement!(self, execute_raw, statement, presented, deadline)
+    }
+
+    fn execute_planned_statement(
+        &self,
+        statement: &RawStatement,
+        tables: &BTreeSet<QualifiedTable>,
+        presented: &Presented,
+        deadline: Deadline,
+    ) -> RawExecution<Self::Error> {
+        statements::statement!(self, execute_planned_statement, statement, tables, presented, deadline)
     }
 }
 
@@ -399,6 +462,8 @@ pub(crate) struct Grouped<'a> {
     pub(crate) oracle: Vec<&'a SourceName>,
     pub(crate) duckdb: Vec<&'a SourceName>,
     pub(crate) cube: Vec<&'a SourceName>,
+    pub(crate) node: Vec<&'a SourceName>,
+    pub(crate) foundry: Vec<&'a SourceName>,
 }
 
 /// Sorts every declared source into its kind, one [`super::configured_source`] lookup per source -
@@ -417,6 +482,8 @@ pub(crate) fn group_by_kind<'a>(
             sutura_config::SourceKind::Oracle => grouped.oracle.push(source),
             sutura_config::SourceKind::Duckdb => grouped.duckdb.push(source),
             sutura_config::SourceKind::Cube => grouped.cube.push(source),
+            sutura_config::SourceKind::Node => grouped.node.push(source),
+            sutura_config::SourceKind::Foundry => grouped.foundry.push(source),
         }
     }
     Ok(grouped)
@@ -465,7 +532,7 @@ pub(crate) fn open_mixed(
         trust_into(&mut attached, pinned, &grouped.bigquery);
     }
     if !grouped.postgres.is_empty() {
-        engines = Some(accumulate(engines, postgres_group(&grouped.postgres, registry)?)?);
+        engines = Some(accumulate(engines, postgres_group(&grouped.postgres, registry, runtime)?)?);
         trust_into(&mut attached, pinned, &grouped.postgres);
     }
     if !grouped.clickhouse.is_empty() {
@@ -476,7 +543,10 @@ pub(crate) fn open_mixed(
         trust_into(&mut attached, pinned, &grouped.clickhouse);
     }
     if !grouped.oracle.is_empty() {
-        engines = Some(accumulate(engines, oracle_group(&grouped.oracle, registry, runtime)?)?);
+        engines = Some(accumulate(
+            engines,
+            oracle_group(&grouped.oracle, pinned, registry, runtime)?,
+        )?);
         trust_into(&mut attached, pinned, &grouped.oracle);
     }
     if !grouped.duckdb.is_empty() {
@@ -487,9 +557,23 @@ pub(crate) fn open_mixed(
         engines = Some(accumulate(engines, cube_group(&grouped.cube, registry, outbound)?)?);
         trust_into(&mut attached, pinned, &grouped.cube);
     }
+    if !grouped.node.is_empty() {
+        engines = Some(accumulate(
+            engines,
+            super::node::node_group(&grouped.node, registry, runtime, outbound)?,
+        )?);
+        trust_into(&mut attached, pinned, &grouped.node);
+    }
+    if !grouped.foundry.is_empty() {
+        engines = Some(accumulate(
+            engines,
+            foundry_group(&grouped.foundry, registry, outbound, runtime)?,
+        )?);
+        trust_into(&mut attached, pinned, &grouped.foundry);
+    }
 
-    // Unreachable: `open_engine` only calls this function when more than one group is non-empty,
-    // so at least one of the branches above ran. Written as a fallback rather than
+    // Unreachable: `open_engine` calls this function only when more than one group, or a `node`
+    // group, is non-empty, so at least one of the branches above ran. Written as a fallback rather than
     // an unwrap the workspace denies.
     let engines = engines.ok_or_else(|| String::from("this catalog declares no models, so there is nothing to open"))?;
     Ok(Mixed { engines, attached })
@@ -513,7 +597,7 @@ fn trusted_tables(pinned: &sutura_domain::pinned::PinnedDefinitions, sources: &[
         .definitions()
         .models()
         .values()
-        .filter(|model| sources.contains(&model.source()))
+        .filter(|model| model.source().is_some_and(|source| sources.contains(&source)))
         .map(|model| model.table_name().clone())
         .collect()
 }
@@ -549,181 +633,39 @@ fn accumulate(
     }
 }
 
-/// The `BigQuery` group, opened through [`super::bigquery::open_bigquery`] and erased.
-#[cfg(feature = "bigquery")]
-fn bigquery_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    request_timeout: sutura_config::RequestTimeout,
-    outbound: Option<&sutura_tls::Declared>,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    let super::OpenedSources::BigQuery(engines) = super::bigquery::open_bigquery(sources, registry, request_timeout, outbound)?
-    else {
-        return Err(String::from(
-            "`open_bigquery` returned an arm this dispatcher does not expect",
-        ));
-    };
-    Ok(engines.into_mapped(|engine| AnyWarehouse::BigQuery(Box::new(engine))))
-}
-
-/// The feature-off twin: `open_bigquery`'s own refusal always fires here, naming the missing
-/// feature - propagated rather than duplicated, so there is one place that names it.
-#[cfg(not(feature = "bigquery"))]
-fn bigquery_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    request_timeout: sutura_config::RequestTimeout,
-    outbound: Option<&sutura_tls::Declared>,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    super::bigquery::open_bigquery(sources, registry, request_timeout, outbound)?;
-    // Unreachable: that call's own feature-off twin only ever returns `Err`, propagated above by
-    // `?`. Written as a fallback rather than an `unreachable!` the workspace denies.
-    Err(String::from(
-        "`open_bigquery` returned an open registry on a build with no BigQuery adapter linked",
-    ))
-}
-
-/// The `Postgres` group, opened through [`super::postgres::open_postgres`] and erased.
-#[cfg(feature = "postgres")]
-fn postgres_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    let super::OpenedSources::Postgres(engines) = super::postgres::open_postgres(sources, registry)? else {
-        return Err(String::from(
-            "`open_postgres` returned an arm this dispatcher does not expect",
-        ));
-    };
-    Ok(engines.into_mapped(|engine| AnyWarehouse::Postgres(Box::new(engine))))
-}
-
-/// [`bigquery_group`]'s feature-off twin, for the same reason.
-#[cfg(not(feature = "postgres"))]
-fn postgres_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    super::postgres::open_postgres(sources, registry)?;
-    // Unreachable, for `bigquery_group`'s feature-off twin's exact reason.
-    Err(String::from(
-        "`open_postgres` returned an open registry on a build with no Postgres adapter linked",
-    ))
-}
-
-/// The `ClickHouse` group, opened through [`super::clickhouse::open_clickhouse`] and erased.
-#[cfg(feature = "clickhouse")]
-fn clickhouse_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    runtime: sutura_config::RuntimeSettings,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    let super::OpenedSources::ClickHouse(engines) = super::clickhouse::open_clickhouse(sources, registry, runtime)? else {
-        return Err(String::from(
-            "`open_clickhouse` returned an arm this dispatcher does not expect",
-        ));
-    };
-    Ok(engines.into_mapped(|engine| AnyWarehouse::ClickHouse(Box::new(engine))))
-}
-
-/// [`bigquery_group`]'s feature-off twin, for the same reason.
-#[cfg(not(feature = "clickhouse"))]
-fn clickhouse_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    runtime: sutura_config::RuntimeSettings,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    super::clickhouse::open_clickhouse(sources, registry, runtime)?;
-    // Unreachable, for `bigquery_group`'s feature-off twin's exact reason.
-    Err(String::from(
-        "`open_clickhouse` returned an open registry on a build with no ClickHouse adapter linked",
-    ))
-}
-
-/// The Oracle group, opened through [`super::oracle::open_oracle`] and erased.
-#[cfg(feature = "oracle")]
-fn oracle_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    runtime: sutura_config::RuntimeSettings,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    let super::OpenedSources::Oracle(engines) = super::oracle::open_oracle(sources, registry, runtime)? else {
-        return Err(String::from("`open_oracle` returned an arm this dispatcher does not expect"));
-    };
-    Ok(engines.into_mapped(|engine| AnyWarehouse::Oracle(Box::new(engine))))
-}
-
-/// [`bigquery_group`]'s feature-off twin, for the same reason.
-#[cfg(not(feature = "oracle"))]
-fn oracle_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    runtime: sutura_config::RuntimeSettings,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    super::oracle::open_oracle(sources, registry, runtime)?;
-    // Unreachable, for `bigquery_group`'s feature-off twin's exact reason.
-    Err(String::from(
-        "`open_oracle` returned an open registry on a build with no Oracle adapter linked",
-    ))
-}
-
-/// The `DuckDB` group, opened through [`super::duckdb::open_duckdb`] and erased.
-#[cfg(feature = "duckdb")]
-fn duckdb_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    runtime: sutura_config::RuntimeSettings,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    let super::OpenedSources::Duckdb(engines) = super::duckdb::open_duckdb(sources, registry, runtime)? else {
-        return Err(String::from("`open_duckdb` returned an arm this dispatcher does not expect"));
-    };
-    Ok(engines.into_mapped(|engine| AnyWarehouse::Duckdb(Box::new(engine))))
-}
-
-/// [`bigquery_group`]'s feature-off twin, for the same reason.
-#[cfg(not(feature = "duckdb"))]
-fn duckdb_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    runtime: sutura_config::RuntimeSettings,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    super::duckdb::open_duckdb(sources, registry, runtime)?;
-    // Unreachable, for `bigquery_group`'s feature-off twin's exact reason.
-    Err(String::from(
-        "`open_duckdb` returned an open registry on a build with no DuckDB adapter linked",
-    ))
-}
-
-/// The Cube group, opened through [`super::cube::open_cube`] and erased.
-#[cfg(feature = "cube")]
-fn cube_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    outbound: Option<&sutura_tls::Declared>,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    let super::OpenedSources::Cube(engines) = super::cube::open_cube(sources, registry, outbound)? else {
-        return Err(String::from("`open_cube` returned an arm this dispatcher does not expect"));
-    };
-    Ok(engines.into_mapped(|engine| AnyWarehouse::Cube(Box::new(engine))))
-}
-
-/// [`bigquery_group`]'s feature-off twin, for the same reason.
-#[cfg(not(feature = "cube"))]
-fn cube_group(
-    sources: &[&SourceName],
-    registry: &sutura_config::SourceRegistry,
-    outbound: Option<&sutura_tls::Declared>,
-) -> Result<sutura_app::Warehouses<AnyWarehouse>, String> {
-    super::cube::open_cube(sources, registry, outbound)?;
-    // Unreachable, for `bigquery_group`'s feature-off twin's exact reason.
-    Err(String::from(
-        "`open_cube` returned an open registry on a build with no Cube adapter linked",
-    ))
-}
+/// A split lookup leg granted to the nodes that read its source, or read here. Built only beside
+/// the arms that grant through it.
+#[cfg(all(
+    feature = "distributed",
+    any(feature = "postgres", feature = "oracle", feature = "clickhouse")
+))]
+mod grant;
+/// Each kind's group opener, split out for the line cap.
+mod groups;
+/// The one per-kind split dispatch, for the planning node and a reading worker.
+#[cfg(all(
+    feature = "distributed",
+    any(feature = "postgres", feature = "clickhouse", feature = "oracle")
+))]
+pub(super) mod split;
+use groups::{bigquery_group, clickhouse_group, cube_group, duckdb_group, foundry_group, oracle_group, postgres_group};
 
 /// The labels this enum forwards, observed through a fake variant.
 #[cfg(test)]
 #[cfg(feature = "bigquery")]
 mod recorded;
+
+pub(super) fn discovery_engine(
+    pinned: &sutura_domain::pinned::PinnedDefinitions,
+    settings: &sutura_config::Settings,
+) -> Option<super::OpenedSources> {
+    (settings.metadata_only_deployment() && sutura_app::sources(pinned).is_empty()).then(|| {
+        super::OpenedSources::Mixed(Mixed {
+            engines: sutura_app::Warehouses::empty(),
+            attached: None,
+        })
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -915,6 +857,10 @@ mod tests {
             );
             LegPlan::Lookup {
                 source: ledger(),
+                metric: sutura_domain::pinned::MetricDigest::new(
+                    sutura_domain::model::MetricName::parse("revenue").expect("a test metric is a metric"),
+                    sutura_domain::definitions::DefinitionDigest::parse("a".repeat(64)).expect("a digest"),
+                ),
                 table: StatementTables::parse(
                     QualifiedTable::parse("acme-sales.sales.orders").expect("a test table path parses"),
                     vec![join],
@@ -971,6 +917,75 @@ mod tests {
                     "{reason:?}"
                 );
             }
+        }
+    }
+
+    /// A reader's failure answered by its kind: only a partition past the bound is typed, and what is
+    /// logged names the source and never the cause.
+    #[cfg(all(feature = "postgres", feature = "distributed"))]
+    mod reader {
+        use sutura_domain::model::SourceName;
+        use sutura_domain::warehouse::UnannouncedBatch;
+        use sutura_exec_datafusion::Unread;
+        use sutura_exec_postgres::PostgresError;
+        use sutura_exec_postgres::adbc::AdbcError;
+        use sutura_runtime::testing::Capture;
+
+        use super::super::split::postgres::unread;
+
+        fn reader_source() -> SourceName {
+            SourceName::parse("reader_source_q9").expect("a source name")
+        }
+
+        fn unannounced(cause: UnannouncedBatch) -> PostgresError {
+            PostgresError::Adbc {
+                cause: AdbcError::Unannounced(cause),
+            }
+        }
+
+        /// What `unread` logs for `cause`, under the shipped default directive.
+        fn reader_log(cause: PostgresError) -> String {
+            let sink = Capture::new();
+            let telemetry = sutura_config::TelemetrySettings::new(
+                sutura_config::ServiceName::parse("sutura-test").expect("a test service name is a name"),
+                sutura_config::LogFilter::parse("info").expect("a test directive is a directive"),
+                sutura_config::LogFormat::Bunyan,
+                true,
+            );
+            let subscriber =
+                sutura_runtime::telemetry::subscriber(&telemetry, sink.clone()).expect("a valid directive builds a subscriber");
+            drop(tracing::subscriber::with_default(subscriber, || {
+                unread(&reader_source(), cause)
+            }));
+            sink.contents()
+        }
+
+        #[test]
+        fn only_a_partition_past_the_readers_row_bound_is_read_as_one_that_did_not_fit() {
+            let read = unread(&reader_source(), unannounced(UnannouncedBatch::OverBound { most: 1 }));
+            assert!(matches!(read, Unread::DidNotFit), "{read:?}");
+            let other = unread(
+                &reader_source(),
+                unannounced(UnannouncedBatch::Width {
+                    announced: 2,
+                    delivered: 3,
+                }),
+            );
+            assert!(matches!(other, Unread::Failed(_)), "{other:?}");
+        }
+
+        #[test]
+        fn a_readers_failed_partition_is_logged_naming_the_source_and_never_the_cause() {
+            let marker = "planted_cell_marker_7f3a";
+            let failed = reader_log(PostgresError::UnsupportedType {
+                column: String::from(marker),
+                postgres_type: "point",
+            });
+            assert!(failed.contains("reader_source_q9"), "{failed}");
+            assert!(!failed.contains(marker), "{failed}");
+            let unfit = reader_log(unannounced(UnannouncedBatch::OverBound { most: 1 }));
+            assert!(unfit.contains("reader_source_q9"), "{unfit}");
+            assert!(!unfit.contains("could not answer"), "{unfit}");
         }
     }
 }

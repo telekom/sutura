@@ -44,9 +44,15 @@ use crate::testing::{ISSUER, KID, RESOURCE};
 const TRANSIT_HEADER: &str = "x-transit-proof";
 
 // The apparatus every cell below is driven with: the generated keys, the tokens signed with them,
-// the declarations and the header maps. Its own module because this file was eight lines under the
-// limit `cargo xtask max-lines` enforces and cannot exempt, at the banner it already carried.
-mod fixtures;
+// the declarations and the header maps.
+pub(super) mod fixtures;
+#[cfg(test)]
+mod multi_verifier;
+#[cfg(test)]
+mod paired_gateway;
+#[cfg(test)]
+mod pairing_resolution;
+mod token_bytes;
 
 use fixtures::{
     MockIssuer, StubSource, a_token, assertion_living, bearer, cache_of_family, cache_over, claims, direct, direct_over,
@@ -414,7 +420,7 @@ async fn a_token_over_the_size_bound_is_refused_before_anything_reads_it() {
         .await
         .expect_err("an oversized token establishes nobody");
     assert!(
-        matches!(rejected, TokenRejected::TooLong { limit } if limit == MAX_TOKEN_BYTES),
+        matches!(rejected, TokenRejected::TooLong { limit, .. } if limit == MAX_TOKEN_BYTES),
         "{rejected:?}"
     );
     // And an absent header is its own variant, because "no client configured" and "wrong token" are
@@ -937,29 +943,11 @@ where
         .block_on(future)
 }
 
-#[test]
-fn nothing_in_this_module_is_sendable_by_accident() {
-    // The bound `axum` needs and reports badly when it is missing: a layer's state must be `Send +
-    // Sync`, and the error for a state that is not is an unresolved trait bound on a tuple type. This
-    // is the assertion that names it instead.
-    fn assert_send_sync<T>()
-    where
-        T: Send + Sync + 'static,
-    {
-    }
-    assert_send_sync::<InboundGate>();
-    assert_send_sync::<KeySetCache>();
-    assert_send_sync::<TokenValidator>();
-    assert_send_sync::<KeySet>();
-    assert_send_sync::<crate::inbound::VerifiedCaller>();
-}
-
 /// What review found, as regressions, sharing every fixture above.
-///
-/// A file of its own for a mechanical reason and not a conceptual one: this one reached the
-/// thousand-line limit `cargo xtask max-lines` enforces. The split is where it is because those tests
-/// are the ones a reviewer should be able to find, run and delete-if-wrong as a group.
 mod review;
+/// `Send + Sync` on the gate's own state, split out for `xtask max-lines`.
+#[cfg(test)]
+mod send_sync;
 
 /// An `aud` other than the resource identifier, and the scopes an Entra token grants through it.
 #[cfg(test)]
@@ -967,6 +955,13 @@ mod audience;
 /// The OAuth client a token names, on every audit line.
 #[cfg(test)]
 mod client;
+/// The Flight mount through the assembled router: leg 1, then the capability gate, then the service.
+#[cfg(test)]
+#[cfg(feature = "flight")]
+mod flight;
+/// The answer a request gets when the gateway assertion it is paired with fails because of this process.
+#[cfg(test)]
+mod gateway_outage;
 /// Leg 1 against an issuer that PUBLISHES its key set, so the rotation bound faces a source that changes.
 mod published;
 /// Where a refresh runs, what bounds it, and what the revocation bound does not cover - the cases
@@ -982,6 +977,8 @@ mod refresh;
 /// A gateway assertion declared single use - `docs/adr/20261015094920`.
 #[cfg(test)]
 mod replay;
+#[cfg(test)]
+mod request_path;
 /// Leg 1 through the assembled router, which is what says the layer is installed at all.
 mod router;
 /// A failing key set source past the declared ceiling.
@@ -991,3 +988,6 @@ mod unconfirmed;
 /// through the gate or through `KeySet::parse` and asserts the specific enum arm.
 #[cfg(test)]
 mod variants;
+
+#[cfg(feature = "agent")]
+mod named_paths;

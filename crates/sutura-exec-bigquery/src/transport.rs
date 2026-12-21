@@ -95,11 +95,11 @@ pub enum JobIdentity<'job> {
     /// source, the Google access token the identity provider stored for the account it linked.
     ///
     /// **The subject's own credential and not a stand-in for it**, which is the whole of leg 2.
-    /// Through a pool, [`crate::adbc`] puts the assertion behind a workload-identity credential
-    /// document, so Google's own token service verifies it and returns a federated token for the
-    /// declared pool's `principal://.../subject/<sub>`. For `google_login`, it hands the driver the
-    /// stored token as the job's access token, with no credential document and no pool, so the
-    /// principal is the linked Google account. `BigQuery` evaluates its grants and row policies
+    /// Through a pool, [`crate::adbc`] exchanges the assertion at Google's own token service, which
+    /// verifies it and returns a federated token for the declared pool's
+    /// `principal://.../subject/<sub>`, and hands the driver that token. For `google_login`, it
+    /// hands the driver the stored token as the job's access token, with no exchange and no pool, so
+    /// the principal is the linked Google account. `BigQuery` evaluates its grants and row policies
     /// against that principal. Nothing on either path runs the question under the deployment's
     /// identity, and there is no second hop to another account.
     AsSubject {
@@ -132,9 +132,9 @@ pub struct JobRequest<'job> {
 impl<'job> JobRequest<'job> {
     /// Assembles a request.
     ///
-    /// `pub(crate)` so the only thing that can build one is this adapter, from a plan it rendered
-    /// itself. A public constructor would be the string entry point the module header says does not
-    /// exist: a caller could pass any statement and any parameters.
+    /// `pub(crate)` so only this adapter can assemble a job: from its rendered metric plan, a
+    /// scoped query-only statement plan, or a boot operation. The planned-statement port's caller
+    /// must uphold its library trust contract; this request does not parse SQL.
     ///
     /// **`deadline` names which clock this call answers to - see [`JobDeadline`].** A leg `Warehouse::dry_run`/`execute` builds carries
     /// `JobDeadline::Port`; `verify_anchor`, a fixture load or drop, and the identity read have no
@@ -772,24 +772,14 @@ pub trait JobTransport {
 
     /// Was this failure the endpoint declining to return the whole result at once?
     ///
-    /// **The `Warehouse::result_did_not_fit` question, one port further down, and it has to be asked
-    /// here for the same reason it is asked there.** `Self::Error` is the implementor's own type, so
-    /// `BigQueryWarehouse` - which holds the failure as `BigQueryError::Endpoint` - cannot read it.
-    /// The domain port names what it needs of an adapter; this names what the adapter needs of its
-    /// transport.
-    ///
-    /// `true` becomes `RefusalReason::ResultTooLarge` carrying `ResultBound::Volume` above the domain
-    /// port, so the answer a caller gets is *too much data, ask a narrower question* and not the
-    /// `503` a dead endpoint produces. `jobs.query` returns one page - as many rows as fit the maximum
-    /// permitted reply size - so a result INSIDE the row cap can still be over that, and a retry
-    /// returns the same page.
-    ///
-    /// **A predicate rather than a conversion, and a `bool` rather than a byte count**, both for the
-    /// reasons the domain port states: the refusal vocabulary is the domain's, and the reply-size cap
-    /// is the service's own number, reported in neither the answer nor the refusal - so there is
-    /// nothing honest to put in a numeric field.
-    ///
-    /// Defaulted to `false`, which is the answer a fake gives unless a test is about this bound.
+    /// Source-result facts for the warehouse above this transport. The default preserves an
+    /// opaque size refusal; known ADBC stream limits override it without guessing a remote cap.
+    fn result_limit(&self, error: &Self::Error) -> Option<sutura_domain::warehouse::ResultLimit> {
+        self.result_did_not_fit(error)
+            .then_some(sutura_domain::warehouse::ResultLimit::Unknown)
+    }
+
+    /// Boolean view for callers that do not consume numeric facts. Unknown failures stay false.
     fn result_did_not_fit(&self, _error: &Self::Error) -> bool {
         false
     }

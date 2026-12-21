@@ -71,7 +71,14 @@ impl TryFrom<RunSqlBody> for RawStatement {
 #[serde(tag = "outcome")]
 pub enum RawOutcomeBody {
     #[serde(rename = "raw_rows")]
-    Rows { columns: Vec<String>, rows: Vec<Vec<String>> },
+    Rows {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+        /// Which identity each source a federated statement read ran as, one entry per source - beside
+        /// the rows and never a `provenance`. Absent where the statement went through to one source.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        executed_as: Vec<super::LegBody>,
+    },
     #[serde(rename = "raw_refusal")]
     Refusal {
         #[schema(example = "source_refused")]
@@ -106,18 +113,23 @@ impl RunSqlOutcome {
     }
 }
 
-impl From<&RawOutcome> for RunSqlOutcome {
-    fn from(outcome: &RawOutcome) -> Self {
-        match *outcome {
-            RawOutcome::Rows { ref columns, ref rows } => Self {
+impl From<RawOutcome> for RunSqlOutcome {
+    fn from(outcome: RawOutcome) -> Self {
+        match outcome {
+            RawOutcome::Rows {
+                columns,
+                rows,
+                executed_as,
+            } => Self {
                 status: StatusCode::OK,
                 body: RawOutcomeBody::Rows {
-                    columns: columns.clone(),
-                    rows: rows.clone(),
+                    columns,
+                    rows,
+                    executed_as: executed_as.as_ref().map_or_default(super::legs),
                 },
             },
-            RawOutcome::Refusal { ref reason } => {
-                let status = refused_status(reason);
+            RawOutcome::Refusal { reason } => {
+                let status = refused_status(&reason);
                 Self {
                     status,
                     body: RawOutcomeBody::Refusal {
@@ -144,22 +156,28 @@ const fn refused_status(reason: &RawRefusalReason) -> StatusCode {
         // 422: the statement is well formed as far as this deployment can tell without parsing it,
         // and it did not complete - a syntax error or a constraint. `docs/adr/0022`'s
         // Decision 3 governs what the DETAIL may say once it is built; this is only the status.
-        // `DeadlineExceeded` shares it, the same status the certified path's own
+        // `PolicySearchNeedsNarrowing` shares it too: the caller must narrow the statement, and
+        // retrying it as is runs past the deadline again. `DeadlineExceeded` shares it, the same status the certified path's own
         // `RefusalReason::DeadlineExceeded` gets (`sutura_http::wire::refusal`): a statement this
         // deployment stopped, not a data system that failed to answer, so a caller must narrow the
         // statement rather than retry it as is.
-        RawRefusalReason::StatementFailed | RawRefusalReason::DeadlineExceeded { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+        RawRefusalReason::StatementFailed
+        | RawRefusalReason::MetadataOnlyModel { .. }
+        | RawRefusalReason::UnknownTable
+        | RawRefusalReason::UnknownColumn
+        | RawRefusalReason::UnsupportedSyntax { .. }
+        | RawRefusalReason::SourceFailed
+        | RawRefusalReason::DeadlineExceeded { .. }
+        | RawRefusalReason::PolicySearchNeedsNarrowing { .. } => StatusCode::UNPROCESSABLE_ENTITY,
         // 403: the data system refused it at the identity/authorization level - the same status a
         // capability this caller lacks gets, because both say "you may not do this," never "retry".
         RawRefusalReason::SourceRefused => StatusCode::FORBIDDEN,
         // 409, the status `RefusalReason::PlanNeedsTooManyLookupLegs` gets: answerable in principle, and
-        // this deployment is arranged not to combine sources in one statement. The two deployment-
-        // shape refusals share it: the request is well formed and conflicts with how this deployment
-        // is arranged, which is neither a malformed request (400) nor a server fault (500), so the
-        // caller is told to ask the certified tools or the operator, never to retry.
-        RawRefusalReason::PlanSpansMoreThanOneSource
-        | RawRefusalReason::MoreThanOneSourceOpen
-        | RawRefusalReason::NoSourceAcceptsRawStatements => StatusCode::CONFLICT,
+        // this deployment is arranged not to combine sources in one statement. The request is well
+        // formed and conflicts with how this deployment is arranged, which is neither a malformed
+        // request (400) nor a server fault (500), so the caller is told to ask the certified tools or
+        // the operator, never to retry.
+        RawRefusalReason::PlanSpansMoreThanOneSource => StatusCode::CONFLICT,
     }
 }
 
@@ -173,15 +191,25 @@ impl IntoResponse for RunSqlOutcome {
 mod tests {
     use sutura_domain::raw::{RawOutcome, RawRefusalReason};
 
-    use super::RunSqlOutcome;
+    use super::{RawOutcomeBody, RunSqlOutcome};
 
     #[test]
     fn a_raw_answer_is_two_hundred_and_shares_no_discriminant_with_a_certified_one() {
-        let outcome = RunSqlOutcome::from(&RawOutcome::Rows {
-            columns: vec![String::from("n")],
-            rows: vec![vec![String::from("1")]],
+        let columns = vec![String::from("n")];
+        let rows = vec![vec![String::from("1")]];
+        let columns_ptr = columns.as_ptr();
+        let rows_ptr = rows.as_ptr();
+        let outcome = RunSqlOutcome::from(RawOutcome::Rows {
+            columns,
+            rows,
+            executed_as: None,
         });
         assert_eq!(outcome.status(), axum::http::StatusCode::OK);
+        assert!(matches!(outcome.body(), RawOutcomeBody::Rows { .. }));
+        if let RawOutcomeBody::Rows { columns, rows, .. } = outcome.body() {
+            assert_eq!(columns.as_ptr(), columns_ptr);
+            assert_eq!(rows.as_ptr(), rows_ptr);
+        }
         let rendered = serde_json::to_string(outcome.body()).expect("a raw body serializes");
         assert!(rendered.contains(r#""outcome":"raw_rows""#), "{rendered}");
         assert!(!rendered.contains(r#""outcome":"answer""#), "{rendered}");
@@ -189,31 +217,42 @@ mod tests {
         assert!(!rendered.contains("definition_digest"), "{rendered}");
     }
 
-    /// Six of the eight; `TooManyRows`'s own status is pinned through the real router in
-    /// `crate::harness::run_sql`, and one more has no producer yet, so this file tests six variants
-    /// of `RawRefusalReason` but not all eight. A file naming EVERY variant of an enum is a census and
-    /// supplies no evidence for that enum, so a file naming fewer than all supplies evidence for those
-    /// named.
+    /// `TooManyRows`'s status is pinned through the real router in `crate::harness::run_sql`.
     #[test]
-    fn six_of_the_eight_refusal_reasons_have_a_status() {
+    fn statement_refusals_and_source_refusals_have_their_statuses() {
         for (reason, status) in [
             (RawRefusalReason::ResultTooLarge, axum::http::StatusCode::PAYLOAD_TOO_LARGE),
             (
                 RawRefusalReason::StatementFailed,
                 axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             ),
+            (
+                RawRefusalReason::MetadataOnlyModel {
+                    model: sutura_domain::model::ModelName::parse("orders").expect("a model name"),
+                },
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (RawRefusalReason::UnknownTable, axum::http::StatusCode::UNPROCESSABLE_ENTITY),
+            (RawRefusalReason::UnknownColumn, axum::http::StatusCode::UNPROCESSABLE_ENTITY),
+            (
+                RawRefusalReason::UnsupportedSyntax {
+                    construct: sutura_domain::raw::SqlConstruct::FetchFirst,
+                },
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (RawRefusalReason::SourceFailed, axum::http::StatusCode::UNPROCESSABLE_ENTITY),
             (RawRefusalReason::SourceRefused, axum::http::StatusCode::FORBIDDEN),
             (
                 RawRefusalReason::DeadlineExceeded { budget_seconds: 29 },
                 axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             ),
-            (RawRefusalReason::MoreThanOneSourceOpen, axum::http::StatusCode::CONFLICT),
+            (RawRefusalReason::PlanSpansMoreThanOneSource, axum::http::StatusCode::CONFLICT),
             (
-                RawRefusalReason::NoSourceAcceptsRawStatements,
-                axum::http::StatusCode::CONFLICT,
+                RawRefusalReason::PolicySearchNeedsNarrowing { ineligible: None },
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             ),
         ] {
-            let outcome = RunSqlOutcome::from(&RawOutcome::Refusal { reason });
+            let outcome = RunSqlOutcome::from(RawOutcome::Refusal { reason });
             assert_eq!(outcome.status(), status, "{outcome:?}");
         }
     }

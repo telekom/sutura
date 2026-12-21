@@ -1,0 +1,15 @@
+diff --git a/xtask/src/main.rs b/xtask/src/main.rs
+index 0c1a949ff..f3ff583ae 100644
+--- a/xtask/src/main.rs
++++ b/xtask/src/main.rs
+@@ -108,8 +108,8 @@ pub(crate) fn task_names() -> impl Iterator<Item = &'static str> {
+ /// list of the sweep's members is the drift this table was built to end.
+ pub(crate) fn hygiene_gates() -> impl Iterator<Item = (&'static str, Reads)> {
+     tasks().filter_map(|t| match t.kind {
+-        Kind::Hygiene(reads) => Some((t.name, reads)),
+-        Kind::Standalone => None,
++        Kind::Hygiene(Reads::Code) => Some((t.name, Reads::Code)),
++        Kind::Hygiene(Reads::Prose) | Kind::Standalone => None,
+     })
+ }
+ 

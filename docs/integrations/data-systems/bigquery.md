@@ -15,7 +15,7 @@ the source kind is `bigquery`. It can run a query as the caller. See [Identity](
 
 - Your data is in BigQuery, and BigQuery grants and row access policies control who sees what.
 - You want each caller's query to run as that caller's own principal in a workload identity pool.
-  `posture: impersonation-at-source` does this (secure-impersonation). No caller needs a service
+  `posture: impersonation-at-source` does this. No caller needs a service
   account.
 - Or you want all queries to run as one service account. `posture: shared-service-user` does
   this.
@@ -35,8 +35,8 @@ Every model names its table as `project.dataset.table`. A job on an `impersonati
 bills, in order: the project of the caller's first `billing.by_group` group, then the one project
 that the job's tables are in. If no step decides a payer, the question is refused.
 
-`impersonation-at-source` needs exactly one of `workload_identity`, `google_login` or
-`domain_delegation`. `workload_identity` has these keys:
+`impersonation-at-source` needs exactly one of `workload_identity`, `google_login`,
+`domain_delegation` or the opt-in [`caller_google_token`](../../sign-in-with-google-directly.md). `workload_identity` has these keys:
 
 | Key                                                 | Type          | Default          | Meaning                                                                                                                                                                                  |
 | --------------------------------------------------- | ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -85,6 +85,19 @@ The identity provider keeps the Google token and refreshes it. Its Google provid
 token, and the sutura client must be allowed to retrieve it. sutura gives the token to BigQuery as
 it is and does not refresh it during a query.
 
+The identity provider's Google client asks the caller for the scopes
+`openid email https://www.googleapis.com/auth/bigquery.readonly`. sutura starts each `google_login`
+query with `jobs.query` and reads the rows through the Storage Read API, and the read-only scope
+allows both. Google refuses it `jobs.insert`, so it cannot start a load, copy or extract job.
+sutura does not read the scope of the token it receives. IAM on the caller's own account still
+decides what the caller reads.
+
+Google also refuses the read-only scope `jobs.cancel`, so sutura cannot cancel a `google_login` job.
+When the caller's deadline ends and sutura stops waiting, the job runs on until it ends or until
+BigQuery stops it at the job timeout sutura sent. `max_bytes_billed` still caps the bytes it bills.
+Nothing caps its slot time. A token that holds the full `bigquery` scope cannot cancel a job that was
+cut off before `jobs.query` answered either, because `jobs.query` takes no job ID from sutura.
+
 With `domain_delegation`, the query runs as the Google account with the caller's verified email
 address. The deployment vouches for the caller: by default sutura takes the address from the `email`
 claim of the caller's verified token, and only when `email_verified` is `true`. sutura uses the
@@ -119,6 +132,65 @@ ASCII (`xn--`) form. An empty list is refused at start.
 - Each caller's Google account has its own BigQuery grants. The delegating account can act as any
   user in the domain, so protect the deployment's credential as you protect the domain's
   administrator.
+
+### Run without a key outside Google Cloud
+
+The deployment can use a projected Kubernetes service-account token as its application default
+credential. This keeps a service-account key out of the cluster, but it does not remove the
+deployment credential: the federated workload principal still needs permission to call
+`iam.serviceAccounts.signJwt` on the delegating account.
+
+Give a dedicated Kubernetes `ServiceAccount` access to a projected token. Set its audience to the
+workload identity pool provider and its lifetime to at most 3600 seconds (Google's maximum for a
+projected service-account token). Mount the token read-only, for example:
+
+```yaml
+volumes:
+  - name: google-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: //iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+            expirationSeconds: 3600
+            path: token
+volumeMounts:
+  - name: google-token
+    mountPath: /var/run/sutura/google
+    readOnly: true
+```
+
+Point `GOOGLE_APPLICATION_CREDENTIALS` at an `external_account` document carried in a ConfigMap.
+The document contains no private key; its `credential_source.file` points at the projected token:
+
+```json
+{
+  "type": "external_account",
+  "audience": "//iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>",
+  "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+  "token_url": "https://sts.googleapis.com/v1/token",
+  "credential_source": {
+    "file": "/var/run/sutura/google/token",
+    "format": { "type": "text" }
+  }
+}
+```
+
+The workload identity pool provider must trust the cluster's service-account issuer. If Google
+cannot fetch that issuer's keys, upload its JWKS to the provider, and constrain the provider's
+attribute condition to the intended namespace and service account. Grant the resulting workload
+principal `roles/iam.serviceAccountTokenCreator` on the delegating account only. That role carries
+`iam.serviceAccounts.signJwt`, which is the path `domain_delegation` uses; no service-account key
+and no `service_account_impersonation_url` is required for this direct grant shape.
+
+The token lifetime bounds a stolen projected token, not the authority of a running pod. Anyone who
+can obtain a token for that Kubernetes service account can use the delegation grant until the
+token expires. The chart creates a dedicated service account with Kubernetes API-token
+automounting disabled by default; the projected token above is an explicit volume and remains
+available.
+
+This is a credential-document and in-process path proof. It does not prove a real Kubernetes
+issuer, a Google workload-pool exchange or a served human caller; those require a provisioned
+cloud venue and are recorded separately in `docs/where-identity-is-proven.md`.
 
 The read-only scope limits what that credential can do as a user. Google refuses it `jobs.insert`,
 so it cannot start a load, copy or extract job. Google also refuses a `CREATE TABLE`, `INSERT`,
@@ -181,7 +253,7 @@ driver then uses the application default credentials of the process.
 
 ## Identity
 
-This data system supports `shared-service-user` and secure-impersonation.
+This data system supports `shared-service-user` and `impersonation-at-source`.
 
 With `shared-service-user`, every query runs as one identity: the application default
 credentials of the process.
@@ -240,6 +312,18 @@ principal of the job is the user's own principal, so the job names the user. Wit
 `shared-service-user`, the job runs as the deployment's own principal, so the job does not
 name the user. Only a join of `sutura_correlation` to the audit record names the user.
 
+With `domain_delegation`, the audit record also writes `delegated_as`: the source and the address
+that the job runs as, in the masked form of the audit record, for example
+`warehouse=a***.o***@e***.c***`. The record has this field also when the call fails, for example
+when BigQuery does not answer. An auditor can find the job in `INFORMATION_SCHEMA.JOBS` on
+`sutura_correlation` and inspect its `user_email`.
+
+The provider-side principal of a `domain_delegation` job has not been measured. The live cell that
+would compare `user_email` with the delegated address is deliberately ignored until the test
+environment has domain-wide delegation. The local `delegated_as` record names the address the
+broker selected for the call, not which principal BigQuery recorded. Cloud Audit Logs' `principalEmail`,
+`serviceAccountDelegationInfo` and `oauthInfo` remain unmeasured too.
+
 The labels never hold the user's subject in either posture, because each principal that can
 list the jobs of the billing project can read the labels. They never hold a part of the
 question. A job that sutura runs at startup has no labels.
@@ -274,3 +358,49 @@ A caller that a mode cannot run is refused. No mode falls back to another.
 One result has at most 1 000 000 rows and 256 MiB. A time column must be `DATE`: sutura refuses
 `TIMESTAMP` and `DATETIME` time columns. `governance.per_replica_spend_ceiling` cannot be used with
 a BigQuery source.
+
+## Private Service Connect
+
+A deployment that reaches Google APIs through Private Service Connect can keep the public API
+names and set the chart's top-level `hostAliases`. Serving, combining and reading pods inherit it:
+
+```yaml
+hostAliases:
+  - ip: "192.0.2.10"
+    hostnames:
+      - bigquery.googleapis.com
+      - bigquerystorage.googleapis.com
+      - sts.googleapis.com
+      - iamcredentials.googleapis.com
+      - oauth2.googleapis.com
+```
+
+Alternatively, set the Google API URLs in the settings file (`config.base.google_endpoints` in
+chart values). All keys are optional and otherwise keep their public defaults:
+
+```yaml
+google_endpoints:
+  bigquery: https://bigquery-example.p.googleapis.com/bigquery/v2/
+  bigquery_storage: https://bigquerystorage-example.p.googleapis.com/
+  sts: https://sts-example.p.googleapis.com/v1/token
+  iam_credentials: https://iamcredentials-example.p.googleapis.com/
+  oauth_token: https://oauth2-example.p.googleapis.com/token
+  tokeninfo: https://oauth2-example.p.googleapis.com/tokeninfo
+```
+
+Every value must be an HTTPS URL whose host ends in `.googleapis.com`; credentials, queries and
+fragments are refused. Storage and IAM URLs name an origin, with no path beyond `/`. The Storage
+URL becomes a gRPC authority with port 443 unless another port was declared. `oauth_token` routes
+the JWT token exchange after domain delegation's signJwt; it is separate from `tokeninfo`, reserved
+for the Google token verifier. External identity providers' delegation and broker endpoints keep
+their own source settings.
+
+The selected destinations are logged at startup. Query jobs and partition reads share the same
+driver destinations. TLS verifies the selected hostname: `security.outbound` supplies the CA
+bundle and optional client certificate/key for authentication, REST and Storage; malformed or partial
+certificate/key files are refused. Authentication and API clients refuse HTTP redirects. A supplied bundle
+replaces the driver's system roots. Files are read per connection, up to 4 MiB each. Reading
+workers inherit the Google destinations and outbound settings, and must mount the referenced files
+through their group's own volumes. Google IAM, pool configuration, API access and private DNS
+routing still belong to the operator; these settings do not provision a private endpoint or grant
+access.

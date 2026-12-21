@@ -5,9 +5,9 @@ description: Whether a metadata source may contribute knowledge and no definitio
 
 # A knowledge-only metadata source speaks through a metric, or it says nothing
 
-Status: **a decision record** (issue #154, step 1). A later spike decides whether a real BPMN model
-names a metric this deployment has already certified - the only way a BPMN source could contribute
-anything under this record's answer.
+Status: **a decision record** (issue #154, step 1). A spike read a representative BPMN model and decided that none of its elements names a metric this
+deployment has already certified - the only way a BPMN source could contribute anything under this
+record's answer. Its outcome is in *What this means for BPMN*.
 
 Issue #154 asks, of BPMN specifically, whether a metadata source may contribute **knowledge and no
 definitions**. BPMN models a process, not a table: no measure, no grain, no dimension, no table, no
@@ -60,16 +60,21 @@ answered by whether a real BPMN model names a metric this deployment has already
 that can be matched **at load** - nothing server-side may match a harvested phrase against a certified
 metric at request time, because there is no `PhraseNotDefined` and the agent states its own choice. A
 BPMN document element that carries, say, a business-rule prose attached to a column name would need the
-deployment's own model-to-metric map to be resolvable when the bundle is assembled. That is issue #154's
-step-2 spike (`spike/what-a-bpmn-file-actually-carries`), read field by field in ADR 0016's method.
+deployment's own model-to-metric map to be resolvable when the bundle is assembled. Issue #154's
+step-2 spike read a representative BPMN 2.0 model element by element, in ADR 0016's method, and
+**declined**. No element names a certified metric. An `@id` is an in-document handle, an `@name`,
+`bpmn:documentation` and a text annotation are free text, a sequence flow is graph topology, and a data
+object is a process variable. `extensionElements` is the trap: a custom property whose value is the
+string `revenue` is free text under a namespace with no declared meaning. Binding it to the certified
+`MetricName("revenue")` would match a harvested phrase against the metric vocabulary. That certifies a
+binding the BPMN source never declared, and two deployments could bind one value to two different
+metrics.
 
-Until that spike shows a load-matchable metric reference, **no crate is built for BPMN**, and #154 can
-close with this record - which is what 0016 did for a claim that did not survive. If the spike does find
-a matchable reference, the adapter is a `declaring` source with **no definition kinds and the one
-`Capability` it can produce**, through this record's channel, with the issue's provable cells
-(`a_knowledge_only_source_contributes_notes_attached_to_metrics_it_did_not_define`,
-`an_unscoped_caveat_from_this_source_fails_the_load`), and `nothing_it_supplies_reaches_the_prompt_preamble`
-as an invariant.
+**No crate is built for BPMN**, and #154 can close with this record, which is what 0016 did for a claim
+that did not survive. A deployment whose tooling emits its own extension property that names a metric
+would need its own declared mechanism before an adapter could read it without guessing. This
+repository builds none. The spike's page was deleted from `docs/`; the git history keeps the model
+and the element table.
 
 ## Alternatives considered
 
@@ -90,5 +95,6 @@ carries no certified metric layer" is derived from the pinned bundle, not author
 
 The general answer is **yes**: a knowledge-only metadata source is legal, and it speaks through the
 existing metric-anchored `Referent` channel, rendering under the metric, never in the preamble. The
-BPMN-specific answer is the spike's: whether a BPMN document names a certified metric at load. The
+BPMN-specific answer is *What this means for BPMN*: a BPMN model names no certified metric at load,
+so BPMN contributes nothing. The
 reserved number this issue was scheduled under (0032) was consumed by six later records; this is 0036.

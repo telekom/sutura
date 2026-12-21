@@ -40,12 +40,12 @@ This catalog reads the [settings that every catalog has](../../integrations.md#c
 and these keys. It requires `dir` and `data_dir`, but does not read them. It is built only with
 the `cube` feature of `sutura-cli`.
 
-| Key                  | Type    | Default   | Meaning                                                                                                      |
-| -------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------ |
-| `endpoint`           | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`. |
-| `token_file`         | path    | required  | A file that holds the Cube token. sutura reads it once at startup.                                           |
-| `deadline_seconds`   | integer | `30`      | One time limit for one catalog read. `0` is refused.                                                         |
-| `max_response_bytes` | integer | `8388608` | The size limit for one response. `0` is refused.                                                             |
+| Key                  | Type    | Default   | Meaning                                                                                                                             |
+| -------------------- | ------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`           | string  | required  | `scheme://host[:port]`. `https` for any host, `http` only for a loopback IP address. No path and no `user@`.                        |
+| `token_file`         | path    | required  | An absolute path to a file that holds the Cube token. A relative path or a blank value is refused. sutura reads it once at startup. |
+| `deadline_seconds`   | integer | `30`      | One time limit for one catalog read. `0` is refused.                                                                                |
+| `max_response_bytes` | integer | `8388608` | The size limit for one response. `0` is refused.                                                                                    |
 
 For TLS, the reader uses `security.outbound`: `transport_anchors` and an optional
 `client_certificate` and `client_key`.

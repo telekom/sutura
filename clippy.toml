@@ -37,6 +37,10 @@ enum-variant-name-threshold = 2 # default 3
 # which is noise that would hide a mistyped row. `allow-invalid` is not set, because it would
 # silence that mistyped row too. So writing the call remains the check that holds.
 disallowed-methods = [
+  # The MCP renderer supplies typed failure codes and retry guidance; direct SDK error construction
+  # skips that contract. The two method lints do not cover direct struct literals or other constructors.
+  { path = "rmcp::model::CallToolResult::error", reason = "render failures through the typed agent failure renderer" },
+  { path = "rmcp::model::CallToolResult::structured_error", reason = "render failures through the typed agent failure renderer" },
   # The obvious way to parse a catalog-authored SQL fragment, and it PANICS. `Parser::new` over an
   # empty token list hits an `expect` in the parser, which is what `""`, whitespace-only and
   # comment-only input all tokenize to - in every one of our dialects. `panic = "abort"` makes that
@@ -74,6 +78,36 @@ disallowed-methods = [
   { path = "sutura_domain::warehouse::Warehouse::declared_key", reason = "one of three port methods that execute with no credential; the boot check and the registry cell that measures it are the only callers, each holding an #[expect]" },
   # The third, the boot pre-flight: the same row as the cardinality method, for the same reason.
   { path = "sutura_domain::warehouse::Warehouse::preflight", reason = "one of three port methods that execute with no credential; every pre-flight reaches it through one call site, which holds an #[expect]" },
+  # Not a port method, the same hazard: `read_partition` takes no presented identity - who may ask is
+  # the task grant's to decide before the call, `github.com/telekom/sutura#828` - so each call reads
+  # as the declared service user for whoever holds the descriptor's bytes. The one production caller,
+  # a reading worker's read through `SplitKind::read_granted` in `crates/sutura-cli/src/serve/kind/split/postgres.rs`,
+  # holds an `#[expect]` beside the one in `tests/partition_read.rs`, and a resolved path is what lets
+  # each be fulfilled under `just lint` - an unresolved one would leave it unfulfilled, an error.
+  { path = "sutura_exec_postgres::adbc::AdbcPostgres::read_partition", reason = "reads as the declared service user with no presented identity; its caller must hold the task grant that authorised the leg, and holds an #[expect] naming it" },
+  # Oracle's, for the same reason: its two production callers, the reading worker's read and a
+  # bucket read on the planning node that split the leg, in `crates/sutura-cli/src/serve/kind/split/oracle.rs`,
+  # each hold an `#[expect]`; the Oracle-tier cells in `crates/sutura-exec-oracle/tests/flashback.rs` sit
+  # under that file's own crate-level `#![expect]`.
+  { path = "sutura_exec_oracle::OracleWarehouse::read_partition", reason = "reads as the declared service user with no presented identity; its caller must hold the task grant that authorised the leg, or be the node that split it, and holds an #[expect] naming it" },
+  # The seam over that call, so a call from anywhere else in `sutura-cli` is also a visible diff: the
+  # trait is private to `serve::kind`, and the one call site holds an `#[expect]`.
+  { path = "sutura::serve::kind::split::SplitKind::read_granted", reason = "a partition read that takes no presented identity; only the reading worker's read, after re-certifying the leg, may call it, and that one call site holds an #[expect]" },
+  # The `BigQuery` partition read, for the same reason: it takes no presented identity, any token and
+  # any descriptor bytes, and its caller decides that the token is the one forwarded for that
+  # descriptor's task. Two callers in `crates/sutura-cli/src/serve/kind/split/bigquery.rs` hold an
+  # `#[expect]`: the reading worker's read, and the planning node's read of a one-stream split it
+  # ran itself. VERIFIED TO RESOLVE by a probe call, which `just lint` rejected.
+  # The seam over that call, so a call from anywhere else in `sutura-cli` is also a visible diff: the
+  # trait is private to `serve::kind`, and the one call site holds an `#[expect]`.
+  { path = "sutura::serve::kind::split::SplitKind::read_forwarded", reason = "a partition read with whatever token it is handed; only a reading worker's read, after the token's pool, its grant's end and the leg's certification are checked, may call it, and that one call site holds an #[expect]" },
+  { path = "sutura_exec_bigquery::BigQueryWarehouse::read_partition", reason = "reads with whatever token it is handed and no presented identity; its caller must hold the task grant that authorised the partition and the token forwarded with it, and holds an #[expect] naming it" },
+  # The `ClickHouse` partition read, for the same reason: it takes no presented identity and runs
+  # the bucket's statement as the identity the partition names, whatever the bytes say - its caller
+  # decides that the reading worker admitted the task's grant and re-certified the leg, and that the
+  # carve-up to a bucket was the planning node's. A later CLI arm will call it through
+  # `SplitKind::read_granted` only after those checks, with an `#[expect]` naming the boundary.
+  { path = "sutura_exec_clickhouse::adbc::AdbcClickHouseWarehouse::read_partition", reason = "a partition read that takes no presented identity and runs as the identity it names; its caller must hold the task grant that authorised the partition and the leg, and holds an #[expect] naming it" },
   # The one call that lets credential material out of `Secret`, and until #145 the only thing
   # holding it was its NAME. `docs/adr/0020` made logging a credential a compile error - `Secret`
   # has no `Display`, so a `%` tracing field does not build - and that record's own documentation
@@ -168,17 +202,17 @@ disallowed-methods = [
   # which draws from `getrandom`.
   #
   # **The four `getrandom` rows are the ones with a live call behind them**, so the entropy half is
-  # not held only against a hypothetical: `sutura_exec_bigquery::adbc::subject::unguessable` and
-  # `sutura_http::correlation::from_the_os` read the OS source on purpose, and each carries an
-  # `#[expect]` for that. All four of that crate's entry points are listed rather than the one in
-  # use, because banning `fill` alone would leave `u32`, `u64` and `fill_uninit` as three
-  # unremarked syscalls.
+  # not held only against a hypothetical: `sutura_http::correlation::from_the_os` and
+  # `sutura_exec_datafusion`'s task-grant key read the OS source on purpose, and each carries an
+  # `#[expect]` for that. All four of that crate's entry
+  # points are listed rather than the one in use, because banning `fill` alone would leave `u32`,
+  # `u64` and `fill_uninit` as three unremarked syscalls.
   #
   # VERIFIED TO RESOLVE the way this file's header requires, and both directions were measured on
   # #929 rather than assumed. Each of the three `chrono`/`ahash` paths was written as a call in
   # `sutura-domain` (with the two crates temporarily added as dev-dependencies, since nothing names
   # them directly) and clippy rejected it by file and line; each `getrandom` path was written in
-  # `sutura-exec-bigquery`, where the dependency is real, and rejected the same way. The RE-EXPORT
+  # `sutura-exec-bigquery`, where the dependency was then real, and rejected the same way. The RE-EXPORT
   # form is what is written below: clippy reports the definition path
   # (`chrono::offset::Utc::now`, `ahash::random_state::RandomState::new`) and accepts either, so the
   # shorter one is here and the pair is not duplicated. The negative control ran too - a deliberate
@@ -197,7 +231,7 @@ disallowed-methods = [
   { path = "chrono::Local::now", reason = "reads the host time zone off the filesystem from inside the hexagon's interior; a plan must take its calendar from `sutura_domain::calendar`" },
   { path = "chrono::Utc::now", reason = "a wall clock in a query planner answers a different thing at midnight; take the instant from a caller's own deadline or from `sutura_domain::calendar`" },
   { path = "ahash::RandomState::new", reason = "`ahash`'s runtime-rng draws an entropy syscall; a hasher this workspace seeds belongs behind a named adapter, not in the interior" },
-  { path = "getrandom::fill", reason = "an entropy syscall; the two legitimate reads are `sutura_exec_bigquery::adbc::subject::unguessable` and `sutura_http::correlation::from_the_os`, each holding the #[expect] naming what it is for" },
+  { path = "getrandom::fill", reason = "an entropy syscall; the two legitimate reads are `sutura_http::correlation::from_the_os` and `sutura_exec_datafusion::combine::across::grant::Key::drawn`, each holding the #[expect] naming what it is for" },
   { path = "getrandom::fill_uninit", reason = "the same syscall, filling uninitialised memory; see getrandom::fill" },
   { path = "getrandom::u32", reason = "the same syscall, one word at a time; see getrandom::fill" },
   { path = "getrandom::u64", reason = "the same syscall, one word at a time; see getrandom::fill" },

@@ -114,16 +114,16 @@ pub(crate) const TASKS: &[Task] = &[
         run: newtype_leaks::run,
     },
     Task {
-        // Beside `check-newtype-leaks` for the same reason: it starts GREEN - no map in these two
+        // Beside `check-newtype-leaks` for the same reason: it starts GREEN - no map in these three
         // crates holds an answer-path type, and the one credential cache this workspace ever had
         // lived inside an adapter and is now deleted - and its whole job is to keep it that way. Deferred
         // from `telekom/sutura#381`, owed by that record's own "what this leaves for later", and
         // `telekom/sutura#706` is where the deferral is tracked.
         //
         // The falsifier is a named-field struct whose only field is a `HashMap` holding a `RowSet` -
-        // the shape a subject-keyed answer cache would take if one were added to either crate.
+        // the shape a subject-keyed answer cache would take if one were added to any of them.
         name: "check-answer-path-caches",
-        description: "no map or cache in sutura-app or sutura-domain holds a type read off the answer path",
+        description: "no map or cache in sutura-app, sutura-domain or sutura-flight holds a type read off the answer path",
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
             seeds: &[(
@@ -263,36 +263,64 @@ pub(crate) const TASKS: &[Task] = &[
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
             // Each snapshot names only part of each enum, so neither is a census.
-            // T6 is the sole uncovered variant; each enum declares the registry's count, held by
+            // W10 and T6 are uncovered; each enum declares the registry's count, held by
             // `refusals::falsifier_seed`.
             seeds: &[
                 (
                     "crates/sutura-domain/src/query.rs",
-                    "pub enum RefusalReason {\n    R0,\n    R1,\n    R2,\n    R3,\n    R4,\n    R5,\n    R6,\n    R7,\n    R8,\n    R9,\n    R10,\n    R11,\n    R12,\n    R13,\n    R14,\n    R15,\n    R16,\n    R17,\n    R18,\n    R19,\n    R20,\n    R21,\n    R22,\n    R23,\n    R24,\n    R25,\n    R26,\n    R27,\n    R28,\n    R29,\n    R30,\n    R31,\n    R32,\n    R33,\n    R34,\n}\n",
+                    "pub enum RefusalReason {\n    R0,\n    R1,\n    R2,\n    R3,\n    R4,\n    R5,\n    R6,\n    R7,\n    R8,\n    R9,\n    R10,\n    R11,\n    R12,\n    R13,\n    R14,\n    R15,\n    R16,\n    R17,\n    R18,\n    R19,\n    R20,\n    R21,\n    R22,\n    R23,\n    R24,\n    R25,\n    R26,\n    R27,\n    R28,\n    R29,\n    R30,\n    R31,\n    R32,\n    R33,\n    R34,\n    R35,\n    R36,\n}\n",
                 ),
                 (
                     "crates/sutura-config/src/settings/posture.rs",
-                    "pub enum NotFitToServe {\n    S0,\n    S1,\n    S2,\n    S3,\n    S4,\n    S5,\n    S6,\n    S7,\n    S8,\n    S9,\n    S10,\n    S11,\n    S12,\n    S13,\n    S14,\n    S15,\n    S16,\n    S17,\n    S18,\n    S19,\n    S20,\n    S21,\n    S22,\n    S23,\n}\n",
+                    "pub enum NotFitToServe {\n    S0,\n    S1,\n    S2,\n    S3,\n    S4,\n    S5,\n    S6,\n    S7,\n    S8,\n    S9,\n    S10,\n    S11,\n    S12,\n    S13,\n    S14,\n    S15,\n    S16,\n    S17,\n    S18,\n    S19,\n    S20,\n    S21,\n    S22,\n    S23,\n    S24,\n    S25,\n    S26,\n    S27,\n    S28,\n    S29,\n    S30,\n    S31,\n    S32,\n    S33,\n    S34,\n    S35,\n    S36,\n    S37,\n    S38,\n    S39,\n    S40,\n    S41,\n    S42,\n    S43,\n    S44,\n    S45,\n    S46,\n    S47,\n    S48,\n    S49,\n    S50,\n    S51,\n    S52,\n    S53,\n    S54,\n    S55,\n    S56,\n    S57,\n    S58,\n    S59,\n    S60,\n    S61,\n}\n",
                 ),
                 (
-                    "crates/sutura-domain/src/pinned.rs",
-                    "pub enum NotValidated {\n    V0,\n    V1,\n    V2,\n    V3,\n    V4,\n    V5,\n    V6,\n    V7,\n}\n",
+                    "crates/sutura-domain/src/pinned/not_validated.rs",
+                    "pub enum NotValidated {\n    V0,\n    V1,\n    V2,\n    V3,\n    V4,\n    V5,\n    V6,\n    V7,\n    V8,\n    V9,\n    V10,\n}\n",
                 ),
                 (
                     "crates/sutura-domain/src/raw.rs",
-                    "pub enum RawRefusalReason {\n    W0,\n    W1,\n    W2,\n    W3,\n    W4,\n    W5,\n    W6,\n    W7,\n}\n",
+                    "pub enum RawRefusalReason {\n    W0,\n    W1,\n    W2,\n    W3,\n    W4,\n    W5,\n    W6,\n    W7,\n    W8,\n    W9,\n    W10,\n    W11,\n}\n",
                 ),
                 (
                     "crates/sutura-http/src/tls.rs",
-                    "pub enum TlsNotUsable {\n    T0,\n    T1,\n    T2,\n    T3,\n    T4,\n    T5,\n    T6,\n}\n",
+                    "pub enum TlsNotUsable {\n    T0,\n    T1,\n    T2,\n    T3,\n    T4,\n    T5,\n    T6,\n    T7,\n}\n",
+                ),
+                (
+                    "crates/sutura-config/src/sources/placement.rs",
+                    "pub enum InvalidDelegation {\n    D0,\n    D1,\n    D2,\n    D3,\n}\n",
+                ),
+                (
+                    "crates/sutura-config/src/operator.rs",
+                    "pub enum InvalidApiGroup {\n    G0,\n    G1,\n}\n",
+                ),
+                (
+                    "crates/sutura-operator/src/lib.rs",
+                    "pub enum InvalidPool {\n    P0,\n    P1,\n    P2,\n}\n",
+                ),
+                (
+                    "devco/pool-refusals-unprovoked-allow",
+                    "# no entries: all three variants have test-name or snapshot evidence\n",
+                ),
+                (
+                    "crates/sutura-exec-datafusion/src/combine/across/ceiling.rs",
+                    "pub enum WorkerRefusal {\n    K0,\n    K1,\n    K2,\n}\n",
+                ),
+                (
+                    "devco/worker-refusals-unprovoked-allow",
+                    "# no entries: all three variants have test-name or snapshot evidence\n",
+                ),
+                (
+                    "crates/sutura-domain/src/catalog/search.rs",
+                    "pub enum CatalogSearchRefusal {\n    C0,\n    C1,\n}\n",
                 ),
                 (
                     "crates/example/tests/first.snap",
-                    "R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 S0 S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 V0 V1 V2 V3 W0 W1 W2 T0 T1 T2\n",
+                    "R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 S0 S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S57 S58 V0 V1 V2 V3 W0 W1 W2 T0 T1 T2 D0 D1 G0 P0 K0 K1 C0\n",
                 ),
                 (
                     "crates/example/tests/second.snap",
-                    "R16 R17 R18 R19 R20 R21 R22 R23 R24 R25 R26 R27 R28 R29 R30 R31 R32 R33 R34 S11 S12 S13 S14 S15 S16 S17 S18 S19 S20 S21 S22 S23 V4 V5 V6 V7 W3 W4 W5 W6 W7 T3 T4 T5\n",
+                    "R16 R17 R18 R19 R20 R21 R22 R23 R24 R25 R26 R27 R28 R29 R30 R31 R32 R33 R34 R35 R36 S11 S12 S13 S14 S15 S16 S17 S18 S19 S20 S21 S22 S23 S24 S25 S26 S27 S28 S29 S30 S31 S32 S33 S34 S35 S36 S37 S38 S39 S40 S41 S42 S43 S44 S45 S46 S47 S48 S49 S50 S51 S52 S53 S54 S55 S56 S59 S60 S61 V4 V5 V6 V7 V8 V9 V10 W3 W4 W5 W6 W7 W8 W9 W11 T3 T4 T5 T7 D2 D3 G1 P1 P2 K2 C1\n",
                 ),
             ],
             in_scope: Some("crates/sutura-http/src/tls.rs"),
@@ -310,7 +338,7 @@ pub(crate) const TASKS: &[Task] = &[
         // workspace-wide and `xtask` waits on `git` and `cargo` without a bound on purpose. So it
         // is path-scoped, and it starts GREEN.
         name: "check-bounded-wait",
-        description: "one place in the compose tier can be blocked by a child process",
+        description: "one file in the compose tier may wait on a child, `lsof` aside; locality, not boundedness",
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
             // One legitimate docker waiter and the declared lsof allowance satisfy the two
@@ -359,8 +387,9 @@ pub(crate) const TASKS: &[Task] = &[
         // was a reading of which crates carry a `tests/conformance.rs`, and deleting one left
         // `just validate` green. It shipped with ONE declared exemption, because
         // `docs/adr/0012`'s *one registration, not two* was violated as built; that entry was
-        // `postgres` and `telekom/sutura#348` deleted it by binding the adapter, so the list is
-        // empty and an exemption is now an architecture decision with nothing to hide behind.
+        // `postgres` and `telekom/sutura#348` deleted it by binding the adapter. `UNBOUND` now
+        // declares `oracle` and `cube`, each with its reason, and another entry is an
+        // architecture decision with nothing to hide behind.
         name: "check-conformance-bindings",
         description: "every registered data system is bound to the conformance packs, or declared unbound",
         kind: Kind::Hygiene(Reads::Code),

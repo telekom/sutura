@@ -158,7 +158,7 @@ fn indented_instructions(text: &str) -> Result<Vec<usize>, markdown::Unlexable> 
 /// Every documented feature build in `docs/**`, page by page.
 ///
 /// **A page this cannot lex is an `Err` and not a shorter list.** The alternative - skip that page
-/// and reconcile the rest - is the shape `.agents/skills/sutura/gates/SKILL.md` records twice: the
+/// and reconcile the rest - is the shape `.agents/skills/sutura/gates/examples-and-shipped-binaries.md` records twice: the
 /// other pages supply the count, the fail-closed check in the parent's `run` stays satisfied, and
 /// the page whose instructions went unread is the one nobody hears about.
 ///
@@ -172,9 +172,9 @@ fn indented_instructions(text: &str) -> Result<Vec<usize>, markdown::Unlexable> 
 /// names?**
 ///
 /// **It walks every page under `docs/`, INCLUDING the ones the site does not publish.** #292's
-/// `exclude_docs` keeps three implementation-plan pages off the site and this reader does not
-/// consult it - reported in review of #301 as latent, and it is: none of those pages carries a
-/// fenced `cargo build --features` today. Left as is deliberately, and the direction is why - a
+/// `exclude_docs` keeps some pages off the site and this reader does not consult it - reported in
+/// review of #301 as latent, and it is: none of those pages carries a fenced
+/// `cargo build --features` today. Left as is deliberately, and the direction is why - a
 /// build instruction in the repository is one somebody follows whether mkdocs renders the page or
 /// not, so reconciling an unpublished page is the conservative error. The one thing to know is that
 /// a refusal from here can name a page a reader will not find on the site.
@@ -288,7 +288,8 @@ mod tests {
     ///   is not a page instructing a reader to run it - is read as a declaration.
     ///
     /// Neither is visible to the fail-closed check in the parent's `run`: other pages supply the
-    /// count, which is the per-tree quantifier `.agents/skills/sutura/gates/SKILL.md` records.
+    /// count, which is the per-tree quantifier `.agents/skills/sutura/gates/examples-and-shipped-binaries.md`
+    /// records.
     ///
     /// **Measured against the parity toggle over this exact fixture**, and the answer is worse than
     /// a shorter list: it returned ONE row, `sutura-serve` at line 5 - the mention - and not the

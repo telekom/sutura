@@ -1,9 +1,9 @@
 //! What one connection is asked, for each port method - generic over the connection, so a fake
 //! stands in for the driver and every step here is held by a cell over one.
 //!
-//! Every method opens the same shape: autocommit off (the driver then issues `BEGIN` before the
-//! first statement), one fixed setting through `execute_update`, the step, and a rollback whatever
-//! happened. Nothing on this transport commits.
+//! Every method but [`export`] opens the same shape: autocommit off (the driver then issues `BEGIN`
+//! before the first statement), one fixed setting through `execute_update`, the step, and a
+//! rollback whatever happened. Nothing on this transport commits.
 //!
 //! - **`Warehouse::execute`** - [`answer`]: `SET LOCAL statement_timeout` from the deadline, then
 //!   the statement through `execute`.
@@ -15,12 +15,18 @@
 //!   caller's one statement through `execute` (the server refuses a second at `Parse`), and the
 //!   stream read no further than `MAX_ROWS` plus one - `docs/adr/0013`'s three properties.
 //! - **The boot path** - [`boot`]: no request, so no deadline; the deployment's ceiling alone.
+//! - **A leg read in partitions** - [`export`], then [`partition`] once per range. `export` is the
+//!   one method that does NOT roll back: it runs `pg_export_snapshot()` under `REPEATABLE READ` and
+//!   leaves that transaction open, because the snapshot is importable only while it is; dropping the
+//!   connection ends it, and `idle_in_transaction_session_timeout` ends it at the deadline if nothing
+//!   does sooner. `partition` is the ordinary shape, its setting importing that snapshot before
+//!   anything else runs.
 //!
 //! **The limit**: `SET TRANSACTION READ ONLY` is sent through the simple protocol after the
 //! driver's own `BEGIN`, read off the driver's source rather than observed; no cell here reaches a
-//! server.
+//! server. `tests/split.rs` is where an exported snapshot is imported, on a provisioned tier only.
 
-use core::num::{NonZeroU32, NonZeroUsize};
+use core::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use adbc_core::options::{OptionConnection, OptionValue};
@@ -32,16 +38,12 @@ use sutura_domain::warehouse::{Accumulating, ResultBatches, ResultBudget};
 use super::AdbcError;
 use crate::deadline::deadline_statement_timeout_ms;
 
-/// The rows one result stream may deliver before it is refused while being read - the `BigQuery`
-/// transport's ceiling, for its reason: a federation leg carries no `LIMIT`, so this is what makes
-/// a stream finite. `tests::a_stream_past_the_row_ceiling_is_refused_while_it_is_read` holds it.
-const MOST_RESULT_ROWS: usize = 1_000_000;
-
-/// The bytes one result stream may materialise, the `BigQuery` transport's budget.
-pub(super) const MOST_RESULT_BYTES: NonZeroUsize = match NonZeroUsize::new(256 * 1024 * 1024) {
-    Some(bytes) => bytes,
-    None => NonZeroUsize::MIN,
-};
+/// The rows one result stream may deliver before it is refused while being read.
+///
+/// The `BigQuery` transport's ceiling, for its reason: a federation leg carries no `LIMIT`, so this
+/// is what makes a stream finite. `tests::a_stream_past_the_row_ceiling_is_refused_while_it_is_read`
+/// holds it.
+pub const MOST_RESULT_ROWS: usize = 1_000_000;
 
 /// The SQLSTATE a statement cancelled by `statement_timeout` fails with, `query_canceled`.
 const QUERY_CANCELED: [u8; 5] = *b"57014";
@@ -60,21 +62,68 @@ const SOURCE_REFUSED: [[u8; 5]; 2] = [*b"25006", *b"42501"];
 /// result over it rather than a truncated one that looks complete.
 pub(super) const RAW_ROWS: usize = sutura_domain::plan::MAX_ROWS as usize + 1;
 
-/// What the one `execute_update` in this module sends: fixed literals and a [`NonZeroU32`], so
-/// nothing a caller wrote reaches the simple protocol through it. Zero would read as *no timeout*.
-enum Setting {
+/// What `export` asks the server for first, inside the transaction it leaves open.
+const EXPORT: &str = "SELECT pg_catalog.pg_export_snapshot()";
+
+/// The leg's root table's pages, rows and the server's page size, as the catalog and the session
+/// last reported them, `$1` the table's quoted name - one round trip for `split::open` (column 0
+/// alone) and `split::split_by_estimate` (all three). No row for a name that resolves to nothing, or to
+/// anything but a plain table - which is what reads a view, a partitioned table's parent or a
+/// foreign table whole; `split::split_by_estimate` reads the same absence as an estimate of zero.
+const PAGES: &str = "SELECT c.relpages, c.reltuples::bigint, pg_catalog.current_setting('block_size')::bigint \
+     FROM pg_catalog.pg_class AS c WHERE c.oid = pg_catalog.to_regclass($1) AND c.relkind = 'r'";
+
+/// The longest snapshot id [`SnapshotId::parse`] admits, well past the server's own
+/// `%08X-%08X-%d`.
+pub(super) const MOST_SNAPSHOT_ID: usize = 64;
+
+/// What `pg_export_snapshot()` returned, held to hex digits and hyphens - the characters the server
+/// writes one with, and none of them can close the quote it is sent between in [`Setting::sql`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SnapshotId(String);
+
+impl SnapshotId {
+    /// `None` for an empty id, a longer one than [`MOST_SNAPSHOT_ID`], or any other character.
+    pub(super) fn parse(raw: &str) -> Option<Self> {
+        let admitted =
+            !raw.is_empty() && raw.len() <= MOST_SNAPSHOT_ID && raw.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        admitted.then(|| Self(String::from(raw)))
+    }
+
+    pub(super) const fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// What the one `execute_update` in this module sends: fixed literals, a [`NonZeroU32`] and a
+/// [`SnapshotId`], so nothing a caller wrote reaches the simple protocol through it. Zero would read
+/// as *no timeout*.
+enum Setting<'snapshot> {
     /// The certified path's: a timeout, or none where the boot path's ceiling is disabled.
     Certified(Option<NonZeroU32>),
     /// The raw tool's: `READ ONLY` beside the timeout.
     ReadOnly(NonZeroU32),
+    /// The exporting transaction's: `REPEATABLE READ`, so its snapshot is the transaction's, a
+    /// statement timeout, and an idle one so a caller that stops reading cannot hold it open.
+    Exporting { statement: NonZeroU32, idle: NonZeroU32 },
+    /// A partition's: the exported snapshot imported before any query, as Postgres requires.
+    Importing(&'snapshot SnapshotId, NonZeroU32),
 }
 
-impl Setting {
+impl Setting<'_> {
     fn sql(&self) -> Option<String> {
         match *self {
             Self::Certified(None) => None,
             Self::Certified(Some(ms)) => Some(format!("SET LOCAL statement_timeout = {ms}")),
             Self::ReadOnly(ms) => Some(format!("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = {ms}")),
+            Self::Exporting { statement, idle } => Some(format!(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout = {statement}; \
+                 SET LOCAL idle_in_transaction_session_timeout = {idle}"
+            )),
+            Self::Importing(SnapshotId(id), ms) => Some(format!(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET TRANSACTION SNAPSHOT '{id}'; \
+                 SET LOCAL statement_timeout = {ms}"
+            )),
         }
     }
 
@@ -89,7 +138,7 @@ impl Setting {
         statement.set_sql_query(sql).map_err(AdbcError::Adbc)?;
         #[expect(
             clippy::disallowed_methods,
-            reason = "the one execute_update: its text is `Setting::sql`, fixed literals and an integer"
+            reason = "the one execute_update: its text is `Setting::sql`, fixed literals, integers and a parsed snapshot id"
         )]
         let updated = statement.execute_update();
         updated.map(drop).map_err(AdbcError::Adbc)
@@ -102,6 +151,7 @@ pub(super) fn answer<C>(
     sql: &str,
     bound: Option<RecordBatch>,
     ceiling_ms: u32,
+    budget: ResultBudget,
     deadline: Deadline,
 ) -> Result<ResultBatches, AdbcError>
 where
@@ -109,7 +159,7 @@ where
 {
     let timeout = left(ceiling_ms, deadline)?;
     transaction(connection, &Setting::Certified(Some(timeout)), |connection| {
-        stream(connection, sql, bound, None, Some(timeout))
+        stream(connection, sql, bound, None, Some(timeout), budget)
     })
 }
 
@@ -120,20 +170,90 @@ where
 {
     let timeout = left(ceiling_ms, deadline)?;
     transaction(connection, &Setting::Certified(Some(timeout)), |connection| {
-        let mut statement = connection.new_statement().map_err(AdbcError::Adbc)?;
-        statement.set_sql_query(sql).map_err(AdbcError::Adbc)?;
-        statement.execute_schema().map(drop).map_err(AdbcError::Adbc)
+        columns(connection, sql).map(drop)
     })
 }
 
+/// The columns `sql` answers, described by the server and never run, inside whatever transaction
+/// `connection` holds - a split leg's exporting one, which nothing here rolls back.
+pub(super) fn columns<C>(connection: &mut C, sql: &str) -> Result<arrow_schema::Schema, AdbcError>
+where
+    C: Connection,
+{
+    let mut statement = connection.new_statement().map_err(AdbcError::Adbc)?;
+    statement.set_sql_query(sql).map_err(AdbcError::Adbc)?;
+    statement.execute_schema().map_err(AdbcError::Adbc)
+}
+
 /// The raw tool's one statement, `READ ONLY`, read to [`RAW_ROWS`] at most.
-pub(super) fn raw<C>(connection: &mut C, sql: &str, ceiling_ms: u32, deadline: Deadline) -> Result<ResultBatches, AdbcError>
+pub(super) fn raw<C>(
+    connection: &mut C,
+    sql: &str,
+    ceiling_ms: u32,
+    budget: ResultBudget,
+    deadline: Deadline,
+) -> Result<ResultBatches, AdbcError>
 where
     C: Connection,
 {
     let timeout = left(ceiling_ms, deadline)?;
     transaction(connection, &Setting::ReadOnly(timeout), |connection| {
-        stream(connection, sql, None, Some(RAW_ROWS), Some(timeout))
+        stream(connection, sql, None, Some(RAW_ROWS), Some(timeout), budget)
+    })
+}
+
+/// What [`export`] read, each under the deadline.
+#[derive(Debug)]
+pub(super) struct Exported {
+    /// `pg_export_snapshot()`'s one row.
+    pub(super) snapshot: ResultBatches,
+    /// [`PAGES`]' row, or none for a relation that is not a plain table.
+    pub(super) pages: ResultBatches,
+}
+
+/// A split leg's exporting transaction: `relation` bound as [`PAGES`]' `$1`, then the snapshot id
+/// and the pages read. The transaction is left OPEN; the caller holds `connection` for as long as a
+/// partition may still import, and its drop ends it.
+pub(super) fn export<C>(
+    connection: &mut C,
+    relation: Option<RecordBatch>,
+    ceiling_ms: u32,
+    budget: ResultBudget,
+    deadline: Deadline,
+) -> Result<Exported, AdbcError>
+where
+    C: Connection,
+{
+    let statement = left(ceiling_ms, deadline)?;
+    // The deadline alone bounds how long a partition may still import, clamped to what the server
+    // accepts for the setting rather than read as no ceiling.
+    let idle = left(i32::MAX.unsigned_abs(), deadline)?;
+    connection
+        .set_option(OptionConnection::AutoCommit, OptionValue::from(false))
+        .map_err(AdbcError::Adbc)?;
+    Setting::Exporting { statement, idle }.apply(connection)?;
+    let snapshot = stream(connection, EXPORT, None, None, Some(statement), budget)?;
+    let pages = stream(connection, PAGES, relation, None, Some(statement), budget)?;
+    Ok(Exported { snapshot, pages })
+}
+
+/// One partition of a split leg: `snapshot` imported, then the statement exactly as [`answer`]
+/// runs one, under the same per-stream bound.
+pub(super) fn partition<C>(
+    connection: &mut C,
+    snapshot: &SnapshotId,
+    sql: &str,
+    bound: Option<RecordBatch>,
+    ceiling_ms: u32,
+    budget: ResultBudget,
+    deadline: Deadline,
+) -> Result<ResultBatches, AdbcError>
+where
+    C: Connection,
+{
+    let timeout = left(ceiling_ms, deadline)?;
+    transaction(connection, &Setting::Importing(snapshot, timeout), |connection| {
+        stream(connection, sql, bound, None, Some(timeout), budget)
     })
 }
 
@@ -143,13 +263,14 @@ pub(super) fn boot<C>(
     sql: &str,
     bound: Option<RecordBatch>,
     ceiling_ms: u32,
+    budget: ResultBudget,
 ) -> Result<ResultBatches, AdbcError>
 where
     C: Connection,
 {
     let timeout = NonZeroU32::new(ceiling_ms);
     transaction(connection, &Setting::Certified(timeout), |connection| {
-        stream(connection, sql, bound, None, timeout)
+        stream(connection, sql, bound, None, timeout, budget)
     })
 }
 
@@ -166,6 +287,22 @@ pub(super) fn deadline_exceeded(error: &AdbcError) -> bool {
         | AdbcError::Unannounced(_)
         | AdbcError::Parameters(_)
         | AdbcError::Unreadable(_) => false,
+    }
+}
+
+/// Whether `error` is a stream refused at [`MOST_RESULT_ROWS`] or the configured byte budget - a result
+/// that did not fit, which no retry answers. A stream refused for its shape is not one, and every
+/// variant is named so a new one is a compile error here rather than a silent `false`.
+pub(super) const fn result_limit(error: &AdbcError) -> Option<sutura_domain::warehouse::ResultLimit> {
+    match *error {
+        AdbcError::Unannounced(ref cause) => cause.result_limit(),
+        AdbcError::Load(_)
+        | AdbcError::Adbc(_)
+        | AdbcError::Batch(_)
+        | AdbcError::TimedOut(_)
+        | AdbcError::Parameters(_)
+        | AdbcError::Unreadable(_)
+        | AdbcError::DeadlineSpent => None,
     }
 }
 
@@ -214,7 +351,7 @@ fn left(ceiling_ms: u32, deadline: Deadline) -> Result<NonZeroU32, AdbcError> {
 /// timeout real: the driver issues `BEGIN` itself before the first statement.
 fn transaction<C, T>(
     connection: &mut C,
-    setting: &Setting,
+    setting: &Setting<'_>,
     step: impl FnOnce(&mut C) -> Result<T, AdbcError>,
 ) -> Result<T, AdbcError>
 where
@@ -236,6 +373,7 @@ fn stream<C>(
     bound: Option<RecordBatch>,
     stop: Option<usize>,
     timeout: Option<NonZeroU32>,
+    budget: ResultBudget,
 ) -> Result<ResultBatches, AdbcError>
 where
     C: Connection,
@@ -246,7 +384,7 @@ where
         statement.bind(batch).map_err(AdbcError::Adbc)?;
     }
     let sent = Instant::now();
-    drained(statement.execute().map_err(AdbcError::Adbc)?, stop).map_err(|error| timed_out(error, sent, timeout))
+    drained(statement.execute().map_err(AdbcError::Adbc)?, stop, budget).map_err(|error| timed_out(error, sent, timeout))
 }
 
 /// A failure READING the stream is the timeout when the server's own cancel text says so, and
@@ -277,8 +415,12 @@ fn timed_out(error: AdbcError, sent: Instant, timeout: Option<NonZeroU32>) -> Ad
 
 /// Reads a stream into the port's batches, refusing past either ceiling at the batch that crosses
 /// it, and stopping once `stop` rows are in.
-fn drained(reader: Box<dyn RecordBatchReader + Send>, stop: Option<usize>) -> Result<ResultBatches, AdbcError> {
-    let mut accumulating = Accumulating::announcing(reader.schema(), MOST_RESULT_ROWS, ResultBudget::of_bytes(MOST_RESULT_BYTES));
+fn drained(
+    reader: Box<dyn RecordBatchReader + Send>,
+    stop: Option<usize>,
+    budget: ResultBudget,
+) -> Result<ResultBatches, AdbcError> {
+    let mut accumulating = Accumulating::announcing(reader.schema(), MOST_RESULT_ROWS, budget);
     for batch in reader {
         accumulating
             .push(batch.map_err(AdbcError::Batch)?)
@@ -299,7 +441,7 @@ mod tests {
 
     use arrow_array::Int8Array;
 
-    use crate::adbc::tests::{CEILING_MS, FakeConnection, Sent, a_number, one_column, open_for, with_sqlstate};
+    use crate::adbc::tests::{CEILING_MS, FakeConnection, Sent, a_number, budget, one_column, open_for, with_sqlstate};
 
     #[test]
     fn dry_run_describes_the_statement_inside_the_deadline_and_never_runs_it() {
@@ -323,7 +465,13 @@ mod tests {
     #[test]
     fn a_raw_statement_runs_read_only_beside_its_deadline() {
         let mut connection = FakeConnection::answering(Some(a_number()));
-        let outcome = super::raw(&mut connection, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60)));
+        let outcome = super::raw(
+            &mut connection,
+            "SELECT 1",
+            CEILING_MS,
+            budget(),
+            open_for(Duration::from_secs(60)),
+        );
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(
             connection.sent(),
@@ -344,8 +492,14 @@ mod tests {
         // Five batches of 4000 rows: the third takes the count past 10 001, so it is the last one
         // read. Literals, so moving the cap reddens this cell instead of moving it.
         let mut connection = FakeConnection::streaming(Some(one_column("n", Arc::new(Int8Array::from(vec![0_i8; 4_000])))), 5);
-        let batches =
-            super::raw(&mut connection, "SELECT 1", CEILING_MS, open_for(Duration::from_secs(60))).expect("a raw stream reads");
+        let batches = super::raw(
+            &mut connection,
+            "SELECT 1",
+            CEILING_MS,
+            budget(),
+            open_for(Duration::from_secs(60)),
+        )
+        .expect("a raw stream reads");
         assert_eq!(batches.batches().len(), 3);
         let mut certified = FakeConnection::streaming(Some(one_column("n", Arc::new(Int8Array::from(vec![0_i8; 4_000])))), 5);
         let batches = super::answer(
@@ -353,6 +507,7 @@ mod tests {
             "SELECT 1",
             None,
             CEILING_MS,
+            budget(),
             open_for(Duration::from_secs(60)),
         )
         .expect("a certified stream reads");
@@ -362,7 +517,7 @@ mod tests {
     #[test]
     fn the_boot_path_runs_under_the_ceiling_alone_and_sends_no_setting_when_it_is_disabled() {
         let mut connection = FakeConnection::answering(Some(a_number()));
-        let outcome = super::boot(&mut connection, "SELECT 1", None, CEILING_MS);
+        let outcome = super::boot(&mut connection, "SELECT 1", None, CEILING_MS, budget());
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(
             connection.sent(),
@@ -377,7 +532,7 @@ mod tests {
             ]
         );
         let mut disabled = FakeConnection::answering(Some(a_number()));
-        let outcome = super::boot(&mut disabled, "SELECT 1", None, 0);
+        let outcome = super::boot(&mut disabled, "SELECT 1", None, 0, budget());
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(
             disabled.sent(),

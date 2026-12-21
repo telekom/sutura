@@ -1,10 +1,10 @@
 diff --git a/crates/sutura-app/src/lib.rs b/crates/sutura-app/src/lib.rs
 --- a/crates/sutura-app/src/lib.rs
 +++ b/crates/sutura-app/src/lib.rs
-@@ -599,29 +599,7 @@
+@@ -615,27 +615,7 @@
          return Ok(Answered::refused(&credentials, deadline_exceeded(deadline)));
      }
-     let (asked_plan, bill_to) = (Executable::Query(&plan), credentials.bill_to_for(plan.source()));
+     let bill_to = credentials.bill_to_for(source);
 -    let preflight = match warehouse
 -        .dry_run_billed(asked_plan, presented, bill_to, &labels, deadline)
 -        .map_err(Billed::into_source)
@@ -16,12 +16,10 @@ diff --git a/crates/sutura-app/src/lib.rs b/crates/sutura-app/src/lib.rs
 -                return Ok(Answered::refused(&credentials, deadline_exceeded(deadline)));
 -            }
 -            if warehouse.source_refused(&cause) {
--                return Ok(Answered::under(
+-                return Ok(Answered::refused(
 -                    &credentials,
--                    ToolOutcome::Refusal {
--                        reason: RefusalReason::SourceRefused {
--                            source: warehouse.source().clone(),
--                        },
+-                    RefusalReason::SourceRefused {
+-                        source: warehouse.source().clone(),
 -                    },
 -                ));
 -            }

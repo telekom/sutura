@@ -23,19 +23,23 @@
 
 pub mod document;
 pub mod frontmatter;
+mod search;
+
+pub use search::search_loaded;
 
 use std::path::{Path, PathBuf};
 
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 use sutura_domain::catalog::{
-    Definitions, Description, InconsistentDefinitions, InvalidDescription, Metric, Model, Relationship,
+    Definitions, DefinitionsByteBound, Description, InconsistentDefinitions, InvalidDescription, Metric, Model, Relationship,
+    TIME_BUCKET_LABEL, UnlinkedContribution,
 };
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::{
     Absence, Caveat, Example, GlossaryEntry, InconsistentKnowledge, InvalidNoteBody, Knowledge, KnowledgeCapabilities,
     KnowledgeInput, NoteBody,
 };
-use sutura_domain::model::SourceName;
+use sutura_domain::model::{DimensionName, MetricName, SourceName};
 use sutura_domain::pinned::{
     CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
 };
@@ -188,6 +192,12 @@ pub enum LocalCatalogError {
         #[source]
         cause: InvalidNoteBody,
     },
+    /// A dimension named like the time bucket's label, with no `answer_label:` of its own. The
+    /// domain finds it once every metric is assembled, so no path is known.
+    #[error(
+        "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under; declare an `answer_label:` on the dimension to keep the name"
+    )]
+    DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
     #[error("the catalog does not hold together")]
     Inconsistent {
         #[source]
@@ -285,6 +295,7 @@ pub struct LocalCatalog {
     name: SourceName,
     root: PathBuf,
     version: DefinitionVersion,
+    definitions_bound: DefinitionsByteBound,
 }
 
 impl LocalCatalog {
@@ -295,7 +306,20 @@ impl LocalCatalog {
     /// and only the caller has it. Deriving it from the digest would make the two say the same thing
     /// twice and leave no way to tell two builds of identical content apart.
     pub const fn new(name: SourceName, root: PathBuf, version: DefinitionVersion) -> Self {
-        Self { name, root, version }
+        Self {
+            name,
+            root,
+            version,
+            definitions_bound: DefinitionsByteBound::DEFAULT,
+        }
+    }
+
+    /// Declares `catalogs[].max_definitions_bytes` - `github.com/telekom/sutura#2071` - rather than
+    /// [`DefinitionsByteBound::DEFAULT`].
+    #[must_use]
+    pub const fn with_definitions_bound(mut self, definitions_bound: DefinitionsByteBound) -> Self {
+        self.definitions_bound = definitions_bound;
+        self
     }
 
     /// The declared name this contributor is recorded under in a bundle's contribution manifest.
@@ -340,8 +364,11 @@ impl LocalCatalog {
     /// dispatch differs. A second walk over a `knowledge/` subdirectory would make the directory
     /// layout part of the format, and the layout is the one thing about this adapter that another
     /// adapter - a metadata service with no directories at all - cannot reuse.
-    fn read_declared(&self) -> Result<Declared, LocalCatalogError> {
-        let mut collected = Collected::default();
+    fn collect(&self, require_structure: bool) -> Result<Collected, LocalCatalogError> {
+        let mut collected = Collected {
+            require_structure,
+            ..Collected::default()
+        };
         let mut total_bytes: u64 = 0;
 
         for path in self.documents()? {
@@ -395,7 +422,33 @@ impl LocalCatalog {
             collected.absorb(&path, &split, probe.kind())?;
         }
 
-        collected.assemble()
+        Ok(collected)
+    }
+
+    fn read_declared(&self) -> Result<Declared, LocalCatalogError> {
+        self.collect(true)?.assemble(self.definitions_bound)
+    }
+
+    /// Reads this contributor without resolving references supplied by a native dictionary.
+    /// A standalone load still requires its own structure; this value cannot be served directly.
+    pub fn read_unlinked(&self) -> Result<UnlinkedContribution, LocalCatalogError> {
+        let collected = self.collect(false)?;
+        let declared = collected.declared.unwrap_or_else(<Self as SemanticCatalog>::capabilities);
+        Ok(UnlinkedContribution::new(
+            self.name.clone(),
+            self.version.clone(),
+            declared.clone(),
+            collected.models,
+            collected.relationships,
+            collected.metrics,
+            KnowledgeInput::new(
+                declared.knowledge().clone(),
+                collected.glossary,
+                collected.caveats,
+                collected.absences,
+                collected.examples,
+            ),
+        ))
     }
 
     /// [`Self::read_declared`] without the declaration, for the cells that are about content.
@@ -466,6 +519,7 @@ fn map_read_error(cause: sutura_bounded_read::ReadError) -> LocalCatalogError {
 /// the one walk that fills it.
 #[derive(Default)]
 struct Collected {
+    require_structure: bool,
     models: Vec<Model>,
     relationships: Vec<Relationship>,
     metrics: Vec<Metric>,
@@ -495,7 +549,9 @@ impl Collected {
                 let doc: DeclarationDoc = LocalCatalog::parse(path, split.frontmatter(), kind)?;
                 let declared = doc.into_domain();
                 let definitions = declared.definitions();
-                if !definitions.declares(DefinitionKind::Structure) || definitions.is_conditional(DefinitionKind::Structure) {
+                if self.require_structure
+                    && (!definitions.declares(DefinitionKind::Structure) || definitions.is_conditional(DefinitionKind::Structure))
+                {
                     return Err(LocalCatalogError::DeclarationWithoutStructure {
                         path: PathBuf::from(path),
                     });
@@ -610,10 +666,15 @@ impl Collected {
     /// [`KnowledgeCapabilities::all`] as the default rather than a list of the four, deliberately: it
     /// says "this provider supports whatever kinds exist", which keeps a fifth kind from needing an
     /// edit here.
-    fn assemble(self) -> Result<Declared, LocalCatalogError> {
+    fn assemble(self, definitions_bound: DefinitionsByteBound) -> Result<Declared, LocalCatalogError> {
         let declared = self.declared.unwrap_or_else(<LocalCatalog as SemanticCatalog>::capabilities);
-        let definitions = Definitions::assemble(self.models, self.relationships, self.metrics)
-            .map_err(|cause| LocalCatalogError::Inconsistent { cause })?;
+        let definitions = Definitions::assemble_bounded(self.models, self.relationships, self.metrics, definitions_bound)
+            .map_err(|cause| match cause {
+                InconsistentDefinitions::DimensionShadowsTimeBucket { metric, dimension } => {
+                    LocalCatalogError::DimensionShadowsTimeBucket { metric, dimension }
+                }
+                cause => LocalCatalogError::Inconsistent { cause },
+            })?;
         let knowledge = Knowledge::assemble(
             &definitions,
             KnowledgeInput::new(
@@ -698,6 +759,10 @@ impl SemanticCatalog for LocalCatalog {
             ContributionManifest::single(self.name.clone(), Contribution::of(declared)),
         )
         .map_err(|cause| LocalCatalogError::Digest { cause })
+    }
+
+    fn definitions_bound(&self) -> DefinitionsByteBound {
+        self.definitions_bound
     }
 }
 

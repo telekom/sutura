@@ -30,14 +30,17 @@
 // and for pooling connections.
 //-----------------------------------------------------------------------------
 
+use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
 use crate::bind_params::BindParameters;
-use crate::client::{Client, ClientRef};
+use crate::client::Client;
+use crate::client::ClientRef;
 use crate::config::Config;
 use crate::cursor::Cursor;
 use crate::db_info::DbInfo;
+use crate::db_object::DbObjectType;
 use crate::db_type::DbType;
 use crate::db_value::ToDbValue;
 use crate::end_user_security_context::EndUserSecurityContext;
@@ -45,9 +48,6 @@ use crate::error::Error;
 use crate::exec_result::ExecBatchResult;
 use crate::exec_result::ExecResult;
 use crate::lob::Lob;
-use crate::messages::CommitMessage;
-use crate::messages::PingMessage;
-use crate::messages::RollbackMessage;
 use crate::ora_version::OracleVersion;
 use crate::row::Row;
 use crate::statement::StatementBuilder;
@@ -71,9 +71,7 @@ impl ConnImpl {
         old_password: &str,
         new_password: &str,
     ) -> Result<(), Error> {
-        self.client_ref
-            .lock()?
-            .change_password(old_password, new_password)
+        self.client_ref.lock()?.change_password(old_password, new_password)
     }
 
     /// Clears Deep Data Security state from the underlying client/session.
@@ -97,11 +95,7 @@ impl ConnImpl {
         let mut client = Client::new(config, pool_id);
         let db_info = client.connect()?;
         let client_ref = std::sync::Arc::new(std::sync::Mutex::new(client));
-        Ok(ConnImpl {
-            client_ref,
-            db_info,
-            returned_to_pool: Instant::now(),
-        })
+        Ok(ConnImpl { client_ref, db_info, returned_to_pool: Instant::now() })
     }
 
     /// Creates an empty temporary BLOB, CLOB, or NCLOB.
@@ -130,14 +124,20 @@ impl ConnImpl {
         }
     }
 
+    /// Returns the named database object type.
+    pub(crate) fn get_type(
+        &self,
+        name: &str,
+    ) -> Result<Arc<DbObjectType>, Error> {
+        self.client_ref.lock()?.get_type(&self.client_ref, name)
+    }
+
     /// Sets Deep Data Security state on the underlying client/session.
     pub(crate) fn set_end_user_security_context(
         &self,
         context: EndUserSecurityContext,
     ) -> Result<(), Error> {
-        self.client_ref
-            .lock()?
-            .set_end_user_security_context(context)
+        self.client_ref.lock()?.set_end_user_security_context(context)
     }
 
     /// Sets the returned to pool instant which is used in pool management.
@@ -149,10 +149,7 @@ impl ConnImpl {
 
     /// Commits any pending transactions.
     pub fn commit(&self) -> Result<(), Error> {
-        self.client_ref
-            .lock()?
-            .process_message(&mut CommitMessage::new())?;
-        Ok(())
+        self.client_ref.lock()?.commit()
     }
 
     /// Executes a SQL statement against the database.
@@ -198,6 +195,11 @@ impl ConnImpl {
         self.db_info.get_db_name()
     }
 
+    /// Returns the instance ID used to connect to the database.
+    pub fn get_instance_id(&self) -> usize {
+        self.db_info.get_instance_id()
+    }
+
     /// Returns the instance name used to connect to the database.
     pub fn get_instance_name(&self) -> &str {
         self.db_info.get_instance_name()
@@ -223,8 +225,8 @@ impl ConnImpl {
     }
 
     /// Returns the serial number of the connection to the database.
-    pub fn get_serial_num(&self) -> usize {
-        self.db_info.get_serial_num()
+    pub fn get_serial_num(&self) -> Result<usize, Error> {
+        Ok(self.client_ref.lock()?.get_serial_num())
     }
 
     /// Returns the version of the database.
@@ -238,16 +240,13 @@ impl ConnImpl {
     }
 
     /// Returns the session id of the connection to the database.
-    pub fn get_session_id(&self) -> usize {
-        self.db_info.get_session_id()
+    pub fn get_session_id(&self) -> Result<usize, Error> {
+        Ok(self.client_ref.lock()?.get_session_id())
     }
 
     /// Pings the database.
     pub fn ping(&self) -> Result<(), Error> {
-        self.client_ref
-            .lock()?
-            .process_message(&mut PingMessage::new())?;
-        Ok(())
+        self.client_ref.lock()?.ping()
     }
 
     /// Executes a query against the database.
@@ -271,13 +270,12 @@ impl ConnImpl {
     }
 
     #[cfg(feature = "arrow")]
-    /// Performs a query against the database and returns an iterator of
-    /// Arrow RecordBatch structures, one for each round trip.
-    pub fn query_arrow_batches<'a>(
+    /// Executes a query and returns an Arrow record batch reader.
+    pub fn query_arrow_batches<'params>(
         &self,
         sql: &str,
-        params: BindParameters<'a>,
-    ) -> Result<crate::arrow::ArrowBatches<'a>, Error> {
+        params: BindParameters<'params>,
+    ) -> Result<crate::ArrowBatchReader<'params>, Error> {
         self.statement(sql).build()?.query_arrow_batches(params)
     }
 
@@ -318,10 +316,7 @@ impl ConnImpl {
 
     /// Rolls back any pending transactions.
     pub fn rollback(&self) -> Result<(), Error> {
-        self.client_ref
-            .lock()?
-            .process_message(&mut RollbackMessage::new())?;
-        Ok(())
+        self.client_ref.lock()?.rollback()
     }
 
     /// Sets the call timeout configured on the connection.

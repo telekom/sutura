@@ -1,11 +1,8 @@
 //! The shapes the configuration sources are read into, before anything is parsed.
 //!
 //! Private to this crate, and deliberately dull: every field is a primitive, nothing is
-//! validated here, and no type in this module is re-exported. It exists so the layering can be
-//! done by the `config` crate - which speaks in strings, numbers and booleans - and the parsing
-//! can be done once, afterwards, by [`crate::Settings::parse`].
-//!
-//! Three things about this module are load-bearing rather than incidental.
+//! validated by the settings parser or its checked field types. No raw shape is re-exported.
+//! The `config` crate layers the sources before [`crate::Settings::parse`].
 //!
 //! **No `Debug` derive on a shape holding a secret.** [`RawSource`] holds the credential, password
 //! and key *file paths* as plain `String`s, so a `{:?}` on it would print them; a shape that
@@ -36,6 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawSettings {
     pub(crate) server: RawServer,
+    #[serde(default)]
+    pub(crate) google_endpoints: RawGoogleEndpoints,
     #[serde(default)]
     pub(crate) security: RawSecurity,
     pub(crate) rate_limit: RawRateLimit,
@@ -69,6 +68,8 @@ pub(crate) struct RawSettings {
     /// composition root, on the catalog naming a source it has no declaration for.
     #[serde(default)]
     pub(crate) sources: std::collections::BTreeMap<String, RawSource>,
+    /// Read by `sutura-operator` alone; a served deployment carries it and reads none of it.
+    pub(crate) operator: RawOperator,
 }
 
 /// One source's entry.
@@ -84,6 +85,8 @@ pub(crate) struct RawSettings {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawSource {
+    #[serde(default)]
+    pub(crate) admitted_by: Option<Vec<String>>,
     /// What kind of data system this is, which decides which adapter opens it.
     ///
     /// Required, with no default. It replaced a comparison against a hard-coded source NAME in the
@@ -103,6 +106,9 @@ pub(crate) struct RawSource {
     /// The removed default dataset, refused at load: a table path names its project and dataset.
     #[serde(default)]
     pub(crate) dataset: Option<String>,
+    /// The Foundry ontology API name or resource identifier for `kind: foundry`.
+    #[serde(default)]
+    pub(crate) ontology: Option<String>,
     /// Who a `bigquery` source's jobs are billed to.
     #[serde(default)]
     pub(crate) billing: Option<RawBilling>,
@@ -143,10 +149,38 @@ pub(crate) struct RawSource {
     /// `crate::sources::caller_session`.
     #[serde(default)]
     pub(crate) caller_session: Option<String>,
+    /// The operator's reason for letting a `clickhouse` source's lookup leg be read in hash
+    /// buckets - see `sutura_domain::source::HashBucketsDeclared`.
+    #[serde(default)]
+    pub(crate) hash_buckets_acknowledged_because: Option<String>,
+    #[serde(default)]
+    pub(crate) unbounded_number: Option<String>,
+    /// How this source's lookup legs may be split - see `crate::sources::split::SourceSplit`.
+    #[serde(default)]
+    pub(crate) split: Option<String>,
+    /// Whether each caller's catalog view is narrowed by this source - see
+    /// `crate::sources::catalog_visibility::CatalogVisibility`.
+    #[serde(default)]
+    pub(crate) catalog_visibility: Option<String>,
     /// The caller's own Google login, brokered by the identity provider - see
     /// `crate::sources::caller_identity`.
     #[serde(default)]
-    pub(crate) google_login: Option<RawGoogleLogin>,
+    pub(crate) google_login: Option<RawBrokeredLogin>,
+    /// The caller's own Foundry login, brokered by the identity provider - see
+    /// `crate::sources::caller_identity`.
+    #[serde(default)]
+    pub(crate) foundry_login: Option<RawBrokeredLogin>,
+    /// A `foundry` source's deployment grant, and an impersonating one's startup-only grant - see
+    /// `crate::sources::foundry`.
+    #[serde(default)]
+    pub(crate) client_credentials: Option<crate::client_credentials::RawClientCredentials>,
+    #[serde(default)]
+    pub(crate) verification_client_credentials: Option<crate::client_credentials::RawClientCredentials>,
+    /// A `foundry` source's own object-type exclusions - see `crate::sources::foundry`.
+    #[serde(default)]
+    pub(crate) exclude_object_types: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) caller_google_token: Option<RawCallerGoogleToken>,
     /// Domain-wide delegation through one service account - see `crate::sources::caller_identity`.
     #[serde(default)]
     pub(crate) domain_delegation: Option<RawDomainDelegation>,
@@ -197,6 +231,14 @@ pub(crate) struct RawSource {
     /// How the channel to a `postgres` source is secured: `plaintext`, `verified`, or `mutual`.
     #[serde(default)]
     pub(crate) transport_mode: Option<String>,
+    /// Oracle native transport requires its own acknowledgement.
+    #[serde(default)]
+    pub(crate) native_encryption_acknowledged_because: Option<String>,
+    /// Oracle legacy logins are a separate opt-in, with a separate acknowledgement.
+    #[serde(default)]
+    pub(crate) legacy_password_verifier: Option<bool>,
+    #[serde(default)]
+    pub(crate) legacy_password_verifier_acknowledged_because: Option<String>,
     /// The trust anchors a TLS `postgres` source verifies against: `system` or an absolute PEM path.
     #[serde(default)]
     pub(crate) transport_anchors: Option<String>,
@@ -234,11 +276,18 @@ pub(crate) struct RawWorkloadIdentity {
     pub(crate) delegation: Option<Vec<RawDelegation>>,
 }
 
-/// One source's `google_login` block, as read. `client_secret_file` is a PATH. No `audience` key:
-/// a Google access token is opaque, so nothing could compare one.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RawGoogleLogin {
+pub(crate) struct RawCallerGoogleToken {
+    #[serde(default)]
+    pub(crate) acknowledged_because: Option<String>,
+}
+
+/// One source's `google_login` or `foundry_login` block, as read. `client_secret_file` is a PATH.
+/// No `audience` key: the brokered token is opaque, so nothing could compare one.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawBrokeredLogin {
     pub(crate) token_endpoint: String,
     pub(crate) client_id: String,
     pub(crate) client_secret_file: String,
@@ -285,11 +334,29 @@ pub(crate) type RawPlatforms = Option<RawPlatformMap>;
 
 /// A `platforms` key written with no value reads as an empty map rather than as an absent key, so it
 /// is refused as the empty map is.
-fn null_platforms_as_empty<'de, D>(deserializer: D) -> Result<RawPlatforms, D::Error>
+pub(super) fn null_platforms_as_empty<'de, D>(deserializer: D) -> Result<RawPlatforms, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     <RawPlatforms as serde::Deserialize>::deserialize(deserializer).map(|written| Some(written.unwrap_or_default()))
+}
+
+/// A `datahub` entry's `platform_instances` as written: each platform name to its own instance map
+/// (instance token to source alias) - `github.com/telekom/sutura#2146` keys an instance by
+/// `(platform, instance)` rather than by instance alone, so the same instance token on two
+/// different platforms can map to two different sources.
+pub(crate) type RawPlatformInstanceMap = BTreeMap<String, RawPlatformMap>;
+
+/// A `platform_instances` key, absent or as written.
+pub(crate) type RawPlatformInstances = Option<RawPlatformInstanceMap>;
+
+/// A `platform_instances` key written with no value reads as an empty map rather than as an absent
+/// key, so it is refused as the empty map is.
+pub(super) fn null_platform_instances_as_empty<'de, D>(deserializer: D) -> Result<RawPlatformInstances, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <RawPlatformInstances as serde::Deserialize>::deserialize(deserializer).map(|written| Some(written.unwrap_or_default()))
 }
 
 /// A `delegation` key, absent or as read.
@@ -410,7 +477,40 @@ pub(crate) struct RawSpendCeiling {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct RawNodes {
+    /// This node's address, as the others reach it.
+    pub(crate) own: String,
+    pub(crate) others: Vec<RawDeclaredNode>,
+    /// The leg bytes above which a question reading several data systems is planned across at once.
+    #[serde(default)]
+    pub(crate) across_above_bytes: Option<core::num::NonZeroU64>,
+    /// Seconds a question that goes across waits for the other nodes it wants to resolve.
+    #[serde(default)]
+    pub(crate) wait_for_workers_seconds: Option<core::num::NonZeroU32>,
+    /// `auto`, `ipv4` or `ipv6`: which family of addresses a host in `others` is dialled at.
+    #[serde(default)]
+    pub(crate) address_family: sutura_domain::plan::AddressFamily,
+}
+
+/// One peer named by `server.nodes.others`: its address, its role (`worker` or
+/// `reading-worker`, the same spelling `server.role` takes), and the source aliases it reads.
+/// `sources` is meaningful only for a `reading-worker` entry; a `worker` entry naming any source
+/// is `#828`'s decision 7, refused at [`crate::server::InvalidTlsMaterial`].
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawDeclaredNode {
+    pub(crate) url: String,
+    pub(crate) role: String,
+    #[serde(default)]
+    pub(crate) sources: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RawServer {
+    /// `serving`, `worker` or `reading-worker`. Required, so `defaults.yaml` is where the default is
+    /// written.
+    pub(crate) role: String,
     pub(crate) host: String,
     pub(crate) port: u16,
     pub(crate) request_timeout_seconds: u64,
@@ -420,6 +520,14 @@ pub(crate) struct RawServer {
     pub(crate) tls_certificate: Option<String>,
     #[serde(default)]
     pub(crate) tls_key: Option<String>,
+    /// The authority whose node certificates the listener accepts from a client. Absent means it
+    /// asks a client for none.
+    #[serde(default)]
+    pub(crate) tls_node_authority: Option<String>,
+    /// The nodes a combine is planned across, this one among them. Absent means every combine runs
+    /// here alone.
+    #[serde(default)]
+    pub(crate) nodes: Option<RawNodes>,
     /// Whether the agent surface (the MCP streamable-HTTP transport) is mounted at all.
     ///
     /// Absent (or `false`) means the deployment serves no `/mcp` even in a build that compiled the
@@ -428,16 +536,20 @@ pub(crate) struct RawServer {
     /// operator turning the key on (on a deployment that also declares `security.inbound`) makes a
     /// caller reachable there.
     #[serde(default)]
-    pub(crate) agent_surface: RawAgentSurface,
+    pub(crate) agent_surface: RawSurface,
+    /// Whether the Arrow Flight surface is mounted. Absent (or `false`) means a build that
+    /// compiled the `flight` feature still mounts nothing.
+    #[serde(default)]
+    pub(crate) flight_surface: RawSurface,
     /// External hosts this deployment answers, beyond the loopback names and its own resource host.
     #[serde(default)]
     pub(crate) allowed_hosts: Vec<String>,
 }
 
-/// Whether the agent surface is mounted, with the safe default being off.
+/// Whether a surface is mounted, with the safe default being off.
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RawAgentSurface {
+pub(crate) struct RawSurface {
     #[serde(default)]
     pub(crate) enabled: bool,
 }
@@ -474,7 +586,7 @@ pub(crate) struct RawSecurity {
     /// unaffected by any of this, while a block with no `mode` is a deployment that meant to
     /// establish identity and did not say how - and that one does not start.
     #[serde(default)]
-    pub(crate) inbound: Option<RawInbound>,
+    pub(crate) inbound: Option<RawInboundDeclarations>,
     /// The credential that gates `/metrics` and nothing else.
     ///
     /// A holder of the API token can ask any question the catalog certifies; a scrape needs none of
@@ -515,100 +627,49 @@ pub(crate) struct RawOutbound {
     pub(crate) client_key: Option<String>,
 }
 
-/// The inbound-identity declaration, as read.
-///
-/// **Flat, with every key optional, and the mode is what decides which are required.** The
-/// alternative - a tagged enum in serde - reads better and diagnoses worse: `config` layers a variable
-/// per key, so `SUTURA__SECURITY__INBOUND__RESOURCE` has to be settable without the layer below it
-/// having to restate the mode. Every mode-dependent absence becomes a refusal naming the key, in
-/// `crate::settings::parse_inbound`.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "three are an operator's acceptance by name and one a switch, each read once at load"
-)]
-pub(crate) struct RawInbound {
-    /// `direct` or `behind-gateway`. **Required**, and there is no default because both would be
-    /// wrong - see `crate::inbound`.
-    #[serde(default)]
-    pub(crate) mode: Option<String>,
-    /// `direct`: what this deployment calls itself when it validates an audience.
-    #[serde(default)]
-    pub(crate) resource: Option<String>,
-    /// `direct`: where the tokens it accepts are minted.
-    #[serde(default)]
-    pub(crate) authorization_server: Option<String>,
-    /// `behind-gateway`: the header the signed transit proof arrives in. Never a header holding a
-    /// name - see `crate::inbound` on why this is a proof and not an assertion.
-    #[serde(default)]
-    pub(crate) transit_header: Option<String>,
-    /// `behind-gateway`: the issuer that must have signed the proof.
-    #[serde(default)]
-    pub(crate) transit_issuer: Option<String>,
-    /// `behind-gateway`: the audience the proof must carry - an `https` URI or an absolute path.
-    #[serde(default)]
-    pub(crate) transit_audience: Option<String>,
-    /// `direct`: what `aud` must equal, where it is not `resource` - an Entra application id.
-    #[serde(default)]
-    pub(crate) audience: Option<String>,
-    /// `direct`: which claims beside `scope` grant scopes, out of `scp` and `roles`.
-    #[serde(default)]
-    pub(crate) extra_scope_claims: Option<Vec<String>>,
-    /// `behind-gateway`: the scopes an assertion with no `scope` claim is granted.
-    #[serde(default)]
-    pub(crate) granted_scopes: Option<Vec<String>>,
-    /// Both modes: where the signing keys are read from. Exactly one of this and `key_set_url`.
-    #[serde(default)]
-    pub(crate) key_set_file: Option<String>,
-    /// Both modes: the `https` URL the signing keys are fetched from.
-    #[serde(default)]
-    pub(crate) key_set_url: Option<String>,
-    /// Both modes: how long the keys verify after a look last confirmed them, in seconds. Absent
-    /// means `KeySetMaxStale::DEFAULT_SECONDS`.
-    #[serde(default)]
-    pub(crate) key_set_max_stale_seconds: Option<u64>,
-    /// Both modes: the algorithms this deployment will accept. Required and never defaulted, because
-    /// pinning is the control and a default here would be this crate choosing it.
-    #[serde(default)]
-    pub(crate) algorithms: Vec<String>,
-    /// `direct`: which class of token, out of the `typ` header. Absent means RFC 9068's `at+jwt`.
-    ///
-    /// **Absent is the SAFE value here, unlike `mode`**, which is why it has a default at all: the
-    /// unsafe reading is `any`, and that is a word an operator writes, accepts by name with
-    /// `accept_any_token_type`, and the startup log prints at `WARN`. Defaulting the other way would
-    /// have made the check switchable by silence, which is the shape review found.
-    #[serde(default)]
-    pub(crate) token_type: Option<String>,
-    /// `direct`: the operator's by-name acceptance of `token_type: any`, without which it does not
-    /// start.
-    #[serde(default)]
-    pub(crate) accept_any_token_type: bool,
-    /// `behind-gateway`: which class of token the component emits. **Required**, because a component's
-    /// `typ` is a fact only the deployment knows - there is no value this crate could guess that does
-    /// not either reject every request or check nothing. `any` is how a deployment says its component
-    /// sets none.
-    #[serde(default)]
-    pub(crate) transit_token_type: Option<String>,
-    /// `behind-gateway`: the longest lifetime a proof may declare, in seconds. Absent means
-    /// `ProofLifetime::DEFAULT_SECONDS`.
-    #[serde(default)]
-    pub(crate) transit_max_lifetime_seconds: Option<u64>,
-    /// `behind-gateway`: the operator's by-name acceptance of a lifetime above
-    /// `ProofLifetime::SHORT_LIVED_SECONDS`, without which it does not start.
-    #[serde(default)]
-    pub(crate) accept_long_transit_lifetime: bool,
-    /// `behind-gateway`: admit each assertion once, by its `jti`. Off by default - `docs/adr/20261015094920`.
-    #[serde(default)]
-    pub(crate) transit_single_use: bool,
-    /// Both modes: the claim a `domain_delegation` source reads the caller's address from. Absent
-    /// means `email` beside `email_verified: true`.
-    #[serde(default)]
-    pub(crate) address_claim: Option<String>,
-    /// Both modes: the operator's by-name acceptance of a claim other than `email`, without which it
-    /// does not start.
-    #[serde(default)]
-    pub(crate) accept_address_claim: bool,
+mod catalog_entry;
+pub(crate) use catalog_entry::{RawCatalog, RawEntropyBinding, RawEntropyOidc};
+
+mod inbound;
+pub(crate) use inbound::RawInbound;
+
+/// The legacy object and the named list share one mode parser.
+pub(crate) enum RawInboundDeclarations {
+    Legacy(Box<RawInbound>),
+    Named(Vec<RawInbound>),
+}
+
+impl<'de> serde::Deserialize<'de> for RawInboundDeclarations {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct InboundVisitor;
+        impl<'de> serde::de::Visitor<'de> for InboundVisitor {
+            type Value = RawInboundDeclarations;
+
+            fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                formatter.write_str("an inbound declaration or a list of named inbound declarations")
+            }
+
+            fn visit_map<M>(self, map: M) -> Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                <RawInbound as serde::Deserialize>::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                    .map(|entry| RawInboundDeclarations::Legacy(Box::new(entry)))
+            }
+
+            fn visit_seq<S>(self, seq: S) -> Result<Self::Value, S::Error>
+            where
+                S: serde::de::SeqAccess<'de>,
+            {
+                <Vec<RawInbound> as serde::Deserialize>::deserialize(serde::de::value::SeqAccessDeserializer::new(seq))
+                    .map(RawInboundDeclarations::Named)
+            }
+        }
+        deserializer.deserialize_any(InboundVisitor)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -656,93 +717,6 @@ pub(crate) struct RawApi {
     pub(crate) docs: Option<bool>,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RawCatalog {
-    /// The declared name, which the contribution manifest keys on.
-    pub(crate) name: String,
-    /// Which adapter opens this catalog. Defaulted to `markdown` - the only kind every build can
-    /// open - so a deployment that has not yet chosen reads the same model it always did, and the
-    /// explicit word in `defaults.yaml` is what a reader is pointed at. `datahub` here does not
-    /// fail the PARSE; it is refused by the composition root that would have to link the adapter,
-    /// which is where `SourceKind::BigQuery` makes the same stand.
-    #[serde(default = "catalog_kind_markdown")]
-    pub(crate) kind: String,
-    #[serde(default)]
-    pub(crate) dir: Option<String>,
-    #[serde(default)]
-    pub(crate) data_dir: Option<String>,
-    pub(crate) version: String,
-    /// `catalog.kind: datahub`/`openmetadata`'s endpoint (`scheme://host[:port]`, no trailing
-    /// slash). Absent for every other kind; `parse_catalogs` requires it when `kind` parses as
-    /// `datahub` or `openmetadata`.
-    #[serde(default)]
-    pub(crate) endpoint: Option<String>,
-    /// `catalog.kind: datahub`/`openmetadata`'s personal access token FILE - never the token itself.
-    /// The naming convention `sources.<alias>.password_file` already holds.
-    #[serde(default)]
-    pub(crate) token_file: Option<String>,
-    /// `catalog.kind: datahub`'s deployment-chosen structured property name - `docs/adr/0016`
-    /// decision 7's *not ours to say*, so there is no default and no adapter-chosen constant.
-    #[serde(default)]
-    pub(crate) metric_property: Option<String>,
-    /// `catalog.kind: datahub` only: each `DataHub` platform name mapped to the declared `sources:`
-    /// alias that serves its datasets. Absent selects the single `bigquery` platform served by this
-    /// catalog's own name; written empty, null or with a null value it is refused, and
-    /// `parse_catalogs` refuses the key on any other kind.
-    #[serde(default, deserialize_with = "null_platforms_as_empty")]
-    pub(crate) platforms: RawPlatforms,
-    /// `catalog.kind: datahub`/`openmetadata`'s read deadline, in seconds, shared across the
-    /// requests one `read()` makes. Absent means the reader's own recommended default - the
-    /// matching adapter crate's `DEFAULT_TIMEOUT_SECONDS` - which `sutura-config` cannot name (it
-    /// does not depend on that crate), so the default lives where the composition root reads it,
-    /// and this field's absence is what selects it.
-    #[serde(default)]
-    pub(crate) deadline_seconds: Option<u64>,
-    /// `catalog.kind: datahub`/`openmetadata`'s response-size cap, in bytes, read before decode.
-    /// Absent means the reader's own recommended default - the matching adapter crate's
-    /// `DEFAULT_MAX_RESPONSE_BYTES` - for the same reason `deadline_seconds` above does not name it
-    /// here.
-    #[serde(default)]
-    pub(crate) max_response_bytes: Option<u64>,
-    /// Every kind, not `datahub` alone - `github.com/telekom/sutura#975`. Absent means
-    /// `CatalogSettings::DEFAULT_REFRESH_SECONDS`, filled here because a deployment's `catalogs:`
-    /// list replaces the one in `defaults.yaml` rather than merging into it; a declared `0` is
-    /// refused by `CatalogSettings::with_refresh_seconds` rather than read as either "never" or
-    /// "every tick".
-    #[serde(default = "catalog_refresh_seconds")]
-    pub(crate) refresh_seconds: u64,
-    /// `catalog.kind: rdbms` only, and every rdbms key below it: `parse_catalogs` refuses each on
-    /// any other kind. The environment key that selects this deployment's rows in the dictionary.
-    #[serde(default)]
-    pub(crate) environment: Option<String>,
-    /// The closed-form predicate a dictionary row must satisfy to be live. Never raw SQL.
-    #[serde(default)]
-    pub(crate) live_row_predicate: Option<RawLiveRowPredicate>,
-    /// The declared `sources:` alias the dictionary's described objects are served from.
-    #[serde(default)]
-    pub(crate) source_alias: Option<String>,
-    /// The schema holding the documentation rows - a typed identifier, never a SQL fragment. Absent
-    /// selects the reader's documented default.
-    #[serde(default)]
-    pub(crate) dictionary_schema: Option<String>,
-    /// The row cap on one dictionary read. Absent selects the reader's default.
-    #[serde(default)]
-    pub(crate) max_dictionary_rows: Option<u64>,
-    /// The byte cap on one dictionary read. Absent selects the reader's default.
-    #[serde(default)]
-    pub(crate) max_dictionary_bytes: Option<u64>,
-    /// Which dictionary the reader reads: `documentation_schema` (default) or
-    /// `native_dictionary` (the database's own dictionary views). Absent selects the default, the
-    /// same shape as the Postgres reader.
-    #[serde(default)]
-    pub(crate) dictionary_source: Option<String>,
-    /// The catalog's OWN read-only connection - never borrowed from a `sources:` entry, because a
-    /// catalog read has no caller to run as.
-    #[serde(default)]
-    pub(crate) connection: Option<RawCatalogConnection>,
-}
-
 /// An rdbms catalog's `connection:` block, as read: the keys `sources.<alias>` uses for
 /// `kind: postgres`, under their own names, so one mental model covers both.
 #[derive(serde::Deserialize)]
@@ -772,6 +746,14 @@ pub(crate) struct RawCatalogConnection {
     pub(crate) password_file: Option<String>,
     #[serde(default)]
     pub(crate) transport_mode: Option<String>,
+    /// Oracle native transport requires its own acknowledgement.
+    #[serde(default)]
+    pub(crate) native_encryption_acknowledged_because: Option<String>,
+    /// Oracle legacy logins are a separate opt-in, with a separate acknowledgement.
+    #[serde(default)]
+    pub(crate) legacy_password_verifier: Option<bool>,
+    #[serde(default)]
+    pub(crate) legacy_password_verifier_acknowledged_because: Option<String>,
     #[serde(default)]
     pub(crate) transport_anchors: Option<String>,
     #[serde(default)]
@@ -781,10 +763,26 @@ pub(crate) struct RawCatalogConnection {
 }
 
 /// An rdbms catalog's `live_row_predicate:`, as read: column, operator, optional value - there is
-/// no key a SQL fragment could be written under.
+/// no key a SQL fragment could be written under. Used for the dictionary-level predicate and for
+/// a description source's singular `live_row_predicate:`; neither names a table, so `table` here
+/// is an unknown field and `deny_unknown_fields` refuses it rather than silently ignoring it.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawLiveRowPredicate {
+    pub(crate) column: String,
+    pub(crate) operator: String,
+    #[serde(default)]
+    pub(crate) value: Option<String>,
+}
+
+/// One entry of a description source's `live_row_predicates:` list - the same closed predicate as
+/// [`RawLiveRowPredicate`], plus the `table` naming which physical table (the mapped table or its
+/// `key.via` parent) it applies to. A list entry without `table` is refused by this type having no
+/// `#[serde(default)]` on the field, not by a downstream check.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawTablePredicate {
+    pub(crate) table: String,
     pub(crate) column: String,
     pub(crate) operator: String,
     #[serde(default)]
@@ -795,12 +793,12 @@ pub(crate) struct RawLiveRowPredicate {
 ///
 /// A `const fn` is not possible because `serde` calls it by pointer. It returns a literal, and
 /// review is what keeps that literal a word `CatalogKind::NAMES` lists.
-fn catalog_kind_markdown() -> String {
+pub(super) fn catalog_kind_markdown() -> String {
     String::from("markdown")
 }
 
 /// The default `catalogs[].refresh_seconds`, for `#[serde(default)]`.
-const fn catalog_refresh_seconds() -> u64 {
+pub(super) const fn catalog_refresh_seconds() -> u64 {
     crate::catalog::CatalogSettings::DEFAULT_REFRESH_SECONDS
 }
 
@@ -818,11 +816,18 @@ pub(crate) struct RawTools {
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawRunSql {
-    /// Off unless an operator writes `true`. There is no partial or per-source form in this PR: the
-    /// tool targets the sole registered source, and a deployment naming which of several it means
-    /// is `sutura_app::single_raw_capable_warehouse`'s own stated future work.
+    /// Off unless an operator writes `true`, and then [`Self::sources`] must list a source.
     #[serde(default)]
     pub(crate) enabled: bool,
+    /// The source aliases the tool runs over. Nothing is inferred: an empty or repeating list does
+    /// not parse, an enabled tool without the key is a startup refusal, and more than one in a build
+    /// without the `sql` feature is another.
+    #[serde(default)]
+    pub(crate) sources: Option<Vec<sutura_domain::model::SourceName>>,
+    /// Whether one statement may name tables in more than one source. Off unless an operator writes
+    /// `true`, and `true` in a build without the `sql` feature is a startup refusal.
+    #[serde(default)]
+    pub(crate) federation_allowed: bool,
 }
 
 /// What goes into the agent-facing prompt beyond the bundle and the tool list.
@@ -844,3 +849,9 @@ pub(crate) struct RawPrompt {
     #[serde(default)]
     pub(crate) list_physical_schema: bool,
 }
+
+mod google;
+pub(crate) use google::RawGoogleEndpoints;
+
+mod operator;
+pub(crate) use operator::RawOperator;

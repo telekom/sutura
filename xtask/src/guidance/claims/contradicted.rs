@@ -61,9 +61,10 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
             path: ".github/workflows/ci.yml",
             holds: "nix run .#default-features",
         }],
-        instead: "the required `ci` job runs `nix run .#default-features` on every pull request that \
-                  touches Rust, so the lint half of that lane is a required check rather than the \
-                  four `cross` link builds alone",
+        instead: "`ci.yml`'s `shipped-features` job runs `nix run .#default-features` on every pull \
+                  request that touches Rust, and the required `ci-aggregate` holds that job \
+                  run-or-fail, so the lint half of that lane is gated rather than left to the four \
+                  `cross` link builds alone",
         only: &[],
         // The record states the limit and amends it in place, which is what `except` is for.
         except: &["docs/adr/0017-what-a-bigquery-test-runs-against.md"],
@@ -257,17 +258,33 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         // the same false claim across two lines of a `#` comment block, so its flattened form has
         // a `#` in the middle of the sentence and no needle spells it - see `flatten`. That copy
         // was corrected by hand and this rule cannot hold it.
-        // "anywhere" is doing the work: the NARROW claim - the only write scope on a job a pull
-        // request can reach - is true, and is what the corrected sentence says. A needle of just
-        // "the only write scope" would forbid the true sentence along with the false one.
+        // "anywhere" is doing the work: a needle of just "the only write scope" would forbid a
+        // sentence that says which scopes there are. The narrow claim - on a job a pull request can
+        // reach - is its own entry below, because `cancel-on-fast-gate-failure` made it false.
         wordings: &["only write scope anywhere"],
         evidence: &[Evidence {
             path: ".github/workflows/cache-prune.yml",
             holds: "actions: write",
         }],
-        instead: "eight, across five workflows - `cache-prune.yml`, `docs.yml`, `release.yml`, \
-                  `release-performance.yml` and `version-bump.yml`. The narrow claim is true and is \
-                  the one `ci.yml` makes: the only write scope a pull request can reach",
+        instead: "several, across `cache-prune.yml`, `chart-metadata.yml`, `docs.yml`, `release.yml`, \
+                  `release-performance.yml` and `scorecard.yml`, and two more in \
+                  `ci.yml`",
+        only: &[],
+        except: &[],
+    },
+    Contradicted {
+        // The narrow claim was true until `cancel-on-fast-gate-failure` took `actions: write`, and
+        // it stood in `ci.yml` and `docs/crap.md` after that. One needle fits both: `ci.yml`'s copy
+        // wraps inside a `#` block, so only the part before its line break can match there.
+        name: "one write scope a pull request can reach",
+        wordings: &["only write scope on any job"],
+        evidence: &[Evidence {
+            path: ".github/workflows/ci.yml",
+            holds: "actions: write # cancel this run",
+        }],
+        instead: "two in `ci.yml`: `crap-comment` (`pull-requests: write`) and \
+                  `cancel-on-fast-gate-failure` (`actions: write`), listed in `write_scopes` in \
+                  `check-workflows`. A same-repository pull request reaches both",
         only: &[],
         except: &[],
     },
@@ -416,13 +433,12 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
             path: ".github/workflows/ci.yml",
             holds: "nix run .#default-feature-tests",
         }],
-        instead: "one half of that lane is a required check. The `ci` job runs \
-                  `nix run .#default-feature-tests` on every change the classification marks as \
-                  Rust, so the shipped set's TESTS are gated in CI as well as in `just gates`, and \
-                  `xtask/src/default_feature_tests.rs` carries the measurement and every limit. \
-                  What reaches `just gates` alone is the COMPILE and LINT halves - \
-                  `cargo xtask check-default-features` - for which CI still has the four `cross` \
-                  link builds and, for the lint half, nothing",
+        instead: "every half of that lane is gated in CI. `ci.yml`'s `shipped-features` job runs \
+                  `nix run .#default-features` and `nix run .#default-feature-tests` on every change \
+                  the classification marks as Rust, and the required `ci-aggregate` holds that job \
+                  run-or-fail, so the shipped set compiles, lints and runs its TESTS in CI as well as \
+                  in `just gates`; `xtask/src/default_feature_tests.rs` carries the measurement and \
+                  every limit",
         only: &[],
         except: &[],
     },
@@ -566,10 +582,9 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         instead: "`BigQueryWarehouse::IMPERSONATION` is `ImpersonationCapability::PerSubjectCredential`, \
                   so a source declared `impersonation-at-source` can be opened here and the posture \
                   cross-check no longer refuses it by name. What is still true is narrower: the ADBC \
-                  transport puts the asking subject's own verified assertion behind a \
-                  workload-identity credential document for Google's token service to verify, and \
-                  nothing reachable from this repository shows that document being accepted - no \
-                  served binary has executed as a caller (`docs/where-identity-is-proven.md`)",
+                  transport exchanges the asking subject's own verified assertion at Google's token \
+                  service, which verifies it, and no served binary has executed as a caller \
+                  (`docs/where-identity-is-proven.md`)",
         only: &[],
         // Both records state the old value and amend it in place, per this repository's own rule
         // for a record: preserve the sentence and correct it beside itself. Excepting them is what
@@ -709,7 +724,7 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         evidence: &[
             Evidence {
                 path: "nix/shipped.nix",
-                holds: "probeFeatures = [ \"bigquery\" \"postgres\" \"duckdb\" \"clickhouse\" ]",
+                holds: "probeFeatures = [ \"bigquery\" \"postgres\" \"duckdb\" \"clickhouse\" \"openapi\" ]",
             },
             Evidence {
                 path: "crates/sutura-cli/Cargo.toml",
@@ -825,8 +840,8 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         ],
         // **RE-ANCHORED ON CODE, and the previous anchor was the trap this comment now records.**
         // It was a SENTENCE in `docs/serving.md` - and that sentence said *no adapter in this
-        // build* can carry a per-subject credential, which is true of every published binary and
-        // false of a `--features bigquery` one. So the rewording that added the qualifier would
+        // build* can carry a per-subject credential, which is false of every published `sutura`
+        // binary, because those enable `bigquery`. So the rewording that added the qualifier would
         // have retired this rule silently, had `tests::every_live_rule_still_has_its_evidence` not
         // been there to redden `just test` for a needle that stopped matching. A prose needle
         // makes a rule retire on a paraphrase; a declaration cannot be paraphrased.
@@ -842,10 +857,10 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         }],
         instead: "single player is what ships and the only mode any connection runs; multiplayer \
                   is the design target. A posture is declared per SOURCE in the `sources:` tree \
-                  (`sutura_domain::source::SourcePosture`) and never chosen per connection, and no \
-                  PUBLISHED adapter can carry a per-subject credential - `bigquery` is a \
-                  default-off feature and the one adapter that can, so no published binary \
-                  executes a source as the asking subject and nothing selects it",
+                  (`sutura_domain::source::SourcePosture`) and never chosen per connection; a \
+                  source executes as the asking subject only where its adapter carries a \
+                  per-subject credential (among them `bigquery` and `clickhouse`) and the \
+                  source declares it, and nothing selects it",
         only: &[],
         except: &[],
     },
@@ -916,7 +931,7 @@ pub(in crate::guidance) const CONTRADICTED: &[Contradicted] = &[
         }],
         instead: "a federated answer whose legs decide identity differently is ANSWERED, and its \
                   `executed_as` carries one entry per source naming that leg's own posture - \
-                  `docs/adr/0040`, taken because `sutura-exec-bigquery` is the only adapter \
+                  `docs/adr/0040`, taken because `sutura-exec-bigquery` was then the only adapter \
                   declaring `PerSubjectCredential`, so refusing the mix refused every heterogeneous \
                   federation rather than an edge case. The arithmetic the refusal named is \
                   unchanged: rows a shared identity may see plus rows the asker may see is a total \

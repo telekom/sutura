@@ -2,8 +2,8 @@
 //!
 //! The headless GMS this tier runs exposes no token-minting surface: `/auth/authenticate` and
 //! `/auth/accessTokens` live in the React frontend, which `compose.services.yaml` deliberately omits
-//! (both answer `404` on the pinned 1.7.0 GMS once one is authenticated; without a bearer they are
-//! `401` - measured). So the *tier* mints the PAT the wave-one
+//! (both answer `404` on the then-pinned 1.7.0 GMS once one is authenticated; without a bearer
+//! they are `401` - measured there, not re-probed on 1.9.1). So the *tier* mints the PAT the wave-one
 //! E2E serves, offline, with the tier's OWN `DATAHUB_TOKEN_SERVICE_SIGNING_KEY` - the symmetric key
 //! GMS validates access tokens against. The served binary presents the result via `token_file`
 //! exactly as it does the fake's token, and `datahub-acceptance` presents the same PAT as its
@@ -13,7 +13,7 @@
 //! # The claim set, measured not guessed
 //!
 //! Read out of `com.datahub.authentication.token.StatefulTokenService` (+ its `StatelessTokenService`
-//! parent and `DataHubTokenAuthenticator`) at the pinned 1.7.0, then confirmed against a live tier
+//! parent and `DataHubTokenAuthenticator`) at the then-pinned 1.7.0, then confirmed against a live tier
 //! (probe: the minted PAT -> `GET /openapi/v3/entity/dataset?count=0` returned `200`
 //! with `Bearer`; a bearer-less fetch of the same path returned `401`):
 //!
@@ -89,7 +89,9 @@ pub(crate) fn sign(key: &str, actor_id: &str, lifetime: Duration) -> Result<Stri
         "exp": now.saturating_add(lifetime.as_secs()),
     });
     let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
-    let encoding = jsonwebtoken::EncodingKey::from_secret(key.as_bytes());
+    let encoding = jsonwebtoken::EncodingKey::from_secret(key.as_bytes()).map_err(|_library| Defect {
+        told: "the JWT library refused the signing key",
+    })?;
     jsonwebtoken::encode(&header, &claims, &encoding).map_err(|_library| Defect {
         told: "the JWT library refused the claim set",
     })
@@ -111,7 +113,7 @@ mod tests {
         // Re-verify under the SAME key, through the library's real verify path.
         let data: jsonwebtoken::TokenData<serde_json::Value> = jsonwebtoken::decode(
             &pat,
-            &jsonwebtoken::DecodingKey::from_secret(key.as_bytes()),
+            &jsonwebtoken::DecodingKey::from_secret(key.as_bytes()).expect("a nonempty fixture HMAC key"),
             &jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256),
         )
         .expect("the PAT verifies under the tier's own signing key");
@@ -136,7 +138,7 @@ mod tests {
         // And a WRONG key must not verify - the mutation that makes the tier cell fail.
         let wrong = jsonwebtoken::decode::<serde_json::Value>(
             &pat,
-            &jsonwebtoken::DecodingKey::from_secret(b"a-different-key"),
+            &jsonwebtoken::DecodingKey::from_secret(b"a-different-key").expect("a nonempty fixture HMAC key"),
             &jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256),
         );
         assert!(

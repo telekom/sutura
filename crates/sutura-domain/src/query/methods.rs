@@ -120,10 +120,10 @@ impl RefusalReason {
     /// from the variant.
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::MetadataOnlyModel { .. } => "metadata_only_model",
             Self::MetricUnknown { .. } => "metric_unknown",
             Self::TooManyMetrics { .. } => "too_many_metrics",
             Self::DuplicateMetricName { .. } => "duplicate_metric_name",
-            Self::MultiMetricTopNotExecutable { .. } => "multi_metric_top_not_executable",
             Self::GrainNotSupported { .. } => "grain_not_supported",
             Self::DimensionNotPermitted { .. } => "dimension_not_permitted",
             Self::DimensionNotConformed { .. } => "dimension_not_conformed",
@@ -152,9 +152,11 @@ impl RefusalReason {
             Self::BudgetExhausted { .. } => "budget_exhausted",
             Self::TopOverUncertifiedRows { .. } => "top_over_uncertified_rows",
             Self::CrossModelRatioWithoutSharedCalendar { .. } => "cross_model_ratio_without_shared_calendar",
-            Self::CrossModelRatioSpansSources { .. } => "cross_model_ratio_spans_sources",
             Self::CrossModelRatioWithoutSharedDimension { .. } => "cross_model_ratio_without_shared_dimension",
             Self::CrossModelRatioLinkAmbiguous { .. } => "cross_model_ratio_link_ambiguous",
+            Self::RemoteLegNotCertified { .. } => "remote_leg_not_certified",
+            Self::WorkersNotReady { .. } => "workers_not_ready",
+            Self::NodeLost => "node_lost",
         }
     }
 }

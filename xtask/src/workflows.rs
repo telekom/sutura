@@ -134,6 +134,8 @@ mod obligations;
 // for `obligations`'s reason: a different block, a different question (source job, not
 // reachability), and the 1000-line cap this file already sits against.
 mod aggregate_inputs;
+// `security-audit.yml`'s `paths:` lists held to the classifier's supply-chain patterns.
+mod audit_paths;
 
 // READING A NAMED BLOCK OUT OF `flake.nix`, in its own file because this one reached the
 // 1000-line cap the moment two changes registered a rule module in the same window. The seam is
@@ -275,10 +277,11 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
         // refusal that walked four files from one that walked one. So the walked set is printed
         // too, which is the property `the_committed_tree_reaches_past_ci_yml` asserts.
         println!(
-            "xtask check-workflows: ok - {} reference(s) in {files} workflow(s), action(s) and script(s), all declared, every gating job classified, every badge held by what it claims and its publication shaped as the API will accept, the Actions cache restored on every event and written only from a push to main and no store outside this repository named in either spelling, no codegen-backend env variable set in CI, every reader of the image-record file anchored on its record kind, {} step obligation(s) held to the `if:` each needs rather than to a position, {} release-skip obligation(s) held on the jobs that repeat the clause, {} ci-aggregate env input(s) held to their committed source job, {} of them to their exact condition, no release output in the {} file(s) ordinary CI runs or in cachix-push.yml (read directly): {}",
+            "xtask check-workflows: ok - {} reference(s) in {files} workflow(s), action(s) and script(s), all declared, every gating job classified, every badge held by what it claims and its publication shaped as the API will accept, the Actions cache restored on every event and written only from a push to main and no store outside this repository named in either spelling, no codegen-backend env variable set in CI, every reader of the image-record file anchored on its record kind, {} step obligation(s) held to the `if:` each needs rather than to a position, {} release-skip obligation(s) held on the jobs that repeat the clause, {} job condition(s) held to their exact text, {} ci-aggregate env input(s) held to their committed source job, {} of them to their exact condition, no release output in the {} file(s) ordinary CI runs or in cachix-push.yml (read directly): {}",
             references.len(),
             obligations::held(),
             obligations::release_skip_held(),
+            obligations::pinned_job_if_held(),
             aggregate_inputs::held(),
             aggregate_inputs::pinned(),
             walked.len(),
@@ -361,14 +364,14 @@ fn check_gates(
         eprintln!("header of xtask/src/workflows/obligations.rs, beside the limit it does not reach.");
         return Some(Verdict::Fail);
     }
-    // THE RELEASE-COMMIT SKIP on `bigquery-driver-check` and `ci`. The job repeats the release-skip
-    // test in its own `if:` (it no longer `needs: [ci]`), and nothing read that `if:` - so dropping
-    // the clause stayed green while a release push re-ran the 45-min leg. The committed table in
-    // `obligations` pins the clause as a conjunct on each named job's `if:`.
+    // THE RELEASE-COMMIT SKIP on `bigquery-driver-check` and `ci`: nothing read the job's own `if:`,
+    // so dropping the clause stayed green while a release push re-ran the 45-min leg. `obligations`
+    // pins the clause as a conjunct on each RELEASE_SKIP job's `if:`, and a PINNED_JOB_IF job's
+    // whole `if:` as exact text.
     if let Some(failed) = refuse(
-        &obligations::release_skip_problems(root),
-        "release-skip obligation(s) broken",
-        "see RELEASE_SKIP in xtask/src/workflows/obligations.rs for what it pins and what it does not",
+        &obligations::job_if_problems(root),
+        "job `if:` obligation(s) broken",
+        "see RELEASE_SKIP and PINNED_JOB_IF in xtask/src/workflows/obligations.rs for what each pins and what it does not",
     ) {
         return Some(failed);
     }
@@ -420,7 +423,7 @@ fn check_gates(
         }
         eprintln!();
         eprintln!("docs/adr/0025 accepts Scorecard's SAST zero because clippy under -D warnings and");
-        eprintln!("zizmor run inside the one required context. A record that outlives its stand-in is");
+        eprintln!("zizmor run inside the required `ci` context. A record that outlives its stand-in is");
         eprintln!("an overstated control, which AGENTS.md calls the defect itself.");
         return Some(Verdict::Fail);
     }
@@ -478,6 +481,13 @@ fn check_gates(
         &cross_link::problems(root),
         "cross-matrix rule(s) broken",
         "each venue builds one fixed set of triples - see xtask/src/workflows/cross_link.rs for which and why",
+    ) {
+        return Some(failed);
+    }
+    if let Some(failed) = refuse(
+        &audit_paths::problems(root),
+        "audit path list(s) behind the classifier",
+        "see xtask/src/workflows/audit_paths.rs for what each list is held to",
     ) {
         return Some(failed);
     }

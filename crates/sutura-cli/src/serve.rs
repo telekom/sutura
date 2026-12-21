@@ -27,11 +27,12 @@
 //! once, in the closure a `cargo build` produces, not per invocation: `doctor`, `compile` and
 //! `query` still run one process each and start no listener.
 //!
-//! **This surface IS published**, which is unchanged by the fold: `nix/shipped.nix` lists one
-//! binary now rather than two; `checks.one-binary` and `checks.shipped-features` are what assert
-//! what the artefact holds - one executable of the expected name, and no `tls`, `bigquery`,
-//! `postgres` or `datahub`, all being default-off features that cost a rustls closure across two
-//! musl triples and refuse at startup by name.
+//! **This surface IS published**, which is unchanged by the fold: `nix/shipped.nix` lists
+//! `sutura` and, beside it, `sutura-operator`; `checks.one-binary` and `checks.shipped-features`
+//! are what assert what each artefact holds. The features that cost a rustls closure across two
+//! musl triples - `tls`, `bigquery`, `postgres`, `datahub` and others - are default-off for a
+//! local `cargo build`, which then refuses their kinds at startup by name, and `nix/shipped.nix`
+//! enables them in the published `sutura` binary.
 //!
 //! # `Result<_, String>` below the surface
 //!
@@ -43,19 +44,41 @@
 use std::sync::Arc;
 
 use sutura_app::surface::Surface;
-use sutura_config::{Settings, Sources, StaticCredentialBroker, TlsMaterial};
+use sutura_config::{Settings, Sources, TlsMaterial};
 use sutura_domain::model::SourceName;
 use sutura_domain::pinned::PinnedDefinitions;
 use sutura_http::ServiceState;
-use sutura_runtime::{Admission, Shutdown, banner, shutdown, telemetry};
+use sutura_runtime::{Admission, Shutdown, banner, shutdown};
 
 /// The refusals this root makes by reading the bundle. `main.rs` keeps the ORDER they run in.
 mod boot;
 
-/// The broker a deployment with an impersonating source is served under. `cfg`-gated on the four
+/// The service each arm builds, moved out by the thousand-line limit.
+mod compose;
+use compose::shared_identity_service;
+
+/// The combiner each arm serves through, across declared nodes or on this one.
+mod nodes;
+
+/// A `server.role: worker` node's boot, or its refusal on a build that cannot serve one.
+#[cfg(feature = "distributed")]
+mod worker;
+#[cfg(not(feature = "distributed"))]
+use not_linked::worker_refused as run_worker;
+#[cfg(feature = "distributed")]
+use worker::run as run_worker;
+
+/// The broker a deployment with an impersonating source is served under. `cfg`-gated on the
 /// adapters that can impersonate: a build that links none has no `DeclaredPrincipalBroker`.
-#[cfg(any(feature = "bigquery", feature = "clickhouse", feature = "oracle", feature = "cube"))]
-mod broker;
+#[cfg(any(
+    feature = "bigquery",
+    feature = "clickhouse",
+    feature = "oracle",
+    feature = "cube",
+    feature = "foundry",
+    feature = "node"
+))]
+pub(crate) mod broker;
 
 /// One kind's open-and-build pair, so the composition root keeps the dispatch and the refusals.
 mod bigquery;
@@ -71,6 +94,12 @@ mod oracle;
 
 /// The same, for the Cube deployment this root opens.
 mod cube;
+/// The same, for the Foundry Ontology SQL source this root opens.
+mod foundry;
+/// The `node` half: another sutura node running a source's legs, inside the mix only.
+mod node;
+/// The sources that narrow each caller's catalog view, `sources.<alias>.catalog_visibility`.
+mod visibility;
 
 /// The same, for the `DuckDB` file this root opens read-only.
 mod duckdb;
@@ -93,6 +122,14 @@ mod kind;
 /// links none of `sutura_mcp` has no `sutura_mcp::http::service` to attach.
 #[cfg(feature = "agent")]
 mod agent;
+
+/// The feature-off refusals for `agent`, `flight` and `distributed`, moved out by the thousand-line
+/// limit.
+#[cfg(any(not(feature = "agent"), not(feature = "flight"), not(feature = "distributed")))]
+mod not_linked;
+// `tests::agent` names it at its old path.
+#[cfg(not(feature = "agent"))]
+use not_linked::agent_refused_if_enabled;
 
 /// `security.outbound`, resolved once at boot - `github.com/telekom/sutura#125`/`#911`. `pub(crate)`
 /// since issue #970: `sutura mcp` reads the same declaration to open its own catalog and source
@@ -162,7 +199,13 @@ pub(crate) fn run() -> Result<(), String> {
         sutura_config::config_dir_from_process(),
     ))
     .map_err(flatten)?;
-
+    // Neither worker role runs the boot below: a `worker` opens nothing, having declared neither a
+    // catalog nor a source, and a `reading-worker` opens its own declared catalog and sources from
+    // inside `run_worker`, through the same constructors this root's own boot uses.
+    match settings.server().role() {
+        sutura_config::ServerRole::Serving => {}
+        sutura_config::ServerRole::Worker | sutura_config::ServerRole::ReadingWorker => return run_worker(&settings),
+    }
     // A deployment that asked for the agent surface on a build without the transport must refuse
     // rather than silently serve no `/mcp` - the same "configured for a build it does not have"
     // refusal `serve_as_configured` gives for TLS. `agent_refused_if_enabled` is the feature-off
@@ -172,12 +215,30 @@ pub(crate) fn run() -> Result<(), String> {
     #[cfg(not(feature = "agent"))]
     agent_refused_if_enabled(&settings)?;
 
+    // The same, for the Flight transport.
+    #[cfg(not(feature = "flight"))]
+    not_linked::flight_refused_if_enabled(&settings)?;
+
+    // Bound HERE, synchronously and before anything else, ONLY when `server.nodes.own` names the
+    // literal port `0` and so needs a real one resolved before `combiner` below runs - every other
+    // deployment keeps the original late bind, inside `serve_as_configured`, unchanged: binding
+    // early leaves a socket in `LISTEN` (handshakes complete into the backlog, a probe sees "up")
+    // while the refusals below - node identity, telemetry, outbound anchors, an adapter - may still
+    // fail, and that exposure is not handed to a deployment that never asked for it. See
+    // `nodes::socket_for`.
+    let (socket, bound_port) = nodes::socket_for(&settings)?;
+
+    // Before any adapter opens, so an unusable node identity, or nodes declared on a build that
+    // cannot reach them, is refused before the process does anything else.
+    let (combiner, worker) = nodes::combiner(settings.server().tls(), settings.runtime(), bound_port)?;
+    #[cfg(feature = "distributed")]
+    let combiner = combiner.row_ceiling(settings.federated_row_ceiling());
+
     // 4. The log, then the panic hook.
-    telemetry::install(settings.telemetry()).map_err(flatten)?;
-    sutura_runtime::install_panic_hook();
+    compose::install_telemetry(&settings)?;
 
     // 5. What was resolved, and what this service does not do.
-    banner::announce(&settings);
+    boot::warn_missing_datahub_audience(&settings);
 
     // `security.outbound.transport_anchors`, before any adapter is opened - the same order leg 1's
     // key set is read in, for the same reason: an unreadable declaration stops the process rather
@@ -191,7 +252,9 @@ pub(crate) fn run() -> Result<(), String> {
     // reader against the same CA set its `bigquery` wire is verified against - never a second read
     // of the bundle (`outbound::resolve` resolved it once, above).
     let catalogs = crate::catalog::open_catalog(settings.catalogs(), outbound.as_ref())?;
-    let pinned = crate::catalog::load(&catalogs)?;
+    // The ONE read of the declared catalogs at boot, and what every later step uses: the engines are
+    // opened for this bundle, the pre-flights check it, and the service below serves it.
+    let loaded = crate::catalog::load_for_serving(&catalogs)?;
     // Read here, before `settings` moves into the state below: all `refresh::drive` needs of the
     // declared catalogs is their shortest `refresh_seconds`, and it runs from inside
     // `serve_until_stopped`, where a runtime is already running - `#975`.
@@ -201,18 +264,17 @@ pub(crate) fn run() -> Result<(), String> {
     // `catalog.data_dir` stays what it always was - the catalog's own directory - and is no longer
     // where a source's files are found.
     let opened = open_engine(
-        &pinned,
+        &loaded.bundle,
         settings.sources(),
         settings.runtime(),
         settings.server().request_timeout(),
         outbound.as_ref(),
-    )?;
-    // `LocalService::start_composed` loads the declared catalogs a SECOND time - and composes them -
-    // rather than being handed the bundle above, and that is deliberate: the bundle it validates has
-    // to be the bundle it serves, and the only way to guarantee that is for the same call to do
-    // both. The load above exists so the engine can be opened for the sources the catalog actually
-    // names, which has to happen first. For N catalogs the assembler is what makes the two bundles
-    // the same value rather than each source's own.
+    )
+    .or_else(|cause| kind::discovery_engine(&loaded.bundle, &settings).ok_or(cause))?;
+    // The service below is started from `loaded`, the SAME bundle the engine above was opened for -
+    // the catalogs are read once, so the bundle that is validated is the bundle that is served and
+    // no model can appear between a first read and a second. `LocalService::start_pinned` validates
+    // it and re-runs every anchor.
     //
     // The audit sink is named here too, and it is the third port this root attaches. A deployment
     // that wants records somewhere else replaces this one argument; a deployment that attaches
@@ -222,7 +284,7 @@ pub(crate) fn run() -> Result<(), String> {
     // The credential broker is the fourth port and the one that decides what a question executes
     // as, and which one this root attaches is decided per ARM below: an impersonating source can
     // only be served by `sutura_config::DeclaredPrincipalBroker`, which presents the asking
-    // subject's own verified assertion for the driver to federate, and only a `bigquery` build links
+    // subject's own verified assertion for the adapter to exchange at the pool, and only a `bigquery` build links
     // one. **The EXCHANGING broker this line used to name is deleted** (`docs/adr/0018`, eighth
     // amendment): its HTTP hops went with the `wire` transport. Every other shape goes through `shared_identity_service`, whose doc carries the
     // argument once rather than four times - **and in every arm, a subject with no credential at a
@@ -242,7 +304,7 @@ pub(crate) fn run() -> Result<(), String> {
             // its lifetime and the check below for this statement.
             let gate = adoption_gate(Some(files.attached.clone()), false);
             (
-                shared_identity_service(&catalogs, files.engines, gate, &settings)?,
+                shared_identity_service(loaded, files.engines, combiner, gate, &settings)?,
                 Some(files.attached),
             )
         }
@@ -275,7 +337,7 @@ pub(crate) fn run() -> Result<(), String> {
             // `serve_until_stopped(` put this call after the transport's in the text and the gate
             // went red, correctly - the order it reads is an order a person reads too. What was
             // extracted instead is the per-shape broker choice.
-            boot::refuse_absent_tables(&pinned, &engines)?;
+            boot::refuse_absent_tables(&loaded.bundle, &engines)?;
             // **The broker that makes an impersonating source answerable, and it is the only one
             // this crate can attach.** The exchanging broker's HTTP hops went with the `wire` half
             // and the broker itself is deleted, but the ADBC driver DOES take a subject's own
@@ -287,7 +349,7 @@ pub(crate) fn run() -> Result<(), String> {
             // declaration this build cannot honour.
             let broker = broker::build_broker(settings.sources(), outbound.as_ref())?;
             (
-                started(&catalogs, engines, broker, adoption_gate(None, true), &settings)?,
+                compose::started(loaded, engines, broker, combiner, adoption_gate(None, true), &settings)?,
                 None,
             )
         }
@@ -297,101 +359,79 @@ pub(crate) fn run() -> Result<(), String> {
             // its `preflight` is `NotReported` by construction - which `refuse_absent_tables` treats
             // as a WARN rather than a refusal, so the call would add a misleading permission
             // sentence and nothing else. A mistyped `table:` is caught on the first question against
-            // it, as the port itself documents.
-            (shared_identity_service(&catalogs, engines, None, &settings)?, None)
+            // it, as the port itself documents. A source a declared peer reads is split as a mix's is.
+            (postgres::served(loaded, engines, combiner, &settings)?, None)
         }
         #[cfg(feature = "clickhouse")]
         OpenedSources::ClickHouse(engines) => {
-            // No pre-flight, for the `Postgres` arm's reason exactly: `ClickHouseWarehouse` takes
-            // the port's default `preflight`, so there is nothing for the table check to read. The
+            // No pre-flight, for the `Postgres` arm's reason exactly: `AdbcClickHouseWarehouse`
+            // takes the port's default `preflight`, so there is nothing for the table check to read. The
             // declared-map broker, because an `impersonation-at-source` source switches per subject.
             let broker = broker::build_broker(settings.sources(), outbound.as_ref())?;
-            (started(&catalogs, engines, broker, None, &settings)?, None)
+            (clickhouse::served(loaded, engines, broker, combiner, &settings)?, None)
         }
         #[cfg(feature = "oracle")]
         OpenedSources::Oracle(engines) => {
             // No pre-flight, for the `Postgres` arm's reason exactly: `OracleWarehouse` takes the
             // port's default `preflight`, so there is nothing for the table check to read. The
             // declared-subject broker, because an `impersonation-at-source` source opens each
-            // question's session with the asker's own token.
+            // question's session with the asker's own token. A source a declared peer reads is split as
+            // a mix's is.
             let broker = broker::build_broker(settings.sources(), outbound.as_ref())?;
-            (started(&catalogs, engines, broker, None, &settings)?, None)
+            (oracle::served(loaded, engines, broker, combiner, &settings)?, None)
         }
         #[cfg(feature = "cube")]
         OpenedSources::Cube(engines) => {
             // No pre-flight, for the `Postgres` arm's reason: `CubeWarehouse` takes the port's
             // default `preflight`.
-            (cube::served(&catalogs, engines, &settings, outbound.as_ref())?, None)
+            (cube::served(loaded, engines, combiner, &settings, outbound.as_ref())?, None)
         }
         #[cfg(feature = "duckdb")]
         OpenedSources::Duckdb(engines) => {
             // No pre-flight, for the `Postgres` arm's reason: `DuckDbWarehouse` takes the port's
             // default `preflight`. The file's tables are checked by the first anchor or question.
-            (shared_identity_service(&catalogs, engines, None, &settings)?, None)
+            (shared_identity_service(loaded, engines, combiner, None, &settings)?, None)
+        }
+        #[cfg(feature = "foundry")]
+        OpenedSources::Foundry(engines) => {
+            // A Foundry source answers the pre-flight with the tables its `exclude_object_types`
+            // leaves out, so a model naming one by API name is refused here and on every refresh.
+            boot::refuse_absent_tables(&loaded.bundle, &engines)?;
+            foundry::served(
+                loaded,
+                engines,
+                combiner,
+                adoption_gate(None, true),
+                &settings,
+                outbound.as_ref(),
+            )?
         }
         OpenedSources::Mixed(mixed) => {
             // One registry, so one pre-flight - generic in the adapter, so it runs the same way
             // over whichever kinds this mix opened. A `files` entry answers `NotReported` here for
             // the first time (its `preflight` takes the port's default), which `boot.rs`'s own doc
             // says is informational rather than a defect.
-            boot::refuse_absent_tables(&pinned, &mixed.engines)?;
-            // **One broker per ANSWER, so the choice is per BUILD and not per kind.** A mix may
-            // read a shared source of one kind and an impersonating one of another, and
-            // `build_broker` scans the whole registry rather than the `bigquery` entries - so "does
-            // this mix need the principal broker" is exactly "does this build link the adapter that
-            // can deliver one". With no impersonating source declared it holds the same shared map
-            // the static broker would, and refuses the same sources.
+            boot::refuse_absent_tables(&loaded.bundle, &mixed.engines)?;
+            let engines = nodes::splitting(mixed.engines, settings.server().tls(), settings.runtime());
             let gate = adoption_gate(mixed.attached.clone(), true);
-            #[cfg(any(feature = "bigquery", feature = "clickhouse", feature = "oracle", feature = "cube"))]
-            let served = started(
-                &catalogs,
-                mixed.engines,
-                broker::build_broker(settings.sources(), outbound.as_ref())?,
-                gate,
-                &settings,
-            )?;
-            // Neither impersonating adapter linked, so no adapter in this build declares
-            // `PerSubjectCredential` and every impersonating entry is already refused at its own
-            // posture cross-check. The static broker is then the whole truth: every declared shared
-            // source served as itself, and nothing else mintable.
-            #[cfg(not(any(feature = "bigquery", feature = "clickhouse", feature = "oracle", feature = "cube")))]
-            let served = shared_identity_service(&catalogs, mixed.engines, gate, &settings)?;
+            let served = compose::mixed(loaded, engines, combiner, gate, &settings, outbound.as_ref())?;
             (served, mixed.attached)
         }
     };
-    // And this closes the gap between the two loads. `attached` is what the FIRST bundle's models
-    // needed; the service serves the SECOND. A model added to the catalog directory between the two
-    // calls is therefore served with no table registered behind it, and `answer` cannot see that -
-    // its only check on the engine is that the source NAME matches. The failure would arrive as a
-    // query-time error for whoever asked first, which is precisely the trade this startup sequence
-    // exists to avoid: a bundle that does not hold together must stop the process, not one question.
+    // **There is no gap between two loads to close, because there is one load.** `attached` is what
+    // the loaded bundle's models needed and the service serves that same bundle, so the check below
+    // compares a bundle with itself on the engine's own table set - a defence against an adapter
+    // that attached something other than it was asked to, not against a catalog edited in between.
     //
-    // **`None` for a data system this process attached nothing to, and what that costs has CHANGED
-    // rather than gone away - which is the whole of issue 120.** The check compares the served
-    // bundle's tables against the tables the engine holds, and the engine holds them because `attach`
-    // put them there. A `BigQuery` source has no attach step: the tables live in the dataset. That
-    // used to mean a `bigquery` deployment whose catalog names a table the dataset does not hold
-    // STARTED, and the first question against that model failed - where a `files` deployment in the
-    // same state did not start at all. `boot::refuse_absent_tables`, in the `BigQuery` arm above
-    // (and, since `telekom/sutura#112`, in the mixed one too), is that asymmetry closed: one
-    // metadata read per dataset, and a refusal naming the model and the table.
-    //
-    // **What is still narrower here than on the files path, stated because it is the whole remaining
-    // gap:** the pre-flight reads the bundle loaded FIRST, so a model added to the catalog directory
-    // between this root's two loads is caught below on `files` and is not caught at all on
-    // `bigquery`.
-    if let Some(attached) = attached {
-        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&service.definitions()), &attached)
-            .map_err(|changed| changed.to_string())?;
-    }
-    tracing::info!(
-        definition_version = %pinned.version(),
-        metrics = pinned.definitions().metrics().len(),
-        "catalog loaded and every anchor reproduced its number"
-    );
+    // **`None` for a data system this process attached nothing to**: a `BigQuery` source has no
+    // attach step, the tables live in the dataset, and `boot::refuse_absent_tables` (in the
+    // `BigQuery` arm above, and in the mixed one) reads the dataset's own metadata instead and
+    // refuses naming the model and the table.
+    log_catalog_ready(&service, attached, &settings)?;
 
     // 7. The router, then the runtime, then serving. In that order: see the note on this function.
-    let address = settings.server().bind().socket();
+    // `socket` was already decided, above - bound early only for an `own: 0` deployment, otherwise
+    // still the address `serve_as_configured` binds at its original, late timing.
     // Read out before the settings are moved into the state. The first two are about the LISTENER
     // rather than about a request, and the third is about stopping, so this is the last place any of
     // them is looked at.
@@ -418,8 +458,17 @@ pub(crate) fn run() -> Result<(), String> {
     let servable = sutura_http::ServableSettings::check(settings).map_err(flatten)?;
     let mut state = ServiceState::new(service, servable, admission);
     let coverage = state.catalog_coverage();
+    let skips = state.catalog_skips();
     #[cfg(feature = "agent")]
-    let agent_mount = agent_mount(&state)?;
+    let agent_mounts = agent_mounts(&state)?;
+    // Off unless the deployment set `server.flight_surface.enabled`; where the mount may run is
+    // `Settings::flight_surface_refusals`, asked again by `sutura_http::router` for the mount itself.
+    #[cfg(feature = "flight")]
+    let flight_mount = state
+        .settings()
+        .server()
+        .flight_surface_enabled()
+        .then(|| sutura_http::flight::mount(&state));
     // Kept beside the state so the key-set watch, reached over the same `Arc`, can be armed once the runtime exists.
     let mut watching: Option<Arc<sutura_http::InboundGate>> = None;
     if let Some(gate) = inbound {
@@ -428,9 +477,14 @@ pub(crate) fn run() -> Result<(), String> {
         state = state.with_inbound_identity(gate);
     }
     #[cfg(feature = "agent")]
-    if let Some(mount) = agent_mount {
+    for mount in agent_mounts {
         state = state.with_agent_surface(mount);
     }
+    #[cfg(feature = "flight")]
+    if let Some(mount) = flight_mount {
+        state = state.with_flight_surface(mount);
+    }
+    state = nodes::mounted(state, worker);
     let router = sutura_http::router(&state).map_err(flatten)?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -443,19 +497,42 @@ pub(crate) fn run() -> Result<(), String> {
     let stopping = Shutdown::with_grace(grace);
     let served = runtime.block_on(serve_until_stopped(
         router,
-        address,
+        socket,
         material,
         watching,
         stopping.clone(),
         catalogs,
         refreshing,
         coverage,
+        skips,
         refresh_every,
     ));
     stop(runtime, &stopping);
     served
 }
 
+/// Checks the served bundle's tables against the ones the engine attached, then logs that the
+/// catalog is ready - moved out by the thousand-line limit. `None` for a data system this process
+/// attached nothing to (e.g. `BigQuery`, where `boot::refuse_absent_tables` reads the dataset's own
+/// metadata instead).
+fn log_catalog_ready(
+    service: &Serving,
+    attached: Option<std::collections::BTreeSet<sutura_domain::model::TableName>>,
+    settings: &Settings,
+) -> Result<(), String> {
+    let served = service.definitions();
+    if let Some(attached) = attached {
+        sutura_app::preflight::refuse_unattached(&sutura_app::preflight::served_tables(&served), &attached)
+            .map_err(|changed| changed.to_string())?;
+    }
+    tracing::info!(google_endpoints = ?settings.google_endpoints(), "Google API destinations");
+    tracing::info!(
+        definition_version = %served.version(),
+        metrics = served.definitions().metrics().len(),
+        "catalog loaded and every anchor reproduced its number"
+    );
+    Ok(())
+}
 /// The agent surface's transport, built AFTER the state exists - `github.com/telekom/sutura#892`.
 ///
 /// **Why after, when `main`'s pre-#892 order built it before.** The state owns this replica's spend
@@ -471,16 +548,44 @@ pub(crate) fn run() -> Result<(), String> {
 /// asked by `Settings::load` for the switch and by `sutura_http::router` again for the mount, so a
 /// later edit that attaches a mount without the switch is refused by the same rule.
 #[cfg(feature = "agent")]
-fn agent_mount(state: &ServiceState) -> Result<Option<sutura_http::AgentMount>, String> {
+fn agent_mounts(state: &ServiceState) -> Result<Vec<sutura_http::AgentMount>, String> {
     if !state.settings().server().agent_surface_enabled() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    Ok(Some(agent::mount(
-        state.surface(),
-        state.settings(),
-        state.admission().clone(),
-        sutura_http::SpendHeadroomPush::of(state),
-    )?))
+    // A `behind-gateway` entry some `direct` verifier's `requires_gateway` names is reachable only
+    // through that pairing - `InboundGate::from_verifiers_with_outbound` never routes it on its own
+    // issuer. Mounting its path here anyway would advertise a live `/mcp` route the gate refuses
+    // everything sent to, which is the "dead mount" `github.com/telekom/sutura#2089` review flagged.
+    let required_targets = state
+        .settings()
+        .security()
+        .inbound()
+        .iter()
+        .filter_map(sutura_config::InboundVerifier::requires_gateway)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut paths = state
+        .settings()
+        .security()
+        .inbound()
+        .iter()
+        .filter(|verifier| !required_targets.contains(verifier.id()))
+        .map(|verifier| verifier.path().clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    if paths.is_empty() {
+        paths.insert(sutura_config::McpPath::conventional());
+    }
+    paths
+        .into_iter()
+        .map(|path| {
+            agent::mount_at(
+                state.surface(),
+                state.settings(),
+                state.admission().clone(),
+                sutura_http::SpendHeadroomPush::of(state),
+                path,
+            )
+        })
+        .collect()
 }
 
 /// Leg 1, for a deployment that declared one.
@@ -494,41 +599,24 @@ fn agent_mount(state: &ServiceState) -> Result<Option<sutura_http::AgentMount>, 
 /// The key set is read on this line, before the listener opens. What that buys is the difference
 /// between a process that does not start and a process that starts and authenticates nobody.
 fn inbound_gate(settings: &Settings) -> Result<Option<sutura_http::InboundGate>, String> {
-    let Some(declared) = settings.security().inbound() else {
+    if settings.security().inbound().is_empty() {
         let refusals = settings.query_surface_refusals();
         return if refusals.is_empty() {
             Ok(None)
         } else {
             Err(flatten(sutura_config::SettingsError::NotFitToServe { refusals }))
         };
-    };
-    let anchors = settings.security().outbound().map(crate::sources::anchors_of);
-    let gate = sutura_http::InboundGate::from_declaration_trusting(declared, anchors.as_ref()).map_err(flatten)?;
-    tracing::info!(
-        inbound_mode = declared.mode(),
-        header = gate.header(),
-        "leg 1 is armed: the key set was read and a caller's token will be verified against it"
-    );
-    Ok(Some(gate))
-}
-
-/// A build without the `agent` feature: an enabled switch is a startup refusal.
-///
-/// The feature-off twin of [`agent::mount`] and of [`serve_as_configured`]'s no-`tls` body - the
-/// "configured for a build it does not have" refusal. Clearing this function (or its call in `run`)
-/// is exactly the regression `crate::tests::agent::an_enabled_agent_surface_is_refused_by_a_build_without_the_feature`
-/// exists to hold, and the cell that runs it is `check-default-feature-tests` (this body only
-/// compiles without the `agent` feature, so `just test`'s `--all-features` never sees it).
-#[cfg(not(feature = "agent"))]
-fn agent_refused_if_enabled(settings: &Settings) -> Result<(), String> {
-    if settings.server().agent_surface_enabled() {
-        return Err(String::from(
-            "server.agent_surface.enabled is set and this binary was built without the `agent` \
-             feature, so it has no agent surface to mount. Rebuild with `--features agent`, or \
-             remove the key.",
-        ));
     }
-    Ok(())
+    let outbound = crate::sources::resolve_outbound_anchors(settings)?;
+    let gate = sutura_http::InboundGate::from_verifiers_with_outbound(settings.security().inbound(), outbound.as_ref())
+        .map_err(flatten)?;
+    if gate.is_some() {
+        tracing::info!(
+            verifiers = settings.security().inbound().len(),
+            "leg 1 is armed: JWT key sets were read; Google access tokens use bounded tokeninfo requests"
+        );
+    }
+    Ok(gate)
 }
 
 /// Gives the blocking pool what is left of the grace period, and then stops waiting.
@@ -563,81 +651,37 @@ fn stop(runtime: tokio::runtime::Runtime, stopping: &Shutdown) {
 
 /// Spawns the signal listener and serves until it fires.
 ///
-/// `catalogs`/`refreshing`/`coverage`/`refresh_every` are here rather than read from `serve.rs`'s own boot
-/// section for `#975`'s reason: `refresh::drive` starts a `tokio::spawn` poll, which needs the
-/// runtime `run` has not yet built at that point in the sync boot code - this function is the
-/// first place one is running.
+/// `catalogs`/`refreshing`/`coverage`/`skips`/`refresh_every` are here rather than read from
+/// `serve.rs`'s own boot section for `#975`'s reason: `refresh::drive` starts a `tokio::spawn`
+/// poll, which needs the runtime `run` has not yet built at that point in the sync boot code -
+/// this function is the first place one is running.
 async fn serve_until_stopped(
     router: axum::Router,
-    address: std::net::SocketAddr,
+    socket: nodes::Socket,
     material: Option<TlsMaterial>,
     inbound: Option<Arc<sutura_http::InboundGate>>,
     stopping: Shutdown,
     catalogs: crate::catalog::OpenedCatalogs,
     refreshing: Serving,
     coverage: sutura_runtime::Gauge,
+    skips: sutura_runtime::Gauge,
     refresh_every: Option<std::time::Duration>,
 ) -> Result<(), String> {
-    refresh::drive(catalogs, refreshing, coverage, refresh_every);
+    refresh::drive(catalogs, refreshing, coverage, skips, refresh_every);
     // Detached on purpose: the task's only job is to translate the first signal into the shared
     // flag, and `serve` below is what waits on it. Joining it would mean waiting for a signal that
-    // may never arrive.
+    // may never arrive. `listen` registers the handlers as it is called, so before the listener
+    // below opens - `github.com/telekom/sutura#1706` is what registering on the task's first poll
+    // cost.
     drop(tokio::spawn(shutdown::listen(stopping.clone())));
     // Armed HERE and not where the gate was built, for the reason the TLS renewal watch is: the gate
     // is built before the runtime exists, and a `tokio::spawn` on that side would panic. What it buys
     // is a bound on how long a REVOKED key keeps verifying while nothing is being asked - the gate's
     // own age check covers the case where requests are arriving.
     if let Some(gate) = inbound {
-        gate.watch_keys_until_shutdown(stopping.clone());
+        gate.watch_keys_until_shutdown(&stopping);
     }
-    serve_as_configured(router, address, stopping, material).await
-}
-
-/// Serves plaintext, or terminates TLS here, according to what was configured.
-///
-/// **Two bodies, chosen by the `tls` feature, and they are not equivalent.** The configuration
-/// cannot ask for something a build cannot do - `sutura-cli`'s `tls` feature turns on
-/// `sutura-config`'s, so a binary without it refuses `security.tls_termination: in-process` at
-/// startup with `NotFitToServe::InProcessTlsNotCompiledIn`, naming the feature. That refusal is the
-/// gate; this is not a second copy of it.
-///
-/// The check in the second body is narrower and is about the one failure that must never be quiet:
-/// it keys on the MATERIAL rather than on the declaration, so serving plaintext on a port that was
-/// given a certificate is impossible in this file rather than impossible two crates away. A `cfg`
-/// that silently fell through to `serve` would be exactly the silent fallback this is not allowed to
-/// have.
-#[cfg(feature = "tls")]
-async fn serve_as_configured(
-    router: axum::Router,
-    address: std::net::SocketAddr,
-    stopping: Shutdown,
-    material: Option<TlsMaterial>,
-) -> Result<(), String> {
-    match material.as_ref() {
-        Some(material) => sutura_http::serve_tls(router, address, stopping, material)
-            .await
-            .map_err(flatten),
-        None => sutura_http::serve(router, address, stopping).await.map_err(flatten),
-    }
-}
-
-/// The same decision in a build with no TLS listener in it.
-#[cfg(not(feature = "tls"))]
-async fn serve_as_configured(
-    router: axum::Router,
-    address: std::net::SocketAddr,
-    stopping: Shutdown,
-    material: Option<TlsMaterial>,
-) -> Result<(), String> {
-    if material.is_some() {
-        return Err(String::from(
-            "server.tls_certificate and server.tls_key are set and this binary was built without \
-             the `tls` feature, so it has no TLS listener at all. Rebuild with `--features tls`, or \
-             terminate TLS in front of this process and remove the paths. Refusing to serve \
-             plaintext on a port that was configured to be encrypted",
-        ));
-    }
-    sutura_http::serve(router, address, stopping).await.map_err(flatten)
+    nodes::serve_as_configured(router, socket, stopping, material).await
 }
 
 /// The adapter(s) this process opened its sources with, and everything the next step needs from
@@ -689,6 +733,9 @@ pub(crate) enum OpenedSources {
     /// attached.
     #[cfg(feature = "cube")]
     Cube(sutura_app::Warehouses<CubeSource>),
+    /// A Foundry ontology SQL connection per source, reached over its synchronous Arrow API.
+    #[cfg(feature = "foundry")]
+    Foundry(sutura_app::Warehouses<FoundrySource>),
     /// More than one kind, erased behind [`kind::AnyWarehouse`] - unconditional, so a build with
     /// neither optional feature still refuses a genuinely mixed catalog by naming the missing
     /// feature rather than never reaching that arm.
@@ -714,6 +761,9 @@ pub(crate) type OracleSource = sutura_exec_oracle::OracleWarehouse;
 #[cfg(feature = "cube")]
 pub(crate) use crate::cube::CubeSource;
 
+#[cfg(feature = "foundry")]
+pub(crate) use crate::foundry::FoundrySource;
+
 /// A `DuckDB` source as this binary composes it, named for `OracleSource`'s reason.
 #[cfg(feature = "duckdb")]
 pub(crate) type DuckdbSource = sutura_exec_duckdb::DuckDbWarehouse;
@@ -737,77 +787,6 @@ pub(crate) type BigQuerySource = sutura_exec_bigquery::BigQueryWarehouse<sutura_
 /// erasure is the thing worth naming: what the transport takes is a trait object, so which adapter
 /// answered stops being visible in a type exactly here.
 type Serving = Arc<dyn Surface>;
-
-/// Loads the catalogs a second time through their ports, composes them, verifies every anchor, and
-/// erases the adapter.
-/// Generic in the adapter AND the broker, and the second generic is what lets the two arms below
-/// differ: a `files` deployment has no impersonating source, so its broker is the static one; a
-/// `bigquery` deployment gets `DeclaredPrincipalBroker`, presenting each subject's own verified
-/// assertion rather than exchanging anything itself - the exchanging broker is deleted. Returning
-/// `Arc<dyn Surface>` is what lets the shared lines after each arm stop caring which of those it
-/// was - the transport takes a trait object, so the monomorphisation ends here rather than through
-/// the router.
-///
-/// **The service itself is built by [`crate::catalog::start_composed`] - the ONE
-/// `LocalService::start_composed` match both composition roots dispatch**, and issue #970 moved
-/// it out of `serve` to the crate root so `sutura mcp` opens `catalogs:` the same way. What is
-/// left here, and what `crate::mcp` deliberately does NOT do, is the erasure `crate::serve`'s
-/// transport needs (`Arc<dyn Surface>`) and the agent surface's does not (that one is generic
-/// over a sized `S: Surface`).
-fn started<W, B>(
-    catalogs: &crate::catalog::OpenedCatalogs,
-    engines: sutura_app::Warehouses<W>,
-    broker: B,
-    gate: Option<sutura_app::surface::AdoptionGate<W>>,
-    settings: &Settings,
-) -> Result<Serving, String>
-where
-    W: sutura_domain::warehouse::Warehouse + Send + Sync + 'static,
-    W::Error: Send + Sync,
-    B: sutura_domain::identity::CredentialBroker + Send + Sync + 'static,
-    B::Error: Send + Sync,
-{
-    crate::catalog::start_composed(catalogs, engines, broker, settings).map(|service| match gate {
-        Some(gate) => Arc::new(service.with_adoption_gate(gate)) as Serving,
-        None => Arc::new(service) as Serving,
-    })
-}
-
-/// The service for every shape whose adapter cannot carry a per-subject credential at all.
-///
-/// **One function rather than the same four lines in five arms**, and the argument is one sentence
-/// for all of them: `DataFusionWarehouse`, `AdbcPostgres` and `DuckDbWarehouse` each declare
-/// `ImpersonationCapability::NoPlaceForASubject`, each composition
-/// root refuses an `impersonation-at-source` entry at the posture cross-check before opening one,
-/// and so the only identity a question is answered under is the one this process holds.
-/// `sutura_config::StaticCredentialBroker` is exactly that: it reads the `sources:` tree this root
-/// already parsed, every source declared `shared-service-user` is served as itself, nothing is ever
-/// exchanged - and a source the broker holds nothing for is refused as `credential_unavailable`
-/// rather than answered as this process.
-///
-/// The `Mixed` arm reaches it too, for a mix that opened no `BigQuery` source.
-///
-/// # Errors
-///
-/// Whatever [`started`] refuses while loading the catalogs a second time and re-running the anchors.
-fn shared_identity_service<W>(
-    catalogs: &crate::catalog::OpenedCatalogs,
-    engines: sutura_app::Warehouses<W>,
-    gate: Option<sutura_app::surface::AdoptionGate<W>>,
-    settings: &Settings,
-) -> Result<Serving, String>
-where
-    W: sutura_domain::warehouse::Warehouse + Send + Sync + 'static,
-    W::Error: Send + Sync,
-{
-    started(
-        catalogs,
-        engines,
-        StaticCredentialBroker::from_registry(settings.sources()),
-        gate,
-        settings,
-    )
-}
 
 /// The pre-flight a refreshed bundle must pass before it is served: the checks boot ran over the
 /// first one, run again over the next, with the same functions and the same refusal text.
@@ -849,7 +828,7 @@ where
 /// and a CSV has to be sniffed.
 ///
 /// The set of tables comes back with the engine because it is evidence rather than bookkeeping: it is
-/// what [`sutura_app::preflight::refuse_unattached`] compares the SERVED bundle against, and the two bundles are two loads.
+/// what [`sutura_app::preflight::refuse_unattached`] compares the SERVED bundle against.
 ///
 /// **`with_worker_threads` and not `new`, and that is the whole of what `runtime.engine_worker_threads`
 /// does.** The engine drives its own runtime and every request `block_on`s it from a blocking-pool
@@ -873,6 +852,18 @@ fn open_engine(
     if declared.is_empty() {
         return Err(String::from("this catalog declares no models, so there is nothing to open"));
     }
+    open_named(&declared, pinned, registry, runtime, request_timeout, outbound)
+}
+
+/// [`open_engine`] over `declared`, the sources of `pinned` to open, which is not empty.
+fn open_named(
+    declared: &[&SourceName],
+    pinned: &PinnedDefinitions,
+    registry: &sutura_config::SourceRegistry,
+    runtime: sutura_config::RuntimeSettings,
+    request_timeout: sutura_config::RequestTimeout,
+    outbound: Option<&sutura_tls::Declared>,
+) -> Result<OpenedSources, String> {
     // Before the engines are built, and the order is the classic one: the cheap check that reads the
     // parsed tree runs before the expensive one that starts a runtime and a memory pool. It also puts
     // the more actionable message first - an anchor with no identity to run it as names the metric.
@@ -884,7 +875,8 @@ fn open_engine(
     // through. Every declared source sharing one kind takes the ORIGINAL single-registry path -
     // no erasure, no `kind::AnyWarehouse` anywhere in the type - and [`kind::open_mixed`] is
     // reached only once more than one group is non-empty.
-    let grouped = kind::group_by_kind(&declared, registry)?;
+    let grouped = kind::group_by_kind(declared, registry)?;
+    files::refuse_object_store_models(pinned, &grouped)?;
     match (
         grouped.files.is_empty(),
         grouped.bigquery.is_empty(),
@@ -893,22 +885,32 @@ fn open_engine(
         grouped.oracle.is_empty(),
         grouped.duckdb.is_empty(),
         grouped.cube.is_empty(),
+        grouped.node.is_empty(),
+        grouped.foundry.is_empty(),
     ) {
-        (false, true, true, true, true, true, true) => {
+        (false, true, true, true, true, true, true, true, true) => {
             files::open_files(pinned, &grouped.files, registry, runtime).map(OpenedSources::Files)
         }
-        (true, false, true, true, true, true, true) => {
+        (true, false, true, true, true, true, true, true, true) => {
             bigquery::open_bigquery(&grouped.bigquery, registry, request_timeout, outbound)
         }
-        (true, true, false, true, true, true, true) => postgres::open_postgres(&grouped.postgres, registry),
-        (true, true, true, false, true, true, true) => clickhouse::open_clickhouse(&grouped.clickhouse, registry, runtime),
-        (true, true, true, true, false, true, true) => oracle::open_oracle(&grouped.oracle, registry, runtime),
-        (true, true, true, true, true, false, true) => duckdb::open_duckdb(&grouped.duckdb, registry, runtime),
-        (true, true, true, true, true, true, false) => cube::open_cube(&grouped.cube, registry, outbound),
+        (true, true, false, true, true, true, true, true, true) => postgres::open_postgres(&grouped.postgres, registry, runtime),
+        (true, true, true, false, true, true, true, true, true) => {
+            clickhouse::open_clickhouse(&grouped.clickhouse, registry, runtime)
+        }
+        (true, true, true, true, false, true, true, true, true) => {
+            oracle::open_oracle(&grouped.oracle, pinned, registry, runtime)
+        }
+        (true, true, true, true, true, false, true, true, true) => duckdb::open_duckdb(&grouped.duckdb, registry, runtime),
+        (true, true, true, true, true, true, false, true, true) => cube::open_cube(&grouped.cube, registry, outbound),
+        (true, true, true, true, true, true, true, true, false) => {
+            foundry::open_foundry(&grouped.foundry, registry, outbound, runtime)
+        }
+        // A `node` group always opens in the mix: it runs legs of a federated answer only.
         // Unreachable: `declared` is non-empty (checked above) and every entry falls into exactly
         // one of the groups, so this arm can only be reached if nothing ran - which cannot happen.
         // Written as a fallback rather than an unwrap the workspace denies.
-        (true, true, true, true, true, true, true) => {
+        (true, true, true, true, true, true, true, true, true) => {
             Err(String::from("this catalog declares no models, so there is nothing to open"))
         }
         _ => kind::open_mixed(&grouped, pinned, registry, runtime, request_timeout, outbound).map(OpenedSources::Mixed),

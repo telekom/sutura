@@ -9,6 +9,11 @@ repository.workspace = true
 publish = false
 description = "The service: generic over the ports, holding no framework types."
 
+[features]
+# The service chooses the planned tool's summary. Its golden tests also need the frontend;
+# that adapter is a dev-dependency, so this forwards no production dependency edge.
+sql = ["sutura-exec-datafusion/sql"]
+
 [dependencies]
 sutura-domain = { workspace = true }
 sutura-semantic = { workspace = true }
@@ -18,13 +23,24 @@ thiserror = { workspace = true }
 # is what keeps the leg's logs attributable to the same request in the same trace. Nothing in this
 # crate builds, registers or flushes a subscriber.
 tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+ring = "0.17"
+getrandom = "0.4"
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true }
 # `Asked`'s `compile_fail` doctest needs a crate to try deserializing from - the same house pattern
 # `sutura-domain::identity` and `sutura-http::inbound` pin their own no-`Deserialize` types with.
 # Dev-only: nothing in `src/` names it, so a build that never runs this doctest links no JSON crate.
 # Already resolved workspace-wide, so this is a new edge for this crate and not a new package.
-serde_json = { workspace = true }
+# The decimal cells of `federated/tests/top_test.rs` hand the federated path a combined answer whose
+# measure is a `Decimal128` - a type no `Value` builds. Already in the graph under `sutura-domain`,
+# so new edges and not new packages.
+arrow-array = { workspace = true }
+arrow-schema = { workspace = true }
 # Already a normal dependency above; this entry is here for three FEATURES, the way `sutura-http`
 # asks `sutura-runtime` for `test-capture`. `agreement` is the typed comparison
 # `tests/differential.rs` makes, shared with the BigQuery acceptance leg so the two cannot diverge
@@ -59,6 +75,10 @@ sutura-catalog-okf = { workspace = true }
 sutura-catalog-datacontract = { workspace = true }
 sutura-catalog-openmetadata = { workspace = true }
 sutura-catalog-cube = { workspace = true }
+sutura-catalog-foundry = { workspace = true }
+# EXPERIMENTAL: a DECLARING catalog over an HTTP API an OpenAPI document and a mapping file describe,
+# opened over its synthetic fixture registry - `#1727`.
+sutura-catalog-openapi = { workspace = true }
 # `sutura-catalog-wren`: its `import` writes the markdown the `wren` registry row reads back.
 sutura-catalog-wren = { workspace = true }
 # A DATA SOURCE, not an engine, and a development dependency rather than a shipped one: it is here
@@ -72,24 +92,23 @@ sutura-exec-duckdb = { workspace = true, features = ["fixtures"] }
 # `fixtures` for `sutura_exec_postgres::fixture::FixtureCredential::conninfo`, which the harness opens the tier
 # with. A DEV-dependency's feature reaches no consumer, which is the point of the gate on it.
 sutura-exec-postgres = { workspace = true, features = ["fixtures"] }
-# A fifth DATA SOURCE, over HTTP, and a development dependency for Postgres's reason: it proves the
-# ClickHouse statement we render is accepted by a real ClickHouse and answers the same rows. Its
-# cells run against the worktree's `nix/clickhouse-tier.nix` server and skip where none is up.
-# `fixtures` for the tier's credential, its per-open database and the CSV importer.
+# A fifth DATA SOURCE, over ADBC like the one `sutura serve` ships, and a development dependency for
+# Postgres's reason: it proves the ClickHouse statement we render is accepted by a real ClickHouse
+# and answers the same rows. Its cells run against the worktree's `nix/clickhouse-tier.nix` server
+# and skip where none is up. `fixtures` for the tier's credential, its per-open database and the
+# CSV importer.
 sutura-exec-clickhouse = { workspace = true, features = ["fixtures"] }
 # A metrics serving layer over HTTP: the plan becomes a Cube JSON query and Cube computes each metric.
 # Its cells run against the compose `cube` profile (`just dev-up-cube`) and skip where none is up.
 # `fixtures` for the tier's token.
 sutura-exec-cube = { workspace = true, features = ["fixtures"] }
 # A fourth DATA SOURCE, over the wire like Postgres, and registered for the same reason DuckDB and
-# Postgres are: it compiles this adapter against the matrix's own `DataSystemUnderTest` port and
-# reserves its registration point. `available()` answers `false` unconditionally, under a named
-# exemption in the matrix: `just validate` brings up no venue for it (Oracle Database is not
-# packaged in `nixpkgs`, so there is no nix-native tier the way Postgres has one), and no
-# CSV-fixture importer exists yet to attach the example corpus to a live instance even where a
-# developer's own docker socket could reach `compose.services.yaml`'s `oracle` profile. Default
-# features only - the `fixtures` feature exists for a future importer, not for this registration.
-sutura-exec-oracle = { workspace = true }
+# Postgres are: it runs the matrix's cells against a live instance. Its cells execute only where
+# `SUTURA_ORACLE_TIER` names the compose `oracle` profile - the `oracle-tier` CI job starts it - and
+# skip under a named exemption in the matrix everywhere else, since Oracle Database is not packaged
+# in `nixpkgs` and no `just validate` leg can provision one. `fixtures` for the tier's credential, a
+# private user per open and the CSV importer - a DEV-dependency's features reach no consumer.
+sutura-exec-oracle = { workspace = true, features = ["fixtures"] }
 # A third DATA SOURCE, and the one with no local venue at all: its cells execute only where
 # `SUTURA_BQ_DATASET` names the dataset the `bigquery-conformance` job provisioned, and skip under a
 # named exemption everywhere else. `adbc` for the transport those cells open, `fixtures` for the
@@ -113,10 +132,9 @@ insta = { workspace = true }
 # plans on the engine does not link a SQL generator.
 sutura-sql = { workspace = true }
 serde_norway = { workspace = true }
-# Parse-only, and test-only: it proves the generated statement is valid in each target dialect
-# without needing one of each data system in CI. It never re-emits, so it cannot introduce the
-# parser-differential problem that makes translation unusable on the query path.
-polyglot-sql = { workspace = true }
+# Dev-only reference parser and transpiler for generated SQL and native reference queries.
+# Reference translations stay in tests; query-path SQL is rendered from the compiled plan.
+polyglot-sql = { workspace = true, features = ["ast-tools", "transpile"] }
 # The benchmark harness for `benches/answer_path.rs` - `github.com/telekom/sutura#915`. Dev-only,
 # for the same reason every other entry in this table does not reach a shipped consumer.
 divan = { workspace = true }
@@ -131,6 +149,10 @@ harness = false
 # The second bench, same shape as the one above: divan's own `main`, reached by `just bench` only.
 [[bench]]
 name = "federated_answer"
+harness = false
+
+[[bench]]
+name = "visibility"
 harness = false
 
 [lints]

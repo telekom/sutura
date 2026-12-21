@@ -53,6 +53,9 @@ pub enum PostgresError {
     /// A column came back as a type this adapter does not map. An error, not a stringified value.
     #[error("column {column} came back as {postgres_type}, which this adapter does not map")]
     UnsupportedType { column: String, postgres_type: &'static str },
+    /// A tagged PostgreSQL UUID was not the driver's expected 16-byte binary representation.
+    #[error("column {column} contained a malformed PostgreSQL UUID representation")]
+    UuidEncoding { column: String },
     /// A floating-point (or `NUMERIC`) column came back as a value that is not a number.
     #[error("column {column} came back as a value that is not a finite number")]
     NotFinite {
@@ -149,6 +152,13 @@ pub enum PostgresError {
     PresentedDisagreesWithPosture {
         #[source]
         cause: PresentedDisagreesWithPosture,
+    },
+    /// Bytes handed to [`adbc::AdbcPostgres::read_partition`] that are not a partition descriptor -
+    /// refused before any connection opens.
+    #[error("the partition to read is not described by a descriptor this adapter mints")]
+    MalformedDescriptor {
+        #[source]
+        cause: adbc::InvalidDescriptor,
     },
 }
 

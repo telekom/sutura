@@ -41,8 +41,11 @@ mod billing;
 mod compute_context;
 pub mod correlation;
 mod credential;
+mod delegated_as;
 mod delegation;
 mod principal;
+mod source_token;
+mod verifier;
 
 pub use crate::identity::address::{InvalidAddress, VerifiedAddress};
 pub use crate::identity::billing::{BillTo, BillingAccount, CallerGroups, UnusableBillingAccount};
@@ -52,13 +55,17 @@ pub use crate::identity::credential::{
     Agreed, AssertionDigest, BoundToTheRequest, CredentialBroker, CredentialsDoNotCoverThePlan, CredentialsDoNotFitTheRequest,
     Expiry, LegCredentials, Minted, Presented, PresentedDisagreesWithPosture, PrincipalName, SourceSet,
 };
+pub use crate::identity::delegated_as::DelegatedAs;
 pub use crate::identity::delegation::{
-    Delegated, Delegation, DelegationExchange, DelegationFailed, LinkedLogin, RequestedAudience, UnusableAudience,
+    Delegated, Delegation, DelegationExchange, DelegationFailed, LinkedLogin, PoolExchange, PoolExchangeFailed, PoolScope,
+    RequestedAudience, UnusableAudience, UnusablePool, WorkloadPool,
 };
 pub use crate::identity::principal::{
-    Actor, ActorChain, ActorsInOrder, Attribution, ClientClaim, ClientClaims, InvalidPrincipalId, OAuthClient, PrincipalChain,
-    RequestContext, Subject, SubjectId, SubjectKey, TaskId,
+    Actor, ActorChain, ActorsInOrder, Attribution, ClientClaim, ClientClaims, DelegatedPrincipal, InvalidPrincipalId,
+    OAuthClient, PrincipalChain, RequestContext, Subject, SubjectId, SubjectKey, TaskId,
 };
+pub use crate::identity::source_token::SourceToken;
+pub use crate::identity::verifier::{AdmittingVerifier, InvalidVerifierId, VerifierId, VerifierMode};
 
 /// An opaque secret that nothing can render.
 ///

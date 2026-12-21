@@ -28,9 +28,13 @@
 
 mod common;
 
+use common::admin_conn;
 use common::conn;
 use rstest::*;
-use std::io::{Read, Write};
+use std::io::Read;
+use std::io::Seek;
+use std::io::SeekFrom;
+use std::io::Write;
 
 #[rstest]
 /// Validates reading a CLOB locator using 'Read::read_to_string()'.
@@ -199,9 +203,8 @@ fn test_2509(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
         .build()?
         .query_row(&[])?;
     let mut lob: oracledb::Lob = row.take(0)?;
-    let error = lob
-        .write(&[0xff])
-        .expect_err("invalid UTF-8 must be rejected");
+    let error =
+        lob.write(&[0xff]).expect_err("invalid UTF-8 must be rejected");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     Ok(())
 }
@@ -282,7 +285,8 @@ fn test_2514(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let lob = conn.create_lob(oracledb::DB_TYPE_CLOB)?;
     assert_eq!(common::temporary_lob_count(&conn)?, 1);
     drop(lob);
-    // The next query piggybacks the queued cleanup and confirms the LOB was freed.
+    // The next query piggybacks the queued cleanup and confirms the LOB was
+    // freed.
     assert_eq!(common::temporary_lob_count(&conn)?, 0);
     Ok(())
 }
@@ -294,7 +298,75 @@ fn test_2515(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
     let lob = conn.create_lob(oracledb::DB_TYPE_NCLOB)?;
     assert_eq!(common::temporary_lob_count(&conn)?, 1);
     drop(lob);
-    // The next query piggybacks the queued cleanup and confirms the LOB was freed.
+    // The next query piggybacks the queued cleanup and confirms the LOB was
+    // freed.
     assert_eq!(common::temporary_lob_count(&conn)?, 0);
+    Ok(())
+}
+
+#[rstest]
+/// Validates seeking into a LOB.
+fn test_2516(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let text = "test_2516 - Data".to_string();
+    let mut row = conn
+        .statement("select to_clob(:1) from dual")?
+        .fetch_lobs()
+        .build()?
+        .query_row(&[&text])?;
+    let mut lob: oracledb::Lob = row.take(0)?;
+    lob.seek(SeekFrom::Start(6))?;
+    let mut read_back = String::new();
+    lob.read_to_string(&mut read_back)?;
+    assert_eq!(read_back, &text[5..]);
+    lob.seek(SeekFrom::Start(8))?;
+    lob.seek(SeekFrom::Current(-4))?;
+    let mut read_back = String::new();
+    lob.read_to_string(&mut read_back)?;
+    assert_eq!(read_back, &text[3..]);
+    lob.seek(SeekFrom::End(-2))?;
+    let mut read_back = String::new();
+    lob.read_to_string(&mut read_back)?;
+    assert_eq!(read_back, &text[text.len() - 3..]);
+    Ok(())
+}
+
+#[rstest]
+/// Negative test cases for seeking into a LOB.
+fn test_2517(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let text = "test_2517 - Data".to_string();
+    let mut row = conn
+        .statement("select to_clob(:1) from dual")?
+        .fetch_lobs()
+        .build()?
+        .query_row(&[&text])?;
+    let mut lob: oracledb::Lob = row.take(0)?;
+    assert!(lob.seek(SeekFrom::Current(-5)).is_err());
+    assert!(lob.seek(SeekFrom::End(-100)).is_err());
+    lob.seek(SeekFrom::Start(u64::MAX))?;
+    assert!(lob.seek(SeekFrom::Current(1)).is_err());
+    lob.seek(SeekFrom::Start(i64::MAX as u64))?;
+    lob.seek(SeekFrom::Current(256))?;
+    assert!(lob.seek(SeekFrom::Current(i64::MAX)).is_err());
+    Ok(())
+}
+
+#[rstest]
+/// Tests that errors returned by LOB operations retain those details.
+fn test_2518(
+    admin_conn: oracledb::Connection,
+    conn: oracledb::Connection,
+) -> Result<(), oracledb::Error> {
+    let text = "test_2518 - Data".to_string();
+    let mut row = conn
+        .statement("select to_clob(:1) from dual")?
+        .fetch_lobs()
+        .build()?
+        .query_row(&[&text])?;
+    let mut lob: oracledb::Lob = row.take(0)?;
+    common::kill_session(&admin_conn, &conn)?;
+    let io_error = lob.read_to_string(&mut String::new()).unwrap_err();
+    let error =
+        io_error.get_ref().unwrap().downcast_ref::<oracledb::Error>().unwrap();
+    assert_eq!(error.kind(), &oracledb::ErrorKind::DeadConnection);
     Ok(())
 }

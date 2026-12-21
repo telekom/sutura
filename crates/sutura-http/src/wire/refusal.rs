@@ -61,8 +61,8 @@ use sutura_domain::query::{RefusalReason, ResultBound};
 mod sentences;
 
 use sentences::{
-    address_outside_domains, credential_unavailable, dimension_not_conformed, multi_metric_top_not_executable,
-    resources_exhausted, too_many_legs, too_many_lookup_legs,
+    address_outside_domains, credential_unavailable, dimension_not_conformed, resources_exhausted, too_many_legs,
+    too_many_lookup_legs,
 };
 
 use super::RefusalBody;
@@ -85,6 +85,7 @@ pub(crate) fn refused(reason: &RefusalReason) -> (StatusCode, RefusalBody) {
     // cannot drift from the agent surface. The match below decides the status and the sentence only.
     let code = reason.code();
     let (status, detail) = match *reason {
+        RefusalReason::MetadataOnlyModel { ref metric } => sentences::metadata_only_model(metric),
         // 404. The name does not resolve in this snapshot, which is the plainest thing a status can
         // say. `definition_version` on an answer is what makes "in this snapshot" the honest
         // qualifier: the same name against a later bundle is a different question.
@@ -251,11 +252,7 @@ pub(crate) fn refused(reason: &RefusalReason) -> (StatusCode, RefusalBody) {
         } => (StatusCode::CONFLICT, link_type_mismatch(relationship, fact, lookup)),
         RefusalReason::FederatedAnswerNotWellFormed { .. } => (StatusCode::CONFLICT, federated_answer_not_well_formed()),
         RefusalReason::PlanTablesShareAnIdentifier { .. } => (StatusCode::CONFLICT, plan_tables_share_an_identifier()),
-        // 409. `top` names no metric to rank by once there is more than one.
-        RefusalReason::MultiMetricTopNotExecutable { ref metrics } => {
-            (StatusCode::CONFLICT, multi_metric_top_not_executable(metrics))
-        }
-        // 503, and the only refusal where retrying is a reasonable thing for a caller to do. It is
+        // 503, and with `WorkersNotReady` and `NodeLost` a refusal a caller may reasonably retry. It is
         // the variant an identity failure will use, and today it is raised by a name comparison -
         // the plan's data system against the adapter this process opened - so today's cause is a
         // deployment wired wrong rather than one that is briefly unwell. The status is still the
@@ -377,18 +374,39 @@ pub(crate) fn refused(reason: &RefusalReason) -> (StatusCode, RefusalBody) {
                  ask a metric whose measure reads one model, or report it to a person"
             ),
         ),
-        // 409 with the calendar's refusal: a plan shape this metric's models cannot take.
-        RefusalReason::CrossModelRatioSpansSources { ref metric, ref model } => {
-            (StatusCode::CONFLICT, spans_sources(metric, model))
-        }
         // 422, not 409: the question is understood and a different grouping answers it - the
         // file's own rule for a status is what the caller should do, and that is to regroup.
         RefusalReason::CrossModelRatioWithoutSharedDimension { ref metric, ref model } => {
             (StatusCode::UNPROCESSABLE_ENTITY, without_shared_dimension(metric, model))
         }
-        // 409, the status `CrossModelRatioSpansSources` gets: which relationship serves a lookup leg is
-        // the catalog's to say, and a caller can only leave dimensions out.
+        // 409: which relationship serves a lookup leg is the catalog's to say, and a caller can
+        // only leave dimensions out.
         RefusalReason::CrossModelRatioLinkAmbiguous { ref metric, ref model } => (StatusCode::CONFLICT, ambiguous(metric, model)),
+        // 403: a remote leg this node will not certify or will not run at all is the same shape as
+        // `SourceRefused` - this node answered, and answered no - never reached over this surface,
+        // because `Capability::RunRemoteLeg` is removed from this surface's served tool set. Kept
+        // exhaustive anyway, so a cross-crate `RefusalReason` match cannot drift silently.
+        RefusalReason::RemoteLegNotCertified { ref source } => (
+            StatusCode::FORBIDDEN,
+            format!(
+                "this node does not certify or does not run a remote leg through `{source}`; this is \
+                 not an outage and asking the same leg again returns this same refusal"
+            ),
+        ),
+        // 503, like `SourceUnavailable`, and as worth a retry: a pool that is starting has nodes a
+        // moment later. No `Retry-After`, because nothing here knows when.
+        RefusalReason::WorkersNotReady { wanted, ready } => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "this question needed {wanted} other nodes to answer and {ready} were ready in time; asking again \
+                 shortly may succeed"
+            ),
+        ),
+        // 503 and worth a retry too: asked again, the question is planned across the nodes there then.
+        RefusalReason::NodeLost => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            String::from("a node this question was planned across could not be reached while it ran; asking again may succeed"),
+        ),
     };
     (
         status,
@@ -410,14 +428,7 @@ fn federation_not_executable() -> String {
     String::from("this deployment has no adapter that can execute one half of a question spanning two data systems")
 }
 
-fn spans_sources(metric: &sutura_domain::model::MetricName, model: &sutura_domain::model::ModelName) -> String {
-    format!(
-        "`{metric}` measures a ratio over two fact models, and `{model}` lives on another data system \
-         than the metric's own, so both facts cannot join its shared calendar; report it to a person"
-    )
-}
-
-/// Narrowable, unlike [`spans_sources`]: a different grouping answers it.
+/// Narrowable: a different grouping answers it.
 fn without_shared_dimension(metric: &sutura_domain::model::MetricName, model: &sutura_domain::model::ModelName) -> String {
     format!(
         "`{metric}` measures a ratio over two fact models, and this question does not group only by a \
@@ -481,11 +492,11 @@ pub(crate) const fn retry_after(reason: &RefusalReason) -> Option<u64> {
     match *reason {
         RefusalReason::BudgetExhausted { reset_after_seconds } => Some(reset_after_seconds),
         RefusalReason::MetricUnknown { .. }
+        | RefusalReason::MetadataOnlyModel { .. }
         | RefusalReason::TooManyMetrics { .. }
         | RefusalReason::DimensionNotConformed { .. }
         | RefusalReason::QuestionNeedsTooManyLegs { .. }
         | RefusalReason::DuplicateMetricName { .. }
-        | RefusalReason::MultiMetricTopNotExecutable { .. }
         | RefusalReason::GrainNotSupported { .. }
         | RefusalReason::DimensionNotPermitted { .. }
         | RefusalReason::DimensionNotFilterable { .. }
@@ -511,9 +522,11 @@ pub(crate) const fn retry_after(reason: &RefusalReason) -> Option<u64> {
         | RefusalReason::DeadlineExceeded { .. }
         | RefusalReason::TopOverUncertifiedRows { .. }
         | RefusalReason::CrossModelRatioWithoutSharedCalendar { .. }
-        | RefusalReason::CrossModelRatioSpansSources { .. }
         | RefusalReason::CrossModelRatioWithoutSharedDimension { .. }
-        | RefusalReason::CrossModelRatioLinkAmbiguous { .. } => None,
+        | RefusalReason::CrossModelRatioLinkAmbiguous { .. }
+        | RefusalReason::RemoteLegNotCertified { .. }
+        | RefusalReason::WorkersNotReady { .. }
+        | RefusalReason::NodeLost => None,
     }
 }
 
@@ -542,7 +555,17 @@ fn too_much_data(bound: ResultBound) -> String {
             "the answer was more data than the data system would return at once and was NOT \
              truncated to fit; the bound is the data system's own and this service is not told what \
              it is, so narrow the period or group by fewer dimensions and ask again. Retrying it \
-             unchanged returns this same refusal",
+             unchanged returns this same refusal. Ask the deployment operator to investigate the source limit",
+        ),
+        ResultBound::SourceRows { limit } => format!(
+            "a source stream exceeded its limit of {limit} rows; the answer was NOT truncated to fit. \
+             Ask the deployment operator to add partition or reader capacity, or narrow the question. \
+             This is a per-stream limit, not the final answer's row cap; this request cannot raise it"
+        ),
+        ResultBound::Materialization { limit_bytes } => format!(
+            "a source result exceeded its materialisation budget of {limit_bytes} bytes; the answer \
+             was NOT truncated to fit. Ask the deployment operator to add partition or reader capacity \
+             or adjust configurable materialisation limits, or narrow the question. This is not the rendered answer size"
         ),
         // A figure again, and this one IS this deployment's own: unlike the row cap it is not a
         // count a caller can subtract dimensions from directly, so the sentence names the ceiling
@@ -557,9 +580,13 @@ fn too_much_data(bound: ResultBound) -> String {
 /// The rest of `tests::every_reason`'s fixture list, split into its own file for `cargo xtask
 /// max-lines`'s per-file cap.
 mod link;
+#[cfg(test)]
+mod lost;
 mod payer;
 #[cfg(test)]
 mod second_half;
+#[cfg(test)]
+mod workers;
 
 #[cfg(test)]
 mod tests {

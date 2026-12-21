@@ -87,10 +87,11 @@ fn a_subject_at_a_shared_source_is_refused_before_the_driver_is_even_loaded() {
 }
 
 #[test]
-fn a_subject_at_an_impersonating_source_gets_as_far_as_the_driver() {
-    // The other arm: the assertion is authenticated through a workload-identity document, so the
-    // only thing left to fail is the LOAD. Without this cell the refusal above passes over a
-    // transport that refused every subject for any reason.
+fn a_subject_at_a_pool_no_exchange_was_composed_for_is_refused_before_the_driver_is_loaded() {
+    // **The pool's own refusal, and red until this process performs the exchange.** A transport
+    // given a pool and nothing to exchange an assertion through has no token to hand the driver,
+    // so it refuses rather than loading the driver and leaving the question to whatever the
+    // deployment's own credential could do. The exchanged arm is `super::pool_cells`'.
     let assertion = Secret::new("a.caller.assertion");
     let project = project();
     let request = JobRequest::new(
@@ -100,13 +101,11 @@ fn a_subject_at_an_impersonating_source_gets_as_far_as_the_driver() {
         JobIdentity::AsSubject { assertion: &assertion },
         JobDeadline::Boot,
     );
-    let failed = endpoint(impersonating())
+    let refused = endpoint(impersonating())
         .run(&request)
-        .expect_err("no driver lives at this path");
-    assert!(
-        matches!(failed, AdbcError::Load(_)),
-        "an impersonating leg must reach the driver rather than be refused: {failed:?}"
-    );
+        .expect_err("a pool with no exchange cannot federate a subject");
+    assert!(matches!(refused, AdbcError::Uncovered(_)), "{refused:?}");
+    assert!(!refused.to_string().contains("a.caller.assertion"), "{refused}");
 }
 
 #[test]
@@ -415,6 +414,23 @@ fn the_batch_this_transport_built_is_the_batch_the_statement_is_bound_with() {
         statement.bound,
         vec![(2, 1, vec![arrow_schema::DataType::Utf8, arrow_schema::DataType::Date32])],
         "the statement was bound with something other than this request's own values"
+    );
+}
+
+#[test]
+fn a_split_asks_for_at_most_one_stream_per_reader_of_half_the_row_bound_each() {
+    let mut statement = Recording::new();
+    super::partitions::bounded(&mut statement, core::num::NonZeroUsize::new(3).expect("three is not zero"))
+        .expect("the recording statement accepts string options");
+    assert_eq!(
+        statement.string_options,
+        [
+            (String::from("bigquery.query.partitions.max_streams"), String::from("3")),
+            (
+                String::from("bigquery.query.partitions.target_rows_per_stream"),
+                String::from("500000")
+            ),
+        ]
     );
 }
 

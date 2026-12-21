@@ -151,8 +151,8 @@ where
 /// `crates/sutura-domain/src/catalog/authored.rs` no longer trimming its input, and
 /// `frontmatter::split` in `crates/sutura-catalog-local/src/frontmatter.rs` handing the whole
 /// document to the body. Naming them here is the point - a sentence citing a measurement a reader
-/// cannot replay from the file that makes it is the shape `.agents/skills/sutura/gates` records
-/// twice. That name now belongs to
+/// cannot replay from the file that makes it is the shape
+/// `.agents/skills/sutura/gates/ci-hooks-and-test-claims.md` records twice. That name now belongs to
 /// [`reformatting_a_document_does_not_move_the_digest`], off the axis, which writes the same
 /// definitions twice with different layout and puts both through the parser; the other direction is
 /// [`changing_what_a_definition_means_moves_the_digest`] and `dropping_prose_moves_the_digest`
@@ -192,7 +192,7 @@ where
                 insta::assert_yaml_snapshot!(format!("{name}__plan"), plan);
             }
             // The golden corpus is one source and one metric at a time, so no question in it federates.
-            Compiled::Federated { .. } | Compiled::DrillAcross { .. } => {
+            Compiled::Federated { .. } | Compiled::DrillAcross { .. } | Compiled::Stacked { .. } => {
                 panic!("the question corpus spans one data system; no question federates")
             }
         });

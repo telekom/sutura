@@ -7,13 +7,21 @@
 //!
 //! # The mechanism
 //!
-//! An impersonating source hands the driver a WORKLOAD-IDENTITY CREDENTIAL DOCUMENT naming a
-//! loopback source for the asking subject's own assertion - [`super::subject`] builds it and carries
-//! the whole argument, including why a loopback URL rather than a file or an executable, and what the
-//! open port's exposure actually is. The document names no second hop: the federated token Google's
-//! token service returns IS the subject's own pool principal, and `BigQuery`'s grants on that
-//! principal decide what it reads. A Google-login source hands the driver the subject's own access
-//! token instead, which the identity provider stored when the subject signed in to Google.
+//! An impersonating source exchanges the asking subject's own assertion at Google's token service
+//! through the injected [`PoolExchange`] - in this process, before the driver is loaded - and hands
+//! the driver the access token that comes back. No second hop is asked for: that token IS the
+//! subject's own pool principal, and `BigQuery`'s grants on that principal decide what it reads. A
+//! Google-login source hands the driver the subject's own access token too, the one the identity
+//! provider stored when the subject signed in to Google, and starts the job with `jobs.query`, so
+//! that token needs only `bigquery.readonly` ([`caller_google_token_options`]). A failed exchange is
+//! a refusal before any connection exists (`docs/adr/20261102095553-bigquery-pool-exchange-in-process.md`).
+//!
+//! **The driver never refreshes an access token**, so a question that runs past the token's
+//! lifetime fails mid-query rather than renewing.
+//!
+//! A split leg exchanges twice ([`split`]): its job runs on a token asked for [`PoolScope::Query`],
+//! and only a second one, asked for [`PoolScope::ReadOnly`], is forwarded. A partition read hands
+//! the driver that forwarded token alone ([`forwarded`]), at a pool source only.
 //!
 //! # No second hop
 //!
@@ -34,35 +42,19 @@
 //! puts the value into a request, and a check belongs where the risk is. See
 //! [`WorkloadPool::parse`] for the accepted sets and what they exclude.
 
+use std::time::SystemTime;
+
 use adbc_core::options::{OptionDatabase, OptionValue};
-use sutura_domain::identity::{PrincipalName, Secret};
+use sutura_domain::identity::{PoolExchange, PoolScope, PrincipalName, Secret, SourceToken};
 
 use crate::transport::JobIdentity;
 
 use super::AdbcError;
-use super::subject::{SubjectSource, WorkloadPool};
+use super::subject::WorkloadPool;
 
-/// The driver option naming which authentication shape the database uses.
-///
-/// Pinned `go/v1.14.1`'s `OptionAuthType`. `json_credential_string` is the arm whose value is a
-/// credential DOCUMENT rather than a path, which is what lets a per-request document exist at all.
+/// The driver option naming which authentication shape the database uses: pinned `go/v1.14.1`'s
+/// `OptionAuthType`.
 const AUTH_TYPE: &str = "bigquery.auth_type";
-
-/// The value of [`AUTH_TYPE`] that takes a credential document inline.
-const AUTH_TYPE_JSON_STRING: &str = "json_credential_string";
-
-/// The driver option naming which KIND of credential document the value is.
-///
-/// Pinned `go/v1.14.1`'s `OptionAuthCredentialsType`; its `SetOption` accepts
-/// `option.ExternalAccount` by name, and `go/connection.go` passes both straight to
-/// `option.WithAuthCredentialsJSON`.
-const AUTH_CREDENTIALS_TYPE: &str = "bigquery.auth.credentials_type";
-
-/// The value of [`AUTH_CREDENTIALS_TYPE`] that means a workload-identity document.
-const EXTERNAL_ACCOUNT: &str = "external_account";
-
-/// The driver option carrying the credential document itself.
-const AUTH_CREDENTIALS: &str = "bigquery.auth.credentials";
 
 /// The value of [`AUTH_TYPE`] that takes a bare access token, which the driver never refreshes.
 ///
@@ -95,7 +87,7 @@ const QUERY_THROUGH_JOBS_QUERY: &str = "bigquery.query.through_jobs_query";
 ///
 /// Named because `Result<Vec<(OptionDatabase, OptionValue)>, AdbcError>` is over this workspace's
 /// `type_complexity` threshold - the same reason `crate::Mapped` exists.
-type DatabaseOptions = Vec<(OptionDatabase, OptionValue)>;
+pub(super) type DatabaseOptions = Vec<(OptionDatabase, OptionValue)>;
 
 /// Whether this source impersonates at all, and how when it does.
 ///
@@ -107,11 +99,15 @@ type DatabaseOptions = Vec<(OptionDatabase, OptionValue)>;
 pub enum Impersonation {
     /// This source does not impersonate: every job runs as the identity the driver authenticates as.
     Disabled,
-    /// This source impersonates, by federating the asking subject's assertion against this pool.
+    /// This source impersonates, by exchanging the asking subject's assertion at this pool for the
+    /// subject's own access token.
     ThroughPool(WorkloadPool),
     /// This source impersonates with the access token the identity provider stored for the asking
-    /// subject's own Google login: the subject's credential is that token itself.
+    /// subject's own Google login: the subject's credential is that token itself. Its job starts
+    /// with `jobs.query`, so the token may hold `bigquery.readonly` and no more.
     GoogleLogin,
+    /// Direct tokeninfo admission; use the caller token with the read-only jobs.query route.
+    CallerGoogleToken,
     /// This source runs the asking subject's verified address through domain-wide delegation: the
     /// deployment's own credential signs as this account, which acts as the address. The
     /// deployment vouches for the subject here.
@@ -155,64 +151,60 @@ impl DelegatingAccount {
     }
 }
 
-/// Everything a job's identity puts on the database, and the loopback source it has to outlive.
-///
-/// **The source is returned rather than dropped here, and that is the lifetime bug this shape
-/// prevents.** `externalaccount`'s token provider is wrapped in a CACHED provider, so the driver
-/// fetches the subject token lazily - after `connect` has returned - and may fetch again if the
-/// credential expires mid-query. A function that bound the listener and let it fall out of scope
-/// would compile, pass every boot-shaped test, and fail on the first real question.
+/// Everything a job's identity puts on the database.
 pub(super) struct JobAuthentication {
     /// What the database is opened with.
     pub(super) options: DatabaseOptions,
-    /// Held for exactly as long as the job runs. `None` for every leg that authenticates as the
-    /// process: the shared posture and the boot path.
-    pub(super) source: Option<SubjectSource>,
 }
 
-/// The database options and loopback source one job's identity becomes.
+/// The database options one job's identity becomes.
 ///
-/// **Empty options and no source for [`JobIdentity::Transport`]**, which is the shared posture and
-/// the boot path: the driver authenticates as the process. An impersonating source reaching that arm
-/// is correct rather than a miss - `verify_anchor` and a fixture load carry no caller, and
-/// `crate`'s `verify_anchor` documentation already says an executed anchor here reproduces for the
-/// identity this deployment holds.
+/// **Empty options for [`JobIdentity::Transport`]**, which is the shared posture and the boot path:
+/// the driver authenticates as the process. An impersonating source reaching that arm is correct
+/// rather than a miss - `verify_anchor` and a fixture load carry no caller, and `crate`'s
+/// `verify_anchor` documentation already says an executed anchor here reproduces for the identity
+/// this deployment holds.
 ///
 /// # Errors
 ///
-/// [`AdbcError::Uncovered`] for a subject at a source that declares no pool: there is nothing to
-/// federate the assertion against, and opening the connection anyway would run the question as the
-/// deployment. [`AdbcError::SubjectSource`] or
-/// [`AdbcError::NoRandomness`] where the loopback source cannot be opened safely - all refusals,
-/// never a weaker source.
-pub(super) fn authenticate(identity: JobIdentity<'_>, impersonation: &Impersonation) -> Result<JobAuthentication, AdbcError> {
-    match (identity, impersonation) {
-        (JobIdentity::Transport, _) => Ok(JobAuthentication {
-            options: Vec::new(),
-            source: None,
-        }),
-        (JobIdentity::AsSubject { assertion }, Impersonation::GoogleLogin) => Ok(JobAuthentication {
-            options: access_token_options(assertion),
-            source: None,
-        }),
-        (JobIdentity::AsAddress { address }, Impersonation::DomainDelegation(account)) => Ok(JobAuthentication {
-            options: delegation_options(account, address),
-            source: None,
-        }),
+/// [`AdbcError::Uncovered`] for a subject at a source that declares no pool, or at a pool no
+/// exchange was composed for: there is nothing to federate the assertion through, and opening the
+/// connection anyway would run the question as the deployment. [`AdbcError::PoolExchange`] where
+/// Google's token service issued no usable token - all refusals, never a weaker credential.
+pub(super) fn authenticate(
+    identity: JobIdentity<'_>,
+    impersonation: &Impersonation,
+    exchange: Option<&dyn PoolExchange>,
+) -> Result<JobAuthentication, AdbcError> {
+    let options = match (identity, impersonation) {
+        (JobIdentity::Transport, _) => Vec::new(),
+        (JobIdentity::AsSubject { assertion }, Impersonation::GoogleLogin | Impersonation::CallerGoogleToken) => {
+            caller_google_token_options(assertion)
+        }
+        (JobIdentity::AsAddress { address }, Impersonation::DomainDelegation(account)) => delegation_options(account, address),
         // A subject's own credential at a delegating source, or an address anywhere else: in-crate
         // misuse insurance, for the reason the arm below gives.
         (JobIdentity::AsSubject { .. }, Impersonation::DomainDelegation(_))
-        | (JobIdentity::AsAddress { .. }, Impersonation::Disabled | Impersonation::ThroughPool(_) | Impersonation::GoogleLogin) => {
-            Err(AdbcError::Uncovered(
+        | (
+            JobIdentity::AsAddress { .. },
+            Impersonation::Disabled
+            | Impersonation::ThroughPool(_)
+            | Impersonation::GoogleLogin
+            | Impersonation::CallerGoogleToken,
+        ) => {
+            return Err(AdbcError::Uncovered(
                 "run a subject by a mechanism this source does not declare",
-            ))
+            ));
         }
         (JobIdentity::AsSubject { assertion }, Impersonation::ThroughPool(pool)) => {
-            let source = SubjectSource::bind(assertion)?;
-            Ok(JobAuthentication {
-                options: credential_options(&source, pool),
-                source: Some(source),
-            })
+            let exchange = exchange.ok_or(AdbcError::Uncovered(
+                "federate a subject at a pool no token exchange was composed for",
+            ))?;
+            let token = exchange
+                .exchange(assertion, pool, PoolScope::Query)
+                .map_err(|cause| AdbcError::PoolExchange { cause })?
+                .into_token();
+            access_token_options(&token)
         }
         // **A subject at a source that declares no pool: IN-CRATE misuse insurance, and no caller
         // outside this crate can reach it.** The sentence here claimed `JobTransport` being public
@@ -224,46 +216,98 @@ pub(super) fn authenticate(identity: JobIdentity<'_>, impersonation: &Impersonat
         // panic in a library: there is no pool to exchange the assertion against, and a connection
         // opened here would answer the question as this deployment.
         (JobIdentity::AsSubject { .. }, Impersonation::Disabled) => {
-            Err(AdbcError::Uncovered("federate a subject at a source that declares no pool"))
+            return Err(AdbcError::Uncovered("federate a subject at a source that declares no pool"));
         }
+    };
+    Ok(JobAuthentication { options })
+}
+
+/// The database options one partition read becomes: the forwarded `token` and nothing else.
+///
+/// Only a source that federates at a pool reads one, because only such a source splits: at a
+/// shared, Google-login or delegating source a caller's forwarded token would read as a principal
+/// that source's posture does not declare.
+///
+/// # Errors
+///
+/// [`AdbcError::Uncovered`] at a source that federates at no pool.
+pub(super) fn forwarded(token: &Secret, impersonation: &Impersonation) -> Result<JobAuthentication, AdbcError> {
+    match *impersonation {
+        Impersonation::ThroughPool(_) => Ok(JobAuthentication {
+            options: access_token_options(token),
+        }),
+        Impersonation::Disabled
+        | Impersonation::GoogleLogin
+        | Impersonation::CallerGoogleToken
+        | Impersonation::DomainDelegation(_) => Err(AdbcError::Uncovered(
+            "read a forwarded token at a source that federates at no pool",
+        )),
     }
 }
 
-/// The three options that hand the driver one request's workload-identity document.
+/// What a split leg's job runs on, and the token forwarded to the nodes that read its streams.
+pub(super) struct Split {
+    /// The job's database options: the first exchange's token, asked for [`PoolScope::Query`], so
+    /// the job can still be cancelled.
+    pub(super) options: DatabaseOptions,
+    /// The second exchange's token, asked for [`PoolScope::ReadOnly`]: the only one that leaves,
+    /// with the fingerprint of the assertion it was exchanged from.
+    pub(super) forwarded: SourceToken,
+    /// `ends`, or the forwarded token's expiry where that is earlier.
+    pub(super) until: SystemTime,
+}
+
+/// Both exchanges a split leg makes, before any connection exists, and when what it forwards ends.
 ///
-/// Split out so the pair *which options* and *what the document says* are readable apart, and so
-/// the document's own construction stays in [`SubjectSource::document`] where the secret lives.
+/// **Two tokens for one subject, both live until Google's own expiry.** The forwarded one is asked
+/// for [`PoolScope::ReadOnly`], which still runs read queries, and nothing here shortens its
+/// lifetime. `until` is what a grant ends by, and what bounds the planning node's own read of a
+/// one-stream split.
 ///
-/// **The one place the document is exposed as text**, because a driver option IS text: `OptionValue`
-/// is the C ABI's shape and there is no secret-carrying variant of it. What that costs is stated at
-/// the exposure rather than here.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a driver option is a plain string across the C ABI, so the credential document has to               be exposed exactly once - here, at the boundary, into a value that is built and               consumed inside `connect` and never logged. `SubjectSource::document` keeps it a               `Secret` up to this line so no other reader can print it, and               `the_credential_document_is_redacted_under_debug` is the cell on that"
-)]
-fn credential_options(source: &SubjectSource, pool: &WorkloadPool) -> DatabaseOptions {
-    vec![
-        (
-            OptionDatabase::Other(AUTH_TYPE.into()),
-            OptionValue::String(String::from(AUTH_TYPE_JSON_STRING)),
-        ),
-        (
-            OptionDatabase::Other(AUTH_CREDENTIALS_TYPE.into()),
-            OptionValue::String(String::from(EXTERNAL_ACCOUNT)),
-        ),
-        (
-            OptionDatabase::Other(AUTH_CREDENTIALS.into()),
-            OptionValue::String(String::from(source.document(pool).expose_secret())),
-        ),
-    ]
+/// # Errors
+///
+/// [`AdbcError::Uncovered`] for anything but a subject at a pool source with an exchange composed,
+/// decided before either exchange. [`AdbcError::PoolExchange`] where either exchange failed, so a
+/// split never forwards the job's own token instead.
+pub(super) fn split(
+    identity: JobIdentity<'_>,
+    impersonation: &Impersonation,
+    exchange: Option<&dyn PoolExchange>,
+    ends: SystemTime,
+) -> Result<Split, AdbcError> {
+    let (JobIdentity::AsSubject { assertion }, Impersonation::ThroughPool(pool)) = (identity, impersonation) else {
+        return Err(AdbcError::Uncovered("split a leg that federates no subject at a pool"));
+    };
+    let exchange = exchange.ok_or(AdbcError::Uncovered(
+        "federate a subject at a pool no token exchange was composed for",
+    ))?;
+    let exchanged = |scope| {
+        exchange
+            .exchange(assertion, pool, scope)
+            .map_err(|cause| AdbcError::PoolExchange { cause })
+    };
+    let query = exchanged(PoolScope::Query)?;
+    let forwarded = SourceToken::exchanged(assertion, pool, exchanged(PoolScope::ReadOnly)?);
+    let until = forwarded.not_after().min(ends);
+    Ok(Split {
+        options: access_token_options(&query.into_token()),
+        forwarded,
+        until,
+    })
 }
 
 /// The two options that hand the driver one subject's access token: the token and the auth type
 /// that selects it, only ever together - the driver reads the token under no other auth type.
+///
+/// **No `jobs.query` path**: a pool's token carries the API client's full scope, so its job starts
+/// with `jobs.insert` and stays cancellable. A caller's own Google token takes
+/// [`caller_google_token_options`].
 #[expect(
     clippy::disallowed_methods,
-    reason = "a driver option is a plain string across the C ABI, so the token is exposed here \
-              once, into a value built and consumed inside `connect` and never logged"
+    reason = "a driver option is a plain string across the C ABI, so a token is exposed here once \
+              per database, never logged: a job's in `authenticate` for `connect`, a split job's \
+              full-scope one in `split` through `Split` to `connect_as`, and a forwarded one in \
+              `forwarded` for `read_partition`"
 )]
 fn access_token_options(token: &Secret) -> DatabaseOptions {
     vec![
@@ -276,6 +320,24 @@ fn access_token_options(token: &Secret) -> DatabaseOptions {
             OptionValue::String(String::from(token.expose_secret())),
         ),
     ]
+}
+
+/// The options that run one job on a caller's own Google access token: [`access_token_options`]
+/// and the `jobs.query` path, the one call a `bigquery.readonly` token can start a job with. Every
+/// mode that hands the driver the caller's Google token takes this set and not the bare token.
+///
+/// **The limits are cancellation and the job's id.** Google refuses `jobs.cancel` with the
+/// read-only scope, so a job this transport stops waiting for at the caller's deadline runs on to
+/// its end or to `jobTimeoutMs`: `maximumBytesBilled` still caps its bytes, nothing caps its slot
+/// time. And `jobs.query` takes no client-chosen job id, so even a token that holds the full scope
+/// cannot cancel a job cut off before `jobs.query` answered.
+fn caller_google_token_options(token: &Secret) -> DatabaseOptions {
+    let mut options = access_token_options(token);
+    options.push((
+        OptionDatabase::Other(QUERY_THROUGH_JOBS_QUERY.into()),
+        OptionValue::String(String::from("true")),
+    ));
+    options
 }
 
 /// The four options that run one job as `address` through domain-wide delegation, only ever
@@ -298,26 +360,25 @@ fn delegation_options(account: &DelegatingAccount, address: &PrincipalName) -> D
     .collect()
 }
 
-/// A compile-time guard that `JobAuthentication` does not implement `Debug`.
+/// A compile-time guard that neither `JobAuthentication` nor `Split` implements `Debug`.
 ///
 /// `JobAuthentication.options` is `DatabaseOptions` - `Vec<(OptionDatabase, OptionValue)>` from
-/// `adbc_core` - and `credential_options` is the one place the credential document is exposed as
-/// text, into an `OptionValue::String`. `adbc_core`'s `OptionValue` derives `Debug`, so a
-/// `#[derive(Debug)]` on `JobAuthentication` would print the whole document: the loopback nonce
-/// and the header secret. That is the same leak
-/// [`super::subject`]'s `no_debug` guard exists for, one layer up - `SubjectSource` holds the bare
-/// values and this type carries them through the foreign `Debug`.
+/// `adbc_core` - and `access_token_options` is the one place an access token is exposed as text,
+/// into an `OptionValue::String`. `adbc_core`'s `OptionValue` derives `Debug`, so a
+/// `#[derive(Debug)]` on `JobAuthentication` would print the subject's token. `Split.options` is
+/// the same type, holding a split job's full-scope token.
 ///
-/// `JobAuthentication` is `pub(super)`, so like `SubjectSource` a `compile_fail` doctest cannot name
-/// it - this guard is the mechanism that replaces review for a type no external crate can reach. It
-/// uses the same negative-impl ambiguity trick: one blanket impl for all `T`, one for `T: Debug`,
-/// so adding any `Debug` impl makes `<JobAuthentication as AmbiguousIfImpl<_>>::some_item` ambiguous
-/// (E0283) and the crate does not build.
+/// Both are `pub(super)`, so a `compile_fail` doctest cannot name them - this guard is the
+/// mechanism that replaces review for a type no external crate can reach. It uses the same
+/// negative-impl ambiguity trick: one blanket impl for all `T`, one for `T: Debug`, so adding any
+/// `Debug` impl to either makes its `<_ as AmbiguousIfImpl<_>>::some_item` ambiguous (E0283) and
+/// the crate does not build - measured for `Split` by deriving `Debug` on it, which failed the
+/// check with E0283 at its line.
 ///
 /// **Limit:** this forbids `Debug` and nothing else. The `options` field is a foreign `Vec` whose
-/// `Debug` already prints the document text; nothing here stops a `tracing`/`format!` call that
-/// reaches `options` directly, or a hand-written `Display` on `JobAuthentication`. Those are held by
-/// review, not by this guard.
+/// `Debug` already prints the token; nothing here stops a `tracing`/`format!` call that reaches
+/// `options` directly, or a hand-written `Display` on either type. Those are held by review, not by
+/// this guard.
 mod no_debug {
     trait AmbiguousIfImpl<A> {
         fn some_item() {}
@@ -325,9 +386,11 @@ mod no_debug {
     impl<T: ?Sized> AmbiguousIfImpl<()> for T {}
     impl<T: ?Sized + core::fmt::Debug> AmbiguousIfImpl<u8> for T {}
 
-    // Compiles only while JobAuthentication does NOT implement Debug.
+    // Compiles only while neither implements Debug. `Split.options` holds the split job's
+    // full-scope token as text, as `JobAuthentication.options` holds a job's.
     const _: fn() = || {
         let _ = <super::JobAuthentication as AmbiguousIfImpl<_>>::some_item;
+        let _ = <super::Split as AmbiguousIfImpl<_>>::some_item;
     };
 }
 
@@ -336,13 +399,15 @@ mod tests {
     use sutura_domain::identity::{PrincipalName, Secret};
 
     use super::{
-        AUTH_ACCESS_TOKEN, AUTH_CREDENTIALS, AUTH_CREDENTIALS_TYPE, AUTH_TYPE, AUTH_TYPE_ACCESS_TOKEN, DelegatingAccount,
-        IMPERSONATE_SCOPES, IMPERSONATE_SUBJECT, IMPERSONATE_TARGET, Impersonation, QUERY_THROUGH_JOBS_QUERY,
-        UnusableDelegatingAccount, authenticate,
+        AUTH_ACCESS_TOKEN, AUTH_TYPE, AUTH_TYPE_ACCESS_TOKEN, DelegatingAccount, IMPERSONATE_SCOPES, IMPERSONATE_SUBJECT,
+        IMPERSONATE_TARGET, Impersonation, QUERY_THROUGH_JOBS_QUERY, UnusableDelegatingAccount, authenticate,
     };
     use crate::adbc::AdbcError;
     use crate::adbc::subject::WorkloadPool;
     use crate::transport::JobIdentity;
+
+    /// The deleted credential-document option, named so no access-token leg can bring it back.
+    const AUTH_CREDENTIALS: &str = "bigquery.auth.credentials";
 
     fn impersonating() -> Impersonation {
         Impersonation::ThroughPool(
@@ -353,7 +418,7 @@ mod tests {
 
     /// The option keys one identity puts on the database, as text.
     fn keys(identity: JobIdentity<'_>, impersonation: &Impersonation) -> Vec<String> {
-        authenticate(identity, impersonation)
+        authenticate(identity, impersonation, None)
             .expect("this pair is one this transport authenticates")
             .options
             .into_iter()
@@ -372,35 +437,19 @@ mod tests {
         assert_eq!(keys(JobIdentity::Transport, &impersonating()), Vec::<String>::new());
     }
 
-    #[test]
-    fn a_subject_at_an_impersonating_source_is_authenticated_by_its_own_assertion() {
-        // The other arm of the XOR: three options that hand the driver a workload-identity
-        // document, so Google's own token service verifies the caller's assertion. What the
-        // document SAYS is `subject`'s own suite; what this holds is that these three keys and no
-        // others are what an impersonating leg puts on the database.
-        let assertion = Secret::new("a.caller.assertion");
-        let sent = keys(JobIdentity::AsSubject { assertion: &assertion }, &impersonating());
-        for key in [AUTH_TYPE, AUTH_CREDENTIALS_TYPE, AUTH_CREDENTIALS] {
-            assert!(sent.iter().any(|sent| sent.contains(key)), "{key} is not sent: {sent:?}");
-        }
-        assert_eq!(sent.len(), 3, "{sent:?}");
-        // And no impersonation option, which is the deleted mechanism: `target_principal` would run
-        // the question as a declared account on the deployment's own connection.
-        assert!(
-            !sent.iter().any(|sent| sent.contains("impersonate")),
-            "the deployment-vouches-for-a-subject path came back: {sent:?}"
-        );
-    }
-
     /// The options a Google-login leg puts on the database, as key and text value.
     fn google_login_options(token: &str) -> Vec<(String, String)> {
         let token = Secret::new(token);
-        authenticate(JobIdentity::AsSubject { assertion: &token }, &Impersonation::GoogleLogin)
-            .expect("a subject at a Google-login source is authenticated")
-            .options
-            .into_iter()
-            .map(|(key, value)| (format!("{key:?}"), format!("{value:?}")))
-            .collect()
+        authenticate(
+            JobIdentity::AsSubject { assertion: &token },
+            &Impersonation::GoogleLogin,
+            None,
+        )
+        .expect("a subject at a Google-login source is authenticated")
+        .options
+        .into_iter()
+        .map(|(key, value)| (format!("{key:?}"), format!("{value:?}")))
+        .collect()
     }
 
     #[test]
@@ -439,7 +488,25 @@ mod tests {
             1,
             "{sent:?}"
         );
-        assert_eq!(sent.len(), 2, "{sent:?}");
+    }
+
+    #[test]
+    fn a_google_login_job_names_the_auth_type_the_token_and_the_jobs_query_path() {
+        let sent = google_login_options("ya29.caller-google-token");
+        for (key, value) in [
+            (AUTH_TYPE, AUTH_TYPE_ACCESS_TOKEN),
+            (AUTH_ACCESS_TOKEN, "ya29.caller-google-token"),
+            (QUERY_THROUGH_JOBS_QUERY, "true"),
+        ] {
+            assert!(
+                sent.iter()
+                    .any(|(k, v)| k.contains(&format!("\"{key}\"")) && v.contains(&format!("\"{value}\""))),
+                "{key} = {value} is not sent: {sent:?}"
+            );
+        }
+        // No scope and no impersonation: the token is the caller's, and its scope is the identity
+        // provider's Google client's.
+        assert_eq!(sent.len(), 3, "{sent:?}");
     }
 
     #[test]
@@ -451,9 +518,13 @@ mod tests {
         // shared source one layer up) and reachable through `JobTransport`, which is public, so it
         // is a refusal and not an `unreachable!`.
         let assertion = Secret::new("a.caller.assertion");
-        let refused = authenticate(JobIdentity::AsSubject { assertion: &assertion }, &Impersonation::Disabled)
-            .map(|_| ())
-            .expect_err("a source that declares no pool cannot federate a subject");
+        let refused = authenticate(
+            JobIdentity::AsSubject { assertion: &assertion },
+            &Impersonation::Disabled,
+            None,
+        )
+        .map(|_| ())
+        .expect_err("a source that declares no pool cannot federate a subject");
         assert!(matches!(refused, AdbcError::Uncovered(_)), "{refused:?}");
         assert!(!refused.to_string().contains("a.caller.assertion"), "{refused}");
     }
@@ -464,16 +535,16 @@ mod tests {
         // the three arms of `JobIdentity`, the pairs are six and every one is decided above: shared
         // and the boot path run as the deployment whatever the source declared, a subject federates,
         // a subject with no pool refuses, and an address refuses at both.
-        // What no pair produces is *a subject's question answered as the deployment* - there is no
-        // option list that is both non-empty and free of the credential document, and no arm that
-        // returns an empty list for a subject.
+        // What no pair produces is *a subject's question answered as the deployment*: a subject
+        // with no pool, or at a pool no exchange was composed for, is refused rather than handed an
+        // empty option list. The federated arm's two options are `super::super::pool_cells`'.
         let assertion = Secret::new("a.caller.assertion");
-        let federated = keys(JobIdentity::AsSubject { assertion: &assertion }, &impersonating());
-        assert!(!federated.is_empty(), "a subject's leg authenticated as nobody");
-        assert!(
-            authenticate(JobIdentity::AsSubject { assertion: &assertion }, &Impersonation::Disabled).is_err(),
-            "a subject's leg fell back to the deployment's identity"
-        );
+        for impersonation in [Impersonation::Disabled, impersonating()] {
+            let refused = authenticate(JobIdentity::AsSubject { assertion: &assertion }, &impersonation, None)
+                .map(|_| ())
+                .expect_err("a subject's leg fell back to the deployment's identity");
+            assert!(matches!(refused, AdbcError::Uncovered(_)), "{impersonation:?}: {refused:?}");
+        }
         // A principal switch is `JobIdentity::AsAddress`, and only a `DomainDelegation` source runs
         // one: `an_address_runs_only_at_a_delegating_source_and_only_an_address_runs_there`.
     }
@@ -487,7 +558,7 @@ mod tests {
     #[test]
     fn a_domain_delegation_job_names_the_account_the_scope_and_the_address() {
         let address = PrincipalName::parse("Analyst.A@example.com").expect("a test name is a name");
-        let sent: Vec<(String, String)> = authenticate(JobIdentity::AsAddress { address: &address }, &delegating())
+        let sent: Vec<(String, String)> = authenticate(JobIdentity::AsAddress { address: &address }, &delegating(), None)
             .expect("an address at a delegating source is authenticated")
             .options
             .into_iter()
@@ -514,13 +585,13 @@ mod tests {
     fn an_address_runs_only_at_a_delegating_source_and_only_an_address_runs_there() {
         let address = PrincipalName::parse("analyst@example.com").expect("a test name is a name");
         for impersonation in [Impersonation::Disabled, impersonating(), Impersonation::GoogleLogin] {
-            let refused = authenticate(JobIdentity::AsAddress { address: &address }, &impersonation)
+            let refused = authenticate(JobIdentity::AsAddress { address: &address }, &impersonation, None)
                 .map(|_| ())
                 .expect_err("an address runs only through domain-wide delegation");
             assert!(matches!(refused, AdbcError::Uncovered(_)), "{impersonation:?}: {refused:?}");
         }
         let assertion = Secret::new("a.caller.assertion");
-        let refused = authenticate(JobIdentity::AsSubject { assertion: &assertion }, &delegating())
+        let refused = authenticate(JobIdentity::AsSubject { assertion: &assertion }, &delegating(), None)
             .map(|_| ())
             .expect_err("a delegating source runs no caller credential");
         assert!(matches!(refused, AdbcError::Uncovered(_)), "{refused:?}");
@@ -546,3 +617,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod google_token_cells;

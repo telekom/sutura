@@ -5,7 +5,8 @@
 
 use super::{
     InboundIdentity, InvalidAlgorithms, InvalidInboundValue, IssuerUrl, KeyFamily, KeySetFile, KeySetLocation, PinnedAlgorithms,
-    ProofHeader, ProofLifetime, RequiredTokenType, ResourceIdentifier, SigningAlgorithm, TokenLocation, TokenType, TransitProof,
+    ProofHeader, ProofLifetime, RequiredTokenType, ResourceIdentifier, SigningAlgorithm, TokenLocation, TokenType,
+    TransitBinding, TransitProof,
 };
 
 fn resource() -> ResourceIdentifier {
@@ -32,6 +33,7 @@ fn direct() -> InboundIdentity {
         algorithms: rs256(),
         token_type: RequiredTokenType::access_token(),
         address_claim: crate::inbound::AddressClaim::VerifiedEmail,
+        pairing: None,
     }
 }
 
@@ -40,7 +42,9 @@ fn behind_gateway() -> InboundIdentity {
         transit: TransitProof::new(
             ProofHeader::parse("x-transit-proof").expect("a test header is a header"),
             IssuerUrl::parse_transit_issuer("https://gateway.example.com").expect("a test issuer is an issuer"),
-            ResourceIdentifier::parse_transit_audience("https://sutura.example.com").expect("a test audience is one"),
+            TransitBinding::Audience(
+                ResourceIdentifier::parse_transit_audience("https://sutura.example.com").expect("a test audience is one"),
+            ),
             key_set(),
             PinnedAlgorithms::of(SigningAlgorithm::Es256),
             RequiredTokenType::Any,
@@ -331,7 +335,11 @@ fn each_mode_derives_one_requirement_and_they_differ_only_in_where_the_token_is(
     let requirement = direct.requirement();
     assert_eq!(requirement.location(), TokenLocation::AuthorizationBearer);
     assert_eq!(requirement.issuer(), &issuer());
-    assert_eq!(requirement.audience(), &resource(), "the audience IS the resource identifier");
+    assert_eq!(
+        requirement.audience().expect("direct mode always has an audience"),
+        &resource(),
+        "the audience IS the resource identifier"
+    );
     assert_eq!(requirement.algorithms().family(), KeyFamily::Rsa);
     assert_eq!(direct.mode(), "direct");
     assert!(direct.reads_the_authorization_header());
@@ -358,14 +366,28 @@ fn what_each_mode_says_at_startup_states_the_unproven_source_limit() {
     assert!(behind_gateway().who_authenticated().contains("fronting component"));
     let limit = InboundIdentity::what_it_does_not_do();
     assert!(
-        limit.contains("BigQuery can carry the caller's verified assertion"),
+        limit.contains("BigQuery can carry the caller's verified assertion to its declared pool"),
         "{limit}"
     );
     assert!(limit.contains("no served run has yet shown"), "{limit}");
     assert!(
-        limit.contains("Other sources execute under their declared shared identity"),
+        limit.contains("ClickHouse, Cube, Node, Foundry and Oracle can be declared to run a question as the caller"),
         "{limit}"
     );
+    assert!(
+        limit.contains("a source declared with a shared identity executes under that declared shared identity"),
+        "{limit}"
+    );
+    assert!(!limit.contains("account map"), "{limit}");
+    assert!(
+        limit.contains("an anonymous caller is refused rather than answered as this process"),
+        "{limit}"
+    );
+    assert!(
+        behind_gateway().who_authenticated().contains("identity assertion"),
+        "the gateway mode names the assertion it verifies"
+    );
+    assert!(!behind_gateway().who_authenticated().contains("transited"));
     // The inbound mode changes who authenticates the caller, not the source's posture.
     for mode in [direct(), behind_gateway()] {
         assert!(!mode.mode().is_empty(), "each inbound mode names an authenticator");
@@ -409,7 +431,9 @@ fn turning_the_class_check_off_is_a_word_and_never_a_silence() {
         transit: TransitProof::new(
             ProofHeader::parse("x-transit-proof").expect("a test header is a header"),
             IssuerUrl::parse_transit_issuer("https://gateway.example.com").expect("a test issuer is an issuer"),
-            ResourceIdentifier::parse_transit_audience("https://sutura.example.com").expect("a test audience is one"),
+            TransitBinding::Audience(
+                ResourceIdentifier::parse_transit_audience("https://sutura.example.com").expect("a test audience is one"),
+            ),
             key_set(),
             PinnedAlgorithms::of(SigningAlgorithm::Es256),
             RequiredTokenType::Any,

@@ -166,6 +166,22 @@ mod tests {
         }
     }
 
+    /// `foundry-check` reads the directory every other command reads: one declaring no Foundry
+    /// catalog or source is told so on standard output, and the run fails.
+    #[test]
+    #[cfg(feature = "foundry")]
+    fn foundry_check_reads_the_same_directory_and_fails_a_deployment_with_nothing_to_check() {
+        let dir = scratch("foundry-check-nothing");
+        let ran = run(Some(&config_declaring("warehouse", &dir)), &["foundry-check"]);
+        assert_eq!(ran.code, Some(1), "{}", ran.output());
+        assert_eq!(
+            ran.stdout,
+            "foundry: failed - the configuration declares no `foundry` catalog and no `foundry` source\n",
+            "{}",
+            ran.output()
+        );
+    }
+
     /// The example's own certified question, written where this suite can pass it as a path.
     fn question(into: &Path) -> PathBuf {
         let path = into.join("question.yaml");
@@ -325,9 +341,10 @@ mod tests {
         );
     }
 
-    /// A configuration directory declaring nothing but the raw tool's own switch.
+    /// A configuration directory declaring nothing but the raw tool's own switch and the alias it
+    /// lists, which an enabled tool must name.
     ///
-    /// No `sources:` at all, deliberately: `prompt` never opens a source - it loads the catalog
+    /// No `sources:` block, deliberately: `prompt` never opens a source - it loads the catalog
     /// directly from the positional directory - and `Settings::identity_refusals` requires
     /// `security.identity` only once a source is declared. So this is the smallest settings tree
     /// that can turn `tools.run_sql.enabled` on or off with nothing else for `Settings::load` to
@@ -335,8 +352,11 @@ mod tests {
     fn config_declaring_run_sql(enabled: bool, into: &Path) -> PathBuf {
         let dir = into.join("conf");
         std::fs::create_dir_all(&dir).expect("a configuration directory is creatable");
-        std::fs::write(dir.join("base.yaml"), format!("tools:\n  run_sql:\n    enabled: {enabled}\n"))
-            .expect("a settings file is writable");
+        std::fs::write(
+            dir.join("base.yaml"),
+            format!("tools:\n  run_sql:\n    enabled: {enabled}\n    sources: [\"local\"]\n"),
+        )
+        .expect("a settings file is writable");
         dir
     }
 

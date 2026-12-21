@@ -21,11 +21,11 @@
 //! **This path is reachable from a published artefact.** `DataFusion` and `Postgres` execute legs
 //! under `ImpersonationCapability::NoPlaceForASubject`, so a federation between them records the
 //! shared posture twice. Each source may still hold a different deployment identity. `BigQuery` also
-//! ships and is the one adapter that can execute a leg as the asking subject.
+//! ships and can execute a leg as the asking subject.
 //!
 //! **Two legs CAN each run as the asking subject when both sources are `bigquery`.**
-//! `sutura-exec-bigquery` declares the constant since `telekom/sutura#929` and is the one adapter
-//! declaring `PerSubjectCredential`, so `sutura serve --features bigquery` over two `bigquery`
+//! `sutura-exec-bigquery` has declared the constant since `telekom/sutura#929`, so `sutura serve`
+//! built with the `bigquery` feature (every published `sutura` binary is) over two `bigquery`
 //! sources reaches this path with two IMPERSONATING legs rather than two shared ones - and a
 //! `bigquery` leg beside a leg-executing shared-posture adapter is a CROSS-POSTURE answer,
 //! disclosed per leg rather than refused (`docs/adr/0040`). `BigQuery` then being the only impersonating adapter is why that had to
@@ -33,13 +33,15 @@
 //! The single mint below does not collapse them: `DeclaredPrincipalBroker::mint` walks the
 //! `SourceSet` and presents one credential per leg, each the asking subject's own. **The limits,
 //! beside the claim:** the published artefact links that adapter, but no federated answer has been
-//! produced against a real dataset - what is held is that each leg renders for the dialect and is
+//! produced against a real dataset as the asking subject - the one live answer, the two-fact
+//! differential in the `bigquery-conformance` CI job, runs both legs under that job's one shared CI
+//! identity. What is held for the per-subject path is that each leg renders for the dialect and is
 //! submitted with that subject's own credential and that source's configured byte ceiling.
 
 use sutura_domain::identity::{BoundToTheRequest, CredentialBroker, RequestContext, SourceSet};
 use sutura_domain::model::{MetricName, SourceName};
 use sutura_domain::pinned::{PinnedDefinitions, Provenance};
-use sutura_domain::plan::{Ceilings, ExecuteError, FederatedPlan, FederationCombiner, LegPlan};
+use sutura_domain::plan::{Ceilings, ExecuteError, FederatedPlan, FederatedRowCeiling, FederationCombiner, LegPlan};
 use sutura_domain::query::{RefusalReason, ResultBound, ToolOutcome};
 use sutura_domain::source::ExecutedAs;
 use sutura_domain::warehouse::deadline::Deadline;
@@ -206,23 +208,42 @@ where
     // **The combine.** The row cap applies to the ANSWER and not to a leg - a leg carries none - and
     // a leg's refusal wins over a combine failure; see [`settled`].
     let runner = LegsAtTheirSources::<W, B, C>::new(charged, warehouses, (&credentials, &labels), deadline);
-    let assembled = match settled::<W, B, C>(combiner, &credentials, combiner.execute(cut, &runner, working_set_bytes)) {
+    let executed = combiner.execute(cut, &runner, working_set_bytes, deadline);
+    let mut assembled = match settled::<W, B, C>(
+        combiner,
+        &credentials,
+        executed,
+        deadline,
+        ceilings.federated(),
+        governed::split_source(plan),
+    ) {
         Ok(batches) => batches,
         Err(done) => return *done,
     };
-    // The presentation edge for a two-source answer, and the only decode on this path: the legs
-    // stayed Arrow all the way into the combine, so one call turns the ANSWER into the rows the
-    // bounds below count and a caller reads.
-    let answer = assembled.to_rows().map_err(|cause| ServiceError::Unreadable { cause })?;
     // A `top` still needs ranking HERE, after the combine - `github.com/telekom/sutura#777`'s
     // case 2. `FederatedPlan::combine` sorts its own output ascending by key cell UNCONDITIONALLY
     // (its own contract for a question with no `top`), which un-ranks a joined answer, so the rank
-    // is taken once, above the combine.
+    // is taken once, above the combine - on the Arrow answer, before the decode, so a decimal
+    // measure ranks by its number and not by its text.
     if let Some(top) = plan.top() {
-        return ranked_answer::<W, B, C>(plan, &answer, ceilings, top, &credentials, pinned, schema_digest, executed_as);
+        return ranked_answer::<W, B, C>(
+            plan,
+            assembled,
+            ceilings,
+            top,
+            &credentials,
+            pinned,
+            schema_digest,
+            executed_as,
+        );
     }
+    // The presentation edge for a two-source answer, and the only decode on this path: the legs
+    // stayed Arrow all the way into the combine, so one call turns the ANSWER into the rows the
+    // bounds below count and a caller reads.
+    let executions = assembled.take_executions();
+    let answer = assembled.to_rows().map_err(|cause| ServiceError::Unreadable { cause })?;
     bounded_answer::<W, B, C>(
-        answer,
+        (answer, executions),
         ceilings,
         &credentials,
         (pinned, schema_digest),
@@ -316,15 +337,36 @@ where
 
 /// What a combine produced, or the answer a failure of it is.
 ///
-/// A leg's refusal wins over a combine failure. The two governance outcomes are taken off the
-/// combiner's error FIRST, in the order the mono path asks its own adapter: the ceiling, then a
-/// deterministic refusal about what the legs returned, then this workspace's own defect.
-fn settled<W, B, C>(combiner: &C, credentials: &BoundToTheRequest, executed: Ran<W, B, C>) -> Settled<W, B, C>
+/// A leg's refusal wins over a combine failure, a combine that ran out of `deadline` is
+/// [`crate::deadline_exceeded`] naming its budget, and any other combine failure is a refusal whenever
+/// [`governed::refusal_split`] reads one off it under `ceiling`, naming `split` for a leg a reading
+/// node did not certify.
+///
+/// **The limit:** a ranked question another node refused over `ceiling` is answered
+/// `ResultTooLarge`, where [`ranked_answer`] counting the same rows here reads the `top` ceiling
+/// first and may answer `TopOverUncertifiedRows`.
+fn settled<W, B, C>(
+    combiner: &C,
+    credentials: &BoundToTheRequest,
+    executed: Ran<W, B, C>,
+    deadline: Deadline,
+    ceiling: FederatedRowCeiling,
+    split: Option<&SourceName>,
+) -> Settled<W, B, C>
 where
     W: Warehouse,
     B: CredentialBroker,
     C: FederationCombiner,
 {
+    tracing::info!(
+        phase = match &executed {
+            Ok(_) => "answer",
+            Err(ExecuteError::Leg(_)) => "leg",
+            Err(ExecuteError::Miswired(_)) => "miswired",
+            Err(ExecuteError::Combine(_)) => "combine",
+        },
+        "federated execution reached the result boundary"
+    );
     let cause = match executed {
         Ok(batches) => return Ok(batches),
         Err(ExecuteError::Leg(error)) => return Err(Box::new(error.answered_under(credentials))),
@@ -335,31 +377,24 @@ where
         }
         Err(ExecuteError::Combine(cause)) => cause,
     };
-    if let Some(ceiling_bytes) = combiner.working_set_exhausted(&cause) {
+    if combiner.deadline_exceeded(&cause) {
         return Err(Box::new(Ok(Answered::refused(
             credentials,
-            RefusalReason::ResourcesExhausted { ceiling_bytes },
+            crate::deadline_exceeded(deadline),
         ))));
     }
-    // D19 + A4: a deterministic combine failure - the same plan against the same legs fails
-    // again - is a governance refusal and not a data-system outage, so a caller is never
-    // told to retry one. `None` is this workspace's own wiring, which stays an internal
-    // `ServiceError` because no caller caused it and none can fix it.
-    Err(Box::new(combiner.answer_not_well_formed(&cause).map_or_else(
-        || Err(ServiceError::Combine { cause }),
-        |federated| {
-            Ok(Answered::refused(
-                credentials,
-                RefusalReason::FederatedAnswerNotWellFormed { federated },
-            ))
-        },
-    )))
+    Err(Box::new(
+        governed::refusal_split(combiner, &cause, ceiling, split).map_or_else(
+            || Err(ServiceError::Combine { cause }),
+            |reason| Ok(Answered::refused(credentials, reason)),
+        ),
+    ))
 }
 
 /// A combined answer held to the federated row cap and the response bound, then certified for
 /// `metrics`.
 fn bounded_answer<'m, W, B, C>(
-    answer: RowSet,
+    (answer, executions): (RowSet, Vec<sutura_domain::warehouse::execution::Execution>),
     ceilings: Ceilings,
     credentials: &BoundToTheRequest,
     (pinned, schema_digest): (&PinnedDefinitions, &SchemaDigest),
@@ -371,12 +406,15 @@ where
     B: CredentialBroker,
     C: FederationCombiner,
 {
+    if executions.is_empty() {
+        return Err(ServiceError::MissingExecution);
+    }
     let federated_ceiling = ceilings.federated().get();
     if exceeds_row_cap(answer.rows().len(), federated_ceiling) {
         return Ok(too_many_rows(credentials, federated_ceiling));
     }
     // The same third bound the mono-source path checks, over the COMBINED result.
-    if let Some(limit_bytes) = exceeds_response_bound(&answer) {
+    if let Some(limit_bytes) = exceeds_response_bound(&answer, &executions) {
         return Ok(Answered::under(
             credentials,
             ToolOutcome::Refusal {
@@ -389,7 +427,7 @@ where
     Ok(Answered::under(
         credentials,
         ToolOutcome::Answer {
-            provenance: certified_provenance(pinned, schema_digest, executed_as, metrics)?,
+            provenance: certified_provenance(pinned, schema_digest, executed_as, metrics)?.with_executions(executions),
             rows: answer,
         },
     ))
@@ -441,7 +479,7 @@ const fn too_many_rows(credentials: &BoundToTheRequest, limit: u32) -> Answered 
 /// subset of it, so they are bounded too.
 fn ranked_answer<W, B, C>(
     plan: &FederatedPlan,
-    combined: &RowSet,
+    combined: ResultBatches,
     ceilings: Ceilings,
     top: sutura_domain::query::Top,
     credentials: &BoundToTheRequest,
@@ -455,7 +493,7 @@ where
     C: FederationCombiner,
 {
     let top_ceiling = ceilings.top().get();
-    if plan.top().is_some() && exceeds_row_cap(combined.rows().len(), top_ceiling) {
+    if plan.top().is_some() && exceeds_row_cap(combined.rows(), top_ceiling) {
         return Ok(Answered::under(
             credentials,
             ToolOutcome::Refusal {
@@ -464,13 +502,19 @@ where
         ));
     }
     let federated_ceiling = ceilings.federated().get();
-    if exceeds_row_cap(combined.rows().len(), federated_ceiling) {
+    if exceeds_row_cap(combined.rows(), federated_ceiling) {
         return Ok(too_many_rows(credentials, federated_ceiling));
     }
     let ranked = FederatedPlan::rank(combined, top).map_err(|cause| ServiceError::Miswired {
         cause: crate::FederationMiswired::RankedAnswer { cause },
     })?;
-    if let Some(limit_bytes) = exceeds_response_bound(&ranked) {
+    let mut ranked = ranked;
+    if !ranked.has_executions() {
+        return Err(ServiceError::MissingExecution);
+    }
+    let executions = ranked.take_executions();
+    let ranked = ranked.to_rows().map_err(|cause| ServiceError::Unreadable { cause })?;
+    if let Some(limit_bytes) = exceeds_response_bound(&ranked, &executions) {
         return Ok(Answered::under(
             credentials,
             ToolOutcome::Refusal {
@@ -483,7 +527,7 @@ where
     Ok(Answered::under(
         credentials,
         ToolOutcome::Answer {
-            provenance: certified_provenance(pinned, schema_digest, executed_as, [plan.metric()])?,
+            provenance: certified_provenance(pinned, schema_digest, executed_as, [plan.metric()])?.with_executions(executions),
             rows: ranked,
         },
     ))
@@ -527,6 +571,8 @@ where
 mod across;
 pub(crate) use across::answer_drill_across;
 pub(crate) use leg::{LegsAtTheirSources, preflight_and_charge};
+/// The refusal a combine failure is, when it is one.
+mod governed;
 mod leg;
 
 /// The federated answer orchestration: the two-source answer path exercised above fake leg-executing

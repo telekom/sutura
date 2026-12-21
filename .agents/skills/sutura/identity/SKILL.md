@@ -10,8 +10,8 @@ End-to-end impersonation is the point of the product: a query executes as the su
 
 | | State | What that means |
 | --- | --- | --- |
-| **Leg 1** - knowing who is asking | **Built** | A deployment declaring `security.inbound` verifies a caller's own token from a signature |
-| **Leg 2** - a source executing as them | **Observed at the BigQuery adapter; served human caller unproven** | On BigQuery every verified caller's own assertion is federated to the declared pool, and the federated token IS that subject's pool principal (`principal://.../subject/<sub>`) - no service-account impersonation hop, no subject map. BigQuery's grants on that principal, and the pool's attribute conditions, decide who reaches data. `each_subject_executes_as_its_own_principal_at_the_declared_pool` and `the_deployments_own_identity_is_neither_subjects_principal` passed on 2026-10-11 in `github.com/telekom/sutura/actions/runs/38116387739`, measured before the delegation-hop fake was added (the changed cells have no recorded run); service-account keys mint fixture assertions, so this is direct WIF access and not human sign-in. The served venue remains not built. On ClickHouse the same broker names the declared user each statement switches to (`EXECUTE AS`), and on Oracle it exchanges the asker's assertion through the declared hops, then opens that question's own session with the returned token - as its login, or, under `caller_session: end-user-context`, as the end-user security context of a session logged in as the declared user; neither has a venue row. Every other source still executes as one identity |
+| **Leg 1** - knowing who is asking | **Built** | A deployment declaring `security.inbound` verifies a caller's own token under its declared verifier policy |
+| **Leg 2** - a source executing as them | **Observed at the BigQuery adapter; served human caller unproven** | On BigQuery this process exchanges every verified caller's own assertion at Google's token service for the declared pool and hands the driver the token that comes back, which IS that subject's pool principal (`principal://.../subject/<sub>`) - no service-account impersonation hop, no subject map. BigQuery's grants on that principal, and the pool's attribute conditions, decide who reaches data. `each_subject_executes_as_its_own_principal_at_the_declared_pool`, `the_deployments_own_identity_is_neither_subjects_principal` and `an_inbound_token_presented_without_the_hop_is_refused_at_the_pool` passed on 2026-11-02 in `github.com/telekom/sutura/actions/runs/41431036477`, over the in-process exchange with a fake standing in for the delegation hop; service-account keys mint fixture assertions, so this is direct WIF access and not human sign-in. The served venue remains not built. On ClickHouse the same broker names the declared user each statement switches to (`EXECUTE AS`), and on Oracle it exchanges the asker's assertion through the declared hops, then opens that question's own session with the returned token - as its login, or, under `caller_session: end-user-context`, as the end-user security context of a session logged in as the declared user; neither has a venue row that answers yes. **Oracle is supported as `shared-service-user` only, for now**: the token paths are built and the settings accept them, but no run has shown a database executing as the asker. The end-user context path is held by fakes, and only Entra ID or OCI IAM tokens can work there. An experimental `foundry` source with `foundry_login` is presented the caller's own brokered Foundry token and sends it as the bearer - built, held by fakes, observed on no tenant. Every other source still executes as one identity |
 
 So a deployment can name the subject in every audit record, record which posture each leg ran under,
 and **still read every row as one identity.** `docs/adr/0014` and `docs/adr/0010` both warn about
@@ -23,6 +23,10 @@ allowed to read the catalog and not to ask a question - real least authority ove
 It buys nothing over the rows: both operations read the same bundle and every question runs with
 whatever access the process already had. Describing scope filtering as per-caller **data** access
 would be exactly the overstatement to avoid.
+The same holds for a `foundry_login` source's `catalog_visibility: per-caller`
+(`docs/adr/20261125083027-catalog-visibility-per-caller.md`): it hides models whose object type the
+caller's own token does not list, from the catalog and listing doors only - questions still compile
+against the whole bundle, and Foundry's refusal under that token is the data control.
 
 `docs/where-identity-is-proven.md` is one row per identity claim and the venue that can honestly
 answer it, with what each venue **cannot** answer beside it. Read it before citing a green run as
@@ -82,8 +86,8 @@ proof of impersonation.
   (`sutura_client`/`sutura_actor`/`sutura_correlation`).
   Limits: the id is unique with overwhelming probability, not by construction; a host that will
   not supply randomness refuses the request `503 no_randomness` before any job
-  (`sutura_http::correlation::resolve` and `capability::establish_asked`), the same rule the
-  federated loopback source keeps; only `Warehouse::*_billed` carries labels, so the boot path
+  (`sutura_http::correlation::resolve` and `capability::establish_asked`); only
+  `Warehouse::*_billed` carries labels, so the boot path
   and a plain `execute` (the conformance pack) send none; under `shared-service-user` the job's
   principal is the deployment, so only the `sutura_correlation` join names the user; the
   read-back from `INFORMATION_SCHEMA.JOBS` is a live cell of the `bigquery-conformance` CI job; it
@@ -91,6 +95,16 @@ proof of impersonation.
   back), under the one CI identity in `shared-service-user`, so it shows BigQuery kept the labels
   for that run and nothing about a served human caller, and it fails while `SUTURA_BQ_REGION` is
   unset.
+- **`delegated_as` names a `domain_delegation` (or `EXECUTE AS`) leg's principal, masked; it is a
+  record, not a control.** `DelegatedAs::minted` reads what the broker MINTED, through
+  `NotingBroker` in `LocalService`, so a call that then fails is recorded `failed` with it - a
+  `SurfaceFailure` used to write no record at all. Masked by `DelegatedPrincipal`'s construction, so
+  no raw address or credential material can reach the field; the full address is the job's
+  `user_email`, joined on `sutura_correlation`. Limits: it is not what the source ran as, and
+  `a_delegated_bigquery_job_is_recorded_under_the_delegated_address` is deliberately ignored until
+  owner-provided domain-wide delegation infrastructure exists, so BigQuery's recorded principal
+  remains unmeasured; masks collide; a holder of the deployment credential acts as any domain user
+  without sutura writing anything.
 - **`SourcePosture` must never reach a `RefusalReason`.** It and `AcknowledgementReason` both derive
   `Serialize`, so a posture value in a refusal publishes the operator's own acknowledgement prose to
   every caller, log and agent context. The refusal carries the LABELS off `SourcePosture::NAMES`.
@@ -118,7 +132,7 @@ proof of impersonation.
   domain port reaches ten implementors across eight crates.
 - **The caller's assertion is carried, and whether it is read depends on the broker.** `RequestContext`
   holds it as an `Option<(Secret, Expiry)>` - one field, because material with no lifetime is the
-  disagreement that matters; `DeclaredPrincipalBroker` presents it for the driver to federate (a
+  disagreement that matters; `DeclaredPrincipalBroker` presents it for the adapter to exchange at the pool (a
   subject with none at an impersonating source is refused as `credential_unavailable`), while
   `StaticCredentialBroker` never reads it. `docs/adr/0014`'s fourth amendment settles which document
   each mode retains: in `direct` the inbound token serves leg 1 only and a source declared with a
@@ -181,13 +195,15 @@ their own assertion (or the delegation exchange's result), and an anonymous requ
 `clickhouse` source is added with `switching`: its leg carries the declared user alone, as
 `Presented::SubjectPrincipal`, and no subject material leaves the process. An `oracle` source is
 added with `authenticating`: its ordered delegation exchanges the asker's assertion, and the
-database resolves the returned token to a user itself.
+database resolves the returned token to a user itself. A `foundry_login` source is added with
+`authenticating` over one `Delegation::linked` hop - `google_login`'s request, its token sent as the
+Foundry bearer; it holds no deployment token, so it boots no anchor.
 Maps by source, so one plan reading a shared source and an impersonating one is served by one
 broker. On `clickhouse` a declared per-source map keyed on the full verified
 [`SubjectKey`] says which callers this source may be asked as, and a caller absent from it is refused
 rather than widened to the deployment's identity. Oracle keeps no subject allow-list. On `bigquery` who a caller BECOMES is the
 workload-identity pool's, resolved by Google's token service from the assertion the ADBC transport
-puts in front of the driver.
+exchanges there.
 It presents the asking assertion's OWN expiry - an earlier round minted `NothingExpires`, which was
 honest while it presented a service account's name and became a check that always answers yes the
 moment it started presenting credential material.
@@ -225,7 +241,7 @@ and leg-1 gate, a loopback IdP, and a recording transport behind the real adapte
 binary reaches it only in `tests/served/delegation_adbc.rs`'s two `#[ignore]`d cells, run by the
 `e2e-datahub-adbc` CI job (locally `just e2e-datahub-adbc`), which skips the merge queue, forks and
 Dependabot. They read what the IdP was offered, what the surface answered and which Google token
-host the driver dialled through a refusing proxy - never the token it carried, so a source handed
+host the deployment dialled through a refusing proxy - never the token it carried, so a source handed
 the caller's own token instead of the exchanged one is held in-process only. A `direct`
 `workload_identity` source without one does not boot unless it writes
 `inbound_token_at_pool: accepted` (`NotFitToServe::InboundTokenAtPoolUnacknowledged`,
@@ -244,25 +260,28 @@ A broker that could not be **reached** is not a refusal: that is `SurfaceFailure
 
 ## Wired in serve, and what it is still not
 
-- The BigQuery adapter builds a **workload-identity credential document** per request and hands it
-  to the driver: an `external_account` whose `credential_source` is a loopback `url` serving the
-  asking subject's OWN verified assertion - or, for a source declaring `workload_identity.delegation`,
-  the token the operator's identity provider exchanged it for - nonce-bound, for as long as one
-  request holds it (`crates/sutura-exec-bigquery/src/adbc/subject.rs`). No served build exchanges
-  with the pool itself - Google's token service federates that token against the pool the source
-  declares. Which of
+- The BigQuery adapter **exchanges at the pool itself**, per request, before the driver loads
+  (`docs/adr/20261102095553-bigquery-pool-exchange-in-process.md`): the asking subject's OWN verified
+  assertion - or, for a source declaring `workload_identity.delegation`, the token the operator's
+  identity provider exchanged it for - goes to Google's token service through the `PoolExchange`
+  port, and the driver is handed only the access token that comes back
+  (`crates/sutura-exec-bigquery/src/adbc/pool_cells.rs`). Google's token service verifies the
+  assertion; this process checks the answer's shape and never decodes the token. **Limits:** the
+  driver never refreshes that token, so a job outliving its `expires_in` fails mid-query; a
+  `ThroughPool` transport built without an exchanger refuses every subject as uncovered, and no type
+  forbids building it that way. Which of
   [`JobIdentity`]'s arms a leg carries is decided once, above, from what the broker presented, and a
   transport that cannot serve the arm it is handed refuses.
-- **The credential document names no `service_account_impersonation_url`**, so the chain is one
-  link: STS federates the assertion and the token it returns is the pool principal itself. No
+- **The exchange asks for no second hop**, so the chain is one link: STS federates the assertion
+  and the token it returns is the pool principal itself. No
   `roles/iam.workloadIdentityUser` or `roles/iam.serviceAccountTokenCreator` is involved; the
   grants that matter are BigQuery roles and row access policies whose member is
   `principal://.../subject/<sub>`. **Limit:** nothing here sees a live IAM policy, so a caller with
   no grant fails at BigQuery on their FIRST QUESTION (`source_refused`), never at boot - a REST
   `403` access denial reads as `Unauthorized` in the pinned driver's `go/util.go`, held by its
   `TestErrToAdbcErrMapsRestForbidden` in the driver build's check phase on runnable targets.
-  The observed adapter run
-  below shows Google accepting fixture federation; it does not show a served human caller.
+  The adapter run below showed Google accepting the in-process exchange of fixture assertions;
+  it does not show a served human caller.
 - **`sutura serve` attaches `DeclaredPrincipalBroker`** (`crates/sutura-cli/src/serve/broker.rs`) to
   a served `bigquery` source with a declared `workload_identity`, so an impersonating source is no
   longer refused by name - it is opened. The `sutura` command (`mcp`/`query`) still refuses by name,
@@ -284,12 +303,10 @@ A broker that could not be **reached** is not a refusal: that is `SurfaceFailure
 **What leg 2 rests on:** two cells in
 `crates/sutura-exec-bigquery/tests/declared_principal.rs`,
 `each_subject_executes_as_its_own_principal_at_the_declared_pool` and
-`the_deployments_own_identity_is_neither_subjects_principal`, passed in the observed 2026-10-11 run
-`github.com/telekom/sutura/actions/runs/38116387739`, at `321e65661`. That run measured them before
-the first was rewritten to go through the delegation-hop fake and before
-`an_inbound_token_presented_without_the_hop_is_refused_at_the_pool` was added; neither change has a
-recorded run.
-`docs/where-identity-is-proven.md` records the adapter venue as `yes` and its limits: fixture
+`the_deployments_own_identity_is_neither_subjects_principal`, passed with
+`an_inbound_token_presented_without_the_hop_is_refused_at_the_pool` on 2026-11-02 in
+`github.com/telekom/sutura/actions/runs/41431036477`, at `95adb5fcb`, over the in-process exchange and
+the delegation-hop fake. `docs/where-identity-is-proven.md` records that run and its limits: fixture
 assertions minted from service-account keys, no served human caller, and no row read by the
 standing cells. Its supplementary Google API probe observed disjoint row filters and a refusal
 for an ungranted pool principal; that probe is not automated coverage.
@@ -308,3 +325,16 @@ anonymous request is refused at the broker, never run as the deployment.
 (`md`/`nix`/`yml`/`yaml`/`toml`/`sh`) and `.rs` doc comments (`///`, `//!`) only - **a `//` or
 `/* */` comment or a string literal in Rust is not read** - and it matches literal wordings, so a
 paraphrase escapes.
+
+
+## Direct Google tokens
+
+`google_tokeninfo` validates opaque tokens at a bounded Google endpoint; it does not verify a JWT
+signature locally. `caller_google_token` admits only those verifiers and forwards the request's
+own token, with a written acknowledgement and startup warning. This explicitly departs from MCP's
+token-passthrough rule. Positive digest-only cache entries live until expiry, so revocation during
+that lifetime is unobserved. Outbound trust and optional client identity are fixed at startup.
+The fixed read-only scope map grants catalog, metric and raw SQL reads, keeps operator
+and source gates, and never grants remote legs. The served Google-account and real-client venues
+remain unmeasured. See
+`docs/sign-in-with-google-directly.md` and the caller-modes record's seventh amendment.

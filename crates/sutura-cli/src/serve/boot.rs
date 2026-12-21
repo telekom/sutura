@@ -102,9 +102,7 @@ use super::flatten;
 ///
 /// **Two limits.** What a pre-flight establishes is that a table EXISTS: not that the model's columns
 /// are on it, and not that a question's identity may read it - an anchor is what covers both, for the
-/// metrics that have one. And it reads the bundle loaded FIRST, so a model added to the catalog
-/// directory between this root's two loads is caught on a `files` deployment by
-/// [`sutura_app::preflight::refuse_unattached`] and is not caught here.
+/// metrics that have one. The bundle it reads is the one the service serves: the catalogs are read once.
 ///
 /// The decision itself is `sutura_app::preflight::ask` and the refuse-or-carry-on split is
 /// `sutura_app::preflight::Verdict::boot_policy`; what this function is, is the words and the sink.
@@ -242,6 +240,19 @@ pub(crate) fn refuse_unverifiable_anchors(
         }
     }
     Ok(())
+}
+
+pub(crate) fn warn_missing_datahub_audience(settings: &sutura_config::Settings) {
+    if matches!(
+        settings.security().identity(),
+        Some(sutura_config::security::DeploymentIdentity::SubjectPerRequest)
+    ) && settings
+        .catalogs()
+        .each()
+        .any(|catalog| catalog.kind() == sutura_config::CatalogKind::Datahub && catalog.audience().is_none())
+    {
+        tracing::warn!("a DataHub catalog has no audience; caller-scoped views will show no models");
+    }
 }
 
 /// The pre-flight's own tests.

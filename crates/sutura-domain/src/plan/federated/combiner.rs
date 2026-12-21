@@ -33,12 +33,23 @@
 //! against the plan's count of legs. **The limit:** two lookup results swapped with each other
 //! carry one tag, and so do the fact and the second fact ([`LegSide::Fact`]), so [`Legs::assign`]
 //! sees neither swap. The order of results within one side is held by
-//! [`FederationCombiner::execute`], which orders its results as [`FederatedPlan::legs`] does, and by
-//! nothing for a caller that builds [`Legs`] itself.
+//! [`FederationCombiner::execute`], which builds [`Legs`] from the plan's own legs, each beside the
+//! result read for it, and by nothing for a caller that builds [`Legs`] through [`Legs::assign`].
 
+use core::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use crate::model::SourceName;
 use crate::plan::federated::{FederatedAnswerRefusal, FederatedPlan, LegSide, LookupLeg};
 use crate::plan::leg::LegPlan;
+use crate::plan::split::{Granted, PartitionReader};
 use crate::warehouse::ResultBatches;
+use crate::warehouse::deadline::Deadline;
+
+mod statement;
+pub use statement::{
+    MetadataOnlyTable, PolicyRead, StatementAnswer, StatementLegs, StatementQuestion, StatementStopped, StatementTable,
+};
 
 /// One leg's result, tagged with the side the [`LegPlan`] it was executed from named.
 ///
@@ -59,6 +70,10 @@ impl LegResult {
             side: Self::side_of(plan),
             batches,
         }
+    }
+
+    pub(crate) fn take_executions(&mut self) -> Vec<crate::warehouse::execution::Execution> {
+        self.batches.take_executions()
     }
 
     const fn side_of(plan: &LegPlan) -> LegSide {
@@ -88,7 +103,8 @@ impl LegResult {
 /// A two-fact plan (`telekom/sutura#780`) carries an optional second fact leg: a result from a
 /// second fact model, joined above on the link and the time bucket. The combiner reads it through
 /// [`Self::second_fact`] and routes each `Carried` leaf to the fact leg its model names. Each lookup
-/// result arrives beside its [`LookupLeg`], which names the leg it joins onto.
+/// result arrives beside its [`LookupLeg`], which names the leg it joins onto, as a [`LookupRead`]
+/// ([`LegRunner::lookup`]).
 ///
 /// Borrowed rather than owned, because a combiner reads the batches and the caller still holds them
 /// for the refusal it may have to build - and because Arrow batches are reference-counted buffers,
@@ -97,7 +113,71 @@ impl LegResult {
 pub struct Legs<'a> {
     fact: &'a ResultBatches,
     second_fact: Option<&'a ResultBatches>,
-    lookups: Vec<(&'a LookupLeg, &'a ResultBatches)>,
+    lookups: Vec<(&'a LookupLeg, LookupRead<'a>)>,
+}
+
+/// A lookup leg's result as the combine reads it.
+#[derive(Debug, Clone, Copy)]
+pub enum LookupRead<'a> {
+    /// Rows read here: one result for a leg read whole, one per partition for a leg its source split.
+    Rows(&'a [ResultBatches]),
+    /// Partitions granted to the nodes that read the leg's source, none of them read here.
+    Granted(&'a Granted<'a>),
+}
+
+impl LookupRead<'_> {
+    /// No partition stands for the leg. Never a grant, whose partitions are
+    /// [`NonEmpty`](crate::nonempty::NonEmpty).
+    const fn is_empty(self) -> bool {
+        match self {
+            Self::Rows(parts) => parts.is_empty(),
+            Self::Granted(_) => false,
+        }
+    }
+}
+
+/// What [`LegRunner::lookup`] answers for one lookup leg.
+#[derive(Debug)]
+pub enum Looked<'r> {
+    /// Rows read here: one result for a leg read whole, one per partition for a leg its source split.
+    Rows(Vec<ResultBatches>),
+    /// Partitions granted to the nodes that read the leg's source.
+    Granted(Granted<'r>),
+}
+
+/// Whether the combine may cast a lookup leg's link before it joins it, which it does only to rows
+/// this node holds - so [`LegRunner::lookup`] grants no leg whose link the plan declares a
+/// comparison for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkCast {
+    /// No comparison is declared for this leg's link: it joins as its source reads it.
+    Undeclared,
+    /// The plan's declared comparison names this leg's link, cast when its kind differs.
+    Declared,
+}
+
+impl LinkCast {
+    /// The lookup leg at `position` of `plan`: only the first one's link carries the declaration.
+    ///
+    /// **The limit:** read off the declaration, before any leg is read, so a declared comparison the
+    /// leg's own kind already meets is [`Self::Declared`] too, and that leg is read here.
+    #[must_use]
+    pub const fn of(plan: &FederatedPlan, position: usize) -> Self {
+        if position == 0 && plan.link_comparison().is_some() {
+            Self::Declared
+        } else {
+            Self::Undeclared
+        }
+    }
+}
+
+impl Looked<'_> {
+    fn read(&self) -> LookupRead<'_> {
+        match self {
+            Self::Rows(parts) => LookupRead::Rows(parts),
+            Self::Granted(granted) => LookupRead::Granted(granted),
+        }
+    }
 }
 
 impl<'a> Legs<'a> {
@@ -140,7 +220,11 @@ impl<'a> Legs<'a> {
                 .lookups()
                 .legs()
                 .iter()
-                .zip(lookups.iter().map(LegResult::batches))
+                .zip(
+                    lookups
+                        .iter()
+                        .map(|result| LookupRead::Rows(core::slice::from_ref(result.batches()))),
+                )
                 .collect(),
         })
     }
@@ -162,16 +246,17 @@ impl<'a> Legs<'a> {
     /// Each lookup leg beside its result, in plan order.
     #[inline]
     #[must_use]
-    pub fn lookups(&self) -> &[(&'a LookupLeg, &'a ResultBatches)] {
+    pub fn lookups(&self) -> &[(&'a LookupLeg, LookupRead<'a>)] {
         &self.lookups
     }
 }
 
 /// Leg results that do not stand for the plan's legs, so there is nothing to combine.
 ///
-/// Unreachable through [`FederationCombiner::execute`], which builds one [`LegResult`] per
-/// [`FederatedPlan::legs`] entry. Typed anyway rather than assumed away: a silent choice would
-/// combine a leg with the wrong rows, or read a missing leg as a leg with no match.
+/// Unreachable through [`FederationCombiner::execute`], which builds [`Legs`] from the plan's own
+/// legs rather than through [`Legs::assign`], but for [`Self::NoPartition`]. Typed anyway rather than
+/// assumed away: a silent choice would combine a leg with the wrong rows, or read a missing leg as a
+/// leg with no match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LegsMiswired {
     /// The plan runs `legs` legs and `results` results arrived.
@@ -180,6 +265,9 @@ pub enum LegsMiswired {
     /// A result stands where the plan runs a leg of the other side.
     #[error("a {found:?} leg's result stands where the plan runs a {expected:?} leg")]
     WrongSide { expected: LegSide, found: LegSide },
+    /// A lookup leg's source split it into no partitions, so no result stands for it.
+    #[error("a lookup leg's source split it into no partitions")]
+    NoPartition,
 }
 
 /// The legs a federated plan runs at their sources, and the plan the combine runs above them.
@@ -214,6 +302,34 @@ pub trait LegRunner {
     ///
     /// [`Self::Error`].
     fn run(&self, leg: &LegPlan) -> Result<ResultBatches, Self::Error>;
+
+    /// A lookup leg's partitions as its source split them, or the leg read whole as the one partition.
+    ///
+    /// Defaults to [`Self::run`]: a runner whose sources split nothing reads every leg whole. Asked of
+    /// lookup legs only - a split fact leg needs a re-group stage above its partitions, and none
+    /// exists - so a fact leg is read whole whatever its source could do. A leg that failed before
+    /// any partition was read is a reader whose one item is that error; a reader with no item at all
+    /// is [`LegsMiswired::NoPartition`], never a leg with no rows.
+    ///
+    /// **[`FederationCombiner::execute`] owns the reader** and drops it on the lookup leg's own thread
+    /// once the last partition is read or the first fails, whose error is the leg's - before the
+    /// combine starts. A source holding a transaction open across its partitions releases it there.
+    /// The partitions are read one after another, in process.
+    fn split(&self, leg: &LegPlan) -> PartitionReader<'_, Self::Error> {
+        Box::new(core::iter::once(self.run(leg)))
+    }
+
+    /// A lookup leg's result: [`Self::split`]'s partitions read here, or partitions granted to the
+    /// nodes that read its source - never for a leg whose `link` is [`LinkCast::Declared`].
+    ///
+    /// Defaults to [`Self::split`], read to its end.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::Error`], the first partition's that failed.
+    fn lookup(&self, leg: &LegPlan, _link: LinkCast) -> Result<Looked<'_>, Self::Error> {
+        self.split(leg).collect::<Result<Vec<_>, _>>().map(Looked::Rows)
+    }
 }
 
 /// Why [`FederationCombiner::execute`] or `DrillAcrossCombiner::execute_across` gave no answer.
@@ -225,8 +341,79 @@ pub enum ExecuteError<L, C> {
     Leg(L),
     /// The leg results did not stand for the plan's legs: this workspace's own defect.
     Miswired(LegsMiswired),
-    /// The combine failed, which [`FederationCombiner`]'s two predicates classify.
+    /// The combine failed, which [`FederationCombiner`]'s nine predicates classify.
     Combine(C),
+}
+
+/// Other nodes a combine wanted beside this one, and how many of them were ready when the wait ended.
+///
+/// Counts, never addresses: a refusal built from it crosses to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkersShort {
+    wanted: usize,
+    ready: usize,
+}
+
+impl WorkersShort {
+    /// `ready` of the `wanted` other nodes.
+    #[must_use]
+    pub const fn new(wanted: usize, ready: usize) -> Self {
+        Self { wanted, ready }
+    }
+
+    /// The other nodes the combine wanted.
+    #[inline]
+    #[must_use]
+    pub const fn wanted(&self) -> usize {
+        self.wanted
+    }
+
+    /// The other nodes that were ready when the wait ended.
+    #[inline]
+    #[must_use]
+    pub const fn ready(&self) -> usize {
+        self.ready
+    }
+}
+
+/// The other nodes this node's questions that go across hold or wait for, summed over them.
+///
+/// The demand `docs/adr/20261030193029-operator-sizes-the-worker-pool.md` sizes the worker pool from:
+/// a serving node exports it on `/metrics`, and a scrape reads it without making the service work.
+/// A clone shares the count.
+#[derive(Debug, Clone, Default)]
+pub struct WorkerSlotsWanted(Arc<AtomicU64>);
+
+impl WorkerSlotsWanted {
+    /// `slots` more wanted until the returned hold is dropped.
+    pub fn hold(&self, slots: usize) -> SlotsHeld<'_> {
+        let slots = u64::try_from(slots).unwrap_or(u64::MAX);
+        self.0.fetch_add(slots, Ordering::Relaxed);
+        SlotsHeld { wanted: self, slots }
+    }
+
+    /// The slots wanted now.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Slots counted in a [`WorkerSlotsWanted`] while this lives.
+///
+/// The add and the subtract are the same number, so the count returns to where it was even if a sum
+/// of holds wrapped in between.
+#[derive(Debug)]
+#[must_use = "the slots are wanted only while the hold lives"]
+pub struct SlotsHeld<'w> {
+    wanted: &'w WorkerSlotsWanted,
+    slots: u64,
+}
+
+impl Drop for SlotsHeld<'_> {
+    fn drop(&mut self) {
+        self.wanted.0.fetch_sub(self.slots, Ordering::Relaxed);
+    }
 }
 
 /// What [`FederationCombiner::execute`] and `DrillAcrossCombiner::execute_across` return, named so
@@ -241,20 +428,33 @@ pub type Executed<R, C> = Result<ResultBatches, ExecuteError<<R as LegRunner>::E
 /// An adapter never calls another adapter and this does not change that: the combine is called from
 /// the application, above every adapter, exactly where `FederatedPlan::combine` was called from.
 ///
-/// # Every method but the cut's two is required, and that is the mechanism
+/// # Every method but the cut's two, the demand and the defaulted predicates is required, and that is the mechanism
 ///
 /// [`Warehouse`](crate::warehouse::Warehouse) defaults its four classifying predicates, because an
 /// adapter with no memory pool has an honest `None` to give. A combiner does not: there is one
 /// implementation, the working-set ceiling is the whole of what bounds it, and an implementor that
 /// inherited `None` would turn a ceiling an operator configured into the `503` a dead data system
-/// produces - with nothing in a diff to see. So [`Self::working_set_exhausted`] and
-/// [`Self::answer_not_well_formed`] have no default body: a second implementor has to write both
-/// arms where a reviewer reads them.
+/// produces - with nothing in a diff to see. So [`Self::working_set_exhausted`],
+/// [`Self::answer_not_well_formed`], [`Self::workers_not_ready`] and [`Self::node_lost`] have no
+/// default body: a second implementor has to write every arm where a reviewer reads them.
 ///
-/// # What the domain may ask about an implementor's error, and why it is two predicates
+/// [`Self::worker_slots_wanted`] defaults to `None`, which is honest for a combiner that never goes
+/// across. **The limit:** one that does go across and inherits it exports no demand, and the
+/// operator sizes the worker pool to its floor - nothing but review sees that.
+///
+/// [`Self::rows_over_ceiling`] defaults to `false` for the same reason: only a combiner that goes
+/// across is relayed another node's refusal. **The limit:** one that does go across and inherits it
+/// answers a stage another node refused over the federated row ceiling as the `503` a dead data
+/// system produces - nothing but review sees that either. [`Self::leg_not_certified`] and
+/// [`Self::partition_did_not_fit`] default to `false` and [`Self::no_reading_node`] to `None` for the
+/// same reason, and with the same limit. [`Self::deadline_exceeded`] defaults to `false`:
+/// **the limit:** a combiner that waits and inherits it answers a spent deadline as an internal
+/// failure rather than a deadline refusal - nothing but review sees that.
+///
+/// # What the domain may ask about an implementor's error, and why it is nine predicates
 ///
 /// `Self::Error` is the implementor's own type, so nothing above this port can tell *the pool would
-/// not grow* from *the plan would not build*. The two questions split the same way the query path's
+/// not grow* from *the plan would not build*. The questions split the same way the query path's
 /// already do:
 ///
 /// * [`Self::working_set_exhausted`] is the governance bound -
@@ -264,8 +464,35 @@ pub type Executed<R, C> = Result<ResultBatches, ExecuteError<<R as LegRunner>::E
 ///   [`RefusalReason::FederatedAnswerNotWellFormed`](crate::query::RefusalReason::FederatedAnswerNotWellFormed).
 ///   The same plan against the same rows refuses again, which is what makes it a refusal rather
 ///   than a retryable failure.
+/// * [`Self::workers_not_ready`] is the other nodes a combine wanted not being there in time -
+///   [`RefusalReason::WorkersNotReady`](crate::query::RefusalReason::WorkersNotReady), one of the
+///   two a caller may retry.
+/// * [`Self::node_lost`] is a node the combine was planned onto not being reachable once it ran -
+///   [`RefusalReason::NodeLost`](crate::query::RefusalReason::NodeLost), the other a caller may
+///   retry.
+/// * [`Self::rows_over_ceiling`] is a node the combine was planned onto refusing a stage for rows past
+///   the federated row ceiling -
+///   [`RefusalReason::ResultTooLarge`](crate::query::RefusalReason::ResultTooLarge), naming the
+///   ceiling of the node that answers the caller. A `bool`, so a number another node sent cannot
+///   reach the caller through it.
+/// * [`Self::leg_not_certified`] is a reading node the combine was planned onto refusing to certify a
+///   leg it was asked to read -
+///   [`RefusalReason::RemoteLegNotCertified`](crate::query::RefusalReason::RemoteLegNotCertified),
+///   naming the source the node that answers the caller split the leg of. A `bool`, so a name another
+///   node sent cannot reach the caller through it.
+/// * [`Self::partition_did_not_fit`] is a reading node the combine was planned onto reading a granted
+///   partition past the bound it reads one stream under -
+///   [`RefusalReason::ResultTooLarge`](crate::query::RefusalReason::ResultTooLarge) with
+///   [`ResultBound::Volume`](crate::query::ResultBound::Volume), as a leg read whole on this node is.
+/// * [`Self::no_reading_node`] is a granted lookup leg whose source no node the combine can reach
+///   reads - [`RefusalReason::SourceUnavailable`](crate::query::RefusalReason::SourceUnavailable),
+///   naming that source.
 ///
-/// Both are predicates rather than conversions, for the reason
+/// * [`Self::deadline_exceeded`] is the caller's deadline passing during the combine -
+///   [`RefusalReason::DeadlineExceeded`](crate::query::RefusalReason::DeadlineExceeded), as a leg
+///   that ran out of time is.
+///
+/// All nine are predicates rather than conversions, for the reason
 /// [`Warehouse::working_set_exhausted`](crate::warehouse::Warehouse::working_set_exhausted) gives:
 /// an implementor that could return a [`RefusalReason`](crate::query::RefusalReason) could mint any
 /// of them from a failure of its own. Everything else leaves as the implementor's typed error and
@@ -294,10 +521,23 @@ pub trait FederationCombiner {
     /// answer** - the bound is the reason a two-source question is executable at all, so a combiner
     /// that quietly ignored it would be an overstated control rather than a missing one.
     ///
+    /// `deadline` is the served question's own, the one every leg already ran under. An implementor
+    /// that waits on a node or a task bounds the wait by what is left of it, and answers a deadline
+    /// that is spent - before it starts or by the time a failure is seen - as
+    /// [`Self::deadline_exceeded`], never as a cap of its own that could outlive the request. **The
+    /// limit:** a combine on one node is bounded by memory and not by time, and nothing here
+    /// interrupts a native read already running.
+    ///
     /// # Errors
     ///
-    /// [`Self::Error`], which the two predicates above classify.
-    fn combine(&self, plan: &FederatedPlan, legs: Legs<'_>, working_set_bytes: u64) -> Result<ResultBatches, Self::Error>;
+    /// [`Self::Error`], which the nine predicates below classify.
+    fn combine(
+        &self,
+        plan: &FederatedPlan,
+        legs: Legs<'_>,
+        working_set_bytes: u64,
+        deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error>;
 
     /// Was this failure the working-set ceiling refusing a reservation, and what was the ceiling?
     ///
@@ -314,6 +554,63 @@ pub trait FederationCombiner {
     /// header.
     fn answer_not_well_formed(&self, error: &Self::Error) -> Option<FederatedAnswerRefusal>;
 
+    /// Was this failure the combine waiting for other nodes and finding none ready?
+    ///
+    /// `None` is every other failure. Required rather than defaulted - see the trait's own header.
+    fn workers_not_ready(&self, error: &Self::Error) -> Option<WorkersShort>;
+
+    /// Was this failure the caller's deadline passing while the combine waited?
+    ///
+    /// `true` is answered as [`RefusalReason::DeadlineExceeded`](crate::query::RefusalReason::DeadlineExceeded)
+    /// naming the budget of the deadline `combine` was handed, which this node holds, so the
+    /// combiner has no number to carry. `false` is every other failure. Defaulted - see the trait's
+    /// own header for the limit.
+    fn deadline_exceeded(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
+    /// Was this failure a node the combine was planned onto that could not be reached?
+    ///
+    /// `false` is every other failure. Required rather than defaulted - see the trait's own header.
+    fn node_lost(&self, error: &Self::Error) -> bool;
+
+    /// Was this failure a node the combine was planned onto refusing a stage for rows past the
+    /// federated row ceiling?
+    ///
+    /// `false` is every other failure. Defaulted - see the trait's own header for the limit.
+    fn rows_over_ceiling(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
+    /// Was this failure a reading node the combine was planned onto refusing to certify a leg it was
+    /// asked to read?
+    ///
+    /// `false` is every other failure. Defaulted - see the trait's own header for the limit.
+    fn leg_not_certified(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
+    /// Was this failure a reading node the combine was planned onto reading a granted partition
+    /// past the bound it reads one stream under?
+    ///
+    /// `false` is every other failure. Defaulted - see the trait's own header for the limit.
+    fn partition_did_not_fit(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
+    /// The source of a granted lookup leg that no node the combine can reach reads, if that was the
+    /// failure.
+    ///
+    /// `None` is every other failure. Defaulted - see the trait's own header for the limit.
+    fn no_reading_node<'e>(&self, _error: &'e Self::Error) -> Option<&'e SourceName> {
+        None
+    }
+
+    /// The other nodes this combiner's questions that go across hold or wait for, if it goes across.
+    fn worker_slots_wanted(&self) -> Option<&WorkerSlotsWanted> {
+        None
+    }
+
     /// The cut of `plan`: the legs that run at their sources. Executes nothing.
     ///
     /// Provided, unlike the methods above, because today's cut is the splitter's own legs and this
@@ -325,34 +622,40 @@ pub trait FederationCombiner {
     /// Runs the cut's legs through `runner`, then [`Self::combine`]s their results.
     ///
     /// The fact leg runs on this thread while each lookup leg runs beside it on a scoped thread of
-    /// its own, and a second fact runs after all of them. Scoped, so the runner and the plan are
-    /// borrowed and nothing is cloned. If the OS refuses a thread, that lookup leg runs after the
-    /// fact leg on this thread. The fact leg's error wins over every lookup leg's, an earlier lookup
-    /// leg's over a later one's, all of them over the second fact's, and every leg's over the
-    /// combine's. A leg that did not answer ends the answer, so the combine never reads a missing
-    /// leg as a leg with no match.
+    /// its own, read whole, partition by partition, or granted ([`LegRunner::lookup`]), and a second
+    /// fact runs after all of them. Scoped, so the runner and the plan are borrowed and nothing is
+    /// cloned. If the OS refuses a thread, that lookup leg runs after the fact leg on this thread. The
+    /// fact leg's error wins over every lookup leg's, an earlier lookup leg's over a later one's, all
+    /// of them over the second fact's, and every leg's over the combine's. A leg that did not answer
+    /// ends the answer, so the combine never reads a missing leg as a leg with no match.
     ///
     /// Provided, for the reason [`Self::plan`] is.
     ///
     /// # Errors
     ///
     /// [`ExecuteError`].
-    fn execute<R>(&self, cut: Cut<'_>, runner: &R, working_set_bytes: u64) -> Executed<R, Self>
+    fn execute<R>(&self, cut: Cut<'_>, runner: &R, working_set_bytes: u64, deadline: Deadline) -> Executed<R, Self>
     where
         R: LegRunner + Sync,
         R::Error: Send,
     {
         let plan = cut.plan;
-        let lookups: Vec<&LegPlan> = plan.lookups().legs().iter().map(LookupLeg::leg).collect();
+        let lookups: Vec<(&LegPlan, LinkCast)> = plan
+            .lookups()
+            .legs()
+            .iter()
+            .enumerate()
+            .map(|(position, lookup)| (lookup.leg(), LinkCast::of(plan, position)))
+            .collect();
         let (fact, looked_up) = std::thread::scope(|scope| {
             #[expect(clippy::needless_collect, reason = "every lookup leg starts before the fact leg runs")]
             let started: Vec<_> = lookups
                 .iter()
-                .map(|&leg| {
+                .map(|&(leg, link)| {
                     std::thread::Builder::new()
                         .name(String::from("federated-lookup-leg"))
-                        .spawn_scoped(scope, move || runner.run(leg))
-                        .map_err(|_refused| leg)
+                        .spawn_scoped(scope, move || runner.lookup(leg, link))
+                        .map_err(|_refused| (leg, link))
                 })
                 .collect();
             let fact = runner.run(plan.fact());
@@ -365,26 +668,60 @@ pub trait FederationCombiner {
                         // reachable only in an unwinding test build. There is no leg outcome to return.
                         Err(panic) => std::panic::resume_unwind(panic),
                     },
-                    Err(leg) => runner.run(leg),
+                    Err((leg, link)) => runner.lookup(leg, link),
                 })
                 .collect();
             (fact, looked_up)
         });
-        let fact = LegResult::of(plan.fact(), fact.map_err(ExecuteError::Leg)?);
-        let looked_up = lookups
+        let mut fact = fact.map_err(ExecuteError::Leg)?;
+        let mut looked_up = looked_up
             .into_iter()
-            .zip(looked_up)
-            .map(|(leg, answered)| answered.map(|batches| LegResult::of(leg, batches)))
             .collect::<Result<Vec<_>, _>>()
             .map_err(ExecuteError::Leg)?;
-        let second_fact = plan
+        let lookups: Vec<_> = plan.lookups().legs().iter().zip(looked_up.iter().map(Looked::read)).collect();
+        if lookups.iter().any(|&(_, read)| read.is_empty()) {
+            return Err(ExecuteError::Miswired(LegsMiswired::NoPartition));
+        }
+        let mut second_fact = plan
             .second_fact()
-            .map(|leg| runner.run(leg).map(|batches| LegResult::of(leg, batches)))
+            .map(|leg| runner.run(leg))
             .transpose()
             .map_err(ExecuteError::Leg)?;
-        let results: Vec<LegResult> = core::iter::once(fact).chain(second_fact).chain(looked_up).collect();
-        let legs = Legs::assign(plan, &results).map_err(ExecuteError::Miswired)?;
-        self.combine(plan, legs, working_set_bytes).map_err(ExecuteError::Combine)
+        let legs = Legs {
+            fact: &fact,
+            second_fact: second_fact.as_ref(),
+            lookups,
+        };
+        let mut combined = self
+            .combine(plan, legs, working_set_bytes, deadline)
+            .map_err(ExecuteError::Combine)?;
+        let local = combined.take_executions();
+        let mut executions = fact.take_executions();
+        if let Some(second) = &mut second_fact {
+            executions.extend(second.take_executions());
+        }
+        for lookup in &mut looked_up {
+            match lookup {
+                Looked::Rows(parts) => {
+                    for part in parts {
+                        executions.extend(part.take_executions());
+                    }
+                }
+                Looked::Granted(grant) => executions.extend(grant.take_executions()),
+            }
+        }
+        executions.extend(local);
+        Ok(combined.with_executions(executions))
+    }
+
+    /// Plans the SQL tool's statement over `question`'s tables, runs each source's part through
+    /// `legs`, and joins what came back. `None` is a combiner that plans no statement, and the tool
+    /// then runs the statement as it was sent, at its one listed source.
+    fn answer_statement<L>(&self, _question: StatementQuestion<'_>, _legs: &mut L) -> StatementAnswer<L::Stop>
+    where
+        L: StatementLegs,
+    {
+        None
     }
 }
 
@@ -416,7 +753,13 @@ pub struct NothingCombined;
 impl FederationCombiner for RefusingCombiner {
     type Error = NothingCombined;
 
-    fn combine(&self, _plan: &FederatedPlan, _legs: Legs<'_>, _working_set_bytes: u64) -> Result<ResultBatches, Self::Error> {
+    fn combine(
+        &self,
+        _plan: &FederatedPlan,
+        _legs: Legs<'_>,
+        _working_set_bytes: u64,
+        _deadline: Deadline,
+    ) -> Result<ResultBatches, Self::Error> {
         Err(NothingCombined)
     }
 
@@ -433,7 +776,20 @@ impl FederationCombiner for RefusingCombiner {
     fn answer_not_well_formed(&self, _error: &Self::Error) -> Option<FederatedAnswerRefusal> {
         None
     }
+
+    /// Never short of nodes: this fake waits for none.
+    fn workers_not_ready(&self, _error: &Self::Error) -> Option<WorkersShort> {
+        None
+    }
+
+    /// Never a lost node: this fake goes across none.
+    fn node_lost(&self, _error: &Self::Error) -> bool {
+        false
+    }
 }
+
+#[cfg(test)]
+mod wanted;
 
 #[cfg(test)]
 mod tests {
@@ -464,6 +820,7 @@ mod tests {
     fn lookup_plan() -> LegPlan {
         LegPlan::Lookup {
             source: source("geo"),
+            metric: crate::pinned::stated_digest(crate::model::MetricName::parse("revenue").expect("a test metric is a metric")),
             table: table("dim_region").into(),
             keys: Vec::new(),
             bindings: PlanBindings::none(),
@@ -475,7 +832,7 @@ mod tests {
     fn fact_plan() -> LegPlan {
         LegPlan::Fact {
             source: source("facts"),
-            metric: crate::model::MetricName::parse("revenue").expect("a test metric is a metric"),
+            metric: crate::pinned::stated_digest(crate::model::MetricName::parse("revenue").expect("a test metric is a metric")),
             tables: crate::plan::StatementTables::only(TableName::parse("fct").expect("a test table is a table")),
             bucket: crate::plan::PlanBucket::new(
                 ResultLabel::bucket(),
