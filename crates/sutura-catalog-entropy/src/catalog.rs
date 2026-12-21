@@ -289,7 +289,17 @@ impl Exclusions {
             | Cause::RelationshipUnknownColumn { relationship, .. }
             | Cause::RelationshipComparisonContradicted { relationship, .. }
             | Cause::RelationshipObjectStoreModel { relationship, .. } => self.relationships.insert(relationship.clone()),
-            _ => false,
+            // Leave nothing out: a model or the byte bound, or a shared calendar, which no metric here
+            // declares. `Metric::new` raises `MetricShadowsTimeBucket`, so it reaches the compile step
+            // and never this assembly.
+            Cause::DuplicateModel { .. }
+            | Cause::UnknownPrimaryKeyColumn { .. }
+            | Cause::MetricShadowsTimeBucket { .. }
+            | Cause::DefinitionsTooLarge { .. }
+            | Cause::SharedCalendarNotReachable { .. }
+            | Cause::SharedCalendarsShareASource { .. }
+            | Cause::NoSharedCalendarOnSource { .. }
+            | Cause::SharedCalendarsDisagreeOnTimeType { .. } => false,
         }
     }
 }

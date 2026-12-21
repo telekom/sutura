@@ -93,6 +93,9 @@ and not `period` in any letter case, which is the label of the time-bucket colum
 ```json
 {
   "name": "period",
+  "expression": {
+    "dialects": [{"dialect": "OSSIE_SQL_2026", "expression": "SUM(subscriptions.mrr_cents)"}]
+  },
   "custom_extensions": [
     {
       "vendor_name": "ENTROPY_DATA",
@@ -105,17 +108,30 @@ and not `period` in any letter case, which is the label of the time-bucket colum
 The loaded metric is `period` and its answer label is `period_value`. A metric named `period` with no
 `answer_label` is skipped and counted as `ossie_metric_definition`.
 
-A label that cannot be used skips metrics and never the load:
+A label that cannot be used skips metrics. It does not refuse the load, except as the last bullet says:
 
-- A label that is not an identifier, or folds to `period`, is counted as `ossie_metric_answer_label`.
-- Two metrics under labels that fold together are both skipped, and so is a metric whose label spells
-  the name of another metric or the name of a table it reads. Each is counted as
-  `inconsistent_metric`.
+- A label that is text but not an identifier, or folds to `period`, is counted as
+  `ossie_metric_answer_label`. A value that is not text is counted as `ossie_metric_extension`.
+- A metric whose label spells the name or the label of a contract metric is skipped and the contract
+  metric stays (`ossie_metric_collision`).
+- Semantic-model metrics under labels that fold together are all skipped, and so is a metric whose
+  label spells the name of another semantic-model metric. Each is counted as `ossie_metric_collision`.
+  In the second case the labelled metric is the one skipped.
+- A metric whose label spells the name of a table it reads is found only when the definitions are
+  assembled, and is counted as `inconsistent_metric`. Each such metric spends one of the assemblies
+  that [What a bad item does, and what still refuses](#what-a-bad-item-does-and-what-still-refuses)
+  limits to 32. Past that the whole load is refused.
 
 The label is read from a semantic-model metric only. A contract metric's definition has no such field,
 and an unknown field there skips the metric (`invalid_metric`). Entropy declares no label for a
-dimension. No cell runs a labelled Entropy metric through a data system: the catalog cells check the
-loaded metric's label and the skips above.
+dimension.
+
+When catalogs are combined, precedence compares metric names only. A label that collides with a metric
+of another catalog is not resolved by precedence. The combined definitions are assembled once more, and
+a collision there refuses startup (`CompositionError::Definitions`).
+
+No cell runs a labelled Entropy metric through a data system. The catalog cells check the loaded
+metric's label and the skips above.
 
 ## Semantic concepts
 

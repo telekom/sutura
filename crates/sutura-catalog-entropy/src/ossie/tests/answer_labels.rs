@@ -59,6 +59,16 @@ fn an_unusable_answer_label_skips_its_metric_and_the_others_load() {
     );
     assert_eq!(names, ["kept"]);
     assert_eq!(skipped, Some(3));
+    let data = json!({"time": ["subscriptions.month"], "answer_label": 7});
+    let not_text = metric(
+        "a",
+        "SUM(subscriptions.mrr_cents)",
+        json!([{"vendor_name": "ENTROPY_DATA", "data": data.to_string()}]),
+    );
+    assert_eq!(
+        compiled(not_text).expect_err("a label that is not text").reason(),
+        "ossie_metric_extension"
+    );
     assert_eq!(
         compiled(labelled("a", "Period"))
             .expect_err("a label that folds to the time bucket")
@@ -71,7 +81,7 @@ fn an_unusable_answer_label_skips_its_metric_and_the_others_load() {
 fn two_metrics_under_one_label_are_both_skipped() {
     let (names, skipped) = served(
         vec![labelled("a", "shared"), labelled("b", "Shared"), good("kept")],
-        "inconsistent_metric",
+        "ossie_metric_collision",
     );
     assert_eq!(names, ["kept"]);
     assert_eq!(skipped, Some(2));
@@ -81,7 +91,7 @@ fn two_metrics_under_one_label_are_both_skipped() {
 fn a_label_spelling_another_metric_name_skips_only_the_labelled_metric() {
     let (names, skipped) = served(
         vec![labelled("a", "b"), labelled("b", "b_label"), good("kept")],
-        "inconsistent_metric",
+        "ossie_metric_collision",
     );
     assert_eq!(names, ["b", "kept"]);
     assert_eq!(skipped, Some(1));
@@ -92,4 +102,52 @@ fn a_label_spelling_the_table_the_metric_reads_skips_the_metric() {
     let (names, skipped) = served(vec![labelled("a", "subscriptions"), good("kept")], "inconsistent_metric");
     assert_eq!(names, ["kept"]);
     assert_eq!(skipped, Some(1));
+}
+
+#[test]
+fn a_label_spelling_a_contract_metric_skips_the_semantic_metric_and_keeps_the_contract_one() {
+    let contract_metric = json!([{
+        "property": "sutura_metrics",
+        "value": [{
+            "name": "recurring_revenue",
+            "definition": {
+                "model": "subscriptions",
+                "measure": {"simple": {"aggregate": "sum", "column": "mrr_cents"}},
+                "time_column": "month",
+                "grains": ["month"]
+            }
+        }]
+    }]);
+    let (catalog, server) = marketplace(
+        contract_metric,
+        Scripted::ok(&json!([model(
+            "contract-1",
+            vec![labelled("other", "recurring_revenue"), good("kept")]
+        )])),
+        0x0001_0000,
+    );
+    assert_eq!(metric_names(&catalog), ["kept", "recurring_revenue"]);
+    let status = catalog.load_status();
+    assert_eq!(status.counts().get("ossie_metric_collision"), Some(&1));
+    assert_eq!(status.counts().get("inconsistent_metric"), None);
+    drop(server.finish());
+}
+
+#[test]
+fn colliding_labels_are_skipped_before_assembly_and_spend_none() {
+    let (catalog, server) = listed(vec![model(
+        "contract-1",
+        vec![
+            labelled("x", "shared"),
+            labelled("y", "shared"),
+            labelled("z", "SHARED"),
+            labelled("a", "b"),
+            labelled("b", "b_label"),
+            good("kept"),
+        ],
+    )]);
+    let catalog = catalog.with_assemblies(1);
+    assert_eq!(metric_names(&catalog), ["b", "kept"]);
+    assert_eq!(catalog.load_status().counts().get("ossie_metric_collision"), Some(&4));
+    drop(server.finish());
 }

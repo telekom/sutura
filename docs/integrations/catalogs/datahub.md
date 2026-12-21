@@ -113,6 +113,10 @@ A metric named `period` is dropped as `invalid_metric`, or refuses the load unde
 every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
 another label for its own column.
 
+A DataHub dimension named `period` is refused by `Definitions::assemble` as `DimensionShadowsTimeBucket`.
+DataHub maps that to `DataHubError::Inconsistent` in both modes, so it refuses the load. The fix is
+tracked separately.
+
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those
 bytes, and in the leading and trailing whitespace the description rules always trim. Any other

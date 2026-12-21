@@ -164,8 +164,8 @@ struct MetricData {
     time: Vec<String>,
     grains: Option<Vec<String>>,
     /// The label an answer carries this metric under. Read as text and parsed in [`definition`], so
-    /// a refusal is [`MetricRefusal::AnswerLabel`] and not the unreadable extension it would be if
-    /// the field were an [`AnswerLabel`] here.
+    /// a text that is not a label is [`MetricRefusal::AnswerLabel`]. A value that is not text fails
+    /// the parse of this struct and is [`MetricRefusal::Extension`].
     answer_label: Option<String>,
 }
 
@@ -211,12 +211,14 @@ const DOCUMENT_SUBJECT: &str = "semantic_model";
 ///
 /// A document that does not resolve - the marketplace's own built-in model among them - is skipped and
 /// counted, and so is one that is malformed. A metric that does not compile is counted and left out. A
-/// metric whose name a contract metric already holds (`claimed`) or that two documents both define is
-/// skipped, so the contract's metric wins and an Ossie name can never replace another. Both
-/// comparisons ignore ASCII case, because the definitions check refuses names that differ only in
-/// case; a name the final consistency check refused (`excluded`) is skipped too. Only the metric
-/// entity budget refuses: `limit` bounds the metrics compiled as well as the metrics kept, so a flood
-/// of colliding names cannot grow the working set.
+/// metric whose name or answer label a contract metric already holds (`claimed`), or that two
+/// documents both define, is skipped, so the contract's metric wins and an Ossie name can never
+/// replace another. So is a metric whose answer label folds to another Ossie metric's label or name.
+/// Every comparison ignores ASCII case, because the definitions check refuses names that differ only
+/// in case; a name the final consistency check refused (`excluded`) is skipped too. A label that
+/// spells a table is left to that check. Only the metric entity budget refuses: `limit` bounds the
+/// metrics compiled as well as the metrics kept, so a flood of colliding names or labels cannot grow
+/// the working set or spend assemblies.
 pub(crate) fn metrics(
     documents: &[Value],
     executables: &Executables,
@@ -276,21 +278,23 @@ pub(crate) fn metrics(
             }
         }
     }
-    let fold = |name: &MetricName| name.as_str().to_ascii_lowercase();
-    let folded_claims: BTreeSet<String> = claimed.iter().map(fold).collect();
-    let mut seen = BTreeSet::new();
-    let repeated: BTreeSet<String> = compiled
-        .iter()
-        .map(|metric| fold(metric.name()))
-        .filter(|name| !seen.insert(name.clone()))
-        .collect();
+    let folded_claims: BTreeSet<String> = claimed.iter().map(|name| name.as_str().to_ascii_lowercase()).collect();
+    let names: BTreeSet<String> = compiled.iter().map(folded_name).collect();
+    let repeated_names = repeated(&compiled, folded_name);
+    let repeated_labels = repeated(&compiled, folded_label);
     let mut kept = Vec::with_capacity(compiled.len());
     for metric in compiled {
-        let name = metric.name().as_str().to_owned();
+        let (name, label) = (folded_name(&metric), folded_label(&metric));
+        let shown = metric.name().as_str().to_owned();
         if excluded.contains(metric.name()) {
-            report.skip(SkipReason::InconsistentMetric, DOCUMENT_SUBJECT, Some(&name));
-        } else if folded_claims.contains(&fold(metric.name())) || repeated.contains(&fold(metric.name())) {
-            report.skip(SkipReason::OssieMetricCollision, DOCUMENT_SUBJECT, Some(&name));
+            report.skip(SkipReason::InconsistentMetric, DOCUMENT_SUBJECT, Some(&shown));
+        } else if folded_claims.contains(&name)
+            || folded_claims.contains(&label)
+            || repeated_names.contains(&name)
+            || repeated_labels.contains(&label)
+            || (label != name && names.contains(&label))
+        {
+            report.skip(SkipReason::OssieMetricCollision, DOCUMENT_SUBJECT, Some(&shown));
         } else if kept.len() >= limit {
             return Err(CatalogError::OssieMetricBudget);
         } else {
@@ -298,6 +302,24 @@ pub(crate) fn metrics(
         }
     }
     Ok(kept)
+}
+
+fn folded_name(metric: &Metric) -> String {
+    metric.name().as_str().to_ascii_lowercase()
+}
+
+fn folded_label(metric: &Metric) -> String {
+    metric.answer_label().to_ascii_lowercase()
+}
+
+/// The folded keys that more than one metric holds.
+fn repeated(metrics: &[Metric], key: fn(&Metric) -> String) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    metrics
+        .iter()
+        .map(key)
+        .filter(|folded| !seen.insert(folded.clone()))
+        .collect()
 }
 
 /// The definition document `metric_document::decode` reads, in the field order it is snapshotted in.
