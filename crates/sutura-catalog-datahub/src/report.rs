@@ -48,6 +48,11 @@ pub enum SkipReason {
     InvalidRelationship,
     #[error("metric is not usable")]
     InvalidMetric,
+    /// The consistency check refused the catalog over this metric's name, label or one of its
+    /// dimensions, which a metric on its own cannot see. The element names the dimension or label
+    /// where the refusal names one, and `metric` where it names only the metric.
+    #[error("metric collides with another name or label in the catalog")]
+    InconsistentMetric,
     #[error("dimension {dimension} is not usable")]
     InvalidDimension { dimension: DimensionName },
     #[error("metric description is not usable")]
@@ -110,6 +115,7 @@ impl SkipReason {
             Self::InvalidPrimaryKey => "invalid_primary_key",
             Self::InvalidRelationship => "invalid_relationship",
             Self::InvalidMetric => "invalid_metric",
+            Self::InconsistentMetric => "inconsistent_metric",
             Self::InvalidDimension { .. } => "invalid_dimension",
             Self::InvalidMetricDescription => "invalid_metric_description",
             Self::MalformedEntity { .. } => "malformed_entity",
@@ -378,7 +384,7 @@ pub const OFFENDERS_PER_REASON: usize = 5;
 /// `report::tests::skip_reason_variant_count_matches_the_named_constant` ties this to the enum's
 /// actual variant count through an exhaustive match: a variant added there without updating this
 /// constant fails that match to compile, not just a stale comment.
-pub const REPORTED_SKIP_REASON_COUNT: usize = 21;
+pub const REPORTED_SKIP_REASON_COUNT: usize = 22;
 
 /// The most offenders any single [`LoadReport`] ever retains across every reason.
 ///
@@ -655,6 +661,7 @@ mod tests {
                 | SkipReason::InvalidPrimaryKey
                 | SkipReason::InvalidRelationship
                 | SkipReason::InvalidMetric
+                | SkipReason::InconsistentMetric
                 | SkipReason::InvalidDimension { .. }
                 | SkipReason::InvalidMetricDescription
                 | SkipReason::MalformedEntity { .. }
@@ -709,6 +716,7 @@ mod tests {
             SkipReason::InvalidPrimaryKey,
             SkipReason::InvalidRelationship,
             SkipReason::InvalidMetric,
+            SkipReason::InconsistentMetric,
             SkipReason::InvalidDimension { dimension: dimension() },
             SkipReason::InvalidMetricDescription,
             SkipReason::MalformedEntity {

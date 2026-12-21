@@ -113,9 +113,22 @@ A metric named `period` is dropped as `invalid_metric`, or refuses the load unde
 every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
 another label for its own column.
 
-A DataHub dimension named `period` is refused by `Definitions::assemble` as `DimensionShadowsTimeBucket`.
-DataHub maps that to `DataHubError::Inconsistent` in both modes, so it refuses the load. The fix is
-tracked separately.
+**Names and labels that collide.** The load checks the whole set of metrics at the end, so some
+refusals name a metric only there: a dimension named `period`, a dimension named like its own
+metric, a metric or dimension named like a table the metric's declaration names (its model, a
+ratio term's model, or a model a dimension's relationship reaches), metric names that differ only
+in ASCII case, and two metrics with one name. By default each such metric is dropped and counted
+as `inconsistent_metric`, the element naming the dimension or label where the refusal names one,
+and the rest loads. A load is checked at most 32 times, once more for each such refusal; a refusal
+over a shared or folded name drops all of them at once. A load whose 32nd check is still refused
+for such a collision is refused. `strict: true` refuses the load on the first of them, naming it.
+A collision found first drops the metric and a defect checked after it is not named; one checked
+before it still refuses the load. A metric that is dropped for its model is counted under that
+reason, not this one. Every other consistency refusal still refuses the load in both modes: a
+metric naming a column or relationship the catalog does not declare, a metric with no grain, and
+any refusal that names a relationship. So does a metric naming a model the catalog does not
+declare, except on a `platform_scope` catalog in the default mode, where it is dropped as
+`metric_out_of_scope_model`.
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those
