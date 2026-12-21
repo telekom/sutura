@@ -111,14 +111,18 @@ the first such element refuses the load, by name.
 
 **Names and labels that collide.** The load checks the whole set of metrics at the end, so some
 refusals name a metric only there: a dimension named `period`, a dimension named like its own
-metric or like the table of the metric's model, metric names that differ only in ASCII case, and two
+metric, a metric or dimension named like a table the metric's declaration names (its model, or a
+model a dimension's relationship reaches), metric names that differ only in ASCII case, and two
 metrics with one name. By default each such metric is dropped and counted as `inconsistent_metric`,
-the element naming the dimension where the refusal names one, and the rest loads. Metrics whose
-names fold together are all dropped, not one of them. A load is checked at most 32 times, one more
-for each metric dropped this way, so a load with 32 such metrics is refused. `strict: true` refuses
-the load on the first of them, naming it. Every other consistency refusal still refuses the load in
-both modes: a metric naming a model, column or relationship the catalog does not declare, a metric
-with no grain, a model declared twice, and any refusal that names a relationship.
+the element naming the dimension or label where the refusal names one, and the rest loads. A load
+is checked at most 32 times, once more for each refusal that names a metric; a refusal over a
+shared or folded name drops all of them at once. A load that still has a refusal after 32 checks is
+refused. `strict: true` refuses the load on the first of them, naming it. Within one metric a
+defect of this kind is found before the later ones, so the metric is dropped and the later defect
+is not named. A metric that is dropped for its model is counted under that reason, not this one.
+Every other consistency refusal still refuses the load in both modes: a metric naming a model,
+column or relationship the catalog does not declare, a metric with no grain, and any refusal that
+names a relationship.
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those

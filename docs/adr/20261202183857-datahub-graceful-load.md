@@ -34,10 +34,10 @@ is the knob back to 0016's original consequence.
 Every dropped element is a typed [`SkipReason`](../../crates/sutura-catalog-datahub/src/report.rs)
 variant, not a string: `NoFields`, `UnmappedPlatform`, `InvalidTablePath`, `InvalidModelName`,
 `DuplicateModel`, `InvalidColumn`, `InvalidColumnDescription`, `InvalidDescription`,
-`InvalidPrimaryKey`, `InvalidRelationship`, `InvalidMetric`, `InconsistentMetric`,
-`InvalidDimension`, `InvalidMetricDescription`, `MalformedEntity`,
-`DanglingRelationshipEndpoint`, `RelationshipDroppedModel`, `MetricDroppedModel`,
-`RelationshipOutOfScopeModel`, `MetricOutOfScopeModel`. Each carries a stable `code()` for counting and a human `Display`
+`InvalidPrimaryKey`, `InvalidRelationship`, `InvalidMetric`, `InconsistentMetric`, `InvalidDimension`,
+`InvalidMetricDescription`, `MalformedEntity`, `DanglingRelationshipEndpoint`,
+`RelationshipDroppedModel`, `MetricDroppedModel`, `RelationshipOutOfScopeModel`,
+`MetricOutOfScopeModel`. Each carries a stable `code()` for counting and a human `Display`
 message; neither is a surface a caller matches string content against.
 
 **A relationship or metric naming a model that collided (and so was itself dropped) cascades

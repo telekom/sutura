@@ -3,17 +3,22 @@ use std::error::Error as _;
 use super::*;
 use crate::{ElementPath, Skip};
 
-/// A count of orders on [`ORDERS`] that declares one dimension, `dimension`, over the `status` column.
+/// A count of orders on [`ORDERS`] that declares one dimension, `dimension`.
 fn counting(name: &str, dimension: &str) -> MetricAspect {
+    counting_over(ORDERS, "order_id", name, dimension)
+}
+
+/// A count of `column` on `model` that declares one dimension, `dimension`, over the same column.
+fn counting_over(model: &str, column: &str, name: &str, dimension: &str) -> MetricAspect {
     MetricAspect::with_sutura(
         name.to_owned(),
         String::from("ANSI_SQL"),
-        String::from("COUNT(order_id)"),
+        format!("COUNT({column})"),
         SuturaContent::full(
-            String::from(ORDERS),
+            String::from(model),
             Measure::Simple(Term::Aggregate(AggregatedColumn::new(
                 Aggregate::Count,
-                ColumnName::parse("order_id").expect("a test column is a column"),
+                ColumnName::parse(column).expect("a test column is a column"),
             ))),
             String::from("order_date"),
             vec![Grain::Month],
@@ -21,7 +26,7 @@ fn counting(name: &str, dimension: &str) -> MetricAspect {
             Vec::new(),
             vec![SuturaDimension::new(
                 DimensionName::parse(dimension).expect("a test dimension name is a name"),
-                ColumnName::parse("status").expect("a test column is a column"),
+                ColumnName::parse(column).expect("a test column is a column"),
                 None,
                 None,
                 Description::default(),
@@ -115,7 +120,8 @@ fn two_metrics_declared_under_one_name_are_both_skipped() {
     assert_eq!(report.counts().get("inconsistent_metric"), Some(&2));
 }
 
-/// 32 assemblies are the most one load takes, so 31 metrics can be left out and a 32nd is refused.
+/// Each metric here has its own name and one dimension named `period`, so each costs one refusal.
+/// 32 assemblies are the most one load takes, so 31 such refusals settle and a 32nd is refused.
 #[test]
 fn a_load_that_needs_more_assemblies_than_the_bound_is_refused_and_one_inside_it_loads() {
     let colliding = |count: usize| {
@@ -140,4 +146,24 @@ fn a_load_that_needs_more_assemblies_than_the_bound_is_refused_and_one_inside_it
         refused.source().is_some_and(|cause| cause.to_string().contains("period")),
         "the refusal keeps the cause the last assembly named: {refused:?}"
     );
+}
+
+/// A metric whose name an earlier refusal excluded is still reported under the model it was dropped
+/// with, when that model was dropped before assembly.
+#[test]
+fn a_metric_on_a_dropped_model_keeps_its_own_reason_beside_an_excluded_namesake() {
+    let base = serving(vec![
+        counting("bad", "period"),
+        counting_over("bigquery__orders_db__public__customers", "customer_id", "bad", "segment"),
+    ]);
+    let mut datasets = base.datasets().to_vec();
+    datasets.push(dataset("orders-db.public.customers", &["customer_id", "segment"], "first"));
+    datasets.push(dataset("orders_db.public.customers", &["customer_id", "segment"], "second"));
+    let snapshot = Snapshot::new(datasets, base.relationships().to_vec(), base.metrics().to_vec());
+    let catalog = over(snapshot);
+    let pinned = catalog.load().expect("skipped metrics do not refuse the load");
+    assert_eq!(loaded_metric_names(&pinned), ["revenue"]);
+    let counts = catalog.last_report().expect("the skipped metrics are reported").counts();
+    assert_eq!(counts.get("inconsistent_metric"), Some(&1), "{counts:?}");
+    assert_eq!(counts.get("metric_dropped_model"), Some(&1), "{counts:?}");
 }

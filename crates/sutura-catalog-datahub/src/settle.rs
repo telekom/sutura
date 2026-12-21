@@ -87,8 +87,9 @@ impl Exclusions {
     /// Whether `cause` names a metric not yet excluded, which is now.
     ///
     /// Every variant is listed, so a variant the domain adds is a compile error here. A variant that
-    /// says two names or labels collide excludes the metrics it names: all of a folded group, so that
-    /// no twin is kept by order. Every other variant is refused as before. `DuplicateDimension`,
+    /// says two names or labels collide excludes the metric it names, or every metric of a folded
+    /// group or a disagreeing pair, so that no twin is kept by order. `MetricLabelSpellsName` names
+    /// two metrics and excludes only `metric`. Every other variant is refused as before. `DuplicateDimension`,
     /// `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket` are raised only by `Metric::new`, which
     /// `convert_metric` already skips on.
     pub(crate) fn absorb(&mut self, cause: &InconsistentDefinitions) -> bool {

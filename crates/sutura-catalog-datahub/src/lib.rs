@@ -795,15 +795,6 @@ impl<R: AspectReader> DataHubCatalog<R> {
             else {
                 continue;
             };
-            if let Some(element) = excluded.element(converted.name()) {
-                skips.push(Skip::metric(
-                    metric.name().to_owned(),
-                    metric,
-                    Some(element.clone()),
-                    SkipReason::InconsistentMetric,
-                ));
-                continue;
-            }
             let converted = match &self.audience {
                 Some(audience) => converted.with_audience(audience.clone()),
                 None => converted,
@@ -830,6 +821,15 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     SkipReason::MetricOutOfScopeModel {
                         model: converted.model().clone(),
                     },
+                ));
+                continue;
+            }
+            if let Some(element) = excluded.element(converted.name()) {
+                skips.push(Skip::metric(
+                    metric.name().to_owned(),
+                    metric,
+                    Some(element.clone()),
+                    SkipReason::InconsistentMetric,
                 ));
                 continue;
             }
