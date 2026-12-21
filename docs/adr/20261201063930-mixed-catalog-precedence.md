@@ -19,7 +19,7 @@ Every entry opens through its own existing single-kind opener - no new trait, no
 by `serve` and `mcp`) loads each opened catalog to its own `PinnedDefinitions`, then feeds every
 bundle with its precedence weight into `sutura_app::assemble::assemble_weighted_bounded`. A
 collision between two contributors defining the same metric or element keeps the higher weight's
-definition, silently; an actual collision at equal weight is a typed startup refusal
+definition, and logs the drop at `info`; an actual collision at equal weight is a typed startup refusal
 (`CompositionError::MetricCollision`/`ElementCollision`) naming both source catalogs and the
 colliding entity. A non-colliding entity from any kind survives untouched.
 
