@@ -3,7 +3,6 @@ theme: ./theme
 title: "sutura - secure, pluggable, multiplayer AI + semantic data experience"
 info: sutura, a semantic data runtime. Documentation at telekom.github.io/sutura.
 transition: slide-left
-mdc: true
 favicon: ./shared/sutura.svg
 fonts:
   provider: none
