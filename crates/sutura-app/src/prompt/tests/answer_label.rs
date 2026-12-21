@@ -102,7 +102,7 @@ fn plain(name: &str) -> Dimension {
     Dimension::new(dimension_name(name), column("term"), None, None, Description::default())
 }
 
-const NOTE: &str = "`by: period` ranks by the time bucket, also for the metric or dimension of that name.";
+const NOTE: &str = "`by: period` always ranks by the time bucket, never by a metric or dimension named `period`.";
 
 fn flowed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -128,7 +128,13 @@ fn a_metric_named_period_in_another_case_adds_the_top_sentence() {
 fn a_label_equal_to_the_name_says_nothing_and_one_differing_in_case_is_shown() {
     let same = plain("region").with_answer_label(label("region"));
     let cased = plain("zone").with_answer_label(label("Zone"));
-    let text = prompt_of(vec![metric(MetricIdentity::from(metric_name("revenue")), vec![same, cased])]);
+    let text = prompt_of(vec![
+        metric(MetricIdentity::from(metric_name("revenue")), vec![same, cased]),
+        metric(
+            MetricIdentity::from(metric_name("headcount")).answered_as(label("headcount")),
+            Vec::new(),
+        ),
+    ]);
     assert!(text.contains("\n  - `region` - group by only"), "{text}");
     assert!(text.contains("\n  - `zone` (answered as `Zone`) - group by only"), "{text}");
     assert_eq!(text.matches("nswered as").count(), 1, "{text}");

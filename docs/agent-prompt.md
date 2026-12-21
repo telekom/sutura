@@ -30,7 +30,7 @@ pinned bundle, or from a file an operator named.
 | What to do for every question                          | **The tool list.** The step that reads the catalog is present only when that operation is exposed, and is replaced by a sentence saying the list in the document is the whole of it when it is not                                        |
 | A refusal is an answer, not an error                   | Every `RefusalReason` variant, with what it means and what to change. The most load-bearing section in the document                                                                                                                       |
 | Terms this deployment records as NOT defined           | **The pinned bundle's knowledge**, `not_defined` kind. Present only when the provider declared that capability; a declared-and-empty capability renders the sentence that nothing is recorded, which is a different fact from not knowing |
-| The bounds a question is held to                       | `MAX_DIMENSIONS`, `MAX_FILTERS`, `MAX_RANGE_DAYS` and `MAX_ROWS`, read from the code rather than typed                                                                                                                                    |
+| The bounds a question is held to                       | `MAX_DIMENSIONS`, `MAX_FILTERS`, `MAX_RANGE_DAYS` and `MAX_ROWS`, read from the code rather than typed, and the `top` bullet takes one sentence from the pinned bundle where a metric or dimension is named `period`                      |
 | What this surface has no field for                     | Fixed text, and deliberately short - see below. Gains one sentence, only where a deployment turned on the raw SQL tool, pointing at the exception rather than leaving the fixed text to contradict the operations list                    |
 | The operations you have                                | **The tool list**, rendered from the same slice the workflow was composed from. `run_sql` appears here, framed as ungoverned and never as certified, only where a deployment set `tools.run_sql.enabled: true` - see below                |
 | What this deployment records about its own definitions | **The declared knowledge capabilities**, and what is *not* declared is listed too - because a kind that is not recorded is a kind an agent must not draw a conclusion from                                                                |
@@ -75,8 +75,7 @@ renders, and no further field. A caller needs a metric's name, prose, grains, di
 permitted values to ask a valid question. Where an entry's answer label differs from its name, it
 also needs that label to read the answer column. It needs no physical column name for a question,
 and a physical column name in an agent's context is a name the agent will eventually try to use. By
-default no model,
-table or column name reaches the output. An operator can enable
+default no model, table or column name reaches the output. An operator can enable
 `prompt.list_physical_schema` to list descriptive model, table and column metadata. That listing
 does not make a physical name queryable, and it does not certify a metric.
 

@@ -118,8 +118,8 @@ not infer a meaning from the name alone and present it as the definition.";
 
 /// One metric: what a caller needs to ask a valid question about it, and nothing else.
 ///
-/// Deliberately the same fields `GET /v1/catalog` exposes. No model, no table, no column, no measure
-/// expression, no required filter, no anchor: a caller needs none of them to form a question, and a
+/// Deliberately the same fields `GET /v1/catalog` exposes. No model, no table, no physical column, no
+/// measure expression, no required filter, no anchor: a caller needs none of them to form a question, and a
 /// column name in an agent's context is a name it will eventually try to use.
 ///
 /// Plus the caveats scoped to this metric, rendered HERE rather than in a preamble: a caveat read by

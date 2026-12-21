@@ -30,7 +30,7 @@ pub(super) fn bounds(ceilings: Ceilings, view: &ScopedView<'_>) -> String {
         .metrics()
         .any(|metric| like_bucket(metric.name().as_str()) || metric.dimensions().keys().any(|name| like_bucket(name.as_str())));
     let bucket_note = if bucket_is_a_name {
-        format!(" `by: {TIME_BUCKET_LABEL}` ranks by the time bucket, also for the metric or dimension of that name.")
+        format!(" `by: {TIME_BUCKET_LABEL}` always ranks by the time bucket, never by a metric or dimension named `period`.")
     } else {
         String::new()
     };
