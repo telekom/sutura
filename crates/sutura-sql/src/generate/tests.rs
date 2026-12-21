@@ -992,6 +992,8 @@ fn foundry_ontology_sql_keeps_values_bound_and_uses_spark_date_buckets() {
 
 /// A Foundry object named with dots: the plan, the probe and every other dialect's refusal.
 mod dotted;
+#[cfg(test)]
+mod table_alias;
 
 /// What the statement builder allocates and drops: the output it pins must not move.
 #[cfg(test)]

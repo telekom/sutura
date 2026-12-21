@@ -486,16 +486,13 @@ fn joined(statement: SelectBuilder, joins: &[PlanJoin], dialect: Dialect) -> Res
 /// `.`, so the split reconstructs exactly the parts that went in; `sutura_domain::model::qualified`
 /// is where that is parsed and where it is argued.
 ///
-/// **No explicit alias is emitted, and that is a declaration rather than an oversight.** A column is
+/// **No explicit alias is emitted, except for a table a projected label shadows.** A column is
 /// qualified by the table's BARE name - `PlanColumn` holds a `TableName` - and `FROM a.b.c` gives the
 /// reference an implicit alias of `c` in all five targets - Oracle's own documented behaviour rather
-/// than something this workspace has an instance to measure, the same limit every other declaration
-/// about it in this PR states. An explicit `AS "c"` would say so in the
-/// statement instead of relying on that, and it is not reachable through the builder: `left_join`
-/// takes a `&str` and `join_with_kind` is private, so aliasing the joined table would mean
-/// hand-building the AST - which this module's header rules out for a reason. So the implicit alias is
-/// what holds, the live acceptance leg is what measures it on the target where a misquoted identifier
-/// is not a syntax error, and this paragraph is here so the next reader knows it was a choice.
+/// than something this workspace has an instance to measure. The builder cannot take an alias (`left_join`
+/// takes a `&str`, `join_with_kind` is private), so the one table that needs one gets it from the
+/// AST pass in [`qualify`], after the statement is built; the live acceptance leg is what measures
+/// the implicit alias on the target where a misquoted identifier is not a syntax error.
 ///
 /// **An object named with dots** (`sutura_domain::model::ObjectPath`) is the one shape that is not a
 /// path, and only Foundry resolves it: here it is named by its local name, and [`named_objects`]
@@ -519,74 +516,6 @@ fn table_path(table: &QualifiedTable, dialect: Dialect) -> Result<String, Genera
         });
     }
     Ok(table.to_string())
-}
-
-/// `ast` with each object a Foundry statement names by its local name named by its dotted name, as
-/// one quoted identifier, aliased to the local name every column is qualified by:
-/// `` FROM `com.palantir.system.Evolution` AS `com_palantir_system_Evolution` ``.
-///
-/// **One quoted identifier, not a path, and the reason is read and not measured.** Foundry's public
-/// Ontology SQL documentation references an object type by its RID in backticks, dots inside one
-/// identifier, or by `` `ontologyApiName`.`objectTypeApiName` ``; it says nothing about an API name
-/// that is itself dotted. The whole name in backticks follows the RID form and Spark SQL's quoting;
-/// no tenant has accepted it, and `docs/integrations/catalogs/foundry.md` says so.
-///
-/// A no-op for every other dialect, which never renders an object (see [`table_path`]), and for a
-/// statement naming none.
-fn named_objects<'plan>(
-    ast: Expression,
-    tables: impl IntoIterator<Item = &'plan QualifiedTable>,
-    dialect: Dialect,
-) -> Result<Expression, GenerateError> {
-    named_objects_with(ast, tables, dialect, &ObjectReferences::NONE)
-}
-
-/// [`named_objects`], with `references` naming a table that carries no object reference of its
-/// own - a Foundry object type an author wrote by its API name, resolved to its resource
-/// identifier by the adapter before the statement is built.
-fn named_objects_with<'plan>(
-    ast: Expression,
-    tables: impl IntoIterator<Item = &'plan QualifiedTable>,
-    dialect: Dialect,
-    references: &ObjectReferences,
-) -> Result<Expression, GenerateError> {
-    use polyglot_sql::expressions::Identifier;
-
-    if dialect != Dialect::Foundry {
-        return Ok(ast);
-    }
-    let objects: std::collections::BTreeMap<String, String> = tables
-        .into_iter()
-        .filter_map(|table| {
-            let physical = references
-                .0
-                .get(table.name())
-                .map(|id| String::from(id.as_str()))
-                .or_else(|| table.object_reference())?;
-            Some((table.name().to_string(), physical))
-        })
-        .collect();
-    if objects.is_empty() {
-        return Ok(ast);
-    }
-    polyglot_sql::traversal::transform_all(ast, &|node| match node {
-        Expression::Table(mut table)
-            if table.schema.is_none()
-                && table.catalog.is_none()
-                && table.alias.is_none()
-                && objects.contains_key(&table.name.name) =>
-        {
-            let local = table.name.name.clone();
-            if let Some(dotted) = objects.get(&local) {
-                table.name = Identifier::quoted(dotted.as_str());
-                table.alias = Some(Identifier::quoted(local.as_str()));
-                table.alias_explicit_as = true;
-            }
-            Ok(Expression::Table(table))
-        }
-        other => Ok(other),
-    })
-    .map_err(|cause| GenerateError::Render { dialect, cause })
 }
 
 /// `expr`, nulls placed last, ascending unless `desc`.
@@ -621,6 +550,12 @@ fn ordered_nulls_last(expr: Expr) -> Expr {
 
 /// `top: { n, by, direction }` - `github.com/telekom/sutura#777`.
 mod top;
+
+/// A Foundry object, named by its dotted name or resource identifier.
+mod objects;
+/// A table a projected label shadows, read through an internal alias.
+mod qualify;
+use objects::{named_objects, named_objects_with};
 
 /// One measure, as one expression - the guard/aggregate rendering.
 mod measure;
