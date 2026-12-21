@@ -48,6 +48,61 @@ has one file of most kinds.
 A metric document names its model with `model:`. A model document names its data system with
 `source:`, and `sutura serve` refuses to start if no `sources.<alias>` entry has that name.
 
+## Answer labels
+
+An answer has a time-bucket column named `period`. A metric or a dimension named `period` would
+make a second column of that name, so the reader refuses it:
+
+```text
+metric period is named period, which is the label the time bucket is projected under; declare an `answer_label:` to keep the name
+```
+
+To keep the name, declare `answer_label:` on the metric or on the dimension. A caller still asks
+for the entry by its name. The answer column uses the label.
+
+```markdown
+---
+kind: metric
+name: period
+answer_label: period_value
+model: subscriptions
+measure:
+  simple: { aggregate: sum, column: mrr_cents }
+time_column: month
+grains: [month]
+dimensions:
+  - name: period
+    column: contract_term
+    answer_label: period_kind
+audience: open
+---
+
+Recurring revenue in the month, in minor units.
+```
+
+The question `metrics: [period]` with `dimensions: [period]` gets this shape. The values are
+examples:
+
+```text
+period_kind	period	period_value
+annual	2026-06-01	51739
+monthly	2026-06-01	32598
+```
+
+`period_kind` is the dimension `period`. `period` is the time bucket. `period_value` is the metric
+`period`. An entry with no `answer_label:` answers under its name, as before.
+
+A label follows the rules of a name: ASCII, at most 63 bytes, no leading digit. It must not be
+`period` in any case. The reader also refuses a label that clashes with a neighbour: another
+dimension or metric of the same label, or a label that spells the name of another entry. One
+dimension name has one label in the whole catalog. Two metrics that declare a dimension `region`,
+one labelled `area` and the other `zone`, are refused.
+
+A cube measure takes no `answer_label:`, because its metric name is `<cube>_<measure>` and never
+`period`. A cube dimension takes one, and every measure of the cube answers under it.
+
+The DataHub and Entropy catalogs have no such field yet.
+
 ## Identity
 
 The reader reads the files as the operating-system user of the sutura process. It uses no

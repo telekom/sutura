@@ -667,8 +667,8 @@ impl Dimension {
 
     /// The same dimension, answered under `label` while still asked for by its name.
     ///
-    /// No production code sets an answer label. [`Metric::new`] and [`Definitions::assemble`]
-    /// refuse a label that collides with a neighbour, because only they see the neighbours.
+    /// [`Metric::new`] and [`Definitions::assemble`] refuse a label that collides with a neighbour,
+    /// because only they see the neighbours.
     #[must_use]
     pub fn with_answer_label(mut self, label: AnswerLabel) -> Self {
         self.answer_label = Some(label);

@@ -215,6 +215,7 @@ Recurring revenue in the month, in minor units, from active subscriptions only.
 | `required_filters`    | sutura adds these filters to each question. A caller cannot see or remove them.                 |
 | `dimensions[].values` | The values a filter may use. A dimension without `values` is group-by only.                     |
 | `anchor`              | Optional. A date range and its certified value. sutura checks it at startup.                    |
+| `answer_label`        | Optional, on a metric or a dimension. The answer column uses it. The name stays for asking.     |
 
 A catalog with no declaration must carry every kind the format can express, except column types
 and column descriptions. A narrower one, which would be refused as `Unprovided`, states what it

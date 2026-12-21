@@ -105,6 +105,10 @@ mod data_systems;
 mod table_alias;
 
 #[cfg(test)]
+#[path = "golden/answer_label.rs"]
+mod answer_label;
+
+#[cfg(test)]
 #[path = "golden/service.rs"]
 mod service;
 
