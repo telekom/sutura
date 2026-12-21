@@ -107,6 +107,7 @@ pub mod fixture;
 pub mod http;
 pub mod report;
 pub mod scope;
+mod settle;
 #[cfg(feature = "fake")]
 pub mod test_support;
 
@@ -142,6 +143,7 @@ use sutura_domain::pinned::{
 };
 
 use crate::document::Snapshot;
+use crate::settle::{Exclusions, MAX_ASSEMBLIES};
 
 /// The two halves of a bundle, read and checked but not yet pinned.
 ///
@@ -304,6 +306,13 @@ pub enum DataHubError {
         #[source]
         cause: InconsistentDefinitions,
     },
+    /// The consistency check named a metric in each of the most assemblies one load may take, and
+    /// the last one is still refused. `cause` is what the last assembly named.
+    #[error("the DataHub content was still inconsistent after {MAX_ASSEMBLIES} assemblies")]
+    Reassembly {
+        #[source]
+        cause: InconsistentDefinitions,
+    },
     /// The bundle's knowledge does not hold together.
     ///
     /// This adapter declares no knowledge capability, so any knowledge content it were handed would
@@ -386,6 +395,9 @@ pub(crate) type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
 
 /// Bundle content and dropped rows.
 type AssembledOutcome = Result<(Content, LoadReport), DataHubError>;
+
+/// Bundle content and the skips one assembly found.
+type Assembly = Result<(Content, Vec<Skip>), DataHubError>;
 
 #[expect(
     clippy::multiple_inherent_impl,
@@ -603,10 +615,32 @@ impl<R: AspectReader> DataHubCatalog<R> {
     fn assemble(
         &self,
         snapshot: &Snapshot,
-        reader_skips: Vec<Skip>,
+        mut reader_skips: Vec<Skip>,
         #[cfg(feature = "http")] loaded: &mut LoadedSearchMap,
     ) -> AssembledOutcome {
-        let mut skips = reader_skips;
+        let (content, found) = settle::settle(
+            self,
+            snapshot,
+            &reader_skips,
+            &mut Exclusions::default(),
+            MAX_ASSEMBLIES.saturating_sub(1),
+            #[cfg(feature = "http")]
+            loaded,
+        )?;
+        reader_skips.extend(found);
+        Ok((content, LoadReport::new(reader_skips)))
+    }
+
+    /// One assembly of `snapshot`, without the metrics `excluded` names. The skips it found, not
+    /// including `reader_skips`, come back with the bundle.
+    fn assemble_once(
+        &self,
+        snapshot: &Snapshot,
+        reader_skips: &[Skip],
+        excluded: &Exclusions,
+        #[cfg(feature = "http")] loaded: &mut LoadedSearchMap,
+    ) -> Assembly {
+        let mut skips = Vec::new();
 
         // Non-strict only, and computed before any dataset converts: a model name two or more
         // datasets would map to must skip ALL of them, not keep whichever happened to be first in
@@ -680,7 +714,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 .datasets()
                 .iter()
                 .filter_map(|dataset| self.out_of_scope_model_name(dataset))
-                .chain(skips.iter().filter_map(|skip| self.scoped_skip_model_name(skip)))
+                .chain(
+                    reader_skips
+                        .iter()
+                        .chain(&skips)
+                        .filter_map(|skip| self.scoped_skip_model_name(skip)),
+                )
                 .filter(|name| !kept_models.contains(name))
                 .collect()
         };
@@ -756,6 +795,15 @@ impl<R: AspectReader> DataHubCatalog<R> {
             else {
                 continue;
             };
+            if let Some(element) = excluded.element(converted.name()) {
+                skips.push(Skip::metric(
+                    metric.name().to_owned(),
+                    metric,
+                    Some(element.clone()),
+                    SkipReason::InconsistentMetric,
+                ));
+                continue;
+            }
             let converted = match &self.audience {
                 Some(audience) => converted.with_audience(audience.clone()),
                 None => converted,
@@ -792,7 +840,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
         // ANOTHER entity this cascade dropped - a metric reaching a dimension only through a
         // relationship that was cascade-skipped above, say. Only a direct reference to a dropped
         // MODEL is caught here; a `DataHubError` from a deeper, indirect inconsistency still
-        // propagates even in non-strict mode - a stated limit, not a silent one.
+        // propagates even in non-strict mode - a stated limit, not a silent one. A collision between
+        // metric names or labels is not one of them: `settle::settle` leaves those metrics out.
         let definitions = Definitions::assemble_bounded(models, relationships, metrics, self.definitions_bound)
             .map_err(|cause| DataHubError::Inconsistent { cause })?;
         // No knowledge: a snapshot has no knowledge aspect to read (see the crate header), so the
@@ -802,7 +851,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         // produced any.
         let knowledge =
             Knowledge::assemble(&definitions, KnowledgeInput::none()).map_err(|cause| DataHubError::Knowledge { cause })?;
-        Ok(((definitions, knowledge), LoadReport::new(skips)))
+        Ok(((definitions, knowledge), skips))
     }
 }
 
