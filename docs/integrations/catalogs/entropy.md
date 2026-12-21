@@ -116,7 +116,8 @@ A label that cannot be used skips metrics. It does not refuse the load, except a
   metric stays (`ossie_metric_collision`).
 - Semantic-model metrics under labels that fold together are all skipped, and so is a metric whose
   label spells the name of another semantic-model metric. Each is counted as `ossie_metric_collision`.
-  In the second case the labelled metric is the one skipped.
+  A metric with no label answers under its name. So when the other metric declares a label of its own,
+  only the labelled metric is skipped, and when it does not, both are skipped.
 - A metric whose label spells the name of a table it reads is found only when the definitions are
   assembled, and is counted as `inconsistent_metric`. Each such metric spends one of the assemblies
   that [What a bad item does, and what still refuses](#what-a-bad-item-does-and-what-still-refuses)
@@ -128,7 +129,8 @@ dimension.
 
 When catalogs are combined, precedence compares metric names only. A label that collides with a metric
 of another catalog is not resolved by precedence. The combined definitions are assembled once more, and
-a collision there refuses startup (`CompositionError::Definitions`).
+a collision there refuses startup (`CompositionError::Definitions`). On a refresh the same collision
+keeps the bundle already served.
 
 No cell runs a labelled Entropy metric through a data system. The catalog cells check the loaded
 metric's label and the skips above.

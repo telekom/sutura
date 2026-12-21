@@ -98,6 +98,13 @@ fn a_label_spelling_another_metric_name_skips_only_the_labelled_metric() {
 }
 
 #[test]
+fn a_label_spelling_an_unlabelled_metric_name_skips_both_metrics() {
+    let (names, skipped) = served(vec![labelled("a", "b"), good("b"), good("kept")], "ossie_metric_collision");
+    assert_eq!(names, ["kept"]);
+    assert_eq!(skipped, Some(2));
+}
+
+#[test]
 fn a_label_spelling_the_table_the_metric_reads_skips_the_metric() {
     let (names, skipped) = served(vec![labelled("a", "subscriptions"), good("kept")], "inconsistent_metric");
     assert_eq!(names, ["kept"]);
