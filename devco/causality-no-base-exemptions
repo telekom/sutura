@@ -1049,3 +1049,4 @@ a_qualifier_that_names_no_table_of_the_statement_is_not_rewritten # qualify/test
 an_alias_that_a_projected_label_already_spells_is_skipped # qualify/tests.rs is declared by the new generate/qualify.rs, which base generate.rs does not declare, so the base run does not compile this cell
 a_production_call_of_an_item_only_a_dev_dependency_feature_declares_is_refused_by_the_third_pass_alone # production_tests.rs is declared by default_features.rs, which the base run reverts, and the cell names the check-production pass that base lacks
 the_production_pass_names_no_target_that_builds_dev_dependencies # production_tests.rs is declared by default_features.rs, which the base run reverts, and the cell names the check-production pass that base lacks
+a_label_refusal_excludes_the_metrics_it_names # its module is declared in catalog.rs (a changed production file), which the base run reverts, so the module is not compiled there

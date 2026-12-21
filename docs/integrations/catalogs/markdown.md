@@ -116,7 +116,7 @@ may share a label.
 A cube measure takes no `answer_label:`, because its metric name is `<cube>_<measure>` and never
 `period`. A cube dimension takes one, and every measure of the cube answers under it.
 
-The DataHub and Entropy catalogs have no such field yet.
+An Entropy semantic-model metric takes `answer_label` in its vendor extension (see the [Entropy page](entropy.md)). DataHub has no such field.
 
 The prompt and the MCP catalog text say `answered as <label>` for an entry whose label differs from
 its name. The prompt puts it on its own `Answered as` line under a metric and in parentheses after a
