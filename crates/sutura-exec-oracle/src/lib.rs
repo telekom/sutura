@@ -608,7 +608,8 @@ impl OracleWarehouse {
     /// One round trip on `session`: set the connection's call timeout to what `deadline` has left
     /// (never forwarding an expired one - see [`refuse_if_spent`]) before the statement and before
     /// each further round trip, run the statement, and read its batches through [`batches`]. An
-    /// asker's session is opened first and closed on return, both under the lock.
+    /// asker's session is opened first and closed on return, both under the lock. Scope and `Drop` close
+    /// it; no test checks that.
     fn run_with_deadline(
         &self,
         session: Session<'_>,

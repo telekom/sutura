@@ -23,12 +23,6 @@ impl core::fmt::Display for DriverError {
 impl std::error::Error for DriverError {}
 
 impl DriverError {
-    /// Whether the server refused with Oracle error number `code` (`1476` for `ORA-01476`, say).
-    ///
-    /// The driver's `DbError` carries the number the server sent as its own field, so this is a
-    /// typed comparison rather than a substring match on the message. Limit: it is the TOP error
-    /// of a stack - an `ORA-01476` the server nests under another code no longer matches, where
-    /// the old substring match did. Not measured against a server.
     /// The driver's own error.
     #[cfg(feature = "fixtures")]
     pub(crate) const fn driver(&self) -> &oracledb::Error {
@@ -40,6 +34,12 @@ impl DriverError {
         self.0.kind()
     }
 
+    /// Whether the server refused with Oracle error number `code` (`1476` for `ORA-01476`, say).
+    ///
+    /// The driver's `DbError` carries the number the server sent as its own field, so this is a
+    /// typed comparison rather than a substring match on the message. Limit: it is the TOP error
+    /// of a stack - an `ORA-01476` the server nests under another code no longer matches, where
+    /// the old substring match did. Not measured against a server.
     pub(crate) fn has_ora_code(&self, code: usize) -> bool {
         self.ora_code() == Some(code)
     }

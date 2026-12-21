@@ -15,8 +15,12 @@
 //!
 //! - **One login per question.** Each question pays a TCP connect, a TLS handshake and a password
 //!   login before its statement, under the adapter's one lock.
-//! - **The token is copied twice into plain `String`s** for the driver's builder, which keeps the
-//!   encoded context as obfuscated bytes; nothing here zeroes either copy.
+//! - **Plaintext copies of the token are not zeroed.** sutura makes two plain `String` copies for the
+//!   driver's builder. The driver also encodes the context into a plain byte vector before it
+//!   obfuscates it, and decodes the obfuscated bytes into a new vector on every send. Nothing zeroes
+//!   any of these copies.
+//! - **Closing the session is held by scope and `Drop`, not by a test.** The fake listener closes
+//!   every session itself, so a session kept open would fail no test.
 //! - **What the database does with the context is its own**: whether it accepts the token, and which
 //!   data grants apply. Oracle's guide says data grants apply on top of ordinary privileges, so a table
 //!   without `USE DATA GRANTS ONLY` can also be read with the declared user's own.

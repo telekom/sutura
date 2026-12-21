@@ -10,10 +10,10 @@ use crate::{Dial, OracleError, connect_err, end_user};
 /// Where each question's own session is opened with the asker's token, at an impersonating source.
 ///
 /// The declared dial with no user or password, the token as the session's login; or, for
-/// [`OracleWarehouse::attaching`], the declared dial and user, the token as the session's end-user
+/// [`crate::OracleWarehouse::attaching`], the declared dial and user, the token as the session's end-user
 /// security context.
 ///
-/// The driver refuses a token over anything but TLS, so a [`Channel::Plaintext`] dial opens no
+/// The driver refuses a token over anything but TLS, so a [`crate::Channel::Plaintext`] dial opens no
 /// session; the settings parse refuses that declaration before a dial exists.
 #[derive(Clone)]
 pub struct TokenSessions(Carried);

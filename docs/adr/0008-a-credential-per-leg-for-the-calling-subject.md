@@ -2434,14 +2434,16 @@ context instead of a login with the caller's token (`caller_session: own-login`,
 **The shape.** The broker is unchanged and presents `Presented::SubjectToken`, the token the
 declared `delegation` returns. Each question opens a session of its own, logged in as the declared
 `user`, attaches that token as both the end-user token and the database-access token, runs, and
-closes the session (`crates/sutura-exec-oracle/src/end_user.rs`). No session carries two callers,
+closes the session (`crates/sutura-exec-oracle/src/end_user.rs`). Scope and `Drop` close it; no test
+checks that, because the fake listener closes every session itself. No session carries two callers,
 so a context that is not cleared cannot reach a second caller; the boot connection carries none.
 `attaching` refuses a dial that is not verified TLS before it dials, and a database that does not
 offer end-user security contexts at boot. The cost is one login per question, the token login's cost.
 
 **What Oracle's Deep Data Security guide says the client sends, and what the database needs.** The
-payload holds a database-access token, an end-user token that the guide describes as omittable, and
-optional data roles and attributes. The database-access token is an on-behalf-of or client-credentials
+payload holds a database-access token, an end-user token, and optional data roles and attributes.
+The guide's "Changes in This Release" page lists the omittable end-user token as new in 23.26.4, so
+it does not apply to the pinned 23.26.3 image. The database-access token is an on-behalf-of or client-credentials
 token. The database checks the signature and expiry of both tokens and the `aud` claim of the
 database-access token. The payload is the same for every identity provider; the database settings
 and the claim that names the user differ:
@@ -2452,10 +2454,11 @@ and the claim that names the user differ:
 | OCI IAM                                         | `OCI_IAM`                | `IDENTITY_PROVIDER_OAUTH_CONFIG`: `app_id`, `domain_url`, and the credential `OCI_IAM_DOMAIN_DB_CRED$`                                   | `sub`            |
 | Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG`: `issuer`, `jwks_uri`, `audience`, `username_claim`, `application_id_claim`, `roles_claim`, `unique_id_claim` | `username_claim` |
 
-The guide lists the `OAUTH2` type as new in Oracle AI Database 23.26.4. The pinned image is 23.26.3
-(`gvenzl/oracle-free:23.26.3-faststart`), and the `oracle-tier` venue saw it answer `ORA-00096`
-for that type. So on the pinned image a Keycloak-issued token cannot be trusted by the database; on
-23.26.4 or later the guide says it can. sutura holds no cell for either case. sutura has no key that
+The guide's "Changes in This Release" page lists the `OAUTH2` type, Keycloak the initial supported
+provider, as new in Oracle AI Database 23.26.4. The pinned image is 23.26.3
+(`gvenzl/oracle-free:23.26.3-faststart`), for which the guide does not list the type. The 26ai
+Reference page for `IDENTITY_PROVIDER_TYPE` still lists only `AZURE_AD`, `OCI_IAM` and `NONE`, so
+Oracle's own pages disagree. sutura holds no cell for either image. sutura has no key that
 names the issuer, so it cannot refuse an issuer at load: a token from an issuer the database does
 not trust is the database's refusal.
 
@@ -2467,7 +2470,8 @@ if they are granted to its application identity, and a request for an ungranted 
 This is what the guide says. No cell here has asked a server.
 
 **What the guide does not say.** It does not say whether one token may fill both fields of a
-two-token payload, which is what sutura sends. It states no error numbers for a refused token. It
+two-token payload, which is what sutura sends. The same 23.26.4 entry documents a one-token payload:
+omit the end-user token and send only the database-access token. sutura does not send that payload. It states no error numbers for a refused token. It
 does not say that the database checks the `iss` claim for Entra ID or OCI IAM.
 
 **The limit.** A fake listener shows what the driver sends (`crates/sutura-exec-oracle/src/tests/end_user.rs`).

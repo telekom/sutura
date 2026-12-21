@@ -222,6 +222,7 @@ fn an_unknown_caller_session_is_refused_without_repeating_it() {
     );
     assert!(!rendered.contains("shared-pool-7f3a"), "{rendered}");
 }
+
 /// An `openapi` catalog is read over HTTP, so it is refused at load without the endpoint its reader
 /// dials, naming the kind and the key.
 #[test]

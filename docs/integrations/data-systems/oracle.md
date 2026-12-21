@@ -296,8 +296,9 @@ the shared schema's grants plus the global roles that the database maps from the
 With `caller_session: end-user-context`, sutura opens a session for each query as `user` and
 attaches the token from the last hop as the session's end-user security context, both as the
 end-user token and as the database-access token. sutura closes the session when the query ends, so
-no session carries the context of two callers. No caller's query runs on the connection that sutura
-opens at startup.
+no session carries the context of two callers. Scope and `Drop` close the session. No test checks
+this, because the fake listener closes every session itself. No caller's query runs on the
+connection that sutura opens at startup.
 
 - The database must trust the issuer of the token. Oracle's Deep Data Security guide names
   these identity providers:
@@ -309,14 +310,16 @@ opens at startup.
   | Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG` with `issuer`, `jwks_uri`, `audience` and claim names                              |
 
 - The guide lists `OAUTH2` as new in Oracle AI Database 23.26.4. The image that the `oracle-tier`
-  job pins is 23.26.3, and it refused `OAUTH2` with `ORA-00096`. On that image a token that
-  Keycloak issued is not trusted by the database. sutura has no cell for `OAUTH2` on any image.
+  job pins is 23.26.3, and the guide does not list `OAUTH2` for it. The 26ai Reference page for
+  `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`. sutura has no cell for
+  `OAUTH2` on any image.
 - sutura sends the same payload for every identity provider. The `delegation` hops make the token:
   `grant: on-behalf-of` for Entra ID, as in the example above. No cell here shows that an OCI IAM
   domain accepts a `token-exchange` hop.
 - The last hop's audience is the audience that the database's identity provider settings name.
 - sutura has no setting that names the issuer, so it cannot refuse an issuer that the database does
-  not trust at start. The database refuses the token.
+  not trust at start. The one live run that sent a token to a database with no identity provider saw
+  the connection close after about 30 seconds. It saw no Oracle error number.
 - Name each table that the source reads in `SET USE DATA GRANTS ONLY ON <table>`. The guide says
   the database applies data grants on top of ordinary privileges, so without this statement the
   ordinary privileges of `user` still let a query read the table.
