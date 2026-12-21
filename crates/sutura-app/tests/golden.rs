@@ -109,6 +109,10 @@ mod table_alias;
 mod period_table;
 
 #[cfg(test)]
+#[path = "golden/answer_label.rs"]
+mod answer_label;
+
+#[cfg(test)]
 #[path = "golden/service.rs"]
 mod service;
 

@@ -41,6 +41,10 @@ updates:
       # Remove when the MCP service teardown is compatible with the new SDK.
       - dependency-name: rmcp
         versions: ["3.14.0"]
+      # Remove when a published arrow-ipc requires flatbuffers 26. sutura-flight's peer-IPC test
+      # passes flatbuffers builders to arrow-ipc, which requires 25.x, so a 26 bump is a type mismatch.
+      - dependency-name: flatbuffers
+        update-types: ["version-update:semver-major"]
     groups:
       # One PR for a patch sweep rather than five. A minor or major bump stays separate,
       # because that is the one worth reading. Groups are first-match ("If a dependency matches

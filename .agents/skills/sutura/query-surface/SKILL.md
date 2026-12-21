@@ -154,6 +154,29 @@ cells red naming the assembly, measured on the same head. A gate would cost maki
 vocabulary unrepresentable, which duplicates most of `RefusalReason`; until someone pays that, this
 is prose.
 
+## Answer labels
+
+**One producer, and the served text does not show them**
+(`docs/adr/20261221055826-answer-labels.md`). Only the local catalog declares an `answer_label:`.
+DataHub and Entropy do not yet. An answer under a label is measured through the service on DataFusion
+and DuckDB only. The prompt, the HTTP catalog body and the MCP catalog text show names, so a caller
+is not told which column an entry answers under (slice 4). A bare name labels a column only under
+the domain's `test-fakes` feature, and a name-only call in production code is refused only by the
+`check-production` pass of `just check-default-features`: `just validate` does not see it. That pass
+compiles a shipped package's default-feature closure. A crate that does not ship, or one reached
+only through a non-default feature, is not compiled by it.
+
+**A table named `period` loads; a label spelling a table does not.** `LabelShadowsTable` holds a
+metric's label and each of its dimensions' labels against the tables that metric's declaration
+names: its model's table, a ratio term's table, each joined table of a dimension chain and each
+shared calendar. It no longer holds the time-bucket label: the generator reads a table whose name
+folds to a projected label through an internal alias (`generate/qualify.rs`). Cells read a table
+named `period` on `DuckDB`, Postgres, `ClickHouse`, `BigQuery` and Oracle, and
+`golden/period_table.rs` does it from a catalog document on the first three. `DataFusion` renders
+no SQL, Foundry has no registered data system, and Cube has no cell. **The limit:** no data-system
+cell covers a metric or dimension label spelling a table, so those stay refused. The variant keeps
+its name for them.
+
 ## Built and not wired - do not cite as an invariant
 
 Exists, is tested, has no caller from any binary - a claim about the COMPILE step below, not
@@ -174,33 +197,6 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   that executes it. **The engine executing a leg does not narrow this**, and the reason is the same
   fact read the other way: that path builds a logical plan and renders nothing, so there is still no
   statement for an authored expression to be part of.
-- **Answer labels load, the planner reads them, and nothing sets one**
-  (`docs/adr/20261221055826-answer-labels.md`). A metric or a dimension may carry an `AnswerLabel`,
-  and `Metric::new` and `Definitions::assemble` hold the rules on the effective label.
-  `ResultLabel::dimension` and `ResultLabel::measure` take the catalog entry, so every plan shape
-  projects the effective label, the anchor check reads its column by it, and a remote leg's
-  dimension key is matched to the declared dimension by it. But no catalog adapter or document field
-  produces a label, and no run against a data system has projected one: the tests are over plans
-  and fakes. So no producer may land before its conformance row. What keeps one from landing first
-  is the `check-guidance` absence entry "no production code sets an answer label", which fails on a
-  production call of `.with_answer_label(`, `.answered_as(` or either with `::`. **The limit:** it
-  matches those spellings in `crates/*/src`, so a struct literal inside `catalog`, or any other
-  route to the field, is not seen. **A second limit:** a bare name labels a column only under the
-  domain's `test-fakes` feature. A name-only call in production code is refused by the
-  `check-production` pass of `just check-default-features` (in `just gates`), which builds the
-  shipped packages' library and binaries with no dev-dependency feature on. `just validate` builds
-  with every feature and does not see it, and the pass does not cover a crate that does not ship, or
-  one reached only through a non-default feature.
-- **A table named `period` loads; a label spelling a table does not.** `LabelShadowsTable` holds a
-  metric's label and each of its dimensions' labels against the tables that metric's declaration
-  names: its model's table, a ratio term's table, each joined table of a dimension chain and each
-  shared calendar. It no longer holds the time-bucket label: the generator reads a table whose name
-  folds to a projected label through an internal alias (`generate/qualify.rs`). Cells read a table
-  named `period` on `DuckDB`, Postgres, `ClickHouse`, `BigQuery` and Oracle, and
-  `golden/period_table.rs` does it from a catalog document on the first three. `DataFusion` renders
-  no SQL, Foundry has no registered data system, and Cube has no cell. **The limit:** no data-system
-  cell covers a metric or dimension label spelling a table, so those stay refused. The variant keeps
-  its name for them.
 - **The DataHub catalog adapter decides a whole metric, and now serves it behind a feature.**
   `sutura-catalog-datahub` provides `Structure`, `Descriptions` and `Relationships` unconditionally
   and declares the metric kinds as **declared-and-empty may-provide** kinds

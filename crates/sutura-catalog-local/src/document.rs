@@ -20,9 +20,10 @@ use std::collections::BTreeSet;
 use sutura_domain::calendar::TimeRange;
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 use sutura_domain::catalog::{
-    Anchor, AnchorValue, Collation, Column, Description, Dimension, DimensionValue, InconsistentDefinitions, InvalidComparison,
-    InvalidDescription, InvalidDimensionValue, InvalidJoinKeys, InvalidSharedCalendars, InvalidViaChain, JoinKey, JoinKeys,
-    MaxTextBytes, Metric, Model, RawPrefilter, Redaction, Relationship, SharedCalendars, TextPolicy, ViaChain,
+    Anchor, AnchorValue, AnswerLabel, Collation, Column, Description, Dimension, DimensionValue, InconsistentDefinitions,
+    InvalidAnswerLabel, InvalidComparison, InvalidDescription, InvalidDimensionValue, InvalidJoinKeys, InvalidSharedCalendars,
+    InvalidViaChain, JoinKey, JoinKeys, MaxTextBytes, Metric, MetricIdentity, Model, RawPrefilter, Redaction, Relationship,
+    SharedCalendars, TIME_BUCKET_LABEL, TextPolicy, ViaChain,
 };
 use sutura_domain::expression::{AuthoredSql, Computation, InvalidComputation};
 use sutura_domain::knowledge::{Capability, KnowledgeCapabilities};
@@ -556,6 +557,11 @@ pub struct DimensionDoc {
     values: Option<BTreeSet<DimensionValue>>,
     #[serde(default)]
     description: Description,
+    /// The label an answer carries this dimension under. Absent means its name. Read as text and
+    /// parsed in [`MetricDoc::into_domain`], so a refusal names the metric and the dimension and
+    /// carries [`InvalidAnswerLabel`], as [`AnchorLiteral`] argues for the anchor's value.
+    #[serde(default)]
+    answer_label: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -582,6 +588,11 @@ pub struct MetricDoc {
     )]
     kind: DocumentKind,
     name: MetricName,
+    /// The label an answer carries this metric under. Absent means its name. A metric named like
+    /// the time bucket's label, `period`, loads only with a label of another spelling. Parsed in
+    /// [`Self::into_domain`], for the reason [`DimensionDoc::answer_label`] states.
+    #[serde(default)]
+    answer_label: Option<String>,
     model: ModelName,
     /// The domain's [`Measure`], deserialized directly rather than restated by a local `*Doc` shape.
     ///
@@ -704,6 +715,29 @@ pub enum InvalidMetricDocument {
         #[source]
         cause: InvalidDimensionValue,
     },
+    /// The metric's `answer_label:` is not a usable label.
+    #[error("metric {metric}'s answer label is not usable")]
+    AnswerLabel {
+        metric: MetricName,
+        #[source]
+        cause: InvalidAnswerLabel,
+    },
+    /// A dimension's `answer_label:` is not a usable label.
+    #[error("metric {metric}'s dimension {dimension} declares an answer label that is not usable")]
+    DimensionAnswerLabel {
+        metric: MetricName,
+        dimension: DimensionName,
+        #[source]
+        cause: InvalidAnswerLabel,
+    },
+    /// The metric is named like the time bucket's label and declares no label of its own. A label
+    /// never spells it, so this is the only way the domain's refusal arises from a document. The
+    /// dimension's twin is [`LocalCatalogError::DimensionShadowsTimeBucket`](crate::LocalCatalogError::DimensionShadowsTimeBucket), because the
+    /// domain checks a dimension against the bucket only once the whole catalog is assembled.
+    #[error(
+        "metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under; declare an `answer_label:` to keep the name"
+    )]
+    MetricShadowsTimeBucket { metric: MetricName },
     /// The `audience:` declaration is not a usable one - `docs/adr/0028`.
     #[error("metric {metric}'s audience declaration is not usable as one")]
     Audience {
@@ -755,8 +789,31 @@ impl MetricDoc {
                 })?),
                 None => None,
             };
-            dimensions.push(Dimension::new(doc.name, doc.column, via, doc.values, doc.description));
+            let label = doc
+                .answer_label
+                .as_deref()
+                .map(AnswerLabel::parse)
+                .transpose()
+                .map_err(|cause| InvalidMetricDocument::DimensionAnswerLabel {
+                    metric: self.name.clone(),
+                    dimension: doc.name.clone(),
+                    cause,
+                })?;
+            let dimension = Dimension::new(doc.name, doc.column, via, doc.values, doc.description);
+            dimensions.push(match label {
+                Some(label) => dimension.with_answer_label(label),
+                None => dimension,
+            });
         }
+        let label = self
+            .answer_label
+            .as_deref()
+            .map(AnswerLabel::parse)
+            .transpose()
+            .map_err(|cause| InvalidMetricDocument::AnswerLabel {
+                metric: self.name.clone(),
+                cause,
+            })?;
         let anchor = self
             .anchor
             .map(AnchorDoc::into_domain)
@@ -770,8 +827,12 @@ impl MetricDoc {
             cause,
         })?;
         let computation = Computation::assemble(self.measure, self.authored_sql).map_err(InvalidMetricDocument::Computation)?;
+        let identity = MetricIdentity::from(self.name);
         Metric::new(
-            self.name,
+            match label {
+                Some(label) => identity.answered_as(label),
+                None => identity,
+            },
             self.model,
             computation,
             self.required_filters,
@@ -786,7 +847,18 @@ impl MetricDoc {
             Some(calendars) => metric.with_shared_calendars(calendars),
             None => metric,
         })
-        .map_err(|cause| InvalidMetricDocument::Inconsistent(Box::new(cause)))
+        .map_err(InvalidMetricDocument::from_domain)
+    }
+}
+
+impl InvalidMetricDocument {
+    /// The domain's refusal, with the time-bucket one worded for a document: it can only come from a
+    /// metric with no `answer_label:`, because a label parses only if it does not spell the bucket's.
+    fn from_domain(cause: InconsistentDefinitions) -> Self {
+        match cause {
+            InconsistentDefinitions::MetricShadowsTimeBucket { metric } => Self::MetricShadowsTimeBucket { metric },
+            other => Self::Inconsistent(Box::new(other)),
+        }
     }
 }
 
