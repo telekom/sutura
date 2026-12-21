@@ -1861,7 +1861,8 @@ jobs:
           FUZZ_REQUIRED: ${{ needs.ci.outputs.fuzz_compile == 'true' && github.event_name != 'push' }}
         run: |
           set -eu
-          fail() { echo "ci-aggregate: RED - $*"; exit 1; }
+          red=false
+          fail() { echo "ci-aggregate: RED - $*"; red=true; }
           require() {
             if [ "$2" = success ]; then return; fi
             if [ "$3" != true ] && [ "$2" = skipped ]; then return; fi
@@ -1870,11 +1871,12 @@ jobs:
           require_when_selected() {
             if [ "$3" = true ] && [ "$2" != success ]; then
               fail "$1 must run but reported '$2'"
+              return
             fi
             require "$@"
           }
           # The gates `cancel-on-fast-gate-failure` acts on are read before QA, which reports
-          # 'cancelled' once the run is stopped: the red names the failed gate, not that symptom.
+          # 'cancelled' once the run is stopped: the first red names the failed gate, not that symptom.
           # `ci` and the fast checks are read before QA in both branches below.
           require_when_selected causality "$CAUS_RESULT" "$CAUS_REQUIRED"
           require_when_selected postgres-linked-driver "$PGD_RESULT" "$PGD_REQUIRED"
@@ -1896,6 +1898,7 @@ jobs:
           require_when_selected bigquery-conformance "$BQ_RESULT" "$BQ_REQUIRED"
           require_when_selected e2e-datahub-adbc "$DATAHUB_RESULT" "$DATAHUB_REQUIRED"
           require_when_selected fuzz-compile "$FUZZ_RESULT" "$FUZZ_REQUIRED"
+          if [ "$red" = true ]; then exit 1; fi
           echo "ci-aggregate: ok - all required checks green"
 
   queue-suite-receipt:
