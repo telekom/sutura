@@ -105,11 +105,13 @@ folded, except where a rule says exact. An entry with no label answers under its
 - One dimension name with two labels in the catalog. This one is exact: `region` labelled `area` in
   one metric and `Area` in another is refused, and `region` and `Region` labelled `area` and `zone`
   load.
-- A label that spells the name of a table the question reads. The time bucket's own label,
-  `period`, has its own rule for a table of that name: see the answer labels ADR.
+- A label of a metric, or of one of its dimensions, that spells the name of a table that metric's
+  declaration names: its model's table, a joined table, a ratio term's table or a shared calendar.
+  A table that no declaration names is not checked, and neither is another metric's table. Whether
+  a table named `period` loads is stated in the answer labels ADR.
 
-The reader does not compare entries of different metrics that never meet in one question. Two such
-dimensions may share a label.
+The reader never compares two differently named dimensions of different metrics, so two of them
+may share a label.
 
 A cube measure takes no `answer_label:`, because its metric name is `<cube>_<measure>` and never
 `period`. A cube dimension takes one, and every measure of the cube answers under it.

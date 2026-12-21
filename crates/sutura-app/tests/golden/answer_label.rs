@@ -9,9 +9,10 @@
 //! label belongs, or the bucket where an entry's `period` belongs, fails the cell.
 //!
 //! **Where it runs.** Seven data systems are registered. `DataFusion` and `DuckDB` have a row, offline.
-//! Postgres and `ClickHouse` have no row yet. `BigQuery` reads only the tables its CI job provisions.
-//! Oracle runs only in the `oracle-tier` job, so a row there needs a `Live-Cell:` trailer. Cube takes
-//! no table of its own.
+//! Postgres and `ClickHouse` have no row yet. `BigQuery`'s `open_on` refuses any table its dataset
+//! does not hold, which is the path this file takes. Oracle runs only in the `oracle-tier` job and
+//! under `just oracle-acceptance`. A row for either needs a `Live-Cell:` trailer. Cube takes no
+//! table of its own.
 //!
 //! **The limit:** a green row shows that the label reaches the answer through the plan and the
 //! generator on that engine. It does not show that every engine accepts every label the grammar
