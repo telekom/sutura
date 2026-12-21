@@ -69,6 +69,8 @@ name = "reload"
 required-features = ["fixtures"]
 
 [dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
 sutura-dev = { workspace = true }
 # `sutura_conformance::corpus` supplies this crate's own tests a real plan, posture and credential
 # fixture, so they drive the port against a real corpus question rather than a hand-built plan

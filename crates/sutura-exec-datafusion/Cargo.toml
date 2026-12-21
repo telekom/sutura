@@ -82,6 +82,8 @@ parking_lot = { workspace = true, optional = true }
 # The conformance packs, which `tests/conformance.rs` binds this engine to. A DEV-dependency, for
 # the reason the sibling adapter's manifest gives.
 [dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
 tracing-subscriber = { workspace = true }
 insta = { workspace = true }
 sutura-conformance = { workspace = true }

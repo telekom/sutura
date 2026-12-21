@@ -3,6 +3,8 @@
 //! Split out of `lib.rs` for the reason [`crate::tests_support`] is - the file reached the 1000-line
 //! gate, and the fakes it uses live there.
 
+mod answer_label;
+
 /// The port's deadline, at this call site: `docs/adr/0029`'s two RED cells.
 ///
 /// Its own module for the reason this file's own header gives - `tests.rs` was at the `max-lines`

@@ -29,6 +29,8 @@ jsonwebtoken = { workspace = true, optional = true }
 fixtures = ["dep:jsonwebtoken"]
 
 [dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
 # `sutura_conformance::delegation_packs!`, the multi-hop rows this adapter's per-caller token is held
 # to. A DEV edge, as `sutura-exec-oracle` takes it.
 sutura-conformance = { workspace = true }

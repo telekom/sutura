@@ -886,6 +886,8 @@ fn a_leg_with_a_key_truncated_to_a_grain_cannot_be_written() {
 }
 
 #[cfg(test)]
+mod answer_label;
+#[cfg(test)]
 mod calendars;
 #[cfg(test)]
 mod crossings;

@@ -26,6 +26,7 @@ mod merge;
 pub use merge::{ArmLegs, DrillAcrossCombiner};
 
 use crate::calendar::TimeRange;
+use crate::catalog::Metric;
 use crate::federation::Federation;
 use crate::model::{Grain, IdentifierCase, MetricName, SourceName};
 use crate::nonempty::NonEmpty;
@@ -56,8 +57,8 @@ pub enum Arm {
 /// A metric answered by one fact leg, which no lookup leg joins.
 ///
 /// Each answer key, and each distinct count's leaf key, is on the leg. The leg can group by more
-/// keys, so the combine aggregates it to the answer's keys and bucket. Its metric, bucket and
-/// measure label are read off the leg and the metric rather than passed beside them, so no argument
+/// keys, so the combine aggregates it to the answer's keys and bucket. Its metric and bucket are read
+/// off the leg, and its measure label off the metric entry the leg is checked against, so no argument
 /// can disagree with the leg.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LocalArm {
@@ -70,16 +71,56 @@ pub struct LocalArm {
 }
 
 impl LocalArm {
-    /// An arm over `fact`, whose leaves `federation` names and whose answer keys are `keys`.
+    /// An arm over `fact` that answers `measure` under its effective label, whose leaves `federation`
+    /// names and whose answer keys are `keys`.
+    ///
+    /// The leg holds the metric's name and digest and no label, so the label is read off the entry
+    /// and the entry is held to be the leg's own metric.
     ///
     /// # Errors
     ///
     /// [`DrillAcrossPlanError::NotFact`] for a leg that is not a fact leg;
+    /// [`DrillAcrossPlanError::MeasureNotOnLeg`] for a metric that is not the one the leg measures;
     /// [`DrillAcrossPlanError::TermsDoNotMatchFederation`] for terms that are not the federation's
     /// labels in order, or a leaf that names another model - a second fact is a [`Arm::Joined`]'s;
     /// [`DrillAcrossPlanError::KeyNotOnLeg`] for an answer key, or a pulled-up leaf's key, that the
     /// leg does not project.
+    pub fn answering(
+        measure: &Metric,
+        fact: LegPlan,
+        federation: Federation,
+        keys: Vec<ResultLabel>,
+    ) -> Result<Self, DrillAcrossPlanError> {
+        Self::assemble(fact, federation, keys, |leg| {
+            if measure.name() == leg {
+                Ok(ResultLabel::measure(measure))
+            } else {
+                Err(DrillAcrossPlanError::MeasureNotOnLeg {
+                    measure: measure.name().clone(),
+                    leg: leg.clone(),
+                })
+            }
+        })
+    }
+
+    /// An arm over `fact` whose measure is labelled by the leg's metric name, as a metric that
+    /// declares no answer label is. Fixtures only: production reads the label off the entry through
+    /// [`Self::answering`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::answering`], less the metric check.
+    #[cfg(any(test, feature = "test-fakes"))]
     pub fn new(fact: LegPlan, federation: Federation, keys: Vec<ResultLabel>) -> Result<Self, DrillAcrossPlanError> {
+        Self::assemble(fact, federation, keys, |leg| Ok(ResultLabel::measure(leg)))
+    }
+
+    fn assemble(
+        fact: LegPlan,
+        federation: Federation,
+        keys: Vec<ResultLabel>,
+        measure_label: impl FnOnce(&MetricName) -> Result<ResultLabel, DrillAcrossPlanError>,
+    ) -> Result<Self, DrillAcrossPlanError> {
         let LegPlan::Fact {
             metric,
             bucket,
@@ -93,6 +134,7 @@ impl LocalArm {
             });
         };
         let metric = metric.metric();
+        let measure_label = measure_label(metric)?;
         let leaves = federation.carried();
         let leaf_labels = labels(&federation);
         let mismatch = || DrillAcrossPlanError::TermsDoNotMatchFederation { metric: metric.clone() };
@@ -121,7 +163,7 @@ impl LocalArm {
             }
         }
         Ok(Self {
-            measure_label: ResultLabel::measure(metric),
+            measure_label,
             metric: metric.clone(),
             bucket: bucket.clone(),
             federation,
@@ -326,6 +368,9 @@ pub enum DrillAcrossPlanError {
     /// A local arm's leg does not project a key the arm needs.
     #[error("the leg of `{metric}` projects no key `{label}`")]
     KeyNotOnLeg { metric: MetricName, label: String },
+    /// A local arm is given a metric other than the one its leg measures.
+    #[error("the local arm's leg measures `{leg}`, not `{measure}`")]
+    MeasureNotOnLeg { measure: MetricName, leg: MetricName },
     /// A local arm's terms are not its federation's leaves.
     #[error("the leg of `{metric}` carries terms that do not match its federation")]
     TermsDoNotMatchFederation { metric: MetricName },
@@ -360,7 +405,10 @@ mod tests {
     //! Each refusal has a cell that builds the one shape the refusal names, and the negative control at
     //! the top builds the same arms with that shape removed.
 
+    use std::collections::BTreeSet;
+
     use crate::calendar::{Date, TimeRange};
+    use crate::catalog::{AnswerLabel, Audience, Description, Metric, MetricIdentity};
     use crate::federation::Federation;
     use crate::measure::{AggregatedColumn, Measure, Term};
     use crate::model::{Aggregate, ColumnName, DimensionName, Grain, MetricName, ModelName, SourceName, TableName};
@@ -753,6 +801,49 @@ mod tests {
             arm,
             Err(DrillAcrossPlanError::NotFact {
                 source_name: source("geo")
+            })
+        );
+    }
+
+    /// A metric entry named `name`, answered under `label` when one is given.
+    fn entry(name: &str, label: Option<&str>) -> Metric {
+        let mut identity = MetricIdentity::from(metric(name));
+        if let Some(text) = label {
+            identity = identity.answered_as(AnswerLabel::parse(text).expect("a test label is a label"));
+        }
+        Metric::new(
+            identity,
+            ModelName::parse("usage").expect("a test model is a model"),
+            Measure::Simple(Term::Aggregate(AggregatedColumn::new(Aggregate::Sum, column("amount")))),
+            Vec::new(),
+            column("month"),
+            BTreeSet::from([Grain::Month]),
+            Vec::new(),
+            None,
+            Description::default(),
+            Audience::Open,
+        )
+        .expect("no dimensions to collide")
+    }
+
+    #[test]
+    fn a_local_arm_answers_under_its_metrics_label_and_only_for_the_metric_its_leg_measures() {
+        let leg = || local_leg("usage", Grain::Month, &sum("amount"));
+        let labelled = LocalArm::answering(&entry("usage", Some("usage_total")), leg(), sum("amount"), answer_keys());
+        assert_eq!(
+            labelled.expect("the entry is the leg's own metric").measure_label(),
+            "usage_total"
+        );
+        let unlabelled = LocalArm::answering(&entry("usage", None), leg(), sum("amount"), answer_keys());
+        assert_eq!(
+            unlabelled.expect("the entry is the leg's own metric").measure_label(),
+            "usage"
+        );
+        assert_eq!(
+            LocalArm::answering(&entry("other", Some("usage_total")), leg(), sum("amount"), answer_keys()),
+            Err(DrillAcrossPlanError::MeasureNotOnLeg {
+                measure: metric("other"),
+                leg: metric("usage")
             })
         );
     }

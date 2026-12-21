@@ -249,9 +249,16 @@ impl<'d> Surface<'d> {
             .map(|reach| reach.dimension)
     }
 
-    /// Whether `dimension` is declared on `column`, reached through the leg's `joins`.
-    pub(super) fn reaches(&self, dimension: &DimensionName, column: &PlanColumn, joins: &[RelationshipName]) -> bool {
-        self.on(column, joins).any(|declared| declared.name() == dimension)
+    /// The dimension on `column`, reached through the leg's `joins`, that an answer projects under
+    /// `label`: a wire key carries the label and the receiver holds the entry.
+    pub(super) fn declared_under(
+        &self,
+        label: &DimensionName,
+        column: &PlanColumn,
+        joins: &[RelationshipName],
+    ) -> Option<&'d Dimension> {
+        self.on(column, joins)
+            .find(|declared| declared.answer_label() == label.as_str())
     }
 
     /// The filterable dimensions on `column`, reached through the leg's `joins`.

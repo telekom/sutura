@@ -74,7 +74,7 @@ fn local_arm(resolution: &Resolution<'_>, closed: &Measure) -> Result<LocalArm, 
     let labels: Vec<ResultLabel> = resolution
         .keys
         .iter()
-        .map(|key| ResultLabel::dimension(key.dimension.name()))
+        .map(|key| ResultLabel::dimension(key.dimension))
         .collect();
     let mut keys: Vec<PlanKey> = resolution
         .keys
@@ -105,5 +105,5 @@ fn local_arm(resolution: &Resolution<'_>, closed: &Measure) -> Result<LocalArm, 
         bindings: predicates_and_params(resolution, &requested, own_table, &time_column)?,
         range: resolution.range,
     };
-    Ok(LocalArm::new(fact, federation, labels)?)
+    Ok(LocalArm::answering(resolution.metric, fact, federation, labels)?)
 }

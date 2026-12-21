@@ -33,6 +33,8 @@ sutura-adbc = { workspace = true }
 # never more than one: the harness holds this adapter to the port's contract, and nothing shipped
 # should be able to reach it.
 [dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
 sutura-conformance = { workspace = true }
 
 [features]

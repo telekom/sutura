@@ -542,7 +542,7 @@ impl FederatedPlan {
         self.bucket.label()
     }
 
-    /// The label the answer's measure is emitted under - the metric's own certified name.
+    /// The label the answer's measure is emitted under - the metric's effective label.
     #[inline]
     pub fn measure_label(&self) -> &str {
         self.measure_label.as_str()

@@ -71,7 +71,7 @@ pub use crate::plan::federated::{
 #[cfg(any(test, feature = "fixtures"))]
 pub use crate::plan::federated::{NothingCombined, RefusingCombiner};
 pub use crate::plan::key::{KeyValue, PlanKey};
-pub use crate::plan::label::ResultLabel;
+pub use crate::plan::label::{DimensionEntry, MeasureEntry, ResultLabel};
 pub use crate::plan::leg::{Executable, LegPlan, LegTerm};
 pub use crate::plan::remote::{
     InvalidWireLabel, LegNotCertified, LegPart, LegWire, NotSendable, WireBucket, WireKey, WireLabel, WireTerm, to_wire,

@@ -33,5 +33,9 @@ ureq = { workspace = true, optional = true }
 sutura-http-client = { workspace = true, optional = true }
 sutura-tls = { workspace = true, optional = true }
 
+[dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
+
 [lints]
 workspace = true

@@ -1,8 +1,68 @@
 //! What a result column may be labelled, and the four things a label can be derived from.
 
-use crate::catalog::TIME_BUCKET_LABEL;
+use crate::catalog::{Dimension, Metric, TIME_BUCKET_LABEL};
+#[cfg(any(test, feature = "test-fakes"))]
 use crate::model::{DimensionName, MetricName};
 use crate::plan::federated::InternalLabel;
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A catalog entry a group-by column is labelled from, so a label is read off the entry and never
+/// off the name the entry is asked for by.
+///
+/// Sealed: the entries are [`Dimension`] and, for a fixture that declares no label, a bare
+/// [`DimensionName`](crate::model::DimensionName) under the `test-fakes` feature. **The limit, next to the claim:** a name-only
+/// call site fails to compile in a build without `test-fakes`, which `just check-default-features`
+/// runs. Every other gate passes `--all-features`, so in those a name still compiles.
+pub trait DimensionEntry: sealed::Sealed {
+    /// The label an answer carries this dimension under.
+    fn effective_label(&self) -> &str;
+}
+
+/// A catalog entry a measure column is labelled from. See [`DimensionEntry`] for the seal and its
+/// limit.
+pub trait MeasureEntry: sealed::Sealed {
+    /// The label an answer carries this metric's measure under.
+    fn effective_label(&self) -> &str;
+}
+
+impl sealed::Sealed for Dimension {}
+impl DimensionEntry for Dimension {
+    #[inline]
+    fn effective_label(&self) -> &str {
+        self.answer_label()
+    }
+}
+
+impl sealed::Sealed for Metric {}
+impl MeasureEntry for Metric {
+    #[inline]
+    fn effective_label(&self) -> &str {
+        self.answer_label()
+    }
+}
+
+#[cfg(any(test, feature = "test-fakes"))]
+impl sealed::Sealed for DimensionName {}
+#[cfg(any(test, feature = "test-fakes"))]
+impl DimensionEntry for DimensionName {
+    #[inline]
+    fn effective_label(&self) -> &str {
+        self.as_str()
+    }
+}
+
+#[cfg(any(test, feature = "test-fakes"))]
+impl sealed::Sealed for MetricName {}
+#[cfg(any(test, feature = "test-fakes"))]
+impl MeasureEntry for MetricName {
+    #[inline]
+    fn effective_label(&self) -> &str {
+        self.as_str()
+    }
+}
 
 /// The label one column of a result carries, which can only be built out of something already
 /// parsed.
@@ -11,7 +71,8 @@ use crate::plan::federated::InternalLabel;
 /// carries two kinds of label in one namespace. The internal kind is
 /// [`InternalLabel`](crate::plan::InternalLabel), a type: every rendering starts with a digit, and
 /// `crate::model`'s identifier parser refuses a leading digit as a FIRST character, so no
-/// [`DimensionName`], [`MetricName`], `ColumnName` or `TableName` can spell one. The public kind was
+/// [`DimensionName`](crate::model::DimensionName), [`MetricName`](crate::model::MetricName),
+/// `ColumnName` or `TableName` can spell one. The public kind was
 /// a `String` on [`PlanKey`](crate::plan::PlanKey) and [`LegTerm`](crate::plan::LegTerm), and what
 /// kept a public label out of the internal namespace was that `sutura_semantic::plan` happened to
 /// derive every one of them from a dimension name, a metric name or
@@ -49,10 +110,11 @@ use crate::plan::federated::InternalLabel;
 /// And the twin, so a rename cannot make that block pass vacuously:
 ///
 /// ```
-/// use sutura_domain::model::{ColumnName, DimensionName, TableName};
+/// use sutura_domain::catalog::Dimension;
+/// use sutura_domain::model::{ColumnName, TableName};
 /// use sutura_domain::plan::{PlanColumn, PlanKey, ResultLabel};
 ///
-/// fn _parsed(table: TableName, column: ColumnName, dimension: &DimensionName) -> PlanKey {
+/// fn _parsed(table: TableName, column: ColumnName, dimension: &Dimension) -> PlanKey {
 ///     PlanKey::new(ResultLabel::dimension(dimension), PlanColumn::new(table, column))
 /// }
 /// ```
@@ -96,7 +158,7 @@ use crate::plan::federated::InternalLabel;
 /// **And it does not deserialize, which no gate in this tree holds.**
 /// `cargo xtask check-serde-parse` is the gate for a derived `Deserialize` writing past a parse, and
 /// what makes a type its subject is a FALLIBLE constructor - a `-> Result<Self, _>`. The four above
-/// cannot fail, because nothing is left to reject once the argument is a certified name, so this
+/// cannot fail, because nothing is left to reject once the argument is a certified entry, so this
 /// type is outside the gate for being parsed too well. Measured: `#[derive(serde::Deserialize)]`
 /// here reports `check-serde-parse: ok - 649 struct(s) in 388 file(s), serde routed through parse`
 /// and `hygiene: ok - 34 gate(s)`. `telekom/sutura#446` carries the general case, which is the
@@ -129,10 +191,11 @@ use crate::plan::federated::InternalLabel;
 pub struct ResultLabel(String);
 
 impl ResultLabel {
-    /// The label a group-by key carries: the dimension's own certified name.
+    /// The label a group-by key carries: the dimension's effective label, which is its declared
+    /// answer label or else its name.
     #[inline]
-    pub fn dimension(name: &DimensionName) -> Self {
-        Self(String::from(name.as_str()))
+    pub fn dimension(dimension: &impl DimensionEntry) -> Self {
+        Self(String::from(dimension.effective_label()))
     }
 
     /// The label the truncated time column carries, which is one constant for every plan.
@@ -145,10 +208,11 @@ impl ResultLabel {
         Self(String::from(TIME_BUCKET_LABEL))
     }
 
-    /// The label the answer's measure carries: the metric's own certified name.
+    /// The label the answer's measure carries: the metric's effective label, which is its declared
+    /// answer label or else its name.
     #[inline]
-    pub fn measure(metric: &MetricName) -> Self {
-        Self(String::from(metric.as_str()))
+    pub fn measure(metric: &impl MeasureEntry) -> Self {
+        Self(String::from(metric.effective_label()))
     }
 
     /// A label in the namespace no question can name.
@@ -164,5 +228,28 @@ impl ResultLabel {
     #[inline]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{AnswerLabel, Description};
+    use crate::model::ColumnName;
+
+    #[test]
+    fn a_dimension_is_labelled_by_its_declared_label_and_else_by_its_name() {
+        let dimension = || {
+            Dimension::new(
+                DimensionName::parse("region").expect("a test dimension is a dimension"),
+                ColumnName::parse("region_code").expect("a test column is a column"),
+                None,
+                None,
+                Description::default(),
+            )
+        };
+        let labelled = dimension().with_answer_label(AnswerLabel::parse("area").expect("a test label is a label"));
+        assert_eq!(ResultLabel::dimension(&labelled).as_str(), "area");
+        assert_eq!(ResultLabel::dimension(&dimension()).as_str(), "region");
     }
 }

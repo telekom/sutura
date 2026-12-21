@@ -32,6 +32,8 @@ thiserror = { workspace = true }
 parking_lot = { workspace = true }
 
 [dev-dependencies]
+# `ResultLabel` fixtures built from a bare name, which a build without `test-fakes` refuses.
+sutura-domain = { workspace = true, features = ["test-fakes"] }
 # `sutura_conformance::corpus` supplies this crate's own unit test a real `LegPlan`, so the leg
 # rendering below is checked against the plan every bound adapter is held to rather than a
 # hand-built one nobody reviewed. `sutura-exec-clickhouse` and `sutura-exec-postgres` already take

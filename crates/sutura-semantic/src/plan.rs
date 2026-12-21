@@ -389,7 +389,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
     let keys: Vec<PlanKey> = resolution
         .keys
         .iter()
-        .map(|key| PlanKey::new(ResultLabel::dimension(key.dimension.name()), column_of(key, own_table)))
+        .map(|key| PlanKey::new(ResultLabel::dimension(key.dimension), column_of(key, own_table)))
         .collect();
 
     // **Where the statement's tables stop being a list and become a checked set.** Two tables whose
@@ -418,7 +418,7 @@ fn mono_plan(resolution: &Resolution<'_>, closed: &Measure) -> Result<QueryPlan,
             bucket,
             keys,
             measure,
-            ResultLabel::measure(metric.name()),
+            ResultLabel::measure(metric),
             bindings,
             resolution.range,
         )
@@ -533,7 +533,7 @@ fn guards_and_shared(
         }
         measures.push(PlannedMeasure::new(
             metric.name().clone(),
-            ResultLabel::measure(metric.name()),
+            ResultLabel::measure(*metric),
             measure,
             guard,
         ));

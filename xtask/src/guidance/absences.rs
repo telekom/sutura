@@ -202,9 +202,9 @@ const ABSENCES: &[Absence] = &[
         ],
     },
     Absence {
-        // `#2297`. The load rules accept a labelled entry while the planner and the SQL generator
-        // still project the name, so a producer landing first would be accepted at load and ignored
-        // in the answer. No spelling here matches a declaration, which reads `fn answered_as(`.
+        // `#2297`. The planner reads the effective label, but no run against a data system has
+        // projected one, so a producer may land only with its conformance row. No spelling here
+        // matches a declaration, which reads `fn answered_as(`.
         name: "no production code sets an answer label",
         claimed: &["No production code sets an answer label"],
         stated_in: &[
@@ -215,22 +215,22 @@ const ABSENCES: &[Absence] = &[
             Sighting {
                 over: &["crates/*/src/**/*.rs"],
                 holds: ".with_answer_label(",
-                means: "something sets a dimension's answer label before the generator reads the effective label",
+                means: "something sets a dimension's answer label before a data system has projected one",
             },
             Sighting {
                 over: &["crates/*/src/**/*.rs"],
                 holds: ".answered_as(",
-                means: "something sets a metric's answer label before the generator reads the effective label",
+                means: "something sets a metric's answer label before a data system has projected one",
             },
             Sighting {
                 over: &["crates/*/src/**/*.rs"],
                 holds: "::with_answer_label",
-                means: "a path call or a function reference sets a dimension's answer label before the generator reads the effective label",
+                means: "a path call or a function reference sets a dimension's answer label before a data system has projected one",
             },
             Sighting {
                 over: &["crates/*/src/**/*.rs"],
                 holds: "::answered_as",
-                means: "a path call or a function reference sets a metric's answer label before the generator reads the effective label",
+                means: "a path call or a function reference sets a metric's answer label before a data system has projected one",
             },
         ],
     },
