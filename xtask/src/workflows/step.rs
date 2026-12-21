@@ -39,14 +39,34 @@ pub(crate) fn job<'a>(text: &'a str, name: &str) -> Option<Vec<&'a str>> {
 /// this one.
 pub(crate) fn keyed_block<'a>(text: &'a str, indent: &str, name: &str) -> Option<Vec<&'a str>> {
     let header = format!("{indent}{name}:");
-    let deeper = format!("{indent}  ");
     let mut lines = text.lines().skip_while(|line| *line != header);
     lines.next()?;
-    Some(
-        lines
-            .take_while(|line| line.trim().is_empty() || line.starts_with(&deeper))
-            .collect(),
-    )
+    Some(under(lines, &format!("{indent}  ")))
+}
+
+/// The leading lines of `lines` that sit under a key, `deeper` being the prefix of its children.
+///
+/// A comment line is not a key, so one written shallower than `deeper` does not end the block: YAML
+/// ignores its indentation, and ending there hid every key after it from the gate reading it. A run
+/// of comments and blanks before the NEXT key is that key's own introduction, which is why it is
+/// cut off the end rather than joined.
+pub(crate) fn under<'a>(lines: impl Iterator<Item = &'a str>, deeper: &str) -> Vec<&'a str> {
+    let mut taken = Vec::new();
+    let mut introduction = None;
+    for line in lines {
+        if !line.trim().is_empty() {
+            if line.starts_with(deeper) {
+                introduction = None;
+            } else if line.trim_start().starts_with('#') {
+                introduction.get_or_insert(taken.len());
+            } else {
+                break;
+            }
+        }
+        taken.push(line);
+    }
+    taken.truncate(introduction.unwrap_or(taken.len()));
+    taken
 }
 
 /// One key of a step, whether it is written on the `-` line or below it.
@@ -149,6 +169,9 @@ pub(crate) fn named_step<'a>(text: &'a str, job_name: &str, step_name: &str) -> 
 fn indent(line: &str) -> usize {
     line.len().saturating_sub(line.trim_start().len())
 }
+
+#[cfg(test)]
+mod comment_lines;
 
 #[cfg(test)]
 mod tests {

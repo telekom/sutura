@@ -27,10 +27,7 @@ fn grants<'a>(header: &str, body: impl Iterator<Item = &'a str>, indent: &str) -
     if entry(header).is_some_and(|(_, value)| value.contains("write")) {
         found.push(String::from("*"));
     }
-    for (scope, value) in body
-        .take_while(|line| line.trim().is_empty() || line.starts_with(indent))
-        .filter_map(entry)
-    {
+    for (scope, value) in step::under(body, indent).into_iter().filter_map(entry) {
         if value.starts_with("write") {
             found.push(String::from(scope));
         }
@@ -81,6 +78,9 @@ pub(super) fn check(ci: &str) -> Vec<String> {
         show(&expected)
     )]
 }
+
+#[cfg(test)]
+mod comments;
 
 #[cfg(test)]
 mod tests {
