@@ -93,15 +93,20 @@ monthly	2026-06-01	32598
 `period`. An entry with no `answer_label:` answers under its name, as before.
 
 A label follows the rules of a name: ASCII, at most 63 bytes, no leading digit. It must not be
-`period` in any case. The reader refuses these clashes at load, with case folded:
+`period` in any case. The reader refuses these clashes at load. A label is compared with case
+folded, except where a rule says exact. An entry with no label answers under its name.
 
-- Within one metric, two dimensions whose names or labels are equal, or whose label spells the
-  other's name.
-- A dimension whose label spells its own metric's name or label, or whose name spells its own
-  metric's label.
-- Two metrics whose labels are equal, or a metric label that spells another metric's name.
-- One dimension name with two labels in the catalog. Two metrics that declare a dimension `region`,
-  one labelled `area` and the other `zone`, are refused.
+- Within one metric, two dimensions whose names fold together, whose labels fold together, or
+  where the label of one spells the name of the other.
+- A dimension whose label spells its metric's name or the label that metric declares, or whose name
+  spells the label that metric declares.
+- Two metrics whose names fold together, whatever their labels. Two metrics whose labels fold
+  together. A metric label that spells another metric's name.
+- One dimension name with two labels in the catalog. This one is exact: `region` labelled `area` in
+  one metric and `Area` in another is refused, and `region` and `Region` labelled `area` and `zone`
+  load.
+- A label that spells the name of a table the question reads. The time bucket's own label,
+  `period`, has its own rule for a table of that name: see the answer labels ADR.
 
 The reader does not compare entries of different metrics that never meet in one question. Two such
 dimensions may share a label.

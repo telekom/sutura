@@ -154,6 +154,14 @@ cells red naming the assembly, measured on the same head. A gate would cost maki
 vocabulary unrepresentable, which duplicates most of `RefusalReason`; until someone pays that, this
 is prose.
 
+**Answer labels have one producer, and the served text does not show them**
+(`docs/adr/20261221055826-answer-labels.md`). Only the local catalog declares an `answer_label:`.
+DataHub and Entropy do not yet. An answer under a label is measured through the service on DataFusion
+and DuckDB only. The prompt, the HTTP catalog body and the MCP catalog text show names, so a caller
+is not told which column an entry answers under (slice 4). A bare name labels a column only under
+the domain's `test-fakes` feature, and a name-only call in production code is refused only by the
+`check-production` pass of `just check-default-features`: `just validate` does not see it.
+
 ## Built and not wired - do not cite as an invariant
 
 Exists, is tested, has no caller from any binary - a claim about the COMPILE step below, not
@@ -174,11 +182,6 @@ they were **deleted rather than demoted**, which is the table's own rule applied
   that executes it. **The engine executing a leg does not narrow this**, and the reason is the same
   fact read the other way: that path builds a logical plan and renders nothing, so there is still no
   statement for an authored expression to be part of.
-- **Answer labels have one producer, and the served text does not show them**
-  (`docs/adr/20261221055826-answer-labels.md`). Only the local catalog declares an `answer_label:`.
-  DataHub does not, and Entropy does not yet. An answer under a label is measured through the
-  service on DataFusion and DuckDB only. The prompt, the HTTP catalog body and the MCP catalog text
-  show names, so a caller is not told which column an entry answers under (slice 4).
 - **The DataHub catalog adapter decides a whole metric, and now serves it behind a feature.**
   `sutura-catalog-datahub` provides `Structure`, `Descriptions` and `Relationships` unconditionally
   and declares the metric kinds as **declared-and-empty may-provide** kinds

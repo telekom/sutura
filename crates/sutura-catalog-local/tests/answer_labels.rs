@@ -213,19 +213,25 @@ mod tests {
     #[test]
     fn a_label_spelling_the_metric_name_is_refused_by_the_domain_through_the_load() {
         let dimensions = format!("dimensions:\n{}", dimension("region", "region", Some("revenue")));
-        let error = refused(
-            "collision",
-            &[("orders.md", MODEL), ("revenue.md", &metric("revenue", None, &dimensions))],
-        );
-        assert!(
-            matches!(
-                error,
-                LocalCatalogError::Inconsistent {
-                    cause: InconsistentDefinitions::DimensionShadowsMeasure { .. }
-                }
-            ),
-            "{error:?}"
-        );
+        // With a labelled metric only the name check can refuse the dimension's label.
+        for (case, metric_label) in [("collision", None), ("collision-labelled", Some("sales"))] {
+            let error = refused(
+                case,
+                &[
+                    ("orders.md", MODEL),
+                    ("revenue.md", &metric("revenue", metric_label, &dimensions)),
+                ],
+            );
+            assert!(
+                matches!(
+                    error,
+                    LocalCatalogError::Inconsistent {
+                        cause: InconsistentDefinitions::DimensionShadowsMeasure { .. }
+                    }
+                ),
+                "{case}: {error:?}"
+            );
+        }
     }
 
     #[test]

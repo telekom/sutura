@@ -9,9 +9,8 @@
 //! label belongs, or the bucket where an entry's `period` belongs, fails the cell.
 //!
 //! **Where it runs.** Seven data systems are registered. `DataFusion` and `DuckDB` have a row, offline.
-//! The other five arms are empty: no tier is provisioned on the host that wrote this, so a Postgres or
-//! `ClickHouse` row would have been unmeasured, and the other engines' rows belong to a later
-//! conformance run. `BigQuery` and Oracle read only the tables their CI jobs provision, and Cube takes
+//! Postgres and `ClickHouse` have no row yet. `BigQuery` reads only the tables its CI job provisions.
+//! Oracle runs only in the `oracle-tier` job, so a row there needs a `Live-Cell:` trailer. Cube takes
 //! no table of its own.
 //!
 //! **The limit:** a green row shows that the label reaches the answer through the plan and the
