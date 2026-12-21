@@ -18,9 +18,24 @@
 //! pass therefore skips any number whose alias folds to a label the statement projects. It is quoted
 //! like every other identifier here.
 //!
-//! **The limit: whether each target accepts a quoted, digit-leading table alias was not run.** Quoted
-//! identifiers may start with any character in the grammars this crate reads; only the rendered text
-//! is checked locally, and the live runs are what measure the rest.
+//! **What ran.** This crate checks the rendered text for every dialect and that it parses. The
+//! `sutura-app` golden cells `table_alias` (a hand-built plan) and `period_table` (a catalog document)
+//! read a table named `period` through the alias: `DuckDB` offline, Postgres and `ClickHouse` in the
+//! nix tiers, and for `table_alias` alone `BigQuery` and Oracle in their CI jobs, where it passed.
+//! `DataFusion` renders no SQL, so its row is a reference rather than a test of the alias.
+//!
+//! **What did not.** No engine where the alias was NEEDED has been shown red without it. Only
+//! `DuckDB` was run with this pass off, and its cell stays green, because `DuckDB` resolves the
+//! bare name. Foundry's aliased text is never executed. No data-system cell covers a table whose
+//! name equals a metric's or a dimension's label. No data-system cell runs the Oracle compound key
+//! probe over a shadowed table; `an_oracle_compound_key_probe_over_a_table_named_like_its_group_label_reads_it_through_an_alias`
+//! renders it as text only. No cell here renders a leg, a page, a bucket or a flashback statement
+//! over a shadowed table; they reach this pass through `named_objects_with` by reading the code.
+//! The one stacked alias test shadows a metric label and checks text only.
+//!
+//! **Authored SQL would bypass it.** An authored fragment qualifies its columns by the bare table
+//! name, and `expression::embed` inserts an `Expression::Raw`, which this pass does not walk. No
+//! adapter executes authored SQL today: boot refuses it, and the generator never calls `embed`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
