@@ -310,16 +310,19 @@ connection that sutura opens at startup.
   | Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG` with `issuer`, `jwks_uri`, `audience` and claim names                              |
 
 - The guide lists `OAUTH2` as new in Oracle AI Database 23.26.4. The image that the `oracle-tier`
-  job pins is 23.26.3, and the guide does not list `OAUTH2` for it. The 26ai Reference page for
-  `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`. sutura has no cell for
+  job pins is 23.26.3, and the guide does not list `OAUTH2` for it. On the pinned image the job
+  `multi-node-oracle` of `github.com/telekom/sutura/actions/runs/50904759928` printed
+  `ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai Reference page
+  for `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`. sutura has no cell for
   `OAUTH2` on any image.
 - sutura sends the same payload for every identity provider. The `delegation` hops make the token:
   `grant: on-behalf-of` for Entra ID, as in the example above. No cell here shows that an OCI IAM
   domain accepts a `token-exchange` hop.
 - The last hop's audience is the audience that the database's identity provider settings name.
 - sutura has no setting that names the issuer, so it cannot refuse an issuer that the database does
-  not trust at start. The one live run that sent a token to a database with no identity provider saw
-  the connection close after about 30 seconds. It saw no Oracle error number.
+  not trust at start. The one live run that sent a token to a database with no identity provider
+  (job `oracle-tier` of `github.com/telekom/sutura/actions/runs/40092861379`) saw the connection close after about 30
+  seconds: `connection has been closed`, with no Oracle error number.
 - Name each table that the source reads in `SET USE DATA GRANTS ONLY ON <table>`. The guide says
   the database applies data grants on top of ordinary privileges, so without this statement the
   ordinary privileges of `user` still let a query read the table.

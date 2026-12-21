@@ -1,7 +1,7 @@
 #!/bin/bash
 # A start-up script of the compose `oracle` service: adds a TCPS listener on 2484 over the wallet
-# `nix/oracle-tier-tls.sh` wrote and the service mounts at /opt/oracle/tls, then checks that the
-# image still has no configurable OAuth 2.0 provider. The image's healthcheck holds until this
+# `nix/oracle-tier-tls.sh` wrote and the service mounts at /opt/oracle/tls, then fails if the
+# image accepts `identity_provider_type = OAUTH2`. The image's healthcheck holds until this
 # returns, and a failure here stops the container, so a healthy tier serves TCPS.
 set -euo pipefail
 

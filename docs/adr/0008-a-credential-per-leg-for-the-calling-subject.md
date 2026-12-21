@@ -2456,7 +2456,9 @@ and the claim that names the user differ:
 
 The guide's "Changes in This Release" page lists the `OAUTH2` type, Keycloak the initial supported
 provider, as new in Oracle AI Database 23.26.4. The pinned image is 23.26.3
-(`gvenzl/oracle-free:23.26.3-faststart`), for which the guide does not list the type. The 26ai
+(`gvenzl/oracle-free:23.26.3-faststart`), for which the guide does not list the type. On that image
+the job `multi-node-oracle` of `github.com/telekom/sutura/actions/runs/50904759928` printed
+`ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai
 Reference page for `IDENTITY_PROVIDER_TYPE` still lists only `AZURE_AD`, `OCI_IAM` and `NONE`, so
 Oracle's own pages disagree. sutura holds no cell for either image. sutura has no key that
 names the issuer, so it cannot refuse an issuer at load: a token from an issuer the database does
@@ -2478,5 +2480,7 @@ does not say that the database checks the `iss` claim for Entra ID or OCI IAM.
 The `oracle-tier` job configures no identity provider, so no venue shows a database trusting a token
 or applying a data grant to an attached context, for any of the three. An earlier draft of this
 change carried a live cell that expected `ORA-52600` from a database with no identity provider; the
-venue saw the connection close after about 30 seconds instead, and the cell is removed. The
+venue saw the connection close after about 30 seconds instead (job `oracle-tier` of
+`github.com/telekom/sutura/actions/runs/40092861379`: `connection has been closed`, no Oracle error number), and the
+cell is removed. The
 `AGENTS.md` leg-2 sentence is unchanged.

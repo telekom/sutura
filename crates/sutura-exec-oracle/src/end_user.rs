@@ -17,8 +17,9 @@
 //!   login before its statement, under the adapter's one lock.
 //! - **Plaintext copies of the token are not zeroed.** sutura makes two plain `String` copies for the
 //!   driver's builder. The driver also encodes the context into a plain byte vector before it
-//!   obfuscates it, and decodes the obfuscated bytes into a new vector on every send. Nothing zeroes
-//!   any of these copies.
+//!   obfuscates it, and decodes the obfuscated bytes into a new vector on send: on the first send
+//!   after the context is set where the server supports the context hash, and on every send where it
+//!   does not. Nothing zeroes any of these copies.
 //! - **Closing the session is held by scope and `Drop`, not by a test.** The fake listener closes
 //!   every session itself, so a session kept open would fail no test.
 //! - **What the database does with the context is its own**: whether it accepts the token, and which
