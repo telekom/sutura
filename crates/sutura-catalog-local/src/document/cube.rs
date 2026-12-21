@@ -140,6 +140,7 @@ impl CubeDoc {
             let doc = MetricDoc {
                 kind: DocumentKind::Metric,
                 name,
+                answer_label: None,
                 model: self.model.clone(),
                 measure: measure.measure,
                 authored_sql: measure.authored_sql,

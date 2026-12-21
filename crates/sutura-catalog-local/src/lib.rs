@@ -32,14 +32,14 @@ use std::path::{Path, PathBuf};
 use sutura_domain::capabilities::{DefinitionCapabilities, DefinitionKind, MetadataCapabilities};
 use sutura_domain::catalog::{
     Definitions, DefinitionsByteBound, Description, InconsistentDefinitions, InvalidDescription, Metric, Model, Relationship,
-    UnlinkedContribution,
+    TIME_BUCKET_LABEL, UnlinkedContribution,
 };
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::{
     Absence, Caveat, Example, GlossaryEntry, InconsistentKnowledge, InvalidNoteBody, Knowledge, KnowledgeCapabilities,
     KnowledgeInput, NoteBody,
 };
-use sutura_domain::model::SourceName;
+use sutura_domain::model::{DimensionName, MetricName, SourceName};
 use sutura_domain::pinned::{
     CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
 };
@@ -192,6 +192,12 @@ pub enum LocalCatalogError {
         #[source]
         cause: InvalidNoteBody,
     },
+    /// A dimension named like the time bucket's label, with no `answer_label:` of its own. The
+    /// domain finds it once every metric is assembled, so no path is known.
+    #[error(
+        "dimension {dimension} of metric {metric} is named {TIME_BUCKET_LABEL}, which is the label the time bucket is projected under; declare an `answer_label:` on the dimension to keep the name"
+    )]
+    DimensionShadowsTimeBucket { metric: MetricName, dimension: DimensionName },
     #[error("the catalog does not hold together")]
     Inconsistent {
         #[source]
@@ -663,7 +669,12 @@ impl Collected {
     fn assemble(self, definitions_bound: DefinitionsByteBound) -> Result<Declared, LocalCatalogError> {
         let declared = self.declared.unwrap_or_else(<LocalCatalog as SemanticCatalog>::capabilities);
         let definitions = Definitions::assemble_bounded(self.models, self.relationships, self.metrics, definitions_bound)
-            .map_err(|cause| LocalCatalogError::Inconsistent { cause })?;
+            .map_err(|cause| match cause {
+                InconsistentDefinitions::DimensionShadowsTimeBucket { metric, dimension } => {
+                    LocalCatalogError::DimensionShadowsTimeBucket { metric, dimension }
+                }
+                cause => LocalCatalogError::Inconsistent { cause },
+            })?;
         let knowledge = Knowledge::assemble(
             &definitions,
             KnowledgeInput::new(
