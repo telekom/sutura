@@ -213,8 +213,10 @@ claim about database installations.
 A deployment may declare catalogs of more than one kind at once (for example `rdbms` alongside
 `datahub` or `markdown`). Each declared catalog is loaded on its own and the results are composed;
 when two catalogs define the same entity (a model, metric, relationship or other element), the
-catalog with the higher `catalogs[].precedence` weight wins silently - the lower-weight definition
-is dropped, with no error. Two catalogs tied on weight that actually collide on the same entity
+catalog with the higher `catalogs[].precedence` weight wins - the lower-weight definition is
+dropped and the drop is logged at `info`, with no error. Metric names that differ only in ASCII case
+count as one metric in that comparison; a note that names the dropped twin's own spelling then fails
+the composition, and nothing is served. Two catalogs tied on weight that actually collide on the same entity
 are refused at startup, naming both catalogs and the colliding entity, rather than resolved by
 declaration order.
 

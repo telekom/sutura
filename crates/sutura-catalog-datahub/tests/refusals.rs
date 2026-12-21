@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_dataset_with_an_unusable_description_is_refused() {
-        let outcome = refused(dataset("orders", "bigquery", "Bad\rdescription"));
+        let outcome = refused(dataset("orders", "bigquery", "Bad\u{85}description"));
         assert!(
             matches!(outcome, Some(DataHubError::Description { ref on, .. }) if on == "bigquery__orders"),
             "{outcome:?}"
@@ -143,7 +143,7 @@ mod tests {
     /// is unusable, not the dataset's other fields.
     #[test]
     fn a_dataset_with_an_unusable_description_is_skipped_by_default() {
-        let (models, skip) = graceful(dataset("orders", "bigquery", "Bad\rdescription"));
+        let (models, skip) = graceful(dataset("orders", "bigquery", "Bad\u{85}description"));
         assert_eq!(models, 1, "the model survives, only its description is dropped");
         assert!(matches!(skip.reason(), SkipReason::InvalidDescription), "{:?}", skip.reason());
         assert_eq!(skip.label(), "bigquery__orders");
@@ -153,7 +153,7 @@ mod tests {
     fn a_column_with_an_unusable_description_is_refused() {
         let orders = dataset("orders", "bigquery", "Orders.").with_column_metadata([(
             String::from("order_id"),
-            ColumnMetadata::new(None, Some(String::from("Bad\rdescription"))),
+            ColumnMetadata::new(None, Some(String::from("Bad\u{85}description"))),
         )]);
         let outcome = refused(orders);
         assert!(
@@ -168,7 +168,7 @@ mod tests {
     fn a_column_with_an_unusable_description_is_skipped_by_default() {
         let orders = dataset("orders", "bigquery", "Orders.").with_column_metadata([(
             String::from("order_id"),
-            ColumnMetadata::new(None, Some(String::from("Bad\rdescription"))),
+            ColumnMetadata::new(None, Some(String::from("Bad\u{85}description"))),
         )]);
         let (models, skip) = graceful(orders);
         assert_eq!(models, 1, "the model and its column survive, only the description is dropped");

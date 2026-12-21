@@ -47,10 +47,10 @@ pub struct Definitions {
 /// branch on the query path, and the failure surfaces as a data system error rather than as a
 /// refusal.
 ///
-/// **Two variants are raised by [`Metric::new`] and not by [`Definitions::assemble`]** -
-/// [`Self::DuplicateDimension`] and [`Self::TwoDimensionsOneLabel`], both about a pair the
-/// constructor is the last place that can see. They are in this enum anyway, so an adapter maps one
-/// type from both seams.
+/// **Three variants are raised by [`Metric::new`] and not by [`Definitions::assemble`]** -
+/// [`Self::DuplicateDimension`], [`Self::TwoDimensionsOneLabel`] and [`Self::MetricShadowsTimeBucket`],
+/// all about a name the constructor is the last place that can see. They are in this enum anyway, so an
+/// adapter maps one type from both seams.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InconsistentDefinitions {
     #[error("model {model} is declared twice")]

@@ -1,5 +1,5 @@
-//! Two measures of one cube whose names differ only in case are one measure, refused naming the
-//! cube, instead of reaching the consistency check as two metrics of one label.
+//! Two measures of one cube whose names differ only in case are refused naming the cube and both
+//! spellings, instead of reaching the consistency check as two metrics of one label.
 
 use super::Description;
 use super::cube::{CubeDoc, InvalidCubeDocument};
@@ -25,11 +25,7 @@ fn measures_that_differ_only_in_case_are_refused_and_two_that_differ_in_spelling
     let refused = cube(&["revenue", "margin", "Revenue"])
         .into_domain(&Description::default())
         .expect_err("a case twin of a measure is refused");
-    assert!(
-        matches!(refused, InvalidCubeDocument::MeasuresOneLabel { ref cube, ref first, ref second }
-            if cube.as_str() == "sales" && first.as_str() == "revenue" && second.as_str() == "Revenue"),
-        "{refused:?}"
-    );
+    assert!(format!("{refused:?}").starts_with("MeasuresOneLabel"), "{refused:?}");
     assert_eq!(
         refused.to_string(),
         "cube sales declares measures revenue and Revenue, which are one label once case is folded"

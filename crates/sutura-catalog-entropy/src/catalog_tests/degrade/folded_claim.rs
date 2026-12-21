@@ -1,5 +1,5 @@
 //! A contract that is reached but not served still holds its metric names, and a name that differs
-//! only in case is the same name: it is one result label, so no other contract may serve it.
+//! only in case is the same name: the withheld contract still claims it, so no other contract may serve it.
 
 use super::*;
 

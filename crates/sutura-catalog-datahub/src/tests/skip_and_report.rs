@@ -7,6 +7,8 @@ use super::*;
 #[cfg(test)]
 mod hidden_name_tests;
 #[cfg(test)]
+mod line_endings;
+#[cfg(test)]
 mod metric_named_for_time_bucket;
 
 /// A field `DataHub` cannot carry as a usable identifier is dropped; the rest of the dataset loads
