@@ -3660,8 +3660,8 @@ consumer of this field walks, and nothing else in the field is theirs. Not a <co
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-118-1"><a id="__codelineno-118-1" name="__codelineno-118-1" href="#__codelineno-118-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">with_answer_label</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">label</span><span class="p">:</span><span class="w"> </span><span class="nc">AnswerLabel</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span>
 </span></code></pre></div>
 <p>The same dimension, answered under <code>label</code> while still asked for by its name.</p>
-<p>No production code sets an answer label. <code>Metric::new</code> and <code>Definitions::assemble</code>
-refuse a label that collides with a neighbour, because only they see the neighbours.</p>
+<p><code>Metric::new</code> and <code>Definitions::assemble</code> refuse a label that collides with a neighbour,
+because only they see the neighbours.</p>
 <h4 id="implements_14">Implements<a class="headerlink" href="#implements_14" title="Permanent link">&para;</a></h4>
 <p><code>Clone</code>, <code>Debug</code>, <code>DimensionEntry</code>, <code>Eq</code>, <code>PartialEq</code>, <code>Sealed</code>, <code>Serialize</code></p>
 <h3 id="struct-anchor"><code>struct Anchor</code><a class="headerlink" href="#struct-anchor" title="Permanent link">&para;</a></h3>

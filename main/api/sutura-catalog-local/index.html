@@ -3901,6 +3901,7 @@ finer split is a cheap change if a caller ever needs the branch.</p>
 <p>Its own variant rather than folded into <code>Self::Frontmatter</code>, because it is a failure of the
   BODY and the path is not enough to find it: a reader told "could not read the frontmatter"
   would go and look at the frontmatter, which is fine.
+- <code>DimensionShadowsTimeBucket</code> - A dimension named like the time bucket's label, with no <code>answer_label:</code> of its own. The domain finds it once every metric is assembled, so no path is known.
 - <code>Inconsistent</code>
 - <code>UncheckableKnowledge</code> - The notes do not hold together with the definitions they are about.</p>
 <p>Separate from <code>Self::Inconsistent</code> because they are two checks over two halves of the
@@ -4269,6 +4270,9 @@ happened.</p>
   <code>sutura_domain::pinned::NotValidated::AnchorNotExecuted</code> already uses: this variant says
   which document to open, and whoever renders it walks the chain for which character to look
   for. Reported per metric rather than per field because a metric document declares one anchor.
+- <code>AnswerLabel</code> - The metric's <code>answer_label:</code> is not a usable label.
+- <code>DimensionAnswerLabel</code> - A dimension's <code>answer_label:</code> is not a usable label.
+- <code>MetricShadowsTimeBucket</code> - The metric is named like the time bucket's label and declares no label of its own. A label never spells it, so this is the only way the domain's refusal arises from a document. The dimension's twin is <code>LocalCatalogError::DimensionShadowsTimeBucket</code>, because the domain checks a dimension against the bucket only once the whole catalog is assembled.
 - <code>Audience</code> - The <code>audience:</code> declaration is not a usable one - the architecture decision.
 - <code>SharedCalendars</code> - The <code>shared_calendar:</code> list is empty or names a model twice.
 - <code>EmptyChain</code> - A dimension's <code>via:</code> chain names nothing.</p>
