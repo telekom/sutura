@@ -292,10 +292,10 @@ pub enum InconsistentDefinitions {
     /// dialect-agnostic bundle has to be held to the coarsest rule rather than to the serving
     /// target's.
     ///
-    /// **The time bucket's label is not held against a table.** The generator reads a table whose
-    /// name folds to a label the statement projects through an internal alias. `DuckDB`, Postgres,
-    /// `ClickHouse`, `BigQuery` and Oracle read a table named `period` that way. Foundry has no
-    /// registered data system. No data-system run covered a metric's or a dimension's label: refused.
+    /// **The time bucket's label is not held against a table.** The generator aliases a table whose
+    /// name folds to a projected label. `DuckDB`, Postgres, `ClickHouse`, `BigQuery` and Oracle read a
+    /// table named `period` that way; Foundry has no registered data system. No data-system cell covers
+    /// a table named like a metric's or a dimension's label, so those stay refused.
     ///
     /// `label` is a `String`: which kind of label collided is not what a reader branches on.
     #[error("metric {metric} projects the label {label}, which is also the name of the table {table} its statement reads")]
@@ -796,7 +796,7 @@ impl Definitions {
     }
 
     /// Every label this metric and its dimensions project except the time bucket's, against one table
-    /// name its statement reads.
+    /// name that metric's declaration names.
     ///
     /// **Every such label against every table, which is stricter than the collision that has to bite and
     /// deliberately so.** A joined table is in the `FROM` only when a dimension reached through it is
