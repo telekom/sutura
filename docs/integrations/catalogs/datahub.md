@@ -163,7 +163,7 @@ The reader refuses the read in both modes for a failed request (transport, authe
 status), for the shared `deadline_seconds`, for one entity whose page is over `max_response_bytes`
 at a page size of one, for a paging refusal (among them more than 100,000 entities of one type),
 for a page that is not JSON, and for a page whose envelope is not the shape the reader expects (no
-`entities` array, a `scrollId` that is not text, or a `batchGet` answer that is not an array).
+`entities` array, or a `scrollId` that is neither text nor null).
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those

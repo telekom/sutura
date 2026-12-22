@@ -137,8 +137,8 @@ The order covers the consistency check only. The reader still refuses the read, 
 a transport, authentication or error-status failure, for the shared read deadline, for one entity
 whose page is over `max_response_bytes` at a page size of one, for a paging refusal (among them more
 than 100,000 entities of one type), for a page that is not JSON, and for a page whose envelope is
-not the shape the reader expects (no `entities` array, a `scrollId` that is not text, or a
-`batchGet` answer that is not an array).
+not the shape the reader expects (no `entities` array, or a `scrollId` that is neither text nor
+null).
 
 **What is left out.** By default the consistency check's refusal leaves out the one record it names,
 and the load is assembled again without it:
@@ -152,8 +152,8 @@ and the load is assembled again without it:
 - two relationships sharing a name: counted as `InvalidRelationship`, the element `relationship`. Every
   relationship of that name is left out, as a model or metric collision leaves out every twin.
 
-A metric whose dimension reaches a relationship left out is refused as `UnknownRelationship` on the
-next round and left out as well. `strict: true` is unchanged: it assembles once and refuses on the
+A metric whose dimension reaches a relationship left out is refused as `UnknownRelationship` in a
+later round, one metric per round, and left out as well. `strict: true` is unchanged: it assembles once and refuses on the
 first cause, naming it.
 
 The code also leaves out a metric for `SharedCalendarNotReachable` (element: the calendar model) and
@@ -161,9 +161,9 @@ a relationship for a contradicted comparison (element: `relationship`). A DataHu
 neither a shared calendar nor a comparison, so no load reaches them and only a direct test of
 `absorb` covers them.
 
-**Logging.** The skips this change adds name the parsed model, column, dimension or relationship
-name as their element, or the word `relationship` for a duplicate or a contradicted comparison. A skip the converter already produced can carry the raw column text that
-failed to parse as its element. At startup the load logs one warning for each retained skip, at most
+**Logging.** The skips this change adds name the parsed model, column, dimension or label as their
+element, or the word `relationship` or `metric` where the cause names none. A skip the converter
+already produced can carry the raw column text that failed to parse as its element. At startup the load logs one warning for each retained skip, at most
 five for each reason, then one summary line with the exact count of each reason, and skips past five
 of one reason are counted, not logged by name (`LoadReport::log_startup`). A refresh logs only what
 changed from the previous load (`LoadReport::log_refresh`).
