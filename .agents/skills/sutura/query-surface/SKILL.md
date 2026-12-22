@@ -159,8 +159,8 @@ is prose.
 **Three producers** (`docs/adr/20261221055826-answer-labels.md`). The local catalog declares an
 `answer_label:` on a metric or a dimension. An Entropy semantic-model metric declares one in its
 vendor extension. A dimension of the shared metric document, which DataHub and Entropy contract
-metrics both decode, declares one as `answer_label`. No DataHub metric has a label: its top-level
-fields are display text and must not rename an answer column. An answer under a label is measured
+metrics both decode, declares one as `answer_label`. No DataHub metric has a label: no DataHub
+field outside the metric document may set one. An answer under a label is measured
 through the service on DataFusion and DuckDB only, for a local catalog. The prompt, the HTTP catalog
 body (`answer_label`, skipped when absent) and the MCP catalog text and JSON name the label of an
 entry whose label differs from its name: unlabelled output is unchanged. A caller cannot choose a

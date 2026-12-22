@@ -172,7 +172,8 @@ impl SuturaContent {
 /// holds. A deployment that stored a one-element SEQUENCE gets a scalar back instead - same meaning,
 /// different bytes - because the writer is keyed on the chain's length rather than on what was read.
 /// Round-tripping is therefore idempotent but not byte-preserving, and nothing here records the
-/// original spelling to make it so.
+/// original spelling to make it so. A stored `"answer_label":null` is written back without the key
+/// for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SuturaDimension {

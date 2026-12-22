@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::catalog::metric_document::decode;
+use crate::definitions::DefinitionDigest;
 use crate::model::IdentifierDialect;
 
 fn document(dimension: &str) -> String {
@@ -68,4 +69,17 @@ fn a_dimension_label_that_is_not_a_label_refuses_the_document() {
         read(&dimension).expect_err(&dimension);
     }
     read(r#"{"name":"region","column":"r","label":"area"}"#).expect_err("an unknown field is still refused");
+}
+
+#[test]
+fn a_dimension_label_moves_the_definition_digest() {
+    let digest = |dimension: &str| {
+        let content = read(dimension).expect("a document with this dimension loads");
+        let dimension = content.dimensions()[0].clone().into_domain().expect("a dimension converts");
+        DefinitionDigest::of_one(&super::metric("revenue", vec![dimension])).expect("a metric digests")
+    };
+    let plain = digest(r#"{"name":"region","column":"r"}"#);
+    let labelled = digest(r#"{"name":"region","column":"r","answer_label":"area"}"#);
+    assert_ne!(labelled, plain);
+    assert_eq!(labelled, digest(r#"{"name":"region","column":"r","answer_label":"area"}"#));
 }
