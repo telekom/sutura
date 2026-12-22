@@ -2785,7 +2785,7 @@ reader back to all of them.</p>
 - <code>Description</code> - Prose on a snapshot is not a usable description.
 - <code>ColumnDescription</code> - A column's own description did not pass the authored-prose rule.
 - <code>Inconsistent</code> - The models, relationships and columns did not hold together.
-- <code>Reassembly</code> - The consistency check named a metric in each of the most assemblies one load may take, and the last one is still refused. <code>cause</code> is what the last assembly named.
+- <code>Reassembly</code> - The load assembled one more time than its snapshot has metrics and relationships and the consistency check still refused over one. <code>cause</code> is what the check named last. No cell covers it.
 - <code>Knowledge</code> - The bundle's knowledge does not hold together.</p>
 <p>This adapter declares no knowledge capability, so any knowledge content it were handed would
   be refused here (the <code>UndeclaredContent</code> guard) rather than dropped or forwarded. Today no
@@ -3553,9 +3553,9 @@ carried as a report entry instead of a propagated <code>Err</code> when strict m
 <li><code>InvalidColumnDescription</code> - A valid field with an unusable description. The path can be a discovery field, not a SQL identifier.</li>
 <li><code>InvalidDescription</code></li>
 <li><code>InvalidPrimaryKey</code></li>
-<li><code>InvalidRelationship</code></li>
+<li><code>InvalidRelationship</code> - A relationship this adapter could not carry, or that the consistency check refused: its endpoint model, join column or name is not usable. In the second case the element names the model or column, or <code>relationship</code> where the refusal names only the relationship.</li>
 <li><code>InvalidMetric</code></li>
-<li><code>InconsistentMetric</code> - The consistency check refused the catalog over this metric: its own declaration does not hold together, or its name or label collides with another metric or a table. The element names the column, dimension or label where the refusal names one, and <code>metric</code> where it names only the metric.</li>
+<li><code>InconsistentMetric</code> - The consistency check refused the catalog over this metric: its own declaration does not hold together, or its name or label collides with another metric or a table. The element names the column, dimension, model or label where the refusal names one, and <code>metric</code> where it names only the metric.</li>
 <li><code>InvalidDimension</code></li>
 <li><code>InvalidMetricDescription</code></li>
 <li><code>MalformedEntity</code> - Wire-level, not domain-level: the entity's own JSON did not carry <code>field</code> in the shape <code>crate::http</code>'s <code>HttpAspectReader</code> expects - the non-strict mirror of <code>crate::http::HttpReaderError::UnexpectedShape</code>.</li>
