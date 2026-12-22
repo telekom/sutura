@@ -133,7 +133,9 @@ pub use sutura_domain::catalog::{
 };
 #[cfg(feature = "http")]
 use sutura_domain::catalog::{CatalogSearch, CatalogSearchPage, CatalogSearchRequest};
-use sutura_domain::catalog::{Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidDescription};
+use sutura_domain::catalog::{
+    Definitions, DefinitionsByteBound, InconsistentDefinitions, InvalidAnswerLabel, InvalidDescription,
+};
 use sutura_domain::definitions::NotDigestible;
 use sutura_domain::knowledge::KnowledgeCapabilities;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeInput};
@@ -291,6 +293,13 @@ pub enum DataHubError {
         on: String,
         #[source]
         cause: InvalidDescription,
+    },
+    /// A metric's answer label property is text that is not an answer label.
+    #[error("the answer label of metric {metric} is not usable")]
+    AnswerLabel {
+        metric: String,
+        #[source]
+        cause: InvalidAnswerLabel,
     },
     /// A column's own description did not pass the authored-prose rule.
     #[error("the description of column {column} on {on} is not usable")]

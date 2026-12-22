@@ -97,6 +97,9 @@ pub struct MetricAspect {
     /// The deployment-defined certified content, in the shape `DataHub` can actually store: one
     /// scalar structured property. `None` for a metric that carries no custom shape.
     sutura: Option<SuturaProperty>,
+    /// The text of the structured property a deployment configured as the answer label. Not yet
+    /// parsed: `convert_metric` parses it, and a text that is not a label skips the metric.
+    answer_label: Option<String>,
 }
 
 impl MetricAspect {
@@ -111,7 +114,15 @@ impl MetricAspect {
             dialect,
             expression,
             sutura: None,
+            answer_label: None,
         }
+    }
+
+    /// The same metric, carrying `label` as the text of its answer label.
+    #[must_use]
+    pub fn with_answer_label(mut self, label: String) -> Self {
+        self.answer_label = Some(label);
+        self
     }
 
     /// A certified metric aspect: the expression string beside a deployment-defined content.
@@ -140,6 +151,7 @@ impl MetricAspect {
             dialect,
             expression,
             sutura: Some(SuturaProperty::new(json)),
+            answer_label: None,
         }
     }
 
@@ -183,6 +195,13 @@ impl MetricAspect {
     pub const fn sutura(&self) -> Option<&SuturaProperty> {
         self.sutura.as_ref()
     }
+
+    /// The text of the metric's answer label, when the deployment configured a property for it and
+    /// the metric carries one.
+    #[inline]
+    pub fn answer_label(&self) -> Option<&str> {
+        self.answer_label.as_deref()
+    }
 }
 
 impl<'de> Deserialize<'de> for MetricAspect {
@@ -200,6 +219,8 @@ impl<'de> Deserialize<'de> for MetricAspect {
             expression: String,
             #[serde(default)]
             sutura: Option<SuturaProperty>,
+            #[serde(default)]
+            answer_label: Option<String>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let urn = match raw.urn {
@@ -212,6 +233,7 @@ impl<'de> Deserialize<'de> for MetricAspect {
             dialect: raw.dialect,
             expression: raw.expression,
             sutura: raw.sutura,
+            answer_label: raw.answer_label,
         })
     }
 }
@@ -228,6 +250,9 @@ mod security_carve_out {
     fn metric_aspect_fields_are_accounted_for() {
         let metric = MetricAspect::new(String::new(), String::new(), String::new());
         let MetricAspect {
+            // catalog author text that picks the answer column's name; `Audience` stays a separate
+            // declaration
+            answer_label: _answer_label,
             urn: _urn,               // derived from name, reporting only, not security-relevant
             name: _name,             // a metric name, not security-relevant
             dialect: _dialect,       // the expression's dialect, not security-relevant

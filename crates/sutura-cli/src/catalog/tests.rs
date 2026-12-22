@@ -135,3 +135,8 @@ fn the_dataset_query_assembled_from_settings_names_every_written_scope_filter() 
 #[cfg(feature = "datahub")]
 #[path = "datahub_scope_tests.rs"]
 mod datahub_scope_tests;
+
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[path = "datahub_answer_label_tests.rs"]
+mod datahub_answer_label_tests;

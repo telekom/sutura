@@ -131,6 +131,7 @@ pub(super) fn open_one_datahub_catalog(
         .with_view_facets(settings.view_facets())
         .with_dataset_query(dataset_query)
         .with_structured_properties(settings.structured_properties().cloned())
+        .with_answer_label_property(settings.answer_label_property().cloned())
         .with_domains(settings.facets().domains())
         .with_incidents(settings.facets().incidents())
         .with_dataset_scope(filters.clone(), settings.platform_scope().clone())

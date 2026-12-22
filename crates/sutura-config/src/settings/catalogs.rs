@@ -228,18 +228,19 @@ fn datahub_settings(
     let exclude_tags = parse_tag_urns(settings.name(), "exclude_tags", raw_catalog.exclude_tags.as_deref())?;
     let owners = parse_owner_policy(settings.name(), raw_catalog.owners.as_deref())?;
     let structured_properties = parse_structured_properties(settings.name(), raw_catalog)?;
-    if raw_catalog
-        .data_contract_property
-        .as_ref()
-        .is_some_and(|property| property.as_str().contains(' '))
-    {
-        return Err(SettingsError::Catalog {
-            cause: InvalidCatalogSettings::InvalidStructuredProperties {
-                name: settings.name().clone(),
-                key: "data_contract_property",
-                reason: String::from("a DataHub qualified property name cannot contain spaces"),
-            },
-        });
+    for (key, property) in [
+        ("data_contract_property", &raw_catalog.data_contract_property),
+        ("answer_label_property", &raw_catalog.answer_label_property),
+    ] {
+        if property.as_ref().is_some_and(|property| property.as_str().contains(' ')) {
+            return Err(SettingsError::Catalog {
+                cause: InvalidCatalogSettings::InvalidStructuredProperties {
+                    name: settings.name().clone(),
+                    key,
+                    reason: String::from("a DataHub qualified property name cannot contain spaces"),
+                },
+            });
+        }
     }
     let view_facets = parse_view_facet_policy(settings.name(), raw_catalog)?;
     let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
@@ -261,6 +262,7 @@ fn datahub_settings(
         .with_datahub_links(parse_links(raw_catalog))
         .with_datahub_structured_properties(structured_properties)
         .with_data_contract_property(raw_catalog.data_contract_property.clone())
+        .with_answer_label_property(raw_catalog.answer_label_property.clone())
         .with_datahub_audience(audience)
         .with_datahub_platform_scope(platform_scope)
         .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
@@ -579,6 +581,7 @@ fn refuse_datahub_only_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
         ("containers", raw.containers.is_some()),
         ("structured_properties", raw.structured_properties.is_some()),
         ("data_contract_property", raw.data_contract_property.is_some()),
+        ("answer_label_property", raw.answer_label_property.is_some()),
         ("structured_property_allow", raw.structured_property_allow.is_some()),
         ("structured_property_deny", raw.structured_property_deny.is_some()),
         ("max_structured_property_bytes", raw.max_structured_property_bytes.is_some()),

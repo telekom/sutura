@@ -249,6 +249,8 @@ pub struct CatalogSettings {
     /// `catalog.kind: datahub` and `entropy` - the deployment-chosen property name.
     metric_property: Option<String>,
     data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
+    /// `catalog.kind: datahub` only - the structured property of a metric entity read as its answer label.
+    answer_label_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     /// `DataHub` models are discoverable but cannot be planned for execution.
     metadata_only: bool,
     owners: OwnerPolicy,
@@ -388,6 +390,7 @@ impl CatalogSettings {
             token_file: None,
             metric_property: None,
             data_contract_property: None,
+            answer_label_property: None,
             metadata_only: false,
             owners: OwnerPolicy::Full,
             facets: FacetPolicy::ALL,
@@ -921,6 +924,18 @@ impl CatalogSettings {
     #[must_use]
     pub const fn data_contract_property(&self) -> Option<&sutura_domain::catalog::StructuredPropertyName> {
         self.data_contract_property.as_ref()
+    }
+
+    /// Selects the metric property whose value is the metric's answer label.
+    #[must_use]
+    pub fn with_answer_label_property(mut self, name: Option<sutura_domain::catalog::StructuredPropertyName>) -> Self {
+        self.answer_label_property = name;
+        self
+    }
+
+    #[must_use]
+    pub const fn answer_label_property(&self) -> Option<&sutura_domain::catalog::StructuredPropertyName> {
+        self.answer_label_property.as_ref()
     }
 
     /// The declared read deadline in seconds, or `None` to use the reader's own recommended

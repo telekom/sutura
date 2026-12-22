@@ -63,6 +63,10 @@ pub(crate) struct RawCatalog {
     /// `catalog.kind: datahub`'s qualified dataset property for the data-contract search filter.
     #[serde(default)]
     pub(crate) data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
+    /// `catalog.kind: datahub`'s structured property on a metric entity whose value is that metric's
+    /// answer label.
+    #[serde(default)]
+    pub(crate) answer_label_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     /// Keep `DataHub` datasets available for discovery without creating executable model bindings.
     #[serde(default)]
     pub(crate) metadata_only: bool,
