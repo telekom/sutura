@@ -2838,7 +2838,7 @@ pinned bundle, or from a file an operator named.</p>
 </tr>
 <tr>
 <td>The bounds a question is held to</td>
-<td><code>MAX_DIMENSIONS</code>, <code>MAX_FILTERS</code>, <code>MAX_RANGE_DAYS</code> and <code>MAX_ROWS</code>, read from the code rather than typed</td>
+<td><code>MAX_DIMENSIONS</code>, <code>MAX_FILTERS</code>, <code>MAX_RANGE_DAYS</code> and <code>MAX_ROWS</code>, read from the code rather than typed, and the <code>top</code> bullet takes one sentence from the pinned bundle where a metric or dimension is named <code>period</code></td>
 </tr>
 <tr>
 <td>What this surface has no field for</td>
@@ -2862,7 +2862,7 @@ pinned bundle, or from a file an operator named.</p>
 </tr>
 <tr>
 <td>The metrics this deployment defines</td>
-<td><strong>The pinned bundle.</strong> Name, grains, dimensions, permitted values, the catalog author's own prose, and any <code>caveat</code> printed under the metric it is about</td>
+<td><strong>The pinned bundle.</strong> Name, answer label where it differs, grains, dimensions, permitted values, the catalog author's own prose, and any <code>caveat</code> printed under the metric it is about</td>
 </tr>
 <tr>
 <td>Worked questions</td>
@@ -2905,9 +2905,10 @@ would leave the document internally inconsistent: it would say "there is no way 
 advertise <code>run_sql</code>. That is worse than either sentence alone.</p>
 <p><strong>No measure expression.</strong> Of what a metric <em>is</em>, the document renders what <code>GET /v1/catalog</code>
 renders, and no further field. A caller needs a metric's name, prose, grains, dimensions and
-permitted values to ask a valid question. It needs no column name for that, and a column name in an
-agent's context is a name the agent will eventually try to use. By default no model,
-table or column name reaches the output. An operator can enable
+permitted values to ask a valid question. Where an entry's answer label differs from its name, it
+also needs that label to read the answer column. It needs no physical column name for a question,
+and a physical column name in an agent's context is a name the agent will eventually try to use. By
+default no model, table or column name reaches the output. An operator can enable
 <code>prompt.list_physical_schema</code> to list descriptive model, table and column metadata. That listing
 does not make a physical name queryable, and it does not certify a metric.</p>
 <p><strong><code>describe_catalog</code> takes two optional, mutually exclusive arguments, <code>model</code> and <code>metric</code></strong>, on

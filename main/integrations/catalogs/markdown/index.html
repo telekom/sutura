@@ -2947,9 +2947,12 @@ may share a label.</p>
 <p>A cube measure takes no <code>answer_label:</code>, because its metric name is <code>&lt;cube&gt;_&lt;measure&gt;</code> and never
 <code>period</code>. A cube dimension takes one, and every measure of the cube answers under it.</p>
 <p>An Entropy semantic-model metric takes <code>answer_label</code> in its vendor extension (see the <a href="../entropy/">Entropy page</a>). DataHub has no such field.</p>
-<p>The text that sutura serves to an agent (the prompt, the HTTP catalog body and the MCP catalog
-text) shows names only, so it does not yet say which column an entry answers under. In a question,
-<code>top: {by: period}</code> ranks by the time bucket, also when a metric is named <code>period</code>.</p>
+<p>For an entry whose label differs from its name, the prompt writes <code>Answered as `x`</code> on its own
+line under a metric and <code>(answered as `x`)</code> after a dimension name. The MCP catalog text writes
+<code>answered as x</code>. The HTTP catalog body and the JSON half of the MCP result carry <code>answer_label</code>. An
+entry with no label, or a label equal to its name, shows nothing extra. In a question,
+<code>top: {by: period}</code> ranks by the time bucket, also when a metric is named <code>period</code>. The prompt says
+so when a metric or dimension in the caller's view has that name, with case folded.</p>
 <h2 id="identity">Identity<a class="headerlink" href="#identity" title="Permanent link">&para;</a></h2>
 <p>The reader reads the files as the operating-system user of the sutura process. It uses no
 credential. It loads the catalog without the caller's identity, so every caller gets the same
