@@ -7619,7 +7619,8 @@ its own, narrower capability - see the architecture decision.
 a status route or <code>describe_catalog</code> sum across catalog kinds without depending on
 <code>sutura-catalog-datahub</code> from here - the domain depends on nothing outside it.</p>
 <h3 id="use-merged_offender_limit_per_reason"><code>use MERGED_OFFENDER_LIMIT_PER_REASON</code><a class="headerlink" href="#use-merged_offender_limit_per_reason" title="Permanent link">&para;</a></h3>
-<p>The most offenders a merged <code>CatalogLoadStatus</code> keeps for any single reason code.</p>
+<p>The most offenders a merged <code>CatalogLoadStatus</code> keeps for any single reason code, unless a
+merged status carries a larger <code>OffenderLimit</code>.</p>
 <p>However many catalogs are folded - replaces a flat shared cap across every reason
 (<code>github.com/telekom/sutura#2152</code> part b), for the same reason a single-catalog
 <code>sutura_catalog_datahub::report::LoadReport</code> retains per reason rather than in one shared
@@ -7640,6 +7641,17 @@ the kind of value the architecture decision argues a counts-only surface
 must never leak. A reader of <code>CatalogLoadStatus::offenders</code> is trusted by its own caller to
 have already checked that grant - this type carries no scope of its own, because a value cannot
 refuse to be read once it exists in memory.</p>
+<h3 id="use-invalidoffenderlimit"><code>use InvalidOffenderLimit</code><a class="headerlink" href="#use-invalidoffenderlimit" title="Permanent link">&para;</a></h3>
+<p>A declared <code>offenders_per_reason</code> outside <code>1</code> to <code>MAX_OFFENDERS_PER_REASON</code>.</p>
+<h3 id="use-max_offenders_per_reason"><code>use MAX_OFFENDERS_PER_REASON</code><a class="headerlink" href="#use-max_offenders_per_reason" title="Permanent link">&para;</a></h3>
+<p>The most a deployment may declare.</p>
+<p>A report holds at most this many examples for each skip reason it names, so the value bounds
+the number of examples, and with it the number of entries in the <code>catalog-status</code> answer and
+in the startup log summary line. It does not bound the size of one example: a dataset urn has
+no length cap here, is copied into each of its skips, and is limited only by the reader's
+<code>max_response_bytes</code>.</p>
+<h3 id="use-offenderlimit"><code>use OffenderLimit</code><a class="headerlink" href="#use-offenderlimit" title="Permanent link">&para;</a></h3>
+<p>A declared <code>catalogs[].offenders_per_reason</code>, parsed once so every later read is infallible.</p>
 <h3 id="use-contribution"><code>use Contribution</code><a class="headerlink" href="#use-contribution" title="Permanent link">&para;</a></h3>
 <p>One metadata source's record in the manifest.</p>
 <p><strong>No <code>Deserialize</code>, and that is what closes the last way in.</strong> A derived one admitted every
