@@ -116,17 +116,17 @@ another label for its own column. A dimension in the metric document takes an op
 not an identifier, or folds to `period`, drops the metric as `invalid_metric`. A label that collides
 is refused by the load rules, and the refusal also drops another author's metric: two metrics that
 give one dimension name different labels are both dropped, and under `strict: true` that refuses the
-load. In combined catalogs it refuses startup (`CompositionError::Definitions`), and on a refresh
-the bundle already served is kept.
+load. A disagreement between metrics of two combined catalogs refuses startup
+(`CompositionError::Definitions`), and on a refresh the bundle already served is kept.
 
 **Names and labels that collide.** The load checks the whole set of metrics at the end, so some
 refusals name a metric only there: a dimension whose answer label (its name when it declares none)
-is `period`, spells its own metric's name, or spells a table the metric's declaration names; two
+folds to `period`, spells its own metric's name, or spells a table the metric's declaration names; two
 metrics that give one dimension name different labels (both are dropped); a metric named like a
 table the metric's declaration names (its model, a ratio term's model, or a model a dimension's
 relationship reaches), metric names that differ only in ASCII case, and two metrics with one name. By default each such metric is dropped and counted
-as `inconsistent_metric`, the element naming the dimension or label where the refusal names one,
-and the rest loads. A load is checked at most 32 times, once more for each such refusal; a refusal
+as `inconsistent_metric`, the element naming the dimension or label where the refusal names one (for
+a label disagreement the element is `metric`), and the rest loads. A load is checked at most 32 times, once more for each such refusal; a refusal
 over a shared or folded name drops all of them at once. A load whose 32nd check is still refused
 for such a collision is refused. `strict: true` refuses the load on the first of them, naming it.
 A collision found first drops the metric and a defect checked after it is not named; one checked
