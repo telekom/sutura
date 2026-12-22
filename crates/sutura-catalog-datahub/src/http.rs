@@ -137,6 +137,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use sutura_domain::catalog::{StructuredPropertyPolicy, ViewFacetPolicy};
 use sutura_domain::identity::Secret;
+use sutura_domain::pinned::SkipEffect;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
     EndpointMessage, InvalidEndpoint, InvalidPageLimits, InvalidReadBounds, MAX_CONSECUTIVE_EMPTY, OutboundAgent, PageLimits,
@@ -907,6 +908,7 @@ impl HttpAspectReader {
                         SkipReason::MalformedEntity {
                             entity: ENTITY,
                             field: VALUE_FIELD,
+                            effect: SkipEffect::OtherElementLeftOut,
                         },
                     ));
                     continue;

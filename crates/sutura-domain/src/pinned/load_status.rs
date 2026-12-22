@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use super::offender_limit::OffenderLimit;
+use super::skip_effect::SkipEffect;
 
 /// One dropped element, generic across adapters: a plain string urn rather than any adapter's own
 /// newtype, so this type costs the domain no dependency on an adapter crate.
@@ -21,16 +22,31 @@ pub struct SkippedElement {
     platform: Option<String>,
     element: Option<String>,
     reason: &'static str,
+    effect: Option<SkipEffect>,
 }
 
 impl SkippedElement {
+    /// An element with no stated effect; [`Self::with_effect`] states one.
     pub fn new(urn: impl Into<String>, platform: Option<String>, element: Option<String>, reason: &'static str) -> Self {
         Self {
             urn: urn.into(),
             platform,
             element,
             reason,
+            effect: None,
         }
+    }
+
+    #[must_use]
+    pub const fn with_effect(mut self, effect: SkipEffect) -> Self {
+        self.effect = Some(effect);
+        self
+    }
+
+    /// What the skip cost, for a producer that states it; `None` for one that does not.
+    #[must_use]
+    pub const fn effect(&self) -> Option<SkipEffect> {
+        self.effect
     }
 
     #[must_use]
@@ -69,6 +85,7 @@ pub struct CatalogLoadStatus {
     counts: BTreeMap<&'static str, usize>,
     offenders: Vec<SkippedElement>,
     models: usize,
+    effects: BTreeMap<SkipEffect, usize>,
     /// The per-reason limit the producer kept offenders at. Read only by [`Self::merge`], so it is
     /// not part of the serialized status.
     #[serde(skip)]
@@ -85,6 +102,7 @@ impl CatalogLoadStatus {
             counts,
             offenders: Vec::new(),
             models: 0,
+            effects: BTreeMap::new(),
             offender_limit: OffenderLimit::DEFAULT,
         }
     }
@@ -99,8 +117,18 @@ impl CatalogLoadStatus {
             counts,
             offenders,
             models: 0,
+            effects: BTreeMap::new(),
             offender_limit: OffenderLimit::DEFAULT,
         }
+    }
+
+    /// Records how many skips had each [`SkipEffect`]. A producer that states effects passes the
+    /// tally of the skips it counts in `total`; a producer that states none adds nothing, so a
+    /// merged status can sum to less than its `total`.
+    #[must_use]
+    pub fn with_effects(mut self, effects: BTreeMap<SkipEffect, usize>) -> Self {
+        self.effects = effects;
+        self
     }
 
     /// Records the per-reason limit the offenders were kept at, so a merge does not cut them below
@@ -143,6 +171,11 @@ impl CatalogLoadStatus {
         self.total
     }
 
+    /// How many skips had each [`SkipEffect`]; empty for a producer that states none.
+    pub const fn effects(&self) -> &BTreeMap<SkipEffect, usize> {
+        &self.effects
+    }
+
     /// How many were dropped per reason, keyed by the adapter's own stable reason code (e.g.
     /// `sutura_catalog_datahub::report::SkipReason::code`).
     pub const fn counts(&self) -> &BTreeMap<&'static str, usize> {
@@ -174,8 +207,8 @@ impl CatalogLoadStatus {
         grouped
     }
 
-    /// Folds `other` into `self`, summing `total`, merging `counts` reason by reason, and merging
-    /// `offenders` per reason, each capped at [`MERGED_OFFENDER_LIMIT_PER_REASON`], or at the larger
+    /// Folds `other` into `self`, summing `total`, merging `counts` reason by reason, summing
+    /// `effects`, and merging `offenders` per reason, each capped at [`MERGED_OFFENDER_LIMIT_PER_REASON`], or at the larger
     /// [`OffenderLimit`] of the two statuses when that is above it - how a
     /// deployment with more than one open catalog reduces each one's status to a single value
     /// (`OpenedCatalogs::load_status` in `sutura-cli`). Appending in encounter order (the first
@@ -194,6 +227,9 @@ impl CatalogLoadStatus {
         self.total += other.total;
         for (&reason, &count) in &other.counts {
             *self.counts.entry(reason).or_insert(0) += count;
+        }
+        for (&effect, &count) in &other.effects {
+            *self.effects.entry(effect).or_insert(0) += count;
         }
         let mut kept_per_reason: BTreeMap<&'static str, usize> = BTreeMap::new();
         self.offenders.retain(|offender| {
