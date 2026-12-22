@@ -210,4 +210,6 @@ relationship is left out. No cell covers it.
 A `dataset` entity with no `schemaMetadata` aspect is counted as `no_schema`, not `malformed_entity`.
 Nothing in such an entity is malformed: it holds no columns. A `schemaMetadata` aspect that is
 present with the wrong shape is still `malformed_entity`. `strict: true` refuses both exactly as
-before. The reason code is new on the wire.
+before. The reason code is new on the wire. A `no_schema` skip names the element
+`schemaMetadata.value.fields`, a path inside the absent aspect, because the strict refusal and the
+skip use one element string.

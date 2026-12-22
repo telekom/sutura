@@ -214,7 +214,8 @@ separate limits for project or sutura model names.
 **A dataset with no schema.** A `dataset` entity with no `schemaMetadata` aspect has no columns. It is
 skipped and counted as `no_schema`, and `strict: true` refuses the load. A `schemaMetadata` aspect that
 is present but has no `fields` array is counted as `malformed_entity`. An aspect with an empty
-`fields` array is counted as `no_fields`.
+`fields` array is counted as `no_fields`. A `no_schema` skip names the element
+`schemaMetadata.value.fields`, a path inside the absent aspect.
 
 Every drop is counted by its reason and, for the first 20, kept as a detailed example (urn,
 platform, element path). A fresh load logs one summary line naming the total, the per-reason
