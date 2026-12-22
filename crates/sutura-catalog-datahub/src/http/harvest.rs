@@ -767,11 +767,11 @@ fn first_value(entity: &Value, matches: impl Fn(&str) -> bool) -> Option<&Value>
 /// no smaller unit a metric degrades to - and records one [`Skip`]. `strict: true` still refuses on
 /// the first such defect, exactly as before.
 ///
-/// `answer_label` names a second structured property, matched exactly: its urn is the name, with or
-/// without the `urn:li:structuredProperty:` prefix. Its first value is read as text and left
-/// unparsed, for [`crate::DataHubCatalog`] to parse. A first value that is not text drops the metric
-/// like a missing `metricInfo`. A metric with no `sutura` property is never converted, so its label
-/// is not read.
+/// `answer_label` names a second structured property, matched exactly. The name and the served urn
+/// may each carry the `urn:li:structuredProperty:` prefix, and match when what is left is equal.
+/// Its first value is read as text and left unparsed, for [`crate::DataHubCatalog`] to parse. A
+/// first value that is not text drops the metric like a missing `metricInfo`. A metric with no
+/// `sutura` property is never converted, so its label is not read.
 pub(super) fn harvest_metric(
     entity: &Value,
     property: &str,
@@ -865,9 +865,11 @@ pub(super) fn harvest_metric(
         .and_then(|first| first.get("string"))
         .and_then(Value::as_str);
     // A metric with no content is never converted, so its label is not read.
-    let label_value = answer_label
-        .filter(|_| sutura_scalar.is_some())
-        .and_then(|name| first_value(entity, |urn| structured_properties::key(urn) == name.as_str()));
+    let label_value = answer_label.filter(|_| sutura_scalar.is_some()).and_then(|name| {
+        first_value(entity, |urn| {
+            structured_properties::key(urn) == structured_properties::key(name.as_str())
+        })
+    });
     let label = label_value.and_then(|first| first.get("string")).and_then(Value::as_str);
     if label_value.is_some() && label.is_none() {
         skip_or_refuse!(

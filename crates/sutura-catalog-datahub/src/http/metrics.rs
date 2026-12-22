@@ -16,8 +16,8 @@ use crate::document::MetricAspect;
 )]
 impl HttpAspectReader {
     /// Reads the structured property named `property` on each metric entity as that metric's answer
-    /// label. The property's urn must be the name, with or without the `urn:li:structuredProperty:`
-    /// prefix. `None` (the default) reads no label.
+    /// label. The name and the property's urn may each carry the `urn:li:structuredProperty:` prefix, and
+    /// match when what is left is equal. `None` (the default) reads no label.
     #[must_use]
     pub fn with_answer_label_property(mut self, property: Option<StructuredPropertyName>) -> Self {
         self.answer_label_property = property;

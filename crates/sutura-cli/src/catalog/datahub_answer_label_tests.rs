@@ -134,6 +134,45 @@ fn a_metric_named_period_loads_under_the_label_its_property_gives_it() {
 }
 
 #[test]
+fn the_property_is_found_whether_the_setting_and_the_served_urn_carry_the_prefix() {
+    let prefixed = format!("urn:li:structuredProperty:{PROPERTY}");
+    for setting in [PROPERTY, prefixed.as_str()] {
+        for served in [PROPERTY, prefixed.as_str()] {
+            let mut period = entity("period", Some(json!({ "string": "period_value" })));
+            for property in period["structuredProperties"]["value"]["properties"]
+                .as_array_mut()
+                .expect("the entity carries its properties")
+            {
+                if property["propertyUrn"].as_str() == Some(prefixed.as_str()) {
+                    property["propertyUrn"] = json!(served);
+                }
+            }
+            let (catalog, server) = open(&format!("answer_label_property: {setting}"), vec![period]);
+            let pinned = catalog.load().expect("the labelled metric loads");
+            let loaded = pinned.definitions().metrics().get(&metric("period"));
+            assert_eq!(loaded.map(Metric::answer_label), Some("period_value"), "{setting} / {served}");
+            drop(server.finish());
+        }
+    }
+}
+
+#[test]
+fn the_first_matching_property_is_the_label() {
+    let mut period = entity("period", Some(json!({ "string": "first_value" })));
+    period["structuredProperties"]["value"]["properties"]
+        .as_array_mut()
+        .expect("the entity carries its properties")
+        .push(
+            json!({ "propertyUrn": format!("urn:li:structuredProperty:{PROPERTY}"), "values": [{ "string": "second_value" }] }),
+        );
+    let (catalog, server) = open(SETTING, vec![period]);
+    let pinned = catalog.load().expect("the labelled metric loads");
+    let loaded = pinned.definitions().metrics().get(&metric("period"));
+    assert_eq!(loaded.map(Metric::answer_label), Some("first_value"));
+    drop(server.finish());
+}
+
+#[test]
 fn a_label_that_is_not_a_label_skips_its_metric_and_strict_refuses_naming_it() {
     for text in ["1st", "Period", "two words", ""] {
         let value = json!({ "string": text });
