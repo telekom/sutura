@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sutura_domain::catalog::{Audience, Metric};
+use sutura_domain::catalog::{AnswerLabel, Audience, Metric, MetricIdentity};
 use sutura_domain::model::{Grain, IdentifierDialect, MetricName, ModelName};
 
 use crate::catalog::CatalogError;
@@ -65,6 +65,8 @@ pub enum MetricRefusal {
     NotAColumn,
     #[error("the metric name is not a valid metric name")]
     Name,
+    #[error("the metric declares an answer label that is not usable")]
+    AnswerLabel,
     #[error("the compiled definition is refused by the certified metric checks")]
     Definition,
 }
@@ -86,6 +88,7 @@ impl MetricRefusal {
             Self::RepeatedField => "ossie_metric_repeated_field",
             Self::NotAColumn => "ossie_metric_not_a_column",
             Self::Name => "ossie_metric_name",
+            Self::AnswerLabel => "ossie_metric_answer_label",
             Self::Definition => "ossie_metric_definition",
         }
     }
@@ -160,6 +163,10 @@ struct MetricData {
     #[serde(default)]
     time: Vec<String>,
     grains: Option<Vec<String>>,
+    /// The label an answer carries this metric under. Read as text and parsed in [`definition`], so
+    /// a text that is not a label is [`MetricRefusal::AnswerLabel`]. A value that is not text fails
+    /// the parse of this struct and is [`MetricRefusal::Extension`].
+    answer_label: Option<String>,
 }
 
 impl Expression {
@@ -204,12 +211,14 @@ const DOCUMENT_SUBJECT: &str = "semantic_model";
 ///
 /// A document that does not resolve - the marketplace's own built-in model among them - is skipped and
 /// counted, and so is one that is malformed. A metric that does not compile is counted and left out. A
-/// metric whose name a contract metric already holds (`claimed`) or that two documents both define is
-/// skipped, so the contract's metric wins and an Ossie name can never replace another. Both
-/// comparisons ignore ASCII case, because the definitions check refuses names that differ only in
-/// case; a name the final consistency check refused (`excluded`) is skipped too. Only the metric
-/// entity budget refuses: `limit` bounds the metrics compiled as well as the metrics kept, so a flood
-/// of colliding names cannot grow the working set.
+/// metric whose name or answer label a contract metric already holds (`claimed`), or that two
+/// documents both define, is skipped, so the contract's metric wins and an Ossie name can never
+/// replace another. So is a metric whose answer label folds to another Ossie metric's label or name.
+/// Every comparison ignores ASCII case, because the definitions check refuses names that differ only
+/// in case; a name the final consistency check refused (`excluded`) is skipped too. A label that
+/// spells a table is left to that check. Only the metric entity budget refuses: `limit` bounds the
+/// metrics compiled as well as the metrics kept, so a flood of colliding names or labels cannot grow
+/// the working set or spend assemblies.
 pub(crate) fn metrics(
     documents: &[Value],
     executables: &Executables,
@@ -269,21 +278,23 @@ pub(crate) fn metrics(
             }
         }
     }
-    let fold = |name: &MetricName| name.as_str().to_ascii_lowercase();
-    let folded_claims: BTreeSet<String> = claimed.iter().map(fold).collect();
-    let mut seen = BTreeSet::new();
-    let repeated: BTreeSet<String> = compiled
-        .iter()
-        .map(|metric| fold(metric.name()))
-        .filter(|name| !seen.insert(name.clone()))
-        .collect();
+    let folded_claims: BTreeSet<String> = claimed.iter().map(|name| name.as_str().to_ascii_lowercase()).collect();
+    let names: BTreeSet<String> = compiled.iter().map(folded_name).collect();
+    let repeated_names = repeated(&compiled, folded_name);
+    let repeated_labels = repeated(&compiled, folded_label);
     let mut kept = Vec::with_capacity(compiled.len());
     for metric in compiled {
-        let name = metric.name().as_str().to_owned();
+        let (name, label) = (folded_name(&metric), folded_label(&metric));
+        let shown = metric.name().as_str().to_owned();
         if excluded.contains(metric.name()) {
-            report.skip(SkipReason::InconsistentMetric, DOCUMENT_SUBJECT, Some(&name));
-        } else if folded_claims.contains(&fold(metric.name())) || repeated.contains(&fold(metric.name())) {
-            report.skip(SkipReason::OssieMetricCollision, DOCUMENT_SUBJECT, Some(&name));
+            report.skip(SkipReason::InconsistentMetric, DOCUMENT_SUBJECT, Some(&shown));
+        } else if folded_claims.contains(&name)
+            || folded_claims.contains(&label)
+            || repeated_names.contains(&name)
+            || repeated_labels.contains(&label)
+            || (label != name && names.contains(&label))
+        {
+            report.skip(SkipReason::OssieMetricCollision, DOCUMENT_SUBJECT, Some(&shown));
         } else if kept.len() >= limit {
             return Err(CatalogError::OssieMetricBudget);
         } else {
@@ -291,6 +302,24 @@ pub(crate) fn metrics(
         }
     }
     Ok(kept)
+}
+
+fn folded_name(metric: &Metric) -> String {
+    metric.name().as_str().to_ascii_lowercase()
+}
+
+fn folded_label(metric: &Metric) -> String {
+    metric.answer_label().to_ascii_lowercase()
+}
+
+/// The folded keys that more than one metric holds.
+fn repeated(metrics: &[Metric], key: fn(&Metric) -> String) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    metrics
+        .iter()
+        .map(key)
+        .filter(|folded| !seen.insert(folded.clone()))
+        .collect()
 }
 
 /// The definition document `metric_document::decode` reads, in the field order it is snapshotted in.
@@ -301,6 +330,10 @@ pub(crate) struct Definition<'a> {
     time_column: &'a str,
     grains: Vec<String>,
     description: &'a str,
+    /// The metric's identity, not a field of the document `decode` reads, so it is not serialised:
+    /// [`compile`] hands it to `Metric::new` beside the name.
+    #[serde(skip)]
+    answer_label: Option<AnswerLabel>,
 }
 
 #[derive(Debug, Serialize)]
@@ -320,9 +353,14 @@ fn compile(
     audience: &Audience,
     models: &BTreeMap<String, IdentifierDialect>,
 ) -> Result<Metric, MetricRefusal> {
-    let (name, definition) = definition(metric, datasets)?;
+    let (name, mut definition) = definition(metric, datasets)?;
+    let identity = MetricIdentity::from(name);
+    let identity = match definition.answer_label.take() {
+        Some(label) => identity.answered_as(label),
+        None => identity,
+    };
     let definition = serde_json::to_value(&definition).map_err(|_cause| MetricRefusal::Definition)?;
-    crate::metrics::from_definition(name, &definition, audience, models).map_err(|_cause| MetricRefusal::Definition)
+    crate::metrics::from_definition(identity, &definition, audience, models).map_err(|_cause| MetricRefusal::Definition)
 }
 
 fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Compiled<'a>, MetricRefusal> {
@@ -331,6 +369,12 @@ fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Co
     let data: MetricData = entropy_data(&metric.custom_extensions)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .ok_or(MetricRefusal::Extension)?;
+    let answer_label = data
+        .answer_label
+        .as_deref()
+        .map(AnswerLabel::parse)
+        .transpose()
+        .map_err(|_cause| MetricRefusal::AnswerLabel)?;
     let time = FieldRef::parse(data.time.first().ok_or(MetricRefusal::NoTime)?).map_err(MetricRefusal::TimeReference)?;
     if time.dataset() != aggregate.target().dataset() {
         return Err(MetricRefusal::TimeDataset);
@@ -353,6 +397,7 @@ fn definition<'a>(metric: &'a OssieMetric, datasets: &Datasets<'a>) -> Result<Co
                 .grains
                 .unwrap_or_else(|| DEFAULT_GRAINS.iter().map(|grain| grain.as_str().to_owned()).collect()),
             description: metric.description.as_deref().unwrap_or_default(),
+            answer_label,
         },
     ))
 }

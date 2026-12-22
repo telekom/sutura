@@ -44,10 +44,19 @@ pub enum SkipReason {
     InvalidDescription,
     #[error("primary key is not usable")]
     InvalidPrimaryKey,
+    /// A relationship this adapter could not carry, or that the consistency check refused: its
+    /// endpoint model, join column or name is not usable. In the second case the element names the
+    /// model or column, or `relationship` where the refusal names only the relationship.
     #[error("relationship is not usable")]
     InvalidRelationship,
     #[error("metric is not usable")]
     InvalidMetric,
+    /// The consistency check refused the catalog over this metric: its own declaration does not hold
+    /// together, or its name or label collides with another metric or a table. The element names the
+    /// column, dimension, model or label where the refusal names one, and `metric` where it names
+    /// only the metric.
+    #[error("metric is refused by the catalog's consistency check")]
+    InconsistentMetric,
     #[error("dimension {dimension} is not usable")]
     InvalidDimension { dimension: DimensionName },
     #[error("metric description is not usable")]
@@ -110,6 +119,7 @@ impl SkipReason {
             Self::InvalidPrimaryKey => "invalid_primary_key",
             Self::InvalidRelationship => "invalid_relationship",
             Self::InvalidMetric => "invalid_metric",
+            Self::InconsistentMetric => "inconsistent_metric",
             Self::InvalidDimension { .. } => "invalid_dimension",
             Self::InvalidMetricDescription => "invalid_metric_description",
             Self::MalformedEntity { .. } => "malformed_entity",
@@ -312,7 +322,12 @@ impl Skip {
     }
 
     /// A relationship skip: `entity` names both endpoints' own urns, where the read attached one.
-    pub(crate) fn relationship(label: String, relationship: &RelationshipAspect, reason: SkipReason) -> Self {
+    pub(crate) fn relationship(
+        label: String,
+        relationship: &RelationshipAspect,
+        element: Option<ElementPath>,
+        reason: SkipReason,
+    ) -> Self {
         Self::new(
             label,
             SkippedEntity::Relationship {
@@ -320,7 +335,7 @@ impl Skip {
                 to: relationship.target_urn().cloned(),
             },
             None,
-            None,
+            element,
             reason,
         )
     }
@@ -378,7 +393,7 @@ pub const OFFENDERS_PER_REASON: usize = 5;
 /// `report::tests::skip_reason_variant_count_matches_the_named_constant` ties this to the enum's
 /// actual variant count through an exhaustive match: a variant added there without updating this
 /// constant fails that match to compile, not just a stale comment.
-pub const REPORTED_SKIP_REASON_COUNT: usize = 21;
+pub const REPORTED_SKIP_REASON_COUNT: usize = 22;
 
 /// The most offenders any single [`LoadReport`] ever retains across every reason.
 ///
@@ -655,6 +670,7 @@ mod tests {
                 | SkipReason::InvalidPrimaryKey
                 | SkipReason::InvalidRelationship
                 | SkipReason::InvalidMetric
+                | SkipReason::InconsistentMetric
                 | SkipReason::InvalidDimension { .. }
                 | SkipReason::InvalidMetricDescription
                 | SkipReason::MalformedEntity { .. }
@@ -709,6 +725,7 @@ mod tests {
             SkipReason::InvalidPrimaryKey,
             SkipReason::InvalidRelationship,
             SkipReason::InvalidMetric,
+            SkipReason::InconsistentMetric,
             SkipReason::InvalidDimension { dimension: dimension() },
             SkipReason::InvalidMetricDescription,
             SkipReason::MalformedEntity {

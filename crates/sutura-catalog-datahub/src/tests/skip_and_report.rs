@@ -5,11 +5,21 @@
 use super::*;
 
 #[cfg(test)]
+mod absorb_decisions;
+#[cfg(test)]
+mod assembly_collisions;
+#[cfg(test)]
+mod dimension_labels;
+#[cfg(test)]
 mod hidden_name_tests;
 #[cfg(test)]
 mod line_endings;
 #[cfg(test)]
+mod metric_local_defects;
+#[cfg(test)]
 mod metric_named_for_time_bucket;
+#[cfg(test)]
+mod never_refuse;
 
 /// A field `DataHub` cannot carry as a usable identifier is dropped; the rest of the dataset loads
 /// (`github.com/telekom/sutura#2138` part a, owner's finest-grain requirement).

@@ -109,6 +109,70 @@ drops every colliding dataset, and a relationship or metric naming a model that 
 dropped cascades rather than failing. `strict: true` reproduces the previous behaviour exactly:
 the first such element refuses the load, by name.
 
+A metric named `period` is dropped as `invalid_metric`, or refuses the load under `strict: true`:
+every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
+another label for its own column. A dimension in the metric document takes an optional
+`answer_label`, and a dimension named `period` loads when it declares another label. A label that is
+not an identifier, or folds to `period`, drops the metric as `invalid_metric`. A label that collides
+is refused by the load rules, and the refusal also drops another author's metric: two metrics that
+give one dimension name different labels are both dropped, and under `strict: true` that refuses the
+load. A disagreement between metrics of two combined catalogs refuses startup
+(`CompositionError::Definitions`), and on a refresh the bundle already served is kept.
+
+**Records the consistency check refuses.** The load checks every metric and relationship against the
+models at the end, so some refusals name a record only there. By default the record is left out and
+counted, and the rest loads, however many records that is. `strict: true` refuses the load on the
+first of them, naming it.
+
+A metric is counted as `inconsistent_metric`, and a relationship as `invalid_relationship`. The
+element names what the refusal names: a column, a dimension, a model, or a label, or `metric` or
+`relationship` where it names only the record, and `metric` also where two metrics disagree on a
+dimension's label. At startup each retained skip is logged with its
+element, up to five per reason, and the rest are counted. A refresh logs only what changed from the
+previous load. The report does not record which cause refused a record.
+
+These leave a metric out:
+
+- a measure, required-filter or time column its model does not declare, and a metric with no grain;
+- a metric whose own model no dataset offers, and a ratio term on a model that no dataset offers or
+  that was dropped (the element is that model);
+- a dimension column its model does not declare, a dimension reached through a relationship the
+  catalog does not have (never declared, dropped as unusable, dropped with its model, or left out
+  by the next list), a dimension reached through a relationship that does not start at the
+  metric's model, a join along a one-to-many relationship, and a chain of relationships that does
+  not join up;
+- an empty value allowlist, and more than 64 values on one dimension;
+- a cross-model ratio that declares an anchor or has an average, minimum, maximum or distinct-count
+  term;
+- a dimension whose answer label (its name when it declares none) folds to `period`, spells its own
+  metric's name, or spells a table the metric's declaration names (its model, a ratio term's model,
+  or a model a dimension's relationship reaches); a metric named like such a table; two metrics that
+  give one dimension name different labels (both are dropped, and the element is `metric`); metric
+  names that differ only in ASCII case; and two metrics with one name.
+
+These leave a relationship out, and the later rounds leave out every metric whose dimension reaches it, one metric per round:
+
+- a model at either end that no dataset offers (the element is that model), or a model whose
+  table is a files-source object key;
+- a join column its model does not declare (the element is that column);
+- two relationships with one name, of which neither is kept.
+
+A load past as many rounds as its snapshot holds metrics and relationships is
+`DataHubError::Reassembly`, a guard against a loop that does not end. No cell covers it. Each record
+left out costs one more assembly of the whole catalog, so `n` such records cost at most `n + 1`
+assemblies.
+
+The one consistency refusal left is the definitions byte cap (`max_definitions_bytes`): it bounds
+the whole set, so no one record is the one to leave out. A catalog over it is refused in both
+modes. On a `platform_scope` catalog in the default mode a metric whose own model the catalog does
+not declare is counted as `metric_out_of_scope_model` instead.
+
+The reader refuses the read in both modes for a failed request (transport, authentication or error
+status), for the shared `deadline_seconds`, for one entity whose page is over `max_response_bytes`
+at a page size of one, for a paging refusal (among them more than 100,000 entities of one type),
+for a page that is not JSON, and for a page whose envelope is not the shape the reader expects (no
+`entities` array, or a `scrollId` that is neither text nor null).
+
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those
 bytes, and in the leading and trailing whitespace the description rules always trim. Any other

@@ -116,11 +116,14 @@ may share a label.
 A cube measure takes no `answer_label:`, because its metric name is `<cube>_<measure>` and never
 `period`. A cube dimension takes one, and every measure of the cube answers under it.
 
-The DataHub and Entropy catalogs have no such field yet.
+An Entropy semantic-model metric takes `answer_label` in its vendor extension (see the [Entropy page](entropy.md)). A DataHub metric has no such field, and a dimension of its metric document takes `answer_label` (see the [DataHub page](datahub.md)).
 
-The text that sutura serves to an agent (the prompt, the HTTP catalog body and the MCP catalog
-text) shows names only, so it does not yet say which column an entry answers under. In a question,
-`top: {by: period}` ranks by the time bucket, also when a metric is named `period`.
+For an entry whose label differs from its name, the prompt writes ``Answered as `x` `` on its own
+line under a metric and ``(answered as `x`)`` after a dimension name. The MCP catalog text writes
+`answered as x`. The HTTP catalog body and the JSON half of the MCP result carry `answer_label`. An
+entry with no label, or a label equal to its name, shows nothing extra. In a question,
+`top: {by: period}` ranks by the time bucket, also when a metric is named `period`. The prompt says
+so when a metric or dimension in the caller's view has that name, with case folded.
 
 ## Identity
 

@@ -107,6 +107,7 @@ pub mod fixture;
 pub mod http;
 pub mod report;
 pub mod scope;
+mod settle;
 #[cfg(feature = "fake")]
 pub mod test_support;
 
@@ -142,6 +143,7 @@ use sutura_domain::pinned::{
 };
 
 use crate::document::Snapshot;
+use crate::settle::Exclusions;
 
 /// The two halves of a bundle, read and checked but not yet pinned.
 ///
@@ -304,6 +306,14 @@ pub enum DataHubError {
         #[source]
         cause: InconsistentDefinitions,
     },
+    /// The load assembled one more time than its snapshot has metrics and relationships and the
+    /// consistency check still refused over one. `cause` is what the check named last. No cell
+    /// covers it.
+    #[error("the consistency check still refused after as many rounds as the snapshot has records")]
+    Reassembly {
+        #[source]
+        cause: InconsistentDefinitions,
+    },
     /// The bundle's knowledge does not hold together.
     ///
     /// This adapter declares no knowledge capability, so any knowledge content it were handed would
@@ -386,6 +396,9 @@ pub(crate) type LoadedSearchMap = BTreeMap<String, LoadedSearchModel>;
 
 /// Bundle content and dropped rows.
 type AssembledOutcome = Result<(Content, LoadReport), DataHubError>;
+
+/// Bundle content and the skips one assembly found.
+type Assembly = Result<(Content, Vec<Skip>), DataHubError>;
 
 #[expect(
     clippy::multiple_inherent_impl,
@@ -603,10 +616,30 @@ impl<R: AspectReader> DataHubCatalog<R> {
     fn assemble(
         &self,
         snapshot: &Snapshot,
-        reader_skips: Vec<Skip>,
+        mut reader_skips: Vec<Skip>,
         #[cfg(feature = "http")] loaded: &mut LoadedSearchMap,
     ) -> AssembledOutcome {
-        let mut skips = reader_skips;
+        let (content, found) = settle::settle(
+            self,
+            snapshot,
+            &reader_skips,
+            #[cfg(feature = "http")]
+            loaded,
+        )?;
+        reader_skips.extend(found);
+        Ok((content, LoadReport::new(reader_skips)))
+    }
+
+    /// One assembly of `snapshot`, without the metrics and relationships `excluded` names. The skips
+    /// it found, not including `reader_skips`, come back with the bundle.
+    fn assemble_once(
+        &self,
+        snapshot: &Snapshot,
+        reader_skips: &[Skip],
+        excluded: &Exclusions,
+        #[cfg(feature = "http")] loaded: &mut LoadedSearchMap,
+    ) -> Assembly {
+        let mut skips = Vec::new();
 
         // Non-strict only, and computed before any dataset converts: a model name two or more
         // datasets would map to must skip ALL of them, not keep whichever happened to be first in
@@ -651,12 +684,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
         // from a name no dataset ever offered. Deliberately `dropped_candidate_name`, not
         // `candidate_model_name`: the latter is `None` for an unmapped platform too, which is
         // `github.com/telekom/sutura#2138`'s own reported scenario (a relationship naming a model
-        // on a platform this catalog never declared) and must cascade exactly like any other
-        // model-level skip, not fail the whole load. Only a name that WAS a real dataset cascades
-        // below; a name no dataset ever offered at all is still exactly as unknown as before this
-        // change and still reaches `Definitions::assemble_bounded` to be refused by its own name
-        // (`UnknownModel`, `RelationshipFromUnknownModel`, ...) - that one stays a content defect,
-        // not a graceful-degradation case.
+        // on a platform this catalog never declared). A name that WAS a real dataset is skipped
+        // below under its own reason; a name no dataset ever offered reaches
+        // `Definitions::assemble_bounded` and is left out by `settle::settle` (`UnknownModel`,
+        // `RelationshipFromUnknownModel`, ...), counted as `inconsistent_metric` or
+        // `invalid_relationship` with the model as the element.
         let dropped_models: BTreeSet<ModelName> = if self.strict {
             BTreeSet::new()
         } else {
@@ -680,7 +712,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 .datasets()
                 .iter()
                 .filter_map(|dataset| self.out_of_scope_model_name(dataset))
-                .chain(skips.iter().filter_map(|skip| self.scoped_skip_model_name(skip)))
+                .chain(
+                    reader_skips
+                        .iter()
+                        .chain(&skips)
+                        .filter_map(|skip| self.scoped_skip_model_name(skip)),
+                )
                 .filter(|name| !kept_models.contains(name))
                 .collect()
         };
@@ -705,7 +742,11 @@ impl<R: AspectReader> DataHubCatalog<R> {
                             DroppedModelKind::Dropped => SkipReason::RelationshipDroppedModel { field, model },
                             DroppedModelKind::OutOfScope => SkipReason::RelationshipOutOfScopeModel { field, model },
                         };
-                        skips.push(Skip::relationship(relationship.name().to_owned(), relationship, reason));
+                        skips.push(Skip::relationship(relationship.name().to_owned(), relationship, None, reason));
+                        continue;
+                    }
+                    if let Some(skip) = excluded.relationship_skip(converted.name(), relationship) {
+                        skips.push(skip);
                         continue;
                     }
                     relationships.push(converted);
@@ -714,6 +755,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                     skips.push(Skip::relationship(
                         relationship.name().to_owned(),
                         relationship,
+                        None,
                         SkipReason::InvalidRelationship,
                     ));
                 }
@@ -785,14 +827,21 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 ));
                 continue;
             }
+            if let Some(element) = excluded.element(converted.name()) {
+                skips.push(Skip::metric(
+                    metric.name().to_owned(),
+                    metric,
+                    Some(element.clone()),
+                    SkipReason::InconsistentMetric,
+                ));
+                continue;
+            }
             metrics.push(converted);
         }
 
-        // What is still NOT chased: a relationship or metric that is itself fine but depends on
-        // ANOTHER entity this cascade dropped - a metric reaching a dimension only through a
-        // relationship that was cascade-skipped above, say. Only a direct reference to a dropped
-        // MODEL is caught here; a `DataHubError` from a deeper, indirect inconsistency still
-        // propagates even in non-strict mode - a stated limit, not a silent one.
+        // Everything the cascade above did not catch reaches the check, and `settle::settle` leaves
+        // out the one metric or relationship it names and assembles again. What it cannot leave out
+        // is a bound over the whole set (`DefinitionsTooLarge`), which refuses the load.
         let definitions = Definitions::assemble_bounded(models, relationships, metrics, self.definitions_bound)
             .map_err(|cause| DataHubError::Inconsistent { cause })?;
         // No knowledge: a snapshot has no knowledge aspect to read (see the crate header), so the
@@ -802,7 +851,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         // produced any.
         let knowledge =
             Knowledge::assemble(&definitions, KnowledgeInput::none()).map_err(|cause| DataHubError::Knowledge { cause })?;
-        Ok(((definitions, knowledge), LoadReport::new(skips)))
+        Ok(((definitions, knowledge), skips))
     }
 }
 

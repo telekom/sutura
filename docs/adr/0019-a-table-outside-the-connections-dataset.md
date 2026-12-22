@@ -131,13 +131,22 @@ The engine and the two binaries that link it refuse the same thing independently
 `DataFusionWarehouse::scan` before it consults the registry, and `sutura-serve` and `sutura-cli`
 **at boot**, so a deployment that could not serve its bundle does not start.
 
-**No explicit table alias is emitted, and that is a declaration rather than an oversight.** A column
-is qualified by the table's bare name, and `FROM a.b.c` gives the reference an implicit alias of `c`
-in all four targets. Saying so explicitly with `AS "c"` would be better, and it is not reachable
-through the fluent builder this repository uses deliberately: `left_join` takes a `&str` and the
-aliasing constructor is private, so it would mean hand-building the AST. The implicit alias is what
-holds, the live run is what measures it on the target where a misquoted identifier is not a syntax
-error, and `sutura_sql::generate::table_path` carries this paragraph beside the code.
+**No explicit table alias is emitted, except for a table a projected label shadows and a Foundry
+object, and that is a declaration rather than an oversight.** A column is qualified by the table's
+bare name, and `FROM a.b.c` gives the reference an implicit alias of `c` in every target that
+renders a path. Saying so explicitly with `AS "c"` would be better, and it is not reachable through
+the fluent builder this repository uses deliberately: `left_join` takes a `&str` and the aliasing
+constructor is private, so it would mean hand-building the AST. The implicit alias is what holds,
+the live run is what measures it on the target where a misquoted identifier is not a syntax error,
+and `sutura_sql::generate::table_path` carries this paragraph beside the code.
+
+**The two exceptions are made after the statement is built**, by a pass over the finished tree in
+`sutura_sql::generate`. A table whose name folds to a label the statement projects is read through an
+internal alias, and so are its columns (Decision 4). That reaches a whole-answer statement, a leg, a
+stacked answer - whose arms project each other's metric labels - and the Oracle compound key probe,
+which projects labels of its own. Every other table keeps its bare name. No cell renders a
+several-metrics (stacked) statement, a leg, a page, a bucket or a flashback statement over a table
+named `period`. The one stacked alias test shadows a metric label and checks text only.
 
 ## Decision 4 - a label may not be spelled the same as a table the statement reads
 
@@ -203,18 +212,29 @@ the two are **not yet** measured rather than unmeasurable. **What that does not 
 decision**, for the reason the paragraph above gives: a value declared `Sensitive` cannot make a
 bundle unsafe, so measuring either one tightens the self-check and moves no comparison.
 
+**Amended: the time bucket's label is no longer held against a table.** The generator reads a table
+whose name folds to a label the statement projects through an internal alias (Decision 3), so a
+table named `period`, in any case, loads. Cells read such a table through the alias on `DuckDB`
+offline, on Postgres and `ClickHouse` in the nix tiers, and on `BigQuery` and Oracle in their CI
+jobs, from a hand-built plan; `DuckDB`, Postgres and `ClickHouse` also from a catalog document.
+Those cells read an unqualified table, except on `BigQuery`. `DataFusion` renders no SQL, so no
+alias exists there. Foundry has no registered data system, so no cell executes it. Cube has no cell.
+A metric's or a dimension's label that spells a table is still refused: no data-system cell covers
+it. Only `DuckDB` was run with the pass off, and its cell stays green. `LabelShadowsTable` keeps its
+name and now names those cases only.
+
 ## Decision 5 - two tables whose paths end in one name are refused, not aliased around
 
-Decision 1 says a column is qualified by the **last** part of a path, because `FROM a.b.orders` gives
-the reference an implicit alias of `orders` in all four targets. What Decision 1 did not say is what
-happens when two of the tables in one statement end their paths the same way, and a review reproduced
-it by changing one fixture: a fact table at `analytics-prod.sales.orders` joined to a dimension table
-at `reference-data.crm.orders` rendered an `ON` clause reading `orders.customer_id = orders.id` - one
-table compared with itself - with every projected column qualified by an identifier naming two tables.
-A real DuckDB 1.5.5 answers that statement `Binder Error: Ambiguous reference to table "orders"`; a
-target that binds it to one side instead returns a number under a certified metric name. Same-name
-tables across datasets are the estate shape this record exists for, so it is reachable rather than
-exotic.
+Decision 1 says a column is qualified by the **last** part of a path, because `FROM a.b.orders`
+gives the reference an implicit alias of `orders` in every target that renders a path. What Decision
+1 did not say is what happens when two of the tables in one statement end their paths the same way,
+and a review reproduced it by changing one fixture: a fact table at `analytics-prod.sales.orders`
+joined to a dimension table at `reference-data.crm.orders` rendered an `ON` clause reading
+`orders.customer_id = orders.id` - one table compared with itself - with every projected column
+qualified by an identifier naming two tables. A real DuckDB 1.5.5 answers that statement `Binder
+Error: Ambiguous reference to table "orders"`; a target that binds it to one side instead returns a
+number under a certified metric name. Same-name tables across datasets are the estate shape this
+record exists for, so it is reachable rather than exotic.
 
 **Distinct explicit aliases are the fix that keeps the question answerable, and they are not reachable
 through the builder this workspace renders with.** Measured against `polyglot-sql` 0.9.2:
@@ -222,7 +242,8 @@ through the builder this workspace renders with.** Measured against `polyglot-sq
 `left_join` and every other join method take a `&str` table name and `join_with_kind` is private - so
 the joined side cannot be aliased without hand-building a select expression with upwards of thirty
 fields, which `sutura_sql::generate`'s own header rules out. An alias on one side of a join and not
-the other is not a fix.
+the other is not a fix. A pass over the finished statement now aliases a table a projected label
+shadows (Decision 3); it does not alias two tables that share an identifier, so this decision stands.
 
 So the decision is the other one, and it is made **unrepresentable rather than checked at render
 time**: `sutura_domain::plan::StatementTables` is the only way to a `QueryPlan` *or* to a

@@ -6,7 +6,7 @@ use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, ser};
 
 use crate::calendar::TimeRange;
-use crate::catalog::{Anchor, AnchorValue, Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
+use crate::catalog::{Anchor, AnchorValue, AnswerLabel, Description, Dimension, DimensionValue, InvalidViaChain, ViaChain};
 use crate::measure::{AggregatedColumn, Measure, RequiredFilter, Term, ZeroDenominator};
 use crate::model::{Aggregate, ColumnName, DimensionName, Grain, IdentifierDialect, ModelName, RelationshipName};
 
@@ -172,7 +172,8 @@ impl SuturaContent {
 /// holds. A deployment that stored a one-element SEQUENCE gets a scalar back instead - same meaning,
 /// different bytes - because the writer is keyed on the chain's length rather than on what was read.
 /// Round-tripping is therefore idempotent but not byte-preserving, and nothing here records the
-/// original spelling to make it so.
+/// original spelling to make it so. A stored `"answer_label":null` is written back without the key
+/// for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SuturaDimension {
@@ -185,6 +186,11 @@ pub struct SuturaDimension {
     allowed_values: Option<std::collections::BTreeSet<DimensionValue>>,
     #[serde(default)]
     description: Description,
+    /// The label an answer carries this dimension under. Absent means the name. `AnswerLabel`
+    /// deserializes through `AnswerLabel::parse`, so a text that is not a label fails the decode of
+    /// the whole document, as any other bad field of it does.
+    #[serde(default)]
+    answer_label: Option<AnswerLabel>,
 }
 
 impl Serialize for SuturaDimension {
@@ -201,7 +207,8 @@ impl Serialize for SuturaDimension {
             ViaDoc::Chain(hops) => hops.as_slice(),
             ViaDoc::One(name) => std::slice::from_ref(name),
         });
-        let mut map = serializer.serialize_map(Some(if via.is_some() { 5 } else { 4 }))?;
+        let len = 4 + usize::from(via.is_some()) + usize::from(self.answer_label.is_some());
+        let mut map = serializer.serialize_map(Some(len))?;
         map.serialize_entry(&"name", &self.name)?;
         map.serialize_entry(&"column", &self.column)?;
         if let Some(hops) = via {
@@ -210,6 +217,9 @@ impl Serialize for SuturaDimension {
         }
         map.serialize_entry(&"allowed_values", &self.allowed_values)?;
         map.serialize_entry(&"description", &Some(&self.description))?;
+        if let Some(label) = &self.answer_label {
+            map.serialize_entry(&"answer_label", label)?;
+        }
         map.end()
     }
 }
@@ -284,6 +294,7 @@ impl SuturaDimension {
             via: via.map(|chain| ViaDoc::Chain(chain.as_slice().to_vec())),
             allowed_values,
             description,
+            answer_label: None,
         }
     }
 
@@ -298,13 +309,11 @@ impl SuturaDimension {
     /// that decode, so the refusal of `ViaChain::try_from` is returned rather than panicked on.
     pub fn into_domain(self) -> Result<Dimension, InvalidViaChain> {
         let via = self.via.map(ViaChain::try_from).transpose()?;
-        Ok(Dimension::new(
-            self.name,
-            self.column,
-            via,
-            self.allowed_values,
-            self.description,
-        ))
+        let dimension = Dimension::new(self.name, self.column, via, self.allowed_values, self.description);
+        Ok(match self.answer_label {
+            Some(label) => dimension.with_answer_label(label),
+            None => dimension,
+        })
     }
 }
 
@@ -379,6 +388,8 @@ struct RawSuturaDimension {
     allowed_values: Option<std::collections::BTreeSet<DimensionValue>>,
     #[serde(default)]
     description: Description,
+    #[serde(default)]
+    answer_label: Option<AnswerLabel>,
 }
 
 impl RawSuturaContent {
@@ -415,6 +426,7 @@ impl RawSuturaContent {
                     via: dimension.via,
                     allowed_values: dimension.allowed_values,
                     description: dimension.description,
+                    answer_label: dimension.answer_label,
                 })
             })
             .collect::<Result<_, serde_json::Error>>()?;
@@ -562,6 +574,7 @@ mod field_census {
             via: _via,                       // a relationship chain, not security-relevant
             allowed_values: _allowed_values, // a value-level filter restriction, not an audience
             description: _description,       // prose, not security-relevant
+            answer_label: _answer_label,     // the output column's name; reads no other column, widens no audience
         } = dimension;
     }
 }

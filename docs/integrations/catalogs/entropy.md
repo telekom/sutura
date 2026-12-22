@@ -59,6 +59,8 @@ Set the named ODCS custom property to an array of entries. Each entry supplies t
 ]
 ```
 
+A dimension entry takes an optional `answer_label`, with one meaning in every catalog that reads this format. A caller still groups by the dimension's name and the answer column carries the label, so a dimension named `period` loads when it declares another label. The label has the grammar of a metric's label (see [Answer label](#answer-label)), and its skip codes differ. A label that is not text, is not an identifier or folds to `period` skips the metric (`invalid_metric`). A dimension whose label (its name when it has none) folds to `period`, spells its own metric's name or spells a table the metric reads skips the metric (`inconsistent_metric`). Two metrics that give one dimension name different labels are both skipped (`inconsistent_metric`), so a label can remove another author's metric. A disagreement between metrics of two combined catalogs refuses startup (`CompositionError::Definitions`), and on a refresh the bundle already served is kept. `null` counts as no label.
+
 Set `physicalName` on a schema or column when the warehouse name differs from the contract name. A schema-level foreign key within one contract can become a many-to-one join when its target column is unique or is the whole primary key. Composite and property-level relationships, and keys without a unique target, are skipped and counted (`invalid_relationship`).
 
 A read pages the product list and the contract list, and a list entry that is a whole document (it names its kind, its version and, for a product, its output ports) stands in for its own document, so a catalog needs one request per list page. Only a bare or cut-down entry is fetched by id, one request each, one after another. A hosted instance answered each by-id request in about a quarter of a second, so a catalog of about a hundred products whose list entries are all bare took about 25 seconds and can pass the default read deadline when a proxy adds latency. Set `deadline_seconds` on the catalog entry to a value that fits the marketplace, and expect a catalog of a thousand products to need minutes. A product or contract that is legacy, unsupported or mis-identified is skipped and counted, not refused. A product list entry that does not parse is skipped (`invalid_product`) and its id still counts toward a repeated-id refusal. A contract list entry that does not parse (`invalid_contract`) is skipped when no product links it; when a product does, the contract is fetched by id, and the read is refused if that document does not parse either. A contract list entry with no `schema` key is fetched by id too, which only matters for a contract a product links, because a standalone contract is read from the list. The read refuses on a failed sign-in, an unreachable host, a non-success answer on a list or detail endpoint, a body over the byte budget, the deadline, a repeated product in the list, a list that is not an array, or an empty page that advertises another. An agent identity that signs in with OAuth cannot read semantic models or concepts: the marketplace answers 403, so leave `semantic_models` and `semantic_concepts` off for it.
@@ -82,6 +84,61 @@ A metric is read only when its `OSSIE_SQL_2026` expression is one aggregate over
 A dataset resolves to a loaded model by its `data_contract` and `schema`. Each field read must be exactly one column of that schema, written as its physical name (`physicalName`, else the name). Anything else is refused and counted in the catalog load status, one count per reason: nested calls, arithmetic, filters, `*`, a missing time field, an unknown dataset or field, a field name a dataset declares twice (`ossie_metric_repeated_field`), or a field that is an expression. A model with any dataset that does not resolve to a loaded, bound model is skipped whole and counted, which is how the marketplace's own built-in analytics model is handled. A metric name that a contract metric already uses is skipped and the contract metric wins; a name two semantic models both define is skipped for both (`ossie_metric_collision`). A malformed semantic model is skipped and counted (`ossie_document`). A semantic-model list that advertises a next page, which the reader does not follow, refuses the load.
 
 The free-text `formula` on a native concept is metadata only. sutura does not read it and no metric is built from it.
+
+### Answer label
+
+The vendor extension may also hold `answer_label`. A caller still asks for the metric by its name. The
+answer column carries the label. The label is an identifier: ASCII, at most 63 bytes, no leading digit,
+and not `period` in any letter case, which is the label of the time-bucket column. A metric named
+`period` loads only when it declares a label:
+
+```json
+{
+  "name": "period",
+  "expression": {
+    "dialects": [{"dialect": "OSSIE_SQL_2026", "expression": "SUM(subscriptions.mrr_cents)"}]
+  },
+  "custom_extensions": [
+    {
+      "vendor_name": "ENTROPY_DATA",
+      "data": "{\"time\": [\"subscriptions.month\"], \"answer_label\": \"period_value\"}"
+    }
+  ]
+}
+```
+
+The loaded metric is `period` and its answer label is `period_value`. A metric named `period` with no
+`answer_label` is skipped and counted as `ossie_metric_definition`.
+
+A label that cannot be used skips metrics. It does not refuse the load, except as the last bullet says:
+
+- A label that is text but not an identifier, or folds to `period`, is counted as
+  `ossie_metric_answer_label`. A value that is not text is counted as `ossie_metric_extension`.
+- A metric whose label spells the name or the label of a contract metric is skipped and the contract
+  metric stays (`ossie_metric_collision`).
+- Semantic-model metrics under labels that fold together are all skipped, and so is a metric whose
+  label spells the name of another semantic-model metric. Each is counted as `ossie_metric_collision`.
+  A metric with no label answers under its name. So when the other metric answers under a label that
+  is not its own name, only the labelled metric is skipped. When it answers under its name, with no
+  label or with a label that spells its name, both are skipped.
+- A metric whose label spells the name of a table it reads is found only when the definitions are
+  assembled, and is counted as `inconsistent_metric`. Each such metric spends one of the assemblies
+  that [What a bad item does, and what still refuses](#what-a-bad-item-does-and-what-still-refuses)
+  limits to 32. Past that the whole load is refused.
+
+A metric's label is read from a semantic-model metric only. A contract metric's definition has no
+such field at its top level, and an unknown field there skips the metric (`invalid_metric`). A
+semantic-model metric has no dimensions. A dimension's label is read from a contract metric, as
+[Certified metrics](#certified-metrics) says.
+
+When catalogs are combined, precedence compares metric names only. A label that collides with a metric
+of another catalog is not resolved by precedence. The combined definitions are assembled once more, and
+a collision there refuses startup (`CompositionError::Definitions`). On a refresh the same collision
+keeps the bundle already served.
+
+No cell runs a labelled Entropy metric or dimension through a data system. The catalog cells check
+the loaded label and the skips above. No cell covers a dimension label that spells a table, or two
+dimensions of one metric under one label.
 
 ## Semantic concepts
 

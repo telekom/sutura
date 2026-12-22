@@ -261,50 +261,6 @@ fn a_metric_naming_a_collision_dropped_model_is_skipped_the_rest_loads() {
     );
 }
 
-/// A metric naming a model NO dataset ever offered - not one that was dropped - still hard-fails
-/// through the domain exactly as before the cascade was added: a typo or a genuinely unknown
-/// model is a content defect, not a graceful-degradation case, so it must not be silently
-/// swallowed by the new cascade-skip path. Pins the split `dropped_models` draws against
-/// `tests::a_metric_that_does_not_hold_together_is_refused_by_its_own_defect`'s own
-/// `does_not_exist` case, from the other direction - a model collision is present here at all,
-/// to prove the cascade check does not accidentally widen to catch this too.
-#[test]
-fn a_metric_naming_a_model_no_dataset_ever_offered_still_refuses_the_load() {
-    let snapshot = Snapshot::new(
-        vec![
-            dataset("orders-db.public.customers", &["customer_id"], ""),
-            dataset("orders_db.public.customers", &["customer_id"], ""),
-        ],
-        Vec::new(),
-        vec![MetricAspect::with_sutura(
-            String::from("customer_count"),
-            String::from("ANSI_SQL"),
-            String::from("COUNT(*)"),
-            SuturaContent::new(
-                String::from("does_not_exist"),
-                Measure::Simple(Term::Aggregate(AggregatedColumn::new(
-                    Aggregate::Count,
-                    ColumnName::parse("customer_id").expect("a test column is a column"),
-                ))),
-                String::from("customer_id"),
-                vec![Grain::Month],
-            ),
-        )],
-    );
-    let refused = over(snapshot)
-        .load()
-        .expect_err("a metric naming a never-real model does not load");
-    assert!(
-        matches!(
-            refused,
-            DataHubError::Inconsistent {
-                cause: InconsistentDefinitions::UnknownModel { .. }
-            }
-        ),
-        "{refused:?}"
-    );
-}
-
 /// `strict: true` is unaffected by the cascade: the two pre-existing collision tests
 /// (`tests::two_paths_that_read_as_one_model_name_are_refused_as_a_duplicate_model` and
 /// `tests::two_long_paths_that_differ_only_where_a_character_became_an_underscore_are_refused_as_a_duplicate_model`)
