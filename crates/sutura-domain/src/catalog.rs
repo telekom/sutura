@@ -686,6 +686,14 @@ impl Dimension {
         self.answer_label.as_ref().map_or(self.name.as_str(), AnswerLabel::as_str)
     }
 
+    /// The answer label, only where it differs from the name. See [`Metric::renamed_answer_label`].
+    #[inline]
+    pub fn renamed_answer_label(&self) -> Option<&AnswerLabel> {
+        self.answer_label
+            .as_ref()
+            .filter(|label| label.as_str() != self.name.as_str())
+    }
+
     #[inline]
     pub const fn column(&self) -> &ColumnName {
         &self.column

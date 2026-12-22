@@ -366,7 +366,7 @@ pub fn render(view: &ScopedView<'_>, inputs: &PromptInputs<'_>) -> String {
     // names were considered and rejected. Empty - and therefore dropped - unless the provider
     // declares that it records such a thing.
     let not_defined = knowledge::not_defined(notes, inputs.prose, audience);
-    let bounds = bounds::bounds(inputs.ceilings);
+    let bounds = bounds::bounds(inputs.ceilings, view);
     let no_such_field = no_such_field(inputs);
     let operations = operations(inputs.tools);
     let declaration = knowledge::declaration(notes, audience);
