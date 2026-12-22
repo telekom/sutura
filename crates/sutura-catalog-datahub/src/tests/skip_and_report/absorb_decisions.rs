@@ -136,6 +136,11 @@ fn a_refusal_that_is_not_one_metrics_own_declaration_is_not_absorbed() {
         },
         Cause::MetricShadowsTimeBucket { metric: metric() },
     ];
+    let mut control = Exclusions::default();
+    assert!(
+        control.absorb(&Cause::NoGrains { metric: metric() }),
+        "a metric's own declaration is absorbed, which is what the causes below are held against"
+    );
     for cause in causes {
         let mut excluded = Exclusions::default();
         assert!(!excluded.absorb(&cause), "{cause:?}");
