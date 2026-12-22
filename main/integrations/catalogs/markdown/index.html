@@ -2946,7 +2946,7 @@ folded, except where a rule says exact. An entry with no label answers under its
 may share a label.</p>
 <p>A cube measure takes no <code>answer_label:</code>, because its metric name is <code>&lt;cube&gt;_&lt;measure&gt;</code> and never
 <code>period</code>. A cube dimension takes one, and every measure of the cube answers under it.</p>
-<p>An Entropy semantic-model metric takes <code>answer_label</code> in its vendor extension (see the <a href="../entropy/">Entropy page</a>). A DataHub metric has no such field, and a dimension of its metric document takes <code>answer_label</code> (see the <a href="../datahub/">DataHub page</a>).</p>
+<p>An Entropy semantic-model metric takes <code>answer_label</code> in its vendor extension (see the <a href="../entropy/">Entropy page</a>). A DataHub metric takes its label from the structured property that the setting <code>answer_label_property</code> names, and a dimension of its metric document takes <code>answer_label</code> (see the <a href="../datahub/">DataHub page</a>).</p>
 <p>For an entry whose label differs from its name, the prompt writes <code>Answered as `x`</code> on its own
 line under a metric and <code>(answered as `x`)</code> after a dimension name. The MCP catalog text writes
 <code>answered as x</code>. The HTTP catalog body and the JSON half of the MCP result carry <code>answer_label</code>. An
