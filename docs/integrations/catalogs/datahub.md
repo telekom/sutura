@@ -121,8 +121,8 @@ metric:
 
 - a measure, required-filter or time column its model does not declare, and a metric with no grain;
 - a dimension column its model does not declare, a dimension reached through a relationship the
-  catalog does not have (never declared, or dropped as unusable), a dimension reached through a
-  relationship that does not start at the metric's model, a join along a one-to-many relationship,
+  catalog does not have (never declared, dropped as unusable, or dropped with its model), a
+  dimension reached through a relationship that does not start at the metric's model, a join along a one-to-many relationship,
   and a chain of relationships that does not join up;
 - an empty value allowlist, and more than 64 values on one dimension;
 - a cross-model ratio that declares an anchor or has an average, minimum, maximum or distinct-count
@@ -139,10 +139,14 @@ decides: one that drops the metric means a defect checked after it is not named,
 refuses the load refuses it. A metric that is dropped for its model is counted under that reason,
 not this one.
 
+In the default mode the report records `inconsistent_metric` and the element, not which cause
+refused the metric. `strict: true` names the first cause.
+
 These still refuse the load in both modes: a metric naming a model the catalog does not declare
-(its own, or a ratio term's), any refusal that names a model or a relationship, and the
-definitions byte bound. A metric naming a model the catalog does not declare is dropped as
-`metric_out_of_scope_model` instead on a `platform_scope` catalog in the default mode.
+(its own, or a ratio term's), any refusal raised for a model's or a relationship's own declaration,
+which names no metric, and the definitions byte bound. On a `platform_scope` catalog in the default
+mode a metric whose own model the catalog does not declare is dropped as `metric_out_of_scope_model`
+instead. A ratio term's model is not covered: an undeclared one still refuses the load.
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those

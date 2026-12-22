@@ -273,12 +273,12 @@ fn a_ratio_and_a_count_if_are_carried_as_closed_measures() {
     assert_eq!(pinned.definitions().metrics().len(), 2);
 }
 
-/// A certified metric is still checked against the model it names, each defect by its OWN name.
+/// A certified metric is still checked against the model it names.
 ///
 /// A model the bundle does not carry refuses the load, and the inner [`InconsistentDefinitions`]
-/// variant is asserted, because "any inconsistency" would pass on any of them. A measure column the
-/// model lacks and a metric with no grain skip that metric instead, and
-/// `skip_and_report::metric_local_defects` holds what `strict` does with them.
+/// variant is asserted. A measure column the model lacks and a metric with no grain skip that metric
+/// instead, and the load serves none. `skip_and_report::metric_local_defects` holds what `strict`
+/// does with those two.
 #[test]
 fn a_metric_that_does_not_hold_together_is_refused_by_its_own_defect() {
     let corpus = corpus();

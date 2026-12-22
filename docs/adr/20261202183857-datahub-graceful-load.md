@@ -101,7 +101,9 @@ no value over no rows or cannot be re-aggregated. Those refused the whole load
 (`github.com/telekom/sutura#2311`).
 
 By default such a metric is now dropped and counted as `InconsistentMetric`, the element naming the
-column or dimension, and the rest loads. `strict: true` still refuses on the first of them. A name or
+column or dimension, or `metric` where the cause names neither (no grain, an anchor on a cross-model
+ratio, a ratio term's aggregate), and the rest loads. The report records the element, not which cause
+refused the metric. `strict: true` still refuses on the first of them, naming it. A name or
 label collision between metrics was already dropped this way; the loop in `settle.rs` now absorbs
 these causes as well.
 
@@ -111,12 +113,13 @@ ratio term's), as the decision above keeps, and every cause raised for a model o
 does not declare and a missing relationship.
 
 A dimension that names a relationship the catalog does not have is `UnknownRelationship`. The check
-raises it only for one metric's dimension, whether the relationship was never declared or the reader
-dropped it, so it drops that metric like the causes above. It was a refusal until this amendment.
+raises it only for one metric's dimension, whether the relationship was never declared, the reader
+dropped it, or the load dropped it because its model was dropped or scoped out, so it drops that
+metric like the causes above. It was a refusal until this amendment.
 
-A DataHub document cannot declare a shared calendar, so no load reaches the three shared-calendar
-causes other than `SharedCalendarNotReachable`. They drop the metric they name, and only a direct
-test of `absorb` covers them.
+A DataHub document cannot declare a shared calendar, so no load reaches any of the four
+shared-calendar causes. Three of them drop the metric they name, and only a direct test of `absorb`
+covers them. `SharedCalendarNotReachable` stays a refusal.
 
 Each dropped metric spends one of the 32 assemblies, so a load with 32 such metrics is refused as
 `Reassembly`.

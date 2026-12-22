@@ -16,8 +16,9 @@ use crate::{AspectReader, Assembly, DataHubCatalog, DataHubError};
 pub(crate) const MAX_ASSEMBLIES: usize = 32;
 
 /// Assembles, and while the consistency check refuses over a defect in a metric's own declaration or
-/// a collision between metric names or labels, assembles again without the metrics it names. `retries` is how many more assemblies are
-/// allowed: once spent, a load the check still refuses is [`DataHubError::Reassembly`].
+/// a collision between metric names or labels, assembles again without the metrics it names.
+/// `retries` is how many more assemblies are allowed: once spent, a load the check still refuses is
+/// [`DataHubError::Reassembly`].
 ///
 /// `strict` assembles once, so the first refusal stays [`DataHubError::Inconsistent`] naming its
 /// cause, as every other skip does under `strict`.
@@ -97,8 +98,8 @@ impl Exclusions {
     /// `UnknownModel` and `UnknownTermModel`: each names a model the catalog does not declare at all,
     /// which `docs/adr/20261202183857-datahub-graceful-load.md` keeps a refusal.
     /// `UnknownRelationship` is raised only for one metric's dimension (`consistency.rs`,
-    /// `check_dimension`), whether the relationship was never declared or the reader dropped it, so
-    /// it excludes the metric. `SharedCalendarNotReachable` is raised for a calendar model the
+    /// `check_dimension`), whether the relationship was never declared, the reader dropped it, or the
+    /// load dropped it because its model was dropped or scoped out, so it excludes the metric. `SharedCalendarNotReachable` is raised for a calendar model the
     /// catalog does not declare as well as for a missing relationship, so it stays a refusal.
     /// `DuplicateDimension`, `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket` are raised only by
     /// `Metric::new`, which `convert_metric` already skips on.
