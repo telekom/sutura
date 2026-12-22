@@ -363,10 +363,11 @@ fn a_catalog_of_defective_records_loads_whatever_their_number() {
     assert_eq!(counts.get("invalid_relationship"), Some(&40), "{counts:?}");
 }
 
-/// The one refusal left: a byte cap over the whole set, which no choice of records to drop fits fairly.
+/// The one refusal left is a byte cap over the whole set, which no choice of records to drop fits
+/// fairly. The defective metric is left out first, so it is the cap that refuses and not the metric.
 #[test]
-fn a_catalog_over_its_byte_cap_is_still_refused() {
-    let refused = over(corpus())
+fn a_catalog_over_its_byte_cap_is_refused_for_the_cap_and_not_a_defective_record() {
+    let refused = over(with(Vec::new(), Vec::new(), vec![counting_on("ghost", "does_not_exist")]))
         .with_definitions_bound(DefinitionsByteBound::parse(10).expect("ten bytes is a bound"))
         .load()
         .expect_err("a catalog over its byte cap does not load");

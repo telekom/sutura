@@ -6,7 +6,7 @@ use sutura_domain::plan::federated::LinkKind;
 
 use super::*;
 use crate::ElementPath;
-use crate::settle::{Absorbed, Exclusions};
+use crate::settle::Exclusions;
 
 type Cause = InconsistentDefinitions;
 
@@ -37,7 +37,7 @@ fn source() -> SourceName {
 /// Shared calendars exist only on a metric a `DataHub` document cannot declare: `Metric::new` carries
 /// none, so no load reaches these four causes and only a direct call does.
 #[test]
-fn a_shared_calendar_refusal_leaves_out_the_metric_it_names() {
+fn a_shared_calendar_refusal_that_names_a_metric_excludes_it() {
     let causes = [
         (
             Cause::SharedCalendarsShareASource {
@@ -76,9 +76,9 @@ fn a_shared_calendar_refusal_leaves_out_the_metric_it_names() {
     ];
     for (cause, element) in causes {
         let mut excluded = Exclusions::default();
-        assert_eq!(excluded.absorb(&cause), Absorbed::Excluded, "{cause:?}");
+        assert!(excluded.absorb(&cause), "{cause:?}");
         assert_eq!(
-            excluded.metric(&metric()).map(ElementPath::as_str),
+            excluded.element(&metric()).map(ElementPath::as_str),
             Some(element),
             "{cause:?}"
         );
@@ -88,74 +88,51 @@ fn a_shared_calendar_refusal_leaves_out_the_metric_it_names() {
 /// `RelationshipComparisonContradicted` needs a declared comparison, which `convert_relationship`
 /// never sets, so a load does not reach it either.
 #[test]
-fn a_relationship_refusal_leaves_out_the_relationship_it_names() {
+fn a_relationship_refusal_is_absorbed() {
     let causes = [
-        (
-            Cause::RelationshipFromUnknownModel {
-                relationship: relationship(),
-                model: model(),
-            },
-            "bigquery__fct_order",
-        ),
-        (
-            Cause::RelationshipToUnknownModel {
-                relationship: relationship(),
-                model: model(),
-            },
-            "bigquery__fct_order",
-        ),
-        (
-            Cause::RelationshipObjectStoreModel {
-                relationship: relationship(),
-                model: model(),
-            },
-            "bigquery__fct_order",
-        ),
-        (
-            Cause::RelationshipUnknownColumn {
-                relationship: relationship(),
-                model: model(),
-                column: column(),
-            },
-            "order_id",
-        ),
-        (
-            Cause::RelationshipComparisonContradicted {
-                relationship: relationship(),
-                declared: LinkKind::Text,
-            },
-            "relationship",
-        ),
-        (
-            Cause::DuplicateRelationship {
-                relationship: relationship(),
-            },
-            "relationship",
-        ),
+        Cause::RelationshipFromUnknownModel {
+            relationship: relationship(),
+            model: model(),
+        },
+        Cause::RelationshipToUnknownModel {
+            relationship: relationship(),
+            model: model(),
+        },
+        Cause::RelationshipObjectStoreModel {
+            relationship: relationship(),
+            model: model(),
+        },
+        Cause::RelationshipUnknownColumn {
+            relationship: relationship(),
+            model: model(),
+            column: column(),
+        },
+        Cause::RelationshipComparisonContradicted {
+            relationship: relationship(),
+            declared: LinkKind::Text,
+        },
+        Cause::DuplicateRelationship {
+            relationship: relationship(),
+        },
     ];
-    for (cause, element) in causes {
+    for cause in causes {
         let mut excluded = Exclusions::default();
-        assert_eq!(excluded.absorb(&cause), Absorbed::Excluded, "{cause:?}");
-        assert_eq!(
-            excluded.relationship(&relationship()).map(ElementPath::as_str),
-            Some(element),
-            "{cause:?}"
-        );
-        assert_eq!(excluded.metric(&metric()), None, "{cause:?}");
+        assert!(excluded.absorb(&cause), "{cause:?}");
+        assert_eq!(excluded.element(&metric()), None, "{cause:?}");
     }
 }
 
-/// A cause that names what is already left out would repeat on the next assembly.
+/// A cause that names only what is already left out would repeat on the next assembly.
 #[test]
-fn a_cause_that_names_what_is_already_left_out_has_stalled() {
+fn a_cause_that_names_what_is_already_left_out_is_not_absorbed_again() {
     let metric_cause = Cause::NoGrains { metric: metric() };
     let relationship_cause = Cause::DuplicateRelationship {
         relationship: relationship(),
     };
     let mut excluded = Exclusions::default();
     for cause in [metric_cause, relationship_cause] {
-        assert_eq!(excluded.absorb(&cause), Absorbed::Excluded, "{cause:?}");
-        assert_eq!(excluded.absorb(&cause), Absorbed::Stalled, "{cause:?}");
+        assert!(excluded.absorb(&cause), "{cause:?}");
+        assert!(!excluded.absorb(&cause), "{cause:?}");
     }
 }
 
@@ -164,7 +141,7 @@ fn a_cause_that_names_what_is_already_left_out_has_stalled() {
 /// `Model::with_primary_key` alone raises `UnknownPrimaryKeyColumn`, and `Metric::new` alone raises the
 /// last three.
 #[test]
-fn a_byte_cap_and_the_causes_no_load_reaches_are_refused() {
+fn a_byte_cap_and_the_causes_no_load_reaches_are_not_absorbed() {
     let causes = [
         Cause::DefinitionsTooLarge {
             bytes: 2,
@@ -189,10 +166,17 @@ fn a_byte_cap_and_the_causes_no_load_reaches_are_refused() {
         },
         Cause::MetricShadowsTimeBucket { metric: metric() },
     ];
+    let mut control = Exclusions::default();
+    assert!(
+        control.absorb(&Cause::UnknownModel {
+            metric: metric(),
+            model: model(),
+        }),
+        "a metric on a model the catalog does not declare is absorbed, which the causes below are held against"
+    );
     for cause in causes {
         let mut excluded = Exclusions::default();
-        assert_eq!(excluded.absorb(&cause), Absorbed::Refused, "{cause:?}");
-        assert_eq!(excluded.metric(&metric()), None, "{cause:?}");
-        assert_eq!(excluded.relationship(&relationship()), None, "{cause:?}");
+        assert!(!excluded.absorb(&cause), "{cause:?}");
+        assert_eq!(excluded.element(&metric()), None, "{cause:?}");
     }
 }

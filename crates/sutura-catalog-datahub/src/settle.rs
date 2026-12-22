@@ -14,16 +14,16 @@ use crate::report::{ElementPath, Skip, SkipReason};
 use crate::{AspectReader, Assembly, DataHubCatalog, DataHubError};
 
 /// Assembles, and while the consistency check refuses over one metric or one relationship, leaves
-/// that element out and assembles again.
+/// that record out and assembles again.
 ///
 /// Every round that continues leaves out a name it had not left out before, and a name is a metric
 /// or a relationship of `snapshot`, so a load takes at most one assembly more than `snapshot` has
-/// metrics and relationships. That bound is [`Exclusions::allowed`]; reaching it is
-/// [`DataHubError::Reassembly`], as is a refusal that names an element already left out.
+/// metrics and relationships. [`Exclusions::allowed`] is that count, and a round that would exceed it
+/// is [`DataHubError::Reassembly`], a guard against a loop that does not end.
 ///
-/// A refusal that is not one element's defect (see [`Exclusions::absorb`]) is returned as it is.
-/// `strict` assembles once, so the first refusal stays [`DataHubError::Inconsistent`] naming its
-/// cause, as every other skip does under `strict`.
+/// A refusal that [`Exclusions::absorb`] does not absorb is returned as it is. `strict` assembles
+/// once, so the first refusal stays [`DataHubError::Inconsistent`] naming its cause, as every other
+/// skip does under `strict`.
 pub(crate) fn settle<R>(
     catalog: &DataHubCatalog<R>,
     snapshot: &Snapshot,
@@ -33,45 +33,27 @@ pub(crate) fn settle<R>(
 where
     R: AspectReader,
 {
-    settle_with(catalog.strict, Exclusions::allowed(snapshot), |excluded| {
-        catalog.assemble_once(
+    let mut excluded = Exclusions::default();
+    let mut allowed = Exclusions::allowed(snapshot);
+    loop {
+        let cause = match catalog.assemble_once(
             snapshot,
             reader_skips,
-            excluded,
+            &excluded,
             #[cfg(feature = "http")]
             loaded,
-        )
-    })
-}
-
-/// [`settle`] over any assembly, with `allowed` as the most names it may leave out.
-pub(crate) fn settle_with(strict: bool, mut allowed: usize, mut assemble: impl FnMut(&Exclusions) -> Assembly) -> Assembly {
-    let mut excluded = Exclusions::default();
-    loop {
-        let cause = match assemble(&excluded) {
-            Err(DataHubError::Inconsistent { cause }) if !strict => cause,
+        ) {
+            Err(DataHubError::Inconsistent { cause }) if !catalog.strict => cause,
             outcome => return outcome,
         };
-        match excluded.absorb(&cause) {
-            Absorbed::Refused => return Err(DataHubError::Inconsistent { cause }),
-            Absorbed::Stalled => return Err(DataHubError::Reassembly { cause }),
-            Absorbed::Excluded => match allowed.checked_sub(1) {
-                Some(rest) => allowed = rest,
-                None => return Err(DataHubError::Reassembly { cause }),
-            },
+        if !excluded.absorb(&cause) {
+            return Err(DataHubError::Inconsistent { cause });
+        }
+        match allowed.checked_sub(1) {
+            Some(rest) => allowed = rest,
+            None => return Err(DataHubError::Reassembly { cause }),
         }
     }
-}
-
-/// What [`Exclusions::absorb`] did with one refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Absorbed {
-    /// The refusal names an element that is now left out, so the next assembly differs.
-    Excluded,
-    /// The refusal names an element that was already left out, so another assembly would repeat it.
-    Stalled,
-    /// The refusal is not one element's defect, and the load is refused with it.
-    Refused,
 }
 
 /// The metrics and relationships a refused assembly named, each with the element its skip names.
@@ -100,7 +82,7 @@ impl Exclusions {
         snapshot.metrics().len().saturating_add(snapshot.relationships().len())
     }
 
-    pub(crate) fn metric(&self, metric: &MetricName) -> Option<&ElementPath> {
+    pub(crate) fn element(&self, metric: &MetricName) -> Option<&ElementPath> {
         self.metrics.get(metric)
     }
 
@@ -135,8 +117,8 @@ impl Exclusions {
         added
     }
 
-    /// What `cause` asks of the load: leave out the metric or relationship it names, which is now, or
-    /// refuse.
+    /// Whether `cause` leaves out a metric or relationship not left out before, which is now. A
+    /// `false` is a refusal the load returns, or a cause that names only what is already left out.
     ///
     /// A variant that is one metric's own declaration, or a collision between metric names or labels,
     /// leaves out that metric, or every metric of a folded group or a disagreeing pair so that no
@@ -157,18 +139,9 @@ impl Exclusions {
     /// on it.
     ///
     /// Every variant is listed, so a variant the domain adds is a compile error here.
-    pub(crate) fn absorb(&mut self, cause: &InconsistentDefinitions) -> Absorbed {
-        match self.exclusion(cause) {
-            Some(true) => Absorbed::Excluded,
-            Some(false) => Absorbed::Stalled,
-            None => Absorbed::Refused,
-        }
-    }
-
-    /// Whether `cause` left out a name not left out before; `None` when it names nothing to leave out.
-    fn exclusion(&mut self, cause: &InconsistentDefinitions) -> Option<bool> {
+    pub(crate) fn absorb(&mut self, cause: &InconsistentDefinitions) -> bool {
         use InconsistentDefinitions as Cause;
-        Some(match cause {
+        match cause {
             Cause::DimensionShadowsTimeBucket { metric, dimension }
             | Cause::DimensionShadowsMeasure { metric, dimension }
             | Cause::UnknownDimensionColumn { metric, dimension, .. }
@@ -213,7 +186,7 @@ impl Exclusions {
             | Cause::DuplicateDimension { .. }
             | Cause::TwoDimensionsOneLabel { .. }
             | Cause::MetricShadowsTimeBucket { .. }
-            | Cause::DefinitionsTooLarge { .. } => return None,
-        })
+            | Cause::DefinitionsTooLarge { .. } => false,
+        }
     }
 }

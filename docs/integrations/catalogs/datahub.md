@@ -120,8 +120,9 @@ first of them, naming it.
 
 A metric is counted as `inconsistent_metric`, and a relationship as `invalid_relationship`. The
 element names what the refusal names: a column, a dimension, a model, or a label, or `metric` or
-`relationship` where it names only the record. Each retained skip is logged with its element, up to
-five per reason, and the rest are counted. The report does not record which cause refused a record.
+`relationship` where it names only the record. At startup each retained skip is logged with its
+element, up to five per reason, and the rest are counted. A refresh logs only what changed from the
+previous load. The report does not record which cause refused a record.
 
 These leave a metric out:
 
@@ -148,15 +149,20 @@ These leave a relationship out, and the next round leaves out every metric whose
 - a join column its model does not declare (the element is that column);
 - two relationships with one name, of which neither is kept.
 
-A refusal that names a metric already left out, or a load that has left out every metric and
-relationship it holds and is still refused, is `DataHubError::Reassembly`. Neither occurs for a
-catalog this adapter converted. Each record left out costs one more assembly of the whole catalog,
-so `n` such records cost `n + 1` assemblies.
+A load past as many rounds as its snapshot holds metrics and relationships is
+`DataHubError::Reassembly`, a guard against a loop that does not end. No cell covers it. Each record
+left out costs one more assembly of the whole catalog, so `n` such records cost at most `n + 1`
+assemblies.
 
-The one refusal left is the definitions byte cap (`max_definitions_bytes`): it bounds the whole set,
-so no one record is the one to leave out. A catalog over it is refused in both modes. On a
-`platform_scope` catalog in the default mode a metric whose own model the catalog does not declare
-is counted as `metric_out_of_scope_model` instead.
+The one consistency refusal left is the definitions byte cap (`max_definitions_bytes`): it bounds
+the whole set, so no one record is the one to leave out. A catalog over it is refused in both
+modes. On a `platform_scope` catalog in the default mode a metric whose own model the catalog does
+not declare is counted as `metric_out_of_scope_model` instead.
+
+The reader refuses the read in both modes for a failed request (transport, authentication or error
+status), for the shared `deadline_seconds`, for one entity whose page is over `max_response_bytes`
+at a page size of one, for a paging refusal (among them more than 100,000 entities of one type),
+and for a page that is not JSON.
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those

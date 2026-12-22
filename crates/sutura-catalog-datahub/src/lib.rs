@@ -306,11 +306,10 @@ pub enum DataHubError {
         #[source]
         cause: InconsistentDefinitions,
     },
-    /// The consistency check named a metric or relationship the load had already left out, or the
-    /// load left out every metric and relationship it holds and the check still refused. Neither
-    /// happens for a load of this catalog's own conversion, so it is a defect here, and `cause` is
-    /// what the check named last.
-    #[error("the consistency check named an element the load had already left out")]
+    /// The load assembled as many times as its snapshot has metrics and relationships and the
+    /// consistency check still refused over one. `cause` is what the check named last. No cell
+    /// covers it.
+    #[error("the consistency check still refused after as many rounds as the snapshot has records")]
     Reassembly {
         #[source]
         cause: InconsistentDefinitions,
@@ -631,8 +630,8 @@ impl<R: AspectReader> DataHubCatalog<R> {
         Ok((content, LoadReport::new(reader_skips)))
     }
 
-    /// One assembly of `snapshot`, without the metrics `excluded` names. The skips it found, not
-    /// including `reader_skips`, come back with the bundle.
+    /// One assembly of `snapshot`, without the metrics and relationships `excluded` names. The skips
+    /// it found, not including `reader_skips`, come back with the bundle.
     fn assemble_once(
         &self,
         snapshot: &Snapshot,
@@ -828,7 +827,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
                 ));
                 continue;
             }
-            if let Some(element) = excluded.metric(converted.name()) {
+            if let Some(element) = excluded.element(converted.name()) {
                 skips.push(Skip::metric(
                     metric.name().to_owned(),
                     metric,

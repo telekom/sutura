@@ -124,49 +124,69 @@ covers them. `SharedCalendarNotReachable` stays a refusal.
 Each dropped metric spends one of the 32 assemblies, so a load with 32 such metrics is refused as
 `Reassembly`.
 
-## Second amendment, 2026-12-22: no defective record refuses the load
+## Second amendment, 2026-12-22: one inconsistent record does not refuse the load
 
-The owner's order: a load never stops loading the rest of the catalog. A defective record is logged
-and counted, and the good ones are served. This reverses the decision above that a metric or
-relationship naming a model no dataset offered refuses the load, and it replaces three statements of
-the previous amendment: what still refuses the load, that `SharedCalendarNotReachable` stays a
-refusal, and the bound of 32 assemblies (`github.com/telekom/sutura#2311`).
+The owner's order: a load never stops loading the rest of the catalog. A record the consistency
+check refuses is logged and counted, and the good ones are served. This reverses the decision above
+that a metric or relationship naming a model no dataset offered refuses the load, and it replaces
+three statements of the previous amendment: what still refuses the load, that
+`SharedCalendarNotReachable` stays a refusal, and the bound of 32 assemblies
+(`github.com/telekom/sutura#2311`).
+
+The order covers the consistency check only. The reader still refuses the read, in both modes, for
+a transport, authentication or error-status failure, for the shared read deadline, for one entity
+whose page is over `max_response_bytes` at a page size of one, for a paging refusal (among them more
+than 100,000 entities of one type), and for a page that is not JSON.
 
 **What is left out.** By default the consistency check's refusal leaves out the one record it names,
 and the load is assembled again without it:
 
 - a metric on a model no dataset offers (`UnknownModel`), or with a ratio term on one that no dataset
-  offers or that was dropped (`UnknownTermModel`), or naming a shared calendar that is not reachable
-  (`SharedCalendarNotReachable`): counted as `InconsistentMetric`, the element naming that model;
-- a relationship with a model at either end no dataset offers, with a join column its model lacks, to
-  a files-source model, with a contradicted comparison, or sharing its name with another
-  relationship: counted as `InvalidRelationship`, the element naming the model, the column, or
-  `relationship`. A relationship of a shared name leaves out every relationship of that name, as a
-  model or metric collision leaves out every twin.
+  offers or that was dropped (`UnknownTermModel`): counted as `InconsistentMetric`, the element
+  naming that model;
+- a relationship with a model at either end no dataset offers, with a join column its model lacks, or
+  to a files-source model: counted as `InvalidRelationship`, the element naming the model or the
+  column;
+- two relationships sharing a name: counted as `InvalidRelationship`, the element `relationship`. Every
+  relationship of that name is left out, as a model or metric collision leaves out every twin.
 
 A metric whose dimension reaches a relationship left out is refused as `UnknownRelationship` on the
 next round and left out as well. `strict: true` is unchanged: it assembles once and refuses on the
 first cause, naming it.
 
-**Logging.** A skip's element is built from a parsed model, column, dimension or relationship name,
-never from free text. The load logs one warning for each retained skip, at most five for each
-reason, then one summary line with the exact count of each reason. Skips past five of one reason are
-counted, not logged by name (`LoadReport::log_startup`).
+The code also leaves out a metric for `SharedCalendarNotReachable` (element: the calendar model) and
+a relationship for a contradicted comparison (element: `relationship`). A DataHub document declares
+neither a shared calendar nor a comparison, so no load reaches them and only a direct test of
+`absorb` covers them.
+
+**Logging.** The skips this change adds name the parsed model, column, dimension or relationship
+name as their element. A skip the converter already produced can carry the raw column text that
+failed to parse as its element. At startup the load logs one warning for each retained skip, at most
+five for each reason, then one summary line with the exact count of each reason, and skips past five
+of one reason are counted, not logged by name (`LoadReport::log_startup`). A refresh logs only what
+changed from the previous load (`LoadReport::log_refresh`).
 
 **The bound.** Each round that continues leaves out a name it had not left out, and a name is a
 metric or a relationship of the snapshot. So a load takes at most one assembly more than the snapshot
-holds metrics and relationships, and that is the bound, in place of 32. `DataHubError::Reassembly`
-remains for a refusal that names a record already left out, or a load that has left out every record
-and is still refused. Neither occurs for a catalog this adapter converted.
+holds metrics and relationships, and that is the bound, in place of 32. A round past it is
+`DataHubError::Reassembly`, a guard against a loop that does not end. A load that has left out every
+metric and relationship it holds can still be refused, by a cause that names no record (a byte cap
+over models alone); that is `Inconsistent`, not `Reassembly`. No cell covers `Reassembly`.
 
 **The cost.** Each record left out costs one assembly of the whole catalog: every dataset,
 relationship and metric is converted again and the check runs again. A catalog with `n` defective
-records costs `n + 1` assemblies, so the work grows as `n` times the size of the catalog. The loop is
-iterative, so `n` does not deepen the stack. Measured once, in a debug build on one machine, for
-metrics on a model no dataset offers: 100 beside one sound metric took 57 ms, 400 took 854 ms and
-1600 took 13.8 s; 400 beside 400 sound metrics took 1.7 s and 800 beside 800 took 6.8 s. A
-release build was not measured. A catalog loads again at every refresh, so a catalog with
-thousands of defective records pays that time at each one.
+records costs at most `n + 1` assemblies, so the work grows as `n` times the size of the catalog. The
+loop is iterative, so `n` does not deepen the stack. Measured once, in a debug build on one machine,
+for metrics on a model no dataset offers: 100 beside one sound metric took 57 ms, 400 took 854 ms and
+1600 took 13.8 s; 400 beside 400 sound metrics took 1.7 s and 800 beside 800 took 6.8 s. A release
+build was not measured.
+
+Only the reader's entity bound caps the number of defective records: 100,000 for each entity type.
+`DefinitionsTooLarge` does not, because it runs after every consistency check and counts the kept
+records only. The worst case is about 2 x 10^5 rounds, each converting the whole snapshot again.
+The read deadline does not bound assembly time. A refresh assembles on a blocking thread, and the
+bundle served before it keeps serving until it finishes. The first load runs before the server
+serves.
 
 **The one refusal left.** `DefinitionsTooLarge` is a byte cap over the whole set of definitions
 (`max_definitions_bytes`). No choice of records to leave out until it fits can be made fairly, and
@@ -175,3 +195,7 @@ modes. Five other causes never reach the loop. `DuplicateModel`: `convert_model`
 a colliding name first. `UnknownPrimaryKeyColumn`: only `Model::with_primary_key` raises it.
 `DuplicateDimension`, `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket`: only `Metric::new`
 raises them, and `convert_metric` already skips on it.
+
+**Not covered.** The planner finds some relationships by search, not by name (`resolve.rs` and
+`plan/federated.rs` in `sutura-semantic`), so a plan could resolve differently once a defective
+relationship is left out. No cell covers it.
