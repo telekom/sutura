@@ -251,6 +251,8 @@ pub struct CatalogSettings {
     data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     /// `catalog.kind: datahub` only - the structured property of a metric entity read as its answer label.
     answer_label_property: Option<sutura_domain::catalog::StructuredPropertyName>,
+    /// `catalog.kind: datahub` only - the example skips a load report keeps per skip reason.
+    offenders_per_reason: sutura_domain::pinned::OffenderLimit,
     /// `DataHub` models are discoverable but cannot be planned for execution.
     metadata_only: bool,
     owners: OwnerPolicy,
@@ -391,6 +393,7 @@ impl CatalogSettings {
             metric_property: None,
             data_contract_property: None,
             answer_label_property: None,
+            offenders_per_reason: sutura_domain::pinned::OffenderLimit::DEFAULT,
             metadata_only: false,
             owners: OwnerPolicy::Full,
             facets: FacetPolicy::ALL,
@@ -936,6 +939,18 @@ impl CatalogSettings {
     #[must_use]
     pub const fn answer_label_property(&self) -> Option<&sutura_domain::catalog::StructuredPropertyName> {
         self.answer_label_property.as_ref()
+    }
+
+    /// Selects how many example skips a load report keeps per skip reason.
+    #[must_use]
+    pub const fn with_offenders_per_reason(mut self, limit: sutura_domain::pinned::OffenderLimit) -> Self {
+        self.offenders_per_reason = limit;
+        self
+    }
+
+    #[must_use]
+    pub const fn offenders_per_reason(&self) -> sutura_domain::pinned::OffenderLimit {
+        self.offenders_per_reason
     }
 
     /// The declared read deadline in seconds, or `None` to use the reader's own recommended

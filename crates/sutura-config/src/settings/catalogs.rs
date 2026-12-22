@@ -242,6 +242,7 @@ fn datahub_settings(
             });
         }
     }
+    let offenders_per_reason = parse_offender_limit(settings.name(), raw_catalog.offenders_per_reason)?;
     let view_facets = parse_view_facet_policy(settings.name(), raw_catalog)?;
     let audience = parse_catalog_audience(settings.name(), raw_catalog)?;
     Ok(settings
@@ -263,6 +264,7 @@ fn datahub_settings(
         .with_datahub_structured_properties(structured_properties)
         .with_data_contract_property(raw_catalog.data_contract_property.clone())
         .with_answer_label_property(raw_catalog.answer_label_property.clone())
+        .with_offenders_per_reason(offenders_per_reason)
         .with_datahub_audience(audience)
         .with_datahub_platform_scope(platform_scope)
         .with_datahub_strict(raw_catalog.strict.unwrap_or(false))
@@ -582,6 +584,7 @@ fn refuse_datahub_only_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
         ("structured_properties", raw.structured_properties.is_some()),
         ("data_contract_property", raw.data_contract_property.is_some()),
         ("answer_label_property", raw.answer_label_property.is_some()),
+        ("offenders_per_reason", raw.offenders_per_reason.is_some()),
         ("structured_property_allow", raw.structured_property_allow.is_some()),
         ("structured_property_deny", raw.structured_property_deny.is_some()),
         ("max_structured_property_bytes", raw.max_structured_property_bytes.is_some()),
@@ -607,6 +610,22 @@ fn refuse_datahub_only_keys(settings: &CatalogSettings, raw: &RawCatalog) -> Res
         }),
         None => Ok(()),
     }
+}
+
+/// A `datahub` entry's `offenders_per_reason`: absent is the default, `0` and a value above the
+/// maximum are refused.
+fn parse_offender_limit(name: &SourceName, written: Option<u64>) -> Result<sutura_domain::pinned::OffenderLimit, SettingsError> {
+    use sutura_domain::pinned::OffenderLimit;
+
+    written.map_or(Ok(OffenderLimit::DEFAULT), |limit| {
+        // A `u64` that does not fit `usize` (32-bit only) is already above the maximum.
+        OffenderLimit::parse(usize::try_from(limit).unwrap_or(usize::MAX)).map_err(|cause| SettingsError::Catalog {
+            cause: InvalidCatalogSettings::InvalidOffenderLimit {
+                name: name.clone(),
+                cause,
+            },
+        })
+    })
 }
 
 /// The view policy: the view's SQL text, its byte cap, the custom properties and the containers.

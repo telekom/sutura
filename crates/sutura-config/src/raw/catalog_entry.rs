@@ -67,6 +67,11 @@ pub(crate) struct RawCatalog {
     /// answer label.
     #[serde(default)]
     pub(crate) answer_label_property: Option<sutura_domain::catalog::StructuredPropertyName>,
+    /// `catalog.kind: datahub`'s example skips kept per skip reason. Absent means
+    /// `sutura_domain::pinned::OffenderLimit::DEFAULT`; `0` or a value above
+    /// `sutura_domain::pinned::MAX_OFFENDERS_PER_REASON` is refused at load.
+    #[serde(default)]
+    pub(crate) offenders_per_reason: Option<u64>,
     /// Keep `DataHub` datasets available for discovery without creating executable model bindings.
     #[serde(default)]
     pub(crate) metadata_only: bool,
