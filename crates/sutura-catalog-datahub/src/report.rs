@@ -44,14 +44,17 @@ pub enum SkipReason {
     InvalidDescription,
     #[error("primary key is not usable")]
     InvalidPrimaryKey,
+    /// A relationship this adapter could not carry, or that the consistency check refused: its
+    /// endpoint model, join column or name is not usable. In the second case the element names the
+    /// model or column, or `relationship` where the refusal names only the relationship.
     #[error("relationship is not usable")]
     InvalidRelationship,
     #[error("metric is not usable")]
     InvalidMetric,
     /// The consistency check refused the catalog over this metric: its own declaration does not hold
     /// together, or its name or label collides with another metric or a table. The element names the
-    /// column, dimension or label where the refusal names one, and `metric` where it names only the
-    /// metric.
+    /// column, dimension, model or label where the refusal names one, and `metric` where it names
+    /// only the metric.
     #[error("metric is refused by the catalog's consistency check")]
     InconsistentMetric,
     #[error("dimension {dimension} is not usable")]
@@ -319,7 +322,12 @@ impl Skip {
     }
 
     /// A relationship skip: `entity` names both endpoints' own urns, where the read attached one.
-    pub(crate) fn relationship(label: String, relationship: &RelationshipAspect, reason: SkipReason) -> Self {
+    pub(crate) fn relationship(
+        label: String,
+        relationship: &RelationshipAspect,
+        element: Option<ElementPath>,
+        reason: SkipReason,
+    ) -> Self {
         Self::new(
             label,
             SkippedEntity::Relationship {
@@ -327,7 +335,7 @@ impl Skip {
                 to: relationship.target_urn().cloned(),
             },
             None,
-            None,
+            element,
             reason,
         )
     }

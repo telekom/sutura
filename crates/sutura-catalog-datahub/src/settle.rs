@@ -1,80 +1,130 @@
-//! The metrics a refused assembly names, which a load leaves out and assembles again without.
+//! The metrics and relationships a refused assembly names, which a load leaves out and assembles
+//! again without.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use sutura_domain::catalog::InconsistentDefinitions;
-use sutura_domain::model::MetricName;
+use sutura_domain::model::{MetricName, RelationshipName};
 
 #[cfg(feature = "http")]
 use crate::LoadedSearchMap;
-use crate::document::Snapshot;
-use crate::report::{ElementPath, Skip};
+use crate::document::{RelationshipAspect, Snapshot};
+use crate::report::{ElementPath, Skip, SkipReason};
 use crate::{AspectReader, Assembly, DataHubCatalog, DataHubError};
 
-/// The most times one load is assembled: the first, and one more for each such refusal.
-pub(crate) const MAX_ASSEMBLIES: usize = 32;
-
-/// Assembles, and while the consistency check refuses over a defect in a metric's own declaration or
-/// a collision between metric names or labels, assembles again without the metrics it names.
-/// `retries` is how many more assemblies are allowed: once spent, a load the check still refuses is
-/// [`DataHubError::Reassembly`].
+/// Assembles, and while the consistency check refuses over one metric or one relationship, leaves
+/// that element out and assembles again.
 ///
+/// Every round that continues leaves out a name it had not left out before, and a name is a metric
+/// or a relationship of `snapshot`, so a load takes at most one assembly more than `snapshot` has
+/// metrics and relationships. That bound is [`Exclusions::allowed`]; reaching it is
+/// [`DataHubError::Reassembly`], as is a refusal that names an element already left out.
+///
+/// A refusal that is not one element's defect (see [`Exclusions::absorb`]) is returned as it is.
 /// `strict` assembles once, so the first refusal stays [`DataHubError::Inconsistent`] naming its
 /// cause, as every other skip does under `strict`.
 pub(crate) fn settle<R>(
     catalog: &DataHubCatalog<R>,
     snapshot: &Snapshot,
     reader_skips: &[Skip],
-    excluded: &mut Exclusions,
-    retries: usize,
     #[cfg(feature = "http")] loaded: &mut LoadedSearchMap,
 ) -> Assembly
 where
     R: AspectReader,
 {
-    match catalog.assemble_once(
-        snapshot,
-        reader_skips,
-        excluded,
-        #[cfg(feature = "http")]
-        loaded,
-    ) {
-        Err(DataHubError::Inconsistent { cause }) if !catalog.strict && excluded.absorb(&cause) => {
-            let Some(retries) = retries.checked_sub(1) else {
-                return Err(DataHubError::Reassembly { cause });
-            };
-            settle(
-                catalog,
-                snapshot,
-                reader_skips,
-                excluded,
-                retries,
-                #[cfg(feature = "http")]
-                loaded,
-            )
+    settle_with(catalog.strict, Exclusions::allowed(snapshot), |excluded| {
+        catalog.assemble_once(
+            snapshot,
+            reader_skips,
+            excluded,
+            #[cfg(feature = "http")]
+            loaded,
+        )
+    })
+}
+
+/// [`settle`] over any assembly, with `allowed` as the most names it may leave out.
+pub(crate) fn settle_with(strict: bool, mut allowed: usize, mut assemble: impl FnMut(&Exclusions) -> Assembly) -> Assembly {
+    let mut excluded = Exclusions::default();
+    loop {
+        let cause = match assemble(&excluded) {
+            Err(DataHubError::Inconsistent { cause }) if !strict => cause,
+            outcome => return outcome,
+        };
+        match excluded.absorb(&cause) {
+            Absorbed::Refused => return Err(DataHubError::Inconsistent { cause }),
+            Absorbed::Stalled => return Err(DataHubError::Reassembly { cause }),
+            Absorbed::Excluded => match allowed.checked_sub(1) {
+                Some(rest) => allowed = rest,
+                None => return Err(DataHubError::Reassembly { cause }),
+            },
         }
-        outcome => outcome,
     }
 }
 
-/// The metrics a refused assembly named, each with the element its skip names.
+/// What [`Exclusions::absorb`] did with one refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Absorbed {
+    /// The refusal names an element that is now left out, so the next assembly differs.
+    Excluded,
+    /// The refusal names an element that was already left out, so another assembly would repeat it.
+    Stalled,
+    /// The refusal is not one element's defect, and the load is refused with it.
+    Refused,
+}
+
+/// The metrics and relationships a refused assembly named, each with the element its skip names.
 #[derive(Debug, Default)]
-pub(crate) struct Exclusions(BTreeMap<MetricName, ElementPath>);
+pub(crate) struct Exclusions {
+    metrics: BTreeMap<MetricName, ElementPath>,
+    relationships: BTreeMap<RelationshipName, ElementPath>,
+}
+
+fn insert<K>(map: &mut BTreeMap<K, ElementPath>, name: &K, element: &str) -> bool
+where
+    K: Ord + Clone,
+{
+    match map.entry(name.clone()) {
+        Entry::Vacant(slot) => {
+            slot.insert(ElementPath::new(element));
+            true
+        }
+        Entry::Occupied(_) => false,
+    }
+}
 
 impl Exclusions {
-    pub(crate) fn element(&self, metric: &MetricName) -> Option<&ElementPath> {
-        self.0.get(metric)
+    /// The most names a load of `snapshot` can leave out: each is a metric or a relationship it holds.
+    pub(crate) fn allowed(snapshot: &Snapshot) -> usize {
+        snapshot.metrics().len().saturating_add(snapshot.relationships().len())
+    }
+
+    pub(crate) fn metric(&self, metric: &MetricName) -> Option<&ElementPath> {
+        self.metrics.get(metric)
+    }
+
+    pub(crate) fn relationship(&self, relationship: &RelationshipName) -> Option<&ElementPath> {
+        self.relationships.get(relationship)
+    }
+
+    /// The skip for `aspect`, which converted to `name`, if an earlier round left it out.
+    pub(crate) fn relationship_skip(&self, name: &RelationshipName, aspect: &RelationshipAspect) -> Option<Skip> {
+        let element = self.relationship(name)?;
+        Some(Skip::relationship(
+            aspect.name().to_owned(),
+            aspect,
+            Some(element.clone()),
+            SkipReason::InvalidRelationship,
+        ))
     }
 
     fn exclude(&mut self, metric: &MetricName, element: &str) -> bool {
-        match self.0.entry(metric.clone()) {
-            Entry::Vacant(slot) => {
-                slot.insert(ElementPath::new(element));
-                true
-            }
-            Entry::Occupied(_) => false,
-        }
+        insert(&mut self.metrics, metric, element)
+    }
+
+    fn exclude_relationship(&mut self, relationship: &RelationshipName, element: &str) -> bool {
+        insert(&mut self.relationships, relationship, element)
     }
 
     fn exclude_all<'a>(&mut self, metrics: impl IntoIterator<Item = &'a MetricName>) -> bool {
@@ -85,27 +135,40 @@ impl Exclusions {
         added
     }
 
-    /// Whether `cause` names a metric not yet excluded, which is now.
+    /// What `cause` asks of the load: leave out the metric or relationship it names, which is now, or
+    /// refuse.
     ///
-    /// Every variant is listed, so a variant the domain adds is a compile error here. A variant that
-    /// is caused by one metric's own declaration excludes that metric, with the dimension, column or
-    /// label it names as the element, or `metric` where it names none. A variant that says two names
-    /// or labels collide excludes every metric of a folded group or a disagreeing pair, so that no
-    /// twin is kept by order, and `MetricLabelSpellsName` names two metrics and excludes only
-    /// `metric`.
+    /// A variant that is one metric's own declaration, or a collision between metric names or labels,
+    /// leaves out that metric, or every metric of a folded group or a disagreeing pair so that no
+    /// twin is kept by order. The element names the dimension, column, model or label the variant
+    /// names, or `metric` where it names none. `UnknownModel` and `UnknownTermModel` name the model
+    /// the catalog does not declare.
     ///
-    /// A variant raised for a model or a relationship is refused as before, and so are
-    /// `UnknownModel` and `UnknownTermModel`: each names a model the catalog does not declare at all,
-    /// which `docs/adr/20261202183857-datahub-graceful-load.md` keeps a refusal.
-    /// `UnknownRelationship` is raised only for one metric's dimension (`consistency.rs`,
-    /// `check_dimension`), whether the relationship was never declared, the reader dropped it, or the
-    /// load dropped it because its model was dropped or scoped out, so it excludes the metric. `SharedCalendarNotReachable` is raised for a calendar model the
-    /// catalog does not declare as well as for a missing relationship, so it stays a refusal.
-    /// `DuplicateDimension`, `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket` are raised only by
-    /// `Metric::new`, which `convert_metric` already skips on.
-    pub(crate) fn absorb(&mut self, cause: &InconsistentDefinitions) -> bool {
+    /// A variant raised for one relationship's own declaration leaves out that relationship, and
+    /// every metric whose dimension reaches it is left out on the next round by `UnknownRelationship`.
+    /// `DuplicateRelationship` leaves out every relationship of that name, so that no twin is kept by
+    /// order.
+    ///
+    /// What is refused: `DefinitionsTooLarge`, a byte cap over the whole set of definitions, which no
+    /// choice of records to drop fits fairly. And five variants no load reaches. `DuplicateModel`:
+    /// `convert_model` skips every dataset of a colliding name before the check. `UnknownPrimaryKeyColumn`:
+    /// only `Model::with_primary_key` raises it. `DuplicateDimension`, `TwoDimensionsOneLabel` and
+    /// `MetricShadowsTimeBucket`: only `Metric::new` raises them, and `convert_metric` already skips
+    /// on it.
+    ///
+    /// Every variant is listed, so a variant the domain adds is a compile error here.
+    pub(crate) fn absorb(&mut self, cause: &InconsistentDefinitions) -> Absorbed {
+        match self.exclusion(cause) {
+            Some(true) => Absorbed::Excluded,
+            Some(false) => Absorbed::Stalled,
+            None => Absorbed::Refused,
+        }
+    }
+
+    /// Whether `cause` left out a name not left out before; `None` when it names nothing to leave out.
+    fn exclusion(&mut self, cause: &InconsistentDefinitions) -> Option<bool> {
         use InconsistentDefinitions as Cause;
-        match cause {
+        Some(match cause {
             Cause::DimensionShadowsTimeBucket { metric, dimension }
             | Cause::DimensionShadowsMeasure { metric, dimension }
             | Cause::UnknownDimensionColumn { metric, dimension, .. }
@@ -118,6 +181,10 @@ impl Exclusions {
             Cause::UnknownMeasureColumn { metric, column, .. }
             | Cause::UnknownRequiredFilterColumn { metric, column, .. }
             | Cause::UnknownTimeColumn { metric, column, .. } => self.exclude(metric, column.as_str()),
+            Cause::UnknownModel { metric, model } | Cause::UnknownTermModel { metric, model } => {
+                self.exclude(metric, model.as_str())
+            }
+            Cause::SharedCalendarNotReachable { metric, calendar, .. } => self.exclude(metric, calendar.as_str()),
             Cause::LabelShadowsTable { metric, label, .. } => self.exclude(metric, label),
             Cause::DuplicateMetric { metric }
             | Cause::MetricLabelSpellsName { metric, .. }
@@ -130,21 +197,23 @@ impl Exclusions {
             | Cause::SharedCalendarsDisagreeOnTimeType { metric, .. } => self.exclude(metric, "metric"),
             Cause::MetricsOneLabel { metrics } | Cause::MetricsOneName { metrics } => self.exclude_all(metrics),
             Cause::DimensionLabelsDisagree { first, second, .. } => self.exclude_all([first, second]),
+            Cause::RelationshipFromUnknownModel { relationship, model }
+            | Cause::RelationshipToUnknownModel { relationship, model }
+            | Cause::RelationshipObjectStoreModel { relationship, model } => {
+                self.exclude_relationship(relationship, model.as_str())
+            }
+            Cause::RelationshipUnknownColumn {
+                relationship, column, ..
+            } => self.exclude_relationship(relationship, column.as_str()),
+            Cause::DuplicateRelationship { relationship } | Cause::RelationshipComparisonContradicted { relationship, .. } => {
+                self.exclude_relationship(relationship, "relationship")
+            }
             Cause::DuplicateModel { .. }
-            | Cause::DuplicateRelationship { .. }
             | Cause::UnknownPrimaryKeyColumn { .. }
             | Cause::DuplicateDimension { .. }
-            | Cause::UnknownModel { .. }
-            | Cause::UnknownTermModel { .. }
-            | Cause::RelationshipFromUnknownModel { .. }
-            | Cause::RelationshipToUnknownModel { .. }
-            | Cause::RelationshipUnknownColumn { .. }
-            | Cause::RelationshipComparisonContradicted { .. }
-            | Cause::RelationshipObjectStoreModel { .. }
             | Cause::TwoDimensionsOneLabel { .. }
             | Cause::MetricShadowsTimeBucket { .. }
-            | Cause::DefinitionsTooLarge { .. }
-            | Cause::SharedCalendarNotReachable { .. } => false,
-        }
+            | Cause::DefinitionsTooLarge { .. } => return None,
+        })
     }
 }
