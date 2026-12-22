@@ -313,6 +313,9 @@ pub struct MetricContent {
     /// agent reading this listing with `list_physical_schema` off still needs a valid `model` to
     /// narrow by, and this is the only place that name is ever carried next to a metric.
     model: String,
+    /// The column the answer carries this metric under, present only when it is not `name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer_label: Option<String>,
     /// The author's own prose, or absent where the operator omitted it. See [`Carried`].
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
@@ -325,6 +328,9 @@ pub struct MetricContent {
 #[derive(Debug, serde::Serialize)]
 pub struct DimensionContent {
     name: String,
+    /// The column the answer carries this dimension under, present only when it is not `name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer_label: Option<String>,
     /// The author's own prose, or absent where the operator omitted it. See [`Carried`].
     #[serde(skip_serializing_if = "Carried::is_absent")]
     description: Carried,
@@ -440,6 +446,7 @@ impl CatalogContent {
             .map(|m| MetricContent {
                 name: String::from(m.name().as_str()),
                 model: String::from(m.model().as_str()),
+                answer_label: m.renamed_answer_label().map(|label| String::from(label.as_str())),
                 description: Carried::under(prose, m.description()),
                 grains: {
                     let mut grains: Vec<Grain> = m.grains().iter().copied().collect();
@@ -453,6 +460,7 @@ impl CatalogContent {
                     .values()
                     .map(|dimension| DimensionContent {
                         name: String::from(dimension.name().as_str()),
+                        answer_label: dimension.renamed_answer_label().map(|label| String::from(label.as_str())),
                         description: Carried::under(prose, dimension.description()),
                         filterable: dimension.is_filterable(),
                         allowed_values: dimension
@@ -648,6 +656,10 @@ fn metric_text(metric: &MetricContent) -> String {
     out.push_str(&metric.name);
     out.push_str("\n  model: ");
     out.push_str(&metric.model);
+    if let Some(label) = &metric.answer_label {
+        out.push_str("\n  answered as ");
+        out.push_str(label);
+    }
     if let Some(description) = metric.description.words() {
         push_prose(&mut out, description, "  description:");
     }
@@ -668,6 +680,10 @@ fn metric_text(metric: &MetricContent) -> String {
                 out.push_str(&values.join(", "));
             }
             None => out.push_str(", any value"),
+        }
+        if let Some(label) = &dimension.answer_label {
+            out.push_str(", answered as ");
+            out.push_str(label);
         }
         out.push(')');
         if let Some(description) = dimension.description.words() {

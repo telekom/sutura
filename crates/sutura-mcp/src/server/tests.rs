@@ -37,6 +37,8 @@ mod advertised;
 /// header says what it builds instead and why.
 #[cfg(test)]
 mod asking;
+#[cfg(test)]
+mod describe_labels;
 /// `describe_catalog`'s `model`/`metric` - `github.com/telekom/sutura#2071`'s second ask.
 #[cfg(test)]
 mod describe_metric;
