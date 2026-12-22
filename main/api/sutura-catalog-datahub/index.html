@@ -3550,6 +3550,7 @@ carried as a report entry instead of a propagated <code>Err</code> when strict m
 <h4 id="variants_3">Variants<a class="headerlink" href="#variants_3" title="Permanent link">&para;</a></h4>
 <ul>
 <li><code>NoFields</code></li>
+<li><code>NoSchema</code> - The dataset entity carries no <code>schemaMetadata</code> aspect, so it holds no columns. Not a defect of the entity: a <code>schemaMetadata</code> aspect that is present with the wrong shape is <code>Self::MalformedEntity</code>.</li>
 <li><code>UnmappedPlatform</code></li>
 <li><code>InvalidTablePath</code></li>
 <li><code>UnmappedPlatformInstance</code> - The table path's leading segment looks like a platform instance (the path has more parts than <code>sutura_domain::model::QualifiedTable</code> accepts) but names no entry in the deployment's <code>platform_instances</code> map - <code>github.com/telekom/sutura#2141</code>. Named apart from <code>Self::InvalidTablePath</code> so an operator sees exactly which instance to add, rather than a generic parse failure.</li>

@@ -3241,6 +3241,11 @@ table and column names, assuming the operator has set <code>COMPATIBLE</code> to
 does not probe that setting. BigQuery uses 1,024 characters for dataset and table names and 300
 for column names. Other bindings keep the conservative default. These checks do not change the
 separate limits for project or sutura model names.</p>
+<p><strong>A dataset with no schema.</strong> A <code>dataset</code> entity with no <code>schemaMetadata</code> aspect has no columns. It is
+skipped and counted as <code>no_schema</code>, and <code>strict: true</code> refuses the load. A <code>schemaMetadata</code> aspect that
+is present but has no <code>fields</code> array is counted as <code>malformed_entity</code>. An aspect with an empty
+<code>fields</code> array is counted as <code>no_fields</code>. A <code>no_schema</code> skip names the element
+<code>schemaMetadata.value.fields</code>, a path inside the absent aspect.</p>
 <p>Every drop is counted by its reason and, for the first 20, kept as a detailed example (urn,
 platform, element path). A fresh load logs one summary line naming the total, the per-reason
 counts and up to 20 offender lines, with a trailing <code>+N more</code> marker past that bound; a refresh
