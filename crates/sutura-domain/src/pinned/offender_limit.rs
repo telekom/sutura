@@ -1,13 +1,13 @@
 //! How many example skips a load report keeps for each skip reason, and the most a deployment may
-//! ask for. Split out of `load_status.rs`, which carries the merge rule that reads it.
-
-/// What a catalog keeps per skip reason unless it declares `offenders_per_reason`.
-pub const DEFAULT_OFFENDERS_PER_REASON: usize = 5;
+//! ask for. `load_status.rs` carries the merge rule that reads it.
 
 /// The most a deployment may declare.
 ///
 /// A report holds at most this many examples for each skip reason it names, so the value bounds
-/// both the memory of a held report and the size of the `catalog-status` answer.
+/// the number of examples, and with it the number of entries in the `catalog-status` answer and
+/// in the startup log summary line. It does not bound the size of one example: a dataset urn has
+/// no length cap here, is copied into each of its skips, and is limited only by the reader's
+/// `max_response_bytes`.
 pub const MAX_OFFENDERS_PER_REASON: usize = 100;
 
 /// A declared `catalogs[].offenders_per_reason`, parsed once so every later read is infallible.
@@ -15,7 +15,8 @@ pub const MAX_OFFENDERS_PER_REASON: usize = 100;
 pub struct OffenderLimit(usize);
 
 impl OffenderLimit {
-    pub const DEFAULT: Self = Self(DEFAULT_OFFENDERS_PER_REASON);
+    /// Five examples for each skip reason, the limit of a catalog that declares none.
+    pub const DEFAULT: Self = Self(5);
 
     /// # Errors
     ///

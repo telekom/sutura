@@ -59,14 +59,13 @@ from "lost to a collision or an unusable field" apart.
 **Storage and logging are bounded per reason, not by one flat queue
 (`github.com/telekom/sutura#2152` part b).** `LoadReport` keeps an exact `total` and a per-`code`
 count as plain numbers, but retains the `Skip` detail itself - entity, platform, element path,
-label - for at most `OFFENDERS_PER_REASON` (5, or the catalog's `offenders_per_reason` from 1 to 100)
-examples *per distinct reason code*, so a reason
+label - for at most the catalog's `offenders_per_reason` examples (default `OFFENDERS_PER_REASON`,
+5; 1 to 100 when declared) *per distinct reason code*, so a reason
 with few offenders (two `duplicate_model`) is never crowded out of the retained examples by a
 reason with many (454 `invalid_column`) the way a single shared, encounter-order queue would. The
-report's total retained-example storage is therefore bounded at
-`MAX_RETAINED_OFFENDERS = OFFENDERS_PER_REASON * REPORTED_SKIP_REASON_COUNT`, still a bounded
-memory cost for the life of the catalog (`DataHubCatalog::last_report`) regardless of how dirty the
-source is. A fresh load logs one `tracing::warn!` summary with offender lines rendered GROUPED by
+report's retained examples are therefore at most the catalog's `offenders_per_reason` times
+`REPORTED_SKIP_REASON_COUNT` (115 by default, 2,300 at 100), still a bounded number of examples for
+the life of the catalog (`DataHubCatalog::last_report`) regardless of how dirty the source is. A fresh load logs one `tracing::warn!` summary with offender lines rendered GROUPED by
 reason - every reason that occurred gets its own retained examples named, with a trailing `"+N
 more <reason>"` marker per reason whose count exceeds what was retained, rather than one marker for
 the whole list. A refresh logs only the exact per-reason *count deltas* against the previous load -

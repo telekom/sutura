@@ -122,8 +122,7 @@ use parking_lot::RwLock;
 use convert::DroppedModelKind;
 pub use convert::{MODEL_NAME_LIMIT, model_name};
 pub use report::{
-    ElementPath, LoadReport, MAX_RETAINED_OFFENDERS, OFFENDERS_PER_REASON, Platform, REPORTED_SKIP_REASON_COUNT, RawUrn, Skip,
-    SkipReason, SkippedEntity,
+    ElementPath, LoadReport, OFFENDERS_PER_REASON, Platform, REPORTED_SKIP_REASON_COUNT, RawUrn, Skip, SkipReason, SkippedEntity,
 };
 pub use scope::ScopeFilterError;
 

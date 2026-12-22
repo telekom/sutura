@@ -402,17 +402,8 @@ pub const OFFENDERS_PER_REASON: usize = OffenderLimit::DEFAULT.get();
 /// length of a list of one skip per reason, at run time. That list is not exhaustive: a variant
 /// left out of both the list and this constant passes. The exhaustive match in
 /// `skip_reason_variant_count_matches_the_named_constant` only forces a new variant to be placed
-/// in an arm, and does not read this value.
+/// in an arm, and does not check this value.
 pub const REPORTED_SKIP_REASON_COUNT: usize = 23;
-
-/// The most offenders a [`LoadReport`] at the default limit retains across every reason.
-///
-/// [`OFFENDERS_PER_REASON`] times [`REPORTED_SKIP_REASON_COUNT`]. A report built with a declared
-/// limit retains that limit times [`REPORTED_SKIP_REASON_COUNT`]. Replaces the old flat
-/// `DEFAULT_OFFENDER_LIMIT`: that bound queued the first N skips in encounter order regardless of
-/// reason, so a common reason could push a rare one out entirely. This one cannot - each reason
-/// has its own slice, and the total is just their sum.
-pub const MAX_RETAINED_OFFENDERS: usize = OFFENDERS_PER_REASON * REPORTED_SKIP_REASON_COUNT;
 
 /// Every element [`DataHubCatalog::assemble`](crate::DataHubCatalog) dropped while keeping the
 /// rest of the bundle, in non-strict mode.
@@ -528,8 +519,8 @@ impl LoadReport {
     ///
     /// Both the per-offender lines and the summary's offender list walk `self.counts` (not
     /// `self.examples` in encounter order), so a reason interleaved with a more common one in
-    /// encounter order still gets its own contiguous run of lines - up to [`MAX_RETAINED_OFFENDERS`]
-    /// lines in total at the default limit, bounded by the limit times [`REPORTED_SKIP_REASON_COUNT`].
+    /// encounter order still gets its own contiguous run of lines - at most the limit times
+    /// [`REPORTED_SKIP_REASON_COUNT`] lines in total.
     pub(crate) fn log_startup(&self, catalog: &SourceName) {
         if self.is_empty() {
             return;
@@ -546,7 +537,12 @@ impl LoadReport {
                 );
             }
             offenders.extend(shown_for_reason.map(ToString::to_string));
-            let hidden = count.saturating_sub(self.limit.get());
+            // A scoped-out dataset is counted and never kept as an example, so no marker names it.
+            let hidden = if *code == SkipReason::OutOfScope.code() {
+                0
+            } else {
+                count.saturating_sub(self.limit.get())
+            };
             if hidden > 0 {
                 offenders.push(format!("+{hidden} more {code}"));
             }
