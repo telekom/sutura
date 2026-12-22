@@ -111,10 +111,13 @@ the first such element refuses the load, by name.
 
 A metric named `period` is dropped as `invalid_metric`, or refuses the load under `strict: true`:
 every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
-another label for its own column.
+another label for its own column. A dimension in the metric document takes an optional
+`answer_label`, and a dimension named `period` loads when it declares another label. A label that is
+not an identifier, or folds to `period`, drops the metric as `invalid_metric`.
 
 **Names and labels that collide.** The load checks the whole set of metrics at the end, so some
-refusals name a metric only there: a dimension named `period`, a dimension named like its own
+refusals name a metric only there: a dimension that answers under `period` (named so, with no
+`answer_label`), a dimension named like its own
 metric, a metric or dimension named like a table the metric's declaration names (its model, a
 ratio term's model, or a model a dimension's relationship reaches), metric names that differ only
 in ASCII case, and two metrics with one name. By default each such metric is dropped and counted

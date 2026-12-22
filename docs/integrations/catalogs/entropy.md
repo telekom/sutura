@@ -59,6 +59,8 @@ Set the named ODCS custom property to an array of entries. Each entry supplies t
 ]
 ```
 
+A dimension entry takes an optional `answer_label`, with one meaning in every catalog that reads this format. A caller still groups by the dimension's name and the answer column carries the label, so a dimension named `period` loads when it declares another label. The label has the rules of a metric's label (see [Answer label](#answer-label)). A label that is not text, is not an identifier or folds to `period` skips the metric (`invalid_metric`). A dimension named `period` with no label, or two metrics that give one dimension name different labels, skips the metric, or both metrics (`inconsistent_metric`). `null` counts as no label.
+
 Set `physicalName` on a schema or column when the warehouse name differs from the contract name. A schema-level foreign key within one contract can become a many-to-one join when its target column is unique or is the whole primary key. Composite and property-level relationships, and keys without a unique target, are skipped and counted (`invalid_relationship`).
 
 A read pages the product list and the contract list, and a list entry that is a whole document (it names its kind, its version and, for a product, its output ports) stands in for its own document, so a catalog needs one request per list page. Only a bare or cut-down entry is fetched by id, one request each, one after another. A hosted instance answered each by-id request in about a quarter of a second, so a catalog of about a hundred products whose list entries are all bare took about 25 seconds and can pass the default read deadline when a proxy adds latency. Set `deadline_seconds` on the catalog entry to a value that fits the marketplace, and expect a catalog of a thousand products to need minutes. A product or contract that is legacy, unsupported or mis-identified is skipped and counted, not refused. A product list entry that does not parse is skipped (`invalid_product`) and its id still counts toward a repeated-id refusal. A contract list entry that does not parse (`invalid_contract`) is skipped when no product links it; when a product does, the contract is fetched by id, and the read is refused if that document does not parse either. A contract list entry with no `schema` key is fetched by id too, which only matters for a contract a product links, because a standalone contract is read from the list. The read refuses on a failed sign-in, an unreachable host, a non-success answer on a list or detail endpoint, a body over the byte budget, the deadline, a repeated product in the list, a list that is not an array, or an empty page that advertises another. An agent identity that signs in with OAuth cannot read semantic models or concepts: the marketplace answers 403, so leave `semantic_models` and `semantic_concepts` off for it.
@@ -124,17 +126,19 @@ A label that cannot be used skips metrics. It does not refuse the load, except a
   that [What a bad item does, and what still refuses](#what-a-bad-item-does-and-what-still-refuses)
   limits to 32. Past that the whole load is refused.
 
-The label is read from a semantic-model metric only. A contract metric's definition has no such field,
-and an unknown field there skips the metric (`invalid_metric`). Entropy declares no label for a
-dimension.
+A metric's label is read from a semantic-model metric only. A contract metric's definition has no
+such field at its top level, and an unknown field there skips the metric (`invalid_metric`). A
+semantic-model metric has no dimensions. A dimension's label is read from a contract metric, as
+[Certified metrics](#certified-metrics) says.
 
 When catalogs are combined, precedence compares metric names only. A label that collides with a metric
 of another catalog is not resolved by precedence. The combined definitions are assembled once more, and
 a collision there refuses startup (`CompositionError::Definitions`). On a refresh the same collision
 keeps the bundle already served.
 
-No cell runs a labelled Entropy metric through a data system. The catalog cells check the loaded
-metric's label and the skips above.
+No cell runs a labelled Entropy metric or dimension through a data system. The catalog cells check
+the loaded label and the skips above. No cell covers a dimension label that spells a table, or two
+dimensions of one metric under one label.
 
 ## Semantic concepts
 

@@ -791,6 +791,8 @@ fn a_dimension_naming_a_column_the_joined_model_does_not_have_is_refused() {
 mod chain;
 mod column_metadata;
 mod comparison;
+#[cfg(test)]
+mod dimension_label_document;
 mod folded_metric_group;
 mod folded_metrics;
 mod label_shadows;
