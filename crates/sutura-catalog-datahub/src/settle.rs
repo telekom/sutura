@@ -127,7 +127,7 @@ impl Exclusions {
     /// the catalog does not declare.
     ///
     /// A variant raised for one relationship's own declaration leaves out that relationship, and
-    /// every metric whose dimension reaches it is left out on the next round by `UnknownRelationship`.
+    /// every metric whose dimension reaches it is left out in a later round by `UnknownRelationship`.
     /// `DuplicateRelationship` leaves out every relationship of that name, so that no twin is kept by
     /// order.
     ///

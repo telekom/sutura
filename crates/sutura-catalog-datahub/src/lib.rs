@@ -306,7 +306,7 @@ pub enum DataHubError {
         #[source]
         cause: InconsistentDefinitions,
     },
-    /// The load assembled as many times as its snapshot has metrics and relationships and the
+    /// The load assembled one more time than its snapshot has metrics and relationships and the
     /// consistency check still refused over one. `cause` is what the check named last. No cell
     /// covers it.
     #[error("the consistency check still refused after as many rounds as the snapshot has records")]

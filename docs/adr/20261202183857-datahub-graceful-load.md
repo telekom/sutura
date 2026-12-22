@@ -136,7 +136,9 @@ three statements of the previous amendment: what still refuses the load, that
 The order covers the consistency check only. The reader still refuses the read, in both modes, for
 a transport, authentication or error-status failure, for the shared read deadline, for one entity
 whose page is over `max_response_bytes` at a page size of one, for a paging refusal (among them more
-than 100,000 entities of one type), and for a page that is not JSON.
+than 100,000 entities of one type), for a page that is not JSON, and for a page whose envelope is
+not the shape the reader expects (no `entities` array, a `scrollId` that is not text, or a
+`batchGet` answer that is not an array).
 
 **What is left out.** By default the consistency check's refusal leaves out the one record it names,
 and the load is assembled again without it:
@@ -160,7 +162,7 @@ neither a shared calendar nor a comparison, so no load reaches them and only a d
 `absorb` covers them.
 
 **Logging.** The skips this change adds name the parsed model, column, dimension or relationship
-name as their element. A skip the converter already produced can carry the raw column text that
+name as their element, or the word `relationship` for a duplicate or a contradicted comparison. A skip the converter already produced can carry the raw column text that
 failed to parse as its element. At startup the load logs one warning for each retained skip, at most
 five for each reason, then one summary line with the exact count of each reason, and skips past five
 of one reason are counted, not logged by name (`LoadReport::log_startup`). A refresh logs only what
@@ -174,16 +176,19 @@ metric and relationship it holds can still be refused, by a cause that names no 
 over models alone); that is `Inconsistent`, not `Reassembly`. No cell covers `Reassembly`.
 
 **The cost.** Each record left out costs one assembly of the whole catalog: every dataset,
-relationship and metric is converted again and the check runs again. A catalog with `n` defective
-records costs at most `n + 1` assemblies, so the work grows as `n` times the size of the catalog. The
+relationship and metric is converted again and the check runs again. A catalog with `n` records left out
+costs at most `n + 1` assemblies, so the work grows as `n` times the size of the catalog. The
 loop is iterative, so `n` does not deepen the stack. Measured once, in a debug build on one machine,
 for metrics on a model no dataset offers: 100 beside one sound metric took 57 ms, 400 took 854 ms and
 1600 took 13.8 s; 400 beside 400 sound metrics took 1.7 s and 800 beside 800 took 6.8 s. A release
 build was not measured.
 
-Only the reader's entity bound caps the number of defective records: 100,000 for each entity type.
-`DefinitionsTooLarge` does not, because it runs after every consistency check and counts the kept
-records only. The worst case is about 2 x 10^5 rounds, each converting the whole snapshot again.
+The reader's entity bound caps the metrics: 100,000 `metric` entities, one metric each.
+It does not cap the relationships. The reader keeps every element of the `relationships` array of
+each `semanticModel` entity, and the bound counts entities, not elements. So the rounds are bounded
+by the bytes per entity (`max_response_bytes`) and by what one read transfers within the deadline.
+`DefinitionsTooLarge` does not cap defective records either, because it runs after every
+consistency check and counts the kept records only. Each round converts the whole snapshot again.
 The read deadline does not bound assembly time. A refresh assembles on a blocking thread, and the
 bundle served before it keeps serving until it finishes. The first load runs before the server
 serves.

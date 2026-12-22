@@ -142,7 +142,7 @@ These leave a metric out:
   dimension's relationship reaches), metric names that differ only in ASCII case, and two metrics
   with one name.
 
-These leave a relationship out, and the next round leaves out every metric whose dimension reaches it:
+These leave a relationship out, and the later rounds leave out every metric whose dimension reaches it, one metric per round:
 
 - a model at either end that no dataset offers (the element is that model), or a model whose
   table is a files-source object key;
@@ -162,7 +162,8 @@ not declare is counted as `metric_out_of_scope_model` instead.
 The reader refuses the read in both modes for a failed request (transport, authentication or error
 status), for the shared `deadline_seconds`, for one entity whose page is over `max_response_bytes`
 at a page size of one, for a paging refusal (among them more than 100,000 entities of one type),
-and for a page that is not JSON.
+for a page that is not JSON, and for a page whose envelope is not the shape the reader expects (no
+`entities` array, a `scrollId` that is not text, or a `batchGet` answer that is not an array).
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those
