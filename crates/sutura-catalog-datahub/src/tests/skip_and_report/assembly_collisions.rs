@@ -1,5 +1,3 @@
-use std::error::Error as _;
-
 use super::*;
 use crate::{ElementPath, Skip};
 
@@ -118,34 +116,6 @@ fn two_metrics_declared_under_one_name_are_both_skipped() {
     assert_eq!(loaded_metric_names(&pinned), ["volume"]);
     let report = catalog.last_report().expect("the skipped metrics are reported");
     assert_eq!(report.counts().get("inconsistent_metric"), Some(&2));
-}
-
-/// Each metric here has its own name and one dimension named `period`, so each costs one refusal.
-/// 32 assemblies are the most one load takes, so 31 such refusals settle and a 32nd is refused.
-#[test]
-fn a_load_that_needs_more_assemblies_than_the_bound_is_refused_and_one_inside_it_loads() {
-    let colliding = |count: usize| {
-        (0..count)
-            .map(|index| counting(&format!("orders_{index:02}"), "period"))
-            .collect::<Vec<_>>()
-    };
-
-    let catalog = over(serving(colliding(31)));
-    let pinned = catalog
-        .load()
-        .expect("31 skipped metrics need 32 assemblies, which a load may take");
-    assert_eq!(loaded_metric_names(&pinned), ["revenue"]);
-    let report = catalog.last_report().expect("the skipped metrics are reported");
-    assert_eq!(report.counts().get("inconsistent_metric"), Some(&31));
-
-    let refused = over(serving(colliding(32)))
-        .load()
-        .expect_err("a 32nd skipped metric needs a 33rd assembly, which a load may not take");
-    assert!(refused.to_string().contains("32 assemblies"), "{refused}");
-    assert!(
-        refused.source().is_some_and(|cause| cause.to_string().contains("period")),
-        "the refusal keeps the cause the last assembly named: {refused:?}"
-    );
 }
 
 /// A metric whose name an earlier refusal excluded is still reported under the model it was dropped

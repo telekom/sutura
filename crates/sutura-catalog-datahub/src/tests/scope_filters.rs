@@ -188,8 +188,8 @@ fn scope_filters_apply_the_same_way_in_strict_mode() {
 /// mode is unaffected: see
 /// `tests::skip_and_report::a_relationship_naming_a_collision_dropped_model_is_skipped_the_rest_loads`
 /// for the ordinary-drop half of the same cascade, and
-/// `tests::skip_and_report::a_metric_naming_a_model_no_dataset_ever_offered_still_refuses_the_load`
-/// for the still-hard-refuses case of a name NO dataset ever offered at all.
+/// `tests::skip_and_report::never_refuse::a_metric_on_a_model_no_dataset_offers_is_skipped_beside_a_collision`
+/// for a name NO dataset ever offered at all, which is skipped too.
 #[test]
 fn a_relationship_naming_a_scoped_out_models_name_is_skipped_the_rest_loads() {
     let snapshot = Snapshot::new(

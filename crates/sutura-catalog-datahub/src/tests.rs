@@ -273,69 +273,6 @@ fn a_ratio_and_a_count_if_are_carried_as_closed_measures() {
     assert_eq!(pinned.definitions().metrics().len(), 2);
 }
 
-/// A certified metric is still checked against the model it names.
-///
-/// A model the bundle does not carry refuses the load, and the inner [`InconsistentDefinitions`]
-/// variant is asserted. A measure column the model lacks and a metric with no grain skip that metric
-/// instead, and the load serves none. `skip_and_report::metric_local_defects` holds what `strict`
-/// does with those two.
-#[test]
-fn a_metric_that_does_not_hold_together_is_refused_by_its_own_defect() {
-    let corpus = corpus();
-    let datasets = corpus.datasets().to_vec();
-    let relationships = corpus.relationships().to_vec();
-
-    let revenue = |model: &str, grains: Vec<Grain>| {
-        MetricAspect::with_sutura(
-            String::from("revenue"),
-            String::from("ANSI_SQL"),
-            String::from("SUM(amount_cents)"),
-            SuturaContent::new(
-                String::from(model),
-                Measure::Simple(Term::Aggregate(AggregatedColumn::new(
-                    Aggregate::Sum,
-                    ColumnName::parse("amount_cents").expect("a test column is a column"),
-                ))),
-                String::from("order_date"),
-                grains,
-            ),
-        )
-    };
-
-    // The model is carried, but the measure's column is not on it.
-    let pinned = over(Snapshot::new(
-        datasets.clone(),
-        relationships.clone(),
-        vec![revenue(CUSTOMERS, vec![Grain::Month])],
-    ))
-    .load()
-    .expect("a measure on a column its model lacks skips the metric");
-    assert!(pinned.definitions().metrics().is_empty());
-
-    // A model the bundle does not carry at all.
-    let refused = over(Snapshot::new(
-        datasets.clone(),
-        relationships.clone(),
-        vec![revenue("does_not_exist", vec![Grain::Month])],
-    ))
-    .load()
-    .expect_err("a metric naming a missing model does not load");
-    assert!(
-        matches!(
-            refused,
-            DataHubError::Inconsistent {
-                cause: InconsistentDefinitions::UnknownModel { .. }
-            }
-        ),
-        "{refused:?}"
-    );
-
-    let pinned = over(Snapshot::new(datasets, relationships, vec![revenue(ORDERS, Vec::new())]))
-        .load()
-        .expect("a grainless metric is skipped");
-    assert!(pinned.definitions().metrics().is_empty());
-}
-
 /// A property this document does not define, written where an operator would write it - as a
 /// key at the content's top level - is refused BY NAME.
 ///

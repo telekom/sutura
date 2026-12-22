@@ -119,17 +119,28 @@ give one dimension name different labels are both dropped, and under `strict: tr
 load. A disagreement between metrics of two combined catalogs refuses startup
 (`CompositionError::Definitions`), and on a refresh the bundle already served is kept.
 
-**Metrics the consistency check refuses.** The load checks every metric against the models and
-relationships at the end, so some refusals name a metric only there. By default that metric is
-dropped and counted as `inconsistent_metric`, and the rest loads. The element names the column,
-dimension or label the refusal names, or `metric` where it names only the metric or where two
-metrics disagree on a dimension's label. These drop the metric:
+**Records the consistency check refuses.** The load checks every metric and relationship against the
+models at the end, so some refusals name a record only there. By default the record is left out and
+counted, and the rest loads, however many records that is. `strict: true` refuses the load on the
+first of them, naming it.
+
+A metric is counted as `inconsistent_metric`, and a relationship as `invalid_relationship`. The
+element names what the refusal names: a column, a dimension, a model, or a label, or `metric` or
+`relationship` where it names only the record, and `metric` also where two metrics disagree on a
+dimension's label. At startup each retained skip is logged with its
+element, up to five per reason, and the rest are counted. A refresh logs only what changed from the
+previous load. The report does not record which cause refused a record.
+
+These leave a metric out:
 
 - a measure, required-filter or time column its model does not declare, and a metric with no grain;
+- a metric whose own model no dataset offers, and a ratio term on a model that no dataset offers or
+  that was dropped (the element is that model);
 - a dimension column its model does not declare, a dimension reached through a relationship the
-  catalog does not have (never declared, dropped as unusable, or dropped with its model), a
-  dimension reached through a relationship that does not start at the metric's model, a join along a one-to-many relationship,
-  and a chain of relationships that does not join up;
+  catalog does not have (never declared, dropped as unusable, dropped with its model, or left out
+  by the next list), a dimension reached through a relationship that does not start at the
+  metric's model, a join along a one-to-many relationship, and a chain of relationships that does
+  not join up;
 - an empty value allowlist, and more than 64 values on one dimension;
 - a cross-model ratio that declares an anchor or has an average, minimum, maximum or distinct-count
   term;
@@ -139,21 +150,28 @@ metrics disagree on a dimension's label. These drop the metric:
   give one dimension name different labels (both are dropped, and the element is `metric`); metric
   names that differ only in ASCII case; and two metrics with one name.
 
-A load is checked at most 32 times, once more for each metric it drops; a refusal over a shared or
-folded name drops all of them at once. A load whose 32nd check is still refused is refused.
-`strict: true` refuses the load on the first of them, naming it. The first refusal a metric meets
-decides: one that drops the metric means a defect checked after it is not named, and one that still
-refuses the load refuses it. A metric that is dropped for its model is counted under that reason,
-not this one.
+These leave a relationship out, and the later rounds leave out every metric whose dimension reaches it, one metric per round:
 
-In the default mode the report records `inconsistent_metric` and the element, not which cause
-refused the metric. `strict: true` names the first cause.
+- a model at either end that no dataset offers (the element is that model), or a model whose
+  table is a files-source object key;
+- a join column its model does not declare (the element is that column);
+- two relationships with one name, of which neither is kept.
 
-These still refuse the load in both modes: a metric naming a model the catalog does not declare
-(its own, or a ratio term's), any refusal raised for a model's or a relationship's own declaration,
-which names no metric, and the definitions byte bound. On a `platform_scope` catalog in the default
-mode a metric whose own model the catalog does not declare is dropped as `metric_out_of_scope_model`
-instead. A ratio term's model is not covered: an undeclared one still refuses the load.
+A load past as many rounds as its snapshot holds metrics and relationships is
+`DataHubError::Reassembly`, a guard against a loop that does not end. No cell covers it. Each record
+left out costs one more assembly of the whole catalog, so `n` such records cost at most `n + 1`
+assemblies.
+
+The one consistency refusal left is the definitions byte cap (`max_definitions_bytes`): it bounds
+the whole set, so no one record is the one to leave out. A catalog over it is refused in both
+modes. On a `platform_scope` catalog in the default mode a metric whose own model the catalog does
+not declare is counted as `metric_out_of_scope_model` instead.
+
+The reader refuses the read in both modes for a failed request (transport, authentication or error
+status), for the shared `deadline_seconds`, for one entity whose page is over `max_response_bytes`
+at a page size of one, for a paging refusal (among them more than 100,000 entities of one type),
+for a page that is not JSON, and for a page whose envelope is not the shape the reader expects (no
+`entities` array, or a `scrollId` that is neither text nor null).
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those
