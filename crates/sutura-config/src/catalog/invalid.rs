@@ -269,6 +269,12 @@ pub enum InvalidCatalogSettings {
         #[source]
         cause: sutura_domain::catalog::InvalidViewDefinitionCap,
     },
+    #[error("`catalogs.{name}.offenders_per_reason` is not usable: {cause}")]
+    InvalidOffenderLimit {
+        name: SourceName,
+        #[source]
+        cause: sutura_domain::pinned::InvalidOffenderLimit,
+    },
     /// `catalogs[].precedence` was overridden on a deployment where every declared catalog shares
     /// one `kind` - `github.com/telekom/sutura#2127`. Precedence resolves a collision between two
     /// *different* kinds; with only one kind declared there is nothing for it to resolve, and a

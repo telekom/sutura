@@ -140,3 +140,8 @@ mod datahub_scope_tests;
 #[cfg(feature = "datahub")]
 #[path = "datahub_answer_label_tests.rs"]
 mod datahub_answer_label_tests;
+
+#[cfg(test)]
+#[cfg(feature = "datahub")]
+#[path = "datahub_offender_limit_tests.rs"]
+mod datahub_offender_limit_tests;

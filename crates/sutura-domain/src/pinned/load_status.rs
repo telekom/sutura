@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use super::offender_limit::OffenderLimit;
+
 /// One dropped element, generic across adapters: a plain string urn rather than any adapter's own
 /// newtype, so this type costs the domain no dependency on an adapter crate.
 ///
@@ -67,6 +69,10 @@ pub struct CatalogLoadStatus {
     counts: BTreeMap<&'static str, usize>,
     offenders: Vec<SkippedElement>,
     models: usize,
+    /// The per-reason limit the producer kept offenders at. Read only by [`Self::merge`], so it is
+    /// not part of the serialized status.
+    #[serde(skip)]
+    offender_limit: OffenderLimit,
 }
 
 impl CatalogLoadStatus {
@@ -79,6 +85,7 @@ impl CatalogLoadStatus {
             counts,
             offenders: Vec::new(),
             models: 0,
+            offender_limit: OffenderLimit::DEFAULT,
         }
     }
 
@@ -92,7 +99,16 @@ impl CatalogLoadStatus {
             counts,
             offenders,
             models: 0,
+            offender_limit: OffenderLimit::DEFAULT,
         }
+    }
+
+    /// Records the per-reason limit the offenders were kept at, so a merge does not cut them below
+    /// it. A status never given one carries [`OffenderLimit::DEFAULT`].
+    #[must_use]
+    pub const fn with_offender_limit(mut self, limit: OffenderLimit) -> Self {
+        self.offender_limit = limit;
+        self
     }
 
     /// Attaches the count of models the composed bundle actually kept, once the whole load has
@@ -159,7 +175,8 @@ impl CatalogLoadStatus {
     }
 
     /// Folds `other` into `self`, summing `total`, merging `counts` reason by reason, and merging
-    /// `offenders` per reason, each capped at [`MERGED_OFFENDER_LIMIT_PER_REASON`] - how a
+    /// `offenders` per reason, each capped at [`MERGED_OFFENDER_LIMIT_PER_REASON`], or at the larger
+    /// [`OffenderLimit`] of the two statuses when that is above it - how a
     /// deployment with more than one open catalog reduces each one's status to a single value
     /// (`OpenedCatalogs::load_status` in `sutura-cli`). Appending in encounter order (the first
     /// catalog's offenders, then the second's, up to one shared cap) let a catalog merged first
@@ -170,6 +187,10 @@ impl CatalogLoadStatus {
     /// this bounds the merged one too, so a reason's count exceeding its retained offenders is
     /// how a reader learns that reason's list was truncated.
     pub fn merge(&mut self, other: &Self) {
+        let cap = MERGED_OFFENDER_LIMIT_PER_REASON
+            .max(self.offender_limit.get())
+            .max(other.offender_limit.get());
+        self.offender_limit = self.offender_limit.max(other.offender_limit);
         self.total += other.total;
         for (&reason, &count) in &other.counts {
             *self.counts.entry(reason).or_insert(0) += count;
@@ -178,14 +199,14 @@ impl CatalogLoadStatus {
         self.offenders.retain(|offender| {
             let kept = kept_per_reason.entry(offender.reason()).or_insert(0);
             *kept += 1;
-            *kept <= MERGED_OFFENDER_LIMIT_PER_REASON
+            *kept <= cap
         });
         for kept in kept_per_reason.values_mut() {
-            *kept = (*kept).min(MERGED_OFFENDER_LIMIT_PER_REASON);
+            *kept = (*kept).min(cap);
         }
         for offender in &other.offenders {
             let kept = kept_per_reason.entry(offender.reason()).or_insert(0);
-            if *kept < MERGED_OFFENDER_LIMIT_PER_REASON {
+            if *kept < cap {
                 self.offenders.push(offender.clone());
                 *kept += 1;
             }
@@ -194,7 +215,8 @@ impl CatalogLoadStatus {
     }
 }
 
-/// The most offenders a merged [`CatalogLoadStatus`] keeps for any single reason code.
+/// The most offenders a merged [`CatalogLoadStatus`] keeps for any single reason code, unless a
+/// merged status carries a larger [`OffenderLimit`].
 ///
 /// However many catalogs are folded - replaces a flat shared cap across every reason
 /// (`github.com/telekom/sutura#2152` part b), for the same reason a single-catalog

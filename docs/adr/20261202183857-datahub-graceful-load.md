@@ -59,7 +59,8 @@ from "lost to a collision or an unusable field" apart.
 **Storage and logging are bounded per reason, not by one flat queue
 (`github.com/telekom/sutura#2152` part b).** `LoadReport` keeps an exact `total` and a per-`code`
 count as plain numbers, but retains the `Skip` detail itself - entity, platform, element path,
-label - for at most `OFFENDERS_PER_REASON` (5) examples *per distinct reason code*, so a reason
+label - for at most `OFFENDERS_PER_REASON` (5, or the catalog's `offenders_per_reason` from 1 to 100)
+examples *per distinct reason code*, so a reason
 with few offenders (two `duplicate_model`) is never crowded out of the retained examples by a
 reason with many (454 `invalid_column`) the way a single shared, encounter-order queue would. The
 report's total retained-example storage is therefore bounded at
@@ -73,14 +74,15 @@ what newly broke, what cleared - not a second full dump; the `new`/`changed`/`cl
 lines underneath that are best-effort, drawn only from each load's retained examples, because
 retention itself is bounded. The same per-reason bound, rather than a shared flat one, is what
 `sutura_domain::pinned::CatalogLoadStatus::merge` now applies when folding more than one catalog's
-status together (`MERGED_OFFENDER_LIMIT_PER_REASON`), and what the CLI's `catalog-status` and the
+status together (`MERGED_OFFENDER_LIMIT_PER_REASON`, or the largest declared limit when that is
+higher), and what the CLI's `catalog-status` and the
 HTTP `GET /catalog/status/detail` renderers both group their offender output by before display -
 the previous single flat bound existed at every one of these four places independently, and each
 had to be fixed on its own.
 
 Limits: `strict` is a per-catalog key, not per-element - a deployment cannot ask for one dataset to
 hard-refuse while another is graceful. The bounded example lists mean a status surface reading
-`last_report` back can name at most `OFFENDERS_PER_REASON` offenders per occurred reason, set
+`last_report` back can name at most the catalog's `offenders_per_reason` offenders per occurred reason, set
 accurately described by the exact counts; which specific elements are outside that bound is not
 reconstructable from the report alone, only that there were more. `strict: true` and non-strict
 mode share one assembly path -

@@ -141,7 +141,7 @@ use sutura_domain::knowledge::KnowledgeCapabilities;
 use sutura_domain::knowledge::{InconsistentKnowledge, Knowledge, KnowledgeInput};
 use sutura_domain::model::{ColumnName, DimensionName, ModelName, SourceName};
 use sutura_domain::pinned::{
-    CatalogKind, Contribution, ContributionManifest, DefinitionVersion, PinnedDefinitions, SemanticCatalog,
+    CatalogKind, Contribution, ContributionManifest, DefinitionVersion, OffenderLimit, PinnedDefinitions, SemanticCatalog,
 };
 
 use crate::document::Snapshot;
@@ -381,6 +381,7 @@ pub struct DataHubCatalog<R> {
     #[cfg(feature = "http")]
     loaded_search: RwLock<Option<Arc<LoadedSearchMap>>>,
     definitions_bound: DefinitionsByteBound,
+    offender_limit: OffenderLimit,
     /// `catalogs[].strict` - refuse on the first dropped element of any grain, rather than
     /// degrade and report (`github.com/telekom/sutura#2138` part a).
     strict: bool,
@@ -434,6 +435,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             #[cfg(feature = "http")]
             loaded_search: RwLock::new(None),
             definitions_bound: DefinitionsByteBound::DEFAULT,
+            offender_limit: OffenderLimit::DEFAULT,
             strict: false,
             scope_filters: scope::ScopeFilters::empty(),
             scoped_dataset_search: false,
@@ -482,6 +484,13 @@ impl<R: AspectReader> DataHubCatalog<R> {
     #[must_use]
     pub const fn with_definitions_bound(mut self, definitions_bound: DefinitionsByteBound) -> Self {
         self.definitions_bound = definitions_bound;
+        self
+    }
+
+    /// Declares `catalogs[].offenders_per_reason`, the examples a load report keeps per skip reason.
+    #[must_use]
+    pub const fn with_offender_limit(mut self, offender_limit: OffenderLimit) -> Self {
+        self.offender_limit = offender_limit;
         self
     }
 
@@ -636,7 +645,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
             loaded,
         )?;
         reader_skips.extend(found);
-        Ok((content, LoadReport::new(reader_skips)))
+        Ok((content, LoadReport::new(reader_skips, self.offender_limit)))
     }
 
     /// One assembly of `snapshot`, without the metrics and relationships `excluded` names. The skips
