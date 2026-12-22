@@ -232,6 +232,33 @@ One report names 23 skip reasons, so it holds at most `offenders_per_reason` tim
 catalog and keeps, for each reason, the larger of 20 and the highest `offenders_per_reason` of the
 merged catalogs. The `catalog-status` JSON has the same keys whatever the value.
 
+**What a skip costs.** Each skip carries an `effect`, stated by the code that raises it. A
+dataset left out is a different loss from a description dropped from a dataset that still loads, so
+the status returns a skip count for each effect as `effects`, beside `counts`. The `catalog-status`
+JSON, `GET /v1/catalog/status`, its `/detail` route and `describe_catalog_status` carry it, and each
+offender in the JSON of `catalog-status` and `/detail` names its own `effect`. An effect with no
+skips is an absent key. `effects` counts the skips `total` counts, so `out_of_scope`, which `counts`
+lists, is not in it. A catalog kind that states no effect, such as `entropy`, adds none: its
+`effects` is `{}` and an offender of it has `"effect": null`.
+
+| `effect`                 | What the load does                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `dataset_left_out`       | The dataset gives no model.                                                                    |
+| `dataset_degraded`       | The dataset gives its model. A column, a description, a key, an owner or a link is not served. |
+| `other_element_left_out` | A relationship or a metric is not served.                                                      |
+| `other_element_degraded` | A metric is served without one of its dimensions or its description.                           |
+
+| Reason                                                                                                                                     | `effect`                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
+| `no_schema`, `no_fields`, `unmapped_platform`, `unmapped_platform_instance`, `invalid_table_path`, `invalid_model_name`, `duplicate_model` | `dataset_left_out`       |
+| `invalid_column`, `invalid_column_description`, `invalid_description`, `invalid_primary_key`, `owner_withheld`                             | `dataset_degraded`       |
+| `invalid_relationship`, `dangling_relationship_endpoint`, `relationship_dropped_model`, `relationship_out_of_scope_model`                  | `other_element_left_out` |
+| `invalid_metric`, `inconsistent_metric`, `metric_dropped_model`, `metric_out_of_scope_model`                                               | `other_element_left_out` |
+| `invalid_dimension`, `invalid_metric_description`                                                                                          | `other_element_degraded` |
+| `malformed_entity`: the urn or the `fields` list of a dataset                                                                              | `dataset_left_out`       |
+| `malformed_entity`: one field of a dataset with no path, a lineage or sibling link                                                         | `dataset_degraded`       |
+| `malformed_entity`: a relationship or a metric                                                                                             | `other_element_left_out` |
+
 **`strict: false` and every candidate dropped loads an empty catalog, not a refusal**: `sutura serve` still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.
 The same holds one level down: a load that keeps models but finds no relationship between any of

@@ -183,12 +183,14 @@ mod tests {
         let structured = &body["result"]["structuredContent"];
         assert_eq!(structured["total"], 2, "{}", reply.body);
         assert_eq!(structured["counts"]["invalid_column"], 2, "{}", reply.body);
+        assert_eq!(structured["effects"], json!({ "dataset_degraded": 2 }), "{}", reply.body);
         assert_eq!(structured["models"], 2, "{}", reply.body);
         let text = body["result"]["content"][0]["text"]
             .as_str()
             .expect("status tool returns text");
         assert!(text.contains("total: 2"), "{text}");
         assert!(text.contains("invalid_column: 2"), "{text}");
+        assert!(text.contains("effect dataset_degraded: 2"), "{text}");
         assert!(text.contains("models: 2"), "{text}");
         drop(server.finish());
     }
@@ -254,6 +256,7 @@ mod tests {
             "a counts-only reply must still count the drop: {}",
             status.body
         );
+        assert_eq!(body["effects"]["dataset_left_out"], serde_json::json!(1), "{}", status.body);
         assert!(
             body.get("offenders").is_none(),
             "a counts-only body must never carry an `offenders` field at all: {}",
@@ -287,11 +290,14 @@ mod tests {
         assert_eq!(detail.status, 200, "{}", detail.body);
         let body = detail.json();
         assert_eq!(body["counts"]["unmapped_platform"], serde_json::json!(1), "{}", detail.body);
+        assert_eq!(body["effects"]["dataset_left_out"], serde_json::json!(1), "{}", detail.body);
         let offenders = body["offenders"].as_array().expect("offenders is an array");
         let expected_urn = extra_dataset_urn();
         assert!(
             offenders.iter().any(|offender| {
-                offender["urn"] == serde_json::json!(expected_urn) && offender["reason"] == serde_json::json!("unmapped_platform")
+                offender["urn"] == serde_json::json!(expected_urn)
+                    && offender["reason"] == serde_json::json!("unmapped_platform")
+                    && offender["effect"] == serde_json::json!("dataset_left_out")
             }),
             "expected an unmapped_platform offender naming {expected_urn}, got: {}",
             detail.body

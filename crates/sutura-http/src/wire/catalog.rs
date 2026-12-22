@@ -574,6 +574,9 @@ pub struct CatalogStatusBody {
     /// How many were dropped per reason, keyed by the adapter's own stable reason code (e.g. a
     /// `DataHub` `SkipReason::code`). Absent reasons are absent keys, not zero-valued ones.
     counts: std::collections::BTreeMap<String, usize>,
+    /// The same skips by what each cost the catalog: `dataset_left_out`, `dataset_degraded`,
+    /// `other_element_left_out` or `other_element_degraded`. Absent effects are absent keys.
+    effects: std::collections::BTreeMap<String, usize>,
     /// How many models the composed bundle actually kept, as of the last load - `models: 0`
     /// alongside a nonzero `total` is exactly the degraded-but-not-refused state
     /// `github.com/telekom/sutura#2142` asked this route show, rather than leaving it only
@@ -601,6 +604,7 @@ impl CatalogStatusBody {
                 .iter()
                 .map(|(&reason, &count)| (String::from(reason), count))
                 .collect(),
+            effects: effects_of(status),
             models: status.models(),
             per_catalog: per_catalog.iter().map(PerCatalogStatusBody::of).collect(),
         }
@@ -661,6 +665,9 @@ pub struct OffenderBody {
     /// The typed [`sutura_catalog_datahub`-style `SkipReason`]'s stable code - the same string
     /// `CatalogStatusBody::counts` keys its tally by, repeated here per offender.
     reason: String,
+    /// What the drop cost the catalog, as [`CatalogStatusBody::effects`] names it; `null` for a
+    /// catalog kind that states none.
+    effect: Option<String>,
 }
 
 /// `GET /catalog/status/detail`'s answer: the same drop [`CatalogStatusBody`] counts, named per
@@ -679,6 +686,8 @@ pub struct CatalogStatusDetailBody {
     total: usize,
     /// Exact, the same value [`CatalogStatusBody::counts`] reports.
     counts: std::collections::BTreeMap<String, usize>,
+    /// Exact, the same value [`CatalogStatusBody::effects`] reports.
+    effects: std::collections::BTreeMap<String, usize>,
     /// Up to [`sutura_domain::pinned::CatalogLoadStatus::offenders`]'s own bound - never a mirror of
     /// every drop. See `truncated` for whether more exist than are listed here.
     offenders: Vec<OffenderBody>,
@@ -698,6 +707,7 @@ impl CatalogStatusDetailBody {
                 platform: offender.platform().map(ToOwned::to_owned),
                 element: offender.element().map(ToOwned::to_owned),
                 reason: offender.reason().to_owned(),
+                effect: offender.effect().map(|effect| effect.code().to_owned()),
             })
             .collect();
         Self {
@@ -707,6 +717,7 @@ impl CatalogStatusDetailBody {
                 .iter()
                 .map(|(&reason, &count)| (String::from(reason), count))
                 .collect(),
+            effects: effects_of(status),
             truncated: offenders.len() < status.total(),
             offenders,
         }
@@ -983,4 +994,6 @@ mod discovery_tests;
 mod facets;
 
 mod model_metadata;
+mod status_effects;
 use model_metadata::{Bounded, ModelMetadataBody, OMITTED_FLAG_BYTES, admit, bounded, display_tags, model_metadata_body};
+use status_effects::effects_of;

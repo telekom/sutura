@@ -61,6 +61,9 @@ impl<'de> serde::Deserialize<'de> for DescribeCatalogStatusArgs {
 pub struct CatalogStatusContent {
     total: usize,
     counts: BTreeMap<String, usize>,
+    /// The same skips by what each cost the catalog: `dataset_left_out`, `dataset_degraded`,
+    /// `other_element_left_out` or `other_element_degraded`. Absent effects are absent keys.
+    effects: BTreeMap<String, usize>,
     /// How many models the composed bundle actually kept, as of the last load -
     /// `github.com/telekom/sutura#2142`; zero alongside a nonzero `total` is the degraded state
     /// the issue asked this surface show rather than leave inferable only from an empty catalog.
@@ -99,6 +102,11 @@ impl CatalogStatusContent {
                 .iter()
                 .map(|(&reason, &count)| (String::from(reason), count))
                 .collect(),
+            effects: status
+                .effects()
+                .iter()
+                .map(|(effect, &count)| (String::from(effect.code()), count))
+                .collect(),
             models: status.models(),
             per_catalog: per_catalog
                 .iter()
@@ -129,6 +137,12 @@ impl CatalogStatusContent {
             out.push_str(": ");
             out.push_str(&count.to_string());
         }
+        for (effect, count) in &self.effects {
+            out.push_str("\neffect ");
+            out.push_str(effect);
+            out.push_str(": ");
+            out.push_str(&count.to_string());
+        }
         for entry in &self.per_catalog {
             out.push_str("\ncatalog ");
             out.push_str(&entry.name);
@@ -142,6 +156,9 @@ impl CatalogStatusContent {
         out
     }
 }
+
+#[cfg(test)]
+mod effects_tests;
 
 #[cfg(test)]
 mod tests {

@@ -127,3 +127,14 @@ offered to an agent as something to attempt, scope held or not.
   reason's offenders survive a merge against a common one rather than being crowded out by it; the
   total a merge produces is still bounded by `sutura-catalog-datahub`'s own finite
   `SkipReason` set (`REPORTED_SKIP_REASON_COUNT`), never by how many elements it actually skipped.
+
+## Amendment, 2026-12-22: each skip states its effect
+
+`CatalogLoadStatus` gains `effects`, a tally of skips by `SkipEffect`: `dataset_left_out`,
+`dataset_degraded`, `other_element_left_out` or `other_element_degraded`. A `SkippedElement` may
+carry the `effect` of its own skip. The adapter states the effect where it skips: in
+`sutura-catalog-datahub`, `SkipReason::effect` is one `match` with no wildcard arm, so a new reason
+must choose. The key is new on every surface that renders `counts`; no existing key changes, and
+`sutura_catalog_skips_total` is unchanged. `merge` sums `effects` as it sums `counts`. A producer
+that states no effect adds none, so a merged `effects` can sum to less than `total`:
+`sutura-catalog-entropy` states none.

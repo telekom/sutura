@@ -89,6 +89,7 @@ fn render_catalog_status_with_per_catalog(
                     "platform": offender.platform(),
                     "element": offender.element(),
                     "reason": offender.reason(),
+                    "effect": offender.effect(),
                 })
             })
             .collect();
@@ -107,6 +108,7 @@ fn render_catalog_status_with_per_catalog(
         let value = serde_json::json!({
             "total": status.total(),
             "counts": status.counts(),
+            "effects": status.effects(),
             "offenders": offenders,
             "truncated": truncated,
             "models": status.models(),
@@ -120,6 +122,9 @@ fn render_catalog_status_with_per_catalog(
         let mut out = format!("dropped {} element(s), {} model(s) kept", status.total(), status.models());
         for (reason, count) in status.counts() {
             write!(out, "\n  {reason:<20}{count}").unwrap_or_default();
+        }
+        for (effect, count) in status.effects() {
+            write!(out, "\n  effect {}: {count}", effect.code()).unwrap_or_default();
         }
         let by_reason = status.offenders_by_reason();
         let shown_total: usize = by_reason.values().map(Vec::len).sum();
@@ -171,6 +176,9 @@ fn render_catalog_status_with_per_catalog(
 fn render_catalog_status(status: &sutura_domain::pinned::CatalogLoadStatus, json: bool) -> String {
     render_catalog_status_with_per_catalog(status, &[], json)
 }
+
+#[cfg(test)]
+mod effects_tests;
 
 /// `catalog-status`'s formatting half, built by hand against [`CatalogLoadStatus`] directly -
 /// `github.com/telekom/sutura#2138` part d - so it needs no catalog to open and no fixture to
