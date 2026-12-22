@@ -103,7 +103,7 @@ pub(super) fn scoped_out(
 /// One `dataset` entity into this crate's own [`DatasetAspect`] shape.
 ///
 /// Graceful per `github.com/telekom/sutura#2138` part a: in non-strict mode (`strict: false`), a
-/// missing/mistyped `urn`, a missing or non-array `fields` list, or a field with no usable
+/// missing/mistyped `urn`, an absent `schemaMetadata` aspect, a missing or non-array `fields` list, or a field with no usable
 /// `fieldPath` each drop the SMALLEST unit that explains them - a bad field is dropped and the rest
 /// of the dataset kept, the whole dataset only when its urn or its schema cannot be read at all -
 /// and the drop is recorded as a [`Skip`] rather than silently reducing the record. `strict: true`
@@ -159,9 +159,11 @@ pub(super) fn harvest_dataset_named(
             }
         );
     };
-    let Some(fields) = entity
-        .get("schemaMetadata")
-        .and_then(|aspect| aspect.get("value"))
+    let Some(schema) = entity.get("schemaMetadata") else {
+        skip_or_refuse!("schemaMetadata.value.fields", SkipReason::NoSchema);
+    };
+    let Some(fields) = schema
+        .get("value")
         .and_then(|value| value.get("fields"))
         .and_then(Value::as_array)
     else {

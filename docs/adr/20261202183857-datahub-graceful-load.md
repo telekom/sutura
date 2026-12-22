@@ -32,7 +32,7 @@ model changes - from "refuse the load" to "drop the element, count it, keep goin
 is the knob back to 0016's original consequence.
 
 Every dropped element is a typed [`SkipReason`](../../crates/sutura-catalog-datahub/src/report.rs)
-variant, not a string: `NoFields`, `UnmappedPlatform`, `InvalidTablePath`, `InvalidModelName`,
+variant, not a string: `NoFields`, `NoSchema`, `UnmappedPlatform`, `InvalidTablePath`, `InvalidModelName`,
 `DuplicateModel`, `InvalidColumn`, `InvalidColumnDescription`, `InvalidDescription`,
 `InvalidPrimaryKey`, `InvalidRelationship`, `InvalidMetric`, `InconsistentMetric`, `InvalidDimension`,
 `InvalidMetricDescription`, `MalformedEntity`, `DanglingRelationshipEndpoint`,
@@ -204,3 +204,10 @@ raises them, and `convert_metric` already skips on it.
 **Not covered.** The planner finds some relationships by search, not by name (`resolve.rs` and
 `plan/federated.rs` in `sutura-semantic`), so a plan could resolve differently once a defective
 relationship is left out. No cell covers it.
+
+## Third amendment, 2026-12-22: a dataset with no schema aspect is `no_schema`
+
+A `dataset` entity with no `schemaMetadata` aspect is counted as `no_schema`, not `malformed_entity`.
+Nothing in such an entity is malformed: it holds no columns. A `schemaMetadata` aspect that is
+present with the wrong shape is still `malformed_entity`. `strict: true` refuses both exactly as
+before. The reason code is new on the wire.
