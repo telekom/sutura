@@ -3145,12 +3145,18 @@ dropped cascades rather than failing. <code>strict: true</code> reproduces the p
 the first such element refuses the load, by name.</p>
 <p>A metric named <code>period</code> is dropped as <code>invalid_metric</code>, or refuses the load under <code>strict: true</code>:
 every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
-another label for its own column.</p>
+another label for its own column. A dimension in the metric document takes an optional
+<code>answer_label</code>, and a dimension named <code>period</code> loads when it declares another label. A label that is
+not an identifier, or folds to <code>period</code>, drops the metric as <code>invalid_metric</code>. A label that collides
+is refused by the load rules, and the refusal also drops another author's metric: two metrics that
+give one dimension name different labels are both dropped, and under <code>strict: true</code> that refuses the
+load. A disagreement between metrics of two combined catalogs refuses startup
+(<code>CompositionError::Definitions</code>), and on a refresh the bundle already served is kept.</p>
 <p><strong>Metrics the consistency check refuses.</strong> The load checks every metric against the models and
 relationships at the end, so some refusals name a metric only there. By default that metric is
 dropped and counted as <code>inconsistent_metric</code>, and the rest loads. The element names the column,
-dimension or label the refusal names, or <code>metric</code> where it names only the metric. These drop the
-metric:</p>
+dimension or label the refusal names, or <code>metric</code> where it names only the metric or where two
+metrics disagree on a dimension's label. These drop the metric:</p>
 <ul>
 <li>a measure, required-filter or time column its model does not declare, and a metric with no grain;</li>
 <li>a dimension column its model does not declare, a dimension reached through a relationship the
@@ -3160,10 +3166,11 @@ metric:</p>
 <li>an empty value allowlist, and more than 64 values on one dimension;</li>
 <li>a cross-model ratio that declares an anchor or has an average, minimum, maximum or distinct-count
   term;</li>
-<li>a dimension named <code>period</code>, a dimension named like its own metric, a metric or dimension named
-  like a table the metric's declaration names (its model, a ratio term's model, or a model a
-  dimension's relationship reaches), metric names that differ only in ASCII case, and two metrics
-  with one name.</li>
+<li>a dimension whose answer label (its name when it declares none) folds to <code>period</code>, spells its own
+  metric's name, or spells a table the metric's declaration names (its model, a ratio term's model,
+  or a model a dimension's relationship reaches); a metric named like such a table; two metrics that
+  give one dimension name different labels (both are dropped, and the element is <code>metric</code>); metric
+  names that differ only in ASCII case; and two metrics with one name.</li>
 </ul>
 <p>A load is checked at most 32 times, once more for each metric it drops; a refusal over a shared or
 folded name drops all of them at once. A load whose 32nd check is still refused is refused.
