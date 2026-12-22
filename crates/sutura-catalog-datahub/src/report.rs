@@ -19,6 +19,11 @@ use sutura_domain::model::{DimensionName, ModelName, SourceName};
 pub enum SkipReason {
     #[error("no readable fields remained")]
     NoFields,
+    /// The dataset entity carries no `schemaMetadata` aspect, so it holds no columns. Not a defect
+    /// of the entity: a `schemaMetadata` aspect that is present with the wrong shape is
+    /// [`Self::MalformedEntity`].
+    #[error("the dataset has no schema aspect")]
+    NoSchema,
     #[error("platform {platform} has no declared source")]
     UnmappedPlatform { platform: String },
     #[error("table path is not usable")]
@@ -108,6 +113,7 @@ impl SkipReason {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::NoFields => "no_fields",
+            Self::NoSchema => "no_schema",
             Self::UnmappedPlatform { .. } => "unmapped_platform",
             Self::InvalidTablePath => "invalid_table_path",
             Self::UnmappedPlatformInstance { .. } => "unmapped_platform_instance",
@@ -393,7 +399,7 @@ pub const OFFENDERS_PER_REASON: usize = 5;
 /// `report::tests::skip_reason_variant_count_matches_the_named_constant` ties this to the enum's
 /// actual variant count through an exhaustive match: a variant added there without updating this
 /// constant fails that match to compile, not just a stale comment.
-pub const REPORTED_SKIP_REASON_COUNT: usize = 22;
+pub const REPORTED_SKIP_REASON_COUNT: usize = 23;
 
 /// The most offenders any single [`LoadReport`] ever retains across every reason.
 ///
@@ -659,6 +665,7 @@ mod tests {
             match reason {
                 SkipReason::OwnerWithheld { .. }
                 | SkipReason::NoFields
+                | SkipReason::NoSchema
                 | SkipReason::UnmappedPlatform { .. }
                 | SkipReason::InvalidTablePath
                 | SkipReason::UnmappedPlatformInstance { .. }
@@ -705,6 +712,7 @@ mod tests {
 
         let reasons = [
             SkipReason::NoFields,
+            SkipReason::NoSchema,
             SkipReason::UnmappedPlatform {
                 platform: String::from("p"),
             },

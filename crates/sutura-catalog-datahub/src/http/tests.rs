@@ -20,6 +20,8 @@ mod hidden_property_tests;
 mod hidden_type_tests;
 #[cfg(test)]
 mod hidden_urn_tests;
+#[cfg(test)]
+mod no_schema_tests;
 
 fn urn(name: &str) -> String {
     format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,{name},PROD)")
