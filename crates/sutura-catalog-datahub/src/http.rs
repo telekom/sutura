@@ -900,17 +900,19 @@ impl HttpAspectReader {
                         });
                     }
                     let (urn, skip_entity) = urn_or_unparsed(entity);
-                    skips.push(Skip::new(
-                        urn.unwrap_or_else(|| skip_entity.to_string()),
-                        skip_entity,
-                        None,
-                        Some(ElementPath::new(VALUE_FIELD)),
-                        SkipReason::MalformedEntity {
-                            entity: ENTITY,
-                            field: VALUE_FIELD,
-                            effect: SkipEffect::OtherElementLeftOut,
-                        },
-                    ));
+                    skips.push(
+                        Skip::new(
+                            urn.unwrap_or_else(|| skip_entity.to_string()),
+                            skip_entity,
+                            None,
+                            Some(ElementPath::new(VALUE_FIELD)),
+                            SkipReason::MalformedEntity {
+                                entity: ENTITY,
+                                field: VALUE_FIELD,
+                            },
+                        )
+                        .stating(SkipEffect::OtherElementLeftOut),
+                    );
                     continue;
                 };
                 let list = info

@@ -124,7 +124,7 @@ impl CatalogLoadStatus {
 
     /// Records how many skips had each [`SkipEffect`]. A producer that states effects passes the
     /// tally of the skips it counts in `total`; a producer that states none adds nothing, so a
-    /// merged status can sum to less than its `total`.
+    /// merged status can sum to less than its `total`. Nothing checks the tally against `total`.
     #[must_use]
     pub fn with_effects(mut self, effects: BTreeMap<SkipEffect, usize>) -> Self {
         self.effects = effects;

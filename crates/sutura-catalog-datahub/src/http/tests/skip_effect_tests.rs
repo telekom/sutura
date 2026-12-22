@@ -8,6 +8,7 @@ use sutura_domain::model::{DimensionName, ModelName};
 use sutura_domain::pinned::{CatalogLoadStatus, OffenderLimit};
 
 use super::super::harvest::{harvest_dataset, harvest_metric, harvest_relationship};
+use super::super::lineage::{LinkPolicy, read as read_links};
 use crate::{ElementPath, LoadReport, REPORTED_SKIP_REASON_COUNT, Skip, SkipReason, SkippedEntity};
 
 const URN: &str = "urn:li:dataset:(urn:li:dataPlatform:bigquery,orders,PROD)";
@@ -161,6 +162,37 @@ fn a_malformed_entity_states_the_effect_of_the_site_that_raised_it() {
         effects_of(skips).pop().expect("one skip").1,
         "other_element_left_out",
         "a metric with no info"
+    );
+}
+
+/// A relationship whose endpoint is not a string goes through the shared relationship macro.
+#[test]
+fn a_relationship_with_an_unreadable_endpoint_is_left_out() {
+    let mut skips = Vec::new();
+    let relationship = json!({ "name": "r", "from": 5 });
+    drop(harvest_relationship(&relationship, &BTreeSet::new(), false, &mut skips, None).expect("graceful"));
+    assert_eq!(
+        effects_of(skips),
+        [(String::from("malformed_entity"), json!("other_element_left_out"))]
+    );
+}
+
+/// A lineage edge that cannot be read is dropped and the dataset is kept.
+#[test]
+fn an_unreadable_lineage_edge_degrades_the_dataset() {
+    let entity = json!({
+        "urn": URN,
+        "schemaMetadata": { "value": { "fields": [{ "fieldPath": "order_id" }] } },
+        "upstreamLineage": { "value": { "upstreams": [{ "type": "NOT_A_KIND" }] } },
+    });
+    let dataset = harvest_dataset(&entity, &mut BTreeSet::new(), false, &mut Vec::new())
+        .expect("graceful")
+        .expect("the dataset is read");
+    let mut skips = Vec::new();
+    drop(read_links(&entity, &dataset, LinkPolicy::ALL, false, &mut skips).expect("graceful"));
+    assert_eq!(
+        effects_of(skips),
+        [(String::from("malformed_entity"), json!("dataset_degraded"))]
     );
 }
 

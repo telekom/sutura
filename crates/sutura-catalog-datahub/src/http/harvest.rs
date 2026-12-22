@@ -132,13 +132,16 @@ pub(super) fn harvest_dataset_named(
                 });
             }
             let label = urn.clone().unwrap_or_else(|| skip_entity.to_string());
-            skips.push(Skip::new(
-                label,
-                skip_entity,
-                platform.map(Platform::new),
-                Some(ElementPath::new($element)),
-                $reason,
-            ));
+            skips.push(
+                Skip::new(
+                    label,
+                    skip_entity,
+                    platform.map(Platform::new),
+                    Some(ElementPath::new($element)),
+                    $reason,
+                )
+                .stating(SkipEffect::DatasetLeftOut),
+            );
             return Ok(None);
         }};
     }
@@ -147,8 +150,7 @@ pub(super) fn harvest_dataset_named(
             "urn",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "urn",
-                effect: SkipEffect::DatasetLeftOut,
+                field: "urn"
             }
         );
     };
@@ -157,8 +159,7 @@ pub(super) fn harvest_dataset_named(
             "urn",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "urn",
-                effect: SkipEffect::DatasetLeftOut,
+                field: "urn"
             }
         );
     };
@@ -175,7 +176,6 @@ pub(super) fn harvest_dataset_named(
             SkipReason::MalformedEntity {
                 entity: ENTITY,
                 field: "schemaMetadata.value.fields",
-                effect: SkipEffect::DatasetLeftOut,
             }
         );
     };
@@ -196,17 +196,19 @@ pub(super) fn harvest_dataset_named(
                     endpoint: None,
                 });
             }
-            skips.push(Skip::new(
-                urn.to_owned(),
-                SkippedEntity::Dataset(DatasetUrn::parse(urn).unwrap_or_else(|_| DatasetUrn::derive(&platform, &table))),
-                Some(Platform::new(&platform)),
-                Some(ElementPath::new(format!("schemaMetadata.value.fields[{index}].fieldPath"))),
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field: "fieldPath",
-                    effect: SkipEffect::DatasetDegraded,
-                },
-            ));
+            skips.push(
+                Skip::new(
+                    urn.to_owned(),
+                    SkippedEntity::Dataset(DatasetUrn::parse(urn).unwrap_or_else(|_| DatasetUrn::derive(&platform, &table))),
+                    Some(Platform::new(&platform)),
+                    Some(ElementPath::new(format!("schemaMetadata.value.fields[{index}].fieldPath"))),
+                    SkipReason::MalformedEntity {
+                        entity: ENTITY,
+                        field: "fieldPath",
+                    },
+                )
+                .stating(SkipEffect::DatasetDegraded),
+            );
             continue;
         };
         // Keep the wire path and its metadata associated until conversion knows whether this
@@ -633,17 +635,19 @@ pub(super) fn harvest_relationship(
         Some(name) => name,
         None if !strict => {
             let skip_entity = SkippedEntity::Relationship { from: None, to: None };
-            skips.push(Skip::new(
-                skip_entity.to_string(),
-                skip_entity,
-                None,
-                Some(ElementPath::new(NAME_FIELD)),
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field: NAME_FIELD,
-                    effect: SkipEffect::OtherElementLeftOut,
-                },
-            ));
+            skips.push(
+                Skip::new(
+                    skip_entity.to_string(),
+                    skip_entity,
+                    None,
+                    Some(ElementPath::new(NAME_FIELD)),
+                    SkipReason::MalformedEntity {
+                        entity: ENTITY,
+                        field: NAME_FIELD,
+                    },
+                )
+                .stating(SkipEffect::OtherElementLeftOut),
+            );
             return Ok(None);
         }
         None => {
@@ -661,16 +665,19 @@ pub(super) fn harvest_relationship(
 
     macro_rules! skip_relationship {
         ($field:expr, $reason:expr) => {{
-            skips.push(Skip::new(
-                name.to_owned(),
-                SkippedEntity::Relationship {
-                    from: from_urn.clone(),
-                    to: to_urn.clone(),
-                },
-                None,
-                Some(ElementPath::new($field)),
-                $reason,
-            ));
+            skips.push(
+                Skip::new(
+                    name.to_owned(),
+                    SkippedEntity::Relationship {
+                        from: from_urn.clone(),
+                        to: to_urn.clone(),
+                    },
+                    None,
+                    Some(ElementPath::new($field)),
+                    $reason,
+                )
+                .stating(SkipEffect::OtherElementLeftOut),
+            );
             return Ok(None);
         }};
     }
@@ -681,14 +688,7 @@ pub(super) fn harvest_relationship(
             skip_relationship!(field, SkipReason::DanglingRelationshipEndpoint { field, urn })
         }
         Err(HttpReaderError::UnexpectedShape { field, .. }) if !strict => {
-            skip_relationship!(
-                field,
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field,
-                    effect: SkipEffect::OtherElementLeftOut
-                }
-            )
+            skip_relationship!(field, SkipReason::MalformedEntity { entity: ENTITY, field })
         }
         Err(cause) => return Err(cause),
     };
@@ -697,14 +697,7 @@ pub(super) fn harvest_relationship(
     let from_column = match one_column(relationship, "fromColumns", &from_urn_str, semantic_model_urn) {
         Ok(column) => column,
         Err(HttpReaderError::UnexpectedShape { field, .. }) if !strict => {
-            skip_relationship!(
-                field,
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field,
-                    effect: SkipEffect::OtherElementLeftOut
-                }
-            )
+            skip_relationship!(field, SkipReason::MalformedEntity { entity: ENTITY, field })
         }
         Err(cause) => return Err(cause),
     };
@@ -714,14 +707,7 @@ pub(super) fn harvest_relationship(
             skip_relationship!(field, SkipReason::DanglingRelationshipEndpoint { field, urn })
         }
         Err(HttpReaderError::UnexpectedShape { field, .. }) if !strict => {
-            skip_relationship!(
-                field,
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field,
-                    effect: SkipEffect::OtherElementLeftOut
-                }
-            )
+            skip_relationship!(field, SkipReason::MalformedEntity { entity: ENTITY, field })
         }
         Err(cause) => return Err(cause),
     };
@@ -730,14 +716,7 @@ pub(super) fn harvest_relationship(
     let to_column = match one_column(relationship, "toColumns", &to_urn_str, semantic_model_urn) {
         Ok(column) => column,
         Err(HttpReaderError::UnexpectedShape { field, .. }) if !strict => {
-            skip_relationship!(
-                field,
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field,
-                    effect: SkipEffect::OtherElementLeftOut
-                }
-            )
+            skip_relationship!(field, SkipReason::MalformedEntity { entity: ENTITY, field })
         }
         Err(cause) => return Err(cause),
     };
@@ -750,7 +729,6 @@ pub(super) fn harvest_relationship(
                 SkipReason::MalformedEntity {
                     entity: ENTITY,
                     field: "cardinality",
-                    effect: SkipEffect::OtherElementLeftOut,
                 }
             ),
             None => {
@@ -829,13 +807,16 @@ pub(super) fn harvest_metric(
                     endpoint: None,
                 });
             }
-            skips.push(Skip::new(
-                urn.unwrap_or_else(|| String::from("<missing urn>")),
-                skip_entity,
-                None,
-                Some(ElementPath::new($field)),
-                $reason,
-            ));
+            skips.push(
+                Skip::new(
+                    urn.unwrap_or_else(|| String::from("<missing urn>")),
+                    skip_entity,
+                    None,
+                    Some(ElementPath::new($field)),
+                    $reason,
+                )
+                .stating(SkipEffect::OtherElementLeftOut),
+            );
             return Ok(None);
         }};
     }
@@ -844,8 +825,7 @@ pub(super) fn harvest_metric(
             "urn",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "urn",
-                effect: SkipEffect::OtherElementLeftOut,
+                field: "urn"
             }
         );
     };
@@ -854,8 +834,7 @@ pub(super) fn harvest_metric(
             "metricInfo.value",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "metricInfo.value",
-                effect: SkipEffect::OtherElementLeftOut,
+                field: "metricInfo.value"
             }
         );
     };
@@ -864,8 +843,7 @@ pub(super) fn harvest_metric(
             "metricInfo.value.name",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "metricInfo.value.name",
-                effect: SkipEffect::OtherElementLeftOut,
+                field: "metricInfo.value.name"
             }
         );
     };
@@ -879,8 +857,7 @@ pub(super) fn harvest_metric(
             "metricInfo.value.expression.dialects[0]",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "metricInfo.value.expression.dialects[0]",
-                effect: SkipEffect::OtherElementLeftOut,
+                field: "metricInfo.value.expression.dialects[0]"
             }
         );
     };
@@ -889,8 +866,7 @@ pub(super) fn harvest_metric(
             "dialects[0].dialect",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "dialects[0].dialect",
-                effect: SkipEffect::OtherElementLeftOut,
+                field: "dialects[0].dialect"
             }
         );
     };
@@ -899,8 +875,7 @@ pub(super) fn harvest_metric(
             "dialects[0].expression",
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: "dialects[0].expression",
-                effect: SkipEffect::OtherElementLeftOut,
+                field: "dialects[0].expression"
             }
         );
     };
@@ -919,8 +894,7 @@ pub(super) fn harvest_metric(
             ANSWER_LABEL_ELEMENT,
             SkipReason::MalformedEntity {
                 entity: ENTITY,
-                field: ANSWER_LABEL_ELEMENT,
-                effect: SkipEffect::OtherElementLeftOut,
+                field: ANSWER_LABEL_ELEMENT
             }
         );
     }

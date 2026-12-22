@@ -137,4 +137,5 @@ carry the `effect` of its own skip. The adapter states the effect where it skips
 must choose. The key is new on every surface that renders `counts`; no existing key changes, and
 `sutura_catalog_skips_total` is unchanged. `merge` sums `effects` as it sums `counts`. A producer
 that states no effect adds none, so a merged `effects` can sum to less than `total`:
-`sutura-catalog-entropy` states none.
+`sutura-catalog-entropy` states none. The `per_catalog` entries of a mixed deployment carry no
+`effects`.

@@ -6,7 +6,6 @@ use sutura_catalog_datahub::test_support::{
 };
 use sutura_catalog_datahub::{AspectReader as _, Skip, SkipReason};
 use sutura_domain::identity::Secret;
-use sutura_domain::pinned::SkipEffect;
 
 /// A generous default so a test that is not exercising the cap does not have to think about it -
 /// this file's own copy of `http_reader.rs`'s `tests::GENEROUS_CAP`, kept local so causality's
@@ -74,7 +73,6 @@ fn a_dataset_with_missing_or_non_array_schema_fields_is_skipped_by_default() {
             &SkipReason::MalformedEntity {
                 entity: "dataset",
                 field: "schemaMetadata.value.fields",
-                effect: SkipEffect::DatasetLeftOut,
             },
             "{fields:?}"
         );
@@ -104,7 +102,6 @@ fn a_field_with_no_fieldpath_is_skipped_and_the_rest_of_the_dataset_kept() {
         &SkipReason::MalformedEntity {
             entity: "dataset",
             field: "fieldPath",
-            effect: SkipEffect::DatasetDegraded,
         }
     );
     // The dataset itself is kept - only the one malformed field is dropped, the same way a
@@ -146,7 +143,6 @@ fn a_relationship_side_naming_more_than_one_column_is_skipped_by_default() {
         &SkipReason::MalformedEntity {
             entity: "semanticModel",
             field: "fromColumns",
-            effect: SkipEffect::OtherElementLeftOut,
         }
     );
     assert_eq!(survivors.datasets, 2);
@@ -165,7 +161,6 @@ fn an_unmapped_cardinality_is_skipped_by_default() {
         &SkipReason::MalformedEntity {
             entity: "semanticModel",
             field: "cardinality",
-            effect: SkipEffect::OtherElementLeftOut,
         }
     );
     assert_eq!(survivors.datasets, 2);
@@ -222,7 +217,6 @@ fn a_dataset_urn_missing_its_environment_segment_is_skipped_by_default() {
             == &SkipReason::MalformedEntity {
                 entity: "dataset",
                 field: "urn",
-                effect: SkipEffect::DatasetLeftOut,
             }),
         "{skips:?}"
     );
@@ -256,7 +250,6 @@ fn a_relationship_with_no_name_field_is_skipped_by_default() {
         &SkipReason::MalformedEntity {
             entity: "semanticModel",
             field: "semanticModelInfo.value.relationships[].name",
-            effect: SkipEffect::OtherElementLeftOut,
         }
     );
     assert_eq!(survivors.datasets, 2);
@@ -280,7 +273,6 @@ fn a_semantic_model_entity_with_no_semantic_model_info_value_is_skipped_by_defau
         &SkipReason::MalformedEntity {
             entity: "semanticModel",
             field: "semanticModelInfo.value",
-            effect: SkipEffect::OtherElementLeftOut,
         }
     );
     assert_eq!(survivors.datasets, 2);

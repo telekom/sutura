@@ -59,16 +59,15 @@ impl Defects<'_> {
                 endpoint: None,
             });
         }
-        self.skips.push(Skip::dataset(
-            self.dataset.table().to_owned(),
-            self.dataset,
-            Some(ElementPath::new(field)),
-            SkipReason::MalformedEntity {
-                entity: ENTITY,
-                field,
-                effect: SkipEffect::DatasetDegraded,
-            },
-        ));
+        self.skips.push(
+            Skip::dataset(
+                self.dataset.table().to_owned(),
+                self.dataset,
+                Some(ElementPath::new(field)),
+                SkipReason::MalformedEntity { entity: ENTITY, field },
+            )
+            .stating(SkipEffect::DatasetDegraded),
+        );
         Ok(())
     }
 }

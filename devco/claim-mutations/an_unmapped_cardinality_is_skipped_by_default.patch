@@ -1,13 +1,13 @@
 diff --git a/crates/sutura-catalog-datahub/src/http/harvest.rs b/crates/sutura-catalog-datahub/src/http/harvest.rs
-index e8ca93516..b669f67f1 100644
+index 739531986..0e4ad0f63 100644
 --- a/crates/sutura-catalog-datahub/src/http/harvest.rs
 +++ b/crates/sutura-catalog-datahub/src/http/harvest.rs
-@@ -749,7 +749,7 @@ pub(super) fn harvest_relationship(
+@@ -323,7 +323,7 @@ pub(super) fn harvest_relationship(
                  "cardinality",
                  SkipReason::MalformedEntity {
                      entity: ENTITY,
 -                    field: "cardinality",
 +                    field: "cardinality.mutated",
-                     effect: SkipEffect::OtherElementLeftOut,
                  }
              ),
+             None => {

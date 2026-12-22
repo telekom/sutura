@@ -1,13 +1,13 @@
 diff --git a/crates/sutura-catalog-datahub/src/http/harvest.rs b/crates/sutura-catalog-datahub/src/http/harvest.rs
-index e8ca93516..89e21ba43 100644
+index a971e188e..bdad3414f 100644
 --- a/crates/sutura-catalog-datahub/src/http/harvest.rs
 +++ b/crates/sutura-catalog-datahub/src/http/harvest.rs
-@@ -203,7 +203,7 @@ pub(super) fn harvest_dataset_named(
-                 Some(ElementPath::new(format!("schemaMetadata.value.fields[{index}].fieldPath"))),
-                 SkipReason::MalformedEntity {
-                     entity: ENTITY,
--                    field: "fieldPath",
-+                    field: "fieldPath.mutated",
-                     effect: SkipEffect::DatasetDegraded,
-                 },
-             ));
+@@ -204,7 +204,7 @@ pub(super) fn harvest_dataset_named(
+                     Some(ElementPath::new(format!("schemaMetadata.value.fields[{index}].fieldPath"))),
+                     SkipReason::MalformedEntity {
+                         entity: ENTITY,
+-                        field: "fieldPath",
++                        field: "fieldPath.mutated",
+                     },
+                 )
+                 .stating(SkipEffect::DatasetDegraded),

@@ -70,14 +70,8 @@ pub enum SkipReason {
     /// Wire-level, not domain-level: the entity's own JSON did not carry `field` in the shape
     /// `crate::http`'s `HttpAspectReader` expects - the non-strict mirror of
     /// [`crate::http::HttpReaderError::UnexpectedShape`].
-    /// `effect` is stated where the skip is raised: the same entity names a defect that leaves the
-    /// dataset out (its urn) and one that leaves a field out (its path).
     #[error("the {entity} entity's {field} was not present, or not the shape this reader expects")]
-    MalformedEntity {
-        entity: &'static str,
-        field: &'static str,
-        effect: SkipEffect,
-    },
+    MalformedEntity { entity: &'static str, field: &'static str },
     /// A relationship endpoint named a dataset urn the read did not return - the non-strict mirror
     /// of [`crate::http::HttpReaderError::EndpointNotADatasetRead`].
     #[error("the relationship's {field} names dataset {urn}, which this read did not return")]
@@ -146,10 +140,12 @@ impl SkipReason {
         }
     }
 
-    /// What the skip cost the catalog. One arm per variant and no wildcard: a new variant must
-    /// state its effect to compile.
+    /// What the skip cost the catalog, for a reason that has one effect. One arm per variant and no
+    /// wildcard: a new variant must choose. [`Self::MalformedEntity`] has none: the same code names
+    /// a dataset's urn, which leaves the dataset out, and one field's path, which does not, so
+    /// [`Skip::stating`] declares it where the skip is raised.
     #[must_use]
-    pub const fn effect(&self) -> SkipEffect {
+    pub const fn effect(&self) -> Option<SkipEffect> {
         match self {
             Self::NoFields
             | Self::NoSchema
@@ -158,12 +154,12 @@ impl SkipReason {
             | Self::UnmappedPlatformInstance { .. }
             | Self::InvalidModelName
             | Self::DuplicateModel { .. }
-            | Self::OutOfScope => SkipEffect::DatasetLeftOut,
+            | Self::OutOfScope => Some(SkipEffect::DatasetLeftOut),
             Self::InvalidColumn { .. }
             | Self::InvalidColumnDescription { .. }
             | Self::InvalidDescription
             | Self::InvalidPrimaryKey
-            | Self::OwnerWithheld { .. } => SkipEffect::DatasetDegraded,
+            | Self::OwnerWithheld { .. } => Some(SkipEffect::DatasetDegraded),
             Self::InvalidRelationship
             | Self::InvalidMetric
             | Self::InconsistentMetric
@@ -171,9 +167,9 @@ impl SkipReason {
             | Self::RelationshipDroppedModel { .. }
             | Self::MetricDroppedModel { .. }
             | Self::RelationshipOutOfScopeModel { .. }
-            | Self::MetricOutOfScopeModel { .. } => SkipEffect::OtherElementLeftOut,
-            Self::InvalidDimension { .. } | Self::InvalidMetricDescription => SkipEffect::OtherElementDegraded,
-            Self::MalformedEntity { effect, .. } => *effect,
+            | Self::MetricOutOfScopeModel { .. } => Some(SkipEffect::OtherElementLeftOut),
+            Self::InvalidDimension { .. } | Self::InvalidMetricDescription => Some(SkipEffect::OtherElementDegraded),
+            Self::MalformedEntity { .. } => None,
         }
     }
 }
@@ -328,6 +324,7 @@ pub struct Skip {
     platform: Option<Platform>,
     element: Option<ElementPath>,
     reason: SkipReason,
+    effect: Option<SkipEffect>,
 }
 
 impl Skip {
@@ -338,13 +335,25 @@ impl Skip {
         element: Option<ElementPath>,
         reason: SkipReason,
     ) -> Self {
+        let effect = reason.effect();
         Self {
             label,
             entity,
             platform,
             element,
             reason,
+            effect,
         }
+    }
+
+    /// Declares the effect of a skip whose reason has none of its own, as
+    /// [`SkipReason::MalformedEntity`] does. A reason with an effect keeps it.
+    #[must_use]
+    pub(crate) const fn stating(mut self, effect: SkipEffect) -> Self {
+        if self.effect.is_none() {
+            self.effect = Some(effect);
+        }
+        self
     }
 
     /// A dataset-level or field-level skip: `entity` is the dataset's own urn, `platform` its
@@ -407,6 +416,13 @@ impl Skip {
     #[must_use]
     pub const fn reason(&self) -> &SkipReason {
         &self.reason
+    }
+
+    /// What the skip cost the catalog; `None` for a skip whose reason names none and that no site
+    /// declared one for.
+    #[must_use]
+    pub const fn effect(&self) -> Option<SkipEffect> {
+        self.effect
     }
 }
 
@@ -490,7 +506,9 @@ impl LoadReport {
                 continue;
             }
             total += 1;
-            *effects.entry(skip.reason.effect()).or_insert(0) += 1;
+            if let Some(effect) = skip.effect {
+                *effects.entry(effect).or_insert(0) += 1;
+            }
             let kept = kept_per_reason.entry(skip.reason.code()).or_insert(0);
             if *kept < limit.get() {
                 examples.push(skip);
@@ -521,8 +539,8 @@ impl LoadReport {
         self.total
     }
 
-    /// How many skips had each [`SkipEffect`], over the same skips [`Self::len`] counts: they sum to
-    /// it. An exact tally, like [`Self::counts`].
+    /// How many skips had each [`SkipEffect`], over the skips [`Self::len`] counts. An exact tally,
+    /// like [`Self::counts`]. A skip with no effect (see [`Skip::effect`]) is not in it.
     #[must_use]
     pub fn effects(&self) -> BTreeMap<SkipEffect, usize> {
         self.effects.clone()
@@ -692,13 +710,16 @@ impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
             .skips()
             .iter()
             .map(|skip| {
-                sutura_domain::pinned::SkippedElement::new(
+                let element = sutura_domain::pinned::SkippedElement::new(
                     skip.entity().to_string(),
                     skip.platform().map(ToString::to_string),
                     skip.element().map(ToString::to_string),
                     skip.reason().code(),
-                )
-                .with_effect(skip.reason().effect())
+                );
+                match skip.effect() {
+                    Some(effect) => element.with_effect(effect),
+                    None => element,
+                }
             })
             .collect();
         Self::with_offenders(report.len(), report.counts(), offenders)
@@ -709,7 +730,7 @@ impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{SkipEffect, SkipReason};
+    use super::SkipReason;
     use crate::REPORTED_SKIP_REASON_COUNT;
 
     /// The exhaustive or-pattern below names every variant once with no wildcard, and
@@ -798,7 +819,6 @@ mod tests {
             SkipReason::MalformedEntity {
                 entity: "dataset",
                 field: "field",
-                effect: SkipEffect::DatasetLeftOut,
             },
             SkipReason::DanglingRelationshipEndpoint {
                 field: "origin",

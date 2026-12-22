@@ -244,12 +244,16 @@ skips is an absent key. `effects` counts the skips `total` counts, so `out_of_sc
 lists, is not in it. A catalog kind that states no effect, such as `entropy`, adds none: its
 `effects` is `{}` and an offender of it has `"effect": null`.
 
-| `effect`                 | What the load does                                                                             |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| `dataset_left_out`       | The dataset gives no model.                                                                    |
-| `dataset_degraded`       | The dataset gives its model. A column, a description, a key, an owner or a link is not served. |
-| `other_element_left_out` | A relationship or a metric is not served.                                                      |
-| `other_element_degraded` | A metric is served without one of its dimensions or its description.                           |
+| `effect`                 | What the load does                                                            |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `dataset_left_out`       | The dataset gives no model.                                                   |
+| `dataset_degraded`       | A column, a description, a key, an owner or a link of the dataset is dropped. |
+| `other_element_left_out` | A relationship or a metric is not served.                                     |
+| `other_element_degraded` | A dimension or the description of a metric is dropped.                        |
+
+If the dataset or metric is left out later, that is one more skip under its own reason; the
+`*_degraded` skips stay `*_degraded`. The text of `catalog-status` lists the effects as
+`effect <name>: <n>` lines after the reason lines, with the same indent.
 
 | Reason                                                                                                                                     | `effect`                 |
 | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |

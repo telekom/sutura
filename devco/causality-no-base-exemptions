@@ -1049,3 +1049,11 @@ an_alias_that_a_projected_label_already_spells_is_skipped # qualify/tests.rs is 
 a_production_call_of_an_item_only_a_dev_dependency_feature_declares_is_refused_by_the_third_pass_alone # production_tests.rs is declared by default_features.rs, which the base run reverts, and the cell names the check-production pass that base lacks
 the_production_pass_names_no_target_that_builds_dev_dependencies # production_tests.rs is declared by default_features.rs, which the base run reverts, and the cell names the check-production pass that base lacks
 a_label_refusal_excludes_the_metrics_it_names # its module is declared in catalog.rs (a changed production file), which the base run reverts, so the module is not compiled there
+the_counts_body_carries_the_effect_tally # its module is declared in wire/catalog.rs (a changed production file), which the base run reverts, so the module is not compiled there
+the_detail_body_carries_the_tally_and_each_offenders_effect # its module is declared in wire/catalog.rs (a changed production file), which the base run reverts, so the module is not compiled there
+a_clean_status_has_an_empty_effects_object # their modules are declared in wire/catalog.rs and wire/status.rs (changed production files), which the base run reverts, so the modules are not compiled there
+the_structured_answer_carries_the_effect_tally # its module is declared in wire/status.rs (a changed production file), which the base run reverts, so the module is not compiled there
+the_text_lists_each_effect_after_the_reasons # their modules are declared in wire/status.rs and catalog_status.rs (changed production files), which the base run reverts, so the modules are not compiled there
+the_json_carries_the_effect_tally_and_the_effect_of_each_offender # its module is declared in catalog_status.rs (a changed production file), which the base run reverts, so the module is not compiled there
+a_status_that_states_no_effect_renders_none # its module is declared in catalog_status.rs (a changed production file), which the base run reverts, so the module is not compiled there
+a_status_with_skips_states_no_effects # its module is declared in report.rs (a changed production file), which the base run reverts, so the module is not compiled there

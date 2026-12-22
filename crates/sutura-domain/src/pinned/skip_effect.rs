@@ -5,19 +5,22 @@
 
 /// What one skip cost the catalog.
 ///
-/// A dataset is one source entity that becomes one model. The effect is a property of the skip, not
-/// of the reason code: the adapter decides it where it skips, so a skip cannot be reported without
-/// one.
+/// A dataset is one source entity that becomes one model. In `sutura-catalog-datahub` every skip
+/// states an effect; [`super::SkippedElement::new`] states none.
+///
+/// A `*_degraded` skip is raised before the code decides whether its dataset or metric is kept. If
+/// the dataset or metric is left out later, that is one more skip under its own reason; these skips
+/// stay `*_degraded`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkipEffect {
     /// The dataset gives no model.
     DatasetLeftOut,
-    /// The dataset gives its model; a column, a description, a key or a link of it is not served.
+    /// A column, a description, a key, an owner or a link of the dataset is dropped.
     DatasetDegraded,
     /// A relationship or a metric is not served.
     OtherElementLeftOut,
-    /// A metric is served without one of its dimensions or its description.
+    /// A dimension or the description of a metric is dropped.
     OtherElementDegraded,
 }
 
