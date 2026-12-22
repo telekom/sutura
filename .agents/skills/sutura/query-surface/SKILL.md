@@ -156,12 +156,12 @@ is prose.
 
 ## Answer labels
 
-**Three producers** (`docs/adr/20261221055826-answer-labels.md`). The local catalog declares an
+**Four producers** (`docs/adr/20261221055826-answer-labels.md`). The local catalog declares an
 `answer_label:` on a metric or a dimension. An Entropy semantic-model metric declares one in its
 vendor extension. A dimension of the shared metric document, which DataHub and Entropy contract
-metrics both decode, declares one as `answer_label`. No DataHub metric has a label: no DataHub
-field outside the metric document may set one. An answer under a label is measured
-through the service on DataFusion and DuckDB only, for a local catalog. The prompt, the HTTP catalog
+metrics both decode, declares one as `answer_label`. A DataHub metric takes its label from the
+structured property that its catalog setting `answer_label_property` names. An answer under a label
+is measured through the service on DataFusion and DuckDB only, for a local catalog. The prompt, the HTTP catalog
 body (`answer_label`, skipped when absent) and the MCP catalog text and JSON name the label of an
 entry whose label differs from its name: unlabelled output is unchanged. A caller cannot choose a
 label. A bare name labels a column only under the domain's `test-fakes` feature, and a name-only

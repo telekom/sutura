@@ -10,7 +10,7 @@
 //! `tests/provisioned.rs`'s *Revision, 2026-09-04* round-tripped the recorded fixture's own document
 //! through a real `DataHub` 1.7.0 (not re-measured against the later 1.9.1 pin) and compared what
 //! came back against the fixture byte-for-byte, so
-//! [`harvest_metric`] maps exactly the envelope that suite measured: `entities[]`, each carrying
+//! [`harvest::harvest_metric`] maps exactly the envelope that suite measured: `entities[]`, each carrying
 //! `metricInfo.value` and `structuredProperties.value.properties[]`.
 //!
 //! **The `semanticModel` entity's relationship shape IS measured against a live instance, the
@@ -143,7 +143,7 @@ pub use sutura_http_client::{
     PageReport, Pager, PagingRefusal, ReadBounds,
 };
 
-use crate::document::{DatasetAspect, MetricAspect, RelationshipAspect, Snapshot};
+use crate::document::{DatasetAspect, RelationshipAspect, Snapshot};
 use crate::{AspectReader, DataHubError, ElementPath, Platform, RawUrn, Skip, SkipReason, SkippedSnapshot};
 
 /// Why one of the three entity reads did not produce the aspects it names.
@@ -265,6 +265,7 @@ pub struct HttpAspectReader {
     /// metric document - `docs/adr/0016` decision 7's *not ours to say*, so there is no default.
     property: String,
     data_contract_property: Option<sutura_domain::catalog::StructuredPropertyName>,
+    answer_label_property: Option<sutura_domain::catalog::StructuredPropertyName>,
     token: Secret,
     bounds: ReadBounds,
     limits: PageLimits,
@@ -340,6 +341,7 @@ impl HttpAspectReader {
             endpoint,
             property,
             data_contract_property: None,
+            answer_label_property: None,
             token,
             bounds,
             limits: PageLimits::DEFAULT.with_max_consecutive_empty(MAX_CONSECUTIVE_EMPTY),
@@ -924,25 +926,6 @@ impl HttpAspectReader {
         Ok(relationships)
     }
 
-    /// The `metric` entity type: `metricInfo` for the promotion candidate's raw half,
-    /// `structuredProperties` for the deployment-defined certified half.
-    ///
-    /// **Measured against a live instance** - see the module header; this maps exactly the envelope
-    /// `tests/provisioned.rs`'s `harvest` compared byte-for-byte against the recorded fixture.
-    fn read_metrics(&self, budget: Budget, strict: bool, skips: &mut Vec<Skip>) -> Result<Vec<MetricAspect>, HttpReaderError> {
-        const ENTITY: &str = "metric";
-        let mut metrics = Vec::new();
-        self.read_pages(budget, ENTITY, &["metricInfo", "structuredProperties"], |entities| {
-            for entity in entities {
-                if let Some(metric) = harvest_metric(entity, &self.property, strict, skips)? {
-                    metrics.push(metric);
-                }
-            }
-            Ok(())
-        })?;
-        Ok(metrics)
-    }
-
     /// Shared body of [`AspectReader::read`] and [`AspectReader::read_with_skips`]: `strict` picks
     /// which of the two this reader is asked for, and every entity-level defect below the whole
     /// snapshot is localised the same way either way - refused by name when `strict`, collected
@@ -975,6 +958,7 @@ pub(crate) enum OwnerProfileAspect {
 
 type OwnerProfileNames = std::collections::BTreeMap<String, String>;
 
+mod metrics;
 mod owner_profiles;
 mod structured_properties;
 mod view_facets;
@@ -994,7 +978,7 @@ impl AspectReader for HttpAspectReader {
 mod facets;
 mod harvest;
 mod lineage;
-use harvest::{harvest_dataset_named, harvest_metric, harvest_relationship, urn_or_unparsed};
+use harvest::{harvest_dataset_named, harvest_relationship, urn_or_unparsed};
 
 #[cfg(test)]
 mod tests;

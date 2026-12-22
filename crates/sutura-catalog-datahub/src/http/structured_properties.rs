@@ -38,7 +38,7 @@ fn assignments(entity: &Value) -> impl Iterator<Item = (&str, &Value)> {
         .filter_map(|property| Some((property.get("propertyUrn").and_then(Value::as_str)?, property)))
 }
 
-fn key(urn: &str) -> &str {
+pub(super) fn key(urn: &str) -> &str {
     urn.strip_prefix(URN_PREFIX).unwrap_or(urn)
 }
 

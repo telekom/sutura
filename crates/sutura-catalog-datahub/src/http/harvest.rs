@@ -6,12 +6,16 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use sutura_domain::catalog::StructuredPropertyName;
 
-use super::HttpReaderError;
+use super::{HttpReaderError, structured_properties};
 use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, RelationshipAspect};
 use crate::{ElementPath, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 
 const GLOSSARY_TERM_PREFIX: &str = "urn:li:glossaryTerm:";
+
+/// The element a metric skip names when its answer label property is not text.
+const ANSWER_LABEL_ELEMENT: &str = "answer_label";
 
 /// A name that reaches the agent prompt: no control character and none of the invisible or
 /// direction-changing code points [`sutura_domain::model::is_hidden_character`] names.
@@ -737,6 +741,21 @@ pub(super) fn harvest_relationship(
     Ok(Some(aspect.with_urns(from_urn, to_urn)))
 }
 
+/// The first value of the first structured property on `entity` whose urn `matches`. The order is
+/// the order `DataHub` serves the properties in.
+fn first_value(entity: &Value, matches: impl Fn(&str) -> bool) -> Option<&Value> {
+    entity
+        .get("structuredProperties")
+        .and_then(|aspect| aspect.get("value"))
+        .and_then(|value| value.get("properties"))
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|candidate| candidate.get("propertyUrn").and_then(Value::as_str).is_some_and(&matches))?
+        .get("values")
+        .and_then(Value::as_array)?
+        .first()
+}
+
 /// One `metric` entity into this crate's own [`MetricAspect`] shape - the mapping
 /// `tests/provisioned.rs`'s `harvest` wrote out first, moved into the library it was always meant to
 /// belong to. `property` is the deployment-declared qualified name a structured property is
@@ -747,9 +766,16 @@ pub(super) fn harvest_relationship(
 /// `metricInfo` (or none of the fields a measure needs out of it) drops the whole metric - there is
 /// no smaller unit a metric degrades to - and records one [`Skip`]. `strict: true` still refuses on
 /// the first such defect, exactly as before.
+///
+/// `answer_label` names a second structured property, matched exactly. The name and the served urn
+/// may each carry the `urn:li:structuredProperty:` prefix, and match when what is left is equal.
+/// Its first value is read as text and left unparsed, for [`crate::DataHubCatalog`] to parse. A
+/// first value that is not text drops the metric like a missing `metricInfo`. A metric with no
+/// `sutura` property is never converted, so its label is not read.
 pub(super) fn harvest_metric(
     entity: &Value,
     property: &str,
+    answer_label: Option<&StructuredPropertyName>,
     strict: bool,
     skips: &mut Vec<Skip>,
 ) -> Result<Option<MetricAspect>, HttpReaderError> {
@@ -835,24 +861,25 @@ pub(super) fn harvest_metric(
             }
         );
     };
-    let sutura_scalar = entity
-        .get("structuredProperties")
-        .and_then(|aspect| aspect.get("value"))
-        .and_then(|value| value.get("properties"))
-        .and_then(Value::as_array)
-        .and_then(|properties| {
-            properties.iter().find(|candidate| {
-                candidate
-                    .get("propertyUrn")
-                    .and_then(Value::as_str)
-                    .is_some_and(|urn| urn.ends_with(property))
-            })
-        })
-        .and_then(|matched| matched.get("values"))
-        .and_then(Value::as_array)
-        .and_then(|values| values.first())
+    let sutura_scalar = first_value(entity, |urn| urn.ends_with(property))
         .and_then(|first| first.get("string"))
         .and_then(Value::as_str);
+    // A metric with no content is never converted, so its label is not read.
+    let label_value = answer_label.filter(|_| sutura_scalar.is_some()).and_then(|name| {
+        first_value(entity, |urn| {
+            structured_properties::key(urn) == structured_properties::key(name.as_str())
+        })
+    });
+    let label = label_value.and_then(|first| first.get("string")).and_then(Value::as_str);
+    if label_value.is_some() && label.is_none() {
+        skip_or_refuse!(
+            ANSWER_LABEL_ELEMENT,
+            SkipReason::MalformedEntity {
+                entity: ENTITY,
+                field: ANSWER_LABEL_ELEMENT
+            }
+        );
+    }
     let mut document = serde_json::Map::new();
     drop(document.insert(String::from("urn"), Value::String(urn.to_owned())));
     drop(document.insert(String::from("name"), Value::String(name.to_owned())));
@@ -860,6 +887,9 @@ pub(super) fn harvest_metric(
     drop(document.insert(String::from("expression"), Value::String(expression.to_owned())));
     if let Some(scalar) = sutura_scalar {
         drop(document.insert(String::from("sutura"), serde_json::json!({ "string_value": scalar })));
+    }
+    if let Some(text) = label {
+        drop(document.insert(String::from("answer_label"), Value::String(text.to_owned())));
     }
     serde_json::from_value(Value::Object(document))
         .map(Some)

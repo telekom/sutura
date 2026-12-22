@@ -1,5 +1,5 @@
 //! A metric document's dimension may declare the label its answer column carries, so a dimension
-//! named like the time bucket loads when it does. A `DataHub` metric itself still has no label.
+//! named like the time bucket loads when it does. A `DataHub` metric has a label only through `answer_label_property`.
 
 use super::*;
 use crate::ElementPath;

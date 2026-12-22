@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sutura_domain::catalog::{
-    Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, Model, Relationship,
+    AnswerLabel, Audience, Column, ColumnType, Description, InconsistentDefinitions, JoinKey, JoinKeys, Metric, MetricIdentity,
+    Model, Relationship,
 };
 use sutura_domain::model::{
     ColumnName, IdentifierDialect, JoinType, MetricName, ModelName, ModelTable, ObjectKey, QualifiedTable, RelationshipName,
@@ -763,6 +764,9 @@ impl<R: AspectReader> DataHubCatalog<R> {
     /// broken `sutura` property body, identifier or metric-level structural failure still skips
     /// the whole metric (there is no partial metric), and is reported rather than refused.
     ///
+    /// A metric whose answer label text is not an [`AnswerLabel`] is skipped, and refused as
+    /// [`DataHubError::AnswerLabel`] under `strict`.
+    ///
     /// `DataHub` does not provide per-metric audience metadata here. Explicit catalog policy is
     /// applied after conversion; absent preserves the historical open metric default. This is a
     /// catalog-wide rule, not evidence of `DataHub`'s own per-dataset authorization.
@@ -819,6 +823,25 @@ impl<R: AspectReader> DataHubCatalog<R> {
         }
 
         let name = identifier_or_skip!(metric.name(), MetricName::parse, "metric", "a metric");
+        let identity = match metric.answer_label().map(AnswerLabel::parse).transpose() {
+            Ok(Some(label)) => MetricIdentity::from(name).answered_as(label),
+            Ok(None) => MetricIdentity::from(name),
+            Err(cause) if strict => {
+                return Err(DataHubError::AnswerLabel {
+                    metric: name.as_str().to_owned(),
+                    cause,
+                });
+            }
+            Err(_cause) => {
+                skips.push(Skip::metric(
+                    subject,
+                    metric,
+                    Some(ElementPath::new("answer_label")),
+                    SkipReason::InvalidMetric,
+                ));
+                return Ok(None);
+            }
+        };
         let model = identifier_or_skip!(content.model(), ModelName::parse, "model", metric.name());
         let parse_column = |raw| ColumnName::parse_for_dialect(raw, identifier_dialect);
         let time_column = identifier_or_skip!(content.time_column(), parse_column, "column", metric.name());
@@ -871,7 +894,7 @@ impl<R: AspectReader> DataHubCatalog<R> {
         };
 
         match Metric::new(
-            name,
+            identity,
             model,
             content.measure().clone(),
             required_filters,
