@@ -30,17 +30,17 @@ lsnrctl start
 echo 'ALTER SYSTEM REGISTER;' | sqlplus -s / as sysdba
 
 # `identity_provider_type = OAUTH2` is the configurable OAuth 2.0 provider (Keycloak is its first
-# provider), which Oracle's Deep Data Security guide lists as new in 23.26.4. The pinned image is
-# 23.26.3. This check is unmeasured on a 23.26.4 image: it fails only if the statement returns
-# `System altered`, and any error passes (the 18c image of `nix/oracle-legacy-probe.sh` runs this
-# script too). The tier configures no identity provider, so no cell here shows a database trusting
-# a token.
+# provider), which Oracle's Deep Data Security guide lists as new in 23.26.4. This check fails the
+# tier if the image answers `System altered`, so a released image that accepts the type is noticed.
+# It is unmeasured on a 23.26.4 image. Any error passes (the 18c image of
+# `nix/oracle-legacy-probe.sh` runs this script too). The tier configures no identity provider, so
+# no cell here shows a database trusting a token.
 answer=$(echo 'ALTER SYSTEM SET identity_provider_type = OAUTH2 SCOPE = MEMORY;' | sqlplus -s / as sysdba)
 case "$answer" in
   *'System altered'*)
     echo 'ALTER SYSTEM SET identity_provider_type = NONE SCOPE = MEMORY;' | sqlplus -s / as sysdba > /dev/null
     echo "oracle-tier-tcps: this image accepts the OAUTH2 identity provider type" >&2
-    echo "oracle-tier-tcps: update docs/integrations/data-systems/oracle.md and decide whether to build a cell for it" >&2
+    echo "oracle-tier-tcps: provision the issuer, select crates/sutura-exec-oracle/tests/keycloak_end_user.rs in nix/oracle-native.just, then remove this check" >&2
     exit 1
     ;;
   *)

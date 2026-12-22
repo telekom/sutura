@@ -310,11 +310,20 @@ connection that sutura opens at startup.
   | Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG` with `issuer`, `jwks_uri`, `audience` and claim names                              |
 
 - The guide lists `OAUTH2` as new in Oracle AI Database 23.26.4. The image that the `oracle-tier`
-  job pins is 23.26.3, and the guide does not list `OAUTH2` for it. On the pinned image the job
-  `multi-node-oracle` of `github.com/telekom/sutura/actions/runs/50904759928` printed
+  job pins is `gvenzl/oracle-free:23.26.4-faststart` (`compose.services.yaml`). No run has shown
+  whether it accepts `OAUTH2`. On every start of the tier, `nix/oracle-tier-tcps.sh` sets
+  `identity_provider_type = OAUTH2` and fails the tier if the database answers `System altered`.
+  The job `multi-node-oracle` still pins 23.26.3 (`flake.nix`). On that image the job of
+  `github.com/telekom/sutura/actions/runs/50904759928` printed
   `ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai Reference page
-  for `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`. sutura has no cell for
-  `OAUTH2` on any image.
+  for `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`.
+- The Keycloak cell `keycloak_end_user` (`crates/sutura-exec-oracle/tests/keycloak_end_user.rs`) is
+  declared and does not run. It is `#[ignore]`d, and `oracle-acceptance` does not select it. It
+  needs a database that accepts `OAUTH2` and trusts the issuer of the token, and no venue provisions
+  either. It is open until a released image accepts `OAUTH2` and the cell runs green in the
+  `oracle-tier` job.
+- No run verifies Keycloak, Microsoft Entra ID or OCI IAM login against Oracle. The Entra ID and
+  OCI IAM forms are wired, and the `oracle-tier` job configures no identity provider for either.
 - sutura sends the same payload for every identity provider. The `delegation` hops make the token:
   `grant: on-behalf-of` for Entra ID, as in the example above. No cell here shows that an OCI IAM
   domain accepts a `token-exchange` hop.

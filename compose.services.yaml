@@ -676,7 +676,7 @@ services:
     # PINNED BY DIGEST, unlike every other service here (by tag), by owner decision (#127): a permanent
     # CI job over a proprietary image under the Oracle Free licence earns a pin a development fixture
     # does not, because the tag is mutable. The digest is Docker Hub's manifest digest for the tag; re-pin when it moves.
-    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/gvenzl/oracle-free:23.26.3-faststart@sha256:33322969a450d72c507b08d7f690d9e1d9b60aebaebc35a75b7c0b8ab4baac77
+    image: ${SUTURA_IMAGE_REGISTRY:-docker.io}/gvenzl/oracle-free:23.26.4-faststart@sha256:fbcb151fb81c13e6182ccaaa86443da3a623c0998a70c45ca043a75817cd18ef
     profiles:
       - oracle
     environment:
