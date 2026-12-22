@@ -396,9 +396,11 @@ pub const OFFENDERS_PER_REASON: usize = 5;
 /// How many distinct [`SkipReason::code`] values a report ever retains examples for.
 ///
 /// [`SkipReason::OutOfScope`] excluded, since [`LoadReport::new`] never counts or retains it.
-/// `report::tests::skip_reason_variant_count_matches_the_named_constant` ties this to the enum's
-/// actual variant count through an exhaustive match: a variant added there without updating this
-/// constant fails that match to compile, not just a stale comment.
+/// `report::tests::a_reports_reason_count_is_bounded_by_the_enums_own_shape` compares this with the
+/// length of a list of one skip per reason, at run time. That list is not exhaustive: a variant
+/// left out of both the list and this constant passes. The exhaustive match in
+/// `skip_reason_variant_count_matches_the_named_constant` only forces a new variant to be placed
+/// in an arm, and does not read this value.
 pub const REPORTED_SKIP_REASON_COUNT: usize = 23;
 
 /// The most offenders any single [`LoadReport`] ever retains across every reason.
@@ -654,11 +656,12 @@ mod tests {
     use super::SkipReason;
     use crate::REPORTED_SKIP_REASON_COUNT;
 
-    /// Ties [`REPORTED_SKIP_REASON_COUNT`] to the enum's actual shape: the exhaustive or-pattern
-    /// below names every variant once with no wildcard, and [`SkipReason::OutOfScope`] - excluded,
-    /// since [`LoadReport::new`](super::LoadReport::new) never counts or retains it - returns a
-    /// different value than every counted variant, so adding a variant without adding it to either
-    /// arm fails this match to compile rather than silently under- or over-counting.
+    /// The exhaustive or-pattern below names every variant once with no wildcard, and
+    /// [`SkipReason::OutOfScope`] - excluded, since [`LoadReport::new`](super::LoadReport::new)
+    /// never counts or retains it - has its own arm. A new variant fails this match to compile until
+    /// it is placed in an arm. The match does not compare [`REPORTED_SKIP_REASON_COUNT`] with the
+    /// enum: `a_reports_reason_count_is_bounded_by_the_enums_own_shape` compares it with its list at
+    /// run time.
     #[test]
     fn skip_reason_variant_count_matches_the_named_constant() {
         fn counted_or_zero(reason: &SkipReason) -> usize {
@@ -697,10 +700,9 @@ mod tests {
     /// finite set of reported reason codes, not by how many elements were skipped. Feeds exactly
     /// one [`Skip`] per counted [`SkipReason`] variant (plus one [`SkipReason::OutOfScope`], which
     /// `LoadReport::new` excludes from `total`) through the real constructor and asserts the
-    /// resulting counts tally to [`REPORTED_SKIP_REASON_COUNT`] distinct reasons - an exhaustive
-    /// list with no wildcard, so a new variant left out of it fails this to compile rather than
-    /// silently under-counting, the same guard `skip_reason_variant_count_matches_the_named_constant`
-    /// gives the enum itself.
+    /// resulting counts tally to [`REPORTED_SKIP_REASON_COUNT`] distinct reasons. The list is a
+    /// plain array, not an exhaustive match: a new variant missing from it fails the `reasons.len()`
+    /// assertion at run time only when the constant was raised for it.
     #[test]
     fn a_reports_reason_count_is_bounded_by_the_enums_own_shape() {
         use super::{ElementPath, LoadReport, Skip, SkippedEntity};
