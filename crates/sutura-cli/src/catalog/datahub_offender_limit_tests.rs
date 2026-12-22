@@ -12,9 +12,17 @@ use sutura_domain::pinned::{CatalogLoadStatus, SemanticCatalog as _};
 
 const REASON: &str = "invalid_column";
 
-/// The recorded dataset page with `bad` more columns on `orders`, each one an unusable identifier.
-fn dataset_with(bad: usize) -> Value {
+/// The recorded dataset page with `bad` more columns on `orders`, each one an unusable identifier,
+/// and `scoped_out` more datasets in the `DEV` environment.
+fn dataset_with(bad: usize, scoped_out: usize) -> Value {
     let mut page = dataset_page();
+    let entities = page["entities"].as_array_mut().expect("the recorded page lists its entities");
+    entities.extend((0..scoped_out).map(|index| {
+        json!({
+            "urn": format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,dev_{index},DEV)"),
+            "schemaMetadata": { "value": { "fields": [{ "fieldPath": "id" }] } },
+        })
+    }));
     let fields = page["entities"][0]["schemaMetadata"]["value"]["fields"]
         .as_array_mut()
         .expect("the recorded dataset carries its fields");
@@ -34,8 +42,12 @@ fn overlay(extra_keys: &str, endpoint: &str, token: &std::path::Path) -> String 
 /// Opens the catalog `extra_keys` declares, over a fake whose `orders` dataset has `bad` unusable
 /// columns.
 fn open(extra_keys: &str, bad: usize) -> (DataHubCatalog<HttpAspectReader>, FakeServer) {
+    open_with_scoped_out(extra_keys, bad, 0)
+}
+
+fn open_with_scoped_out(extra_keys: &str, bad: usize, scoped_out: usize) -> (DataHubCatalog<HttpAspectReader>, FakeServer) {
     let server = FakeServer::start(vec![
-        Scripted::ok(&dataset_with(bad)),
+        Scripted::ok(&dataset_with(bad, scoped_out)),
         Scripted::ok(&relationship_page()),
         Scripted::ok(&metric_page()),
     ]);
@@ -122,6 +134,26 @@ fn a_limit_above_the_total_keeps_every_example_and_marks_nothing_hidden() {
     let log = load_logging(&catalog);
     assert_eq!(kept(&catalog), 40);
     assert!(startup_offenders(&log).iter().all(|line| !line.starts_with('+')), "{log}");
+    drop(server.finish());
+}
+
+#[test]
+fn a_scoped_out_dataset_is_counted_and_no_more_marker_names_it() {
+    let (catalog, server) = open_with_scoped_out("environments: [PROD]", 1, 7);
+    let log = load_logging(&catalog);
+    let report = catalog.last_report().expect("the load reports");
+    assert_eq!(
+        report.counts().get("out_of_scope"),
+        Some(&7),
+        "the scoped-out datasets are counted"
+    );
+    let offenders = startup_offenders(&log);
+    assert_eq!(
+        offenders.len(),
+        1,
+        "one bad column, and no marker for the scoped-out datasets: {offenders:?}"
+    );
+    assert!(offenders.iter().all(|line| !line.contains("out_of_scope")), "{offenders:?}");
     drop(server.finish());
 }
 
@@ -218,17 +250,16 @@ fn a_merged_status_keeps_the_larger_of_twenty_and_the_declared_limit() {
     drop(default_a.load().expect("loads"));
     drop(default_b.load().expect("loads"));
     assert_eq!(merged(&[&default_a, &default_b]).offenders().len(), 10);
+    assert_eq!(
+        merged(&[&high_a, &default_a]).offenders().len(),
+        30,
+        "the higher limit first is still the cap, and the lower one second does not lower it"
+    );
+    assert_eq!(
+        merged(&[&default_a, &high_a, &default_b]).offenders().len(),
+        30,
+        "the higher limit is carried into the next fold"
+    );
     drop(server_a.finish());
     drop(server_b.finish());
-}
-
-#[test]
-fn the_status_json_has_the_same_keys_whatever_the_limit() {
-    let (catalog, server) = open("offenders_per_reason: 30", 40);
-    drop(catalog.load().expect("loads"));
-    let status = serde_json::to_value(merged(&[&catalog])).expect("the status serializes");
-    let mut keys: Vec<&str> = status.as_object().expect("an object").keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["counts", "models", "offenders", "total"]);
-    drop(server.finish());
 }

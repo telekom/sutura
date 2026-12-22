@@ -227,10 +227,13 @@ logs only what changed since the previous load. Read the counts and examples bac
 example list means at most `offenders_per_reason` offenders per reason are named exactly; which
 elements fall outside that bound is not reconstructable, only that there were more.
 
-One report names 23 skip reasons, so it holds at most `offenders_per_reason` times 23 examples:
-115 by default and 2,300 at the maximum of `100`. `catalog-status` merges the status of every
-catalog and keeps, for each reason, the larger of 20 and the highest `offenders_per_reason` of the
-merged catalogs. The `catalog-status` JSON has the same keys whatever the value.
+One report keeps examples for 23 skip reasons, so it holds at most `offenders_per_reason` times 23
+examples: 115 by default and 2,300 at the maximum of `100`. The value bounds the number of examples,
+not their size: a dataset urn has no length cap here, it is copied into each of its skips, and the
+startup summary line lists every retained example. `catalog-status` merges the status of every
+catalog and keeps, for each reason, up to the larger of 20 and the highest `offenders_per_reason`
+of the merged catalogs. A scoped-out dataset (`out_of_scope`) is counted and never kept as an
+example, so no `+N more` marker names it.
 
 **What a skip costs.** Each skip carries an `effect`, stated by the code that raises it. A
 dataset left out is a different loss from a description dropped from a dataset that still loads, so
