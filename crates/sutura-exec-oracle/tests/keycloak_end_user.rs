@@ -2,12 +2,17 @@
 
 //! A Keycloak subject's token as an end-user security context, against the compose-only Oracle venue.
 //!
-//! **Declared, not run.** The cell is `#[ignore]`d and `nix/oracle-native.just`'s `oracle-acceptance`
-//! selects only the modules `acceptance::` and `oracle_provisioned::`, so no venue runs it. It needs
-//! an image that accepts `identity_provider_type = OAUTH2`, which `nix/oracle-tier-tcps.sh` checks on
-//! every start of the tier, and a database whose identity provider settings trust the issuer of the
-//! token. No venue provisions either. Nothing proves that Keycloak, Microsoft Entra ID or OCI IAM
-//! login works against Oracle.
+//! **Declared, not run.** The cell is `#[ignore]`d, and neither `oracle-acceptance` filter
+//! (`nix/oracle-native.just`, `flake.nix`) selects the module `keycloak_end_user`. No venue
+//! configures an identity provider for an issuer, and none mints the token that the cell reads from
+//! `SUTURA_ORACLE_KEYCLOAK_TOKEN` (#2317). The 23.26.4 image accepts `identity_provider_type =
+//! OAUTH2` (`nix/oracle-tier-tcps.sh` checks it on every start of the tier). That shows only that
+//! the parameter takes the value.
+//!
+//! The cell loads no data. Data grants add to the declared user's own privileges, so a green run
+//! would show only that the database did not refuse the token. A sibling cell that shows a token of
+//! a foreign issuer refused is not written. No run verifies Keycloak, Microsoft Entra ID or OCI IAM
+//! login against Oracle.
 //!
 //! `docs/integrations/data-systems/oracle.md` says when the cell is closed.
 
@@ -23,19 +28,19 @@ mod keycloak_end_user {
     use sutura_domain::warehouse::{ResultBudget, Warehouse as _};
     use sutura_exec_oracle::{Channel, Dial, OracleWarehouse};
 
-    /// The corpus table is the declared user's, readable under the token's data grants, and the
-    /// asker's token is a Keycloak access token whose audience and user name claim the database's
-    /// identity provider settings name. The leg must answer the committed corpus rows.
+    /// The corpus table is already loaded in the declared user's schema. The asker's token is a
+    /// Keycloak access token. The leg must answer the committed corpus rows.
     #[test]
-    #[ignore = "declared, not run: needs an Oracle image that accepts the OAUTH2 identity provider type"]
-    fn a_keycloak_subjects_token_is_accepted_as_an_end_user_context() {
+    #[ignore = "declared, not run: no venue configures an issuer or mints the token (#2317)"]
+    fn a_keycloak_subjects_token_is_not_refused_as_an_end_user_context() {
         let endpoint = provisioned::here(Path::new(env!("CARGO_MANIFEST_DIR")), "oracle")
             .endpoint()
             .cloned()
             .expect("the tier requires an Oracle endpoint");
         let user = std::env::var("SUTURA_DEV_USER").expect("the tier sets SUTURA_DEV_USER");
         let password = std::env::var("SUTURA_DEV_PASSWORD").expect("the tier sets SUTURA_DEV_PASSWORD");
-        let token = std::env::var("SUTURA_ORACLE_KEYCLOAK_TOKEN").expect("the tier sets a Keycloak access token");
+        let token = std::env::var("SUTURA_ORACLE_KEYCLOAK_TOKEN")
+            .expect("SUTURA_ORACLE_KEYCLOAK_TOKEN is set; no venue mints it yet (#2317)");
         let anchors =
             std::fs::read_to_string(std::env::var("SUTURA_ORACLE_TIER_CA").expect("the tier sets SUTURA_ORACLE_TIER_CA"))
                 .expect("the tier's certificate authority is readable");
@@ -55,7 +60,7 @@ mod keycloak_end_user {
         };
         let answered = warehouse
             .execute(Executable::Leg(case.leg()), &presented, corpus::deadline())
-            .expect("the database accepts the Keycloak subject's token")
+            .expect("the database did not refuse the Keycloak subject's token")
             .to_rows()
             .expect("the answer decodes to rows");
         assert_eq!(answered, *case.expected());

@@ -683,6 +683,8 @@ services:
       ORACLE_PASSWORD: *fixture-password
       APP_USER: *fixture-user
       APP_USER_PASSWORD: *fixture-password
+      # `nix/oracle-tier-tcps.sh` fails the tier unless this image accepts `identity_provider_type = OAUTH2`.
+      SUTURA_ORACLE_EXPECT_OAUTH2: "1"
     configs:
       - { source: oracle-tier-tcps, target: /container-entrypoint-startdb.d/tcps.sh }
       - { source: oracle-tier-auto-login, target: /opt/oracle/tls/cwallet.sso }

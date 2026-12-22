@@ -309,21 +309,25 @@ connection that sutura opens at startup.
   | OCI IAM                                         | `OCI_IAM`                | `IDENTITY_PROVIDER_OAUTH_CONFIG` with `app_id` and `domain_url`, and the credential `OCI_IAM_DOMAIN_DB_CRED$` |
   | Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG` with `issuer`, `jwks_uri`, `audience` and claim names                              |
 
-- The guide lists `OAUTH2` as new in Oracle AI Database 23.26.4. The image that the `oracle-tier`
-  job pins is `gvenzl/oracle-free:23.26.4-faststart` (`compose.services.yaml`). No run has shown
-  whether it accepts `OAUTH2`. On every start of the tier, `nix/oracle-tier-tcps.sh` sets
-  `identity_provider_type = OAUTH2` and fails the tier if the database answers `System altered`.
-  The job `multi-node-oracle` still pins 23.26.3 (`flake.nix`). On that image the job of
+- The guide lists `OAUTH2` as new in Oracle AI Database 23.26.4. In run 51036029746 (job
+  `qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`) the
+  `oracle-tier` image `gvenzl/oracle-free:23.26.4-faststart` accepted
+  `ALTER SYSTEM SET identity_provider_type = OAUTH2`. That shows only that the parameter takes the
+  value. No venue configures an issuer, and no run shows the database validating a token.
+  `nix/oracle-tier-tcps.sh` runs the statement on every start of the tier, sets the parameter back
+  to `NONE`, and fails the tier if the image stops accepting it.
+- The job `multi-node-oracle` pins 23.26.3 (`flake.nix`). On that image the job of
   `github.com/telekom/sutura/actions/runs/50904759928` printed
   `ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai Reference page
   for `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`.
-- The Keycloak cell `keycloak_end_user` (`crates/sutura-exec-oracle/tests/keycloak_end_user.rs`) is
-  declared and does not run. It is `#[ignore]`d, and `oracle-acceptance` does not select it. It
-  needs a database that accepts `OAUTH2` and trusts the issuer of the token, and no venue provisions
-  either. It is open until a released image accepts `OAUTH2` and the cell runs green in the
-  `oracle-tier` job.
-- No run verifies Keycloak, Microsoft Entra ID or OCI IAM login against Oracle. The Entra ID and
-  OCI IAM forms are wired, and the `oracle-tier` job configures no identity provider for either.
+- The Keycloak cell `a_keycloak_subjects_token_is_not_refused_as_an_end_user_context`
+  (`crates/sutura-exec-oracle/tests/keycloak_end_user.rs`) is declared and does not run. It is
+  `#[ignore]`d, and neither `oracle-acceptance` filter (`nix/oracle-native.just`, `flake.nix`)
+  selects it. It reads a Keycloak token from `SUTURA_ORACLE_KEYCLOAK_TOKEN`, and no venue mints one.
+  It loads no data, so a green run would show only that the database did not refuse the token. No
+  cell shows a token of a foreign issuer refused. The remaining work is tracked in #2317.
+- No run verifies Keycloak, Microsoft Entra ID or OCI IAM login against Oracle. sutura has no
+  provider-specific path, and the `oracle-tier` job configures no identity provider.
 - sutura sends the same payload for every identity provider. The `delegation` hops make the token:
   `grant: on-behalf-of` for Entra ID, as in the example above. No cell here shows that an OCI IAM
   domain accepts a `token-exchange` hop.
