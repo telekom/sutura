@@ -275,10 +275,10 @@ fn a_ratio_and_a_count_if_are_carried_as_closed_measures() {
 
 /// A certified metric is still checked against the model it names, each defect by its OWN name.
 ///
-/// The `sutura` content names a model and columns, and `Definitions::assemble` is where that has
-/// to hold. Three refusals a deployment can hit are provoked by their own snapshot and the inner
-/// [`InconsistentDefinitions`] variant is asserted, because the outer [`DataHubError::Inconsistent`]
-/// is the same for all of them and "any inconsistency" would pass on any of them.
+/// A model the bundle does not carry refuses the load, and the inner [`InconsistentDefinitions`]
+/// variant is asserted, because "any inconsistency" would pass on any of them. A measure column the
+/// model lacks and a metric with no grain skip that metric instead, and
+/// `skip_and_report::metric_local_defects` holds what `strict` does with them.
 #[test]
 fn a_metric_that_does_not_hold_together_is_refused_by_its_own_defect() {
     let corpus = corpus();
@@ -303,22 +303,14 @@ fn a_metric_that_does_not_hold_together_is_refused_by_its_own_defect() {
     };
 
     // The model is carried, but the measure's column is not on it.
-    let refused = over(Snapshot::new(
+    let pinned = over(Snapshot::new(
         datasets.clone(),
         relationships.clone(),
         vec![revenue(CUSTOMERS, vec![Grain::Month])],
     ))
     .load()
-    .expect_err("a measure on a column its model lacks does not load");
-    assert!(
-        matches!(
-            refused,
-            DataHubError::Inconsistent {
-                cause: InconsistentDefinitions::UnknownMeasureColumn { .. }
-            }
-        ),
-        "{refused:?}"
-    );
+    .expect("a measure on a column its model lacks skips the metric");
+    assert!(pinned.definitions().metrics().is_empty());
 
     // A model the bundle does not carry at all.
     let refused = over(Snapshot::new(
@@ -338,19 +330,10 @@ fn a_metric_that_does_not_hold_together_is_refused_by_its_own_defect() {
         "{refused:?}"
     );
 
-    // No grains: `Definitions::assemble` refuses a grainless metric as `NoGrains`.
-    let refused = over(Snapshot::new(datasets, relationships, vec![revenue(ORDERS, Vec::new())]))
+    let pinned = over(Snapshot::new(datasets, relationships, vec![revenue(ORDERS, Vec::new())]))
         .load()
-        .expect_err("a grainless metric does not load");
-    assert!(
-        matches!(
-            refused,
-            DataHubError::Inconsistent {
-                cause: InconsistentDefinitions::NoGrains { .. }
-            }
-        ),
-        "{refused:?}"
-    );
+        .expect("a grainless metric is skipped");
+    assert!(pinned.definitions().metrics().is_empty());
 }
 
 /// A property this document does not define, written where an operator would write it - as a

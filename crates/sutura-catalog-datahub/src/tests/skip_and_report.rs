@@ -5,11 +5,15 @@
 use super::*;
 
 #[cfg(test)]
+mod absorb_decisions;
+#[cfg(test)]
 mod assembly_collisions;
 #[cfg(test)]
 mod hidden_name_tests;
 #[cfg(test)]
 mod line_endings;
+#[cfg(test)]
+mod metric_local_defects;
 #[cfg(test)]
 mod metric_named_for_time_bucket;
 
