@@ -77,6 +77,10 @@ mod catalog_search_cause;
 #[cfg(test)]
 mod bill_to_repeated;
 
+/// A labelled metric or dimension names its answer column in the catalog body.
+#[cfg(test)]
+mod catalog_answer_label;
+
 /// The outer request bound answers gRPC with the status alone.
 #[cfg(test)]
 mod grpc_timeout;

@@ -1,5 +1,8 @@
 //! The bounds section: the numbers a question is held to, quoted from where they are enforced.
 
+use sutura_domain::catalog::TIME_BUCKET_LABEL;
+use sutura_domain::model::IdentifierCase;
+use sutura_domain::pinned::view::ScopedView;
 use sutura_domain::plan::{Ceilings, MAX_ROWS};
 use sutura_domain::query::{MAX_DIMENSIONS, MAX_FILTERS, MAX_RANGE_DAYS};
 
@@ -7,7 +10,7 @@ use super::wrap;
 
 /// The bounds a question is held to, with the numbers read from the domain rather than typed - and,
 /// for the two row ceilings, from the deployment's own configuration.
-pub(super) fn bounds(ceilings: Ceilings) -> String {
+pub(super) fn bounds(ceilings: Ceilings, view: &ScopedView<'_>) -> String {
     // `checked_div` rather than `/`, because the restriction category bans a bare integer division
     // and the divisor is a literal that cannot be zero: the fallback is unreachable and is written
     // as a fallback rather than as an `expect`, which is denied outside tests.
@@ -18,6 +21,18 @@ pub(super) fn bounds(ceilings: Ceilings) -> String {
     let two_sources = match ceilings.federated().get() {
         MAX_ROWS => String::new(),
         rows => format!(" A question spanning two data systems is held to {rows} rows instead."),
+    };
+    // Said only where the catalog has an entry named like the bucket, so every other prompt keeps its
+    // bytes. `Query::top` reads `by: period` as the bucket whatever the catalog defines. Folded under
+    // the load rules' own case rule, so a name like `Period` counts too.
+    let like_bucket = |name: &str| IdentifierCase::COARSEST.names_one_thing(name, TIME_BUCKET_LABEL);
+    let bucket_is_a_name = view
+        .metrics()
+        .any(|metric| like_bucket(metric.name().as_str()) || metric.dimensions().keys().any(|name| like_bucket(name.as_str())));
+    let bucket_note = if bucket_is_a_name {
+        format!(" `by: {TIME_BUCKET_LABEL}` always ranks by the time bucket, never by a metric or dimension named `period`.")
+    } else {
+        String::new()
     };
     let bullets = [
         format!("- **At most {MAX_DIMENSIONS} dimensions** in one question."),
@@ -38,7 +53,7 @@ pub(super) fn bounds(ceilings: Ceilings) -> String {
              group: `by` is `metric` or `period`, `direction` is `desc` or `asc`, and `n` may not \
              exceed {top_rows} - a larger `n` is the same refusal as an unbounded question this \
              wide. On a question spanning two data systems `top` ranks the combined answer; it is \
-             refused when that combined set had already gone over the row ceiling."
+             refused when that combined set had already gone over the row ceiling.{bucket_note}"
         ),
     ];
     let mut lines = vec![
