@@ -156,15 +156,16 @@ is prose.
 
 ## Answer labels
 
-**Two producers** (`docs/adr/20261221055826-answer-labels.md`). The local catalog declares an
+**Three producers** (`docs/adr/20261221055826-answer-labels.md`). The local catalog declares an
 `answer_label:` on a metric or a dimension. An Entropy semantic-model metric declares one in its
-vendor extension, and no Entropy dimension does. DataHub sets none: its properties are display text
-and must not rename an answer column. An answer under a label is measured through the service on
-DataFusion and DuckDB only, for a local catalog. The prompt, the HTTP catalog body (`answer_label`,
-skipped when absent) and the MCP catalog text and JSON name the label of an entry whose label
-differs from its name: unlabelled output is unchanged. A caller cannot choose a label. A bare name
-labels a column only under the domain's `test-fakes` feature, and a name-only call in production
-code is refused only by the
+vendor extension. A dimension of the shared metric document, which DataHub and Entropy contract
+metrics both decode, declares one as `answer_label`. No DataHub metric has a label: no DataHub
+field outside the metric document may set one. An answer under a label is measured
+through the service on DataFusion and DuckDB only, for a local catalog. The prompt, the HTTP catalog
+body (`answer_label`, skipped when absent) and the MCP catalog text and JSON name the label of an
+entry whose label differs from its name: unlabelled output is unchanged. A caller cannot choose a
+label. A bare name labels a column only under the domain's `test-fakes` feature, and a name-only
+call in production code is refused only by the
 `check-production` pass of `just check-default-features`: `just validate` does not see it. That pass
 compiles a shipped package's default-feature closure. A crate that does not ship, or one reached
 only through a non-default feature, is not compiled by it.

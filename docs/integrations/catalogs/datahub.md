@@ -111,7 +111,13 @@ the first such element refuses the load, by name.
 
 A metric named `period` is dropped as `invalid_metric`, or refuses the load under `strict: true`:
 every answer carries a time-bucket column under that label, and a DataHub metric cannot declare
-another label for its own column.
+another label for its own column. A dimension in the metric document takes an optional
+`answer_label`, and a dimension named `period` loads when it declares another label. A label that is
+not an identifier, or folds to `period`, drops the metric as `invalid_metric`. A label that collides
+is refused by the load rules, and the refusal also drops another author's metric: two metrics that
+give one dimension name different labels are both dropped, and under `strict: true` that refuses the
+load. A disagreement between metrics of two combined catalogs refuses startup
+(`CompositionError::Definitions`), and on a refresh the bundle already served is kept.
 
 **Records the consistency check refuses.** The load checks every metric and relationship against the
 models at the end, so some refusals name a record only there. By default the record is left out and
@@ -120,7 +126,8 @@ first of them, naming it.
 
 A metric is counted as `inconsistent_metric`, and a relationship as `invalid_relationship`. The
 element names what the refusal names: a column, a dimension, a model, or a label, or `metric` or
-`relationship` where it names only the record. At startup each retained skip is logged with its
+`relationship` where it names only the record, and `metric` also where two metrics disagree on a
+dimension's label. At startup each retained skip is logged with its
 element, up to five per reason, and the rest are counted. A refresh logs only what changed from the
 previous load. The report does not record which cause refused a record.
 
@@ -137,10 +144,11 @@ These leave a metric out:
 - an empty value allowlist, and more than 64 values on one dimension;
 - a cross-model ratio that declares an anchor or has an average, minimum, maximum or distinct-count
   term;
-- a dimension named `period`, a dimension named like its own metric, a metric or dimension named
-  like a table the metric's declaration names (its model, a ratio term's model, or a model a
-  dimension's relationship reaches), metric names that differ only in ASCII case, and two metrics
-  with one name.
+- a dimension whose answer label (its name when it declares none) folds to `period`, spells its own
+  metric's name, or spells a table the metric's declaration names (its model, a ratio term's model,
+  or a model a dimension's relationship reaches); a metric named like such a table; two metrics that
+  give one dimension name different labels (both are dropped, and the element is `metric`); metric
+  names that differ only in ASCII case; and two metrics with one name.
 
 These leave a relationship out, and the later rounds leave out every metric whose dimension reaches it, one metric per round:
 
