@@ -122,8 +122,8 @@ load. A disagreement between metrics of two combined catalogs refuses startup
 **Metrics the consistency check refuses.** The load checks every metric against the models and
 relationships at the end, so some refusals name a metric only there. By default that metric is
 dropped and counted as `inconsistent_metric`, and the rest loads. The element names the column,
-dimension or label the refusal names, or `metric` where it names only the metric. These drop the
-metric:
+dimension or label the refusal names, or `metric` where it names only the metric or where two
+metrics disagree on a dimension's label. These drop the metric:
 
 - a measure, required-filter or time column its model does not declare, and a metric with no grain;
 - a dimension column its model does not declare, a dimension reached through a relationship the
