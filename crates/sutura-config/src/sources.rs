@@ -34,6 +34,8 @@ pub mod address_domains;
 pub mod billing;
 /// Which one of the three caller-identity blocks an `impersonation-at-source` source declares.
 pub mod caller_identity;
+/// `sources.<alias>.caller_session`, an `oracle` source's way of opening each question's session.
+pub mod caller_session;
 /// The `clickhouse` entry's own keys, read and refused; kept separate to stay below the line cap.
 mod clickhouse;
 mod cube;
@@ -219,9 +221,20 @@ pub struct ConfiguredSource {
     hash_buckets: Option<HashBucketsDeclared>,
     split: Option<SourceSplit>,
     catalog_visibility: Option<catalog_visibility::CatalogVisibility>,
+    caller_session: caller_session::CallerSession,
 }
 
 impl ConfiguredSource {
+    /// How this source opens each question's own session.
+    ///
+    /// [`caller_session::CallerSession::OwnLogin`] unless an impersonating `oracle` source wrote
+    /// another.
+    #[inline]
+    #[must_use]
+    pub const fn caller_session(&self) -> caller_session::CallerSession {
+        self.caller_session
+    }
+
     #[must_use]
     pub const fn unbounded_number(&self) -> Option<sutura_domain::warehouse::schema::UnboundedNumber> {
         self.unbounded_number
@@ -618,6 +631,13 @@ pub enum InvalidSourceRegistry {
          runs as its caller - remove the block, or write the posture you meant"
     )]
     IdentityModeNotImpersonating { alias: SourceName, block: &'static str },
+    /// A written `caller_session` is not one this source can be opened with.
+    #[error("`sources.{alias}.caller_session` is not usable: {cause}")]
+    CallerSession {
+        alias: SourceName,
+        #[source]
+        cause: caller_session::InvalidCallerSession,
+    },
     /// A written `split` is not usable on this entry.
     #[error("`sources.{alias}.split` is not usable: {cause}")]
     Split { alias: SourceName, cause: SplitRefused },
@@ -944,6 +964,7 @@ fn parse_entry(
         identity,
         caller_identity,
         inbound_token_at_pool: None,
+        caller_session: caller_session::CallerSession::OwnLogin,
         hash_buckets: None,
         split: None,
         catalog_visibility: None,

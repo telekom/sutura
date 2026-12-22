@@ -4,10 +4,14 @@
 //!
 //! **Two postures.** A `shared-service-user` source answers every question on one connection under
 //! the deployment's declared user. An `impersonation-at-source` source opens a session of its own
-//! for each question, with the asker's own verified token ([`TokenSessions`]), for the database to
-//! authenticate the asker and run the statement as the user it maps that token to. The boot
-//! connection under the declared user stays, for the boot path's own probes only
-//! ([`Warehouse::verify_anchor`], [`Warehouse::declared_key`]); a question never runs on it.
+//! for each question with the asker's own verified token ([`TokenSessions`]) and closes it when the
+//! question ends. The token is the session's login ([`OracleWarehouse::connect`]), so the database
+//! authenticates the asker and runs the statement as the user it maps that token to; or it is the
+//! end-user security context of a session logged in as the declared user
+//! ([`OracleWarehouse::attaching`]), so the database's data grants decide what the asker reads. The
+//! boot connection under the declared user stays, for the boot path's own probes only
+//! ([`Warehouse::verify_anchor`], [`Warehouse::declared_key`]); a question never runs on it, and it
+//! carries no asker's context.
 //!
 //! **Only the first posture is supported for now.** No run has shown a database honouring the
 //! token: `crates/sutura-exec-oracle/tests/dial.rs` records it at a fake listener, and no venue
@@ -55,15 +59,15 @@
 //! - **The session lifecycle, and the bound on sessions.** A question at an impersonating source
 //!   opens its session under that lock, runs on it, and closes it before the lock is released, so a
 //!   source holds at most one asker's session at a time beside its boot connection, and no session
-//!   outlives the question or serves a second asker. The dial bound covers each session's TCP
-//!   connect; the handshake and the close after it are not bounded, so a database that stops
-//!   answering there holds the source.
-//! - **The token is copied once, into the driver's configuration**, as an ordinary `String` the
-//!   driver keeps masked; nothing here zeroes that copy.
+//!   outlives the question or serves a second asker. So every question pays a login. The dial bound
+//!   covers each session's TCP connect; the handshake and the close after it are not bounded, so a
+//!   database that stops answering there holds the source.
+//! - **The token is copied into plain `String`s**: once into the driver's configuration for a login,
+//!   twice into an end-user context (the `end_user` module's limits). Nothing here zeroes a copy.
 
 use arrow_schema::SchemaRef;
 use parking_lot::Mutex;
-use sutura_domain::identity::{Presented, PresentedDisagreesWithPosture, Secret};
+use sutura_domain::identity::{Presented, PresentedDisagreesWithPosture};
 use sutura_domain::plan::{Executable, LegPlan};
 use sutura_domain::warehouse::arrow::of_row_set;
 use sutura_domain::warehouse::cardinality::{CountsNotRead, DeclaredKey, KeyUniqueness};
@@ -73,18 +77,25 @@ use sutura_domain::warehouse::{AnchorRows, MalformedRowSet, ParamValue, ResultBa
 use sutura_sql::generate::{generate, generate_key_probe, generate_leg, generate_stacked};
 use sutura_sql::{Dialect, GenerateError, GeneratedQuery};
 
+use crate::driver_error::{connect_err, execute_err_mapped};
 #[cfg(feature = "fixtures")]
 use crate::fixture::FixtureError;
 use crate::parameters::OracleParam;
+use crate::session::{Session, session_for};
 
 mod batches;
 mod classify;
 mod datetime;
+mod driver_error;
+mod end_user;
 mod parameters;
 mod raw;
+mod session;
 /// A lookup leg read in partitions, each at one snapshot - `github.com/telekom/sutura#828`.
 mod split;
 
+pub use driver_error::DriverError;
+pub use session::TokenSessions;
 pub use split::{InvalidDescriptor, MOST_PARTITION_ROWS, PartitionDescriptor, Planned, SplitLeg};
 
 /// The fixture tier's credential - a value that cannot exist unconfigured.
@@ -202,6 +213,23 @@ pub enum OracleError {
          wiring defect between the credential broker and the source declaration"
     )]
     Undeliverable { at: String, presented: &'static str },
+    /// A source that runs each question under an end-user security context was declared over a
+    /// channel that is not verified TLS. Refused before the dial, so the declared user's password is
+    /// not sent.
+    #[error("an end-user security context is sent only over verified TLS")]
+    EndUserContextNeedsTls,
+    /// The database does not offer end-user security contexts - asked at boot, before any question.
+    #[error("the database does not offer end-user security contexts")]
+    EndUserContextUnsupported {
+        #[source]
+        cause: DriverError,
+    },
+    /// The driver did not build or attach the asker's end-user security context.
+    #[error("the asker's token could not be attached as an end-user security context")]
+    EndUserContext {
+        #[source]
+        cause: DriverError,
+    },
     #[error("the credential broker presented a leg that disagrees with how this source is declared")]
     PresentedDisagreesWithPosture {
         #[source]
@@ -342,56 +370,6 @@ impl core::fmt::Debug for OracleWarehouse {
 use sutura_oracle_connect::ezconnect;
 pub use sutura_oracle_connect::{Channel, DIAL_DEADLINE, Dial, oracle_trace};
 
-/// The declared dial with no user or password: where each question's own session is opened, with
-/// the asker's own token, at an `impersonation-at-source` source.
-///
-/// The driver refuses a token over anything but TLS, so a [`Channel::Plaintext`] dial opens no
-/// session; the settings parse refuses that declaration before a dial exists.
-#[derive(Clone)]
-pub struct TokenSessions(oracledb::Config);
-
-impl core::fmt::Debug for TokenSessions {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("TokenSessions").finish_non_exhaustive()
-    }
-}
-
-/// Which session a question runs on.
-#[derive(Debug, Clone, Copy)]
-enum Session<'leg> {
-    /// The boot connection, under the declared user.
-    Boot,
-    /// A session of its own, opened with the asker's token.
-    Caller {
-        sessions: &'leg TokenSessions,
-        token: &'leg Secret,
-    },
-}
-
-/// Which session `presented` is answered on: the boot connection for a shared leg, or a session
-/// of its own for the asker's own token - and only where the source opens one.
-///
-/// Whether the leg agrees with the source's declared posture is the next question, and
-/// [`Presented::agrees_with`]'s: a shared leg at an impersonating source passes here and is refused
-/// there.
-fn session_for<'leg>(
-    at: &sutura_domain::model::SourceName,
-    per_caller: Option<&'leg TokenSessions>,
-    presented: &'leg Presented,
-) -> Result<Session<'leg>, OracleError> {
-    match (presented, per_caller) {
-        (&Presented::SharedServiceUser { .. }, _) => Ok(Session::Boot),
-        (Presented::SubjectToken { material }, Some(sessions)) => Ok(Session::Caller {
-            sessions,
-            token: material,
-        }),
-        _ => Err(OracleError::Undeliverable {
-            at: String::from(at.as_str()),
-            presented: presented.as_str(),
-        }),
-    }
-}
-
 impl OracleWarehouse {
     /// Declares the catalog's representation; the driver always fetches NUMBER without a float conversion.
     #[must_use]
@@ -414,13 +392,14 @@ impl OracleWarehouse {
         password: &str,
         result_budget: sutura_domain::warehouse::ResultBudget,
     ) -> Result<Self, OracleError> {
-        let dialled = TokenSessions::new(dial)?;
-        let config = dialled.0.clone().set_credentials(user, password);
-        #[expect(clippy::disallowed_methods, reason = "`TokenSessions::new` asked the packet-trace refusal")]
+        let dialled = datetime::dialled(dial)?;
+        let config = dialled.clone().set_credentials(user, password);
+        #[expect(clippy::disallowed_methods, reason = "`dialled` asked the packet-trace refusal")]
         let connection = oracledb::connect(config.clone()).map_err(connect_err)?;
         datetime::pin_utc(&connection, None)?;
         let raw_config = matches!(posture, sutura_domain::source::SourcePosture::SharedServiceUser { .. }).then_some(config);
-        let per_caller = matches!(posture, sutura_domain::source::SourcePosture::ImpersonationAtSource).then_some(dialled);
+        let per_caller = matches!(posture, sutura_domain::source::SourcePosture::ImpersonationAtSource)
+            .then_some(TokenSessions::logging_in(dialled));
         Ok(Self {
             unbounded_number: None,
             routing: Routing {
@@ -431,6 +410,50 @@ impl OracleWarehouse {
             result_budget,
             connection,
             raw_config,
+            execution_lock: Mutex::new(()),
+            flashback: false,
+        })
+    }
+
+    /// Opens the boot connection under the declared user, for a source that runs each question under
+    /// the asker's end-user security context.
+    ///
+    /// Each question opens a session of its own as the same user, carrying the asker's token as its
+    /// end-user security context.
+    ///
+    /// A `dial` that is not verified TLS is refused before it is dialled, and a database that does not offer
+    /// end-user security contexts is refused here, before any question.
+    ///
+    /// # Errors
+    ///
+    /// [`OracleError::EndUserContextNeedsTls`], [`OracleError::EndUserContextUnsupported`], and every
+    /// error [`Self::connect`] answers.
+    pub fn attaching(
+        source: sutura_domain::model::SourceName,
+        dial: Dial<'_>,
+        user: &str,
+        password: &str,
+        result_budget: sutura_domain::warehouse::ResultBudget,
+    ) -> Result<Self, OracleError> {
+        if !matches!(dial.channel(), Channel::Verified { .. }) {
+            return Err(OracleError::EndUserContextNeedsTls);
+        }
+        let declared = datetime::dialled(dial)?.set_credentials(user, password);
+        #[expect(clippy::disallowed_methods, reason = "`dialled` asked the packet-trace refusal")]
+        let connection = oracledb::connect(declared.clone()).map_err(connect_err)?;
+        end_user::offered(&connection)?;
+        datetime::pin_utc(&connection, None)?;
+        let sessions = TokenSessions::attaching(end_user::ContextSessions::new(declared));
+        Ok(Self {
+            unbounded_number: None,
+            routing: Routing {
+                source,
+                posture: sutura_domain::source::SourcePosture::ImpersonationAtSource,
+                per_caller: Some(sessions),
+            },
+            result_budget,
+            connection,
+            raw_config: None,
             execution_lock: Mutex::new(()),
             flashback: false,
         })
@@ -585,7 +608,8 @@ impl OracleWarehouse {
     /// One round trip on `session`: set the connection's call timeout to what `deadline` has left
     /// (never forwarding an expired one - see [`refuse_if_spent`]) before the statement and before
     /// each further round trip, run the statement, and read its batches through [`batches`]. An
-    /// asker's session is opened first and closed on return, both under the lock.
+    /// asker's session is opened first and closed on return, both under the lock. Scope and `Drop` close
+    /// it; no test checks that.
     fn run_with_deadline(
         &self,
         session: Session<'_>,
@@ -649,89 +673,6 @@ impl OracleWarehouse {
             most_rows: None,
         };
         batches::query(&self.connection, sql, &refs, stop, || Ok(()))
-    }
-}
-
-/// The driver's typed error, wrapped for this adapter's classification methods.
-///
-/// The driver implements [`std::error::Error`]; this wrapper currently exposes no nested source.
-#[derive(Debug)]
-pub struct DriverError(oracledb::Error);
-
-impl From<oracledb::Error> for DriverError {
-    fn from(cause: oracledb::Error) -> Self {
-        Self(cause)
-    }
-}
-
-impl core::fmt::Display for DriverError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for DriverError {}
-
-impl DriverError {
-    /// Whether the server refused with Oracle error number `code` (`1476` for `ORA-01476`, say).
-    ///
-    /// The driver's `DbError` carries the number the server sent as its own field, so this is a
-    /// typed comparison rather than a substring match on the message. Limit: it is the TOP error
-    /// of a stack - an `ORA-01476` the server nests under another code no longer matches, where
-    /// the old substring match did. Not measured against a server.
-    fn has_ora_code(&self, code: usize) -> bool {
-        self.ora_code() == Some(code)
-    }
-
-    /// The Oracle error number the server refused with, where it refused - the TOP error of a
-    /// stack, as [`Self::has_ora_code`] reads it.
-    fn ora_code(&self) -> Option<usize> {
-        match *self.0.kind() {
-            oracledb::ErrorKind::DbError(ref db_error) => Some(db_error.code()),
-            _ => None,
-        }
-    }
-
-    /// Whether this is the driver's own `CallTimeoutExceeded` - a socket read or write idle timeout firing,
-    /// which the module header's caveat distinguishes from a total budget.
-    fn is_call_timeout(&self) -> bool {
-        matches!(self.0.kind(), oracledb::ErrorKind::CallTimeoutExceeded)
-    }
-}
-
-/// The error from opening the connection, with a refused redirect as its own variant.
-fn connect_err(cause: oracledb::Error) -> OracleError {
-    let cause = DriverError::from(cause);
-    if matches!(cause.0.kind(), oracledb::ErrorKind::RedirectNotAllowed) {
-        OracleError::RedirectRefused { cause }
-    } else {
-        OracleError::Connect { cause }
-    }
-}
-
-/// The error from the RUN of a statement, with the one server refusal this adapter refuses to
-/// re-render as a generic `Execute`: `ORA-01476: divisor is equal to zero`, the same split the
-/// Postgres adapter's `DivisionByZero` draws for `22012`.
-///
-/// The generated ratio divides a `BINARY_DOUBLE`, whose documented IEEE behaviour is infinity or
-/// NaN for a zero denominator rather than this error, so `zero_denominator: fails` is held by the
-/// domain reader refusing the non-finite value (`UnreadableCell::NotFinite`), not by this mapping.
-///
-/// **Not measured against a live Oracle** - the module header's own limit; `1476` is Oracle's
-/// documented error number for this condition, and the infinity/NaN behaviour is documented, not
-/// observed.
-pub(crate) fn execute_err_mapped(cause: oracledb::Error) -> OracleError {
-    if let oracledb::ErrorKind::UnsupportedDbType(db_type) = *cause.kind() {
-        return OracleError::UnsupportedType {
-            column: String::from("<not named by the driver>"),
-            oracle_type: db_type.name(),
-        };
-    }
-    let cause = DriverError::from(cause);
-    if cause.has_ora_code(1476) {
-        OracleError::DivisionByZero { cause }
-    } else {
-        OracleError::Execute { cause }
     }
 }
 
@@ -869,6 +810,8 @@ mod tests {
 
     use super::{Channel, Dial, OracleError, OracleWarehouse, Session, TokenSessions, ezconnect, refuse_if_spent, session_for};
 
+    mod end_user;
+    mod keycloak;
     mod routing;
 
     /// **An IPv6 loopback literal is dialled, not looked up.** `sutura-config` accepts `::1` as a

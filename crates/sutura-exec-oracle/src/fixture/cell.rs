@@ -10,7 +10,8 @@
 //! is otherwise harmless. Nothing here drops a user a live session holds.
 
 use super::{FixtureCredential, FixtureError, SERVICE_NAME};
-use crate::{Dial, DriverError, TokenSessions, connect_err};
+use crate::datetime::dialled;
+use crate::{Dial, DriverError, connect_err};
 
 #[cfg(test)]
 mod tests;
@@ -76,9 +77,9 @@ pub(super) fn provision(
     )]
     let password = tier.password.expose_secret();
     let create = create_user(cell, password)?;
-    let dialled = TokenSessions::new(Dial::new(host, port, SERVICE_NAME, tier.channel())).map_err(FixtureError::Admin)?;
-    #[expect(clippy::disallowed_methods, reason = "`TokenSessions::new` asked the packet-trace refusal")]
-    let admin = oracledb::connect(dialled.0.set_credentials(ADMINISTRATOR, password))
+    let dialled = dialled(Dial::new(host, port, SERVICE_NAME, tier.channel())).map_err(FixtureError::Admin)?;
+    #[expect(clippy::disallowed_methods, reason = "`dialled` asked the packet-trace refusal")]
+    let admin = oracledb::connect(dialled.set_credentials(ADMINISTRATOR, password))
         .map_err(|cause| FixtureError::Admin(connect_err(cause)))?;
     let refused = |action: &str, cause: DriverError| FixtureError::Statement {
         subject: format!("{action} user {cell}"),

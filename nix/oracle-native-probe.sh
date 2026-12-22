@@ -2,7 +2,7 @@
 # This probe prints public negotiation parameters only, before any authentication exchange.
 set -euo pipefail
 
-image=docker.io/gvenzl/oracle-free:23.26.3-faststart@sha256:33322969a450d72c507b08d7f690d9e1d9b60aebaebc35a75b7c0b8ab4baac77
+image=docker.io/gvenzl/oracle-free:23.26.4-faststart@sha256:fbcb151fb81c13e6182ccaaa86443da3a623c0998a70c45ca043a75817cd18ef
 name="sutura-oracle-native-${GITHUB_RUN_ID:-$$}"
 out="$PWD/target/oracle-native-probe"
 mkdir -p "$out"

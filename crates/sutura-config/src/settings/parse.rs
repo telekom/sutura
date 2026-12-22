@@ -209,6 +209,10 @@ pub(super) fn parse_sources(
                 .acknowledge_inbound_token_at_pool(written, value)
                 .map_err(|cause| SettingsError::Sources { cause })?;
         }
+        if let Some(value) = source.caller_session.as_deref() {
+            crate::sources::caller_session::declare(&mut registry, written, value)
+                .map_err(|cause| SettingsError::Sources { cause })?;
+        }
         if let Some(value) = source.hash_buckets_acknowledged_because.as_deref() {
             registry
                 .acknowledge_hash_buckets(written, value)

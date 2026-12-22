@@ -2416,3 +2416,74 @@ re-measured here, and none was tried on a live server. No Postgres source in thi
   `VENDOR.md` entry that states its MPL-2.0 static-link obligation. It also proposed `.with_audience(...)` to
   Percona's verifier so that a package could replace the build. That upstream pull request,
   `percona/pg_oidc_validator#50`, closed unmerged on 2026-11-18. No validator is vendored or built in this tree.
+
+## Ninth amendment, 2026-12-21: an Oracle source may run each question under the caller's end-user security context
+
+Three statements of the seventh amendment are false on this tree: the end-user security context
+"is **not built**", "no file under `crates/` names `EndUserSecurityContext`", and "no decision to
+build it is made here". The seventh stays as written.
+
+**The decision.** An `impersonation-at-source` `oracle` source writes
+`caller_session: end-user-context` to run each question under the caller's end-user security
+context instead of a login with the caller's token (`caller_session: own-login`, the default).
+`crates/sutura-config/src/sources/caller_session.rs` refuses the key at load on a source that is not
+`impersonation-at-source` and on every other kind; the kind's own parse refuses every channel but
+`verified` for an impersonating source. `crates/sutura-cli/src/oracle.rs` opens such a source with
+`OracleWarehouse::attaching`.
+
+**The shape.** The broker is unchanged and presents `Presented::SubjectToken`, the token the
+declared `delegation` returns. Each question opens a session of its own, logged in as the declared
+`user`, attaches that token as both the end-user token and the database-access token, runs, and
+closes the session (`crates/sutura-exec-oracle/src/end_user.rs`). Scope and `Drop` close it; no test
+checks that, because the fake listener closes every session itself. No session carries two callers,
+so a context that is not cleared cannot reach a second caller; the boot connection carries none.
+`attaching` refuses a dial that is not verified TLS before it dials, and a database that does not
+offer end-user security contexts at boot. The cost is one login per question, the token login's cost.
+
+**What Oracle's Deep Data Security guide says the client sends, and what the database needs.** The
+payload holds a database-access token, an end-user token, and optional data roles and attributes.
+The guide's "Changes in This Release" page lists the omittable end-user token as new in 23.26.4.
+The database-access token is an on-behalf-of or client-credentials
+token. The database checks the signature and expiry of both tokens and the `aud` claim of the
+database-access token. The payload is the same for every identity provider; the database settings
+and the claim that names the user differ:
+
+| Identity provider                               | `IDENTITY_PROVIDER_TYPE` | Database settings                                                                                                                        | User name claim  |
+| ----------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Microsoft Entra ID                              | `AZURE_AD`               | `IDENTITY_PROVIDER_CONFIG`: `application_id_uri`, `tenant_id`, `app_id`                                                                  | `upn`            |
+| OCI IAM                                         | `OCI_IAM`                | `IDENTITY_PROVIDER_OAUTH_CONFIG`: `app_id`, `domain_url`, and the credential `OCI_IAM_DOMAIN_DB_CRED$`                                   | `sub`            |
+| Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG`: `issuer`, `jwks_uri`, `audience`, `username_claim`, `application_id_claim`, `roles_claim`, `unique_id_claim` | `username_claim` |
+
+The guide's "Changes in This Release" page lists the `OAUTH2` type, Keycloak the initial supported
+provider, as new in Oracle AI Database 23.26.4. In run 51036029746 (job
+`qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`) the `oracle-tier` image
+`gvenzl/oracle-free:23.26.4-faststart` accepted `ALTER SYSTEM SET identity_provider_type = OAUTH2`.
+That shows only that the parameter takes the value. The `multi-node-oracle` image is 23.26.3. On it
+the job `multi-node-oracle` of `github.com/telekom/sutura/actions/runs/50904759928` printed
+`ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai
+Reference page for `IDENTITY_PROVIDER_TYPE` still lists only `AZURE_AD`, `OCI_IAM` and `NONE`, so
+Oracle's own pages disagree. The cell `a_keycloak_subjects_token_is_not_refused_as_an_end_user_context`
+is declared and does not run. sutura has no key that
+names the issuer, so it cannot refuse an issuer at load: a token from an issuer the database does
+not trust is the database's refusal.
+
+**The roles question this record left open.** sutura sends no data roles and no attributes. The
+guide says the database reads the end user's IAM roles from the role claims of the end-user token
+(`roles` for Entra ID, a configured group claim for OCI IAM, `roles_claim` for `OAUTH2`) and
+matches them to data roles by `MAPPED TO`; the data roles an application requests are enabled only
+if they are granted to its application identity, and a request for an ungranted role is ignored.
+This is what the guide says. No cell here has asked a server.
+
+**What the guide does not say.** It does not say whether one token may fill both fields of a
+two-token payload, which is what sutura sends. The same 23.26.4 entry documents a one-token payload:
+omit the end-user token and send only the database-access token. sutura does not send that payload. It states no error numbers for a refused token. It
+does not say that the database checks the `iss` claim for Entra ID or OCI IAM.
+
+**The limit.** A fake listener shows what the driver sends (`crates/sutura-exec-oracle/src/tests/end_user.rs`).
+The `oracle-tier` job configures no identity provider, so no venue shows a database trusting a token
+or applying a data grant to an attached context, for any of the three. An earlier draft of this
+change carried a live cell that expected `ORA-52600` from a database with no identity provider; the
+venue saw the connection close after about 30 seconds instead (job `oracle-tier` of
+`github.com/telekom/sutura/actions/runs/40092861379`: `connection has been closed`, no Oracle error number), and the
+cell is removed. The
+`AGENTS.md` leg-2 sentence is unchanged.

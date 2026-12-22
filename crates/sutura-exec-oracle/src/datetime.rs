@@ -3,7 +3,6 @@
 use sutura_domain::calendar::Date;
 
 use crate::{Dial, OracleError, connect_err};
-use sutura_domain::identity::Secret;
 use sutura_domain::warehouse::deadline::Deadline;
 use sutura_oracle_connect::{DialError, PrepareError};
 
@@ -67,45 +66,14 @@ pub(crate) fn utc_text(micros: i64) -> Result<String, OracleError> {
     })
 }
 
-impl crate::TokenSessions {
-    /// The driver's configuration for `dial`: its address, its channel and anchors, the dial bound, and a refused redirect.
-    ///
-    /// # Errors
-    ///
-    /// [`OracleError::PacketTraceOn`] while the driver's packet trace is switched on,
-    /// [`OracleError::TrustAnchors`] for anchors that are not usable certificates, and
-    /// [`OracleError::Connect`] for an address the driver cannot parse.
-    pub fn new(dial: Dial<'_>) -> Result<Self, OracleError> {
-        dial.config().map(Self).map_err(|refused| match refused {
-            DialError::PacketTraceOn(on) => OracleError::PacketTraceOn(on),
-            DialError::Prepare(PrepareError::TrustAnchors(cause)) => OracleError::TrustAnchors { cause: cause.into() },
-            DialError::Prepare(PrepareError::Address(cause)) => connect_err(cause),
-        })
-    }
-
-    /// Opens one session that authenticates with `token`. Dropping it closes the session.
-    ///
-    /// # Errors
-    ///
-    /// [`OracleError::RedirectRefused`] for a listener that redirects, and [`OracleError::Connect`]
-    /// for every other refused dial or login. Neither carries the token.
-    pub fn open(&self, token: &Secret) -> Result<oracledb::Connection, OracleError> {
-        self.open_before(token, None)
-    }
-
-    pub(crate) fn open_before(&self, token: &Secret, deadline: Option<Deadline>) -> Result<oracledb::Connection, OracleError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the asker's token is what this session authenticates with, so it is handed to the \
-                      driver once, here; nothing on this path logs or formats it"
-        )]
-        let token = token.expose_secret();
-        #[expect(clippy::disallowed_methods, reason = "`TokenSessions::new` asked the packet-trace refusal")]
-        let session = oracledb::connect(self.0.clone().set_token(token));
-        let session = session.map_err(connect_err)?;
-        pin_utc(&session, deadline)?;
-        Ok(session)
-    }
+/// The driver's configuration for `dial`: its address, its channel and anchors, the dial bound, and
+/// a refused redirect - the errors [`crate::TokenSessions::new`] states.
+pub(crate) fn dialled(dial: Dial<'_>) -> Result<oracledb::Config, OracleError> {
+    dial.config().map_err(|refused| match refused {
+        DialError::PacketTraceOn(on) => OracleError::PacketTraceOn(on),
+        DialError::Prepare(PrepareError::TrustAnchors(cause)) => OracleError::TrustAnchors { cause: cause.into() },
+        DialError::Prepare(PrepareError::Address(cause)) => connect_err(cause),
+    })
 }
 
 /// Every execution dial overrides the driver's host or `ORA_SDTZ` default and confirms UTC before use.
