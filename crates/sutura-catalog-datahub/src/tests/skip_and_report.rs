@@ -9,6 +9,8 @@ mod absorb_decisions;
 #[cfg(test)]
 mod assembly_collisions;
 #[cfg(test)]
+mod dimension_labels;
+#[cfg(test)]
 mod hidden_name_tests;
 #[cfg(test)]
 mod line_endings;

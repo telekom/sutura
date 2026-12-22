@@ -190,6 +190,9 @@ mod definitions;
 mod degrade;
 
 #[cfg(test)]
+mod dimension_labels;
+
+#[cfg(test)]
 mod folded_metric_group;
 
 #[cfg(test)]
