@@ -16,15 +16,16 @@ use crate::document::MetricAspect;
 )]
 impl HttpAspectReader {
     /// Reads the structured property named `property` on each metric entity as that metric's answer
-    /// label. `None` (the default) reads no label.
+    /// label. The property's urn must be the name, with or without the `urn:li:structuredProperty:`
+    /// prefix. `None` (the default) reads no label.
     #[must_use]
     pub fn with_answer_label_property(mut self, property: Option<StructuredPropertyName>) -> Self {
         self.answer_label_property = property;
         self
     }
 
-    /// **Measured against a live instance** - see the module header; this maps exactly the envelope
-    /// `tests/provisioned.rs`'s `harvest` compared byte-for-byte against the recorded fixture.
+    /// The envelope is the one the module header of `http.rs` says was measured against a live
+    /// instance. The answer label property was not.
     pub(super) fn read_metrics(
         &self,
         budget: Budget,

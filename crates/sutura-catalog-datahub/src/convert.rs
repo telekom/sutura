@@ -826,7 +826,12 @@ impl<R: AspectReader> DataHubCatalog<R> {
         let identity = match metric.answer_label().map(AnswerLabel::parse).transpose() {
             Ok(Some(label)) => MetricIdentity::from(name).answered_as(label),
             Ok(None) => MetricIdentity::from(name),
-            Err(cause) if strict => return Err(DataHubError::AnswerLabel { metric: subject, cause }),
+            Err(cause) if strict => {
+                return Err(DataHubError::AnswerLabel {
+                    metric: name.as_str().to_owned(),
+                    cause,
+                });
+            }
             Err(_cause) => {
                 skips.push(Skip::metric(
                     subject,

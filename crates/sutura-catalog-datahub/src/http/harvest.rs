@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use sutura_domain::catalog::StructuredPropertyName;
 
-use super::HttpReaderError;
+use super::{HttpReaderError, structured_properties};
 use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, RelationshipAspect};
 use crate::{ElementPath, Platform, RawUrn, Skip, SkipReason, SkippedEntity};
 
@@ -741,20 +741,16 @@ pub(super) fn harvest_relationship(
     Ok(Some(aspect.with_urns(from_urn, to_urn)))
 }
 
-/// The first value of the structured property on `entity` whose urn ends with `property`.
-fn first_value<'a>(entity: &'a Value, property: &str) -> Option<&'a Value> {
+/// The first value of the first structured property on `entity` whose urn `matches`. The order is
+/// the order `DataHub` serves the properties in.
+fn first_value(entity: &Value, matches: impl Fn(&str) -> bool) -> Option<&Value> {
     entity
         .get("structuredProperties")
         .and_then(|aspect| aspect.get("value"))
         .and_then(|value| value.get("properties"))
         .and_then(Value::as_array)?
         .iter()
-        .find(|candidate| {
-            candidate
-                .get("propertyUrn")
-                .and_then(Value::as_str)
-                .is_some_and(|urn| urn.ends_with(property))
-        })?
+        .find(|candidate| candidate.get("propertyUrn").and_then(Value::as_str).is_some_and(&matches))?
         .get("values")
         .and_then(Value::as_array)?
         .first()
@@ -771,9 +767,11 @@ fn first_value<'a>(entity: &'a Value, property: &str) -> Option<&'a Value> {
 /// no smaller unit a metric degrades to - and records one [`Skip`]. `strict: true` still refuses on
 /// the first such defect, exactly as before.
 ///
-/// `answer_label` names a second structured property, matched the same way. Its first value is read
-/// as text and left unparsed, for [`crate::DataHubCatalog`] to parse. A first value that is not text
-/// drops the metric like a missing `metricInfo`.
+/// `answer_label` names a second structured property, matched exactly: its urn is the name, with or
+/// without the `urn:li:structuredProperty:` prefix. Its first value is read as text and left
+/// unparsed, for [`crate::DataHubCatalog`] to parse. A first value that is not text drops the metric
+/// like a missing `metricInfo`. A metric with no `sutura` property is never converted, so its label
+/// is not read.
 pub(super) fn harvest_metric(
     entity: &Value,
     property: &str,
@@ -863,10 +861,13 @@ pub(super) fn harvest_metric(
             }
         );
     };
-    let sutura_scalar = first_value(entity, property)
+    let sutura_scalar = first_value(entity, |urn| urn.ends_with(property))
         .and_then(|first| first.get("string"))
         .and_then(Value::as_str);
-    let label_value = answer_label.and_then(|name| first_value(entity, name.as_str()));
+    // A metric with no content is never converted, so its label is not read.
+    let label_value = answer_label
+        .filter(|_| sutura_scalar.is_some())
+        .and_then(|name| first_value(entity, |urn| structured_properties::key(urn) == name.as_str()));
     let label = label_value.and_then(|first| first.get("string")).and_then(Value::as_str);
     if label_value.is_some() && label.is_none() {
         skip_or_refuse!(

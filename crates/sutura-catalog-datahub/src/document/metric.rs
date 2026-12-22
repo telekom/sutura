@@ -118,13 +118,6 @@ impl MetricAspect {
         }
     }
 
-    /// The same metric, carrying `label` as the text of its answer label.
-    #[must_use]
-    pub fn with_answer_label(mut self, label: String) -> Self {
-        self.answer_label = Some(label);
-        self
-    }
-
     /// A certified metric aspect: the expression string beside a deployment-defined content.
     ///
     /// The two are both carried because `docs/adr/0016`'s *reconcile, never assume* rule still
