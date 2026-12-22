@@ -119,23 +119,41 @@ give one dimension name different labels are both dropped, and under `strict: tr
 load. A disagreement between metrics of two combined catalogs refuses startup
 (`CompositionError::Definitions`), and on a refresh the bundle already served is kept.
 
-**Names and labels that collide.** The load checks the whole set of metrics at the end, so some
-refusals name a metric only there: a dimension whose answer label (its name when it declares none)
-folds to `period`, spells its own metric's name, or spells a table the metric's declaration names; two
-metrics that give one dimension name different labels (both are dropped); a metric named like a
-table the metric's declaration names (its model, a ratio term's model, or a model a dimension's
-relationship reaches), metric names that differ only in ASCII case, and two metrics with one name. By default each such metric is dropped and counted
-as `inconsistent_metric`, the element naming the dimension or label where the refusal names one (for
-a label disagreement the element is `metric`), and the rest loads. A load is checked at most 32 times, once more for each such refusal; a refusal
-over a shared or folded name drops all of them at once. A load whose 32nd check is still refused
-for such a collision is refused. `strict: true` refuses the load on the first of them, naming it.
-A collision found first drops the metric and a defect checked after it is not named; one checked
-before it still refuses the load. A metric that is dropped for its model is counted under that
-reason, not this one. Every other consistency refusal still refuses the load in both modes: a
-metric naming a column or relationship the catalog does not declare, a metric with no grain, and
-any refusal that names a relationship. So does a metric naming a model the catalog does not
-declare, except on a `platform_scope` catalog in the default mode, where it is dropped as
-`metric_out_of_scope_model`.
+**Metrics the consistency check refuses.** The load checks every metric against the models and
+relationships at the end, so some refusals name a metric only there. By default that metric is
+dropped and counted as `inconsistent_metric`, and the rest loads. The element names the column,
+dimension or label the refusal names, or `metric` where it names only the metric. These drop the
+metric:
+
+- a measure, required-filter or time column its model does not declare, and a metric with no grain;
+- a dimension column its model does not declare, a dimension reached through a relationship the
+  catalog does not have (never declared, dropped as unusable, or dropped with its model), a
+  dimension reached through a relationship that does not start at the metric's model, a join along a one-to-many relationship,
+  and a chain of relationships that does not join up;
+- an empty value allowlist, and more than 64 values on one dimension;
+- a cross-model ratio that declares an anchor or has an average, minimum, maximum or distinct-count
+  term;
+- a dimension whose answer label (its name when it declares none) folds to `period`, spells its own
+  metric's name, or spells a table the metric's declaration names (its model, a ratio term's model,
+  or a model a dimension's relationship reaches); a metric named like such a table; two metrics that
+  give one dimension name different labels (both are dropped, and the element is `metric`); metric
+  names that differ only in ASCII case; and two metrics with one name.
+
+A load is checked at most 32 times, once more for each metric it drops; a refusal over a shared or
+folded name drops all of them at once. A load whose 32nd check is still refused is refused.
+`strict: true` refuses the load on the first of them, naming it. The first refusal a metric meets
+decides: one that drops the metric means a defect checked after it is not named, and one that still
+refuses the load refuses it. A metric that is dropped for its model is counted under that reason,
+not this one.
+
+In the default mode the report records `inconsistent_metric` and the element, not which cause
+refused the metric. `strict: true` names the first cause.
+
+These still refuse the load in both modes: a metric naming a model the catalog does not declare
+(its own, or a ratio term's), any refusal raised for a model's or a relationship's own declaration,
+which names no metric, and the definitions byte bound. On a `platform_scope` catalog in the default
+mode a metric whose own model the catalog does not declare is dropped as `metric_out_of_scope_model`
+instead. A ratio term's model is not covered: an undeclared one still refuses the load.
 
 **Line endings in a description.** A model, column or metric description keeps its text when it
 uses `\r\n` or a lone `\r`: each becomes one `\n`. The stored text differs from the source in those

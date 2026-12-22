@@ -836,12 +836,13 @@ impl<R: AspectReader> DataHubCatalog<R> {
             metrics.push(converted);
         }
 
-        // What is still NOT chased: a relationship or metric that is itself fine but depends on
-        // ANOTHER entity this cascade dropped - a metric reaching a dimension only through a
-        // relationship that was cascade-skipped above, say. Only a direct reference to a dropped
-        // MODEL is caught here; a `DataHubError` from a deeper, indirect inconsistency still
-        // propagates even in non-strict mode - a stated limit, not a silent one. A collision between
-        // metric names or labels is not one of them: `settle::settle` leaves those metrics out.
+        // What is still NOT chased: a reference to a dropped model that is not a metric's own model
+        // or a relationship endpoint - a ratio term naming a dropped model, say, which still refuses
+        // as `UnknownTermModel`, because the cascade above checks only `converted.model()`. A
+        // `DataHubError` from such an indirect inconsistency still propagates even in non-strict
+        // mode - a stated limit, not a silent one. A defect in one metric's own declaration, or a
+        // collision between metric names or labels, is not one of them: `settle::settle` leaves
+        // those metrics out.
         let definitions = Definitions::assemble_bounded(models, relationships, metrics, self.definitions_bound)
             .map_err(|cause| DataHubError::Inconsistent { cause })?;
         // No knowledge: a snapshot has no knowledge aspect to read (see the crate header), so the

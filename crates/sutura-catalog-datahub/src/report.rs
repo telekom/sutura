@@ -48,10 +48,11 @@ pub enum SkipReason {
     InvalidRelationship,
     #[error("metric is not usable")]
     InvalidMetric,
-    /// The consistency check refused the catalog over this metric's name, label or one of its
-    /// dimensions, which a metric on its own cannot see. The element names the dimension or label
-    /// where the refusal names one, and `metric` where it names only the metric.
-    #[error("metric collides with another name or label in the catalog")]
+    /// The consistency check refused the catalog over this metric: its own declaration does not hold
+    /// together, or its name or label collides with another metric or a table. The element names the
+    /// column, dimension or label where the refusal names one, and `metric` where it names only the
+    /// metric.
+    #[error("metric is refused by the catalog's consistency check")]
     InconsistentMetric,
     #[error("dimension {dimension} is not usable")]
     InvalidDimension { dimension: DimensionName },

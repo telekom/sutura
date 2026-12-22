@@ -89,3 +89,37 @@ report entry or an early `Err`. That shared path is what keeps the two modes fro
 independently maintained error handling that could silently diverge over time; it is not a proof
 that they never will - a future change to one branch of `strict` without the other is still a
 review-time risk, not one this structure rules out mechanically.
+
+## Amendment, 2026-12-22: a metric that cannot be built is dropped
+
+The consistency check also refuses a metric over its own declaration: a measure, filter, time or
+dimension column its model does not declare, no grain, a dimension reached through a relationship
+that does not start at the metric's model, a join that may duplicate rows or a chain that does not
+join up, a dimension reached through a relationship the catalog does not have, an empty value
+allowlist or one of more than 64 values, and a cross-model ratio with an anchor or a term that has
+no value over no rows or cannot be re-aggregated. Those refused the whole load
+(`github.com/telekom/sutura#2311`).
+
+By default such a metric is now dropped and counted as `InconsistentMetric`, the element naming the
+column or dimension, or `metric` where the cause names neither (no grain, an anchor on a cross-model
+ratio, a ratio term's aggregate), and the rest loads. The report records the element, not which cause
+refused the metric. `strict: true` still refuses on the first of them, naming it. A name or
+label collision between metrics was already dropped this way; the loop in `settle.rs` now absorbs
+these causes as well.
+
+What still refuses the load: a metric naming a model the catalog does not declare (its own, or a
+ratio term's), as the decision above keeps, and every cause raised for a model or a relationship.
+`SharedCalendarNotReachable` refuses too, because one cause covers both a calendar model the catalog
+does not declare and a missing relationship.
+
+A dimension that names a relationship the catalog does not have is `UnknownRelationship`. The check
+raises it only for one metric's dimension, whether the relationship was never declared, the reader
+dropped it, or the load dropped it because its model was dropped or scoped out, so it drops that
+metric like the causes above. It was a refusal until this amendment.
+
+A DataHub document cannot declare a shared calendar, so no load reaches any of the four
+shared-calendar causes. Three of them drop the metric they name, and only a direct test of `absorb`
+covers them. `SharedCalendarNotReachable` stays a refusal.
+
+Each dropped metric spends one of the 32 assemblies, so a load with 32 such metrics is refused as
+`Reassembly`.
