@@ -95,9 +95,10 @@ review-time risk, not one this structure rules out mechanically.
 The consistency check also refuses a metric over its own declaration: a measure, filter, time or
 dimension column its model does not declare, no grain, a dimension reached through a relationship
 that does not start at the metric's model, a join that may duplicate rows or a chain that does not
-join up, an empty value allowlist or one of more than 64 values, and a cross-model ratio with an
-anchor or a term that has no value over no rows or cannot be re-aggregated. Those refused the whole
-load (`github.com/telekom/sutura#2311`).
+join up, a dimension reached through a relationship the catalog does not have, an empty value
+allowlist or one of more than 64 values, and a cross-model ratio with an anchor or a term that has
+no value over no rows or cannot be re-aggregated. Those refused the whole load
+(`github.com/telekom/sutura#2311`).
 
 By default such a metric is now dropped and counted as `InconsistentMetric`, the element naming the
 column or dimension, and the rest loads. `strict: true` still refuses on the first of them. A name or
@@ -105,11 +106,17 @@ label collision between metrics was already dropped this way; the loop in `settl
 these causes as well.
 
 What still refuses the load: a metric naming a model the catalog does not declare (its own, or a
-ratio term's), as the decision above keeps, and every cause raised for a model or a relationship. A dimension reached through a relationship the catalog does not declare also refuses,
-as a dangling reference of the same kind. `SharedCalendarNotReachable` refuses too, because one cause
-covers both a calendar model the catalog does not declare and a missing relationship. A DataHub
-document cannot declare a shared calendar, so no load reaches the three other shared-calendar
-causes; they drop the metric they name, and only a direct test of `absorb` covers them.
+ratio term's), as the decision above keeps, and every cause raised for a model or a relationship.
+`SharedCalendarNotReachable` refuses too, because one cause covers both a calendar model the catalog
+does not declare and a missing relationship.
+
+A dimension that names a relationship the catalog does not have is `UnknownRelationship`. The check
+raises it only for one metric's dimension, whether the relationship was never declared or the reader
+dropped it, so it drops that metric like the causes above. It was a refusal until this amendment.
+
+A DataHub document cannot declare a shared calendar, so no load reaches the three shared-calendar
+causes other than `SharedCalendarNotReachable`. They drop the metric they name, and only a direct
+test of `absorb` covers them.
 
 Each dropped metric spends one of the 32 assemblies, so a load with 32 such metrics is refused as
 `Reassembly`.

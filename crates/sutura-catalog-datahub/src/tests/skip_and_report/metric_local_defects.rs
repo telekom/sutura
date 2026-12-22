@@ -216,6 +216,64 @@ fn a_dimension_column_its_model_lacks_skips_the_metric() {
 }
 
 #[test]
+fn a_dimension_reached_through_an_undeclared_relationship_skips_the_metric() {
+    settles(
+        || on_customers_model(vec![dimension("by_segment", "segment", &["no_such_relationship"], None)]),
+        "by_segment",
+        |cause| matches!(cause, Cause::UnknownRelationship { metric, dimension, .. } if is_defective(metric) && dimension.as_str() == "by_segment"),
+    );
+}
+
+/// The relationship is declared, but many-to-many cannot be carried, so the reader drops it and the
+/// dimension names a relationship the catalog no longer has.
+#[test]
+fn a_dimension_reached_through_a_relationship_the_reader_dropped_skips_the_metric() {
+    let dropped = || {
+        let base = serving(Declared::sound());
+        let mut relationships = base.relationships().to_vec();
+        relationships.push(RelationshipAspect::new(
+            String::from("customer_to_orders_many"),
+            String::from(CUSTOMERS),
+            String::from("customer_id"),
+            String::from(ORDERS),
+            String::from("customer_id"),
+            Some(Cardinality::NN),
+        ));
+        let defective = on_customers_model(vec![dimension("by_status", "status", &["customer_to_orders_many"], None)]);
+        Snapshot::new(
+            base.datasets().to_vec(),
+            relationships,
+            vec![revenue_metric(), defective.aspect()],
+        )
+    };
+    let catalog = over(dropped());
+    let pinned = catalog
+        .load()
+        .expect("a dropped relationship and its metric do not refuse the load");
+    let served: Vec<&str> = pinned.definitions().metrics().keys().map(MetricName::as_str).collect();
+    assert_eq!(served, ["revenue"], "the defective metric is never served");
+    let report = catalog.last_report().expect("the skips are reported");
+    let counts = report.counts();
+    assert_eq!(counts.get("invalid_relationship"), Some(&1), "{counts:?}");
+    assert_eq!(counts.get("inconsistent_metric"), Some(&1), "{counts:?}");
+    let skip = report
+        .skips()
+        .iter()
+        .find(|skip| skip.label() == DEFECTIVE)
+        .expect("the metric is reported");
+    assert_eq!(skip.element().map(ElementPath::as_str), Some("by_status"));
+
+    let refused = over(dropped())
+        .with_strict(true)
+        .load()
+        .expect_err("strict mode refuses the load on the relationship it cannot carry");
+    assert!(
+        matches!(refused, DataHubError::CardinalityUnrepresentable { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_dimension_reached_through_a_relationship_from_another_model_skips_the_metric() {
     settles(
         || on_customers_model(vec![dimension("by_segment", "segment", &["orders_to_customer"], None)]),

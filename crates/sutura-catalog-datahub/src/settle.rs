@@ -94,18 +94,21 @@ impl Exclusions {
     /// `metric`.
     ///
     /// A variant raised for a model or a relationship is refused as before, and so are
-    /// `UnknownModel`, `UnknownTermModel` and `UnknownRelationship`: each names something the
-    /// catalog does not declare at all, which `docs/adr/20261202183857-datahub-graceful-load.md`
-    /// keeps a refusal. `SharedCalendarNotReachable` is raised for a calendar model the catalog does
-    /// not declare as well as for a missing relationship, so it stays a refusal. `DuplicateDimension`,
-    /// `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket` are raised only by `Metric::new`, which
-    /// `convert_metric` already skips on.
+    /// `UnknownModel` and `UnknownTermModel`: each names a model the catalog does not declare at all,
+    /// which `docs/adr/20261202183857-datahub-graceful-load.md` keeps a refusal.
+    /// `UnknownRelationship` is raised only for one metric's dimension (`consistency.rs`,
+    /// `check_dimension`), whether the relationship was never declared or the reader dropped it, so
+    /// it excludes the metric. `SharedCalendarNotReachable` is raised for a calendar model the
+    /// catalog does not declare as well as for a missing relationship, so it stays a refusal.
+    /// `DuplicateDimension`, `TwoDimensionsOneLabel` and `MetricShadowsTimeBucket` are raised only by
+    /// `Metric::new`, which `convert_metric` already skips on.
     pub(crate) fn absorb(&mut self, cause: &InconsistentDefinitions) -> bool {
         use InconsistentDefinitions as Cause;
         match cause {
             Cause::DimensionShadowsTimeBucket { metric, dimension }
             | Cause::DimensionShadowsMeasure { metric, dimension }
             | Cause::UnknownDimensionColumn { metric, dimension, .. }
+            | Cause::UnknownRelationship { metric, dimension, .. }
             | Cause::RelationshipNotFromMetricModel { metric, dimension, .. }
             | Cause::JoinWouldDuplicateRows { metric, dimension, .. }
             | Cause::ChainDoesNotJoinUp { metric, dimension, .. }
@@ -132,7 +135,6 @@ impl Exclusions {
             | Cause::DuplicateDimension { .. }
             | Cause::UnknownModel { .. }
             | Cause::UnknownTermModel { .. }
-            | Cause::UnknownRelationship { .. }
             | Cause::RelationshipFromUnknownModel { .. }
             | Cause::RelationshipToUnknownModel { .. }
             | Cause::RelationshipUnknownColumn { .. }

@@ -87,11 +87,6 @@ fn a_refusal_that_is_not_one_metrics_own_declaration_is_not_absorbed() {
             metric: metric(),
             model: model(),
         },
-        Cause::UnknownRelationship {
-            metric: metric(),
-            dimension: dimension(),
-            relationship: relationship(),
-        },
         Cause::RelationshipFromUnknownModel {
             relationship: relationship(),
             model: model(),
