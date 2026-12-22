@@ -40,7 +40,7 @@ echo 'ALTER SYSTEM REGISTER;' | sqlplus -s / as sysdba
 # Without the variable the answer is only printed: `multi-node-oracle` runs this script on a 23.26.3
 # image, which answers ORA-00096, and the 18c image of `nix/oracle-legacy-probe.sh` runs it too.
 # The parameter is set back to NONE at once.
-cell="the cell keycloak_end_user is not run: neither oracle-acceptance filter (nix/oracle-native.just, flake.nix) selects it, and no venue sets SUTURA_ORACLE_KEYCLOAK_TOKEN"
+cell="the cell a_keycloak_subjects_token_is_not_refused_as_an_end_user_context (crates/sutura-exec-oracle/src/tests/keycloak.rs) is not run: neither oracle-acceptance filter (nix/oracle-native.just, flake.nix) selects it, and no venue sets SUTURA_ORACLE_KEYCLOAK_TOKEN"
 answer=$(echo 'ALTER SYSTEM SET identity_provider_type = OAUTH2 SCOPE = MEMORY;' | sqlplus -s / as sysdba)
 case "$answer" in
   *'System altered'*)

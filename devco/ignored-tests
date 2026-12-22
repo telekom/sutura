@@ -54,6 +54,7 @@ crates/sutura-exec-bigquery/tests/declared_principal/split.rs::a_split_of_a_tabl
 crates/sutura-exec-bigquery/tests/declared_principal/split.rs::a_split_pool_leg_read_with_the_forwarded_token_answers_what_the_whole_read_answers
 crates/sutura-exec-bigquery/tests/declared_principal/split.rs::a_stream_read_with_a_token_google_did_not_issue_is_refused
 crates/sutura-exec-bigquery/tests/declared_principal/split.rs::whether_storage_read_serves_a_stream_to_a_principal_other_than_its_creator_is_recorded
+crates/sutura-exec-oracle/src/tests/keycloak.rs::a_keycloak_subjects_token_is_not_refused_as_an_end_user_context
 crates/sutura-exec-oracle/tests/acceptance.rs::a_quoted_identifier_names_the_object_the_dictionary_stores
 crates/sutura-exec-oracle/tests/flashback.rs::a_leg_is_read_whole_unless_it_is_a_lookup_leg_of_a_probed_source
 crates/sutura-exec-oracle/tests/flashback.rs::a_partition_at_a_snapshot_the_database_cannot_read_is_refused_as_gone
@@ -68,7 +69,6 @@ crates/sutura-exec-oracle/tests/flashback.rs::the_flashback_probe_refuses_grant_
 crates/sutura-exec-oracle/tests/flashback.rs::the_flashback_probe_refuses_the_privilege_through_any_role
 crates/sutura-exec-oracle/tests/importer.rs::a_loaded_fixture_has_the_declared_types_its_null_cells_and_every_row_back
 crates/sutura-exec-oracle/tests/importer.rs::a_load_stalled_past_the_dial_bound_still_completes
-crates/sutura-exec-oracle/tests/keycloak_end_user.rs::a_keycloak_subjects_token_is_not_refused_as_an_end_user_context
 crates/sutura-exec-oracle/tests/legacy_verifier.rs::an_account_with_only_an_11g_verifier_logs_in_only_with_the_opt_in
 crates/sutura-cli/tests/served/oracle_native.rs::a_server_failing_statement_over_native_encryption_logs_the_ora_code
 crates/sutura-cli/tests/served/oracle_native.rs::oracle_legacy_logins_reach_both_production_paths_only_with_the_opt_in

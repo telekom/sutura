@@ -321,9 +321,9 @@ connection that sutura opens at startup.
   `ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai Reference page
   for `IDENTITY_PROVIDER_TYPE` lists only `AZURE_AD`, `OCI_IAM` and `NONE`.
 - The Keycloak cell `a_keycloak_subjects_token_is_not_refused_as_an_end_user_context`
-  (`crates/sutura-exec-oracle/tests/keycloak_end_user.rs`) is declared and does not run. It is
+  (`crates/sutura-exec-oracle/src/tests/keycloak.rs`) is declared and does not run. It is
   `#[ignore]`d, and neither `oracle-acceptance` filter (`nix/oracle-native.just`, `flake.nix`)
-  selects it. It reads a Keycloak token from `SUTURA_ORACLE_KEYCLOAK_TOKEN`, and no venue mints one.
+  selects it: they select `acceptance::` and `oracle_provisioned::`, and the cell is in `tests::`. It reads a Keycloak token from `SUTURA_ORACLE_KEYCLOAK_TOKEN`, and no venue mints one.
   It loads no data, so a green run would show only that the database did not refuse the token. No
   cell shows a token of a foreign issuer refused. The remaining work is tracked in #2317.
 - No run verifies Keycloak, Microsoft Entra ID or OCI IAM login against Oracle. sutura has no

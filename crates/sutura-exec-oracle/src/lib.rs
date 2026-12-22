@@ -811,6 +811,7 @@ mod tests {
     use super::{Channel, Dial, OracleError, OracleWarehouse, Session, TokenSessions, ezconnect, refuse_if_spent, session_for};
 
     mod end_user;
+    mod keycloak;
     mod routing;
 
     /// **An IPv6 loopback literal is dialled, not looked up.** `sutura-config` accepts `::1` as a
