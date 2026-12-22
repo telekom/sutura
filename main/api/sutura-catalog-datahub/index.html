@@ -3555,7 +3555,7 @@ carried as a report entry instead of a propagated <code>Err</code> when strict m
 <li><code>InvalidPrimaryKey</code></li>
 <li><code>InvalidRelationship</code></li>
 <li><code>InvalidMetric</code></li>
-<li><code>InconsistentMetric</code> - The consistency check refused the catalog over this metric's name, label or one of its dimensions, which a metric on its own cannot see. The element names the dimension or label where the refusal names one, and <code>metric</code> where it names only the metric.</li>
+<li><code>InconsistentMetric</code> - The consistency check refused the catalog over this metric: its own declaration does not hold together, or its name or label collides with another metric or a table. The element names the column, dimension or label where the refusal names one, and <code>metric</code> where it names only the metric.</li>
 <li><code>InvalidDimension</code></li>
 <li><code>InvalidMetricDescription</code></li>
 <li><code>MalformedEntity</code> - Wire-level, not domain-level: the entity's own JSON did not carry <code>field</code> in the shape <code>crate::http</code>'s <code>HttpAspectReader</code> expects - the non-strict mirror of <code>crate::http::HttpReaderError::UnexpectedShape</code>.</li>
