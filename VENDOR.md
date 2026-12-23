@@ -154,7 +154,7 @@ The `ci` run 51401459436 of #2328, at `ec0d60d5d`, shows it in both real `cross-
 `x86_64-unknown-linux-musl`, and 158825484410, `aarch64-unknown-linux-gnu`): `Compiling libmimalloc-sys v3.7.3`
 in the dependency derivation and again in the final one, after `decompressing cargo artifacts`. The first final musl
 build there prints 370 `Compiling` lines and the first final aarch64 gnu build 369. On the musl and aarch64 gnu legs,
-`Compiling libmimalloc-sys` and `Compiling mimalloc` are 3.0 s and 3.1 s apart. `main` shows 1.2 s on the musl leg
+`Compiling libmimalloc-sys` and `Compiling mimalloc` are 3.0 s and 3.1 s apart, respectively. `main` shows 1.2 s on the musl leg
 (merge-group run 51353471419, job 158658070928). These are rough reads of log timestamps from parallel builds.
 The final derivation also recompiled most other crates on `main`: that run printed 369 `Compiling` lines in the
 first `sutura-x86_64-unknown-linux-musl` build, including `libmimalloc-sys v0.1.49`. What is new is the
@@ -173,8 +173,9 @@ is not compiled into that build. The final flags (no `-march`), the `ci` profile
 used the `ci` profile, and no read-back of an aarch64 `sutura` binary has been done. The release-profile
 dependency derivations (`deps-native-release`, `deps-musl-release`, `deps-aarch64-gnu-release`,
 `deps-aarch64-musl-release`) are built by `cachix-push.yml` on every push to `main`, and they now compile the
-allocator's C. The release link of `x86_64-unknown-linux-musl` is built before merge by the merge-group
-`demo` job, which does not read the allocator back; the other three release links wait for a tag.
+allocator's C. No step before a tag reads the allocator back from a release-profile binary. By reading config (not a log), the
+merge group builds the x86_64 musl release link in the `demo` job and the x86_64 gnu one in `qa / suite (kind-smoke)`
+through `.#oci`; the two aarch64 release links are first built by a tag.
 
 **Other C compiles.** `CFLAGS_<triple>` reaches every C compile `cc` does for that target, not only mimalloc's,
 and while it is set `cc` leaves out the `-Wall -Wextra` it would add. The archive derivation this replaces
