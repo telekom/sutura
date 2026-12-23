@@ -378,11 +378,11 @@
           # the vendored sources alone. Limits: any `vendor/` edit rebuilds the whole dependency
           # closure; only a `buildDepsOnly` built from these args gets it, and every other crane
           # call built from them carries it as an env var nothing reads; the vendored crates
-          # compile in the dependency build. GitHub Actions run 51393562822 shows the final
-          # `sutura-<triple>` derivation of each `cross-link` leg recompiling a registry crate,
-          # `libmimalloc-sys`, after unpacking the dependency artifacts (370 `Compiling` lines on the
-          # x86_64 musl leg). The same log shows `arrow-ipc` and `datafusion-physical-plan`, both
-          # vendored, recompiled there.
+          # compile in the dependency build. In `ci` run 51401459436 (jobs 158825484314 and
+          # 158825484410, the two `cross-link` legs) the final derivation recompiles a registry
+          # crate, `libmimalloc-sys`, after unpacking the dependency artifacts (370 `Compiling` lines
+          # on the x86_64 musl leg), and so do the vendored `arrow-ipc` and
+          # `datafusion-physical-plan` in the musl job.
           extraDummyScript = ''
             rm -rf $out/vendor
             cp -r ${./vendor} $out/vendor

@@ -122,50 +122,65 @@ script's default:
 | --------------------------------------------------------- | -------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | `-ftls-model=initial-exec` | `local-dynamic` for every musl target; no feature opts out | TLS relocations in the compiled C: initial-exec 126 `GOTTPOFF`; local-dynamic 123 `TLSLD` and 128 `DTPOFF32` |
 
-The row is the TLS decision in `crates/sutura-cli/src/main.rs`. The counts in it, and the `ldapr` counts
-below, are from hand-written compile commands in the spike: `musl-gcc -O3 ... -c src/static.c` on the old
-vendored `c_src` tree for the TLS counts, `aarch64-linux-gnu-gcc -O3 -march=<arch> ...` on the same tree
-for `ldapr`. They are not from the registry crate built through `cc`; only the override-order and
-rebuild measurements below used the crate. The relocation names are x86_64 names: the TLS counts are for
-`x86_64-unknown-linux-musl` only, and the same flag was not measured on an aarch64 object. No `-march` is set. The build script passes `-march=armv8.1-a` on both aarch64 Linux
-triples, so the allocator's C is expected to have no `ldapr`, although the Rust code of those targets has
-`+rcpc`. Two measurements, in different venues. On a GitHub runner, the spike's hand compile of the old vendored C
-with `-march=armv8.3-a` counted 173 `ldapr` against 0 at `-march=armv8.1-a`. In the arm64 container run
-(see below) the whole probe binary had 142 `ldapr` on glibc and 141 on musl with `-march=armv8.3-a`, and 0
-with no `-march` at all; that run did not use upstream's `-march=armv8.1-a`. We do not add
-`-march=armv8.3-a` because `CFLAGS_<triple>` reaches every C compile `cc` does for the target, and
-`aws-lc-sys` probes the compiler with `-march=armv8.4-a+sha3`: a later `-march` wins, so three of its
-SHA3 assembly files would drop out. The better fix is upstream: `libmimalloc-sys` choosing the
-architecture from the target features. `-DMI_LIBC_MUSL=1` is not set by us: upstream's build script defines it for a musl target. The
-spike also showed that `MIMALLOC_DEFINES` leaves one `-DMI_SECURE=4` on the compile line plus
-`-DMI_PADDING_CHECK_BYTES=1`, and that a first-party edit does not rebuild the registry crate's C under a
-host cargo. Those two used the registry crate through `cc` on a GitHub runner, with `libmimalloc-sys` 3.7.3
-and `cc` 1.15.0; the lock holds
-`cc` 1.4.4, whose source puts the `CFLAGS` variables last on the compile line as well (read, not run).
-A one-off run of the upstream crate in arm64 containers, glibc and musl, printed `secure level: 4` and
-`padding     : enabled`; no gate repeats it. The musl build there got `-ftls-model=initial-exec` and
-`-march=armv8.3-a` in one `CFLAGS_<triple>` variable, but the run did not show the TLS model: the count of
-`__tls_get_addr` references was 2 in both builds. Crane does not reuse the dependency derivation's C in the
-final derivation: in GitHub Actions run 51393562822, each of the four `cross-link` legs printed
-`Compiling libmimalloc-sys v3.7.3` in the final derivation (`sutura-<triple>`, and `sutura` on the
-`x86_64-unknown-linux-gnu` leg), after `decompressing cargo artifacts`, as well as in the dependency
-derivation. The final derivation also recompiled most other crates: on `main`, a merge-group run
-(51353471419) printed 369 `Compiling` lines in the first `sutura-x86_64-unknown-linux-musl` build, including
-`libmimalloc-sys v0.1.49`, and the branch printed 370. What is new is the allocator's C: on `main` the
-final derivation compiled none, because `SUTURA_MIMALLOC_LIB_DIR` was set in the arguments of the build and
-the vendored build script linked the archive and returned before `cc` ran. The cost looks small: on the
-x86_64 musl leg 2.4 s passed between `Compiling libmimalloc-sys` and `Compiling mimalloc` on the branch
-(run 51393562822) against 1.2 s on `main`, a rough read of log timestamps from parallel builds. All four triples built and linked through nix in GitHub Actions run
-51402236867, a spike branch whose build inputs differed from this change's only in comments: the final flags
-(no `-march`), the `ci` profile. `x86_64-unknown-linux-gnu` and `x86_64-unknown-linux-musl` read back
-`secure level: 4`, `padding     : enabled` and `free lists  : encoded`; the two aarch64 legs printed NOT RUN,
-because the runner is x86_64. That run used the `ci` profile; a release profile build and an aarch64
-read-back of the `sutura` binary have not been done. `CFLAGS_<triple>` reaches every C compile `cc` does for that
-target, not only mimalloc's, and while it is set `cc` leaves out the `-Wall -Wextra` it would add. The
-archive derivation this replaces passed, among others, flags that the build script does not:
-`-DMI_BUILD_RELEASE` (the build script defines `NDEBUG`, which `decl.h` treats the same way), `-I src` and
-`-Wno-error=date-time` (a warning flag). The build script passes, among others, `-fvisibility=hidden`,
-`-Wno-unknown-pragmas` and `-DMI_NO_CXX_NEW_HANDLER=1`, and clang-only flags, which the archive did not.
+The row is the TLS decision in `crates/sutura-cli/src/main.rs`. The TLS counts in it, and the 173 and 0 `ldapr`
+counts below, are from hand-written compile commands in the spike: `musl-gcc -O3 ... -c src/static.c` on the
+old vendored `c_src` tree for the TLS counts, `aarch64-linux-gnu-gcc -O3 -march=<arch> ...` on the same tree
+for `ldapr`. They are not from the registry crate built through `cc`. The override-order and rebuild
+measurements below, and the arm64 container run, did use the crate. The relocation names are x86_64 names: the
+TLS counts are for `x86_64-unknown-linux-musl` only, and the same flag was not measured on an aarch64 object.
+
+No `-march` is set. The build script passes `-march=armv8.1-a` on both aarch64 Linux triples, so the allocator's
+C is expected to have no `ldapr`, although the Rust code of those targets has `+rcpc`. Two measurements, in
+different venues. On a GitHub runner, the spike's hand compile of the old vendored C with `-march=armv8.3-a`
+counted 173 `ldapr` against 0 at `-march=armv8.1-a`. In the arm64 container run (see below), which built the
+crate through `cc`, the whole probe binary had 142 `ldapr` on glibc and 141 on musl with `-march=armv8.3-a`, and
+0 with no `-march` at all; that run did not use upstream's `-march=armv8.1-a`. We do not add `-march=armv8.3-a`
+because `CFLAGS_<triple>` reaches every C compile `cc` does for the target, and `aws-lc-sys` probes the compiler
+with `-march=armv8.4-a+sha3`: a later `-march` wins, so three of its SHA3 assembly files would drop out. The
+better fix is upstream: `libmimalloc-sys` choosing the architecture from the target features.
+`-DMI_LIBC_MUSL=1` is not set by us: upstream's build script defines it for a musl target.
+
+The spike also showed that `MIMALLOC_DEFINES` leaves one `-DMI_SECURE=4` on the compile line plus
+`-DMI_PADDING_CHECK_BYTES=1`, and that a first-party edit does not rebuild the registry crate's C under a host
+cargo. Those two used the registry crate through `cc` on a GitHub runner, with `libmimalloc-sys` 3.7.3 and `cc`
+1.15.0; the lock holds `cc` 1.4.4, whose source puts the `CFLAGS` variables last on the compile line as well
+(read, not run). A one-off run of the upstream crate in arm64 containers, glibc and musl, printed
+`secure level: 4` and `padding     : enabled`; no gate repeats it. The musl build there got
+`-ftls-model=initial-exec` and `-march=armv8.3-a` in one `CFLAGS_<triple>` variable, but the run did not show
+the TLS model: the count of `__tls_get_addr` references was 2 in both builds.
+
+**Crane.** The final derivation recompiles the allocator's C that the dependency derivation already compiled.
+This PR's own `ci` run 51401459436, at `ec0d60d5d`, shows it in both real `cross-link` legs (jobs 158825484314,
+`x86_64-unknown-linux-musl`, and 158825484410, `aarch64-unknown-linux-gnu`): `Compiling libmimalloc-sys v3.7.3`
+in the dependency derivation and again in the final one, after `decompressing cargo artifacts`. The final musl
+build there prints 370 `Compiling` lines and the final aarch64 gnu build 369. The same two lines are 3.0 s and
+3.1 s apart between `Compiling libmimalloc-sys` and `Compiling mimalloc`. `main` shows 1.2 s on the musl leg
+(merge-group run 51353471419, job 158658070928). These are rough reads of log timestamps from parallel builds.
+The final derivation also recompiled most other crates on `main`: that run printed 369 `Compiling` lines in the
+first `sutura-x86_64-unknown-linux-musl` build, including `libmimalloc-sys v0.1.49`. What is new is the
+allocator's C: on `main` the final derivation compiled none, because `SUTURA_MIMALLOC_LIB_DIR` was set in the
+arguments of the build and the vendored build script linked the archive and returned before `cc` ran. A
+four-triple spike workflow (`spike-mimalloc-four`, run 51393562822, on commit `17df9b9e5` plus one workflow
+file, so with `-march=armv8.3-a` on aarch64) showed the same recompile for all four triples; its x86_64 gnu leg
+names the final derivation `sutura`, not `sutura-<triple>`.
+
+**What ran through nix.** All four triples built and linked through nix in GitHub Actions run 51402236867, a
+spike branch at `ec0d60d5d` plus one workflow file. The inputs of the `sutura` build there differ from this
+change's head only in comments (`.cargo/config.toml`, `flake.nix`, `nix/mimalloc.nix`); `xtask/` changed too and
+is not compiled into that build. The final flags (no `-march`), the `ci` profile. `x86_64-unknown-linux-gnu` and
+`x86_64-unknown-linux-musl` read back `secure level: 4`, `padding     : enabled` and
+`free lists  : encoded`; the two aarch64 legs printed NOT RUN, because the runner is x86_64. Limits: that run
+used the `ci` profile, and no read-back of an aarch64 `sutura` binary has been done. The release-profile
+dependency derivations (`deps-native-release`, `deps-musl-release`, `deps-aarch64-gnu-release`,
+`deps-aarch64-musl-release`) are built by `cachix-push.yml` on every push to `main`, and they now compile the
+allocator's C; only the release link waits for a tag.
+
+**Other C compiles.** `CFLAGS_<triple>` reaches every C compile `cc` does for that target, not only mimalloc's,
+and while it is set `cc` leaves out the `-Wall -Wextra` it would add. The archive derivation this replaces
+passed, among others, flags that the build script does not: `-DMI_BUILD_RELEASE` (the build script defines
+`NDEBUG`, which `decl.h` treats the same way), `-I src` and `-Wno-error=date-time` (a warning flag). The build
+script passes, among others, `-fvisibility=hidden`, `-Wno-unknown-pragmas` and `-DMI_NO_CXX_NEW_HANDLER=1`, and
+clang-only flags, which the archive did not.
 
 **What holds it, and where each mechanism stops:**
 
