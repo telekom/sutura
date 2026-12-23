@@ -378,8 +378,10 @@
           # the vendored sources alone. Limits: any `vendor/` edit rebuilds the whole dependency
           # closure; only a `buildDepsOnly` built from these args gets it, and every other crane
           # call built from them carries it as an env var nothing reads; the vendored crates
-          # compile in the dependency build, and whether the workspace build reuses those units
-          # rather than recompiling them is unmeasured.
+          # compile in the dependency build. GitHub Actions run 51393562822 shows the final
+          # `sutura-<triple>` derivation of each `cross-link` leg recompiling a registry crate,
+          # `libmimalloc-sys`, after unpacking the dependency artifacts (370 `Compiling` lines on the
+          # x86_64 musl leg); whether it recompiles the vendored crates was not read.
           extraDummyScript = ''
             rm -rf $out/vendor
             cp -r ${./vendor} $out/vendor

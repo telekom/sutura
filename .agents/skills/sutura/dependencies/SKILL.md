@@ -137,8 +137,9 @@ MIMALLOC_DEFINES`, which `nix/mimalloc.nix` copies into the crane derivations an
 of; the root `Cargo.toml` pins `mimalloc` with `=MAJOR.MINOR.PATCH`, `features = ["secure"]` and no `path`, `git`,
 `registry` or `package`; `Cargo.lock` holds both packages at that version from the crates.io index with a
 checksum; and the config has no other `[env]` key, no `[build]` `rustc-wrapper`, `rustc-workspace-wrapper`
-or `rustc`, no extensionless `.cargo/config`, no `[source]` or `[patch]` table and no `[target.*.mimalloc]`
-table. It reads text, and only those parts of the config file. A registry build script is not gated: it
+or `rustc`, no extensionless `.cargo/config`, no `[source]` or `[patch]` table, no `[target.*.mimalloc]` table and
+no top-level key other than `target`, `env`, `build`, `source` and `patch` (`paths` overrides dependencies);
+in `Cargo.lock` only `mimalloc` depends on `libmimalloc-sys` and only `sutura-cli` on `mimalloc`. It reads text, and only those parts of the config file. A registry build script is not gated: it
 reads its own environment. The crates.io checksum shows a download is the published crate, not that the
 published C is the upstream tag. The header of
 `xtask/src/mimalloc_defines.rs` lists the limits; `VENDOR.md` says what the runtime read-back shows and

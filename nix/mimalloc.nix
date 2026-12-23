@@ -22,7 +22,9 @@
 # allocator's C uses LSE atomics but not `LDAPR`. A `-march=armv8.3-a` here would reach every C
 # compile `cc` does for the target and, being last, override the `-march` other crates choose:
 # `aws-lc-sys` tests the compiler with `-march=armv8.4-a+sha3` to decide which assembly to build.
-# Measured in the spike: 142 `ldapr` instructions in the allocator with the flag, 0 without.
+# Measured: the spike on a GitHub runner, 173 `ldapr` in the C with `-march=armv8.3-a`, 0 with
+# `-march=armv8.1-a`; the arm64 container run, 142 in a whole probe binary with the flag, 0 with no
+# `-march`.
 # Better fix, not done: upstream's build script could pick the architecture from the target
 # features, which is a change to `libmimalloc-sys`.
 #
