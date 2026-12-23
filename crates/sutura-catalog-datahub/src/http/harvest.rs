@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use sutura_domain::catalog::StructuredPropertyName;
+use sutura_domain::pinned::SkipEffect;
 
 use super::{HttpReaderError, structured_properties};
 use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, RelationshipAspect};
@@ -131,13 +132,16 @@ pub(super) fn harvest_dataset_named(
                 });
             }
             let label = urn.clone().unwrap_or_else(|| skip_entity.to_string());
-            skips.push(Skip::new(
-                label,
-                skip_entity,
-                platform.map(Platform::new),
-                Some(ElementPath::new($element)),
-                $reason,
-            ));
+            skips.push(
+                Skip::new(
+                    label,
+                    skip_entity,
+                    platform.map(Platform::new),
+                    Some(ElementPath::new($element)),
+                    $reason,
+                )
+                .stating(SkipEffect::DatasetLeftOut),
+            );
             return Ok(None);
         }};
     }
@@ -192,16 +196,19 @@ pub(super) fn harvest_dataset_named(
                     endpoint: None,
                 });
             }
-            skips.push(Skip::new(
-                urn.to_owned(),
-                SkippedEntity::Dataset(DatasetUrn::parse(urn).unwrap_or_else(|_| DatasetUrn::derive(&platform, &table))),
-                Some(Platform::new(&platform)),
-                Some(ElementPath::new(format!("schemaMetadata.value.fields[{index}].fieldPath"))),
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field: "fieldPath",
-                },
-            ));
+            skips.push(
+                Skip::new(
+                    urn.to_owned(),
+                    SkippedEntity::Dataset(DatasetUrn::parse(urn).unwrap_or_else(|_| DatasetUrn::derive(&platform, &table))),
+                    Some(Platform::new(&platform)),
+                    Some(ElementPath::new(format!("schemaMetadata.value.fields[{index}].fieldPath"))),
+                    SkipReason::MalformedEntity {
+                        entity: ENTITY,
+                        field: "fieldPath",
+                    },
+                )
+                .stating(SkipEffect::DatasetDegraded),
+            );
             continue;
         };
         // Keep the wire path and its metadata associated until conversion knows whether this
@@ -628,16 +635,19 @@ pub(super) fn harvest_relationship(
         Some(name) => name,
         None if !strict => {
             let skip_entity = SkippedEntity::Relationship { from: None, to: None };
-            skips.push(Skip::new(
-                skip_entity.to_string(),
-                skip_entity,
-                None,
-                Some(ElementPath::new(NAME_FIELD)),
-                SkipReason::MalformedEntity {
-                    entity: ENTITY,
-                    field: NAME_FIELD,
-                },
-            ));
+            skips.push(
+                Skip::new(
+                    skip_entity.to_string(),
+                    skip_entity,
+                    None,
+                    Some(ElementPath::new(NAME_FIELD)),
+                    SkipReason::MalformedEntity {
+                        entity: ENTITY,
+                        field: NAME_FIELD,
+                    },
+                )
+                .stating(SkipEffect::OtherElementLeftOut),
+            );
             return Ok(None);
         }
         None => {
@@ -655,16 +665,19 @@ pub(super) fn harvest_relationship(
 
     macro_rules! skip_relationship {
         ($field:expr, $reason:expr) => {{
-            skips.push(Skip::new(
-                name.to_owned(),
-                SkippedEntity::Relationship {
-                    from: from_urn.clone(),
-                    to: to_urn.clone(),
-                },
-                None,
-                Some(ElementPath::new($field)),
-                $reason,
-            ));
+            skips.push(
+                Skip::new(
+                    name.to_owned(),
+                    SkippedEntity::Relationship {
+                        from: from_urn.clone(),
+                        to: to_urn.clone(),
+                    },
+                    None,
+                    Some(ElementPath::new($field)),
+                    $reason,
+                )
+                .stating(SkipEffect::OtherElementLeftOut),
+            );
             return Ok(None);
         }};
     }
@@ -794,13 +807,16 @@ pub(super) fn harvest_metric(
                     endpoint: None,
                 });
             }
-            skips.push(Skip::new(
-                urn.unwrap_or_else(|| String::from("<missing urn>")),
-                skip_entity,
-                None,
-                Some(ElementPath::new($field)),
-                $reason,
-            ));
+            skips.push(
+                Skip::new(
+                    urn.unwrap_or_else(|| String::from("<missing urn>")),
+                    skip_entity,
+                    None,
+                    Some(ElementPath::new($field)),
+                    $reason,
+                )
+                .stating(SkipEffect::OtherElementLeftOut),
+            );
             return Ok(None);
         }};
     }

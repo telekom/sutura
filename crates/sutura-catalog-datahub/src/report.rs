@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::document::{DatasetAspect, DatasetUrn, MetricAspect, MetricUrn, RelationshipAspect};
 use sutura_domain::model::{DimensionName, ModelName, SourceName};
-use sutura_domain::pinned::OffenderLimit;
+use sutura_domain::pinned::{OffenderLimit, SkipEffect};
 
 /// Why one element was dropped while the rest of the bundle was kept, in non-strict mode.
 ///
@@ -137,6 +137,39 @@ impl SkipReason {
             Self::MetricOutOfScopeModel { .. } => "metric_out_of_scope_model",
             Self::OutOfScope => "out_of_scope",
             Self::OwnerWithheld { .. } => "owner_withheld",
+        }
+    }
+
+    /// What the skip cost the catalog, for a reason that has one effect. One arm per variant and no
+    /// wildcard: a new variant must choose. [`Self::MalformedEntity`] has none: the same code names
+    /// a dataset's urn, which leaves the dataset out, and one field's path, which does not, so
+    /// `Skip::stating` declares it where the skip is raised.
+    #[must_use]
+    pub const fn effect(&self) -> Option<SkipEffect> {
+        match self {
+            Self::NoFields
+            | Self::NoSchema
+            | Self::UnmappedPlatform { .. }
+            | Self::InvalidTablePath
+            | Self::UnmappedPlatformInstance { .. }
+            | Self::InvalidModelName
+            | Self::DuplicateModel { .. }
+            | Self::OutOfScope => Some(SkipEffect::DatasetLeftOut),
+            Self::InvalidColumn { .. }
+            | Self::InvalidColumnDescription { .. }
+            | Self::InvalidDescription
+            | Self::InvalidPrimaryKey
+            | Self::OwnerWithheld { .. } => Some(SkipEffect::DatasetDegraded),
+            Self::InvalidRelationship
+            | Self::InvalidMetric
+            | Self::InconsistentMetric
+            | Self::DanglingRelationshipEndpoint { .. }
+            | Self::RelationshipDroppedModel { .. }
+            | Self::MetricDroppedModel { .. }
+            | Self::RelationshipOutOfScopeModel { .. }
+            | Self::MetricOutOfScopeModel { .. } => Some(SkipEffect::OtherElementLeftOut),
+            Self::InvalidDimension { .. } | Self::InvalidMetricDescription => Some(SkipEffect::OtherElementDegraded),
+            Self::MalformedEntity { .. } => None,
         }
     }
 }
@@ -291,6 +324,7 @@ pub struct Skip {
     platform: Option<Platform>,
     element: Option<ElementPath>,
     reason: SkipReason,
+    effect: Option<SkipEffect>,
 }
 
 impl Skip {
@@ -301,13 +335,26 @@ impl Skip {
         element: Option<ElementPath>,
         reason: SkipReason,
     ) -> Self {
+        let effect = reason.effect();
         Self {
             label,
             entity,
             platform,
             element,
             reason,
+            effect,
         }
+    }
+
+    /// Declares the effect of a skip whose reason has none of its own, as
+    /// [`SkipReason::MalformedEntity`] does. A reason with an effect keeps it.
+    #[cfg(feature = "http")]
+    #[must_use]
+    pub(crate) const fn stating(mut self, effect: SkipEffect) -> Self {
+        if self.effect.is_none() {
+            self.effect = Some(effect);
+        }
+        self
     }
 
     /// A dataset-level or field-level skip: `entity` is the dataset's own urn, `platform` its
@@ -371,6 +418,13 @@ impl Skip {
     pub const fn reason(&self) -> &SkipReason {
         &self.reason
     }
+
+    /// What the skip cost the catalog; `None` for a skip whose reason names none and that no site
+    /// declared one for.
+    #[must_use]
+    pub const fn effect(&self) -> Option<SkipEffect> {
+        self.effect
+    }
 }
 
 impl core::fmt::Display for Skip {
@@ -423,6 +477,7 @@ pub const REPORTED_SKIP_REASON_COUNT: usize = 23;
 pub struct LoadReport {
     total: usize,
     counts: BTreeMap<&'static str, usize>,
+    effects: BTreeMap<SkipEffect, usize>,
     examples: Vec<Skip>,
     limit: OffenderLimit,
 }
@@ -445,12 +500,16 @@ impl LoadReport {
         }
         let mut kept_per_reason: BTreeMap<&'static str, usize> = BTreeMap::new();
         let mut examples: Vec<Skip> = Vec::new();
+        let mut effects = BTreeMap::new();
         let mut total = 0_usize;
         for skip in skips {
             if matches!(skip.reason, SkipReason::OutOfScope) {
                 continue;
             }
             total += 1;
+            if let Some(effect) = skip.effect {
+                *effects.entry(effect).or_insert(0) += 1;
+            }
             let kept = kept_per_reason.entry(skip.reason.code()).or_insert(0);
             if *kept < limit.get() {
                 examples.push(skip);
@@ -464,6 +523,7 @@ impl LoadReport {
         Self {
             total,
             counts,
+            effects,
             examples,
             limit,
         }
@@ -478,6 +538,13 @@ impl LoadReport {
     #[must_use]
     pub const fn len(&self) -> usize {
         self.total
+    }
+
+    /// How many skips had each [`SkipEffect`], over the skips [`Self::len`] counts. An exact tally,
+    /// like [`Self::counts`]. A skip with no effect (see [`Skip::effect`]) is not in it.
+    #[must_use]
+    pub fn effects(&self) -> BTreeMap<SkipEffect, usize> {
+        self.effects.clone()
     }
 
     /// The retained example skips: at most the report's limit per distinct reason code,
@@ -644,15 +711,21 @@ impl From<&LoadReport> for sutura_domain::pinned::CatalogLoadStatus {
             .skips()
             .iter()
             .map(|skip| {
-                sutura_domain::pinned::SkippedElement::new(
+                let element = sutura_domain::pinned::SkippedElement::new(
                     skip.entity().to_string(),
                     skip.platform().map(ToString::to_string),
                     skip.element().map(ToString::to_string),
                     skip.reason().code(),
-                )
+                );
+                match skip.effect() {
+                    Some(effect) => element.with_effect(effect),
+                    None => element,
+                }
             })
             .collect();
-        Self::with_offenders(report.len(), report.counts(), offenders).with_offender_limit(report.limit)
+        Self::with_offenders(report.len(), report.counts(), offenders)
+            .with_effects(report.effects())
+            .with_offender_limit(report.limit)
     }
 }
 

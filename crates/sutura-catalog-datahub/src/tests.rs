@@ -27,6 +27,8 @@ mod scope_filters;
 #[cfg(feature = "http")]
 mod search_bindings;
 mod skip_and_report;
+#[cfg(test)]
+mod skip_effects;
 mod wide_column_names;
 mod zero_model_load;
 

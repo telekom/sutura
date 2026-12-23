@@ -11,6 +11,7 @@ use sutura_domain::catalog::{
     ColumnLineage, Confidence, DataHubPlatform, Lineage, LineageField, LineageKind, Sibling, Siblings, UpstreamModel,
 };
 use sutura_domain::model::{MetadataColumnName, ModelName};
+use sutura_domain::pinned::SkipEffect;
 
 use super::HttpReaderError;
 use super::harvest::split_dataset_urn;
@@ -58,12 +59,15 @@ impl Defects<'_> {
                 endpoint: None,
             });
         }
-        self.skips.push(Skip::dataset(
-            self.dataset.table().to_owned(),
-            self.dataset,
-            Some(ElementPath::new(field)),
-            SkipReason::MalformedEntity { entity: ENTITY, field },
-        ));
+        self.skips.push(
+            Skip::dataset(
+                self.dataset.table().to_owned(),
+                self.dataset,
+                Some(ElementPath::new(field)),
+                SkipReason::MalformedEntity { entity: ENTITY, field },
+            )
+            .stating(SkipEffect::DatasetDegraded),
+        );
         Ok(())
     }
 }

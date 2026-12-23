@@ -137,6 +137,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use sutura_domain::catalog::{StructuredPropertyPolicy, ViewFacetPolicy};
 use sutura_domain::identity::Secret;
+use sutura_domain::pinned::SkipEffect;
 pub use sutura_http_client::{
     Budget, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_PAGE_SIZE, DEFAULT_TIMEOUT_SECONDS, Endpoint,
     EndpointMessage, InvalidEndpoint, InvalidPageLimits, InvalidReadBounds, MAX_CONSECUTIVE_EMPTY, OutboundAgent, PageLimits,
@@ -899,16 +900,19 @@ impl HttpAspectReader {
                         });
                     }
                     let (urn, skip_entity) = urn_or_unparsed(entity);
-                    skips.push(Skip::new(
-                        urn.unwrap_or_else(|| skip_entity.to_string()),
-                        skip_entity,
-                        None,
-                        Some(ElementPath::new(VALUE_FIELD)),
-                        SkipReason::MalformedEntity {
-                            entity: ENTITY,
-                            field: VALUE_FIELD,
-                        },
-                    ));
+                    skips.push(
+                        Skip::new(
+                            urn.unwrap_or_else(|| skip_entity.to_string()),
+                            skip_entity,
+                            None,
+                            Some(ElementPath::new(VALUE_FIELD)),
+                            SkipReason::MalformedEntity {
+                                entity: ENTITY,
+                                field: VALUE_FIELD,
+                            },
+                        )
+                        .stating(SkipEffect::OtherElementLeftOut),
+                    );
                     continue;
                 };
                 let list = info

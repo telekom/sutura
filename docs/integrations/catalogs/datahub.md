@@ -235,6 +235,43 @@ catalog and keeps, for each reason, up to the larger of 20 and the highest `offe
 of the merged catalogs. A scoped-out dataset (`out_of_scope`) is counted and never kept as an
 example, so no `+N more` marker names it.
 
+**What a skip costs.** `SkipReason::effect` states the `effect` of every reason but
+`malformed_entity`; the code that raises that one states it with `Skip::stating`. A new
+`malformed_entity` site must call `stating`: nothing in the compiler or a gate forces it, and a site
+that forgets reports `effect: null` and is left out of `effects`. A dataset left out is a different loss from a description dropped from a dataset that still loads, so
+the status returns a skip count for each effect as `effects`, beside `counts`. The `catalog-status`
+JSON, `GET /v1/catalog/status`, its `/detail` route and `describe_catalog_status` carry it, and each
+offender in the JSON of `catalog-status` and `/detail` names its own `effect`. An effect with no
+skips is an absent key. `effects` counts the skips `total` counts, so `out_of_scope`, which `counts`
+lists, is not in it. A catalog kind that states no effect, such as `entropy`, adds none: its
+`effects` is `{}` and an offender of it has `"effect": null`.
+
+| `effect`                 | What the load does                                                            |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `dataset_left_out`       | The dataset gives no model.                                                   |
+| `dataset_degraded`       | A column, a description, a key, an owner or a link of the dataset is dropped. |
+| `other_element_left_out` | A relationship or a metric is not served.                                     |
+| `other_element_degraded` | A dimension or the description of a metric is dropped.                        |
+
+A `*_degraded` skip is raised before the code decides whether its dataset or metric is kept. If it
+is left out later, that is one more skip under its own reason, and the `*_degraded` skips stay
+`*_degraded`: one left-out dataset can count once as `dataset_left_out` and once for each
+`dataset_degraded` skip raised before it. The text of `catalog-status` lists the effects as
+`effect <name>: <n>` lines after the reason lines, with the same indent.
+
+| Reason                                                                                                                                     | `effect`                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
+| `no_schema`, `no_fields`, `unmapped_platform`, `unmapped_platform_instance`, `invalid_table_path`, `invalid_model_name`, `duplicate_model` | `dataset_left_out`       |
+| `invalid_column`, `invalid_column_description`, `invalid_description`, `invalid_primary_key`, `owner_withheld`                             | `dataset_degraded`       |
+| `invalid_relationship`, `dangling_relationship_endpoint`, `relationship_dropped_model`, `relationship_out_of_scope_model`                  | `other_element_left_out` |
+| `invalid_metric`, `inconsistent_metric`, `metric_dropped_model`, `metric_out_of_scope_model`                                               | `other_element_left_out` |
+| `invalid_dimension`, `invalid_metric_description`                                                                                          | `other_element_degraded` |
+| `malformed_entity`: the urn or the `fields` list of a dataset                                                                              | `dataset_left_out`       |
+| `malformed_entity`: one field of a dataset with no path, a lineage or sibling link                                                         | `dataset_degraded`       |
+| `malformed_entity`: a relationship or a metric, or a `semanticModel` entity with no `semanticModelInfo.value`                              | `other_element_left_out` |
+
+A `semanticModel` entity can hold no relationship or many, and its one skip stands for all of them.
+
 **`strict: false` and every candidate dropped loads an empty catalog, not a refusal**: `sutura serve` still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.
 The same holds one level down: a load that keeps models but finds no relationship between any of

@@ -33,11 +33,13 @@ mod load_status;
 pub mod manifest;
 mod not_validated;
 mod offender_limit;
+mod skip_effect;
 mod version;
 pub mod view;
 
 pub use load_status::{CatalogLoadStatus, MERGED_OFFENDER_LIMIT_PER_REASON, PerCatalogStatus, SkippedElement};
 pub use offender_limit::{InvalidOffenderLimit, MAX_OFFENDERS_PER_REASON, OffenderLimit};
+pub use skip_effect::SkipEffect;
 
 use std::collections::BTreeMap;
 

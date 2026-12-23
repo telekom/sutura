@@ -22,6 +22,8 @@ mod hidden_type_tests;
 mod hidden_urn_tests;
 #[cfg(test)]
 mod no_schema_tests;
+#[cfg(test)]
+mod skip_effect_tests;
 
 fn urn(name: &str) -> String {
     format!("urn:li:dataset:(urn:li:dataPlatform:bigquery,{name},PROD)")

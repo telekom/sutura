@@ -265,7 +265,8 @@ impl Report {
         self.offenders.values().flatten()
     }
 
-    /// The generic status: exact counts and the bounded offender list.
+    /// The generic status: exact counts and the bounded offender list. It states no effects: the
+    /// reasons here are not classified, so `effects` is empty and no offender has an `effect`.
     #[must_use]
     pub fn status(&self) -> CatalogLoadStatus {
         let offenders = self
@@ -298,6 +299,9 @@ impl Report {
         );
     }
 }
+
+#[cfg(test)]
+mod effects_tests;
 
 #[cfg(test)]
 mod tests {
