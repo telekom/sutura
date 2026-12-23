@@ -290,10 +290,11 @@ crate that the workspace resolves at all features, which is more than `sutura-cl
 regenerate it. The release generates the document from the `Cargo.lock` of the tag that it
 publishes.
 
-**It names vendored code too.** The two crates under `vendor/mimalloc_rust` are path dependencies,
-not registry crates, and `sutura-cli` links the allocator on Linux. They are rows like any other
-third-party code. A row depends on the crate not being a workspace member, never on where the code
-came from.
+**It names vendored code too.** A crate under `vendor/` is a path dependency or a `[patch]` entry,
+so it has no registry source in `Cargo.lock`. It is a row like any other third-party code. A row
+depends on the crate not being a workspace member, never on where the code came from. The
+allocator (`mimalloc` and `libmimalloc-sys`) is not vendored: it comes from the registry, and its
+`Cargo.lock` entries carry the crates.io checksum.
 
 **Neither document carries the notice text of each dependency.** The `NOTICE` file of an Apache-2.0
 crate lives in its source tree, not in its metadata, so nothing that reads metadata can render it.
