@@ -272,7 +272,7 @@ jobs:
       # `aarch64-unknown-linux-gnu` the runner cannot, and the script says NOT RUN rather than passing
       # silently. No pull request builds `aarch64-unknown-linux-musl`, so no step here reads it. What it
       # cannot show is in `nix/assert-allocator-posture.sh`: `MI_PADDING_CHECK_BYTES`, and the TLS model
-      # or `-march` the C was compiled with.
+      # the C was compiled with.
       - name: Allocator posture
         env:
           TARGET: ${{ matrix.target }}

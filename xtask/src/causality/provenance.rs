@@ -273,8 +273,8 @@ mod tests {
         assert_eq!(Reach::of("crates/sutura-domain/src/model.rs"), Reach::Compiled);
         // Nothing cargo builds reads a vendored path, manifest included: `plan`'s own
         // `a_vendored_test_is_not_a_changed_test_this_gate_can_measure` is the measurement.
-        assert_eq!(Reach::of("vendor/rust-oracledb/src/lib.rs"), Reach::Outside);
-        assert_eq!(Reach::of("vendor/rust-oracledb/Cargo.toml"), Reach::Outside);
+        assert_eq!(Reach::of("vendor/mimalloc_rust/src/lib.rs"), Reach::Outside);
+        assert_eq!(Reach::of("vendor/mimalloc_rust/Cargo.toml"), Reach::Outside);
     }
 
     #[test]

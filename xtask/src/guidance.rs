@@ -165,7 +165,7 @@ const FORBIDDEN: &[Forbidden] = &[
         instead: "cargo run -q -p xtask -- fmt (add --check to verify)",
         why: "`--all` formats every package cargo metadata reports, INCLUDING the path \
               dependencies `[workspace] exclude` keeps out of the member list - so it wanted to \
-              rewrite the VENDORED mimalloc source, which is the one thing vendoring must not \
+              rewrite the VENDORED source, which is the one thing vendoring must not \
               do. xtask derives the member list instead. The justfile and the commit hook were \
               fixed for this and two devenv scripts were missed for weeks, which is why it is a \
               gate now rather than three comments",

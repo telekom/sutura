@@ -73,7 +73,7 @@ fmt:
     #!/usr/bin/env bash
     set -euo pipefail
     # `xtask fmt` and NOT `cargo fmt --all`: `--all` reaches path dependencies that are not workspace
-    # members, so it would rewrite the vendored allocator - the one thing vendoring must never do.
+    # members, so it would rewrite the vendored crates - the one thing vendoring must never do.
     cargo run -q -p xtask -- fmt
     cargo run -q -p xtask -- text-hygiene --fix
     # The non-Rust text - dprint for markdown/YAML/TOML, ruff for Python. `just lint-text` checks it.

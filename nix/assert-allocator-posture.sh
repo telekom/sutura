@@ -22,7 +22,7 @@
 # WHAT IT DOES NOT SHOW. `MI_PADDING_CHECK_BYTES=1`: the `padding` line says `byte precise` only for
 # `MI_PADDING` above 1 (`src/util/options.c:343`), which `config.h` never sets, so byte-precise
 # checking never prints. That define is held only by `cargo xtask check-mimalloc-defines` (the one
-# list), which reads text. Nor does this show the TLS model or `-march` the C was compiled with. And
+# list), which reads text. Nor does this show the TLS model the C was compiled with. And
 # a triple whose CPU is not this runner's is not run: the script says so and passes, because a green
 # there would otherwise read as a run. For that triple nothing reads the built allocator back.
 #

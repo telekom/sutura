@@ -63,7 +63,7 @@
 //!
 //! **A `source` entry in `Cargo.lock` means "from a registry or a git remote". It does not mean
 //! "third-party", and the first version of this module used it as if it did.** A crate vendored
-//! under `vendor/` is declared as a PATH dependency or a `[patch]` entry, so it has no `source`.
+//! under `vendor/` and declared as a PATH dependency or a `[patch]` entry has no `source`.
 //! Filtering on `source` therefore left shipped third-party crates out of the released attribution
 //! asset (the allocator was one of them when this was found), which is the exact failure
 //! `docs/adr/0021` says this document exists to prevent. A review caught it.
@@ -328,11 +328,13 @@ the identifier is the canonical reference.\n\
   `docs/verifying-a-release.md` says how to read it.\n\
 - **Not the notice text of each dependency.** An Apache-2.0 crate's own `NOTICE` file lives in its\n\
   source tree rather than in its metadata, so nothing that reads metadata can render one.\n\
-- **The vendored trees ARE in it.** A crate under `vendor/` is declared as a path dependency or a\n\
-  `[patch]` entry, so it carries no registry source, and it is a row below like anything else\n\
-  somebody else wrote. What selects a row is not being a workspace member, never the presence of a\n\
-  source. `VENDOR.md` records their upstream, commit and local changes and `REUSE.toml` records\n\
-  their licence per file; both are provenance, and neither puts a row in this file.\n\
+- **A vendored crate that `Cargo.lock` lists IS in it.** A crate under `vendor/` that is a path\n\
+  dependency or a `[patch]` entry carries no registry source, and it is a row below like anything\n\
+  else somebody else wrote. What selects a row is not being a workspace member, never the presence\n\
+  of a source. A vendored tree that `Cargo.lock` does not list is NOT a row: `vendor/adbc_clickhouse`\n\
+  is built by nix from its own lock. `VENDOR.md` records each tree's upstream, commit and local\n\
+  changes and `REUSE.toml` records their licence per file; both are provenance, and neither puts a\n\
+  row in this file.\n\
 - **Not an advisory statement.** Whether any of these has a vulnerability against it is\n\
   `cargo deny check` against the RustSec database, whose verdict is a run rather than a document.\n\
 \n\
@@ -827,22 +829,22 @@ mod tests {
         // RED BEFORE GREEN, and this is the finding a review had to make: the first version of this
         // module selected on the presence of a `source` line, so the vendored crates - declared
         // as PATH dependencies or `[patch]` entries - were left out of the released attribution
-        // asset, the allocator among them (LINKED by `sutura-cli` on Linux, vendored at the time). That is the exact failure
-        // `docs/adr/0021` says this document exists to prevent, and the old code passed its own
-        // tests while doing it.
+        // asset, the allocator among them (LINKED by `sutura-cli` on Linux, vendored at the time).
+        // That is the exact failure `docs/adr/0021` says this document exists to prevent, and the
+        // old code passed its own tests while doing it.
         //
         // So the assertion is about the pair: a source-less NON-member is in, a source-less member
         // is out.
         let lock = format!(
             "{}{}{}",
             stanza("sutura-domain", "0.1.0", None),
-            stanza("oracledb", "0.1.0", None),
+            stanza("mimalloc", "0.1.52", None),
             stanza("serde", "1.0.230", Some(REGISTRY))
         );
         let found = third_party(&lock, &ours(&["sutura-domain"]));
         assert_eq!(
             found,
-            vec![package("oracledb", "0.1.0"), package("serde", "1.0.230")],
+            vec![package("mimalloc", "0.1.52"), package("serde", "1.0.230")],
             "a vendored path dependency has to be attributed and a workspace member must not be"
         );
     }
@@ -862,8 +864,8 @@ mod tests {
         assert!(members.contains("sutura-dev"), "the `dev` path resolves to its crate name");
         assert!(members.contains("xtask"));
         assert!(
-            !members.contains("oracledb"),
-            "a vendored crate is not a workspace member, so it belongs in the document"
+            !members.contains("mimalloc"),
+            "the vendored allocator is not a workspace member, so it belongs in the document"
         );
     }
 

@@ -1063,3 +1063,7 @@ the_text_lists_each_effect_after_the_reasons # the mcp and cli cells name SkipEf
 the_json_carries_the_effect_tally_and_the_effect_of_each_offender # its cell names SkipEffect, new in sutura-domain, so sutura-cli does not compile at base
 a_status_that_states_no_effect_renders_none # its cell names SkipEffect, new in sutura-domain, so sutura-cli does not compile at base
 the_code_of_every_effect_is_the_name_serde_writes # its module is declared in skip_effect.rs, itself declared by pinned.rs (a changed production file), which the base run reverts, so it is not compiled there
+an_equals_requirement_of_three_numbers_is_a_pin # `mod tests;` is declared in xtask/src/mimalloc_defines.rs, an implementation file the base run reverts, so the module is not compiled at base
+anything_looser_than_an_exact_release_is_not_a_pin # `mod tests;` is declared in xtask/src/mimalloc_defines.rs, an implementation file the base run reverts, so the module is not compiled at base
+a_list_is_split_on_whitespace_or_comma_and_each_item_on_its_first_equals # `mod tests;` is declared in xtask/src/mimalloc_defines.rs, an implementation file the base run reverts, so the module is not compiled at base
+an_empty_list_lacks_the_first_required_define # `mod tests;` is declared in xtask/src/mimalloc_defines.rs, an implementation file the base run reverts, so the module is not compiled at base

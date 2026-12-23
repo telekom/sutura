@@ -707,9 +707,9 @@ mod tests {
         // `#[test]`s, so reading its table would refuse a vendor bump over tests `--workspace`
         // never builds. `provenance::Reach` owns that rule and this asks it rather than the
         // extension.
-        let files = vec![changed("vendor/rust-oracledb/Cargo.toml", 5, &["legacy = []"])];
+        let files = vec![changed("vendor/mimalloc_rust/Cargo.toml", 5, &["legacy = []"])];
         let head =
-            crate::causality::fixtures::tree(&[("vendor/rust-oracledb/Cargo.toml", &with_features("oracledb", &["legacy"]))]);
+            crate::causality::fixtures::tree(&[("vendor/mimalloc_rust/Cargo.toml", &with_features("mimalloc", &["legacy"]))]);
         let base = at_base(&[]);
         let sources = sources_of(&[]);
         assert_eq!(

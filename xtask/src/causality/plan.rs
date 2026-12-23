@@ -725,7 +725,7 @@ mod tests {
     #[test]
     fn a_vendored_test_is_not_a_changed_test_this_gate_can_measure() {
         let files = vec![changed(
-            "vendor/rust-oracledb/src/lib.rs",
+            "vendor/mimalloc_rust/src/lib.rs",
             1,
             &["    #[test]", "    fn allocates() {}"],
         )];

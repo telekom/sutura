@@ -9,19 +9,24 @@
 #
 # - `MIMALLOC_DEFINES`, the security defines, read from `.cargo/config.toml`'s `[env]` entry. The
 #   same entry is what cargo applies to a build run from inside the repository (it is `force = true`
-#   there), so the two paths take one list. This file only copies the entry; it writes no define,
-#   and `cargo xtask check-mimalloc-defines` refuses one written here.
+#   there), so the two paths take one list. This file only copies the entry. `cargo xtask
+#   check-mimalloc-defines` refuses the two required and the two guarded define names in this
+#   file's code; it does not refuse another define.
 # - `CFLAGS_<triple>`, which the `cc` crate appends AFTER the flags the build script computed, so a
-#   flag here wins over the same flag there. Two decisions need it, and each is a flag the upstream
-#   build script does not choose for the triples named:
-#     - musl: `-ftls-model=initial-exec`. Upstream picks `local-dynamic` for a musl target. The
-#       reasoning for `initial-exec` is in `crates/sutura-cli/src/main.rs`.
-#     - aarch64: `-march=armv8.3-a`. Upstream passes `-march=armv8.1-a` when the Rust target feature
-#       `lse` is on (it is, for both aarch64 linux triples, in `.cargo/config.toml`) and no `-march`
-#       otherwise. v8.3 brings `LDAPR` (FEAT_LRCPC) for the C11 acquire loads, and
-#       `.cargo/config.toml` sets `+lse,+rcpc` so the Rust side targets the same floor. The aarch64
-#       artifacts therefore REQUIRE ARMv8.3-A or later.
-#   `-DMI_LIBC_MUSL=1` is not set here: upstream's build script defines it for a musl target.
+#   flag here wins over the same flag there. Upstream passes `-ftls-model=local-dynamic` for a musl
+#   target. The shipped binaries are static, so `-ftls-model=initial-exec` is set for the musl
+#   triples; the reasoning is in `crates/sutura-cli/src/main.rs`.
+#
+# NO `-march` IS SET. Upstream passes `-march=armv8.1-a` on aarch64 Linux when the Rust target
+# feature `lse` is on (it is, for both aarch64 Linux triples, in `.cargo/config.toml`), so the
+# allocator's C uses LSE atomics but not `LDAPR`. A `-march=armv8.3-a` here would reach every C
+# compile `cc` does for the target and, being last, override the `-march` other crates choose:
+# `aws-lc-sys` tests the compiler with `-march=armv8.4-a+sha3` to decide which assembly to build.
+# Measured in the spike: 142 `ldapr` instructions in the allocator with the flag, 0 without.
+# Better fix, not done: upstream's build script could pick the architecture from the target
+# features, which is a change to `libmimalloc-sys`.
+#
+# `-DMI_LIBC_MUSL=1` is not set here: upstream's build script defines it for a musl target.
 #
 # LIMIT. `CFLAGS_<triple>` reaches every C compile `cc` does for that target, not only mimalloc's.
 { lib }:
@@ -30,10 +35,6 @@ let
   entry = (builtins.fromTOML (builtins.readFile ../.cargo/config.toml)).env.MIMALLOC_DEFINES;
 
   variable = triple: "CFLAGS_${builtins.replaceStrings [ "-" ] [ "_" ] triple}";
-
-  flagsFor = triple:
-    lib.optional (lib.hasSuffix "-linux-musl" triple) "-ftls-model=initial-exec"
-    ++ lib.optional (lib.hasPrefix "aarch64-" triple) "-march=armv8.3-a";
 in
 {
   # For every derivation that compiles the workspace, whatever the target.
@@ -41,6 +42,5 @@ in
 
   # For the derivations of one target; empty for a triple that needs no flag.
   cflagsFor = triple:
-    let flags = flagsFor triple; in
-    lib.optionalAttrs (flags != [ ]) { ${variable triple} = lib.concatStringsSep " " flags; };
+    lib.optionalAttrs (lib.hasSuffix "-linux-musl" triple) { ${variable triple} = "-ftls-model=initial-exec"; };
 }

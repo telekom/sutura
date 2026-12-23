@@ -106,6 +106,16 @@ fn with_lock(case: &str, mimalloc: &str, sys: &str) -> (Option<i32>, String) {
     verdict(case, &[("Cargo.lock", lock_of(mimalloc, sys))])
 }
 
+/// A refusal that is exactly the one under test: exit 1, `findings` findings, and `needle` in the
+/// message. Counting them keeps a cell from passing on a refusal that has nothing to do with it, as
+/// a missing file or a second fault would.
+#[track_caller]
+fn refused(code: Option<i32>, stderr: &str, findings: usize, needle: &str) {
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains(&format!("FAILED - {findings} finding(s)")), "{stderr}");
+    assert!(stderr.contains(needle), "{needle}: {stderr}");
+}
+
 #[test]
 fn a_tree_with_one_forced_list_and_a_pinned_crate_passes_through_the_real_binary() {
     let (code, stderr) = verdict("clean", &[]);
@@ -115,52 +125,40 @@ fn a_tree_with_one_forced_list_and_a_pinned_crate_passes_through_the_real_binary
 #[test]
 fn a_dropped_define_fails_through_the_real_binary() {
     let (code, stderr) = with_config("dropped", config("MI_SECURE=4"));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("MI_PADDING_CHECK_BYTES"), "{stderr}");
+    refused(code, &stderr, 1, "does not define `MI_PADDING_CHECK_BYTES`");
 }
 
 #[test]
 fn a_changed_value_fails_through_the_real_binary() {
     let list = GOOD.replace("MI_PADDING_CHECK_BYTES=1", "MI_PADDING_CHECK_BYTES=0");
     let (code, stderr) = with_config("changed", config(&list));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("MI_PADDING_CHECK_BYTES") && stderr.contains("requires"),
-        "{stderr}"
-    );
+    refused(code, &stderr, 1, "sets `MI_PADDING_CHECK_BYTES` to `0`");
 }
 
 #[test]
 fn a_second_copy_of_a_define_in_nix_fails_through_the_real_binary() {
     let nix = format!("{NIX}flags = [ \"-DMI_SECURE=4\" ];\n");
     let (code, stderr) = verdict("nix-copy", &[("nix/mimalloc.nix", nix)]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("nix/mimalloc.nix") && stderr.contains("MI_SECURE"),
-        "{stderr}"
-    );
+    refused(code, &stderr, 1, "nix/mimalloc.nix: writes `MI_SECURE` in code");
 }
 
 #[test]
 fn a_weakening_after_a_correct_entry_fails_through_the_real_binary() {
     let (code, stderr) = with_config("weakened-later", config(&format!("{GOOD} MI_SECURE=0")));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("MI_SECURE"), "{stderr}");
+    refused(code, &stderr, 1, "sets `MI_SECURE` to `0`");
 }
 
 #[test]
 fn a_required_define_without_a_value_fails_through_the_real_binary() {
     let list = GOOD.replace("MI_PADDING_CHECK_BYTES=1", "MI_PADDING_CHECK_BYTES");
     let (code, stderr) = with_config("valueless", config(&list));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("MI_PADDING_CHECK_BYTES"), "{stderr}");
+    refused(code, &stderr, 1, "sets `MI_PADDING_CHECK_BYTES` to no value");
 }
 
 #[test]
 fn an_item_that_is_not_an_identifier_fails_through_the_real_binary() {
     let (code, stderr) = with_config("not-an-identifier", config(&format!("{GOOD} -UMI_SECURE")));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("-UMI_SECURE"), "{stderr}");
+    refused(code, &stderr, 1, "item `-UMI_SECURE` does not start with a C identifier");
 }
 
 #[test]
@@ -175,26 +173,25 @@ fn an_entry_without_force_fails_through_the_real_binary() {
     let unforced = format!("[env]\nMIMALLOC_DEFINES = {{ value = \"{GOOD}\" }}\n");
     for (case, text) in [("bare", bare), ("unforced", unforced)] {
         let (code, stderr) = with_config(case, text);
-        assert_eq!(code, Some(1), "{case}: {stderr}");
-        assert!(stderr.contains("force = true"), "{case}: {stderr}");
+        refused(code, &stderr, 1, "force = true");
     }
 }
 
 #[test]
 fn a_missing_entry_fails_through_the_real_binary() {
     let (code, stderr) = with_config("no-entry", "[env]\n".to_owned());
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("has no `[env] MIMALLOC_DEFINES` entry"), "{stderr}");
+    refused(code, &stderr, 1, "has no `[env] MIMALLOC_DEFINES` entry");
 }
 
 #[test]
 fn a_guarded_define_in_the_list_fails_through_the_real_binary() {
     for name in ["MI_GUARDED", "MI_DEFAULT_GUARDED_SAMPLE_RATE"] {
         let (code, stderr) = with_config(name, config(&format!("{GOOD} {name}=0")));
-        assert_eq!(code, Some(1), "{name}: {stderr}");
-        assert!(
-            stderr.contains(name) && stderr.contains("no longer carries"),
-            "{name}: {stderr}"
+        refused(
+            code,
+            &stderr,
+            1,
+            &format!("lists `{name}`, which the allocator's build no longer carries"),
         );
     }
 }
@@ -203,21 +200,28 @@ fn a_guarded_define_in_the_list_fails_through_the_real_binary() {
 fn a_guarded_define_in_nix_fails_through_the_real_binary() {
     let nix = format!("{NIX}flags = [ \"-DMI_GUARDED=1\" ];\n");
     let (code, stderr) = verdict("forbidden-nix", &[("nix/mimalloc.nix", nix)]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("nix/mimalloc.nix") && stderr.contains("MI_GUARDED"),
-        "{stderr}"
-    );
+    refused(code, &stderr, 1, "nix/mimalloc.nix: writes `MI_GUARDED` in code");
 }
 
 #[test]
-fn a_nix_file_that_stopped_reading_the_list_fails_through_the_real_binary() {
+fn a_nix_file_that_names_neither_the_config_nor_the_variable_fails_through_the_real_binary() {
     let (code, stderr) = verdict("unwired", &[("nix/mimalloc.nix", "{ }\n".to_owned())]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("nix/mimalloc.nix") && stderr.contains("does not use `.cargo/config.toml`"),
-        "{stderr}"
-    );
+    refused(code, &stderr, 2, "does not use `.cargo/config.toml`");
+    assert!(stderr.contains("does not use `MIMALLOC_DEFINES`"), "{stderr}");
+}
+
+#[test]
+fn a_nix_file_that_reads_the_config_but_never_names_the_variable_fails_through_the_real_binary() {
+    let nix = "list = builtins.readFile ../.cargo/config.toml;\n".to_owned();
+    let (code, stderr) = verdict("no-variable", &[("nix/mimalloc.nix", nix)]);
+    refused(code, &stderr, 1, "nix/mimalloc.nix: does not use `MIMALLOC_DEFINES`");
+}
+
+#[test]
+fn a_nix_file_that_names_the_variable_but_never_reads_the_config_fails_through_the_real_binary() {
+    let nix = "env = { MIMALLOC_DEFINES = \"\"; };\n".to_owned();
+    let (code, stderr) = verdict("no-config", &[("nix/mimalloc.nix", nix)]);
+    refused(code, &stderr, 1, "nix/mimalloc.nix: does not use `.cargo/config.toml`");
 }
 
 #[test]
@@ -233,9 +237,12 @@ fn an_absent_file_fails_through_the_real_binary() {
         }
         let output = run(&root);
         std::fs::remove_dir_all(&root).expect("remove the owned fixture");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{file}: {output:?}");
-        assert!(stderr.contains(&format!("{file}: could not be read")), "{file}: {stderr}");
+        refused(
+            output.status.code(),
+            &String::from_utf8_lossy(&output.stderr),
+            1,
+            &format!("{file}: could not be read"),
+        );
     }
 }
 
@@ -251,10 +258,11 @@ fn a_list_wider_than_the_posture_fails_through_the_real_binary() {
     for define in ["MI_SECURE_ENV=0", "MI_ENCODE_FREELIST=0", "MI_PADDING=0"] {
         let (code, stderr) = with_config("wider", config(&format!("{GOOD} {define}")));
         let name = define.split('=').next().expect("a name");
-        assert_eq!(code, Some(1), "{define}: {stderr}");
-        assert!(
-            stderr.contains(name) && stderr.contains("not part of the allocator's security posture"),
-            "{define}: {stderr}"
+        refused(
+            code,
+            &stderr,
+            1,
+            &format!("lists `{name}`, which is not part of the allocator's security posture"),
         );
     }
 }
@@ -273,8 +281,7 @@ fn an_env_key_beside_the_list_fails_through_the_real_binary() {
     ] {
         let text = format!("{}{key} = \"-UMI_SECURE -DMI_SECURE=0\"\n", config(GOOD));
         let (code, stderr) = with_config("env-key", text);
-        assert_eq!(code, Some(1), "{key}: {stderr}");
-        assert!(stderr.contains(&format!("`[env] {key}` is not allowed")), "{key}: {stderr}");
+        refused(code, &stderr, 1, &format!("`[env] {key}` is not allowed"));
     }
 }
 
@@ -283,8 +290,7 @@ fn a_build_wrapper_in_the_config_fails_through_the_real_binary() {
     for key in ["rustc-wrapper", "rustc-workspace-wrapper", "rustc"] {
         let text = format!("{}[build]\n{key} = \"sccache\"\n", config(GOOD));
         let (code, stderr) = with_config("build-wrapper", text);
-        assert_eq!(code, Some(1), "{key}: {stderr}");
-        assert!(stderr.contains(&format!("`[build] {key}` is not allowed")), "{key}: {stderr}");
+        refused(code, &stderr, 1, &format!("`[build] {key}` is not allowed"));
     }
 }
 
@@ -294,10 +300,11 @@ fn an_extensionless_cargo_config_fails_through_the_real_binary() {
     std::fs::write(root.join(".cargo/config"), config(GOOD)).expect("the shadowing config");
     let output = run(&root);
     std::fs::remove_dir_all(&root).expect("remove the owned fixture");
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(".cargo/config exists"),
-        "{output:?}"
+    refused(
+        output.status.code(),
+        &String::from_utf8_lossy(&output.stderr),
+        1,
+        ".cargo/config exists",
     );
 }
 
@@ -308,14 +315,31 @@ fn a_link_override_in_the_config_fails_through_the_real_binary() {
         config(GOOD)
     );
     let (code, stderr) = with_config("link-override", text);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("[target.x86_64-unknown-linux-gnu.mimalloc]"), "{stderr}");
+    refused(code, &stderr, 1, "[target.x86_64-unknown-linux-gnu.mimalloc]");
+}
+
+#[test]
+fn a_replaced_source_in_the_config_fails_through_the_real_binary() {
+    let text = format!(
+        "{}[source.crates-io]\nreplace-with = \"mirror\"\n[source.mirror]\ndirectory = \"vendor\"\n",
+        config(GOOD)
+    );
+    let (code, stderr) = with_config("source", text);
+    refused(code, &stderr, 2, "`[source.crates-io]` is not allowed");
+    assert!(stderr.contains("`[source.mirror]` is not allowed"), "{stderr}");
+}
+
+#[test]
+fn a_patch_table_in_the_config_fails_through_the_real_binary() {
+    let text = format!("{}[patch.crates-io]\nmimalloc = {{ path = \"elsewhere\" }}\n", config(GOOD));
+    let (code, stderr) = with_config("patch", text);
+    refused(code, &stderr, 1, "`[patch.crates-io]` is not allowed");
 }
 
 #[test]
 fn an_unrelated_target_table_and_build_key_pass_through_the_real_binary() {
     let text = format!(
-        "{}[build]\njobs = 4\n[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n",
+        "{}[build]\njobs = 4\n[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n[net]\nretry = 2\n",
         config(GOOD)
     );
     let (code, stderr) = with_config("unrelated", text);
@@ -326,45 +350,59 @@ fn an_unrelated_target_table_and_build_key_pass_through_the_real_binary() {
 fn a_comment_marker_inside_a_string_does_not_hide_a_define_through_the_real_binary() {
     let nix = format!("{NIX}sep = \"#\"; flags = [ \"-DMI_SECURE=0\" ];\n");
     let (code, stderr) = verdict("string-marker-nix", &[("nix/mimalloc.nix", nix)]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("nix/mimalloc.nix") && stderr.contains("MI_SECURE"),
-        "{stderr}"
-    );
+    refused(code, &stderr, 1, "nix/mimalloc.nix: writes `MI_SECURE` in code");
 }
 
 #[test]
 fn a_config_that_is_not_toml_fails_through_the_real_binary() {
     let (code, stderr) = with_config("not-toml", "[env\n".to_owned());
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains(".cargo/config.toml: is not valid TOML"), "{stderr}");
+    refused(code, &stderr, 1, ".cargo/config.toml: is not valid TOML");
 }
 
 #[test]
 fn an_entry_without_a_string_value_fails_through_the_real_binary() {
     let (code, stderr) = with_config("no-value", "[env]\nMIMALLOC_DEFINES = { force = true }\n".to_owned());
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("has no string `value`"), "{stderr}");
+    refused(code, &stderr, 1, "has no string `value`");
 }
 
 #[test]
 fn a_requirement_looser_than_an_exact_release_fails_through_the_real_binary() {
     for requirement in ["3.7.3", "^3.7.3", ">=3.7.3", "=3.7", "=3.7.3-rc.1"] {
-        for entry in [format!("\"{requirement}\""), format!("{{ version = \"{requirement}\" }}")] {
-            let (code, stderr) = with_manifest("loose", &entry);
-            assert_eq!(code, Some(1), "{entry}: {stderr}");
-            assert!(
-                stderr.contains(&format!("requires `{requirement}`")) && stderr.contains("not `=MAJOR.MINOR.PATCH`"),
-                "{entry}: {stderr}"
-            );
-        }
+        let entry = format!("{{ version = \"{requirement}\", features = [\"secure\"] }}");
+        let (code, stderr) = with_manifest("loose", &entry);
+        refused(
+            code,
+            &stderr,
+            1,
+            &format!("requires `{requirement}`, which is not `=MAJOR.MINOR.PATCH`"),
+        );
     }
 }
 
 #[test]
-fn a_pin_spelled_as_a_string_passes_through_the_real_binary() {
+fn a_bare_version_string_has_no_features_and_fails_through_the_real_binary() {
     let (code, stderr) = with_manifest("string-pin", "\"=3.7.3\"");
-    assert_eq!(code, Some(0), "{stderr}");
+    refused(code, &stderr, 1, "enables features []");
+}
+
+#[test]
+fn a_feature_set_other_than_secure_fails_through_the_real_binary() {
+    for features in [
+        "[]",
+        "[\"opt_arch\"]",
+        "[\"secure\", \"override\"]",
+        "[\"secure_basic\"]",
+        "[\"secure\", \"secure\"]",
+    ] {
+        let entry = format!("{{ version = \"=3.7.3\", features = {features} }}");
+        let (code, stderr) = with_manifest("features", &entry);
+        refused(
+            code,
+            &stderr,
+            1,
+            "not exactly [\"secure\"]: other features change the C build",
+        );
+    }
 }
 
 #[test]
@@ -375,35 +413,29 @@ fn a_dependency_that_points_elsewhere_than_crates_io_fails_through_the_real_bina
         "registry = \"other\"",
         "package = \"other\"",
     ] {
-        let (code, stderr) = with_manifest("redirected", &format!("{{ version = \"=3.7.3\", {key} }}"));
+        let entry = format!("{{ version = \"=3.7.3\", features = [\"secure\"], {key} }}");
+        let (code, stderr) = with_manifest("redirected", &entry);
         let name = key.split(' ').next().expect("a key");
-        assert_eq!(code, Some(1), "{key}: {stderr}");
-        assert!(stderr.contains(&format!("sets `{name}`")), "{key}: {stderr}");
+        refused(code, &stderr, 1, &format!("sets `{name}`"));
     }
 }
 
 #[test]
 fn a_dependency_with_no_version_fails_through_the_real_binary() {
     let (code, stderr) = with_manifest("no-version", "{ features = [\"secure\"] }");
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("has no `version`"), "{stderr}");
+    refused(code, &stderr, 1, "has no `version`");
 }
 
 #[test]
 fn a_manifest_without_the_dependency_fails_through_the_real_binary() {
     let (code, stderr) = verdict("no-pin", &[("Cargo.toml", "[workspace]\nmembers = []\n".to_owned())]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("has no `[workspace.dependencies] mimalloc` entry"),
-        "{stderr}"
-    );
+    refused(code, &stderr, 1, "has no `[workspace.dependencies] mimalloc` entry");
 }
 
 #[test]
 fn a_manifest_that_is_not_toml_fails_through_the_real_binary() {
     let (code, stderr) = verdict("manifest-not-toml", &[("Cargo.toml", "[workspace\n".to_owned())]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("Cargo.toml: is not valid TOML"), "{stderr}");
+    refused(code, &stderr, 1, "Cargo.toml: is not valid TOML");
 }
 
 #[test]
@@ -411,18 +443,17 @@ fn a_package_that_is_not_from_the_registry_fails_through_the_real_binary() {
     let sys = |source| package("libmimalloc-sys", "3.7.3", source, true);
     let published = package("mimalloc", "3.7.3", Some(CRATES_IO), true);
     let (code, stderr) = with_lock("path", &published, &sys(None));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("`libmimalloc-sys` has no `source`"), "{stderr}");
+    refused(code, &stderr, 1, "`libmimalloc-sys` has no `source`");
     let (code, stderr) = with_lock("git", &published, &sys(Some("git+https://example.com/mimalloc")));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("`libmimalloc-sys` comes from `git+https://example.com/mimalloc`"),
-        "{stderr}"
+    refused(
+        code,
+        &stderr,
+        1,
+        "`libmimalloc-sys` comes from `git+https://example.com/mimalloc`",
     );
     let patched = package("mimalloc", "3.7.3", None, false);
     let (code, stderr) = with_lock("patched", &patched, &sys(Some(CRATES_IO)));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("`mimalloc` has no `source`"), "{stderr}");
+    refused(code, &stderr, 1, "`mimalloc` has no `source`");
 }
 
 #[test]
@@ -432,26 +463,22 @@ fn a_package_locked_at_another_version_than_the_pin_fails_through_the_real_binar
         &package("mimalloc", "3.7.3", Some(CRATES_IO), true),
         &package("libmimalloc-sys", "3.7.4", Some(CRATES_IO), true),
     );
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("`libmimalloc-sys` is locked at `3.7.4`"), "{stderr}");
+    refused(code, &stderr, 1, "`libmimalloc-sys` is locked at `3.7.4`");
     let (code, stderr) = with_lock(
         "mimalloc-moved",
         &package("mimalloc", "3.7.2", Some(CRATES_IO), true),
         &package("libmimalloc-sys", "3.7.3", Some(CRATES_IO), true),
     );
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("`mimalloc` is locked at `3.7.2`"), "{stderr}");
+    refused(code, &stderr, 1, "`mimalloc` is locked at `3.7.2`");
 }
 
 #[test]
 fn a_package_missing_from_the_lock_fails_through_the_real_binary() {
     let published = |name| package(name, "3.7.3", Some(CRATES_IO), true);
     let (code, stderr) = with_lock("no-sys", &published("mimalloc"), "");
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("`libmimalloc-sys` is not locked"), "{stderr}");
+    refused(code, &stderr, 1, "`libmimalloc-sys` is not locked");
     let (code, stderr) = with_lock("no-mimalloc", "", &published("libmimalloc-sys"));
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("`mimalloc` is not locked"), "{stderr}");
+    refused(code, &stderr, 1, "`mimalloc` is not locked");
 }
 
 #[test]
@@ -459,11 +486,7 @@ fn a_package_locked_twice_fails_through_the_real_binary() {
     let again = package("libmimalloc-sys", "3.7.2", Some(CRATES_IO), true);
     let sys = format!("{}{again}", package("libmimalloc-sys", "3.7.3", Some(CRATES_IO), true));
     let (code, stderr) = with_lock("twice", &package("mimalloc", "3.7.3", Some(CRATES_IO), true), &sys);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("`libmimalloc-sys` is locked at more than one version"),
-        "{stderr}"
-    );
+    refused(code, &stderr, 1, "`libmimalloc-sys` is locked at more than one version");
 }
 
 #[test]
@@ -473,13 +496,11 @@ fn a_registry_package_without_a_checksum_fails_through_the_real_binary() {
         &package("mimalloc", "3.7.3", Some(CRATES_IO), false),
         &package("libmimalloc-sys", "3.7.3", Some(CRATES_IO), true),
     );
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("`mimalloc` has no `checksum`"), "{stderr}");
+    refused(code, &stderr, 1, "`mimalloc` has no `checksum`");
 }
 
 #[test]
 fn a_lock_that_is_not_toml_fails_through_the_real_binary() {
     let (code, stderr) = verdict("lock-not-toml", &[("Cargo.lock", "[[package]\n".to_owned())]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("Cargo.lock: is not valid TOML"), "{stderr}");
+    refused(code, &stderr, 1, "Cargo.lock: is not valid TOML");
 }

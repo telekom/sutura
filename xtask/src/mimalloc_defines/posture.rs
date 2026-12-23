@@ -3,7 +3,7 @@
 //!
 //! The parse rules are those of upstream `libmimalloc-sys` 3.7.3's build script for that variable
 //! (split on whitespace or comma, split each item on its first `=`), plus one it does not have: an
-//! item whose name is not a C identifier is refused, because it would reach the compiler as a flag.
+//! item whose name is not a C identifier is refused, because `cc` passes each item as `-D<item>`.
 
 use std::fmt;
 use std::str::FromStr;
@@ -57,7 +57,7 @@ impl FromStr for Define {
 /// Why a list is not the posture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PostureError {
-    /// An item whose name is not a C identifier; it would reach the compiler as a flag.
+    /// An item whose name is not a C identifier; `cc` would pass it as `-D<item>`.
     NotAnIdentifier { item: String },
     /// A define on [`FORBIDDEN`] is listed.
     Forbidden { name: &'static str },

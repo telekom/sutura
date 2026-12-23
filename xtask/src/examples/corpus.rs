@@ -529,7 +529,7 @@ mod tests {
         "  \"crates/sutura-catalog-datahub\",\n",
         "  \"xtask\",\n",
         "]\n",
-        "exclude = [\"vendor\"]\n",
+        "exclude = [\"vendor/mimalloc_rust\"]\n",
         "\n",
         "[workspace.package]\n",
         "version = \"0.4.1\"\n",
@@ -592,7 +592,7 @@ mod tests {
         let scope = members();
         assert_eq!(scope.owner("crates/sutura-cli/tests/example.rs"), Some("crates/sutura-cli"));
         assert_eq!(
-            scope.owner("vendor/rust-oracledb/src/lib.rs"),
+            scope.owner("vendor/mimalloc_rust/src/lib.rs"),
             None,
             "`[workspace] exclude` keeps it out of the member list, so a `#[test]` in it is not a run here"
         );
@@ -617,7 +617,7 @@ mod tests {
                 (ANCHOR, b"#[test]\nfn t() {}\n" as &[u8]),
                 ("crates/sutura-cli/tests/example.rs", b"#[test]\nfn u() {}\n"),
                 ("crates/sutura-cli/README.md", b"not rust\n"),
-                ("vendor/rust-oracledb/src/lib.rs", b"#[test]\nfn v() {}\n"),
+                ("vendor/mimalloc_rust/src/lib.rs", b"#[test]\nfn v() {}\n"),
                 ("xtask/src/examples.rs", b"// this gate's own crate\n"),
             ],
         );

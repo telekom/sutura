@@ -1,7 +1,7 @@
 edition = "2024"
 max_width = 130
 
-# NOT `ignore = ["vendor"]`. It reads as a way to keep the vendored allocator un-reformatted and it
+# NOT `ignore = ["vendor"]`. It reads as a way to keep the vendored crates un-reformatted and it
 # is not one: the option is NIGHTLY-only, so on the pinned stable rustfmt prints `can't set ignore
 # ... unstable features are only available in nightly channel` and formats vendor regardless -
 # enforcement that does nothing, which is the shape this repository refuses.

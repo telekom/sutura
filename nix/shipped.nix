@@ -263,7 +263,7 @@ let
     let
       args = commonArgs // {
         CARGO_PROFILE = profile;
-      } // pkgs.lib.optionalAttrs (hostRustTarget != null) (mimalloc.cflagsFor hostRustTarget);
+      };
     in
     # `doCheck = false` ON THE DEPS DERIVATION, stated rather than defaulted because
     # `cargo xtask check-warm-start` requires every `buildDepsOnly` to say which it is. crane

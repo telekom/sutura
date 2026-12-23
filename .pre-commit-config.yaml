@@ -15,7 +15,7 @@ repos:
         name: cargo fmt
         # Through xtask, not `cargo fmt --all`: `--all` formats every package cargo
         # metadata reports, INCLUDING path dependencies that `[workspace] exclude` keeps out
-        # of the member list. It wanted to rewrite the vendored mimalloc source, which is the
+        # of the member list. It wanted to rewrite the vendored source, which is the
         # one thing vendoring must not do. xtask derives the package list instead.
         #
         # THROUGH THE DEVENV ENVIRONMENT, so the pinned NIGHTLY rustfmt is what runs however
