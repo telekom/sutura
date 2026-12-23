@@ -5,7 +5,7 @@
 # so the one input is `lib`.
 #
 # `libmimalloc-sys` is a registry crate, so crane builds its C with the `cc` crate in the dependency
-# derivation, and the final derivation compiles it again (GitHub Actions run 51393562822 prints
+# derivation, and the final derivation compiles it again (GitHub Actions run 51401459436 prints
 # `Compiling libmimalloc-sys` in both). Its build script reads two kinds of variable that this file
 # supplies:
 #
