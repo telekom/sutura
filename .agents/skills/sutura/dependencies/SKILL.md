@@ -129,3 +129,37 @@ dependency pins with `~`, and the reason goes next to the pin rather than in a c
 client resolves as ONE `ureq`, the version `docs/adr/0018`'s cost was measured against, and that
 none of the two client crates `docs/adr/0023`'s no-client measurement forbids resolves in the lock
 at all.
+
+## Dependabot pull requests: what lands alone, what needs a human
+
+Measured 2026-12-23 over the 40 newest Dependabot PRs (`gh pr list --author "app/dependabot"
+--state all --limit 40`, then the check runs of every commit of each PR). 17 merged with no human
+commit. The required checks on `main` are `ci`, `ci-aggregate` and `pr-title`
+(`gh api repos/telekom/sutura/rules/branches/main`); the `audit` job of `security-audit.yml` is not
+required, and #2325 reads `UNSTABLE` for that reason.
+
+| Cause of a red | PRs | What handles it | Human needed |
+| --- | --- | --- | --- |
+| Stale `npmDepsHash` on the first head | 2059, 2124, 2189, 2307, 2325, 1850 | `refresh-npm` in `dependabot-action-inputs.yml` commits the hash (#1968, 2026-11-18) | only 1850, which is older |
+| Stale `devco/action-inputs` | 1950, 2060, 1601, 1501 | `refresh` in the same file (#1616, 2026-10-27) | only 1601 and 1501, which are older |
+| Duplicate `pull_request` runs for one head, two cancelled | 2061 | `labels: []` in `dependabot.yml` (#2062, 2026-11-23) | no |
+| A bump rewrote vendored manifests under `vendor/` | 1735, 1736, 1739, 1750-1754 | `members = []` in `fuzz/Cargo.toml` (#1756); no `/fuzz` PR since 2026-11-03 | no |
+| An advisory already in the base lock | 1601, 1602, 1850, 1852, 2325 | nothing, on purpose: `ci` runs `nix run .#deny` when a lock changes and `security-audit.yml` scans the deck's npm lock | yes: fix the advisory, then merge `main` into the PR |
+| The bumped package broke the build or a test | 2307, 2249, 2248, 1952, 1605, 1604 | nothing | yes |
+| A major bump edits `Cargo.toml` | 2308 | `refresh-cargo` refuses it; `ignore` in `dependabot.yml` stops a known-incompatible one | yes |
+
+Limits.
+
+- `refresh-cargo` (#2250, 2026-12-14) has refused one PR (2308). None of the 40 carries a
+  `reconcile Cargo locks` commit, so its reconcile path is unobserved on a real Dependabot PR.
+- A human commit on top of a Dependabot head can leave a red maintenance check: `refresh-npm` failed
+  with `unexpected changed path` on the fix commit of #2307. It is not a required check. The jobs
+  run on every head, so they also refresh a record that a human edit made stale; a skip for human
+  heads would drop that.
+- Cooldown does not help here. Dependabot applies a 3-day default to version updates and none to
+  security updates (options reference, `cooldown`). #2307 opened at 17:15 UTC on 2026-12-21 with
+  `@slidev/cli` 53.5.1 (published 2026-12-17) and not 53.5.2 (published 2026-12-21, 01:25 UTC);
+  `@slidev/addon-comark` was first published with 53.5.0, on 2026-12-16. A longer cooldown moves
+  the break by days and does not remove it.
+- The security-updates group (`applies-to: security-updates`) would merge concurrent security PRs.
+  Only #2325 of the 40 has a security-update branch name (a package and version, not a group).
