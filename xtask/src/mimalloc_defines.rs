@@ -8,9 +8,10 @@
 //! is the list, both paths read it, and this gate holds the three parts of that arrangement:
 //!
 //! 1. the entry is a forced table whose value is a valid list containing every define in
-//!    [`posture::POSTURE`] at exactly that value;
-//! 2. `nix/mimalloc.nix` reads `.cargo/config.toml` and writes no posture define itself;
-//! 3. `build.rs` reads `MIMALLOC_DEFINES` through [`posture`] and writes no posture define itself.
+//!    [`posture::POSTURE`] at exactly that value and none in [`posture::FORBIDDEN`];
+//! 2. `nix/mimalloc.nix` reads `.cargo/config.toml` and writes no posture or forbidden define itself;
+//! 3. `build.rs` reads `MIMALLOC_DEFINES` through [`posture`] and writes no posture or forbidden
+//!    define itself.
 //!
 //! [`posture`] is `vendor/mimalloc_rust/libmimalloc-sys/posture.rs`, included by path: the file
 //! `build.rs` compiles is the file the tests here run, so the build refusal is tested, not described.
@@ -70,7 +71,7 @@ enum Finding {
         kind: std::io::ErrorKind,
     },
     Config(ConfigFault),
-    /// A posture define written in code, where it can drift from the list.
+    /// A posture or forbidden define written in code, where it can drift from the list.
     HandWritten {
         file: &'static str,
         name: &'static str,
@@ -133,8 +134,10 @@ fn check_reader(file: &'static str, text: &str, marker: &str, needs: &[&'static 
         .map(|needs| Finding::NotWired { file, needs });
     let written = posture::POSTURE
         .iter()
-        .filter(|(name, _)| code.contains(name))
-        .map(|(name, _)| Finding::HandWritten { file, name });
+        .map(|(name, _)| name)
+        .chain(&posture::FORBIDDEN)
+        .filter(|name| code.contains(**name))
+        .map(|name| Finding::HandWritten { file, name });
     unwired.chain(written).collect()
 }
 

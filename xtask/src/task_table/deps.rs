@@ -168,7 +168,7 @@ pub(crate) const TASKS: &[Task] = &[
             seeds: &[
                 (
                     ".cargo/config.toml",
-                    "[env]\nMIMALLOC_DEFINES = { value = \"MI_SECURE=4 MI_GUARDED=0 MI_DEFAULT_GUARDED_SAMPLE_RATE=0 MI_PADDING_CHECK_BYTES=1\", force = true }\n",
+                    "[env]\nMIMALLOC_DEFINES = { value = \"MI_SECURE=3 MI_PADDING_CHECK_BYTES=1\", force = true }\n",
                 ),
                 (
                     "nix/mimalloc.nix",

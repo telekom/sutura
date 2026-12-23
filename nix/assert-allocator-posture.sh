@@ -2,10 +2,12 @@
 # ASSERT that a linked `sutura` reports the allocator posture it was built with.
 #
 # `MIMALLOC_VERBOSE=1` makes mimalloc print its compile-time configuration to stderr when it
-# starts. Two of the lines are the posture `.cargo/config.toml` asks for:
+# starts. One line is the posture `.cargo/config.toml` asks for:
 #
 #   secure level: 4                  from MI_SECURE=4
-#   guarded mode: enabled, rate=0    from MI_GUARDED=1 and MI_DEFAULT_GUARDED_SAMPLE_RATE=0
+#
+# A `guarded mode:` line must be ABSENT. mimalloc prints it only when compiled with `MI_GUARDED`
+# (`src/util/options.c`), so its absence shows that guarded-sample mode is not compiled in.
 #
 # That is the one place the real archive is read back, on the link path the release uses. Secure
 # environment mode accepts `MIMALLOC_VERBOSE` and ignores the other `MIMALLOC_*` variables, so the
@@ -25,23 +27,25 @@ set -euo pipefail
 posture_verdict() {
   local out
   out="$(cat)"
-  local missing=0 want
-  for want in 'secure level: 4$' 'guarded mode: enabled, rate=0$'; do
-    if ! grep -Eq -- "$want" <<<"$out"; then
-      echo "missing: ${want%\$}"
-      missing=1
-    fi
-  done
-  return "$missing"
+  local refused=0
+  if ! grep -Eq -- 'secure level: 4$' <<<"$out"; then
+    echo "missing: secure level: 4"
+    refused=1
+  fi
+  if grep -q -- 'guarded mode' <<<"$out"; then
+    echo "unexpected: a guarded mode line"
+    refused=1
+  fi
+  return "$refused"
 }
 
 # A verdict nobody has seen refuse is not known to work: it must pass the real lines and refuse a
 # weaker build before it is allowed to judge a binary.
-printf 'secure level: 4\nguarded mode: enabled, rate=0\n' | posture_verdict >/dev/null \
+printf 'secure level: 4\n' | posture_verdict >/dev/null \
   || { echo "::error::posture_verdict refuses the lines a correct build prints"; exit 1; }
-for weaker in 'secure level: 3\nguarded mode: enabled, rate=0\n' \
-              'secure level: 4\n' \
-              'secure level: 4\nguarded mode: enabled, rate=100\n'; do
+for weaker in 'secure level: 3\n' \
+              '' \
+              'secure level: 4\nguarded mode: enabled, rate=0\n'; do
   if printf '%b' "$weaker" | posture_verdict >/dev/null; then
     echo "::error::posture_verdict accepts a weaker build: ${weaker}"
     exit 1
@@ -82,4 +86,4 @@ if ! missing="$(posture_verdict <<<"$output")"; then
   echo "::error::${triple}: ${path} does not report the posture .cargo/config.toml asks for (${missing//$'\n'/; }). The allocator was built without it, or reports it differently."
   exit 1
 fi
-echo "::notice::${triple}: ${path} reports secure level 4 and guarded mode enabled with rate 0. MI_PADDING_CHECK_BYTES is not shown by this output."
+echo "::notice::${triple}: ${path} reports secure level 4 and no guarded mode line. MI_PADDING_CHECK_BYTES is not shown by this output."

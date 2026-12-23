@@ -15,14 +15,12 @@ use std::str::FromStr;
 
 /// What `MI_SECURE=4` builds must carry, as `(name, value)`.
 ///
-/// Neither upstream nor `MI_SECURE` supplies the last three: guard-page sampling compiled in but
-/// dormant, and the byte-precise padding check that 3.5.0 moved out of `MI_SECURE=4`.
-pub(crate) const POSTURE: [(&str, &str); 4] = [
-    ("MI_SECURE", "4"),
-    ("MI_GUARDED", "1"),
-    ("MI_DEFAULT_GUARDED_SAMPLE_RATE", "0"),
-    ("MI_PADDING_CHECK_BYTES", "1"),
-];
+/// `MI_SECURE=4` is level 3 since 3.5.0; the byte-precise padding check moved to level 5, so it is
+/// set on its own.
+pub(crate) const POSTURE: [(&str, &str); 2] = [("MI_SECURE", "4"), ("MI_PADDING_CHECK_BYTES", "1")];
+
+/// Defines no build may carry: guarded-sample mode, which was dropped because it is dormant.
+pub(crate) const FORBIDDEN: [&str; 2] = ["MI_GUARDED", "MI_DEFAULT_GUARDED_SAMPLE_RATE"];
 
 /// One item of `MIMALLOC_DEFINES`: a C identifier and an optional value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +66,8 @@ pub(crate) enum PostureError {
     Unset,
     /// An item whose name is not a C identifier; it would reach the compiler as a flag.
     NotAnIdentifier { item: String },
+    /// A define on [`FORBIDDEN`] is listed.
+    Forbidden { name: &'static str },
     /// A required define is not listed.
     Missing { name: &'static str },
     /// A required define is listed with another value, or without one. Every occurrence counts:
@@ -90,6 +90,10 @@ impl fmt::Display for PostureError {
                  do not override it with `--config` or an environment entry that lacks `force = true`"
             ),
             Self::NotAnIdentifier { item } => write!(f, "MIMALLOC_DEFINES item `{item}` does not start with a C identifier"),
+            Self::Forbidden { name } => write!(
+                f,
+                "MIMALLOC_DEFINES lists `{name}`, which the allocator's build no longer carries"
+            ),
             Self::Missing { name } => write!(
                 f,
                 "MIMALLOC_DEFINES does not define `{name}`, which the allocator's security posture requires"
@@ -112,8 +116,13 @@ pub(crate) fn parse(list: &str) -> Result<Vec<Define>, PostureError> {
         .collect()
 }
 
-/// Refuse a list that lacks, or contradicts, any of [`POSTURE`].
+/// Refuse a list that lacks, or contradicts, any of [`POSTURE`], or carries any of [`FORBIDDEN`].
 pub(crate) fn require(defines: &[Define]) -> Result<(), PostureError> {
+    for name in FORBIDDEN {
+        if defines.iter().any(|define| define.name == name) {
+            return Err(PostureError::Forbidden { name });
+        }
+    }
     for (name, want) in POSTURE {
         let mut listed = false;
         for define in defines.iter().filter(|define| define.name == name) {

@@ -9,11 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const GOOD: &str = "MI_SECURE=4 MI_GUARDED=1 MI_DEFAULT_GUARDED_SAMPLE_RATE=0 MI_PADDING_CHECK_BYTES=1";
+const GOOD: &str = "MI_SECURE=4 MI_PADDING_CHECK_BYTES=1";
 /// A comment that names a posture define is not a second copy of it.
-const NIX: &str = "# MI_GUARDED=1 is explained where the list is.\nlist = (builtins.fromTOML (builtins.readFile ../.cargo/config.toml)).env.MIMALLOC_DEFINES.value;\n";
+const NIX: &str = "# MI_SECURE=4 is explained where the list is.\nlist = (builtins.fromTOML (builtins.readFile ../.cargo/config.toml)).env.MIMALLOC_DEFINES.value;\n";
 const BUILD_RS: &str =
-    "// MI_GUARDED lives in the config.\nlet d = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\n";
+    "// MI_SECURE lives in the config.\nlet d = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\n";
 
 fn config(list: &str) -> String {
     format!("[env]\nMIMALLOC_DEFINES = {{ value = \"{list}\", force = true }}\n")
@@ -69,10 +69,9 @@ fn a_tree_with_one_forced_list_passes_through_the_real_binary() {
 
 #[test]
 fn a_dropped_define_fails_through_the_real_binary() {
-    let list = "MI_SECURE=4 MI_GUARDED=1 MI_PADDING_CHECK_BYTES=1";
-    let (code, stderr) = verdict("dropped", &config(list), NIX, BUILD_RS);
+    let (code, stderr) = verdict("dropped", &config("MI_SECURE=4"), NIX, BUILD_RS);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("MI_DEFAULT_GUARDED_SAMPLE_RATE"), "{stderr}");
+    assert!(stderr.contains("MI_PADDING_CHECK_BYTES"), "{stderr}");
 }
 
 #[test]
@@ -88,11 +87,11 @@ fn a_changed_value_fails_through_the_real_binary() {
 
 #[test]
 fn a_second_copy_of_a_define_in_nix_fails_through_the_real_binary() {
-    let nix = format!("{NIX}flags = [ \"-DMI_GUARDED=1\" ];\n");
+    let nix = format!("{NIX}flags = [ \"-DMI_SECURE=4\" ];\n");
     let (code, stderr) = verdict("nix-copy", &config(GOOD), &nix, BUILD_RS);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
-        stderr.contains("nix/mimalloc.nix") && stderr.contains("MI_GUARDED"),
+        stderr.contains("nix/mimalloc.nix") && stderr.contains("MI_SECURE"),
         "{stderr}"
     );
 }
@@ -106,10 +105,10 @@ fn a_weakening_after_a_correct_entry_fails_through_the_real_binary() {
 
 #[test]
 fn a_required_define_without_a_value_fails_through_the_real_binary() {
-    let list = GOOD.replace("MI_GUARDED=1", "MI_GUARDED");
+    let list = GOOD.replace("MI_PADDING_CHECK_BYTES=1", "MI_PADDING_CHECK_BYTES");
     let (code, stderr) = verdict("valueless", &config(&list), NIX, BUILD_RS);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("MI_GUARDED"), "{stderr}");
+    assert!(stderr.contains("MI_PADDING_CHECK_BYTES"), "{stderr}");
 }
 
 #[test]
@@ -145,10 +144,43 @@ fn a_missing_entry_fails_through_the_real_binary() {
 
 #[test]
 fn a_second_copy_of_a_define_in_build_rs_fails_through_the_real_binary() {
-    let build_rs = format!("{BUILD_RS}build.define(\"MI_GUARDED\", \"1\");\n");
+    let build_rs = format!("{BUILD_RS}build.define(\"MI_PADDING_CHECK_BYTES\", \"1\");\n");
     let (code, stderr) = verdict("rs-copy", &config(GOOD), NIX, &build_rs);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("build.rs") && stderr.contains("MI_GUARDED"), "{stderr}");
+    assert!(
+        stderr.contains("build.rs") && stderr.contains("MI_PADDING_CHECK_BYTES"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_dropped_guarded_define_in_the_list_fails_through_the_real_binary() {
+    for name in ["MI_GUARDED", "MI_DEFAULT_GUARDED_SAMPLE_RATE"] {
+        let (code, stderr) = verdict(name, &config(&format!("{GOOD} {name}=0")), NIX, BUILD_RS);
+        assert_eq!(code, Some(1), "{name}: {stderr}");
+        assert!(
+            stderr.contains(name) && stderr.contains("no longer carries"),
+            "{name}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_dropped_guarded_define_in_nix_or_build_rs_fails_through_the_real_binary() {
+    let nix = format!("{NIX}flags = [ \"-DMI_GUARDED=1\" ];\n");
+    let build_rs = format!("{BUILD_RS}build.define(\"MI_DEFAULT_GUARDED_SAMPLE_RATE\", \"0\");\n");
+    let (code, stderr) = verdict("forbidden-nix", &config(GOOD), &nix, BUILD_RS);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("nix/mimalloc.nix") && stderr.contains("MI_GUARDED"),
+        "{stderr}"
+    );
+    let (code, stderr) = verdict("forbidden-rs", &config(GOOD), NIX, &build_rs);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("build.rs") && stderr.contains("MI_DEFAULT_GUARDED_SAMPLE_RATE"),
+        "{stderr}"
+    );
 }
 
 #[test]

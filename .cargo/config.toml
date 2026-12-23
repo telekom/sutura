@@ -73,13 +73,6 @@ rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 #
 #   MI_SECURE=4                      level 4 of upstream's 0-5 scale (`config.h:37-49`): padding on each
 #                                    block, checked on free, and delayed reuse of freed blocks.
-#   MI_GUARDED=1                     guard-page sampling compiled in. Its own gate
-#                                    (`include/mimalloc/config.h:107`, `MI_DEBUG && !defined(NDEBUG)`)
-#                                    is never met by a release build, so the define overrides it.
-#   MI_DEFAULT_GUARDED_SAMPLE_RATE=0 dormant: no guard page is armed. Upstream's default is already 0;
-#                                    it is written so an upstream change cannot arm one unasked. In
-#                                    secure environment mode `MIMALLOC_GUARDED_SAMPLE_RATE` is ignored,
-#                                    so the environment cannot arm it either.
 #   MI_PADDING_CHECK_BYTES=1         byte-precise overflow check on free. 3.5.0 made `MI_SECURE=4` mean
 #                                    level 3 and moved that check to level 5.
 #
@@ -87,4 +80,4 @@ rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 # file by working directory, so a cargo run started outside the repository does not see it, and `build.rs`
 # then refuses to build. No THP define is set: nothing here enables `no_thp`.
 [env]
-MIMALLOC_DEFINES = { value = "MI_SECURE=4 MI_GUARDED=1 MI_DEFAULT_GUARDED_SAMPLE_RATE=0 MI_PADDING_CHECK_BYTES=1", force = true }
+MIMALLOC_DEFINES = { value = "MI_SECURE=4 MI_PADDING_CHECK_BYTES=1", force = true }
