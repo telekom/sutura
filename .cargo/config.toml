@@ -65,7 +65,8 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [target.aarch64-unknown-linux-musl]
 rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 
-# THE ALLOCATOR'S COMPILE-TIME SECURITY POSTURE, written once. The vendored `libmimalloc-sys/build.rs`
+# THE ALLOCATOR'S COMPILE-TIME SECURITY POSTURE. This entry is the list, held equal to `POSTURE` in
+# `posture.rs` by `cargo xtask check-mimalloc-defines`. The vendored `libmimalloc-sys/build.rs`
 # (bare cargo, and the clippy and nextest checks) reads this entry as `MIMALLOC_DEFINES`, and
 # `nix/mimalloc.nix` (the cached archive the shipped binaries link) parses this file. The list is
 # CLOSED: `vendor/mimalloc_rust/libmimalloc-sys/posture.rs` refuses a `secure` build whose list is
