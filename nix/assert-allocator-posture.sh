@@ -4,16 +4,20 @@
 # `MIMALLOC_VERBOSE=1` makes mimalloc print its compile-time configuration to stderr when it
 # starts. Three lines are the posture `.cargo/config.toml` asks for:
 #
-#   secure level: 4                  from MI_SECURE=4
+#   secure level: 4                  from MI_SECURE=4: the only line that reads the level
 #   padding     : enabled            from MI_PADDING, which config.h derives from MI_SECURE>=4
 #   free lists  : encoded (...)      from MI_ENCODE_FREELIST, which config.h derives from MI_SECURE>=1
+#
+# The last two show those features are on, not at which level: `encoded` also holds at level 1.
 #
 # A `guarded mode:` line must be ABSENT. mimalloc prints it only when compiled with `MI_GUARDED`
 # (`src/util/options.c`), so its absence shows that guarded-sample mode is not compiled in.
 #
-# That is the one place the real archive is read back, on the link path the release uses. Secure
-# environment mode accepts `MIMALLOC_VERBOSE` and ignores the other `MIMALLOC_*` variables, so the
-# variable cannot change what is printed.
+# That is the one place an archive is read back from a linked binary: the `ci`-profile archive
+# (-O0) the cross-link job links, not the release archive. Secure environment mode reads only
+# `MIMALLOC_SHOW_STATS`, `MIMALLOC_VERBOSE`, `MIMALLOC_SHOW_ERRORS` and `MIMALLOC_ALLOW_THP` and
+# ignores the other `MIMALLOC_*` variables (`src/util/options.c:827-837`); none of the four changes
+# these compile-time lines.
 #
 # WHAT IT DOES NOT SHOW. `MI_PADDING_CHECK_BYTES=1`: the `padding` line says `byte precise` only for
 # `MI_PADDING` above 1 (`src/util/options.c:343`), which `config.h` never sets, so byte-precise

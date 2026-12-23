@@ -80,10 +80,10 @@ rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 # file by working directory, so a cargo run started outside the repository does not see it, and `build.rs`
 # then refuses to build. No THP define is set: nothing here enables `no_thp`.
 #
-# `cargo xtask check-mimalloc-defines` refuses a compiler variable (`CFLAGS`, `CC` and their kin) in this
-# `[env]` and any `[target.*.mimalloc]` table, because cc-rs applies the `CFLAGS` family after the defines
-# and a `links` override skips `build.rs`. It reads this file only: the same variable in the shell, in
-# another cargo config or on `--config` is not seen, and the bare-cargo build is not read back at run time.
-# The nix path is: it preprocesses its own flags and requires every define.
+# `cargo xtask check-mimalloc-defines` refuses any other key in this `[env]` (the variables that reach the
+# C compiler after the defines are an open set), a `[build]` `rustc-wrapper` or `rustc-workspace-wrapper`,
+# and any `[target.*.mimalloc]` table (a `links` override skips `build.rs`). It reads this file only: the
+# shell, another cargo config, `--config` and other `[build]` keys are not seen, and the bare-cargo build
+# is not read back at run time. The nix path is: it preprocesses its own flags and requires every define.
 [env]
 MIMALLOC_DEFINES = { value = "MI_SECURE=4 MI_PADDING_CHECK_BYTES=1", force = true }

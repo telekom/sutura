@@ -270,7 +270,7 @@ jobs:
       # `Link check` step linked, and on `x86_64-unknown-linux-musl` this runner can run it: with
       # `MIMALLOC_VERBOSE=1` it must print `secure level: 4`, `padding     : enabled`, `free lists  : encoded` and no `guarded mode` line. On
       # `aarch64-unknown-linux-gnu` the runner cannot, and the script says NOT RUN rather than passing
-      # silently. What it cannot show is in `nix/assert-allocator-posture.sh`: the padding define.
+      # silently. What it cannot show is in `nix/assert-allocator-posture.sh`: `MI_PADDING_CHECK_BYTES`.
       - name: Allocator posture
         env:
           TARGET: ${{ matrix.target }}

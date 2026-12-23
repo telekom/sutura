@@ -99,7 +99,8 @@ impl fmt::Display for PostureError {
             ),
             Self::Unknown { name } => write!(
                 f,
-                "MIMALLOC_DEFINES lists `{name}`, which is not part of the allocator's security posture. The list is exactly `MI_SECURE=4` and `MI_PADDING_CHECK_BYTES=1`; any other define could weaken it"
+                "MIMALLOC_DEFINES lists `{name}`, which is not part of the allocator's security posture. The list is exactly `{}`; any other define could weaken it",
+                POSTURE.map(|(name, want)| format!("{name}={want}")).join(" ")
             ),
             Self::Missing { name } => write!(
                 f,

@@ -12,7 +12,9 @@
 # literal `nix build .#<package>` there as a release output. This goes around that refusal on
 # purpose: the package is `ci`-profile and installs no `bin/`. The refusal's own exemption for such a
 # package (`deps`, in `xtask/src/workflows/reach.rs`) needs a property check and cells, and that file
-# is 987 lines against the 1000-line cap.
+# is 987 lines against the 1000-line cap. The cost: `check-workflows` no longer sees what this script
+# builds, and a later edit of it, say to a release package, is hidden from that refusal. The cheaper
+# alternative, not done here, is a `checks.*` output, which the refusal already allows.
 set -euo pipefail
 
 nix build .#mimalloc-archives -L --no-link

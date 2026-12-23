@@ -225,24 +225,30 @@ fn a_list_wider_than_the_posture_fails_through_the_real_binary() {
 }
 
 #[test]
-fn a_compiler_variable_in_the_config_fails_through_the_real_binary() {
+fn an_env_key_beside_the_list_fails_through_the_real_binary() {
     for key in [
         "CFLAGS",
-        "CFLAGS_x86_64_unknown_linux_musl",
-        "CPPFLAGS",
         "CXXFLAGS",
-        "CC",
-        "CC_x86_64_unknown_linux_musl",
-        "NIX_CFLAGS_COMPILE",
-        "TARGET_CFLAGS",
+        "CFLAGS_x86_64_unknown_linux_musl",
+        "HOST_CFLAGS",
+        "TARGET_CXX",
+        "NIX_CFLAGS_COMPILE_x86_64_unknown_linux_gnu",
+        "OTHER",
     ] {
-        let text = format!("{}{key} = \"-UMI_SECURE\"\n", config(GOOD));
-        let (code, stderr) = verdict("compiler-variable", &text, NIX, BUILD_RS);
+        let text = format!("{}{key} = \"-UMI_SECURE -DMI_SECURE=0\"\n", config(GOOD));
+        let (code, stderr) = verdict("env-key", &text, NIX, BUILD_RS);
         assert_eq!(code, Some(1), "{key}: {stderr}");
-        assert!(
-            stderr.contains(&format!("`[env] {key}`")) && stderr.contains("compiler variable"),
-            "{key}: {stderr}"
-        );
+        assert!(stderr.contains(&format!("`[env] {key}` is not allowed")), "{key}: {stderr}");
+    }
+}
+
+#[test]
+fn a_build_wrapper_in_the_config_fails_through_the_real_binary() {
+    for key in ["rustc-wrapper", "rustc-workspace-wrapper"] {
+        let text = format!("{}[build]\n{key} = \"sccache\"\n", config(GOOD));
+        let (code, stderr) = verdict("build-wrapper", &text, NIX, BUILD_RS);
+        assert_eq!(code, Some(1), "{key}: {stderr}");
+        assert!(stderr.contains(&format!("`[build] {key}` is not allowed")), "{key}: {stderr}");
     }
 }
 
@@ -258,9 +264,9 @@ fn a_link_override_in_the_config_fails_through_the_real_binary() {
 }
 
 #[test]
-fn an_unrelated_target_table_and_env_key_pass_through_the_real_binary() {
+fn an_unrelated_target_table_and_build_key_pass_through_the_real_binary() {
     let text = format!(
-        "{}OTHER = \"1\"\n[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n",
+        "{}[build]\njobs = 4\n[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n",
         config(GOOD)
     );
     let (code, stderr) = verdict("unrelated", &text, NIX, BUILD_RS);

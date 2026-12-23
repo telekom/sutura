@@ -133,8 +133,8 @@ at all.
 `cargo xtask check-mimalloc-defines` is the gate for the vendored allocator's compile-time posture: the
 two defines (`MI_SECURE=4`, `MI_PADDING_CHECK_BYTES=1`) are ONE closed list, `.cargo/config.toml`'s
 `[env] MIMALLOC_DEFINES`, read by the vendored `build.rs` and by `nix/mimalloc.nix`. The gate refuses a
-weakened, widened or unforced entry, a second copy of a define in either reader, a compiler variable
-(`CFLAGS`, `CC` and kin) in that file's `[env]`, and a `[target.*.mimalloc]` table. It reads text and one
+weakened, widened or unforced entry, a second copy of a define in either reader, any other `[env]` key
+in that file (an allowlist), a `[build]` wrapper, and a `[target.*.mimalloc]` table. It reads text and one
 config file, so it shows the wiring and not the expansion, and it does not see the same variable set in the
 shell or another cargo config; `VENDOR.md` lists each mechanism with its limit, including that the runtime
 read-back runs for one triple only.

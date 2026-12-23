@@ -159,8 +159,8 @@ pub(crate) const TASKS: &[Task] = &[
     Task {
         // Beside `check-vendor-count`: one declaration, read as text, and the files that had to
         // spell it a second time. `Reads::Code` - `.cargo/config.toml`, a `.nix` file and a build
-        // script; none sits under `docs/`. The seed weakens ONE value and carries clean readers, so
-        // the own-rule finding is the only one standing between this tree and a clean bill.
+        // script; none sits under `docs/`. The seed weakens ONE value and carries readers that read and
+        // apply the list, so the own-rule finding is the only one standing between this tree and a clean bill.
         name: "check-mimalloc-defines",
         description: "the allocator's security defines are one forced list in .cargo/config.toml that the build script and nix read, and none is written a second time",
         kind: Kind::Hygiene(Reads::Code),
@@ -176,7 +176,7 @@ pub(crate) const TASKS: &[Task] = &[
                 ),
                 (
                     "vendor/mimalloc_rust/libmimalloc-sys/build.rs",
-                    "let d = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\n",
+                    "let defines = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\nfor define in &defines { build.define(define.name(), define.value()); }\n",
                 ),
             ],
             in_scope: Some(".cargo/config.toml"),
