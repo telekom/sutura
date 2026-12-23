@@ -8,13 +8,14 @@
 //! question ends. The token is the session's login ([`OracleWarehouse::connect`]), so the database
 //! authenticates the asker and runs the statement as the user it maps that token to; or it is the
 //! end-user security context of a session logged in as the declared user
-//! ([`OracleWarehouse::attaching`]), so the database's data grants decide what the asker reads. The
+//! ([`OracleWarehouse::attaching`]): on a table under `USE DATA GRANTS ONLY` the database's data grants
+//! decide what the asker reads, and on other tables the declared user's own privileges also apply. The
 //! boot connection under the declared user stays, for the boot path's own probes only
 //! ([`Warehouse::verify_anchor`], [`Warehouse::declared_key`]); a question never runs on it, and it
 //! carries no asker's context.
 //!
 //! **Only the first posture is supported for now.** No run has shown a database honouring the
-//! token: `crates/sutura-exec-oracle/tests/dial.rs` records it at a fake listener, and no venue
+//! token: `crates/sutura-exec-oracle/tests/dial.rs` and `src/tests/end_user.rs` record it at a fake listener, and no venue
 //! provisions an Oracle that accepts one (`docs/where-identity-is-proven.md`). The settings still
 //! accept the second.
 //!

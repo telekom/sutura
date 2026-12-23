@@ -19,7 +19,8 @@ pub enum CallerSession {
     #[default]
     OwnLogin,
     /// `end-user-context`: the session logs in as the declared `user` and carries the token as its
-    /// end-user security context, and the database's data grants decide what the caller reads.
+    /// end-user security context. On a table under `USE DATA GRANTS ONLY` the database's data grants
+    /// decide what the caller reads; on other tables the declared `user`'s own privileges also apply.
     EndUserContext,
 }
 

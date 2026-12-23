@@ -61,8 +61,9 @@ impl TokenSessions {
     /// # Errors
     ///
     /// [`OracleError::RedirectRefused`] for a listener that redirects, [`OracleError::Connect`] for
-    /// every other refused dial or login, and [`OracleError::EndUserContext`] for a context the driver
-    /// did not attach. None carries the token.
+    /// every other refused dial or login, [`OracleError::EndUserContext`] for a context the driver
+    /// did not attach, and [`OracleError::EndUserContextUnsupported`] for a database that offers
+    /// none. None carries the token.
     pub fn open(&self, token: &Secret) -> Result<oracledb::Connection, OracleError> {
         self.open_before(token, None)
     }

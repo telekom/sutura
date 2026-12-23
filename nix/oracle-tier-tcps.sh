@@ -31,7 +31,7 @@ echo 'ALTER SYSTEM REGISTER;' | sqlplus -s / as sysdba
 
 # `identity_provider_type = OAUTH2` is the configurable OAuth 2.0 provider (Keycloak is its first
 # provider), which Oracle's Deep Data Security guide lists as new in 23.26.4. Run 51036029746
-# (job `qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`) showed the
+# (job `qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`; red, because the earlier check here exited 1 on purpose) showed the
 # 23.26.4 image accepting the value. That shows only that the parameter takes the value: the tier
 # configures no identity provider, so no run shows a database validating a token.
 #

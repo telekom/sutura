@@ -2457,8 +2457,9 @@ and the claim that names the user differ:
 The guide's "Changes in This Release" page lists the `OAUTH2` type, Keycloak the initial supported
 provider, as new in Oracle AI Database 23.26.4. In run 51036029746 (job
 `qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`) the `oracle-tier` image
-`gvenzl/oracle-free:23.26.4-faststart` accepted `ALTER SYSTEM SET identity_provider_type = OAUTH2`.
-That shows only that the parameter takes the value. The `multi-node-oracle` image is 23.26.3. On it
+`gvenzl/oracle-free:23.26.4-faststart` accepted `ALTER SYSTEM SET identity_provider_type = OAUTH2`
+(that job is red because the earlier check of the script exited 1 on purpose). That shows only that
+the parameter takes the value. The `multi-node-oracle` image is 23.26.3. On it
 the job `multi-node-oracle` of `github.com/telekom/sutura/actions/runs/50904759928` printed
 `ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai
 Reference page for `IDENTITY_PROVIDER_TYPE` still lists only `AZURE_AD`, `OCI_IAM` and `NONE`, so
@@ -2485,5 +2486,7 @@ or applying a data grant to an attached context, for any of the three. An earlie
 change carried a live cell that expected `ORA-52600` from a database with no identity provider; the
 venue saw the connection close after about 30 seconds instead (job `oracle-tier` of
 `github.com/telekom/sutura/actions/runs/40092861379`: `connection has been closed`, no Oracle error number), and the
-cell is removed. The
+cell is removed. Data grants decide what a caller reads only on a table under `USE DATA GRANTS ONLY`; on
+other tables the declared user's own privileges also apply, the provenance record says
+`impersonation-at-source` either way, and sutura does not check the setting. The
 `AGENTS.md` leg-2 sentence is unchanged.

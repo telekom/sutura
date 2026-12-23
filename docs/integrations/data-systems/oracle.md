@@ -21,7 +21,8 @@ source kind is `oracle`. The adapter is built with the `oracle` feature.
   each caller has their own database user and each query must run with the permissions of that
   user. Oracle Database 19.18 or later (not 21c) accepts these tokens.
 - `caller_session: end-user-context`, for an Oracle AI Database with Deep Data Security, where the
-  data grants decide what each caller may read and callers have no database user of their own.
+  data grants decide what each caller may read on a table under `USE DATA GRANTS ONLY`, and callers
+  have no database user of their own. On other tables the privileges of `user` also apply.
 
 ## Settings
 
@@ -310,12 +311,14 @@ connection that sutura opens at startup.
   | Configurable OAuth 2.0 provider, Keycloak first | `OAUTH2`                 | `IDENTITY_PROVIDER_CONFIG` with `issuer`, `jwks_uri`, `audience` and claim names                              |
 
 - The guide lists `OAUTH2` as new in Oracle AI Database 23.26.4. In run 51036029746 (job
-  `qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`) the
+  `qa / suite (oracle-tier)`, `Oracle AI Database 26ai Free Release 23.26.4.0.0`; the job is red
+  because the earlier check of the script exited 1 on purpose) the
   `oracle-tier` image `gvenzl/oracle-free:23.26.4-faststart` accepted
   `ALTER SYSTEM SET identity_provider_type = OAUTH2`. That shows only that the parameter takes the
   value. No venue configures an issuer, and no run shows the database validating a token.
-  `nix/oracle-tier-tcps.sh` runs the statement on every start of the tier, sets the parameter back
-  to `NONE`, and fails the tier if the image stops accepting it.
+  `nix/oracle-tier-tcps.sh` runs the statement on every start of the tier and fails the tier if the image stops
+  accepting it. It then sends `ALTER SYSTEM SET identity_provider_type = NONE SCOPE = MEMORY`, which
+  changes the running instance only, and does not check that this succeeds.
 - The job `multi-node-oracle` pins 23.26.3 (`flake.nix`). On that image the job of
   `github.com/telekom/sutura/actions/runs/50904759928` printed
   `ORA-00096: invalid value OAUTH2 for parameter identity_provider_type`. The 26ai Reference page
@@ -338,7 +341,8 @@ connection that sutura opens at startup.
   seconds: `connection has been closed`, with no Oracle error number.
 - Name each table that the source reads in `SET USE DATA GRANTS ONLY ON <table>`. The guide says
   the database applies data grants on top of ordinary privileges, so without this statement the
-  ordinary privileges of `user` still let a query read the table.
+  ordinary privileges of `user` still let a query read the table. The provenance record says
+  `impersonation-at-source` either way, and sutura does not check the setting.
 - `user` needs `CREATE SESSION` and `CREATE END USER SECURITY CONTEXT`.
 - The guide says the database reads the roles of the caller from the role claims of the token. sutura
   sends no data roles and no attributes.
