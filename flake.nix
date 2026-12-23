@@ -614,6 +614,9 @@
           // shipped.allFeaturesProbes // shipped.linkedDriversTests // {
           default = shipped.nativeBinaries.sutura;
 
+          # The allocator archive of every release triple and no binary; `cross-link.yml` builds it.
+          mimalloc-archives = shipped.mimallocArchives;
+
           # This host's mounted PostgreSQL ADBC driver, so the dev shell names the SAME derivation
           # `checks.nextest` carries (`devenv.nix`'s `SUTURA_POSTGRES_ADBC_DRIVER`).
           adbc-driver-postgresql-host = postgresAdbcHost;
