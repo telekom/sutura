@@ -4,8 +4,10 @@
 # `cargo xtask max-lines` enforces. Nothing here reads crane, the flake inputs or the source filter,
 # so the one input is `lib`.
 #
-# `libmimalloc-sys` is a registry crate, so crane builds its C in the shared dependency layer with
-# the `cc` crate, and its build script reads two kinds of variable that this file supplies:
+# `libmimalloc-sys` is a registry crate, so crane builds its C with the `cc` crate in the dependency
+# derivation, and the final derivation compiles it again (GitHub Actions run 51393562822 prints
+# `Compiling libmimalloc-sys` in both). Its build script reads two kinds of variable that this file
+# supplies:
 #
 # - `MIMALLOC_DEFINES`, the security defines, read from `.cargo/config.toml`'s `[env]` entry. The
 #   same entry is what cargo applies to a build run from inside the repository (it is `force = true`

@@ -50,13 +50,16 @@
 //!   checksum is present, not that it is the published one. The crate's own `Cargo.toml` is not
 //!   read, and neither is a `mimalloc` entry in a member manifest or a `[target.*.dependencies]`
 //!   table, which can add features to the workspace entry; the lock-edge check does not close that, since
-//!   `sutura-cli` is the allowed dependent. A direct `libmimalloc-sys` dependency of any crate other
+//!   `sutura-cli` is the allowed dependent. Two more ways to turn on features are not closed
+//!   either: a `[features]` entry such as `x = ["mimalloc/override"]` in `sutura-cli`'s manifest, and
+//!   `--features mimalloc/<feature>` on the command line. A direct `libmimalloc-sys` dependency of any crate other
 //!   than `mimalloc` is refused through the lock. `mimalloc` requires `libmimalloc-sys` at its own exact
 //!   version, so cargo holds the second crate to the pin as well; the gate checks the lock entry of
 //!   both.
 //! - In `.cargo/config.toml` only `[env]`, the [`BUILD_KEYS`] of `[build]`, `[source]`, `[patch]`,
-//!   `[target.*.mimalloc]` and the names of the top-level keys are read. Other `[build]` keys, other
-//!   `[target.*]` keys (linker, rustflags), the shell, other cargo configs and `--config` are not.
+//!   `[target.*.mimalloc]` and the names of the top-level keys are read. Other `[build]` keys
+//!   (`build.rustflags` among them), other `[target.*]` keys (linker, rustflags), the shell, other cargo
+//!   configs and `--config` are not.
 //! - The check on 2 is textual, over code with whole-line `#` comments stripped, so a define spelled in
 //!   a way no posture name appears in (string concatenation) is not seen, a multi-line `''` string
 //!   is read as code, and a define that is neither required nor guarded is not refused. That

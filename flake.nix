@@ -381,7 +381,8 @@
           # compile in the dependency build. GitHub Actions run 51393562822 shows the final
           # `sutura-<triple>` derivation of each `cross-link` leg recompiling a registry crate,
           # `libmimalloc-sys`, after unpacking the dependency artifacts (370 `Compiling` lines on the
-          # x86_64 musl leg); whether it recompiles the vendored crates was not read.
+          # x86_64 musl leg). The same log shows `arrow-ipc` and `datafusion-physical-plan`, both
+          # vendored, recompiled there.
           extraDummyScript = ''
             rm -rf $out/vendor
             cp -r ${./vendor} $out/vendor
