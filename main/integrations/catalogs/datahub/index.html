@@ -3267,6 +3267,90 @@ startup summary line lists every retained example. <code>catalog-status</code> m
 catalog and keeps, for each reason, up to the larger of 20 and the highest <code>offenders_per_reason</code>
 of the merged catalogs. A scoped-out dataset (<code>out_of_scope</code>) is counted and never kept as an
 example, so no <code>+N more</code> marker names it.</p>
+<p><strong>What a skip costs.</strong> <code>SkipReason::effect</code> states the <code>effect</code> of every reason but
+<code>malformed_entity</code>; the code that raises that one states it with <code>Skip::stating</code>. A new
+<code>malformed_entity</code> site must call <code>stating</code>: nothing in the compiler or a gate forces it, and a site
+that forgets reports <code>effect: null</code> and is left out of <code>effects</code>. A dataset left out is a different loss from a description dropped from a dataset that still loads, so
+the status returns a skip count for each effect as <code>effects</code>, beside <code>counts</code>. The <code>catalog-status</code>
+JSON, <code>GET /v1/catalog/status</code>, its <code>/detail</code> route and <code>describe_catalog_status</code> carry it, and each
+offender in the JSON of <code>catalog-status</code> and <code>/detail</code> names its own <code>effect</code>. An effect with no
+skips is an absent key. <code>effects</code> counts the skips <code>total</code> counts, so <code>out_of_scope</code>, which <code>counts</code>
+lists, is not in it. A catalog kind that states no effect, such as <code>entropy</code>, adds none: its
+<code>effects</code> is <code>{}</code> and an offender of it has <code>"effect": null</code>.</p>
+<table>
+<thead>
+<tr>
+<th><code>effect</code></th>
+<th>What the load does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dataset_left_out</code></td>
+<td>The dataset gives no model.</td>
+</tr>
+<tr>
+<td><code>dataset_degraded</code></td>
+<td>A column, a description, a key, an owner or a link of the dataset is dropped.</td>
+</tr>
+<tr>
+<td><code>other_element_left_out</code></td>
+<td>A relationship or a metric is not served.</td>
+</tr>
+<tr>
+<td><code>other_element_degraded</code></td>
+<td>A dimension or the description of a metric is dropped.</td>
+</tr>
+</tbody>
+</table>
+<p>A <code>*_degraded</code> skip is raised before the code decides whether its dataset or metric is kept. If it
+is left out later, that is one more skip under its own reason, and the <code>*_degraded</code> skips stay
+<code>*_degraded</code>: one left-out dataset can count once as <code>dataset_left_out</code> and once for each
+<code>dataset_degraded</code> skip raised before it. The text of <code>catalog-status</code> lists the effects as
+<code>effect &lt;name&gt;: &lt;n&gt;</code> lines after the reason lines, with the same indent.</p>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th><code>effect</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>no_schema</code>, <code>no_fields</code>, <code>unmapped_platform</code>, <code>unmapped_platform_instance</code>, <code>invalid_table_path</code>, <code>invalid_model_name</code>, <code>duplicate_model</code></td>
+<td><code>dataset_left_out</code></td>
+</tr>
+<tr>
+<td><code>invalid_column</code>, <code>invalid_column_description</code>, <code>invalid_description</code>, <code>invalid_primary_key</code>, <code>owner_withheld</code></td>
+<td><code>dataset_degraded</code></td>
+</tr>
+<tr>
+<td><code>invalid_relationship</code>, <code>dangling_relationship_endpoint</code>, <code>relationship_dropped_model</code>, <code>relationship_out_of_scope_model</code></td>
+<td><code>other_element_left_out</code></td>
+</tr>
+<tr>
+<td><code>invalid_metric</code>, <code>inconsistent_metric</code>, <code>metric_dropped_model</code>, <code>metric_out_of_scope_model</code></td>
+<td><code>other_element_left_out</code></td>
+</tr>
+<tr>
+<td><code>invalid_dimension</code>, <code>invalid_metric_description</code></td>
+<td><code>other_element_degraded</code></td>
+</tr>
+<tr>
+<td><code>malformed_entity</code>: the urn or the <code>fields</code> list of a dataset</td>
+<td><code>dataset_left_out</code></td>
+</tr>
+<tr>
+<td><code>malformed_entity</code>: one field of a dataset with no path, a lineage or sibling link</td>
+<td><code>dataset_degraded</code></td>
+</tr>
+<tr>
+<td><code>malformed_entity</code>: a relationship or a metric, or a <code>semanticModel</code> entity with no <code>semanticModelInfo.value</code></td>
+<td><code>other_element_left_out</code></td>
+</tr>
+</tbody>
+</table>
+<p>A <code>semanticModel</code> entity can hold no relationship or many, and its one skip stands for all of them.</p>
 <p><strong><code>strict: false</code> and every candidate dropped loads an empty catalog, not a refusal</strong>: <code>sutura serve</code> still starts, with this catalog contributing
 zero models, rather than refusing composition over a declaration this empty load could not keep.
 The same holds one level down: a load that keeps models but finds no relationship between any of

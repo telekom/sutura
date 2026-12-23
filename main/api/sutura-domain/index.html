@@ -7652,6 +7652,16 @@ no length cap here, is copied into each of its skips, and is limited only by the
 <code>max_response_bytes</code>.</p>
 <h3 id="use-offenderlimit"><code>use OffenderLimit</code><a class="headerlink" href="#use-offenderlimit" title="Permanent link">&para;</a></h3>
 <p>A declared <code>catalogs[].offenders_per_reason</code>, parsed once so every later read is infallible.</p>
+<h3 id="use-skipeffect"><code>use SkipEffect</code><a class="headerlink" href="#use-skipeffect" title="Permanent link">&para;</a></h3>
+<p>What one skip cost the catalog.</p>
+<p>A dataset is one source entity that becomes one model. <code>super::SkippedElement::new</code> states no
+effect. In <code>sutura-catalog-datahub</code>, <code>SkipReason::effect</code> states one for every reason but
+<code>malformed_entity</code>, and each site that raises that one must call <code>Skip::stating</code>. Nothing in the
+compiler or a gate forces it: a site that forgets reports <code>effect: null</code> and is left out of
+<code>effects</code>.</p>
+<p>A <code>*_degraded</code> skip is raised before the code decides whether its dataset or metric is kept. If
+the dataset or metric is left out later, that is one more skip under its own reason; these skips
+stay <code>*_degraded</code>.</p>
 <h3 id="use-contribution"><code>use Contribution</code><a class="headerlink" href="#use-contribution" title="Permanent link">&para;</a></h3>
 <p>One metadata source's record in the manifest.</p>
 <p><strong>No <code>Deserialize</code>, and that is what closes the last way in.</strong> A derived one admitted every
