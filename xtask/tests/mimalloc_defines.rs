@@ -339,11 +339,21 @@ fn a_patch_table_in_the_config_fails_through_the_real_binary() {
 #[test]
 fn an_unrelated_target_table_and_build_key_pass_through_the_real_binary() {
     let text = format!(
-        "{}[build]\njobs = 4\n[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n[net]\nretry = 2\n",
+        "{}[build]\njobs = 4\n[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n",
         config(GOOD)
     );
     let (code, stderr) = with_config("unrelated", text);
     assert_eq!(code, Some(0), "{stderr}");
+}
+
+#[test]
+fn a_top_level_key_the_gate_does_not_read_fails_through_the_real_binary() {
+    let text = format!("paths = [\"../elsewhere\"]\n{}", config(GOOD));
+    let (code, stderr) = with_config("paths", text);
+    refused(code, &stderr, 1, "top-level key `paths` is not allowed");
+    let text = format!("{}[net]\nretry = 2\n", config(GOOD));
+    let (code, stderr) = with_config("net", text);
+    refused(code, &stderr, 1, "top-level key `net` is not allowed");
 }
 
 #[test]
@@ -503,4 +513,41 @@ fn a_registry_package_without_a_checksum_fails_through_the_real_binary() {
 fn a_lock_that_is_not_toml_fails_through_the_real_binary() {
     let (code, stderr) = verdict("lock-not-toml", &[("Cargo.lock", "[[package]\n".to_owned())]);
     refused(code, &stderr, 1, "Cargo.lock: is not valid TOML");
+}
+
+/// A lock whose `dependent` package depends on `dependency`, beside the clean pair of packages.
+fn lock_with_edge(dependent: &str, dependency: &str) -> String {
+    format!(
+        "{}[[package]]\nname = \"{dependent}\"\nversion = \"0.1.0\"\ndependencies = [\n \"{dependency}\",\n]\n",
+        good_lock()
+    )
+}
+
+#[test]
+fn only_the_allowed_dependents_may_depend_on_the_allocator_crates_through_the_real_binary() {
+    let (code, stderr) = verdict(
+        "edge-allowed",
+        &[("Cargo.lock", lock_with_edge("sutura-cli", "mimalloc 3.7.3"))],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    for (dependent, dependency, needle) in [
+        (
+            "other",
+            "libmimalloc-sys 3.7.3",
+            "`other` depends on `libmimalloc-sys`, which only `mimalloc` may",
+        ),
+        (
+            "sutura-cli",
+            "libmimalloc-sys",
+            "`sutura-cli` depends on `libmimalloc-sys`, which only `mimalloc` may",
+        ),
+        (
+            "other",
+            "mimalloc",
+            "`other` depends on `mimalloc`, which only `sutura-cli` may",
+        ),
+    ] {
+        let (code, stderr) = verdict("edge-refused", &[("Cargo.lock", lock_with_edge(dependent, dependency))]);
+        refused(code, &stderr, 1, needle);
+    }
 }

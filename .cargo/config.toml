@@ -82,10 +82,11 @@ rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 #
 # `cargo xtask check-mimalloc-defines` refuses any other key in this `[env]` (the variables that reach the
 # C compiler are an open set), a `[build]` `rustc-wrapper`, `rustc-workspace-wrapper` or
-# `rustc`, an extensionless `.cargo/config`, and any `[target.*.mimalloc]` table (a `links` override skips
-# the crate's build script). It reads only those parts of this file: other `[build]` keys, other
-# `[target.*]` keys (linker, rustflags), other tables, the shell, other cargo configs and `--config` are not
-# read, and the build script of the registry crate is not read either. The header of
+# `rustc`, an extensionless `.cargo/config`, a `[source]` or `[patch]` table, any `[target.*.mimalloc]`
+# table (a `links` override skips the crate's build script) and any top-level key other than `target`,
+# `env`, `build`, `source` and `patch` (`paths` would override dependencies with local directories). Other
+# `[build]` keys, other `[target.*]` keys (linker, rustflags), the shell, other cargo configs and
+# `--config` are not read, and the build script of the registry crate is not read either. The header of
 # `xtask/src/mimalloc_defines.rs` lists the limits.
 [env]
 MIMALLOC_DEFINES = { value = "MI_SECURE=4 MI_PADDING_CHECK_BYTES=1", force = true }

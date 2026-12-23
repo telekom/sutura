@@ -18,13 +18,18 @@
 //!    `no_thp` and the other features each change the C build);
 //! 4. `Cargo.lock` holds one `mimalloc` and one `libmimalloc-sys`, each at that version, from the
 //!    crates.io index, with a checksum. A path, a git source or a `[patch]` entry leaves a package
-//!    without that source, so this is what refuses them;
+//!    without that source, so this is what refuses them. Only `mimalloc` may depend on
+//!    `libmimalloc-sys` and only `sutura-cli` on `mimalloc`, which keeps another crate in the graph from
+//!    enabling features of either (the root manifest's `features` check does not see those);
 //! 5. no extensionless `.cargo/config` sits beside `.cargo/config.toml` (cargo would prefer that
 //!    file), `.cargo/config.toml`'s `[env]` holds only `MIMALLOC_DEFINES` (any other variable could reach the C compiler,
 //!    and the names that do are an open set, so this is an allowlist), `[build]` sets none of
 //!    [`BUILD_KEYS`], and the file has no `[source]` table (a replaced source serves other crate
 //!    bytes than crates.io's), no `[patch]` table (it substitutes the crate) and no
-//!    `[target.*.mimalloc]` override (a `links` override makes cargo skip the crate's build script).
+//!    `[target.*.mimalloc]` override (a `links` override makes cargo skip the crate's build script). The
+//!    file's top-level keys are an allowlist: `target`, `env`, `build`, `source` and `patch` are
+//!    read, and any other (`paths`, which overrides dependencies with local directories, `net`,
+//!    `alias`) is refused.
 //!
 //! LIMITS. `.cargo/config.toml`, `Cargo.toml`, `VENDOR.md` and the skill point here and restate some.
 //!
@@ -44,12 +49,14 @@
 //!   published crate; it does not show that the published crate is the tag. This gate checks that a
 //!   checksum is present, not that it is the published one. The crate's own `Cargo.toml` is not
 //!   read, and neither is a `mimalloc` entry in a member manifest or a `[target.*.dependencies]`
-//!   table, which can add features to the workspace entry. `mimalloc` requires
-//!   `libmimalloc-sys` at its own exact version, so cargo holds the second crate to the pin as well;
-//!   the gate checks the lock entry of both.
-//! - In `.cargo/config.toml` only `[env]`, the [`BUILD_KEYS`] of `[build]`, `[source]`, `[patch]` and
-//!   `[target.*.mimalloc]` are read. Other `[build]` keys, other `[target.*]` keys (linker,
-//!   rustflags), other tables, the shell, other cargo configs and `--config` are not.
+//!   table, which can add features to the workspace entry; the lock-edge check does not close that, since
+//!   `sutura-cli` is the allowed dependent. A direct `libmimalloc-sys` dependency of any crate other
+//!   than `mimalloc` is refused through the lock. `mimalloc` requires `libmimalloc-sys` at its own exact
+//!   version, so cargo holds the second crate to the pin as well; the gate checks the lock entry of
+//!   both.
+//! - In `.cargo/config.toml` only `[env]`, the [`BUILD_KEYS`] of `[build]`, `[source]`, `[patch]`,
+//!   `[target.*.mimalloc]` and the names of the top-level keys are read. Other `[build]` keys, other
+//!   `[target.*]` keys (linker, rustflags), the shell, other cargo configs and `--config` are not.
 //! - The check on 2 is textual, over code with whole-line `#` comments stripped, so a define spelled in
 //!   a way no posture name appears in (string concatenation) is not seen, a multi-line `''` string
 //!   is read as code, and a define that is neither required nor guarded is not refused. That
@@ -83,6 +90,12 @@ const VARIABLE: &str = "MIMALLOC_DEFINES";
 const PINNED: &str = "mimalloc";
 /// The packages whose C is compiled, both held to the pin.
 const LOCKED: [&str; 2] = [PINNED, "libmimalloc-sys"];
+/// Each locked crate and the one package that may depend on it. A second dependent could enable features
+/// of the crate that the root manifest's `features` check does not see.
+const DEPENDENTS: [(&str, &str); 2] = [("libmimalloc-sys", PINNED), (PINNED, "sutura-cli")];
+/// The top-level tables of `.cargo/config.toml` that are read: `target` and `env` are allowed as they
+/// are checked below, `build` for its [`BUILD_KEYS`], and `source` and `patch` are refused whole.
+const CONFIG_TABLES: [&str; 5] = ["target", "env", "build", "source", "patch"];
 /// How `Cargo.lock` spells the crates.io index.
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 /// The features of the `mimalloc` entry: the one the posture is argued for in `crates/sutura-cli/src/main.rs`.
@@ -262,6 +275,16 @@ enum Finding {
     Patch {
         registry: String,
     },
+    /// A top-level key of `.cargo/config.toml` that is not read here, such as `paths`, which overrides
+    /// dependencies with local directories.
+    ConfigKey {
+        key: String,
+    },
+    /// A package other than the one allowed depends on a locked crate.
+    LockEdge {
+        package: String,
+        dependency: &'static str,
+    },
     /// A posture or forbidden define written in code, where it can drift from the list.
     HandWritten {
         file: &'static str,
@@ -304,6 +327,18 @@ impl fmt::Display for Finding {
             Self::Patch { registry } => write!(
                 f,
                 "{CONFIG}: `[patch.{registry}]` is not allowed: it substitutes a crate the lock names"
+            ),
+            Self::ConfigKey { key } => write!(
+                f,
+                "{CONFIG}: top-level key `{key}` is not allowed: this gate reads only `target`, `env`, `build`, `source` and `patch`, and `paths` overrides dependencies with local directories"
+            ),
+            Self::LockEdge { package, dependency } => write!(
+                f,
+                "{LOCK}: `{package}` depends on `{dependency}`, which only `{}` may: another dependent can enable features the root `{MANIFEST}` check does not see",
+                DEPENDENTS
+                    .iter()
+                    .find(|(locked, _)| locked == dependency)
+                    .map_or("", |(_, allowed)| allowed)
             ),
             Self::HandWritten { file, name } => write!(
                 f,
@@ -356,7 +391,12 @@ fn config_hazards(table: &toml::Table) -> Vec<Finding> {
     };
     let sources = tables_of("source").into_iter().map(|name| Finding::Source { name });
     let patches = tables_of("patch").into_iter().map(|registry| Finding::Patch { registry });
+    let unread = table
+        .keys()
+        .filter(|key| !CONFIG_TABLES.contains(&key.as_str()))
+        .map(|key| Finding::ConfigKey { key: key.clone() });
     keys.chain(build_keys)
+        .chain(unread)
         .chain(overrides)
         .chain(sources)
         .chain(patches)
@@ -480,12 +520,35 @@ fn lock_findings(text: &str, pin: Option<&ExactVersion>) -> Vec<Finding> {
         .flatten()
         .filter_map(toml::Value::as_table)
         .collect();
-    LOCKED
-        .into_iter()
-        .filter_map(|package| {
-            lock_entry(&packages, package, pin)
-                .err()
-                .map(|fault| Finding::Lock { package, fault })
+    let entries = LOCKED.into_iter().filter_map(|package| {
+        lock_entry(&packages, package, pin)
+            .err()
+            .map(|fault| Finding::Lock { package, fault })
+    });
+    entries.chain(lock_edges(&packages)).collect()
+}
+
+/// Findings for a package that depends on a locked crate and is not the one allowed to. A lock
+/// dependency reads `name`, `name version` or `name version (source)`.
+fn lock_edges(packages: &[&toml::Table]) -> Vec<Finding> {
+    packages
+        .iter()
+        .flat_map(|package| {
+            let name = package.get("name").and_then(toml::Value::as_str).unwrap_or_default();
+            let dependencies = package
+                .get("dependencies")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str)
+                .filter_map(|dependency| dependency.split_whitespace().next());
+            DEPENDENTS
+                .into_iter()
+                .filter(move |(locked, allowed)| *allowed != name && dependencies.clone().any(|d| d == *locked))
+                .map(move |(locked, _)| Finding::LockEdge {
+                    package: name.to_owned(),
+                    dependency: locked,
+                })
         })
         .collect()
 }
