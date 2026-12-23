@@ -193,15 +193,19 @@ fn a_reader_that_stopped_reading_the_list_fails_through_the_real_binary() {
 
 #[test]
 fn an_absent_file_fails_through_the_real_binary() {
-    let root = tree("absent", &config(GOOD), NIX, BUILD_RS);
-    std::fs::remove_file(root.join("nix/mimalloc.nix")).expect("remove one reader");
-    let output = run(&root);
-    std::fs::remove_dir_all(&root).expect("remove the owned fixture");
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("nix/mimalloc.nix"),
-        "{output:?}"
-    );
+    for file in [
+        ".cargo/config.toml",
+        "vendor/mimalloc_rust/libmimalloc-sys/build.rs",
+        "nix/mimalloc.nix",
+    ] {
+        let root = tree("absent", &config(GOOD), NIX, BUILD_RS);
+        std::fs::remove_file(root.join(file)).expect("remove one file");
+        let output = run(&root);
+        std::fs::remove_dir_all(&root).expect("remove the owned fixture");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{file}: {output:?}");
+        assert!(stderr.contains(&format!("{file}: could not be read")), "{file}: {stderr}");
+    }
 }
 
 #[test]

@@ -136,9 +136,9 @@ two defines (`MI_SECURE=4`, `MI_PADDING_CHECK_BYTES=1`) are ONE closed list, `.c
 weakened, widened or unforced entry, a second copy of a define in either reader, any other `[env]` key
 in that file (an allowlist), a `[build]` `rustc-wrapper`, `rustc-workspace-wrapper` or `rustc` key, an
 extensionless `.cargo/config`, and a `[target.*.mimalloc]` table. It reads text and only those parts of
-that one config file: other `[target.*]` keys, other tables, the shell, other cargo configs and `--config`
+that one config file: other `[build]` keys, other `[target.*]` keys, other tables, the shell, other cargo configs and `--config`
 are not read, and the bare-cargo build is not read back. The header of `xtask/src/mimalloc_defines.rs`
-states every limit once; `VENDOR.md` lists each mechanism with its limit, including that the runtime
+lists the limits; `VENDOR.md` lists each mechanism with its limit, including that the runtime
 read-back runs for one triple only.
 
 ## Dependabot pull requests: what lands alone, what needs a human

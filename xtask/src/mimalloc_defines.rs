@@ -1,44 +1,47 @@
-//! `check-mimalloc-defines`: the allocator's security defines are written in one place, and the three
-//! files that carry or read the list are held to that.
+//! `check-mimalloc-defines`: the allocator's security defines are written in one place, and the files
+//! that carry or read the list are held to that.
 //!
 //! The C is compiled by two paths - the vendored `libmimalloc-sys/build.rs` (bare cargo, and the
 //! nix clippy and nextest checks) and `nix/mimalloc.nix` (the cached archive the shipped binaries
 //! link). Each used to carry its own list, and `VENDOR.md` recorded the hazard: `MI_PADDING_CHECK_BYTES`
 //! was on one side only until it was found by hand. Now `.cargo/config.toml`'s `[env] MIMALLOC_DEFINES`
-//! is the list, both paths read it, and this gate holds four parts of that arrangement:
+//! is the list, both paths read it, and this gate holds four parts of that arrangement. It reads
+//! `.cargo/config.toml`, `nix/mimalloc.nix` and `build.rs`, and compiles in `posture.rs`, which
+//! carries [`posture::POSTURE`]:
 //!
 //! 1. the entry is a forced table whose value is a valid list that is exactly [`posture::POSTURE`]:
-//!    every define at that value, and no other name;
+//!    every define at that value, and no other name. The entry and `POSTURE` are two copies by design,
+//!    and this check holds them equal;
 //! 2. `nix/mimalloc.nix` reads `.cargo/config.toml` and writes no posture or forbidden define itself;
 //! 3. `build.rs` reads `MIMALLOC_DEFINES` through [`posture`], applies the result in a loop, and
 //!    writes no posture or forbidden define itself;
-//! 4. `.cargo/config.toml` is the only cargo config (no extensionless `.cargo/config`, which cargo
-//!    prefers), its `[env]` holds only `MIMALLOC_DEFINES` (any other variable could reach the C
-//!    compiler after the defines, and the names that do are an open set, so this is an allowlist),
-//!    `[build]` sets none of [`BUILD_KEYS`], and there is no `[target.*.mimalloc]` override (cargo
-//!    would skip `build.rs`).
+//! 4. no extensionless `.cargo/config` sits beside `.cargo/config.toml` (cargo would prefer that
+//!    file), its `[env]` holds only `MIMALLOC_DEFINES` (any other variable could reach the C compiler,
+//!    and the names that do are an open set, so this is an allowlist), `[build]` sets none of
+//!    [`BUILD_KEYS`], and there is no `[target.*.mimalloc]` override (cargo would skip `build.rs`).
 //!
 //! [`posture`] is `vendor/mimalloc_rust/libmimalloc-sys/posture.rs`, included by path: the file
 //! `build.rs` compiles is the file the tests here run, so the build refusal is tested, not described.
 //!
-//! LIMITS, stated once; `build.rs`, `VENDOR.md`, `.cargo/config.toml` and the skill point here.
+//! LIMITS. `build.rs`, `VENDOR.md`, `.cargo/config.toml` and the skill point here and restate some.
 //!
-//! - NOT READ: `Cargo.toml` (the `mimalloc` path dependency), `vendor/mimalloc_rust/Cargo.toml`,
-//!   the vendored `config.h` (an `#undef` there reaches the bare-cargo build), `nix/shipped.nix`
-//!   (which archive ships), and the dev-shell environment.
-//! - In `.cargo/config.toml` only `[env]`, `[build]` and `[target.*.mimalloc]` are read. Other
-//!   `[target.*]` keys (linker, rustflags), other tables, the shell, other cargo configs and
-//!   `--config` are not.
-//! - The bare-cargo build is open to any compiler or flag variable cc-rs reads from the
-//!   environment (`CC*`, `CFLAGS*`, their `HOST_` and `TARGET_` variants) and, on nix, the cc-wrapper's
-//!   `NIX_CFLAGS_COMPILE*`: cc-rs applies them after the defines. No check here reads that build back
-//!   at run time. A prebuilt archive named by `SUTURA_MIMALLOC_LIB_DIR` is not inspected by `build.rs`.
+//! - NOT READ: `Cargo.toml` (the `mimalloc` path dependency), `vendor/mimalloc_rust/Cargo.toml`, any
+//!   file under `vendor/mimalloc_rust/libmimalloc-sys/c_src` (an `#undef` in one reaches the bare-cargo
+//!   build, and no gate compares that tree with upstream), `nix/shipped.nix` (which archive ships), and
+//!   the dev-shell environment.
+//! - In `.cargo/config.toml` only `[env]`, the [`BUILD_KEYS`] of `[build]` and `[target.*.mimalloc]`
+//!   are read. Other `[build]` keys, other `[target.*]` keys (linker, rustflags), other tables, the
+//!   shell, other cargo configs and `--config` are not.
+//! - The bare-cargo build can have its compile line changed by any compiler or flag variable cc-rs
+//!   reads from the environment (`CC*`, `CFLAGS*`, their `HOST_` and `TARGET_` variants) and, on nix,
+//!   the cc-wrapper's `NIX_CFLAGS_COMPILE*`. No check here reads that build back at run time. A
+//!   prebuilt archive named by `SUTURA_MIMALLOC_LIB_DIR` is not inspected by `build.rs`.
 //! - The check on 2 and 3 is textual, over code with whole-line comments stripped, so a define
 //!   spelled in a way no posture name appears in (`concat!`, `format!`) is not seen, a block comment
 //!   is read as code, and the loop is found by its text, not run. How `build.rs` computes `secure` is
-//!   not held. The gate shows that the files point at the one list, not that the nix expression
-//!   expands it: `nix/mimalloc.nix` asserts that itself on every build, and
-//!   `nix/assert-allocator-posture.sh` reads the linked binary.
+//!   not held. The gate does not compare nix's own parse of the list (`mimallocDefines`) with
+//!   `POSTURE`: `expectMacro` in `nix/mimalloc.nix` checks that parse against the preprocessor, not
+//!   against `POSTURE`. `nix/assert-allocator-posture.sh` reads the linked binary.
 //! - It does not stop one change from editing the list, [`posture::POSTURE`] and this gate together;
 //!   that is a review decision.
 
@@ -102,7 +105,7 @@ enum Finding {
         kind: std::io::ErrorKind,
     },
     Config(ConfigFault),
-    /// An `[env]` key other than the list: it could reach the C compiler after the defines.
+    /// An `[env]` key other than the list: it could reach the C compiler or its flags.
     EnvKey {
         key: String,
     },
@@ -136,7 +139,7 @@ impl fmt::Display for Finding {
             Self::Config(fault) => write!(f, "{CONFIG}: {fault}"),
             Self::EnvKey { key } => write!(
                 f,
-                "{CONFIG}: `[env] {key}` is not allowed: `[env]` holds only `{VARIABLE}`, because any other variable can reach the C compiler or its flags after the defines"
+                "{CONFIG}: `[env] {key}` is not allowed: `[env]` holds only `{VARIABLE}`, because any other variable can reach the C compiler or its flags"
             ),
             Self::BuildKey { key, why } => write!(f, "{CONFIG}: `[build] {key}` is not allowed: {why}"),
             Self::ShadowConfig => write!(
@@ -307,8 +310,8 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
 }
 
 /// The branches `check-mimalloc-defines` itself cannot reach: `build.rs` hands `posture::resolve` the
-/// raw variable, which can be absent. Every other branch is a cell in `tests/mimalloc_defines.rs`,
-/// through the built binary.
+/// raw variable, which can be absent. The other branches are cells in `tests/mimalloc_defines.rs`,
+/// through the built binary; the case of no repository root is not one.
 #[cfg(test)]
 mod tests {
     use super::posture::{self, PostureError};

@@ -28,9 +28,9 @@ fn main() {
     // same entry. This is upstream 3.7.3's own variable and parse rule; what is added is the refusal.
     // A `secure` build whose list is absent, weaker or wider than `posture::POSTURE` stops here, ahead
     // of the prebuilt-archive branch. `cargo xtask check-mimalloc-defines` holds the rest of the
-    // arrangement; its module header states what it does not read, including that cc-rs applies
-    // compiler and flag variables from the environment after these defines and that nothing reads
-    // this build back. The nix path preprocesses its own flags and requires each define.
+    // arrangement; its module header lists what it does not read, including that compiler and flag
+    // variables from the environment can change this build's compile line and that no check reads
+    // this build back at run time. The nix path preprocesses its own flags and requires each define.
     println!("cargo:rerun-if-env-changed=MIMALLOC_DEFINES");
     let secure = env::var_os("CARGO_FEATURE_SECURE").is_some();
     let defines = posture::resolve(env::var("MIMALLOC_DEFINES").ok().as_deref(), secure)
