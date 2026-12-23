@@ -12,8 +12,9 @@ use std::process::{Command, Output};
 const GOOD: &str = "MI_SECURE=4 MI_PADDING_CHECK_BYTES=1";
 /// A comment that names a posture define is not a second copy of it.
 const NIX: &str = "# MI_SECURE=4 is explained where the list is.\nlist = (builtins.fromTOML (builtins.readFile ../.cargo/config.toml)).env.MIMALLOC_DEFINES.value;\n";
-const BUILD_RS: &str =
-    "// MI_SECURE lives in the config.\nlet d = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\n";
+const READ: &str = "let defines = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\n";
+const APPLY: &str = "for define in &defines { build.define(define.name(), define.value()); }\n";
+const BUILD_RS: &str = "// MI_SECURE lives in the config.\nlet defines = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\nfor define in &defines { build.define(define.name(), define.value()); }\n";
 
 fn config(list: &str) -> String {
     format!("[env]\nMIMALLOC_DEFINES = {{ value = \"{list}\", force = true }}\n")
@@ -208,4 +209,114 @@ fn the_real_tree_passes_through_the_real_binary() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the repo root");
     let output = run(root);
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn a_list_wider_than_the_posture_fails_through_the_real_binary() {
+    for define in ["MI_SECURE_ENV=0", "MI_ENCODE_FREELIST=0", "MI_PADDING=0"] {
+        let (code, stderr) = verdict("wider", &config(&format!("{GOOD} {define}")), NIX, BUILD_RS);
+        let name = define.split('=').next().expect("a name");
+        assert_eq!(code, Some(1), "{define}: {stderr}");
+        assert!(
+            stderr.contains(name) && stderr.contains("not part of the allocator's security posture"),
+            "{define}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_compiler_variable_in_the_config_fails_through_the_real_binary() {
+    for key in [
+        "CFLAGS",
+        "CFLAGS_x86_64_unknown_linux_musl",
+        "CPPFLAGS",
+        "CXXFLAGS",
+        "CC",
+        "CC_x86_64_unknown_linux_musl",
+        "NIX_CFLAGS_COMPILE",
+        "TARGET_CFLAGS",
+    ] {
+        let text = format!("{}{key} = \"-UMI_SECURE\"\n", config(GOOD));
+        let (code, stderr) = verdict("compiler-variable", &text, NIX, BUILD_RS);
+        assert_eq!(code, Some(1), "{key}: {stderr}");
+        assert!(
+            stderr.contains(&format!("`[env] {key}`")) && stderr.contains("compiler variable"),
+            "{key}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_link_override_in_the_config_fails_through_the_real_binary() {
+    let text = format!(
+        "{}[target.x86_64-unknown-linux-gnu.mimalloc]\nrustc-link-lib = [\"mimalloc\"]\n",
+        config(GOOD)
+    );
+    let (code, stderr) = verdict("link-override", &text, NIX, BUILD_RS);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("[target.x86_64-unknown-linux-gnu.mimalloc]"), "{stderr}");
+}
+
+#[test]
+fn an_unrelated_target_table_and_env_key_pass_through_the_real_binary() {
+    let text = format!(
+        "{}OTHER = \"1\"\n[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n",
+        config(GOOD)
+    );
+    let (code, stderr) = verdict("unrelated", &text, NIX, BUILD_RS);
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+#[test]
+fn a_build_script_that_reads_the_list_and_never_applies_it_fails_through_the_real_binary() {
+    let (code, stderr) = verdict(
+        "not-applied",
+        &config(GOOD),
+        NIX,
+        &format!("{READ}for define in defines.iter().take(0) {{ build.define(define.name(), define.value()); }}\n"),
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("build.rs") && stderr.contains("for define in &defines"),
+        "{stderr}"
+    );
+    let (code, stderr) = verdict(
+        "not-applied-body",
+        &config(GOOD),
+        NIX,
+        &format!("{READ}for define in &defines {{}}\n"),
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("build.define(define.name(), define.value())"), "{stderr}");
+    let (code, stderr) = verdict("applied", &config(GOOD), NIX, &format!("{READ}{APPLY}"));
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+#[test]
+fn a_comment_marker_inside_a_string_does_not_hide_a_define_through_the_real_binary() {
+    let build_rs = format!("{BUILD_RS}let _sep = \"//\"; build.define(\"MI_SECURE\", \"0\");\n");
+    let (code, stderr) = verdict("string-marker-rs", &config(GOOD), NIX, &build_rs);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("build.rs") && stderr.contains("MI_SECURE"), "{stderr}");
+    let nix = format!("{NIX}sep = \"#\"; flags = [ \"-DMI_SECURE=0\" ];\n");
+    let (code, stderr) = verdict("string-marker-nix", &config(GOOD), &nix, BUILD_RS);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("nix/mimalloc.nix") && stderr.contains("MI_SECURE"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_config_that_is_not_toml_fails_through_the_real_binary() {
+    let (code, stderr) = verdict("not-toml", "[env\n", NIX, BUILD_RS);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("is not valid TOML"), "{stderr}");
+}
+
+#[test]
+fn an_entry_without_a_string_value_fails_through_the_real_binary() {
+    let (code, stderr) = verdict("no-value", "[env]\nMIMALLOC_DEFINES = { force = true }\n", NIX, BUILD_RS);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("has no string `value`"), "{stderr}");
 }

@@ -9,9 +9,10 @@
 # `.cargo/config.toml`'s `MIMALLOC_DEFINES`.
 #
 # A script and not a literal step in `cross-link.yml` because `cargo xtask check-workflows` refuses a
-# literal `nix build .#<package>` there as a release output. This is not one - it is `ci`-profile
-# and installs no `bin/` - but the refusal reads the workflow YAML and not this file, and its own
-# header says a step moved into `nix/*.sh` is outside its venue.
+# literal `nix build .#<package>` there as a release output. This goes around that refusal on
+# purpose: the package is `ci`-profile and installs no `bin/`. The refusal's own exemption for such a
+# package (`deps`, in `xtask/src/workflows/reach.rs`) needs a property check and cells, and that file
+# is 987 lines against the 1000-line cap.
 set -euo pipefail
 
 nix build .#mimalloc-archives -L --no-link

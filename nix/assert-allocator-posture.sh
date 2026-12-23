@@ -2,9 +2,11 @@
 # ASSERT that a linked `sutura` reports the allocator posture it was built with.
 #
 # `MIMALLOC_VERBOSE=1` makes mimalloc print its compile-time configuration to stderr when it
-# starts. One line is the posture `.cargo/config.toml` asks for:
+# starts. Three lines are the posture `.cargo/config.toml` asks for:
 #
 #   secure level: 4                  from MI_SECURE=4
+#   padding     : enabled            from MI_PADDING, which config.h derives from MI_SECURE>=4
+#   free lists  : encoded (...)      from MI_ENCODE_FREELIST, which config.h derives from MI_SECURE>=1
 #
 # A `guarded mode:` line must be ABSENT. mimalloc prints it only when compiled with `MI_GUARDED`
 # (`src/util/options.c`), so its absence shows that guarded-sample mode is not compiled in.
@@ -13,8 +15,9 @@
 # environment mode accepts `MIMALLOC_VERBOSE` and ignores the other `MIMALLOC_*` variables, so the
 # variable cannot change what is printed.
 #
-# WHAT IT DOES NOT SHOW. `MI_PADDING_CHECK_BYTES=1`: the `padding` line only ever says `none` or
-# `enabled` (`src/util/options.c`), so byte-precise checking never prints. That define is held by
+# WHAT IT DOES NOT SHOW. `MI_PADDING_CHECK_BYTES=1`: the `padding` line says `byte precise` only for
+# `MI_PADDING` above 1 (`src/util/options.c:343`), which `config.h` never sets, so byte-precise
+# checking never prints. That define is held by
 # `cargo xtask check-mimalloc-defines` (the one list) and by `nix/mimalloc.nix`, which preprocesses
 # its own flags and refuses to build an archive that does not see it. And a triple whose CPU is not
 # this runner's is not run: the script says so and passes, because a green there would otherwise
@@ -28,10 +31,13 @@ posture_verdict() {
   local out
   out="$(cat)"
   local refused=0
-  if ! grep -Eq -- 'secure level: 4$' <<<"$out"; then
-    echo "missing: secure level: 4"
-    refused=1
-  fi
+  local want
+  for want in 'secure level: 4$' 'padding +: enabled$' 'free lists +: encoded'; do
+    if ! grep -Eq -- "$want" <<<"$out"; then
+      echo "missing: ${want%\$}"
+      refused=1
+    fi
+  done
   if grep -q -- 'guarded mode' <<<"$out"; then
     echo "unexpected: a guarded mode line"
     refused=1
@@ -41,11 +47,14 @@ posture_verdict() {
 
 # A verdict nobody has seen refuse is not known to work: it must pass the real lines and refuse a
 # weaker build before it is allowed to judge a binary.
-printf 'secure level: 4\n' | posture_verdict >/dev/null \
+good='secure level: 4\npadding     : enabled\nfree lists  : encoded (tagged offsets)\n'
+printf '%b' "$good" | posture_verdict >/dev/null \
   || { echo "::error::posture_verdict refuses the lines a correct build prints"; exit 1; }
-for weaker in 'secure level: 3\n' \
+for weaker in 'secure level: 3\npadding     : enabled\nfree lists  : encoded (tagged offsets)\n' \
+              'secure level: 4\npadding     : none\nfree lists  : encoded (tagged offsets)\n' \
+              'secure level: 4\npadding     : enabled\n' \
               '' \
-              'secure level: 4\nguarded mode: enabled, rate=0\n'; do
+              "${good}guarded mode: enabled, rate=0\n"; do
   if printf '%b' "$weaker" | posture_verdict >/dev/null; then
     echo "::error::posture_verdict accepts a weaker build: ${weaker}"
     exit 1
@@ -86,4 +95,4 @@ if ! missing="$(posture_verdict <<<"$output")"; then
   echo "::error::${triple}: ${path} does not report the posture .cargo/config.toml asks for (${missing//$'\n'/; }). The allocator was built without it, or reports it differently."
   exit 1
 fi
-echo "::notice::${triple}: ${path} reports secure level 4 and no guarded mode line. MI_PADDING_CHECK_BYTES is not shown by this output."
+echo "::notice::${triple}: ${path} reports secure level 4, padding, encoded free lists and no guarded mode line. MI_PADDING_CHECK_BYTES is not shown by this output."

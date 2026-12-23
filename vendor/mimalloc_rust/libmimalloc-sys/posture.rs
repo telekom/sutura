@@ -15,8 +15,8 @@ use std::str::FromStr;
 
 /// What `MI_SECURE=4` builds must carry, as `(name, value)`.
 ///
-/// `MI_SECURE=4` is level 3 since 3.5.0; the byte-precise padding check moved to level 5, so it is
-/// set on its own.
+/// The whole list, and the only one accepted: any other name is refused. `config.h:133` turns
+/// `MI_PADDING_CHECK_BYTES` on only at `MI_SECURE>=5` or `MI_DEBUG>=1`, so at level 4 it is set here.
 pub(crate) const POSTURE: [(&str, &str); 2] = [("MI_SECURE", "4"), ("MI_PADDING_CHECK_BYTES", "1")];
 
 /// Defines no build may carry: guarded-sample mode, which was dropped because it is dormant.
@@ -68,6 +68,9 @@ pub(crate) enum PostureError {
     NotAnIdentifier { item: String },
     /// A define on [`FORBIDDEN`] is listed.
     Forbidden { name: &'static str },
+    /// A name outside [`POSTURE`]. The list is closed: `MI_SECURE_ENV=0`, `MI_ENCODE_FREELIST=0` or
+    /// `MI_PADDING=0` would each weaken the build while every required define still reads right.
+    Unknown { name: String },
     /// A required define is not listed.
     Missing { name: &'static str },
     /// A required define is listed with another value, or without one. Every occurrence counts:
@@ -94,6 +97,10 @@ impl fmt::Display for PostureError {
                 f,
                 "MIMALLOC_DEFINES lists `{name}`, which the allocator's build no longer carries"
             ),
+            Self::Unknown { name } => write!(
+                f,
+                "MIMALLOC_DEFINES lists `{name}`, which is not part of the allocator's security posture. The list is exactly `MI_SECURE=4` and `MI_PADDING_CHECK_BYTES=1`; any other define could weaken it"
+            ),
             Self::Missing { name } => write!(
                 f,
                 "MIMALLOC_DEFINES does not define `{name}`, which the allocator's security posture requires"
@@ -116,7 +123,8 @@ pub(crate) fn parse(list: &str) -> Result<Vec<Define>, PostureError> {
         .collect()
 }
 
-/// Refuse a list that lacks, or contradicts, any of [`POSTURE`], or carries any of [`FORBIDDEN`].
+/// Refuse a list that lacks or contradicts any of [`POSTURE`], or carries anything else: a name in
+/// [`FORBIDDEN`], or one that is in neither list.
 pub(crate) fn require(defines: &[Define]) -> Result<(), PostureError> {
     for name in FORBIDDEN {
         if defines.iter().any(|define| define.name == name) {
@@ -139,11 +147,18 @@ pub(crate) fn require(defines: &[Define]) -> Result<(), PostureError> {
             return Err(PostureError::Missing { name });
         }
     }
-    Ok(())
+    defines
+        .iter()
+        .find(|define| POSTURE.iter().all(|(name, _)| *name != define.name))
+        .map_or(Ok(()), |define| {
+            Err(PostureError::Unknown {
+                name: define.name.clone(),
+            })
+        })
 }
 
 /// The defines a build applies, from the raw `MIMALLOC_DEFINES`. A `secure` build with the
-/// variable unset, or with a weakened list, is an error rather than a weaker allocator.
+/// variable unset, or with a weakened or widened list, is an error.
 pub(crate) fn resolve(raw: Option<&str>, secure: bool) -> Result<Vec<Define>, PostureError> {
     let defines = match raw {
         Some(list) => parse(list)?,

@@ -5,21 +5,28 @@
 //! nix clippy and nextest checks) and `nix/mimalloc.nix` (the cached archive the shipped binaries
 //! link). Each used to carry its own list, and `VENDOR.md` recorded the hazard: `MI_PADDING_CHECK_BYTES`
 //! was on one side only until it was found by hand. Now `.cargo/config.toml`'s `[env] MIMALLOC_DEFINES`
-//! is the list, both paths read it, and this gate holds the three parts of that arrangement:
+//! is the list, both paths read it, and this gate holds four parts of that arrangement:
 //!
-//! 1. the entry is a forced table whose value is a valid list containing every define in
-//!    [`posture::POSTURE`] at exactly that value and none in [`posture::FORBIDDEN`];
+//! 1. the entry is a forced table whose value is a valid list that is exactly [`posture::POSTURE`]:
+//!    every define at that value, and no other name;
 //! 2. `nix/mimalloc.nix` reads `.cargo/config.toml` and writes no posture or forbidden define itself;
-//! 3. `build.rs` reads `MIMALLOC_DEFINES` through [`posture`] and writes no posture or forbidden
-//!    define itself.
+//! 3. `build.rs` reads `MIMALLOC_DEFINES` through [`posture`], applies the result in a loop, and
+//!    writes no posture or forbidden define itself;
+//! 4. `.cargo/config.toml` sets no C compiler variable in `[env]` and no `[target.*.mimalloc]`
+//!    override, the two ways cargo itself can change or skip the C build from that file.
 //!
 //! [`posture`] is `vendor/mimalloc_rust/libmimalloc-sys/posture.rs`, included by path: the file
 //! `build.rs` compiles is the file the tests here run, so the build refusal is tested, not described.
 //!
-//! LIMITS. The check on 2 and 3 is textual, over code with comments stripped, so a define spelled in
-//! a way no posture name appears in is not seen. It shows that the files point at the one list, not
-//! that the nix expression expands it: `nix/mimalloc.nix` asserts that itself on every build, and
-//! `nix/assert-allocator-posture.sh` reads the linked binary. It does not stop one change from
+//! LIMITS. The check on 2 and 3 is textual, over code with whole-line comments stripped, so a
+//! define spelled in a way no posture name appears in (`concat!`, `format!`) is not seen, a block
+//! comment is read as code, and the loop is found by its text, not run. It shows that the files point
+//! at the one list, not that the nix expression expands it: `nix/mimalloc.nix` asserts that itself
+//! on every build, and `nix/assert-allocator-posture.sh` reads the linked binary. On 4, only this
+//! one config file is read: a compiler variable in the shell, in a parent directory's or the user's
+//! cargo config, or on `--config`, and a `[target.*.mimalloc]` table there, are not seen. Nothing
+//! reads the cargo-path allocator back at run time, and a prebuilt archive named by
+//! `SUTURA_MIMALLOC_LIB_DIR` is not inspected by `build.rs`. It does not stop one change from
 //! editing the list, [`posture::POSTURE`] and this gate together; that is a review decision.
 
 use std::fmt;
@@ -48,6 +55,31 @@ enum ConfigFault {
     Posture(posture::PostureError),
 }
 
+/// Every name cc-rs reads a compiler or its flags from, and so every name that can add or remove a
+/// `-D` after the ones `build.rs` passes: it applies the `CFLAGS` family last.
+fn is_compiler_variable(key: &str) -> bool {
+    const EXACT: [&str; 7] = [
+        "CC",
+        "CXX",
+        "CFLAGS",
+        "CXXFLAGS",
+        "CPPFLAGS",
+        "NIX_CFLAGS_COMPILE",
+        "CRATE_CC_NO_DEFAULTS",
+    ];
+    const PREFIXES: [&str; 8] = [
+        "CC_",
+        "CXX_",
+        "CFLAGS_",
+        "CXXFLAGS_",
+        "HOST_CC",
+        "TARGET_CC",
+        "HOST_CFLAGS",
+        "TARGET_CFLAGS",
+    ];
+    EXACT.contains(&key) || PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+}
+
 impl fmt::Display for ConfigFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -71,12 +103,20 @@ enum Finding {
         kind: std::io::ErrorKind,
     },
     Config(ConfigFault),
+    /// A compiler variable in `[env]`: cc-rs would apply it after the defines.
+    CompilerVariable {
+        key: String,
+    },
+    /// A `[target.<triple>.mimalloc]` table: cargo would skip `build.rs` for the `links` crate.
+    LinkOverride {
+        triple: String,
+    },
     /// A posture or forbidden define written in code, where it can drift from the list.
     HandWritten {
         file: &'static str,
         name: &'static str,
     },
-    /// The file does not point at the one list.
+    /// The file does not point at the one list, or does not apply it.
     NotWired {
         file: &'static str,
         needs: &'static str,
@@ -88,27 +128,57 @@ impl fmt::Display for Finding {
         match self {
             Self::Unreadable { file, kind } => write!(f, "{file}: could not be read ({kind})"),
             Self::Config(fault) => write!(f, "{CONFIG}: {fault}"),
+            Self::CompilerVariable { key } => write!(
+                f,
+                "{CONFIG}: `[env] {key}` is a compiler variable, which cc-rs applies after the defines and so can undo them"
+            ),
+            Self::LinkOverride { triple } => write!(
+                f,
+                "{CONFIG}: `[target.{triple}.mimalloc]` overrides the `links = \"mimalloc\"` build, so cargo would skip `build.rs` and every check in it"
+            ),
             Self::HandWritten { file, name } => write!(
                 f,
                 "{file}: writes `{name}` in code. The list is `{CONFIG}`'s `{VARIABLE}`; a second copy is how the two build paths drift"
             ),
-            Self::NotWired { file, needs } => write!(f, "{file}: does not use `{needs}`, so it does not read the one list"),
+            Self::NotWired { file, needs } => {
+                write!(f, "{file}: does not use `{needs}`, so it does not read or apply the one list")
+            }
         }
     }
 }
 
-/// `text` without its `marker`-to-end-of-line comments.
+/// `text` without the lines that start, once trimmed, with `marker`. A marker inside a string is
+/// code, so `let _sep = "//"; build.define(...)` is still read.
 fn code_of(text: &str, marker: &str) -> String {
     text.lines()
-        .map(|line| line.split_once(marker).map_or(line, |(code, _)| code))
+        .filter(|line| !line.trim_start().starts_with(marker))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn config_list(text: &str) -> Result<Vec<posture::Define>, ConfigFault> {
-    let table: toml::Table = text
-        .parse()
-        .map_err(|error: toml::de::Error| ConfigFault::NotToml(error.message().to_owned()))?;
+fn parse_config(text: &str) -> Result<toml::Table, ConfigFault> {
+    text.parse()
+        .map_err(|error: toml::de::Error| ConfigFault::NotToml(error.message().to_owned()))
+}
+
+/// The compiler variables in `[env]`, and the `mimalloc` link overrides under `[target]`.
+fn config_hazards(table: &toml::Table) -> Vec<Finding> {
+    let env = table.get("env").and_then(toml::Value::as_table);
+    let variables = env
+        .into_iter()
+        .flat_map(toml::Table::keys)
+        .filter(|key| is_compiler_variable(key))
+        .map(|key| Finding::CompilerVariable { key: key.clone() });
+    let targets = table.get("target").and_then(toml::Value::as_table);
+    let overrides = targets
+        .into_iter()
+        .flatten()
+        .filter(|(_, target)| target.as_table().is_some_and(|target| target.contains_key("mimalloc")))
+        .map(|(triple, _)| Finding::LinkOverride { triple: triple.clone() });
+    variables.chain(overrides).collect()
+}
+
+fn config_list(table: &toml::Table) -> Result<Vec<posture::Define>, ConfigFault> {
     let entry = table
         .get("env")
         .and_then(toml::Value::as_table)
@@ -159,9 +229,15 @@ fn judge(root: &Path) -> Judgement {
     let mut defines = Vec::new();
     match read(root, CONFIG) {
         Err(finding) => findings.push(finding),
-        Ok(text) => match config_list(&text) {
-            Ok(list) => defines = list,
+        Ok(text) => match parse_config(&text) {
             Err(fault) => findings.push(Finding::Config(fault)),
+            Ok(table) => {
+                findings.extend(config_hazards(&table));
+                match config_list(&table) {
+                    Ok(list) => defines = list,
+                    Err(fault) => findings.push(Finding::Config(fault)),
+                }
+            }
         },
     }
     match read(root, NIX) {
@@ -174,7 +250,12 @@ fn judge(root: &Path) -> Judgement {
             BUILD_RS,
             &text,
             "//",
-            &["\"MIMALLOC_DEFINES\"", "posture::resolve"],
+            &[
+                "\"MIMALLOC_DEFINES\"",
+                "posture::resolve",
+                "for define in &defines",
+                "build.define(define.name(), define.value())",
+            ],
         )),
     }
     Judgement { findings, defines }
@@ -198,8 +279,8 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
         .map(|define| format!("{}={}", define.name(), define.value().unwrap_or("1")))
         .collect();
     println!(
-        "{NAME}: ok - `{VARIABLE}` is `{}`, forced in {CONFIG}; {NIX} and {BUILD_RS} read it and write no posture define. \
-         Textual over code, so it shows the wiring and not the expansion.",
+        "{NAME}: ok - `{VARIABLE}` is `{}`, forced in {CONFIG}, which sets no compiler variable and no link override; \
+         {NIX} and {BUILD_RS} read it and write no posture define. Textual over code, so it shows the wiring and not the expansion.",
         list.join(" ")
     );
     Verdict::Pass
