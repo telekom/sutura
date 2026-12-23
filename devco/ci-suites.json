@@ -150,7 +150,7 @@
     "venue": "caller",
     "timeout": 90,
     "categories": [],
-    "paths": ["crates/**", "**/Cargo.toml", "**/Dockerfile", "nix/**", ".cargo/config.toml", "vendor/mimalloc_rust/**"],
+    "paths": ["crates/**", "**/Cargo.toml", "**/Dockerfile", "nix/**", ".cargo/config.toml"],
     "crates": ["sutura-cli", "sutura-operator"],
     "checks": ["qa / cross / link (x86_64-unknown-linux-musl)", "qa / cross / link (aarch64-unknown-linux-gnu)"]
   }

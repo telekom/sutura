@@ -82,7 +82,6 @@ mod unsafe_containment;
 mod unused_deps;
 #[cfg(test)]
 mod validated_base;
-mod vendor_count;
 mod venues;
 mod warm_start;
 mod workflows;

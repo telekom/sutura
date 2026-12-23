@@ -394,7 +394,7 @@ in
     # produces errors naming a lint or flag that looks byte-identical to the correct one.
     # THROUGH xtask, never the `--all` form. `--all` formats every package `cargo metadata`
     # reports, INCLUDING the path dependencies `[workspace] exclude` keeps out of the member
-    # list - so it wanted to rewrite the VENDORED mimalloc source, which is the one thing
+    # list - so it wanted to rewrite the VENDORED source, which is the one thing
     # vendoring must not do. xtask derives the member list instead and says so at length in
     # xtask/src/fmt.rs. The justfile and the commit hook were fixed for this; these two scripts
     # were missed, so `xtask fmt --check` passing did not prove `devenv shell gates` passed.

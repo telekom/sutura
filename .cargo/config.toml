@@ -6,7 +6,7 @@
 linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 
-# ARMv8.3-A FLOOR for the two aarch64 targets. `flake.nix` compiles the allocator's C with
+# ARMv8.3-A FLOOR for the two aarch64 targets. `nix/mimalloc.nix` compiles the allocator's C with
 # `-march=armv8.3-a`; these are the Rust half of that agreement, so both compilers target the
 # same floor: `+lse` (v8.1) for `cas`/`ldadd` atomics instead of `ldxr`/`stxr` retry loops, and
 # `+rcpc` (v8.3) for `ldapr` acquire loads, which is the pinned mimalloc's win. Enumerated
@@ -65,12 +65,10 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [target.aarch64-unknown-linux-musl]
 rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 
-# THE ALLOCATOR'S COMPILE-TIME SECURITY POSTURE. This entry is the list, held equal to `POSTURE` in
-# `posture.rs` by `cargo xtask check-mimalloc-defines`. The vendored `libmimalloc-sys/build.rs`
-# (bare cargo, and the clippy and nextest checks) reads this entry as `MIMALLOC_DEFINES`, and
-# `nix/mimalloc.nix` (the cached archive the shipped binaries link) parses this file. The list is
-# CLOSED: `vendor/mimalloc_rust/libmimalloc-sys/posture.rs` refuses a `secure` build whose list is
-# absent, weaker, or names anything else.
+# THE ALLOCATOR'S COMPILE-TIME SECURITY POSTURE. `libmimalloc-sys`' build script reads this entry as
+# `MIMALLOC_DEFINES`, and a define it lists REPLACES the one a crate feature would set, so the entry
+# is the whole list. `cargo xtask check-mimalloc-defines` holds it to exactly the two defines below.
+# `nix/mimalloc.nix` copies the entry into the environment of the nix builds.
 #
 #   MI_SECURE=4                      level 4 of upstream's 0-5 scale (`config.h:37-49`): padding on each
 #                                    block, checked on free, and delayed reuse of freed blocks.
@@ -78,15 +76,16 @@ rustflags = ["-C", "target-feature=+crt-static,+lse,+rcpc"]
 #                                    `MI_SECURE>=5` or `MI_DEBUG>=1`, so at level 4 it is set here.
 #
 # `force = true` is what stops an ambient `MIMALLOC_DEFINES` from replacing the list. Cargo applies this
-# file by working directory, so a cargo run started outside the repository does not see it, and `build.rs`
-# then refuses to build. No THP define is set: nothing here enables `no_thp`.
+# file by working directory, so a cargo run started outside the repository does not see it, and the
+# crate then builds with its `secure` feature's `MI_SECURE=4` and without `MI_PADDING_CHECK_BYTES`.
+# No THP define is set: nothing here enables `no_thp`.
 #
 # `cargo xtask check-mimalloc-defines` refuses any other key in this `[env]` (the variables that reach the
 # C compiler are an open set), a `[build]` `rustc-wrapper`, `rustc-workspace-wrapper` or
 # `rustc`, an extensionless `.cargo/config`, and any `[target.*.mimalloc]` table (a `links` override skips
-# `build.rs`). It reads only those parts of this file: other `[build]` keys, other `[target.*]` keys
-# (linker, rustflags), other tables, the shell, other cargo configs and `--config` are not read, and
-# nothing reads the bare-cargo allocator back at run time. The header of `xtask/src/mimalloc_defines.rs`
-# lists the limits. The nix path preprocesses its own flags at build time and requires every define.
+# the crate's build script). It reads only those parts of this file: other `[build]` keys, other
+# `[target.*]` keys (linker, rustflags), other tables, the shell, other cargo configs and `--config` are not
+# read, and the build script of the registry crate is not read either. The header of
+# `xtask/src/mimalloc_defines.rs` lists the limits.
 [env]
 MIMALLOC_DEFINES = { value = "MI_SECURE=4 MI_PADDING_CHECK_BYTES=1", force = true }

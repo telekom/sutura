@@ -71,10 +71,10 @@
           # devco/rust-toolchain-nightly.toml.
           #
           # Keep `vendor/` WHOLESALE, and this is load-bearing rather than tidy: the vendored
-          # allocator is a path dependency, so cargo has to read its manifests to resolve the
-          # workspace at all, and crane's filter is written for first-party Rust and drops
-          # both them and the C. Without this the build fails in `cargo check` with
-          # "failed to read vendor/mimalloc_rust/Cargo.toml".
+          # crates are path dependencies or `[patch]` entries, so cargo has to read their manifests
+          # to resolve the workspace at all, and crane's filter is written for first-party Rust and
+          # drops both them and any non-Rust file they carry. Without this the build fails in
+          # `cargo check` with "failed to read vendor/<crate>/Cargo.toml".
           #
           # Keep `crates/*/tests/**` WHOLESALE, and this one is the trap. crane keeps Cargo
           # inputs, which means `.rs`, `Cargo.toml` and `Cargo.lock` - so the golden suites'
@@ -377,17 +377,18 @@
           # importers were stubs too. `./vendor`, not `src`, so the dependency build is keyed on
           # the vendored sources alone. Limits: any `vendor/` edit rebuilds the whole dependency
           # closure; only a `buildDepsOnly` built from these args gets it, and every other crane
-          # call built from them carries it as an env var nothing reads; the vendored crates,
-          # mimalloc's C included unless `SUTURA_MIMALLOC_LIB_DIR` is set, now compile in the
-          # dependency build, and whether the workspace build reuses those units rather than
-          # recompiling them is unmeasured.
+          # call built from them carries it as an env var nothing reads; the vendored crates
+          # compile in the dependency build, and whether the workspace build reuses those units
+          # rather than recompiling them is unmeasured.
           extraDummyScript = ''
             rm -rf $out/vendor
             cp -r ${./vendor} $out/vendor
           '';
           # The mounted DuckDB ADBC driver every DuckDB cell opens (`nix/duckdb.nix`). A run-time path
           # nothing links: only the NATIVE args carry it, and the cross builds link the archive.
-        } // duckdb.env;
+          # The allocator's security defines, read from `.cargo/config.toml` (`nix/mimalloc.nix`). The
+          # per-target C flags are added where the target is known, in `nix/shipped.nix`.
+        } // duckdb.env // mimalloc.env;
 
         # The shipped binary carries its own dependency list: `cargo auditable` adds one ELF
         # section naming the crates it was really built from, and `syft` reads it back out - so the
@@ -510,10 +511,9 @@
         # fuzz's graph over the network exactly as it does today.
         fuzzVendorDir = craneLib.vendorCargoDeps { src = ./fuzz; };
 
-        # The allocator's C as a derivation per target, and the opt level that MUST match what
-        # cc-rs computes for the cargo profile it is linked into. In `nix/mimalloc.nix` (the
-        # cleanest seam - reads neither crane, the flake inputs, nor the source filter).
-        inherit (import ./nix/mimalloc.nix { inherit pkgs; }) mimallocFor optLevelFor;
+        # What the allocator's build script reads from the environment: the security defines, and
+        # per target the C flags that differ from upstream's. In `nix/mimalloc.nix`.
+        mimalloc = import ./nix/mimalloc.nix { inherit (pkgs) lib; };
 
         # WHAT A RELEASE PUBLISHES: the shipped binaries, the cross matrix over them, and the
         # images. In `nix/shipped.nix` - it was fourteen lines under this cap when taken out,
@@ -526,7 +526,7 @@
         # check POINTS AT, never the declaration.
         shipped = import ./nix/shipped.nix {
           inherit pkgs nixpkgs system crane rust-overlay craneLib commonArgs
-            inheritedArtifacts auditable mimallocFor optLevelFor adbcDrivers postgresAdbcDrivers duckdbAdbcDrivers clickhouseAdbcDrivers postgresTier
+            inheritedArtifacts auditable mimalloc adbcDrivers postgresAdbcDrivers duckdbAdbcDrivers clickhouseAdbcDrivers postgresTier
             postgresAdbcHostDriver duckdbHostDriver wholeTree;
           inherit (commonArgs) version;
         };
@@ -613,9 +613,6 @@
           // shipped.localImages // shipped.featurePackages // shipped.probeManifests
           // shipped.allFeaturesProbes // shipped.linkedDriversTests // {
           default = shipped.nativeBinaries.sutura;
-
-          # The allocator archive of every release triple and no binary; `cross-link.yml` builds it.
-          mimalloc-archives = shipped.mimallocArchives;
 
           # This host's mounted PostgreSQL ADBC driver, so the dev shell names the SAME derivation
           # `checks.nextest` carries (`devenv.nix`'s `SUTURA_POSTGRES_ADBC_DRIVER`).

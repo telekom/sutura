@@ -1,66 +1,84 @@
-//! `check-mimalloc-defines`: the allocator's security defines are listed in `.cargo/config.toml`, held
-//! equal to [`posture::POSTURE`], and the files that read the list are held to read it and not restate it.
+//! `check-mimalloc-defines`: the allocator comes from crates.io at one pinned version, its security
+//! defines are one forced list in `.cargo/config.toml`, and nix copies that list instead of restating it.
 //!
-//! The C is compiled by two paths - the vendored `libmimalloc-sys/build.rs` (bare cargo, and the
-//! nix clippy and nextest checks) and `nix/mimalloc.nix` (the cached archive the shipped binaries
-//! link). Each used to carry its own list, and `VENDOR.md` recorded the hazard: `MI_PADDING_CHECK_BYTES`
-//! was on one side only until it was found by hand. Now `.cargo/config.toml`'s `[env] MIMALLOC_DEFINES`
-//! is the list, both paths read it, and this gate holds four parts of that arrangement. It reads
-//! `.cargo/config.toml`, `nix/mimalloc.nix` and `build.rs`, and compiles in `posture.rs`, which
-//! carries [`posture::POSTURE`]:
+//! The C is compiled by the build script of the registry crate `libmimalloc-sys`. That script reads
+//! `MIMALLOC_DEFINES` from its environment, and a define listed there replaces the one the crate's
+//! `secure` feature sets. Cargo supplies the variable from `.cargo/config.toml`'s `[env]` for a build
+//! run inside the repository, and `nix/mimalloc.nix` copies the same entry into the environment of the
+//! crane derivations. This gate holds five parts of that arrangement. It reads `.cargo/config.toml`,
+//! `nix/mimalloc.nix`, the root `Cargo.toml` and `Cargo.lock`:
 //!
 //! 1. the entry is a forced table whose value is a valid list that is exactly [`posture::POSTURE`]:
 //!    every define at that value, and no other name. The entry and `POSTURE` are two copies by design,
 //!    and this check holds them equal;
 //! 2. `nix/mimalloc.nix` reads `.cargo/config.toml` and writes no posture or forbidden define itself;
-//! 3. `build.rs` reads `MIMALLOC_DEFINES` through [`posture`], applies the result in a loop, and
-//!    writes no posture or forbidden define itself;
-//! 4. no extensionless `.cargo/config` sits beside `.cargo/config.toml` (cargo would prefer that
+//! 3. the root `Cargo.toml` declares `mimalloc` with an exact `=MAJOR.MINOR.PATCH` requirement and no
+//!    `path`, `git`, `registry` or `package` key;
+//! 4. `Cargo.lock` holds one `mimalloc` and one `libmimalloc-sys`, each at that version, from the
+//!    crates.io index, with a checksum. A path, a git source or a `[patch]` entry leaves a package
+//!    without that source, so this is what refuses them;
+//! 5. no extensionless `.cargo/config` sits beside `.cargo/config.toml` (cargo would prefer that
 //!    file), `.cargo/config.toml`'s `[env]` holds only `MIMALLOC_DEFINES` (any other variable could reach the C compiler,
 //!    and the names that do are an open set, so this is an allowlist), `[build]` sets none of
-//!    [`BUILD_KEYS`], and there is no `[target.*.mimalloc]` override (cargo would skip `build.rs`).
+//!    [`BUILD_KEYS`], and there is no `[target.*.mimalloc]` override: a `links` override makes cargo
+//!    skip the crate's build script, which is the one way to build without the posture that no
+//!    environment variable is involved in.
 //!
-//! [`posture`] is `vendor/mimalloc_rust/libmimalloc-sys/posture.rs`, included by path: the file
-//! `build.rs` compiles is the file the tests here run, so the build refusal is tested, not described.
+//! LIMITS. `.cargo/config.toml`, `Cargo.toml`, `VENDOR.md` and the skill point here and restate some.
 //!
-//! LIMITS. `build.rs`, `VENDOR.md`, `.cargo/config.toml` and the skill point here and restate some.
-//!
-//! - NOT READ: `Cargo.toml` (the `mimalloc` path dependency), `vendor/mimalloc_rust/Cargo.toml`,
-//!   `vendor/mimalloc_rust/libmimalloc-sys/Cargo.toml` (it holds `build` and `links`), any file under `vendor/mimalloc_rust/libmimalloc-sys/c_src` (an `#undef` in one reaches the bare-cargo
-//!   build, and no gate compares that tree with upstream), `nix/shipped.nix` (which archive ships), and
-//!   the dev-shell environment.
+//! - A registry build script is not gated. `libmimalloc-sys`'s reads `MIMALLOC_DEFINES`, and also
+//!   `MIMALLOC_SRC_DIR` (another C tree), `MIMALLOC_ENV_PREFIX` and `MIMALLOC_ATOMIC_LIB` from the
+//!   environment of whoever runs cargo, and the `cc` crate reads the compiler and flag variables
+//!   (`CC*`, `CFLAGS*`, their `HOST_` and `TARGET_` variants) and, on nix, the cc-wrapper reads
+//!   `NIX_CFLAGS_COMPILE*`. `force = true` makes cargo's own `[env]` entry win over the process
+//!   environment; the gate does not read another cargo config or `--config`, and no check here reads a
+//!   built allocator back at run time outside the cross-link job.
+//! - The C inside the crate is not compared with the upstream tag. The control is the crates.io
+//!   checksum in `Cargo.lock`, which cargo verifies when it downloads the crate; this gate checks that
+//!   a checksum is present, not that it is the published one. The crate's own `Cargo.toml` and
+//!   features are not read, and neither are the features on the root `mimalloc` entry (`override`,
+//!   `debug` and `mte` change the build), nor a `[target.*.dependencies]` entry that names the crate.
+//!   `libmimalloc-sys` is held to the version of the `mimalloc` pin by this gate, not by cargo.
 //! - In `.cargo/config.toml` only `[env]`, the [`BUILD_KEYS`] of `[build]` and `[target.*.mimalloc]`
 //!   are read. Other `[build]` keys, other `[target.*]` keys (linker, rustflags), other tables, the
 //!   shell, other cargo configs and `--config` are not.
-//! - The bare-cargo build can have its compile line changed by any compiler or flag variable cc-rs
-//!   reads from the environment (`CC*`, `CFLAGS*`, their `HOST_` and `TARGET_` variants) and, on nix,
-//!   the cc-wrapper's `NIX_CFLAGS_COMPILE*`. No check here reads that build back at run time. A
-//!   prebuilt archive named by `SUTURA_MIMALLOC_LIB_DIR` is not inspected by `build.rs`.
-//! - The check on 2 and 3 is textual, over code with whole-line comments stripped, so a define
-//!   spelled in a way no posture name appears in (`concat!`, `format!`) is not seen, a block comment
-//!   is read as code, and the loop is found by its text, not run. How `build.rs` computes `secure` is
-//!   not held. The gate does not compare nix's own parse of the list (`mimallocDefines`) with
-//!   `POSTURE`: `expectMacro` in `nix/mimalloc.nix` checks that parse against the preprocessor, not
-//!   against `POSTURE`. `nix/assert-allocator-posture.sh` reads the linked binary, in the cross-link job only: it reads a
-//!   binary for `x86_64-unknown-linux-musl`, and the `aarch64-unknown-linux-gnu` leg prints NOT RUN.
+//! - The check on 2 is textual, over code with whole-line `#` comments stripped, so a define spelled in
+//!   a way no posture name appears in (string concatenation) is not seen, and a multi-line `''` string
+//!   is read as code. That `flake.nix` and `nix/shipped.nix` pass what `nix/mimalloc.nix` returns to the
+//!   derivations, and the per-target `CFLAGS_<triple>` values themselves, are not read. The nix path
+//!   is shown only by `nix/assert-allocator-posture.sh` in the cross-link job: it reads a linked
+//!   binary for `x86_64-unknown-linux-musl`, the `aarch64-unknown-linux-gnu` leg prints NOT RUN, and no
+//!   pull request builds `aarch64-unknown-linux-musl`. Its three lines do not show
+//!   `MI_PADDING_CHECK_BYTES`.
 //! - It does not stop one change from editing the list, [`posture::POSTURE`] and this gate together;
 //!   that is a review decision.
 
 use std::fmt;
 use std::path::Path;
+use std::str::FromStr;
 
 use crate::Verdict;
 use crate::repo;
 
-#[path = "../../vendor/mimalloc_rust/libmimalloc-sys/posture.rs"]
 mod posture;
+#[cfg(test)]
+mod tests;
 
 const NAME: &str = "xtask check-mimalloc-defines";
 const CONFIG: &str = ".cargo/config.toml";
 const SHADOW_CONFIG: &str = ".cargo/config";
 const NIX: &str = "nix/mimalloc.nix";
-const BUILD_RS: &str = "vendor/mimalloc_rust/libmimalloc-sys/build.rs";
+const MANIFEST: &str = "Cargo.toml";
+const LOCK: &str = "Cargo.lock";
 const VARIABLE: &str = "MIMALLOC_DEFINES";
+/// The dependency the root manifest pins.
+const PINNED: &str = "mimalloc";
+/// The packages whose C is compiled, both held to the pin.
+const LOCKED: [&str; 2] = [PINNED, "libmimalloc-sys"];
+/// How `Cargo.lock` spells the crates.io index.
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+/// Keys of a dependency table that point the name somewhere other than crates.io's crate of that name.
+const REDIRECTS: [&str; 4] = ["path", "git", "registry", "package"];
 
 /// Why `.cargo/config.toml` does not carry a usable list.
 #[derive(Debug, PartialEq, Eq)]
@@ -98,6 +116,100 @@ impl fmt::Display for ConfigFault {
     }
 }
 
+/// A requirement that names one release: `=MAJOR.MINOR.PATCH`, numbers only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExactVersion(String);
+
+impl ExactVersion {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A requirement that is not [`ExactVersion`]'s shape: a range, a caret default, a prefix or a
+/// pre-release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NotExact {
+    requirement: String,
+}
+
+impl FromStr for ExactVersion {
+    type Err = NotExact;
+
+    fn from_str(requirement: &str) -> Result<Self, NotExact> {
+        let version = requirement.strip_prefix('=').map(str::trim_start);
+        let numbers = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+        match version {
+            Some(version) if version.split('.').count() == 3 && version.split('.').all(numbers) => Ok(Self(version.to_owned())),
+            _ => Err(NotExact {
+                requirement: requirement.to_owned(),
+            }),
+        }
+    }
+}
+
+/// Why the root `Cargo.toml` does not pin the allocator.
+#[derive(Debug, PartialEq, Eq)]
+enum ManifestFault {
+    NotToml(String),
+    NoEntry,
+    /// The entry is a table with a key that points elsewhere than crates.io's crate of that name.
+    Redirected {
+        key: &'static str,
+    },
+    /// No `version`, or one that is not [`ExactVersion`]'s shape.
+    NotPinned(Option<NotExact>),
+}
+
+impl fmt::Display for ManifestFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotToml(reason) => write!(f, "is not valid TOML: {reason}"),
+            Self::NoEntry => write!(f, "has no `[workspace.dependencies] {PINNED}` entry"),
+            Self::Redirected { key } => write!(
+                f,
+                "`{PINNED}` sets `{key}`, so it is not crates.io's `{PINNED}`; the C would not be the published crate's"
+            ),
+            Self::NotPinned(None) => write!(f, "`{PINNED}` has no `version`, so nothing pins the C"),
+            Self::NotPinned(Some(NotExact { requirement })) => write!(
+                f,
+                "`{PINNED}` requires `{requirement}`, which is not `=MAJOR.MINOR.PATCH`: a looser requirement lets a lock update move the C"
+            ),
+        }
+    }
+}
+
+/// Why `Cargo.lock` does not hold one of [`LOCKED`] as the pin says.
+#[derive(Debug, PartialEq, Eq)]
+enum LockFault {
+    NotToml(String),
+    Absent,
+    Repeated,
+    /// No `source`, or one that is not the crates.io index: a path, a git remote or a `[patch]`.
+    NotRegistry(Option<String>),
+    NoChecksum,
+    Moved {
+        locked: String,
+    },
+}
+
+impl fmt::Display for LockFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotToml(reason) => write!(f, "is not valid TOML: {reason}"),
+            Self::Absent => write!(f, "is not locked"),
+            Self::Repeated => write!(f, "is locked at more than one version"),
+            Self::NotRegistry(None) => write!(
+                f,
+                "has no `source`, so it is a path or a patched crate and not the published one"
+            ),
+            Self::NotRegistry(Some(source)) => write!(f, "comes from `{source}`, not from `{CRATES_IO}`"),
+            Self::NoChecksum => write!(f, "has no `checksum`, so cargo has nothing to verify the download against"),
+            Self::Moved { locked } => write!(f, "is locked at `{locked}`, not at the version `{PINNED}` is pinned to"),
+        }
+    }
+}
+
 /// One thing the gate refuses.
 #[derive(Debug, PartialEq, Eq)]
 enum Finding {
@@ -106,6 +218,11 @@ enum Finding {
         kind: std::io::ErrorKind,
     },
     Config(ConfigFault),
+    Manifest(ManifestFault),
+    Lock {
+        package: &'static str,
+        fault: LockFault,
+    },
     /// An `[env]` key other than the list: it could reach the C compiler, and the names that do are an open set.
     EnvKey {
         key: String,
@@ -117,7 +234,7 @@ enum Finding {
     },
     /// An extensionless `.cargo/config`: cargo uses it instead of `.cargo/config.toml` when both exist.
     ShadowConfig,
-    /// A `[target.<triple>.mimalloc]` table: cargo would skip `build.rs` for the `links` crate.
+    /// A `[target.<triple>.mimalloc]` table: cargo would skip the build script of the `links` crate.
     LinkOverride {
         triple: String,
     },
@@ -126,7 +243,7 @@ enum Finding {
         file: &'static str,
         name: &'static str,
     },
-    /// The file does not point at the one list, or does not apply it.
+    /// The file does not point at the one list.
     NotWired {
         file: &'static str,
         needs: &'static str,
@@ -138,6 +255,11 @@ impl fmt::Display for Finding {
         match self {
             Self::Unreadable { file, kind } => write!(f, "{file}: could not be read ({kind})"),
             Self::Config(fault) => write!(f, "{CONFIG}: {fault}"),
+            Self::Manifest(fault) => write!(f, "{MANIFEST}: {fault}"),
+            Self::Lock { package, fault } => match fault {
+                LockFault::NotToml(_) => write!(f, "{LOCK}: {fault}"),
+                _ => write!(f, "{LOCK}: `{package}` {fault}"),
+            },
             Self::EnvKey { key } => write!(
                 f,
                 "{CONFIG}: `[env] {key}` is not allowed: `[env]` holds only `{VARIABLE}`, because the variables that reach the C compiler are an open set"
@@ -149,31 +271,26 @@ impl fmt::Display for Finding {
             ),
             Self::LinkOverride { triple } => write!(
                 f,
-                "{CONFIG}: `[target.{triple}.mimalloc]` overrides the `links = \"mimalloc\"` build, so cargo would skip `build.rs` and every check in it"
+                "{CONFIG}: `[target.{triple}.mimalloc]` overrides the `links = \"mimalloc\"` build, so cargo would skip the crate's build script"
             ),
             Self::HandWritten { file, name } => write!(
                 f,
                 "{file}: writes `{name}` in code. The list is `{CONFIG}`'s `{VARIABLE}`; a second copy is how the two build paths drift"
             ),
             Self::NotWired { file, needs } => {
-                write!(f, "{file}: does not use `{needs}`, so it does not read or apply the one list")
+                write!(f, "{file}: does not use `{needs}`, so it does not read the one list")
             }
         }
     }
 }
 
 /// `text` without the lines that start, once trimmed, with `marker`. A marker inside a string is
-/// code, so `let _sep = "//"; build.define(...)` is still read.
+/// code, so `sep = "#"; flags = [ "-DMI_SECURE=0" ];` is still read.
 fn code_of(text: &str, marker: &str) -> String {
     text.lines()
         .filter(|line| !line.trim_start().starts_with(marker))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn parse_config(text: &str) -> Result<toml::Table, ConfigFault> {
-    text.parse()
-        .map_err(|error: toml::de::Error| ConfigFault::NotToml(error.message().to_owned()))
 }
 
 /// What `.cargo/config.toml` holds beside the list: other `[env]` keys, `[build]` keys that replace or wrap rustc, and the
@@ -213,7 +330,85 @@ fn config_list(table: &toml::Table) -> Result<Vec<posture::Define>, ConfigFault>
         .get("value")
         .and_then(toml::Value::as_str)
         .ok_or(ConfigFault::NoValue)?;
-    posture::resolve(Some(value), true).map_err(ConfigFault::Posture)
+    posture::resolve(value).map_err(ConfigFault::Posture)
+}
+
+/// The version the root manifest pins `mimalloc` to.
+fn manifest_pin(table: &toml::Table) -> Result<ExactVersion, ManifestFault> {
+    let entry = table
+        .get("workspace")
+        .and_then(toml::Value::as_table)
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(toml::Value::as_table)
+        .and_then(|dependencies| dependencies.get(PINNED))
+        .ok_or(ManifestFault::NoEntry)?;
+    let requirement = match entry {
+        toml::Value::String(requirement) => Some(requirement.as_str()),
+        toml::Value::Table(entry) => {
+            if let Some(key) = REDIRECTS.into_iter().find(|key| entry.contains_key(*key)) {
+                return Err(ManifestFault::Redirected { key });
+            }
+            entry.get("version").and_then(toml::Value::as_str)
+        }
+        _ => None,
+    };
+    requirement
+        .ok_or(ManifestFault::NotPinned(None))?
+        .parse()
+        .map_err(|error| ManifestFault::NotPinned(Some(error)))
+}
+
+/// Whether the lock entry of one package is the published crate, at the pin when there is one.
+fn lock_entry(packages: &[&toml::Table], name: &str, pin: Option<&ExactVersion>) -> Result<(), LockFault> {
+    let mut entries = packages
+        .iter()
+        .filter(|package| package.get("name").and_then(toml::Value::as_str) == Some(name));
+    let entry = entries.next().ok_or(LockFault::Absent)?;
+    if entries.next().is_some() {
+        return Err(LockFault::Repeated);
+    }
+    let text = |key: &str| entry.get(key).and_then(toml::Value::as_str);
+    if text("source") != Some(CRATES_IO) {
+        return Err(LockFault::NotRegistry(text("source").map(str::to_owned)));
+    }
+    if text("checksum").is_none() {
+        return Err(LockFault::NoChecksum);
+    }
+    let locked = text("version").unwrap_or_default();
+    match pin {
+        Some(pin) if pin.as_str() != locked => Err(LockFault::Moved {
+            locked: locked.to_owned(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Findings for the packages of [`LOCKED`] in the lock text.
+fn lock_findings(text: &str, pin: Option<&ExactVersion>) -> Vec<Finding> {
+    let table: toml::Table = match text.parse() {
+        Ok(table) => table,
+        Err(error) => {
+            return vec![Finding::Lock {
+                package: PINNED,
+                fault: LockFault::NotToml(error.message().to_owned()),
+            }];
+        }
+    };
+    let packages: Vec<&toml::Table> = table
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table)
+        .collect();
+    LOCKED
+        .into_iter()
+        .filter_map(|package| {
+            lock_entry(&packages, package, pin)
+                .err()
+                .map(|fault| Finding::Lock { package, fault })
+        })
+        .collect()
 }
 
 /// Findings for a file that must read the list and not restate it.
@@ -239,22 +434,24 @@ fn read(root: &Path, file: &'static str) -> Result<String, Finding> {
     })
 }
 
-/// What [`judge`] found: the refusals, and the defines when `.cargo/config.toml` carries a good list.
+/// What [`judge`] found: the refusals, and what the files that passed carry.
 struct Judgement {
     findings: Vec<Finding>,
     defines: Vec<posture::Define>,
+    pin: Option<ExactVersion>,
 }
 
 fn judge(root: &Path) -> Judgement {
     let mut findings = Vec::new();
     let mut defines = Vec::new();
+    let mut pin = None;
     if root.join(SHADOW_CONFIG).exists() {
         findings.push(Finding::ShadowConfig);
     }
     match read(root, CONFIG) {
         Err(finding) => findings.push(finding),
-        Ok(text) => match parse_config(&text) {
-            Err(fault) => findings.push(Finding::Config(fault)),
+        Ok(text) => match text.parse::<toml::Table>() {
+            Err(error) => findings.push(Finding::Config(ConfigFault::NotToml(error.message().to_owned()))),
             Ok(table) => {
                 findings.extend(config_hazards(&table));
                 match config_list(&table) {
@@ -266,23 +463,23 @@ fn judge(root: &Path) -> Judgement {
     }
     match read(root, NIX) {
         Err(finding) => findings.push(finding),
-        Ok(text) => findings.extend(check_reader(NIX, &text, "#", &[".cargo/config.toml", VARIABLE])),
+        Ok(text) => findings.extend(check_reader(NIX, &text, "#", &[CONFIG, VARIABLE])),
     }
-    match read(root, BUILD_RS) {
+    match read(root, MANIFEST) {
         Err(finding) => findings.push(finding),
-        Ok(text) => findings.extend(check_reader(
-            BUILD_RS,
-            &text,
-            "//",
-            &[
-                "\"MIMALLOC_DEFINES\"",
-                "posture::resolve",
-                "for define in &defines",
-                "build.define(define.name(), define.value())",
-            ],
-        )),
+        Ok(text) => match text.parse::<toml::Table>() {
+            Err(error) => findings.push(Finding::Manifest(ManifestFault::NotToml(error.message().to_owned()))),
+            Ok(table) => match manifest_pin(&table) {
+                Ok(version) => pin = Some(version),
+                Err(fault) => findings.push(Finding::Manifest(fault)),
+            },
+        },
     }
-    Judgement { findings, defines }
+    match read(root, LOCK) {
+        Err(finding) => findings.push(finding),
+        Ok(text) => findings.extend(lock_findings(&text, pin.as_ref())),
+    }
+    Judgement { findings, defines, pin }
 }
 
 pub(crate) fn run(_args: &[String]) -> Verdict {
@@ -290,7 +487,7 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
         eprintln!("{NAME}: could not determine the repo root");
         return Verdict::Fail;
     };
-    let Judgement { findings, defines } = judge(&root);
+    let Judgement { findings, defines, pin } = judge(&root);
     if !findings.is_empty() {
         eprintln!("{NAME}: FAILED - {} finding(s)", findings.len());
         for finding in &findings {
@@ -304,26 +501,10 @@ pub(crate) fn run(_args: &[String]) -> Verdict {
         .collect();
     println!(
         "{NAME}: ok - `{VARIABLE}` is `{}`, forced in {CONFIG}, whose `[env]` holds nothing else and which sets no `[build]` rustc key and no link override; \
-         {NIX} and {BUILD_RS} read it and write no posture define. Textual over code, so it shows the wiring and not the expansion.",
-        list.join(" ")
+         {NIX} reads it and writes no posture define; {MANIFEST} pins `{PINNED}` to `={}` and {LOCK} holds both packages at that version from crates.io with a checksum. \
+         Textual over code, so it shows the wiring and not the expansion, and not what the crate's build script is given outside cargo's config.",
+        list.join(" "),
+        pin.as_ref().map_or("", ExactVersion::as_str)
     );
     Verdict::Pass
-}
-
-/// The branches `check-mimalloc-defines` itself cannot reach: `build.rs` hands `posture::resolve` the
-/// raw variable, which can be absent. The other branches are cells in `tests/mimalloc_defines.rs`,
-/// through the built binary; the case of no repository root is not one.
-#[cfg(test)]
-mod tests {
-    use super::posture::{self, PostureError};
-
-    #[test]
-    fn an_unset_list_is_refused_for_a_secure_build() {
-        assert_eq!(posture::resolve(None, true), Err(PostureError::Unset));
-    }
-
-    #[test]
-    fn an_unset_list_asks_nothing_of_a_build_that_is_not_secure() {
-        assert_eq!(posture::resolve(None, false), Ok(Vec::new()));
-    }
 }

@@ -13,19 +13,18 @@
 # A `guarded mode:` line must be ABSENT. mimalloc prints it only when compiled with `MI_GUARDED`
 # (`src/util/options.c`), so its absence shows that guarded-sample mode is not compiled in.
 #
-# That is the one place an archive is read back from a linked binary: the `ci`-profile archive
-# (-O0) the cross-link job links, not the release archive. Secure environment mode reads only
+# That is the one place the allocator's C is read back from a linked binary: the `ci`-profile build
+# (-O0) the cross-link job links, not the release build. Secure environment mode reads only
 # `MIMALLOC_SHOW_STATS`, `MIMALLOC_VERBOSE`, `MIMALLOC_SHOW_ERRORS` and `MIMALLOC_ALLOW_THP` and
 # ignores the other `MIMALLOC_*` variables (`src/util/options.c:827-837`); none of the four changes
 # these compile-time lines.
 #
 # WHAT IT DOES NOT SHOW. `MI_PADDING_CHECK_BYTES=1`: the `padding` line says `byte precise` only for
 # `MI_PADDING` above 1 (`src/util/options.c:343`), which `config.h` never sets, so byte-precise
-# checking never prints. That define is held by
-# `cargo xtask check-mimalloc-defines` (the one list) and by `nix/mimalloc.nix`, which preprocesses
-# its own flags and refuses to build an archive that does not see it. And a triple whose CPU is not
-# this runner's is not run: the script says so and passes, because a green there would otherwise
-# read as a run. It then rests on the archive derivation's assertion alone.
+# checking never prints. That define is held only by `cargo xtask check-mimalloc-defines` (the one
+# list), which reads text. Nor does this show the TLS model or `-march` the C was compiled with. And
+# a triple whose CPU is not this runner's is not run: the script says so and passes, because a green
+# there would otherwise read as a run. For that triple nothing reads the built allocator back.
 #
 # Usage: assert-allocator-posture.sh <rust-triple> <path-to-sutura>
 set -euo pipefail
@@ -84,7 +83,7 @@ if [ ! -x "$path" ]; then
 fi
 
 if [ "$(uname -m)" != "$arch" ]; then
-  echo "::notice::${triple}: NOT RUN - this runner is $(uname -m), so the linked binary's allocator output was not read. The archive derivation's own assertion over the defines is the only check for this triple here."
+  echo "::notice::${triple}: NOT RUN - this runner is $(uname -m), so the linked binary's allocator output was not read. No other step here reads the built allocator for this triple."
   exit 0
 fi
 

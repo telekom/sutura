@@ -270,17 +270,10 @@ jobs:
       # `Link check` step linked, and on `x86_64-unknown-linux-musl` this runner can run it: with
       # `MIMALLOC_VERBOSE=1` it must print `secure level: 4`, `padding     : enabled`, `free lists  : encoded` and no `guarded mode` line. On
       # `aarch64-unknown-linux-gnu` the runner cannot, and the script says NOT RUN rather than passing
-      # silently. What it cannot show is in `nix/assert-allocator-posture.sh`: `MI_PADDING_CHECK_BYTES`.
+      # silently. No pull request builds `aarch64-unknown-linux-musl`, so no step here reads it. What it
+      # cannot show is in `nix/assert-allocator-posture.sh`: `MI_PADDING_CHECK_BYTES`, and the TLS model
+      # or `-march` the C was compiled with.
       - name: Allocator posture
         env:
           TARGET: ${{ matrix.target }}
         run: bash nix/assert-allocator-posture.sh "${TARGET}" result-ci-sutura/bin/sutura
-
-      # THE ARCHIVE OF EVERY RELEASE TRIPLE, once, from the `x86_64-unknown-linux-musl` leg. It adds the
-      # two triples this matrix does not link - `aarch64-unknown-linux-musl`, first built by a tag, and
-      # the native `x86_64-unknown-linux-gnu` - and each archive build asserts its own defines
-      # (`nix/mimalloc.nix`). No binary is linked and nothing runs: this is the static half, and only
-      # the leg above reads a running allocator.
-      - name: Allocator archives, every release triple
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: bash nix/build-mimalloc-archives.sh

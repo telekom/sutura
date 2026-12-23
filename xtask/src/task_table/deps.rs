@@ -7,7 +7,7 @@
 use crate::registry::{Edit, Falsifier, Kind, Paired, Reads, Task};
 use crate::{
     arrow_major, check_lock_coverage, default_feature_tests, default_features, feature_remedies, mimalloc_defines, nix_platform,
-    pins, shipped, unused_deps, vendor_count, warm_start,
+    pins, shipped, unused_deps, warm_start,
 };
 
 /// `decide`'s own rule: the consumer builds into a directory the warmer never fills. The inputs
@@ -123,46 +123,13 @@ pub(crate) const TASKS: &[Task] = &[
         run: arrow_major::run,
     },
     Task {
-        // Beside `check-arrow` for the same reason: a comparison between a named row and the
-        // named files repeating its number, the same shape as the allowlist-versus-lock check
-        // one row up. `Reads::Code`, per that payload's own rule: `VENDOR.md`, `Cargo.toml` and
-        // `REUSE.toml` are prose, but none of them sits under `docs/`, and a `docs/*.md` diff
-        // cannot change any of the three - "prose OUTSIDE docs/ is on this side too".
-        name: "check-vendor-count",
-        description: "VENDOR.md's mimalloc row cardinal matches its own enumeration and Cargo.toml/REUSE.toml's repeated count",
-        kind: Kind::Hygiene(Reads::Code),
-        falsifier: Falsifier {
-            // A genuine cardinal-versus-enumeration mismatch (2 said, 1 enumerated) - the
-            // own-rule seed `registry::Falsifier`'s doc asks for. Seeding `VENDOR.md` ALONE
-            // was reviewed and measured wrong: `falsifier_tree`'s own `Cargo.toml` carries no
-            // mimalloc mention and writes no `REUSE.toml` at all, so BOTH repeaters land on the
-            // absent-input floor (`SiteFinding::Absent`) rather than the substantive comparison
-            // - measured, deleting the comparison outright left the sweep's own
-            // `Verdict::Fail` assertion PASSING, exactly the masked-refusal shape
-            // `github.com/telekom/sutura#371` exists to catch. Seeding a matching-but-wrong
-            // cardinal into both repeaters removes the mask: each reads a real value (two), so
-            // the row's own mismatch is the only thing left standing between this tree and a
-            // clean bill.
-            seeds: &[
-                (
-                    "VENDOR.md",
-                    "| `vendor/mimalloc_rust/**` | up | MIT | abc | 2026-01-01 | Two local changes. (1) one thing. |\n",
-                ),
-                ("Cargo.toml", "[workspace]\nmembers = []\n# two local changes\n"),
-                ("REUSE.toml", "# two local changes\n"),
-            ],
-            in_scope: Some("VENDOR.md"),
-            paired: None,
-        },
-        run: vendor_count::run,
-    },
-    Task {
-        // Beside `check-vendor-count`: one declaration, read as text, and the files that had to
-        // spell it a second time. `Reads::Code` - `.cargo/config.toml`, a `.nix` file and a build
-        // script; none sits under `docs/`. The seed weakens ONE value and carries readers that read and
-        // apply the list, so the own-rule finding is the only one standing between this tree and a clean bill.
+        // Beside `check-arrow`: one declaration, read as text, and the files that had to spell it a
+        // second time or pin what it applies to. `Reads::Code` - `.cargo/config.toml`, a `.nix` file,
+        // `Cargo.toml` and `Cargo.lock`; none sits under `docs/`. The seed weakens ONE value and
+        // carries a pinned manifest, a matching lock and a nix reader that reads the list, so the
+        // own-rule finding is the only one standing between this tree and a clean bill.
         name: "check-mimalloc-defines",
-        description: "the allocator's security defines are one forced list in .cargo/config.toml that the build script and nix read, and none is written a second time",
+        description: "the allocator is a pinned crates.io crate, its security defines are one forced list in .cargo/config.toml that nix copies, and none is written a second time",
         kind: Kind::Hygiene(Reads::Code),
         falsifier: Falsifier {
             seeds: &[
@@ -175,8 +142,12 @@ pub(crate) const TASKS: &[Task] = &[
                     "list = (builtins.fromTOML (builtins.readFile ../.cargo/config.toml)).env.MIMALLOC_DEFINES.value;\n",
                 ),
                 (
-                    "vendor/mimalloc_rust/libmimalloc-sys/build.rs",
-                    "let defines = posture::resolve(env::var(\"MIMALLOC_DEFINES\").ok().as_deref(), secure);\nfor define in &defines { build.define(define.name(), define.value()); }\n",
+                    "Cargo.toml",
+                    "[workspace]\nmembers = []\n\n[workspace.dependencies]\nmimalloc = { version = \"=3.7.3\", features = [\"secure\"] }\n",
+                ),
+                (
+                    "Cargo.lock",
+                    "[[package]]\nname = \"mimalloc\"\nversion = \"3.7.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"abc\"\n\n[[package]]\nname = \"libmimalloc-sys\"\nversion = \"3.7.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"def\"\n",
                 ),
             ],
             in_scope: Some(".cargo/config.toml"),
