@@ -4,10 +4,10 @@
 //! # Two questions
 //!
 //! * **Whose code is "a run here"?** `cargo nextest run --workspace` compiles workspace MEMBERS,
-//!   and `[workspace] exclude` keeps `vendor/mimalloc_rust` out of that set - so a `#[test]` in
+//!   and `[workspace] exclude` keeps `vendor/` out of that set - so a `#[test]` in
 //!   vendored source is not a run in this venue. Measured on merged `main`
-//!   (`github.com/telekom/sutura#400`): a variant whose ONLY reach was
-//!   `vendor/mimalloc_rust/src/lib.rs:73` passed at exit 0. Vendored code was 10 of the 1333
+//!   (`github.com/telekom/sutura#400`): a variant whose ONLY reach was in a
+//!   vendored crate's `src/lib.rs` passed at exit 0. Vendored code was 10 of the 1333
 //!   declarations and 2 of the 205 files, so no count moved enough to notice. `crate::fmt` already
 //!   derives its scope from membership for the neighbouring reason - reformatting vendored source
 //!   makes it stop matching the release it claims to be - and this is the same authority read the
@@ -529,7 +529,7 @@ mod tests {
         "  \"crates/sutura-catalog-datahub\",\n",
         "  \"xtask\",\n",
         "]\n",
-        "exclude = [\"vendor/mimalloc_rust\"]\n",
+        "exclude = [\"vendor\"]\n",
         "\n",
         "[workspace.package]\n",
         "version = \"0.4.1\"\n",
@@ -592,7 +592,7 @@ mod tests {
         let scope = members();
         assert_eq!(scope.owner("crates/sutura-cli/tests/example.rs"), Some("crates/sutura-cli"));
         assert_eq!(
-            scope.owner("vendor/mimalloc_rust/src/lib.rs"),
+            scope.owner("vendor/rust-oracledb/src/lib.rs"),
             None,
             "`[workspace] exclude` keeps it out of the member list, so a `#[test]` in it is not a run here"
         );
@@ -617,7 +617,7 @@ mod tests {
                 (ANCHOR, b"#[test]\nfn t() {}\n" as &[u8]),
                 ("crates/sutura-cli/tests/example.rs", b"#[test]\nfn u() {}\n"),
                 ("crates/sutura-cli/README.md", b"not rust\n"),
-                ("vendor/mimalloc_rust/src/lib.rs", b"#[test]\nfn v() {}\n"),
+                ("vendor/rust-oracledb/src/lib.rs", b"#[test]\nfn v() {}\n"),
                 ("xtask/src/examples.rs", b"// this gate's own crate\n"),
             ],
         );

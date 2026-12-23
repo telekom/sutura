@@ -160,7 +160,7 @@ use worktree::{BaseState, GitFailed, add_base_worktree, apply, base_state, remov
 /// Is this a Rust source path THIS workspace compiles?
 ///
 /// Case-insensitive on the extension, since a case-sensitive test is wrong on a case-insensitive
-/// filesystem. And not a path outside every workspace member: `vendor/mimalloc_rust` is
+/// filesystem. And not a path outside every workspace member: `vendor/` is
 /// `exclude`d in the root manifest and carries its own `#[test]`s, so a vendor bump touching one
 /// would otherwise be a changed test whose key names a package `--workspace` never builds -
 /// nextest refuses an unknown `package(=..)` outright, so the gate would redden a correct change.

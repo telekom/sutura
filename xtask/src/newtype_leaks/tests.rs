@@ -125,7 +125,7 @@ fn a_trait_path_drops_its_arguments() {
 fn vendored_code_is_out_of_scope_and_rust_files_are_in_it() {
     // Upstream's shape is not ours to lint; `VENDOR.md` is where a local change is argued.
     assert!(in_scope("crates/sutura-domain/src/lib.rs"));
-    assert!(!in_scope("vendor/mimalloc_rust/src/lib.rs"));
+    assert!(!in_scope("vendor/rust-oracledb/src/lib.rs"));
     assert!(!in_scope("AGENTS.md"));
 }
 

@@ -338,7 +338,7 @@ fn vendored_tree_problems(root: &Path, package: &str) -> Vec<String> {
     // and `b.c` resolving to `Apache-2.0` (c) the sutura authors. A copied third-party file
     // declared ours, with the badge asserting compliance over it. Found in review, not by this
     // gate. So a covering block is the child ITSELF or the child's whole subtree, and nothing
-    // narrower: `vendor/mimalloc_rust/**` satisfies it, which is why the real tree stays green.
+    // narrower: `vendor/rust-oracledb/**` satisfies it, which is why the real tree stays green.
     for child in &children {
         let under = format!("{VENDOR}/{child}");
         let subtree = format!("{under}/**");

@@ -667,7 +667,7 @@ mod tests {
     #[test]
     fn vendored_code_is_out_of_scope_and_rust_files_are_in_it() {
         assert!(in_scope("crates/sutura-domain/src/lib.rs"));
-        assert!(!in_scope("vendor/mimalloc_rust/src/lib.rs"));
+        assert!(!in_scope("vendor/rust-oracledb/src/lib.rs"));
         assert!(!in_scope("AGENTS.md"));
     }
 }

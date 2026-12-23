@@ -99,7 +99,7 @@ mod tests {
         // the point, because `cargo fmt` would then rewrite upstream source.
         let names = super::member_names().expect("this workspace has members");
         assert!(names.contains(&String::from("xtask")), "{names:?}");
-        for vendored in ["mimalloc", "libmimalloc-sys"] {
+        for vendored in ["oracledb", "arrow-ipc"] {
             assert!(
                 !names.contains(&String::from(vendored)),
                 "`{vendored}` is vendored and must not be in the formatter's scope: {names:?}"
