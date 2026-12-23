@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Answer questions over an Oracle Database as one declared user. Running as each caller with their own token is built and not verified.">
+        <meta name="description" content="Answer questions over an Oracle Database as one declared user. Running as each caller, with their own token or end-user security context, is built and not verified.">
       
       
       
@@ -1926,6 +1926,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#each-callers-end-user-security-context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Each caller's end-user security context
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2923,6 +2934,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#each-callers-end-user-security-context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Each caller's end-user security context
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2958,9 +2980,15 @@ source kind is <code>oracle</code>. The adapter is built with the <code>oracle</
   the supported posture, <code>shared-service-user</code>.</li>
 </ul>
 <p><code>impersonation-at-source</code> is built and not verified, so it is not supported yet (see
-<a href="#identity">Identity</a>). It is for an Oracle Database that accepts OAuth 2.0 access tokens, where
-each caller has their own database user and each query must run with the permissions of that user.
-Oracle Database 19.18 or later (not 21c) accepts these tokens.</p>
+<a href="#identity">Identity</a>). It has two forms:</p>
+<ul>
+<li><code>caller_session: own-login</code>, for an Oracle Database that accepts OAuth 2.0 access tokens, where
+  each caller has their own database user and each query must run with the permissions of that
+  user. Oracle Database 19.18 or later (not 21c) accepts these tokens.</li>
+<li><code>caller_session: end-user-context</code>, for an Oracle AI Database with Deep Data Security, where the
+  data grants decide what each caller may read on a table under <code>USE DATA GRANTS ONLY</code>, and callers
+  have no database user of their own. On other tables the privileges of <code>user</code> also apply.</li>
+</ul>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
 <p>The entry reads the <a href="../../#data-system-settings">settings that every data system has</a>
 and these keys:</p>
@@ -3039,6 +3067,12 @@ and these keys:</p>
 <td>string</td>
 <td>none</td>
 <td><code>flashback</code>: opts the source's lookup legs into a split at one snapshot; sutura checks the flashback privileges at startup. Refused on <code>impersonation-at-source</code></td>
+</tr>
+<tr>
+<td><code>caller_session</code></td>
+<td>string</td>
+<td><code>own-login</code></td>
+<td>For <code>impersonation-at-source</code>: <code>own-login</code> sends the token from <code>delegation</code> as the login of each query's session; <code>end-user-context</code> logs each session in as <code>user</code> and sends that token as its end-user security context. Not allowed on any other posture or kind</td>
 </tr>
 <tr>
 <td><code>delegation</code></td>
@@ -3277,6 +3311,91 @@ query ends.</p>
 </ul>
 <p>The database can also map the tokens of many callers to one shared schema. The query then runs with
 the shared schema's grants plus the global roles that the database maps from the caller's token.</p>
+<h3 id="each-callers-end-user-security-context">Each caller's end-user security context<a class="headerlink" href="#each-callers-end-user-security-context" title="Permanent link">&para;</a></h3>
+<div class="admonition warning">
+<p class="admonition-title">Built, not verified</p>
+<p>No run has shown an Oracle database accepting the token or applying a data grant to it. A fake
+listener records what the driver sends, and nothing about what a database does with it. The
+<code>oracle-tier</code> job configures no identity provider. Until a run shows it, this form is not
+supported.</p>
+</div>
+<p>With <code>caller_session: end-user-context</code>, sutura opens a session for each query as <code>user</code> and
+attaches the token from the last hop as the session's end-user security context, both as the
+end-user token and as the database-access token. sutura closes the session when the query ends, so
+no session carries the context of two callers. Scope and <code>Drop</code> close the session. No test checks
+this, because the fake listener closes every session itself. No caller's query runs on the
+connection that sutura opens at startup.</p>
+<ul>
+<li>The database must trust the issuer of the token. Oracle's Deep Data Security guide names
+  these identity providers:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Identity provider</th>
+<th><code>IDENTITY_PROVIDER_TYPE</code></th>
+<th>Settings in the database</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Microsoft Entra ID</td>
+<td><code>AZURE_AD</code></td>
+<td><code>IDENTITY_PROVIDER_CONFIG</code> with <code>application_id_uri</code>, <code>tenant_id</code> and <code>app_id</code></td>
+</tr>
+<tr>
+<td>OCI IAM</td>
+<td><code>OCI_IAM</code></td>
+<td><code>IDENTITY_PROVIDER_OAUTH_CONFIG</code> with <code>app_id</code> and <code>domain_url</code>, and the credential <code>OCI_IAM_DOMAIN_DB_CRED$</code></td>
+</tr>
+<tr>
+<td>Configurable OAuth 2.0 provider, Keycloak first</td>
+<td><code>OAUTH2</code></td>
+<td><code>IDENTITY_PROVIDER_CONFIG</code> with <code>issuer</code>, <code>jwks_uri</code>, <code>audience</code> and claim names</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The guide lists <code>OAUTH2</code> as new in Oracle AI Database 23.26.4. In run 51036029746 (job
+  <code>qa / suite (oracle-tier)</code>, <code>Oracle AI Database 26ai Free Release 23.26.4.0.0</code>; the job is red
+  because the earlier check of the script exited 1 on purpose) the
+  <code>oracle-tier</code> image <code>gvenzl/oracle-free:23.26.4-faststart</code> accepted
+  <code>ALTER SYSTEM SET identity_provider_type = OAUTH2</code>. That shows only that the parameter takes the
+  value. No venue configures an issuer, and no run shows the database validating a token.
+  <code>nix/oracle-tier-tcps.sh</code> runs the statement on every start of the tier and fails the tier if the image stops
+  accepting it. It then sends <code>ALTER SYSTEM SET identity_provider_type = NONE SCOPE = MEMORY</code>, which
+  changes the running instance only, and does not check that this succeeds.</li>
+<li>The job <code>multi-node-oracle</code> pins 23.26.3 (<code>flake.nix</code>). On that image the job of
+  <code>github.com/telekom/sutura/actions/runs/50904759928</code> printed
+  <code>ORA-00096: invalid value OAUTH2 for parameter identity_provider_type</code>. The 26ai Reference page
+  for <code>IDENTITY_PROVIDER_TYPE</code> lists only <code>AZURE_AD</code>, <code>OCI_IAM</code> and <code>NONE</code>.</li>
+<li>The Keycloak cell <code>a_keycloak_subjects_token_is_not_refused_as_an_end_user_context</code>
+  (<code>crates/sutura-exec-oracle/src/tests/keycloak.rs</code>) is declared and does not run. It is
+  <code>#[ignore]</code>d, and neither <code>oracle-acceptance</code> filter (<code>nix/oracle-native.just</code>, <code>flake.nix</code>)
+  selects it: they select <code>acceptance::</code> and <code>oracle_provisioned::</code>, and the cell is in <code>tests::</code>. It reads a Keycloak token from <code>SUTURA_ORACLE_KEYCLOAK_TOKEN</code>, and no venue mints one.
+  It loads no data, so a green run would show only that the database did not refuse the token. No
+  cell shows a token of a foreign issuer refused. The remaining work is tracked in #2317.</li>
+<li>No run verifies Keycloak, Microsoft Entra ID or OCI IAM login against Oracle. sutura has no
+  provider-specific path, and the <code>oracle-tier</code> job configures no identity provider.</li>
+<li>sutura sends the same payload for every identity provider. The <code>delegation</code> hops make the token:
+  <code>grant: on-behalf-of</code> for Entra ID, as in the example above. No cell here shows that an OCI IAM
+  domain accepts a <code>token-exchange</code> hop.</li>
+<li>The last hop's audience is the audience that the database's identity provider settings name.</li>
+<li>sutura has no setting that names the issuer, so it cannot refuse an issuer that the database does
+  not trust at start. The one live run that sent a token to a database with no identity provider
+  (job <code>oracle-tier</code> of <code>github.com/telekom/sutura/actions/runs/40092861379</code>) saw the connection close after about 30
+  seconds: <code>connection has been closed</code>, with no Oracle error number.</li>
+<li>Name each table that the source reads in <code>SET USE DATA GRANTS ONLY ON &lt;table&gt;</code>. The guide says
+  the database applies data grants on top of ordinary privileges, so without this statement the
+  ordinary privileges of <code>user</code> still let a query read the table. The provenance record says
+  <code>impersonation-at-source</code> either way, and sutura does not check the setting.</li>
+<li><code>user</code> needs <code>CREATE SESSION</code> and <code>CREATE END USER SECURITY CONTEXT</code>.</li>
+<li>The guide says the database reads the roles of the caller from the role claims of the token. sutura
+  sends no data roles and no attributes.</li>
+<li>The guide does not say whether one token may fill both fields of the payload.</li>
+<li>sutura does not start when the database does not offer end-user security contexts, or when the
+  source is not <code>transport_mode: verified</code>.</li>
+</ul>
 
 
 

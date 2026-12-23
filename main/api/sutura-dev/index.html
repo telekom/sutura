@@ -3618,7 +3618,8 @@ xtask check-jscpd</code> refuses a clone under <code>crates/</code>, so the fake
 <p>Limit: <code>RedirectingListener</code>, <code>answering</code> and <code>sending</code> speak only the pre-negotiation
 framing the driver reads first, so a driver that follows the redirect reaches
 <code>RedirectingListener::target</code> and is closed there, before any authentication.
-<code>authenticating</code> and <code>marking</code> go one step further and no more: neither completes a login.</p>
+<code>authenticating</code> and <code>marking</code> go one step further and no more: neither completes a login.
+<code>logging_in</code> completes one and closes the connection at the next message - see its module.</p>
 <p>Each speaks over the accepted TCP stream itself, or, through the <code>_over</code> forms, over a session a
 test opens on it - TLS, for a driver that sends a token only over <code>tcps</code>. This crate
 links no TLS library, so the test brings the session.</p>
@@ -3692,6 +3693,20 @@ before its type.</p>
 </span></code></pre></div>
 <p><code>marking</code>, with a DATA packet after the short marker, so the connection stays open past it.</p>
 <h1 id="errors_17">Errors<a class="headerlink" href="#errors_17" title="Permanent link">&para;</a></h1>
+<p>A listener that cannot bind or has no local address.</p>
+<h3 id="use-sent"><code>use Sent</code><a class="headerlink" href="#use-sent" title="Permanent link">&para;</a></h3>
+<p>What one connection sent, one entry per packet.</p>
+<p>The CONNECT, the fast authentication message, the second login phase, the two time zone pin
+messages, and the first message after them.</p>
+<h3 id="use-serving"><code>use Serving</code><a class="headerlink" href="#use-serving" title="Permanent link">&para;</a></h3>
+<p>A listener's port, and what each connection sent, in the order the connections ended.</p>
+<h3 id="use-logging_in"><code>use logging_in</code><a class="headerlink" href="#use-logging_in" title="Permanent link">&para;</a></h3>
+<p>Binds a listener on <code>127.0.0.1</code> that logs in every client the same way.</p>
+<p>Each client is served over the session <code>open</code> opens on its accepted connection; this returns the
+port and what each connection sent.</p>
+<p>The protocol message it answers with offers end-user security contexts when
+<code>end_user_contexts</code> is set - the capability bit a driver reads before it attaches one.</p>
+<h1 id="errors_18">Errors<a class="headerlink" href="#errors_18" title="Permanent link">&para;</a></h1>
 <p>A listener that cannot bind or has no local address.</p>
 <h3 id="type_alias-listening"><code>type_alias Listening</code><a class="headerlink" href="#type_alias-listening" title="Permanent link">&para;</a></h3>
 <p>A listener's port, and what the client sent it after the ACCEPT: its first authentication
