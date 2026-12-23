@@ -25,8 +25,8 @@ Vendored code
 -------------
 Code derived from an upstream project retains its original licence header and is recorded
 in VENDOR.md with the upstream repository, commit, date and the local modifications made.
-REUSE.toml records its licence per file. A crate under vendor/ is declared as a path dependency or
-a [patch] entry rather than a registry one, and it is named in sutura-attribution.md like any
-other third-party crate: what selects a row there is not being a workspace member, never where the
-code came from. VENDOR.md and REUSE.toml are their provenance record, not a substitute for
-attribution.
+REUSE.toml records its licence per file. A vendored crate that Cargo.lock lists, as a path
+dependency or a [patch] entry, is named in sutura-attribution.md like any other third-party crate:
+what selects a row there is not being a workspace member, never where the code came from. A
+vendored tree that Cargo.lock does not list is not a row there. VENDOR.md and REUSE.toml are the
+provenance record, not a substitute for attribution.
